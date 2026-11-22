@@ -36,6 +36,7 @@ from onmyoji_daemon.mcp.omie import OmieError, OmieService
 from onmyoji_daemon.mcp.btg import BtgError, BtgService
 from onmyoji_daemon.mcp.cloudflare import CloudflareError, CloudflareService
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
+from onmyoji_daemon.mcp.eccovox.service import valid_base_url
 from onmyoji_daemon.mcp.forward_email import ForwardEmailError, ForwardEmailService
 from onmyoji_daemon.mcp.notion import NotionError, NotionService
 from onmyoji_daemon.mcp.aws import AwsError, AwsService
@@ -2291,15 +2292,16 @@ def manage_eccovox_profile(config: McpConfiguration, name: str) -> None:
         if not isinstance(profile, dict): return
         profile_screen("MCP · Perfil EccoVox", name, profile)
         item("1.", "Alterar descrição")
-        item("2.", "Alterar endpoint local")
-        item("3.", "Alterar voz padrão", profile.get("voice") or "Padrão configurado no EccoVox")
-        item("4.", "Alterar idioma padrão", profile.get("language") or "Padrão configurado no EccoVox")
-        item("5.", "Alterar pasta padrão de saída", profile.get("default_output_directory") or "<Work>/.onmyoji/eccovox/output")
-        item("6.", "Alterar raízes de leitura")
-        item("7.", "Alterar raízes de escrita")
-        item("8.", "Habilitar" if not profile["enabled"] else "Desabilitar")
-        item("9.", "Consultar capacidades")
-        item("10.", "Remover perfil")
+        item("2.", "Alterar endpoint", "Loopback ou IP privado autorizado")
+        item("3.", "Permitir endpoint em rede privada", "Sim" if profile.get("allow_private_network", False) else "Não")
+        item("4.", "Alterar voz padrão", profile.get("voice") or "Padrão configurado no EccoVox")
+        item("5.", "Alterar idioma padrão", profile.get("language") or "Padrão configurado no EccoVox")
+        item("6.", "Alterar pasta padrão de saída", profile.get("default_output_directory") or "<Work>/.onmyoji/eccovox/output")
+        item("7.", "Alterar raízes de leitura")
+        item("8.", "Alterar raízes de escrita")
+        item("9.", "Habilitar" if not profile["enabled"] else "Desabilitar")
+        item("10.", "Consultar capacidades")
+        item("11.", "Remover perfil")
         item("X.", "Voltar")
         action = prompt("Opção: ").strip().casefold()
         if action in {"x", "\x1b"}: return
@@ -2308,31 +2310,36 @@ def manage_eccovox_profile(config: McpConfiguration, name: str) -> None:
             if value is None: continue
             profile["description"] = value
         elif action == "2":
-            value = ask("Endpoint HTTP local", profile["base_url"], True)
+            value = ask("Endpoint HTTP", profile["base_url"], True)
             if value is None: continue
             profile["base_url"] = value
-        elif action in {"3", "4"}:
+        elif action == "3":
+            is_private_endpoint = valid_base_url(profile["base_url"], allow_private_network=True) and not valid_base_url(profile["base_url"])
+            if profile.get("allow_private_network", False) and is_private_endpoint:
+                result(False, "Altere o endpoint para loopback antes de desabilitar a rede privada."); continue
+            profile["allow_private_network"] = not profile.get("allow_private_network", False)
+        elif action in {"4", "5"}:
             try:
                 capabilities = EccoVoxService(config.root).capabilities(name)
-                key, title = ("voices", "Voz padrão EccoVox") if action == "3" else ("languages", "Idioma padrão EccoVox")
-                value = choose_eccovox_capability(capabilities, key, title, str(profile.get("voice" if action == "3" else "language", "")))
+                key, title = ("voices", "Voz padrão EccoVox") if action == "4" else ("languages", "Idioma padrão EccoVox")
+                value = choose_eccovox_capability(capabilities, key, title, str(profile.get("voice" if action == "4" else "language", "")))
             except EccoVoxError as error:
                 result(False, str(error)); continue
             if value is None: continue
-            profile["voice" if action == "3" else "language"] = value
-        elif action == "5":
+            profile["voice" if action == "4" else "language"] = value
+        elif action == "6":
             value = ask("Pasta padrão de saída", profile.get("default_output_directory") or eccovox_default_output_directory(config), True)
             if value is None: continue
             profile["default_output_directory"] = eccovox_default_output_directory(config, value)
-        elif action in {"6", "7"}:
-            key = "readable_roots" if action == "6" else "writable_roots"
+        elif action in {"7", "8"}:
+            key = "readable_roots" if action == "7" else "writable_roots"
             defaults = eccovox_media_roots(config)
             suggested = ";".join(profile[key] or [defaults[0]])
             value = ask("Raízes separadas por ;", suggested, True)
             if value is None: continue
             profile[key] = eccovox_media_roots(config, value)
-        elif action == "8": profile["enabled"] = not profile["enabled"]
-        elif action == "9":
+        elif action == "9": profile["enabled"] = not profile["enabled"]
+        elif action == "10":
             try:
                 capabilities = EccoVoxService(config.root).capabilities(name)
                 voices = eccovox_capability_options(capabilities, "voices")
@@ -2340,7 +2347,7 @@ def manage_eccovox_profile(config: McpConfiguration, name: str) -> None:
                 result(True, f"EccoVox disponível: {len(voices)} voz(es) e {len(languages)} idioma(s) para síntese.")
             except EccoVoxError as error: result(False, str(error))
             continue
-        elif action == "10":
+        elif action == "11":
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil EccoVox não removido."); continue
             del data["profiles"][name]
@@ -2365,11 +2372,14 @@ def eccovox_menu(config: McpConfiguration) -> None:
             name = ask_new_profile_name("Nome do perfil", data["profiles"])
             if not name or name in data["profiles"]: result(False, "Nome inválido ou perfil já existente."); continue
             description = ask("Descrição de quando utilizar este perfil", required=True)
-            endpoint = ask("Endpoint HTTP local", "http://127.0.0.1:8870", True)
+            endpoint = ask("Endpoint HTTP", "http://127.0.0.1:8870", True)
             if not description or not endpoint:
                 result(False, "Perfil EccoVox não foi criado."); continue
+            network_mode = flow_choice("Origem do endpoint", ["Loopback local", "IP de rede privada (VPN/LAN confiável)"], "Loopback local")
+            if network_mode is None: continue
+            allow_private_network = network_mode == "IP de rede privada (VPN/LAN confiável)"
             try:
-                capabilities = EccoVoxService.capabilities_at(endpoint)
+                capabilities = EccoVoxService.capabilities_at(endpoint, allow_private_network=allow_private_network)
                 voice = choose_eccovox_capability(capabilities, "voices", "Voz padrão EccoVox")
                 if voice is None: continue
                 language = choose_eccovox_capability(capabilities, "languages", "Idioma padrão EccoVox")
@@ -2381,7 +2391,7 @@ def eccovox_menu(config: McpConfiguration) -> None:
             writable = ask("Raízes de escrita, separadas por ;", defaults[0], True)
             output = ask("Pasta padrão de saída", eccovox_default_output_directory(config), True)
             if not all((readable, writable)) or output is None: result(False, "Perfil EccoVox não foi criado."); continue
-            data["profiles"][name] = {"enabled": True, "description": description, "base_url": endpoint, "voice": voice, "language": language, "default_output_directory": eccovox_default_output_directory(config, output), "readable_roots": eccovox_media_roots(config, readable), "writable_roots": eccovox_media_roots(config, writable)}
+            data["profiles"][name] = {"enabled": True, "description": description, "base_url": endpoint, "allow_private_network": allow_private_network, "voice": voice, "language": language, "default_output_directory": eccovox_default_output_directory(config, output), "readable_roots": eccovox_media_roots(config, readable), "writable_roots": eccovox_media_roots(config, writable)}
             try: config.save_eccovox(data); result(True, "Perfil EccoVox salvo no MCP.")
             except (McpConfigurationError, ValueError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil EccoVox", names, manage_eccovox_profile)

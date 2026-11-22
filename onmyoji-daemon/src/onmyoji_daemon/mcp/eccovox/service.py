@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 import secrets
 import tomllib
@@ -15,6 +16,25 @@ from ..artifacts import workspace
 ALLOWED_AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".mp4", ".ogg", ".opus", ".webm", ".flac"}
 ALLOWED_TTS_FORMATS = {"mp3", "wav", "opus", "flac"}
 CONTENT_TYPES = {"mp3": {"audio/mpeg", "audio/mp3"}, "wav": {"audio/wav", "audio/x-wav"}, "opus": {"audio/ogg", "audio/opus"}, "flac": {"audio/flac"}}
+PRIVATE_NETWORKS = tuple(ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+
+def valid_base_url(value: object, *, allow_private_network: bool = False) -> bool:
+    """Aceita loopback ou, quando autorizado, IP literal de rede privada."""
+    if not isinstance(value, str):
+        return False
+    parsed = parse.urlsplit(value.strip())
+    if parsed.scheme != "http" or not parsed.hostname or not parsed.port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username or parsed.password:
+        return False
+    if parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
+        return True
+    if not allow_private_network:
+        return False
+    try:
+        host = ip_address(parsed.hostname)
+    except ValueError:
+        return False
+    return any(host in network for network in PRIVATE_NETWORKS)
 
 
 class EccoVoxError(ValueError):
@@ -32,7 +52,7 @@ class _NoRedirect(request.HTTPRedirectHandler):
 
 
 class EccoVoxService:
-    """Executa STT e TTS somente contra um endpoint HTTP local configurado."""
+    """Executa STT e TTS contra loopback ou rede privada explicitamente autorizada."""
 
     def __init__(self, onmyoji_root: Path):
         self.root = onmyoji_root.resolve()
@@ -46,13 +66,12 @@ class EccoVoxService:
     def capabilities(self, profile_name: str) -> dict[str, Any]:
         """Consulta o catálogo público anunciado pelo runtime do perfil."""
         config = self._profile(profile_name)
-        return self.capabilities_at(config["base_url"], config["timeout"])
+        return self.capabilities_at(config["base_url"], config["timeout"], config["allow_private_network"])
 
     @classmethod
-    def capabilities_at(cls, base_url: str, timeout: int = 15) -> dict[str, Any]:
+    def capabilities_at(cls, base_url: str, timeout: int = 15, allow_private_network: bool = False) -> dict[str, Any]:
         """Consulta capacidades antes que um perfil MCP tenha sido salvo."""
-        parsed = parse.urlsplit(base_url)
-        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or not parsed.port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username or parsed.password:
+        if not valid_base_url(base_url, allow_private_network=allow_private_network):
             raise EccoVoxError("invalid_config", "Endpoint EccoVox inválido.")
         raw, content_type = cls._request({"base_url": base_url.rstrip("/"), "timeout": timeout}, "/v1/capabilities", None, None)
         if content_type != "application/json":
@@ -135,8 +154,8 @@ class EccoVoxService:
             raise EccoVoxError("profile_unavailable", "Perfil EccoVox indisponível.")
         try:
             base_url = str(profile["base_url"]).strip()
-            parsed = parse.urlsplit(base_url)
-            if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or not parsed.port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username or parsed.password:
+            allow_private_network = profile.get("allow_private_network", False)
+            if type(allow_private_network) is not bool or not valid_base_url(base_url, allow_private_network=allow_private_network):
                 raise ValueError
             timeout, max_audio, max_text = int(defaults["request_timeout_seconds"]), int(defaults["max_audio_bytes"]), int(defaults["max_text_characters"])
             readable = self._roots(profile["readable_roots"]); writable = self._roots(profile["writable_roots"])
@@ -166,7 +185,7 @@ class EccoVoxService:
             raise EccoVoxError("invalid_config", "Pasta padrão de saída do EccoVox inválida.") from exc
         if not any(output_directory.is_relative_to(root) for root in writable):
             raise EccoVoxError("invalid_config", "A pasta padrão de saída do EccoVox não está autorizada para escrita.")
-        return {"base_url": base_url.rstrip("/"), "timeout": timeout, "max_audio_bytes": max_audio, "max_text_characters": max_text, "voice": voice.strip() or None, "language": language.strip() or None, "default_output_directory": output_directory, "readable_roots": readable, "writable_roots": writable}
+        return {"base_url": base_url.rstrip("/"), "timeout": timeout, "max_audio_bytes": max_audio, "max_text_characters": max_text, "allow_private_network": allow_private_network, "voice": voice.strip() or None, "language": language.strip() or None, "default_output_directory": output_directory, "readable_roots": readable, "writable_roots": writable}
 
     def _default_output(self, config: dict[str, Any], media_format: str) -> Path:
         directory = config["default_output_directory"]

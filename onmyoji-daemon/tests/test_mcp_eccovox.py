@@ -7,9 +7,9 @@ from urllib.error import HTTPError
 
 import pytest
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
 from onmyoji_daemon.mcp.eccovox.tools import EccoVoxToolRegistry
-from onmyoji_daemon.mcp.eccovox.service import EccoVoxError, EccoVoxService
+from onmyoji_daemon.mcp.eccovox.service import EccoVoxError, EccoVoxService, valid_base_url
 
 
 def configured(root: Path) -> McpConfiguration:
@@ -68,6 +68,27 @@ def test_capabilities_are_read_from_the_local_runtime(monkeypatch):
     monkeypatch.setattr(EccoVoxService, "_request", lambda *_args: (json.dumps(payload).encode(), "application/json"))
 
     assert EccoVoxService.capabilities_at("http://127.0.0.1:8870") == payload
+
+
+def test_private_network_endpoint_requires_explicit_opt_in(tmp_path):
+    config = configured(tmp_path)
+    data = config.eccovox()
+    data["profiles"]["voz"]["base_url"] = "http://10.8.0.2:8870"
+
+    with pytest.raises(McpConfigurationError, match="Endpoint EccoVox"):
+        config.save_eccovox(data)
+
+    data["profiles"]["voz"]["allow_private_network"] = True
+    config.save_eccovox(data)
+
+    loaded = McpConfiguration(tmp_path).eccovox()["profiles"]["voz"]
+    assert loaded["allow_private_network"] is True
+    assert EccoVoxService(tmp_path)._profile("voz")["base_url"] == "http://10.8.0.2:8870"
+
+
+@pytest.mark.parametrize("endpoint", ["http://8.8.8.8:8870", "http://169.254.1.1:8870", "http://example.test:8870"])
+def test_private_network_opt_in_rejects_public_link_local_and_dns_endpoints(endpoint):
+    assert not valid_base_url(endpoint, allow_private_network=True)
 
 
 def test_synthesis_without_output_path_uses_profile_default_directory(tmp_path, monkeypatch):

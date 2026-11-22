@@ -19,6 +19,7 @@ from .google.configuration import empty_configuration as empty_google, render_co
 from .spotify.configuration import empty_configuration as empty_spotify, render_configuration as render_spotify, validate_configuration as validate_spotify
 from .email.configuration import empty_configuration as empty_email, render_configuration as render_email, validate_configuration as validate_email, validate_roots as validate_email_roots
 from .mercado.configuration import empty_configuration as empty_mercado, enabled_profiles as enabled_mercado, load_configuration as load_mercado, render_configuration as render_mercado, validate_configuration as validate_mercado
+from .eccovox.service import valid_base_url
 
 
 def omie_config_path(onmyoji_root: Path) -> Path:
@@ -896,7 +897,8 @@ class McpConfiguration:
             if not isinstance(profile.get("description"), str) or not 1 <= len(profile["description"].strip()) <= 240:
                 raise McpConfigurationError("Descrição do perfil EccoVox é obrigatória e deve ter até 240 caracteres.")
             base_url = profile.get("base_url")
-            if not isinstance(base_url, str) or not base_url.strip():
+            allow_private_network = profile.get("allow_private_network", False)
+            if type(allow_private_network) is not bool or not valid_base_url(base_url, allow_private_network=allow_private_network):
                 raise McpConfigurationError("Endpoint EccoVox inválido.")
             if not isinstance(profile.get("voice", ""), str) or len(str(profile.get("voice", ""))) > 120:
                 raise McpConfigurationError("Voz padrão do perfil EccoVox inválida.")
@@ -1027,7 +1029,7 @@ class McpConfiguration:
         defaults = data["defaults"]
         lines = ["schema_version = 1", "", "[defaults]", f"request_timeout_seconds = {defaults['request_timeout_seconds']}", f"max_audio_bytes = {defaults['max_audio_bytes']}", f"max_text_characters = {defaults['max_text_characters']}"]
         for name, profile in sorted(data["profiles"].items()):
-            lines += ["", f"[profiles.{name}]", f"enabled = {'true' if profile['enabled'] else 'false'}", f"description = {_quote(profile['description'])}", f"base_url = {_quote(profile['base_url'])}", f"voice = {_quote(profile.get('voice', ''))}", f"language = {_quote(profile.get('language', ''))}", f"default_output_directory = {_quote(profile.get('default_output_directory', ''))}", f"readable_roots = {_array(profile['readable_roots'])}", f"writable_roots = {_array(profile['writable_roots'])}"]
+            lines += ["", f"[profiles.{name}]", f"enabled = {'true' if profile['enabled'] else 'false'}", f"description = {_quote(profile['description'])}", f"base_url = {_quote(profile['base_url'])}", f"allow_private_network = {'true' if profile.get('allow_private_network', False) else 'false'}", f"voice = {_quote(profile.get('voice', ''))}", f"language = {_quote(profile.get('language', ''))}", f"default_output_directory = {_quote(profile.get('default_output_directory', ''))}", f"readable_roots = {_array(profile['readable_roots'])}", f"writable_roots = {_array(profile['writable_roots'])}"]
         return "\n".join(lines) + "\n"
 
     @staticmethod
