@@ -1,0 +1,84 @@
+# Plano de implementação da Web UI do Onmyōji
+
+A Web UI será um configurador local em PHP e CSS para a instância do Shikigami. Ela apresentará o estado real da instalação, do Codex e dos serviços, e incorporará por etapas as operações administrativas disponíveis nos setups de terminal. A meta de paridade é manter os contratos e resultados de cada operação, com fluxos adequados ao navegador.
+
+## Primeira entrega
+
+- Código em `Web UI/` na raiz do Onmyōji. Execute `php -S 127.0.0.1:8080 -t "Web UI/public"` na raiz. A prévia usa o servidor de desenvolvimento do PHP CLI no loopback e serve somente o diretório público da aplicação. [Servidor de desenvolvimento do PHP](https://www.php.net/manual/en/features.commandline.webserver.php)
+- Visão da instalação com identidade do Shikigami, workspace, modo do runtime Python e estado da configuração local. Quando o daemon estiver acessível, o diagnóstico consulta `list-services` no RPC local e mostra apenas o estado dos serviços. A interface carrega também quando o daemon está indisponível.
+- Visão do Codex com os valores registrados localmente, incluindo executável, modelo, esforço de raciocínio, sandbox, política de aprovação e diretórios adicionais. As verificações de login, catálogo e modelo integram a fase 2.
+- Lista de skills da instância e controles para habilitar e desabilitar a publicação das skills já registradas. A sincronização ocorre no próximo lançamento que atualiza as skills do workspace.
+- Navegação para os módulos das próximas fases com indicação explícita do que está planejado. Cada ação disponível executa uma operação real e apresenta resultado verificável.
+
+> [!NOTE]
+> A primeira entrega é o recorte de implementação deste plano. As fases seguintes registram o trabalho necessário para paridade. Conversas e um gateway adicional ficam adiados e aparecem somente na arquitetura visual futura.
+
+## Arquitetura e contratos
+
+- O PHP controla páginas, formulários, validações e coordenação das operações. Arquivos privados e diretórios da instância ficam fora do diretório público. A prévia usa como raiz da instância o diretório que contém `Web UI/` e resolve caminhos a partir dessa raiz. Requisições do navegador não escolhem a raiz nem os executáveis confiáveis.
+- A Web UI funciona sem chamar `setupOnmyoji.py`, `setupDaemon.py`, `setupMcp.py` ou `setupSkill.py`. O runtime Python continua atendendo o daemon, o MCP e seus serviços. Operações que dependem de Codex, supervisor, KeePassXC, Git ou serviços de integração usam seus contratos operacionais. Ausência de um contrato é uma lacuna da fase correspondente.
+- As configurações existentes seguem como fonte de verdade. Para cada campo, verificar sua origem, precedência, formato, valor padrão, validação e efeito no runtime. O setup usa `configs/onmyoji-system.toml` para a configuração da instância e aplica ao `config.toml` do Codex apenas os campos gerenciados. [Setup](../setup.md)
+- Alterações preservam campos e seções que a operação não administra. Uma gravação deve validar novamente o estado atual, tratar concorrência com o setup ou serviço e publicar o resultado completo ou preservar o estado anterior. Saídas transitórias, fixtures de execução, sessões do preview e staging da Web UI permanecem em `tmp/`. Estado operacional persistente segue o diretório já previsto para cada recurso.
+- Para `configs/shikigami/skills.toml`, manter `schema_version`, os campos `mode` e `source` e a convenção `managed_copy`. Confirmar que o identificador corresponde a uma skill registrada e sem conflito, validar o TOML publicado e alterar somente seu `enabled`. A leitura de metadados de skills não executa seus scripts. [Carregamento e gravação de estado de skills](../../setupOnmyoji.py#L1681)
+- As telas seguem o fluxo de [Interface dos scripts de setup](../setup-interface.md): destino de navegação tem identidade estável, formulários mostram o valor aplicado, cancelar volta ao contexto anterior e descarta alterações pendentes, e confirmações explicam o efeito. Diagnósticos, resultados e subetapas permanecem no fluxo em que foram acionados.
+
+## Fases de implementação
+
+| Fase | Escopo | Critério de aceite |
+| --- | --- | --- |
+| 1. Instalação, diagnóstico e skills | Preview, navegação, visão local da instância e do Codex, publicação de skills registradas | A aplicação abre no loopback, lê configurações existentes e deixa o estado da skill consistente para o próximo lançamento. Sem configuração, a interface indica o que falta. |
+| 2. Administração local da instância | Python, Codex, Git, daemon e administração do vault, conforme a matriz | Cada operação com escrita ou execução tem contrato delimitado. Windows e Linux exibem estado real e diferenças de disponibilidade, com confirmação e retorno verificável. |
+| 3. Perfis MCP em ondas | Formulários, habilitação, testes de conexão, fluxos OAuth e diagnósticos para as 21 entradas do menu | Uma onda só tem paridade quando reproduz a configuração, os diagnósticos, as validações, os efeitos operacionais e as recuperações que o setup oferece para suas integrações. |
+| Posterior. Conversas e gateway | Arquitetura visual para navegação e áreas de conversa | A implementação terá escopo próprio. Nenhum recurso de conversa ou gateway adicional depende da entrega do configurador. |
+
+### Administração local
+
+| Superfície | Base atual e paridade planejada |
+| --- | --- |
+| Python e instalação | Exibir a configuração do runtime único, modo global ou isolado, versão e disponibilidade. Em fase posterior, configurar o interpretador, verificar componentes e instalar ou reparar dependências com a identidade e as permissões exigidas. [Runtime Python](../runtime-python.md) |
+| Daemon | Consultar estado, prontidão e configuração. Implementar instalação e controle de processo ou serviço, atualização, diagnóstico e administração de Telegram, eventos, agendamentos, Mini Apps e publicação externa por operações explícitas do supervisor ou do SO. [Daemon](../daemon.md) |
+| Codex | Ler valores locais na primeira fase. Depois, identificar executáveis, verificar versão e login, autorizar pelo fluxo suportado, consultar modelos e esforços disponíveis, configurar workspace, sandbox e permissões e persistir só os campos gerenciados. Uma validação que abra um turno é ação separada e explícita. [Setup](../setup.md#convenção-de-scripts) |
+| KeePass | Criar ou associar KDBX, gerenciar perfil, executável, entradas permitidas, senha mestra e provedor, testar acesso e remover perfil. Recriação de cofre com validação, confirmação e restauração em caso de falha. Respeitar Windows Credential Manager, arquivo protegido no Linux e perfis Linux existentes baseados em comando. [Setup KeePass](../../onmyoji-daemon/setupMcp.py#L655) |
+| Git e atualização | Exibir estado local e remotos sanitizados. Depois, configurar identidade, acesso e remotos, validar sincronização e implementar atualização `upstream/main`, considerando alterações locais, stash ou commit, conflitos e retomada do serviço. [Setup Git](../../setupOnmyoji.py#L1167) |
+| Skills | Listar e ajustar a publicação das registradas na primeira fase. A futura configuração de cada skill depende de um contrato declarativo ou operacional específico. A descoberta de um `setupSkill.py` identifica uma skill sem transformar o script em ação web. [Setup das skills](../setup.md#protocolo-de-discovery-e-perfis) |
+
+### Perfis MCP por onda
+
+Usar o [menu MCP](../../onmyoji-daemon/setupMcp.py#L3033) como lista de referência. A base comum inclui listar, criar, editar, habilitar, desabilitar e remover perfis quando o setup oferece essas operações, selecionar referências do cofre e testar a preparação da integração. A tabela registra as diferenças que afetam o desenho das telas e a paridade.
+
+| Onda | Integrações | Operações e efeitos a preservar |
+| --- | --- | --- |
+| A. Perfis com credenciais | Todoist, Omie, Cloudflare, Forward Email e Notion | Perfil e entrada KeePass, campos de uso e teste específico. Cloudflare tem Zone ID padrão, Forward Email tem domínio padrão e Notion tem raízes de upload. |
+| B. Serviços locais e corporativos | EccoVox, AWS, MySQL, SSH, BIS2CMD e BIS10CMD | EccoVox com capacidades, mídia, padrão de saída e autorização explícita para IP privado. AWS com região, conta esperada, CLI e raízes. MySQL com host, banco, socket, scripts e modo de comandos do cliente. SSH com confirmação da chave do host e transferência por raízes. BIS2CMD e BIS10CMD com JAR, diretório, rede e credenciais, incluindo renomeação no BIS2CMD e referências JNDI/BIS10 separadas no BIS10CMD. |
+| C. Consentimento e serviços monitorados | Google, Spotify, BTG Empresas, E-mail e Mercado Livre/Mercado Pago | Google e Spotify usam consentimento local. BTG e Mercado usam o broker remoto com início, consulta e cancelamento e mantêm regras próprias de vínculo. BTG tem descoberta de conta, limites e consulta do monitor. E-mail administra recebimento IMAP/POP3, envio SMTP, pastas, raízes, autenticação local ou remota e checagem agendada. Mercado mantém catálogos de aplicativos, vínculos, módulos e modos de autenticação por provedor. |
+| D. Dados e documentos | Memória, Tabelas de dados, PDF, OCR e Excel | Memória com limite e administração de instruções. Tabelas com descoberta, instalação, atualização, habilitação e verificação de schemas. Documentos com perfis, raízes, limites e retenção, diagnóstico dos motores de PDF e OCR, e diagnóstico do Excel desktop e de bibliotecas. |
+
+#### Persistência e integrações do MCP
+
+- O [contrato MCP de configuração](../../onmyoji-daemon/src/onmyoji_daemon/mcp/configuration.py#L107) diferencia `profiles`, `accounts`, `applications`, valores padrão e versões por integração. Cada implementação deve validar seu formato e preservar as referências. As alterações pedem reconciliação do registro MCP do Codex no próximo ponto seguro. [Reconciliação](../../onmyoji-daemon/src/onmyoji_daemon/mcp/reconciliation.py#L63)
+- A Web UI guarda referências, e as credenciais permanecem no KDBX. Deve respeitar os campos já usados pelas integrações, raízes de entrada permitidas, provedor e identidade do sistema operacional. Teste de acesso e diagnóstico retornam presença e estado operacional. Os fluxos OAuth preservam confirmação, sessão, expiração, vínculo com o perfil e exclusividade da troca. Reutilizar os endpoints do broker onde houver suporte. O consentimento local exige um desenho específico de callback para o navegador do operador. [KeePass](../../onmyoji-daemon/src/onmyoji_daemon/mcp/credentials/keepass.py#L58) · [OAuth remoto](../integrations/mcp-oauth.md)
+- Salvar E-mail coordena a configuração, os agendamentos derivados e a restauração dos dois se um falhar. Salvar BTG deve arbitrar a concorrência com o callback que persiste a conta descoberta. Consultas de monitor não expõem ações de pagamento. Memória e Tabelas de dados usam contratos de índice, migração e persistência além do TOML. [Configuração MCP](../../onmyoji-daemon/src/onmyoji_daemon/mcp/configuration.py#L243) · [BTG](../../onmyoji-daemon/docs/mcp-btg.md) · [Memória](../../onmyoji-daemon/docs/mcp-memory.md) · [Tabelas](../../onmyoji-daemon/docs/mcp-data-tables.md)
+- O servidor MCP atual atende Codex via `stdio`. Suas operações existentes podem ser reaproveitadas quando correspondem ao contrato da ação. Diagnóstico, consentimento e operações do serviço devem ser chamados por uma interface delimitada. Dependências especializadas como Excel desktop, Tesseract, OCR avançado e JARs permanecem com seus runtimes atuais. [Servidor MCP](../../onmyoji-daemon/src/onmyoji_daemon/mcp/server.py#L180)
+
+## Segurança e operação
+
+- A prévia confia no operador da própria máquina e exige conexão direta via loopback e cabeçalho de host local. Toda mutação exige POST e token CSRF vinculado à sessão. Antes de expor a interface para outras máquinas, exigir autenticação, autorização, expiração de sessão e HTTPS.
+- Formulários e respostas exibem apenas os dados necessários para operar. Não retornar credenciais, tokens, senha mestra, conteúdo do cofre, argumentos sensíveis, saída bruta de processos ou rastros de exceção. Segredos não vão para URL, sessão, logs ou mensagens de erro.
+- Validar caminhos e alvos após resolução, incluindo links simbólicos, diretórios da instância, workspace e raízes permitidas de cada integração. Executar apenas operações definidas com executável e argumentos delimitados. Aplicar limites de tempo e saída e diferenciar indisponibilidade, recusa e falha.
+- Concorrência deve ser tratada em relação a outra aba, ao setup de terminal e aos serviços que também escrevem. Preservar a última versão válida e detectar formulário desatualizado. Evitar confirmar um efeito até reler o estado ou receber a confirmação do componente responsável.
+
+> [!NOTE]
+> Na prévia, o leitor aceita o formato TOML de uma linha produzido pelo setup. A Web UI serializa suas próprias gravações e recusa um formulário cuja revisão mudou. Para editar o catálogo pelo setup Python, termine a edição na Web UI antes de abrir o mesmo catálogo no terminal. Um bloqueio compartilhado entre os dois configuradores faz parte da paridade.
+
+## Validação e aceite
+
+| Verificação | Resultado esperado |
+| --- | --- |
+| Windows e Linux | Preview via PHP CLI, inicialização em loopback, caminhos com espaços e acentos, leitura de instâncias existentes e ausentes, permissões insuficientes e estados específicos de cada SO. |
+| Compatibilidade TOML | Fixtures compartilhadas entre PHP e Python com valores padrão, esquema atual e dados existentes, campos desconhecidos, tabelas vazias, UTF-8 sem BOM e entradas inválidas. Cada leitor consome a saída do outro sem perda dos dados administrados. |
+| Segurança | Docroot sem arquivos privados, sessão autenticada, expiração, CSRF inválido, caminho fora das raízes, entrada de comando indevida e ausência de segredos em HTML, URLs, logs e erros. |
+| Escrita e concorrência | Alteração de uma skill real na fixture, leitura pelo contrato Python, verificação de conflito de ID e versão desatualizada, falha de escrita, recuperação e preservação das demais configurações. Acrescentar cenários de callback, monitor e reconciliação conforme as ondas. |
+| Interface | Navegação, teclado, foco visível, rótulos, cancelamento, mensagens e formulários utilizáveis de 320 px a 4K. Testar em pelo menos uma largura móvel e uma de desktop para cada entrega de fluxo. |
+| Paridade por fase | Comparar os mesmos cenários no setup vigente e na Web UI, usando integrações simuladas para efeitos externos. Registrar interfaces operacionais inexistentes e capacidades que dependem do ambiente. |
+
+Manter validação local na raiz do repositório, com arquivos de execução em `tmp/`. Para checks Python, usar `python -B -m pytest`. A revisão da primeira entrega deve comprovar que a UI abre sem executar os setups Python e que a única escrita de configuração oferecida inicialmente é o estado de publicação das skills registradas.

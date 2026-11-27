@@ -1,0 +1,200 @@
+<?php
+declare(strict_types=1);
+
+$escape = static fn (mixed $value): string => htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$sectionUrl = static fn (string $id): string => '?section=' . rawurlencode($id);
+
+$icon = static function (string $name): string {
+    $path = match ($name) {
+        'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
+        'instance' => '<path d="m12 3 8.5 4.7v8.6L12 21l-8.5-4.7V7.7L12 3Z"/><path d="m3.5 7.7 8.5 4.8 8.5-4.8M12 12.5V21m-4.2-15.6 8.4 4.7"/>',
+        'code' => '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/>',
+        'terminal' => '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+        'server' => '<rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.2h.1m0 9.6H7m4-9.6h6m-6 9.6h6"/>',
+        'plug' => '<path d="M9 3.5v5m6-5v5M7 8.5h10V11a5 5 0 0 1-5 5h0a5 5 0 0 1-5-5Zm5 7.5v4.5M5 8.5h14"/>',
+        'skills' => '<path d="m12 2.8 2.1 6.1 6.1 2.1-6.1 2.1-2.1 6.1-2.1-6.1L3.8 11l6.1-2.1Zm6 14.2h4m-2-2v4M3 4h4M5 2v4"/>',
+        'git' => '<circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="7" r="2"/><path d="M7 7v10m0-3a10 10 0 0 0 10-5"/>',
+        'vault' => '<rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5m-4 4v2"/>',
+        'globe' => '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.1" ry="9"/><path d="M3 12h18"/>',
+        'telegram' => '<path d="m3 10 18-6-4 16-6-5-3 3v-5L3 10Zm5 3 13-9m-10 11 10-11"/>',
+        'schedule' => '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>',
+        'chat' => '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9.4 11.5h.1m3 0h.1m3 0h.1"/>',
+        'settings' => '<path d="M10 4h4l.6 2.4 1.7 1 2.4-.7 2 3.5-1.8 1.7v2l1.8 1.7-2 3.4-2.4-.7-1.7 1L14 22h-4l-.6-2.7-1.7-1-2.4.7-2-3.4 1.8-1.7v-2l-1.8-1.7 2-3.5 2.4.7 1.7-1L10 4Z" transform="translate(1 .3) scale(.92)"/><circle cx="12" cy="12.25" r="2.75"/>',
+        'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
+        'check' => '<circle cx="12" cy="12" r="9"/><path d="m8.4 12 2.4 2.4 4.8-4.8"/>',
+        'alert' => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
+        'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
+        'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
+        'chevron' => '<path d="m7 10 5 5 5-5"/>',
+        'menu' => '<path d="M4 6.5h16m-16 5.5h16m-16 5.5h16"/>',
+        'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
+        default => '<path d="m12 3.5 9 5-9 5-9-5 9-5Zm-8.8 8.6 8.8 5 8.8-5m-17.6 4 8.8 5 8.8-5"/>',
+    };
+
+    return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
+};
+
+$isChat = $section === 'conversas';
+$current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
+$settingsHome = (string) (array_key_first(array_diff_key($sections, ['conversas' => true])) ?? $section);
+$navigationGroups = [];
+foreach ($sections as $id => $item) {
+    if ($id !== 'conversas') {
+        $navigationGroups[$item['group']][] = [$id, $item];
+    }
+}
+
+$renderNavigation = static function () use ($navigationGroups, $section, $escape, $sectionUrl, $icon): void {
+    foreach ($navigationGroups as $group => $items) : ?>
+        <div class="navigation-group">
+            <p><?= $escape($group) ?></p>
+            <ul>
+                <?php foreach ($items as [$id, $item]) : ?>
+                    <li>
+                        <a class="section-link" href="<?= $escape($sectionUrl($id)) ?>"<?= $id === $section ? ' aria-current="page"' : '' ?>>
+                            <?= $icon($item['icon']) ?>
+                            <span><?= $escape($item['label']) ?></span>
+                        </a>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+    <?php endforeach;
+};
+?>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0b101c">
+    <title><?= $escape($current['label']) ?> · Onmyōji</title>
+    <link rel="icon" type="image/png" href="?asset=logo">
+    <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main-content">Ir para o conteúdo</a>
+<div class="shell">
+    <header class="app-header">
+        <a class="brand" href="<?= $escape($sectionUrl($settingsHome)) ?>">
+            <img src="?asset=logo" alt="" width="38" height="38">
+            <span>Onmyōji</span>
+        </a>
+        <div class="instance">
+            <span class="instance-name" title="<?= $escape($workspaceTitle) ?>"><?= $escape($workspaceTitle) ?></span>
+            <span class="instance-divider" aria-hidden="true"></span>
+            <span class="instance-status"><?= $icon('activity') ?><?= $escape($installation) ?></span>
+        </div>
+    </header>
+
+    <nav class="app-rail" aria-label="Áreas do Onmyōji">
+        <a class="rail-link" href="<?= $escape($sectionUrl('conversas')) ?>" aria-label="Conversas" title="Conversas"<?= $isChat ? ' aria-current="page"' : '' ?>>
+            <?= $icon('chat') ?>
+            <span>Conversas</span>
+        </a>
+        <a class="rail-link" href="<?= $escape($sectionUrl($settingsHome)) ?>" aria-label="Configurações" title="Configurações"<?= $isChat ? '' : ' aria-current="true"' ?>>
+            <?= $icon('settings') ?>
+            <span>Configurações</span>
+        </a>
+    </nav>
+
+    <aside class="sidebar" aria-label="<?= $isChat ? 'Threads' : 'Configurações' ?>">
+        <div class="sidebar-title"><?= $isChat ? 'Threads' : 'Configurações' ?></div>
+        <?php if (!$isChat) : ?>
+            <nav class="section-navigation" aria-label="Seções de configuração">
+                <?php $renderNavigation(); ?>
+            </nav>
+            <details class="mobile-navigation">
+                <summary><?= $icon('menu') ?><span>Seções de configuração</span><?= $icon('chevron') ?></summary>
+                <nav aria-label="Seções de configuração">
+                    <?php $renderNavigation(); ?>
+                </nav>
+            </details>
+        <?php endif; ?>
+        <footer class="sidebar-footer"><span>Versão da base</span><span><?= $escape($version) ?></span></footer>
+    </aside>
+
+    <main class="workspace<?= $isChat ? ' workspace-chat' : '' ?>" id="main-content" tabindex="-1">
+        <div class="workspace-header">
+            <span class="section-icon"><?= $icon($current['icon']) ?></span>
+            <h1><?= $escape($current['label']) ?></h1>
+            <?php if (!$enabled) : ?>
+                <span class="planned-status"><?= $icon('clock') ?>Planejado</span>
+            <?php endif; ?>
+        </div>
+
+        <?php if ($message !== null) : ?>
+            <?php $isError = $message['kind'] === 'error'; ?>
+            <div class="notice <?= $isError ? 'notice-error' : 'notice-success' ?>" role="<?= $isError ? 'alert' : 'status' ?>">
+                <?= $icon($isError ? 'alert' : 'check') ?>
+                <span><?= $escape($message['text']) ?></span>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($enabled && $summary !== []) : ?>
+            <dl class="summary-grid" aria-label="Resumo">
+                <?php foreach ($summary as $entry) : ?>
+                    <div class="summary-card">
+                        <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>
+                        <dd><?= $escape($entry['value']) ?></dd>
+                    </div>
+                <?php endforeach; ?>
+            </dl>
+        <?php endif; ?>
+
+        <div class="workspace-panels">
+            <?php if ($details !== []) : ?>
+                <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
+                    <header class="panel-header">
+                        <?= $icon($enabled ? 'file' : 'layers') ?>
+                        <h2 id="details-title"><?= $enabled ? 'Estado atual' : 'Operações previstas' ?></h2>
+                    </header>
+                    <?php if ($enabled) : ?>
+                        <dl class="detail-list">
+                            <?php foreach ($details as $entry) : ?>
+                                <div class="detail-row">
+                                    <dt><?= $escape($entry['label']) ?></dt>
+                                    <dd><?= $escape($entry['value']) ?></dd>
+                                </div>
+                            <?php endforeach; ?>
+                        </dl>
+                    <?php else : ?>
+                        <ul class="detail-list operation-list">
+                            <?php foreach ($details as $entry) : ?>
+                                <li class="detail-row"><?= $escape($entry['label']) ?></li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                </section>
+            <?php endif; ?>
+
+            <?php if ($enabled) : ?>
+                <?php foreach ($forms as $form) : ?>
+                    <?php $formId = 'form-' . $form['id']; ?>
+                    <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>">
+                        <header class="panel-header">
+                            <?= $icon('sliders') ?>
+                            <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
+                        </header>
+                        <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                        <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
+                        <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
+                        <div class="form-fields">
+                            <?php foreach ($form['fields'] as $field) : ?>
+                                <?php $fieldId = $formId . '-' . $field['name']; ?>
+                                <label class="switch-field" for="<?= $escape($fieldId) ?>">
+                                    <span><?= $escape($field['label']) ?></span>
+                                    <input type="checkbox" role="switch" id="<?= $escape($fieldId) ?>" name="<?= $escape($field['name']) ?>" value="1"<?= $field['value'] ? ' checked' : '' ?>>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <footer class="form-footer"><button class="primary-button" type="submit">Salvar</button></footer>
+                    </form>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </div>
+    </main>
+</div>
+</body>
+</html>
