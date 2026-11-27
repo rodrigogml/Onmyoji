@@ -1,10 +1,10 @@
 # Plano de implementação da Web UI do Onmyōji
 
-A Web UI será um configurador local em PHP e CSS para a instância do Shikigami. Ela apresentará o estado real da instalação, do Codex e dos serviços, e incorporará por etapas as operações administrativas disponíveis nos setups de terminal. A meta de paridade é manter os contratos e resultados de cada operação, com fluxos adequados ao navegador.
+A Web UI será um configurador em PHP e CSS para a instância do Shikigami. Ela apresentará o estado real da instalação, do Codex e dos serviços, e incorporará por etapas as operações administrativas disponíveis nos setups de terminal. A meta de paridade é manter os contratos e resultados de cada operação, com fluxos adequados ao navegador.
 
 ## Primeira entrega
 
-- Código em `Web UI/` na raiz do Onmyōji. Execute `php -S 127.0.0.1:8080 -t "Web UI/public"` na raiz. A prévia usa o servidor de desenvolvimento do PHP CLI no loopback e serve somente o diretório público da aplicação. [Servidor de desenvolvimento do PHP](https://www.php.net/manual/en/features.commandline.webserver.php)
+- Código em `webui/` na raiz do Onmyōji. O servidor de desenvolvimento do PHP CLI serve somente o diretório `webui/public`. [Servidor de desenvolvimento do PHP](https://www.php.net/manual/en/features.commandline.webserver.php)
 - Visão da instalação com identidade do Shikigami, workspace, modo do runtime Python e estado da configuração local. Quando o daemon estiver acessível, o diagnóstico consulta `list-services` no RPC local e mostra apenas o estado dos serviços. A interface carrega também quando o daemon está indisponível.
 - Visão do Codex com os valores registrados localmente, incluindo executável, modelo, esforço de raciocínio, sandbox, política de aprovação e diretórios adicionais. As verificações de login, catálogo e modelo integram a fase 2.
 - Lista de skills da instância e controles para habilitar e desabilitar a publicação das skills já registradas. A sincronização ocorre no próximo lançamento que atualiza as skills do workspace.
@@ -13,9 +13,25 @@ A Web UI será um configurador local em PHP e CSS para a instância do Shikigami
 > [!NOTE]
 > A primeira entrega é o recorte de implementação deste plano. As fases seguintes registram o trabalho necessário para paridade. Conversas e um gateway adicional ficam adiados e aparecem somente na arquitetura visual futura.
 
+### Iniciar a prévia
+
+Para acessar pela rede local, execute a partir da raiz do Onmyōji no PowerShell:
+
+```powershell
+.\webui\start.ps1
+```
+
+O script abre `0.0.0.0:666`. Acesse `http://<IP-da-máquina>:666` e informe o usuário `onmyoji` e a senha aleatória mostrada no console. A senha vale para aquela execução. Essa modalidade usa HTTP Basic sobre HTTP e se destina a uma rede confiável, pois o tráfego e as credenciais circulam sem criptografia.
+
+Para acesso no próprio computador, execute o servidor manualmente na raiz e abra `http://127.0.0.1:8080`:
+
+```powershell
+php -S 127.0.0.1:8080 -t webui/public
+```
+
 ## Arquitetura e contratos
 
-- O PHP controla páginas, formulários, validações e coordenação das operações. Arquivos privados e diretórios da instância ficam fora do diretório público. A prévia usa como raiz da instância o diretório que contém `Web UI/` e resolve caminhos a partir dessa raiz. Requisições do navegador não escolhem a raiz nem os executáveis confiáveis.
+- O PHP controla páginas, formulários, validações e coordenação das operações. Arquivos privados e diretórios da instância ficam fora do diretório público. A prévia usa como raiz da instância o diretório que contém `webui/` e resolve caminhos a partir dessa raiz. Requisições do navegador não escolhem a raiz nem os executáveis confiáveis.
 - A Web UI funciona sem chamar `setupOnmyoji.py`, `setupDaemon.py`, `setupMcp.py` ou `setupSkill.py`. O runtime Python continua atendendo o daemon, o MCP e seus serviços. Operações que dependem de Codex, supervisor, KeePassXC, Git ou serviços de integração usam seus contratos operacionais. Ausência de um contrato é uma lacuna da fase correspondente.
 - As configurações existentes seguem como fonte de verdade. Para cada campo, verificar sua origem, precedência, formato, valor padrão, validação e efeito no runtime. O setup usa `configs/onmyoji-system.toml` para a configuração da instância e aplica ao `config.toml` do Codex apenas os campos gerenciados. [Setup](../setup.md)
 - Alterações preservam campos e seções que a operação não administra. Uma gravação deve validar novamente o estado atual, tratar concorrência com o setup ou serviço e publicar o resultado completo ou preservar o estado anterior. Saídas transitórias, fixtures de execução, sessões do preview e staging da Web UI permanecem em `tmp/`. Estado operacional persistente segue o diretório já previsto para cada recurso.
@@ -26,7 +42,7 @@ A Web UI será um configurador local em PHP e CSS para a instância do Shikigami
 
 | Fase | Escopo | Critério de aceite |
 | --- | --- | --- |
-| 1. Instalação, diagnóstico e skills | Preview, navegação, visão local da instância e do Codex, publicação de skills registradas | A aplicação abre no loopback, lê configurações existentes e deixa o estado da skill consistente para o próximo lançamento. Sem configuração, a interface indica o que falta. |
+| 1. Instalação, diagnóstico e skills | Prévia, navegação, visão local da instância e do Codex, publicação de skills registradas | A aplicação abre no loopback ou, pelo script, na rede local com autenticação HTTP Basic. Ela lê configurações existentes e deixa o estado da skill consistente para o próximo lançamento. Sem configuração, a interface indica o que falta. |
 | 2. Administração local da instância | Python, Codex, Git, daemon e administração do vault, conforme a matriz | Cada operação com escrita ou execução tem contrato delimitado. Windows e Linux exibem estado real e diferenças de disponibilidade, com confirmação e retorno verificável. |
 | 3. Perfis MCP em ondas | Formulários, habilitação, testes de conexão, fluxos OAuth e diagnósticos para as 21 entradas do menu | Uma onda só tem paridade quando reproduz a configuração, os diagnósticos, as validações, os efeitos operacionais e as recuperações que o setup oferece para suas integrações. |
 | Posterior. Conversas e gateway | Arquitetura visual para navegação e áreas de conversa | A implementação terá escopo próprio. Nenhum recurso de conversa ou gateway adicional depende da entrega do configurador. |
@@ -62,7 +78,7 @@ Usar o [menu MCP](../../onmyoji-daemon/setupMcp.py#L3033) como lista de referên
 
 ## Segurança e operação
 
-- A prévia confia no operador da própria máquina e exige conexão direta via loopback e cabeçalho de host local. Toda mutação exige POST e token CSRF vinculado à sessão. Antes de expor a interface para outras máquinas, exigir autenticação, autorização, expiração de sessão e HTTPS.
+- A prévia manual exige conexão direta via loopback e cabeçalho de host local. Na prévia de rede, a senha HTTP Basic fica restrita ao processo durante a execução. Toda mutação exige POST e token CSRF vinculado à sessão. O acesso operacional fora da rede confiável depende de uma entrega posterior com HTTPS, identidade individual do operador, autorização por operação e expiração de sessão.
 - Formulários e respostas exibem apenas os dados necessários para operar. Não retornar credenciais, tokens, senha mestra, conteúdo do cofre, argumentos sensíveis, saída bruta de processos ou rastros de exceção. Segredos não vão para URL, sessão, logs ou mensagens de erro.
 - Validar caminhos e alvos após resolução, incluindo links simbólicos, diretórios da instância, workspace e raízes permitidas de cada integração. Executar apenas operações definidas com executável e argumentos delimitados. Aplicar limites de tempo e saída e diferenciar indisponibilidade, recusa e falha.
 - Concorrência deve ser tratada em relação a outra aba, ao setup de terminal e aos serviços que também escrevem. Preservar a última versão válida e detectar formulário desatualizado. Evitar confirmar um efeito até reler o estado ou receber a confirmação do componente responsável.
@@ -74,9 +90,9 @@ Usar o [menu MCP](../../onmyoji-daemon/setupMcp.py#L3033) como lista de referên
 
 | Verificação | Resultado esperado |
 | --- | --- |
-| Windows e Linux | Preview via PHP CLI, inicialização em loopback, caminhos com espaços e acentos, leitura de instâncias existentes e ausentes, permissões insuficientes e estados específicos de cada SO. |
+| Windows e Linux | Prévia manual via PHP CLI no loopback, caminhos com espaços e acentos, leitura de instâncias existentes e ausentes, permissões insuficientes e estados específicos de cada SO. Validar também o script PowerShell em Windows, com acesso pela rede local na porta 666. |
 | Compatibilidade TOML | Fixtures compartilhadas entre PHP e Python com valores padrão, esquema atual e dados existentes, campos desconhecidos, tabelas vazias, UTF-8 sem BOM e entradas inválidas. Cada leitor consome a saída do outro sem perda dos dados administrados. |
-| Segurança | Docroot sem arquivos privados, sessão autenticada, expiração, CSRF inválido, caminho fora das raízes, entrada de comando indevida e ausência de segredos em HTML, URLs, logs e erros. |
+| Segurança | Docroot sem arquivos privados, bloqueio da prévia de rede para credenciais ausentes ou inválidas, credencial nova a cada início, rejeição de CSRF inválido, caminho fora das raízes e entrada de comando indevida. A senha da prévia aparece apenas no console de inicialização. Validar expiração e autorização individual quando essas capacidades forem entregues. |
 | Escrita e concorrência | Alteração de uma skill real na fixture, leitura pelo contrato Python, verificação de conflito de ID e versão desatualizada, falha de escrita, recuperação e preservação das demais configurações. Acrescentar cenários de callback, monitor e reconciliação conforme as ondas. |
 | Interface | Navegação, teclado, foco visível, rótulos, cancelamento, mensagens e formulários utilizáveis de 320 px a 4K. Testar em pelo menos uma largura móvel e uma de desktop para cada entrega de fluxo. |
 | Paridade por fase | Comparar os mesmos cenários no setup vigente e na Web UI, usando integrações simuladas para efeitos externos. Registrar interfaces operacionais inexistentes e capacidades que dependem do ambiente. |

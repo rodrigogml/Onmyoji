@@ -4,13 +4,9 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__, 2);
 
-// A prévia local exige acesso direto via loopback. Uma instalação remota precisa de identidade própria.
-if (PHP_SAPI !== 'cli-server'
-    || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
-    || !preg_match('/\A(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\z/i', $_SERVER['HTTP_HOST'] ?? '')
-    || isset($_SERVER['HTTP_FORWARDED']) || isset($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+if (PHP_SAPI !== 'cli-server' || isset($_SERVER['HTTP_FORWARDED']) || isset($_SERVER['HTTP_X_FORWARDED_FOR'])) {
     http_response_code(403);
-    exit('Acesso restrito à prévia local.');
+    exit('A prévia exige conexão direta.');
 }
 
 header('Content-Type: text/html; charset=UTF-8');
@@ -23,6 +19,21 @@ $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
 if (!in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
+}
+
+// O lançador cria uma senha de uso temporário para a escuta em rede.
+$networkPassword = getenv('ONMYOJI_WEBUI_PASSWORD', true);
+if ($networkPassword !== false && $networkPassword !== '') {
+    if (($_SERVER['PHP_AUTH_USER'] ?? '') !== 'onmyoji'
+        || !hash_equals($networkPassword, $_SERVER['PHP_AUTH_PW'] ?? '')) {
+        header('WWW-Authenticate: Basic realm="Onmyoji"');
+        http_response_code(401);
+        exit('Use a senha exibida pelo lançador.');
+    }
+} elseif (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+    || !preg_match('/\A(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\z/i', $_SERVER['HTTP_HOST'] ?? '')) {
+    http_response_code(403);
+    exit('Acesso restrito à prévia local.');
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
@@ -39,7 +50,7 @@ if (isset($_GET['asset'])) {
         exit;
     }
     header('Content-Type: image/png');
-    header('Cache-Control: public, max-age=3600');
+    header('Cache-Control: private, max-age=3600');
     if ($method === 'GET') {
         readfile($logo);
     }

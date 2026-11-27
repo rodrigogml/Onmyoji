@@ -23,8 +23,8 @@
 !/etc/ID Visual/logo.png
 !/onmyoji-daemon/
 !/onmyoji-daemon/**
-!/Web UI/
-!/Web UI/**
+!/webui/
+!/webui/**
 !/tests/
 !/tests/**
 
