@@ -40,6 +40,8 @@ php -S 127.0.0.1:8080 -t webui/public
 
 ## Fases de implementação
 
+A personalização de cores e logotipo por Shikigami segue o [plano de aparência da Web UI](web-ui-aparencia.md).
+
 | Fase | Escopo | Critério de aceite |
 | --- | --- | --- |
 | 1. Instalação, diagnóstico e skills | Prévia, navegação, visão local da instância e do Codex, publicação de skills registradas | A aplicação abre no loopback ou, pelo script, na rede local com autenticação HTTP Basic. Ela lê configurações existentes e deixa o estado da skill consistente para o próximo lançamento. Sem configuração, a interface indica o que falta. |
