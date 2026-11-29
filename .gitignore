@@ -7,6 +7,7 @@
 !/README.md
 !/*.proposed.md
 !/setupOnmyoji.py
+!/setupInitial.py
 !/bootstrapShikigami.py
 !/pytest.ini
 !/conftest.py
@@ -18,6 +19,8 @@
 !/shikigami-agents/*.toml
 !/docs/
 !/docs/**
+!/draft/
+!/draft/instalacao-web.md
 !/etc/
 !/etc/ID Visual/
 !/etc/ID Visual/logo.png

@@ -35,5 +35,10 @@
 !/configs/
 !/configs/**
 
+# Estado de instalação, conta operacional e publicação local de skills
+/configs/onmyoji-system.toml
+/configs/shikigami/skills.toml
+/configs/shikigami/linux-execution.json
+
 # Segredos locais de desbloqueio nunca são versionáveis
 /configs/mcp/secrets/

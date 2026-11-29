@@ -18,8 +18,13 @@ if hasattr(sys.stderr, "reconfigure"):
 
 DEFAULT_UPSTREAM_URL = "https://github.com/rodrigogml/Onmyoji.git"
 TEMPLATE_DIRECTORY = Path("shikigami-template")
+SETUP_WEB_CONTINUE_CONSOLE = 10
 PROTECTED_FILES = ("README.md", "AGENTS.md", ".gitignore", "instructions.md", "environment.toml")
-UPSTREAM_SETUP_FILES = ("setupOnmyoji.py", "bootstrapShikigami.py", "onmyoji-daemon/setupDaemon.py", "onmyoji-daemon/setupMcp.py")
+UPSTREAM_SETUP_FILES = (
+    "setupOnmyoji.py", "setupInitial.py", "bootstrapShikigami.py",
+    "onmyoji-daemon/setupDaemon.py", "onmyoji-daemon/setupMcp.py",
+    "webui/start_setup.py", "webui/setup_router.php", "webui/public/setup.php",
+)
 WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{number}" for number in range(1, 10)), *(f"LPT{number}" for number in range(1, 10))}
 TEXT_LOGO = """⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡀⣚⡀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
@@ -183,34 +188,43 @@ def configure_identity(repository: Path, ask: Callable[[str], str]) -> None:
         git(["config", field, value], cwd=repository)
 
 
-def write_initial_configuration(repository: Path, name: str) -> None:
-    """Registra a identidade escolhida para que o setup a ofereça como padrão."""
+def write_initial_configuration(repository: Path, name: str, workspace_directory: Path) -> None:
+    """Registra a identidade e o workspace para retomar a configuração nos dois canais."""
     path = repository / "configs" / "onmyoji-system.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = "\n".join(("schema_version = 1", "", "[shikigami]", f"identity = {json.dumps(name, ensure_ascii=False)}", "installed = false", ""))
+    identity = json.dumps(name, ensure_ascii=False)
+    workspace = json.dumps(str(workspace_directory.resolve()), ensure_ascii=False)
+    content = f"schema_version = 1\n\n[shikigami]\nidentity = {identity}\ninstalled = false\n\n[codex]\nproject_directory = {workspace}\n"
     path.write_text(content, encoding="utf-8", newline="\n")
+
+
+def require_prerequisites() -> None:
+    """Confirma o Python inicial e o Git antes de criar os diretórios."""
+    if sys.version_info < (3, 11):
+        raise BootstrapError("Use Python 3.11 ou superior para criar e configurar a instância.")
+    git(["--version"], capture=True)
 
 
 def create_instance(name: str, instance_directory: Path, workspace_directory: Path, upstream_url: str, origin_url: str | None, ask: Callable[[str], str]) -> None:
     """Clona a base, aplica a identidade inicial e opcionalmente publica no origin vazio."""
+    require_prerequisites()
+    if os.path.normcase(str(instance_directory.resolve())) == os.path.normcase(str(workspace_directory.resolve())):
+        raise BootstrapError("A pasta da instância e a pasta de trabalho precisam ser diferentes.")
     require_new_directory(instance_directory, "A pasta da instância")
     require_new_directory(workspace_directory, "A pasta de trabalho")
     if origin_url and not remote_is_empty(origin_url):
         raise BootstrapError("O repositório origin já contém conteúdo. Configure essa migração manualmente para tratar conflitos.")
     git(["clone", "--origin", "upstream", "--branch", "main", upstream_url, str(instance_directory)])
-    try:
-        workspace_directory.mkdir()
-        copy_template(instance_directory / TEMPLATE_DIRECTORY, instance_directory, {"{{SHIKIGAMI_NAME}}": name, "{{SHIKIGAMI_ID}}": identifier_for(name)})
-        write_initial_configuration(instance_directory, name)
-        configure_identity(instance_directory, ask)
-        configure_merge_protection(instance_directory)
-        git(["add", "--", *PROTECTED_FILES], cwd=instance_directory)
-        git(["commit", "-m", f"Cria a instância {name}"], cwd=instance_directory)
-        if origin_url:
-            git(["remote", "add", "origin", origin_url], cwd=instance_directory)
-            git(["push", "-u", "origin", "main"], cwd=instance_directory)
-    except Exception:
-        raise
+    workspace_directory.mkdir()
+    copy_template(instance_directory / TEMPLATE_DIRECTORY, instance_directory, {"{{SHIKIGAMI_NAME}}": name, "{{SHIKIGAMI_ID}}": identifier_for(name)})
+    write_initial_configuration(instance_directory, name, workspace_directory)
+    configure_identity(instance_directory, ask)
+    configure_merge_protection(instance_directory)
+    git(["add", "--", *PROTECTED_FILES], cwd=instance_directory)
+    git(["commit", "-m", f"Cria a instância {name}"], cwd=instance_directory)
+    if origin_url:
+        git(["remote", "add", "origin", origin_url], cwd=instance_directory)
+        git(["push", "-u", "origin", "main"], cwd=instance_directory)
 
 
 def clear_screen() -> None:
@@ -224,12 +238,67 @@ def run_instance_setup(instance_directory: Path) -> int:
     if not setup.is_file():
         raise BootstrapError("O setup da instância não foi encontrado após o clone.")
     try:
-        completed = subprocess.run([sys.executable, str(setup)], cwd=str(instance_directory), check=False)
+        completed = subprocess.run([sys.executable, "-B", str(setup)], cwd=str(instance_directory), check=False)
     except OSError as error:
         raise BootstrapError("Não foi possível iniciar o setup da nova instância.") from error
     if completed.returncode:
         raise BootstrapError(f"O setup da nova instância terminou com código {completed.returncode}.")
     return 0
+
+
+def run_web_setup(instance_directory: Path) -> int:
+    """Delega a sessão local ao lançador que acompanha a base recém-clonada."""
+    launcher = instance_directory / "webui" / "start_setup.py"
+    if not launcher.is_file():
+        raise BootstrapError("O assistente web não está disponível na base clonada.")
+    try:
+        return subprocess.run([sys.executable, "-B", str(launcher)], cwd=str(instance_directory), check=False).returncode
+    except OSError as error:
+        raise BootstrapError("Não foi possível iniciar o assistente web.") from error
+
+
+def show_setup_resume(instance_directory: Path, output: Callable[[str], None]) -> None:
+    """Exibe como retomar a configuração em uma instância já criada."""
+    output(f"Para retomar, abra o terminal em {instance_directory} e execute:")
+    output("  Console: python -B setupOnmyoji.py")
+    output("  Navegador: python -B webui/start_setup.py")
+
+
+def choose_setup(instance_directory: Path, ask: Callable[[str], str], output: Callable[[str], None]) -> int:
+    """Oferece os dois assistentes após preparar a instância."""
+    output(f"\nInstância criada em {instance_directory}.")
+    while True:
+        output("  1. Continuar pelo console\n  2. Continuar no navegador\n  X. Configurar mais tarde")
+        try:
+            choice = ask(Ui.text("› Opção [1]: ", Ui.violet, Ui.bold)).strip().casefold() or "1"
+        except (EOFError, KeyboardInterrupt):
+            choice = "x"
+        if choice == "x":
+            show_setup_resume(instance_directory, output)
+            return 0
+        if choice == "1":
+            clear_screen()
+            try:
+                return run_instance_setup(instance_directory)
+            except BootstrapError:
+                show_setup_resume(instance_directory, output)
+                raise
+        if choice == "2":
+            try:
+                web_status = run_web_setup(instance_directory)
+                if web_status == 0:
+                    return 0
+                if web_status == SETUP_WEB_CONTINUE_CONSOLE:
+                    output("O navegador solicitou a continuação pelo console.")
+                    continue
+            except KeyboardInterrupt:
+                show_setup_resume(instance_directory, output)
+                return 0
+            except BootstrapError as error:
+                output(str(error))
+            output("O assistente web foi encerrado com erro. Você pode continuar pelo console.")
+            continue
+        output("Escolha 1, 2 ou X.")
 
 
 def prompt_path(message: str, default: Path, ask: Callable[[str], str]) -> Path:
@@ -265,9 +334,11 @@ def interactive(ask: Callable[[str], str] = input, output: Callable[[str], None]
         if ask(Ui.text("› Confirmar criação? [s/N]: ", Ui.violet, Ui.bold)).strip().lower() not in {"s", "sim"}:
             output("\n  Instalação cancelada.")
             return 0
-        create_instance(name, instance, workspace, upstream, origin, ask)
-        clear_screen()
-        return run_instance_setup(instance)
+        try:
+            create_instance(name, instance, workspace, upstream, origin, ask)
+        except OSError as error:
+            raise BootstrapError(f"Não foi possível preparar os arquivos da instância: {error}") from error
+        return choose_setup(instance, ask, output)
     except BootstrapError as error:
         output("\n  " + Ui.text("!", Ui.red, Ui.bold) + f" {error}")
         return 1

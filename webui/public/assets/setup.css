@@ -1,0 +1,223 @@
+.setup-header {
+    min-height: var(--header-height);
+}
+
+.setup-main {
+    width: min(100% - 2rem, 48rem);
+    margin: 0 auto;
+    padding-block: clamp(1.5rem, 5vw, 3rem);
+}
+
+.setup-main h1 {
+    margin: 0 0 1rem;
+    font-size: clamp(1.85rem, 6vw, 2.5rem);
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+}
+
+.setup-instance {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 2rem;
+    margin: 0 0 1.5rem;
+}
+
+.setup-instance div {
+    min-width: 0;
+}
+
+.setup-main dt {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.setup-main dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.setup-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin: 0 0 1.25rem;
+    padding: 0;
+    list-style: none;
+}
+
+.setup-steps li {
+    padding-top: 0.5rem;
+    border-top: 2px solid var(--border);
+    color: var(--muted);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.setup-steps .setup-step-done {
+    border-color: var(--mint);
+}
+
+.setup-steps [aria-current] {
+    border-color: var(--gold);
+    color: var(--gold);
+    font-weight: 650;
+}
+
+.setup-card {
+    padding: clamp(1rem, 4vw, 1.75rem);
+    border: 1px solid var(--border);
+    border-radius: 0.85rem;
+    background: var(--surface);
+}
+
+.setup-card h2 {
+    margin: 0;
+    font-size: 1.35rem;
+}
+
+.setup-card p {
+    margin: 0.65rem 0 0;
+    color: var(--muted);
+}
+
+.setup-field {
+    margin-top: 1.1rem;
+}
+
+.setup-field label {
+    display: block;
+    margin-bottom: 0.35rem;
+    font-weight: 630;
+}
+
+.setup-main select {
+    width: 100%;
+    min-height: 2.65rem;
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.45rem;
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+}
+
+.setup-main select:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+}
+
+.setup-hint {
+    margin-top: 0.35rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+#python-hint {
+    margin: 0 0 0.5rem;
+}
+
+.setup-actions,
+.setup-exit {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.6rem;
+    margin-top: 1.25rem;
+}
+
+.setup-exit {
+    justify-content: space-between;
+}
+
+.setup-button {
+    min-height: 2.65rem;
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.5rem;
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 620;
+}
+
+.setup-button:hover {
+    background: var(--surface-hover);
+}
+
+.setup-primary {
+    border-color: var(--gold);
+    background: var(--gold);
+    color: var(--background);
+}
+
+.setup-primary:hover {
+    border-color: #ffe2a1;
+    background: #ffe2a1;
+}
+
+.setup-subtle {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+}
+
+.setup-button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+
+.setup-review {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin: 1rem 0;
+}
+
+.setup-review div {
+    padding: 0.55rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    background: var(--field);
+}
+
+.setup-notice {
+    margin: 0 0 1rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid currentColor;
+    border-radius: 0.5rem;
+    color: var(--gold);
+}
+
+.setup-notice-error {
+    color: var(--red);
+}
+
+.setup-busy:not([hidden])::before {
+    display: inline-block;
+    width: 0.8em;
+    height: 0.8em;
+    margin-inline-end: 0.55em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    content: '';
+    animation: setup-spin 0.9s linear infinite;
+}
+
+@keyframes setup-spin {
+    to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .setup-busy:not([hidden])::before {
+        animation: none;
+    }
+}
+
+@media (max-width: 34rem) {
+    .setup-review {
+        grid-template-columns: 1fr;
+    }
+}

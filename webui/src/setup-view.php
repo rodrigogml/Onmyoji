@@ -1,0 +1,232 @@
+<?php
+
+declare(strict_types=1);
+
+$escape = static fn (mixed $value): string => htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$labels = initialSetupLabels();
+$label = static fn (string $value): string => $labels[$value] ?? $value;
+$identity = $inspect['identity'] ?? '';
+$workspace = $inspect['workspace'] ?? '';
+$python = $inspect['python'] ?? [];
+$codex = $inspect['codex'] ?? [];
+$models = $catalog['models'] ?? [];
+$selectedCodex = initialSetupRecord($codex, $choices['codex_id'] ?? '');
+$selectedModel = initialSetupRecord($models, $choices['model'] ?? '');
+$actionNames = [
+    'environment' => 'Ambiente',
+    'model' => 'Modelo',
+    'settings' => 'Permissões',
+    'review' => 'Revisão',
+];
+$activeStep = array_search($step, array_keys($actionNames), true);
+$title = match (true) {
+    $outcome === 'console' => 'Continue no console',
+    $outcome === 'cancelled' => 'Configuração pausada',
+    $status === 'installed' => 'Instância configurada',
+    $status === 'terminal_required' => 'Etapa necessária no console',
+    default => 'Configure seu Shikigami',
+};
+$hidden = static function () use ($escape, $csrf, $turn): void {
+    ?>
+    <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+    <input type="hidden" name="turn" value="<?= $escape($turn) ?>">
+    <?php
+};
+$options = static function (array $values, string $selected) use ($escape, $label): void {
+    foreach ($values as $value) :
+        ?>
+        <option value="<?= $escape($value) ?>"<?= $value === $selected ? ' selected' : '' ?>><?= $escape($label($value)) ?></option>
+        <?php
+    endforeach;
+};
+?>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0b101c">
+    <title><?= $escape($title) ?> · Onmyōji</title>
+    <link rel="icon" type="image/png" href="/setup.php?logo=1">
+    <link rel="stylesheet" href="/assets/app.css">
+    <link rel="stylesheet" href="/assets/setup.css">
+    <script src="/assets/setup.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Ir para o conteúdo</a>
+<header class="app-header setup-header">
+    <div class="brand">
+        <img src="/setup.php?logo=1" width="40" height="40" alt="">
+        <span>Onmyōji</span>
+    </div>
+    <span class="header-version">Configuração inicial</span>
+</header>
+<main id="main-content" class="setup-main">
+    <h1><?= $escape($title) ?></h1>
+    <?php if (in_array($status, ['pending', 'installed'], true) && $outcome === '') : ?>
+        <dl class="setup-instance">
+            <div><dt>Shikigami</dt><dd><?= $escape($identity) ?></dd></div>
+            <div><dt>Workspace</dt><dd><?= $escape($workspace) ?></dd></div>
+        </dl>
+    <?php endif; ?>
+    <?php if ($status === 'pending' && $outcome === '') : ?>
+        <ol class="setup-steps" aria-label="Etapas da configuração">
+            <?php foreach (array_values($actionNames) as $index => $name) : ?>
+                <li<?= $index === $activeStep ? ' aria-current="step"' : '' ?><?= $index < $activeStep ? ' class="setup-step-done"' : '' ?>>
+                    <?= $escape($name) ?>
+                </li>
+            <?php endforeach; ?>
+        </ol>
+    <?php endif; ?>
+    <?php if ($message !== '') : ?>
+        <p class="setup-notice setup-notice-error" role="alert"><?= $escape($message) ?></p>
+    <?php endif; ?>
+    <p class="setup-notice setup-busy" data-setup-progress role="status" hidden></p>
+    <section class="setup-card" aria-labelledby="step-title">
+        <?php if ($outcome !== '') : ?>
+            <?php if ($outcome === 'installed') : ?>
+                <h2 id="step-title">Assistente encerrado</h2>
+                <p>Abra o setup da instância para administrar o daemon, serviços e integrações.</p>
+            <?php elseif ($outcome === 'console') : ?>
+                <h2 id="step-title">Assistente web encerrado</h2>
+                <p>Volte ao terminal onde você iniciou o assistente para continuar a configuração.</p>
+            <?php else : ?>
+                <h2 id="step-title">Instância criada</h2>
+                <p>Volte ao terminal para ver o comando de retomada da configuração desta instância.</p>
+            <?php endif; ?>
+        <?php elseif ($status === 'installed') : ?>
+            <h2 id="step-title">Configuração concluída</h2>
+            <p>A instância está pronta para executar o Codex. Você pode administrar o daemon, serviços e integrações pelo setup.</p>
+            <form method="post" action="/setup.php" class="setup-actions">
+                <?php $hidden(); ?>
+                <button class="setup-button setup-primary" type="submit" name="action" value="finish">Encerrar o assistente</button>
+            </form>
+        <?php elseif ($status === 'terminal_required' || $status === '') : ?>
+            <h2 id="step-title">Estado da instância</h2>
+            <p><?= $escape($inspect['message'] ?? 'O assistente não conseguiu confirmar se a instância está pronta para configuração.') ?></p>
+            <form method="post" action="/setup.php" class="setup-actions">
+                <?php $hidden(); ?>
+                <button class="setup-button" type="submit" name="action" value="refresh">Verificar novamente</button>
+            </form>
+        <?php elseif ($step === 'environment') : ?>
+            <h2 id="step-title">Ambiente de execução</h2>
+            <p>Este assistente usa a conta que abriu o bootstrap. Para escolher uma conta Linux dedicada, continue no console.</p>
+            <form method="post" action="/setup.php" data-progress="Consultando o login e os modelos do Codex. Isso pode levar até dois minutos.">
+                <?php $hidden(); ?>
+                <div class="setup-field">
+                    <label for="python-mode">Runtime Python</label>
+                    <div class="setup-hint" id="python-hint"><?= $escape($python['version'] ?? '') ?> · <?= $escape($python['executable'] ?? '') ?></div>
+                    <select id="python-mode" name="python_mode" aria-describedby="python-hint" required>
+                        <?php
+                        if ($python['isolated_available'] ?? false) {
+                            $options(['isolated', 'global'], $choices['python_mode'] ?? $python['mode'] ?? 'isolated');
+                        } else {
+                            $options(['global'], 'global');
+                        }
+                        ?>
+                    </select>
+                    <div class="setup-hint">O modo global pode atualizar bibliotecas compartilhadas com o sistema.</div>
+                    <?php if (!($python['isolated_available'] ?? false)) : ?>
+                        <p class="setup-hint">O módulo venv não está disponível neste Python. Use o console para reparar ou selecionar outro interpretador.</p>
+                    <?php endif; ?>
+                </div>
+                <div class="setup-field">
+                    <?php if ($codex === []) : ?>
+                        <strong>Executável Codex CLI</strong>
+                        <p class="setup-hint">Nenhum executável foi encontrado. Continue no console para preparar o Codex CLI.</p>
+                    <?php else : ?>
+                        <label for="codex-id">Executável Codex CLI</label>
+                        <select id="codex-id" name="codex_id" required>
+                            <?php foreach ($codex as $record) : ?>
+                                <option value="<?= $escape($record['id']) ?>"<?= $record['id'] === ($choices['codex_id'] ?? '') ? ' selected' : '' ?>><?= $escape($record['label']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="setup-hint">Se o Codex estiver sem login nesta instância, continue no console para autenticar.</div>
+                    <?php endif; ?>
+                </div>
+                <div class="setup-actions">
+                    <button class="setup-button" type="submit" name="action" value="refresh" formnovalidate>Verificar novamente</button>
+                    <?php if ($codex !== []) : ?>
+                        <button class="setup-button setup-primary" type="submit" name="action" value="catalog">Consultar modelos</button>
+                    <?php endif; ?>
+                </div>
+            </form>
+        <?php elseif ($step === 'model') : ?>
+            <h2 id="step-title">Modelo do Codex</h2>
+            <p>Selecione um modelo disponível para a conta autenticada nesta instância.</p>
+            <form method="post" action="/setup.php">
+                <?php $hidden(); ?>
+                <div class="setup-field">
+                    <label for="model">Modelo</label>
+                    <select id="model" name="model" required>
+                        <?php foreach ($models as $model) : ?>
+                            <option value="<?= $escape($model['id']) ?>"<?= $model['id'] === ($choices['model'] ?? $catalog['model'] ?? '') ? ' selected' : '' ?>><?= $escape($model['label']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="setup-actions">
+                    <button class="setup-button" type="submit" name="action" value="back" formnovalidate>Voltar</button>
+                    <button class="setup-button setup-primary" type="submit" name="action" value="model">Continuar</button>
+                </div>
+            </form>
+        <?php elseif ($step === 'settings') : ?>
+            <h2 id="step-title">Raciocínio e permissões</h2>
+            <p>Modelo escolhido <strong><?= $escape($selectedModel['label'] ?? '') ?></strong></p>
+            <form method="post" action="/setup.php">
+                <?php $hidden(); ?>
+                <div class="setup-field">
+                    <label for="effort">Esforço de raciocínio</label>
+                    <select id="effort" name="effort" required>
+                        <?php $options($selectedModel['efforts'] ?? [], $choices['effort'] ?? $selectedModel['default_effort'] ?? ''); ?>
+                    </select>
+                </div>
+                <div class="setup-field">
+                    <label for="sandbox">Sandbox</label>
+                    <select id="sandbox" name="sandbox" aria-describedby="sandbox-hint" required>
+                        <?php $options($inspect['sandbox']['options'], $choices['sandbox'] ?? $inspect['sandbox']['selected']); ?>
+                    </select>
+                    <div class="setup-hint" id="sandbox-hint">A escrita no workspace mantém as alterações automáticas restritas à área de trabalho. O acesso integral remove esse limite.</div>
+                </div>
+                <div class="setup-field">
+                    <label for="approval">Política de aprovação</label>
+                    <select id="approval" name="approval" aria-describedby="approval-hint" required>
+                        <?php $options($inspect['approval']['options'], $choices['approval'] ?? $inspect['approval']['selected']); ?>
+                    </select>
+                    <div class="setup-hint" id="approval-hint">Sob solicitação permite aprovar ações que exigem autorização. Nunca solicitar mantém a execução dentro das permissões vigentes.</div>
+                </div>
+                <div class="setup-actions">
+                    <button class="setup-button" type="submit" name="action" value="back" formnovalidate>Voltar</button>
+                    <button class="setup-button setup-primary" type="submit" name="action" value="review">Revisar configuração</button>
+                </div>
+            </form>
+        <?php elseif ($step === 'review') : ?>
+            <h2 id="step-title">Revisão</h2>
+            <dl class="setup-review">
+                <div><dt>Runtime Python</dt><dd><?= $escape($label($choices['python_mode'] ?? '')) ?></dd></div>
+                <div><dt>Codex CLI</dt><dd><?= $escape($selectedCodex['label'] ?? '') ?></dd></div>
+                <div><dt>Modelo</dt><dd><?= $escape($selectedModel['label'] ?? '') ?></dd></div>
+                <div><dt>Raciocínio</dt><dd><?= $escape($choices['effort'] ?? '') ?></dd></div>
+                <div><dt>Sandbox</dt><dd><?= $escape($label($choices['sandbox'] ?? '')) ?></dd></div>
+                <div><dt>Aprovação</dt><dd><?= $escape($label($choices['approval'] ?? '')) ?></dd></div>
+            </dl>
+            <p>Ao concluir, o assistente valida o modelo com uma execução efêmera e somente leitura, que pode consumir sua franquia do Codex, e grava a configuração da instância.</p>
+            <form method="post" action="/setup.php" data-progress="Validando o modelo e salvando a instância. A confirmação pode levar alguns minutos.">
+                <?php $hidden(); ?>
+                <div class="setup-actions">
+                    <button class="setup-button" type="submit" name="action" value="back">Voltar</button>
+                    <button class="setup-button setup-primary" type="submit" name="action" value="complete">Validar e concluir</button>
+                </div>
+            </form>
+        <?php endif; ?>
+    </section>
+    <?php if ($outcome === '' && $status !== 'installed') : ?>
+        <form method="post" action="/setup.php" class="setup-exit">
+            <?php $hidden(); ?>
+            <button class="setup-button setup-subtle" type="submit" name="action" value="cancel">Cancelar configuração</button>
+            <button class="setup-button setup-subtle" type="submit" name="action" value="console">Continuar no console</button>
+        </form>
+    <?php endif; ?>
+</main>
+</body>
+</html>

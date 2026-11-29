@@ -1,0 +1,246 @@
+"""Exercita o instalador PHP com o contrato Python e um Codex de teste."""
+from __future__ import annotations
+
+import base64
+import http.cookiejar
+import json
+import os
+import runpy
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SetupForm(HTMLParser):
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.hidden: dict[str, str] = {}
+        self.options: dict[str, list[tuple[str, str]]] = {}
+        self.field = ""
+        self.value = ""
+        self.label: list[str] = []
+        self.in_option = False
+        self.feed(html)
+
+    def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
+        values = dict(attributes)
+        if tag == "input" and values.get("type") == "hidden" and values.get("name"):
+            self.hidden[values["name"]] = values.get("value") or ""
+        if tag == "select" and values.get("name"):
+            self.field = values["name"]
+            self.options[self.field] = []
+        if tag == "option" and self.field:
+            self.value = values.get("value") or ""
+            self.label = []
+            self.in_option = True
+
+    def handle_data(self, data: str) -> None:
+        if self.in_option:
+            self.label.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "option" and self.in_option:
+            self.options[self.field].append((self.value, "".join(self.label).strip()))
+            self.in_option = False
+        if tag == "select":
+            self.field = ""
+
+
+CODEX_TEST_PROGRAM = """
+import json
+import os
+import sys
+from pathlib import Path
+
+arguments = sys.argv[1:]
+if arguments == ["--version"]:
+    print("codex-cli 1.0.0-test")
+    raise SystemExit(0)
+assert Path(os.environ["CODEX_HOME"]).resolve() == Path(os.environ["ONMYOJI_TEST_INSTANCE"]).resolve()
+if arguments == ["login", "status"]:
+    print("Logged in")
+    raise SystemExit(0)
+if arguments == ["app-server"]:
+    for line in sys.stdin:
+        request = json.loads(line)
+        if request["method"] == "initialize":
+            print(json.dumps({"id": request["id"], "result": {}}), flush=True)
+        if request["method"] == "model/list":
+            model = {"model": "fixture-model", "displayName": "Modelo de teste",
+                     "defaultReasoningEffort": "medium",
+                     "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}
+            print(json.dumps({"id": request["id"], "result": {"data": [model]}}), flush=True)
+            break
+    raise SystemExit(0)
+if arguments[:2] == ["exec", "--ephemeral"]:
+    assert arguments[arguments.index("--model") + 1] == "fixture-model"
+    assert arguments[arguments.index("--sandbox") + 1] == "read-only"
+    print("OK")
+    raise SystemExit(0)
+raise SystemExit(1)
+"""
+
+
+def provision_installation_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
+    root = tmp_path / "Shikigami de Teste"
+    workspace = tmp_path / "Área de Trabalho"
+    workspace.mkdir()
+    (root / "configs").mkdir(parents=True)
+    bootstrap = runpy.run_path(str(ROOT / "bootstrapShikigami.py"))
+    bootstrap["write_initial_configuration"](root, "Teste Web", workspace)
+    (root / "config.toml").write_text(
+        '[mcp_servers.fixture]\ncommand = "preservar"\n', encoding="utf-8",
+    )
+    for name in ("setupInitial.py", "setupOnmyoji.py", "bootstrapShikigami.py"):
+        shutil.copyfile(ROOT / name, root / name)
+    for relative in ("onmyoji-daemon/src", "webui/public", "webui/src"):
+        shutil.copytree(ROOT / relative, root / relative, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(ROOT / "webui/setup_router.php", root / "webui/setup_router.php")
+    bin_directory = tmp_path / "bin com espaço"
+    bin_directory.mkdir()
+    (bin_directory / "codex_fixture.py").write_text(CODEX_TEST_PROGRAM, encoding="utf-8")
+    if os.name == "nt":
+        codex = bin_directory / "codex.cmd"
+        codex.write_text(
+            '@echo off\n"%ONMYOJI_TEST_PYTHON%" -B "%~dp0codex_fixture.py" %*\n',
+            encoding="ascii",
+        )
+    else:
+        codex = bin_directory / "codex"
+        codex.write_text(
+            '#!/bin/sh\nexec "$ONMYOJI_TEST_PYTHON" -B "$(dirname "$0")/codex_fixture.py" "$@"\n',
+            encoding="ascii",
+        )
+        codex.chmod(0o755)
+    return root, workspace, codex
+
+
+def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path):
+    php = shutil.which("php")
+    if not php or subprocess.run(
+        [php, "-r", 'exit(PHP_VERSION_ID >= 80100 && function_exists("proc_open") && function_exists("session_start") ? 0 : 1);'],
+        check=False, capture_output=True,
+    ).returncode:
+        pytest.skip("O teste de navegador exige PHP CLI com sessões e proc_open.")
+
+    root, workspace, codex = provision_installation_fixture(tmp_path)
+    server_directory = root / "tmp" / "web-ui" / "setup-fixture"
+    server_directory.mkdir(parents=True)
+    stop_file = server_directory / "stop"
+    password = "senha-do-teste-local"
+    health_token = "identidade-da-sessao-de-teste"
+    environment = {
+        **os.environ,
+        "PATH": str(codex.parent) + os.pathsep + os.environ.get("PATH", ""),
+        "ONMYOJI_SETUP_PASSWORD": password,
+        "ONMYOJI_SETUP_PYTHON": sys.executable,
+        "ONMYOJI_SETUP_HEALTH_TOKEN": health_token,
+        "ONMYOJI_SETUP_STOP_FILE": str(stop_file),
+        "ONMYOJI_TEST_PYTHON": sys.executable,
+        "ONMYOJI_TEST_INSTANCE": str(root),
+    }
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        address = "127.0.0.1:{}".format(listener.getsockname()[1])
+    base_url = "http://" + address
+    auth = "Basic " + base64.b64encode(("onmyoji:" + password).encode("ascii")).decode("ascii")
+    client = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
+    server_log = server_directory / "php.log"
+
+    def request(path="/setup.php", *, fields=None, authorized=True, host=None, timeout=20):
+        headers = {"Authorization": auth} if authorized else {}
+        if host is not None:
+            headers["Host"] = host
+        body = None if fields is None else urllib.parse.urlencode(fields).encode("ascii")
+        req = urllib.request.Request(base_url + path, data=body, headers=headers)
+        with client.open(req, timeout=timeout) as response:
+            return response.read().decode("utf-8")
+
+    def step(html, action, **fields):
+        form = SetupForm(html)
+        return request(fields={
+            "csrf": form.hidden["csrf"], "turn": form.hidden["turn"], "action": action, **fields,
+        })
+
+    with server_log.open("wb") as output:
+        server = subprocess.Popen(
+            [php, "-S", address, "-t", str(root / "webui/public"), str(root / "webui/setup_router.php")],
+            cwd=root, env=environment, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+        )
+        try:
+            for attempt in range(100):
+                try:
+                    assert request("/setup.php?health=1", timeout=1) == health_token
+                    break
+                except urllib.error.URLError:
+                    if server.poll() is not None or attempt == 99:
+                        pytest.fail(server_log.read_text(encoding="utf-8", errors="replace"))
+                    time.sleep(0.05)
+
+            with pytest.raises(urllib.error.HTTPError) as unauthorized:
+                request(authorized=False)
+            assert unauthorized.value.code == 401
+            with pytest.raises(urllib.error.HTTPError) as admin:
+                request("/index.php")
+            assert admin.value.code == 404
+            with pytest.raises(urllib.error.HTTPError) as private:
+                request("/config.toml")
+            assert private.value.code == 404
+            with pytest.raises(urllib.error.HTTPError) as external_host:
+                request(host="external.invalid")
+            assert external_host.value.code == 403
+
+            first = request()
+            with pytest.raises(urllib.error.HTTPError) as csrf:
+                request(fields={"csrf": "invalido", "action": "cancel"})
+            assert csrf.value.code == 403
+            assert not stop_file.exists()
+            assert "Teste Web" in first
+            assert workspace.name in first
+            form = SetupForm(first)
+            codex_id = next(value for value, label in form.options["codex_id"] if str(codex) in label)
+            second = step(first, "catalog", python_mode="isolated", codex_id=codex_id)
+            assert "Modelo de teste" in second
+            third = step(second, "model", model="fixture-model")
+            review = step(third, "review", effort="medium", sandbox="workspace-write", approval="on-request")
+            assert "fixture-model" in review or "Modelo de teste" in review
+            completed = step(review, "complete")
+            assert "Configuração concluída" in completed
+            step(completed, "finish")
+            assert stop_file.read_text(encoding="ascii").strip() == "installed"
+
+            state = tomllib.loads((root / "configs/onmyoji-system.toml").read_text(encoding="utf-8"))
+            assert state["shikigami"] == {"identity": "Teste Web", "installed": True}
+            assert state["codex"]["project_directory"] == str(workspace)
+            assert state["codex"]["model"] == "fixture-model"
+            assert state["python"]["mode"] == "isolated"
+            codex_config = tomllib.loads((root / "config.toml").read_text(encoding="utf-8"))
+            assert codex_config["model_reasoning_effort"] == "medium"
+            assert codex_config["mcp_servers"]["fixture"]["command"] == "preservar"
+            skills = tomllib.loads((root / "configs/shikigami/skills.toml").read_text(encoding="utf-8"))
+            assert skills["schema_version"] == 1
+
+            reopened = subprocess.run(
+                [sys.executable, "-B", "setupOnmyoji.py", "--action", "status", "--json"],
+                cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=15, check=True,
+            )
+            assert json.loads(reopened.stdout) == {"ok": True, "skills": []}
+        finally:
+            server.terminate()
+            server.wait(timeout=10)

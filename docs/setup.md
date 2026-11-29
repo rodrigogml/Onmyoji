@@ -28,9 +28,24 @@ O menu KeePass também pode ser aberto diretamente, sem preparar os componentes 
 python onmyoji-daemon/setupMcp.py --action vault --onmyoji-root <instancia>
 ```
 
-Na primeira execução sem `--action`, o setup abre o wizard de instalação inicial e solicita o nome do Shikigami quando ele ainda não tiver sido definido pelo bootstrap. Ao concluir, ele grava a identidade e o estado de instalação em `configs/onmyoji-system.toml` e inicializa o estado local das skills quando necessário. Ações não interativas, como `--action list` e `--action status`, retornam que a instalação está pendente até que o wizard seja concluído. As fontes em `shikigami-skills/` pertencem ao repositório da instância e podem ser revisadas e versionadas pelo operador; `configs/onmyoji-system.toml` e `configs/shikigami/skills.toml` são locais e ignorados pelo Git. Consulte o [README](../README.md#criar-e-configurar-um-shikigami) para instalar uma instância e classificar suas áreas.
+Na primeira execução sem `--action`, o setup abre o wizard de instalação inicial. O console oferece a identidade e o workspace preparados pelo bootstrap como valores iniciais. Ao concluir, ele grava a identidade e o estado de instalação em `configs/onmyoji-system.toml` e inicializa o estado local das skills quando necessário. Ações não interativas, como `--action list` e `--action status`, retornam que a instalação está pendente até que o wizard seja concluído. As fontes em `shikigami-skills/` pertencem ao repositório da instância e podem ser revisadas e versionadas pelo operador; `configs/onmyoji-system.toml` e `configs/shikigami/skills.toml` são locais e ignorados pelo Git. Consulte o [README](../README.md#criar-e-configurar-um-shikigami) para instalar uma instância e classificar suas áreas.
 
-O bootstrap protege `setupOnmyoji.py`, `bootstrapShikigami.py`, `onmyoji-daemon/setupDaemon.py` e `onmyoji-daemon/setupMcp.py` como base do Onmyōji. Um commit da instância que inclua um deles é bloqueado; se houver conflito ao receber o `upstream`, a versão do Onmyōji prevalece. Identidade, configurações e skills próprias continuam pertencendo ao repositório do Shikigami.
+### Instalação inicial pelo navegador
+
+Após preparar o Git, os templates e o workspace, o bootstrap oferece **1. Continuar pelo console**, **2. Continuar no navegador** e **X. Configurar mais tarde**. O console é o padrão de Enter. Identidade e workspace escolhidos ficam na configuração pendente, que ambos os caminhos usam ao retomar.
+
+O bootstrap exige Git e Python 3.11 ou superior. Para usar o navegador, instale também PHP CLI 8.1 ou superior com sessões e `proc_open`. O instalador abre um servidor temporário em `127.0.0.1` e imprime a URL e a senha da execução no terminal. Entre com o usuário `onmyoji`. Para reabrir a configuração de uma instância, execute na raiz dela:
+
+```text
+python -B setupOnmyoji.py
+python -B webui/start_setup.py
+```
+
+Use o primeiro comando para o console ou o segundo para o navegador. O wizard web usa a conta atual e o Python que iniciou o servidor. Ele valida o runtime, o Codex autenticado nessa instância, a combinação de modelo e raciocínio, o sandbox e a política de aprovação. Para instalar ou autenticar o Codex e para preparar uma conta Linux dedicada, siga pelo terminal. Consulte a [instalação pelo navegador](../draft/instalacao-web.md) para acompanhar as fases restantes.
+
+## Configuração e manutenção
+
+O bootstrap protege os scripts de setup como base do Onmyōji, incluindo os pontos de entrada da instalação pelo navegador. Um commit da instância que inclua um deles é bloqueado; se houver conflito ao receber o `upstream`, a versão do Onmyōji prevalece. Identidade, configurações e skills próprias continuam pertencendo ao repositório do Shikigami.
 
 No menu principal, **U. Atualizar Onmyōji** busca apenas `upstream/main` e a mescla à branch atual. Quando houver alterações locais, o roteiro oferece adicionar e salvar todo o estado pendente do Git em um commit, publicar esse commit no `origin` quando configurado, ou guardar temporariamente todas as alterações rastreadas e não rastreadas em stash, preservando a área de preparação. O updater não classifica nem exclui caminhos: a superfície considerada é exatamente a apresentada pelo `git status`. O stash é restaurado após um merge bem-sucedido; conflitos interrompem a operação e mantêm o stash para recuperação manual. A publicação, quando escolhida, ocorre antes do merge, pode incluir commits anteriores e é repetida depois da atualização para publicar também o resultado final mesclado.
 

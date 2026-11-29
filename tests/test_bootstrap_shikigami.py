@@ -52,9 +52,29 @@ class BootstrapShikigamiTests(unittest.TestCase):
     def test_initial_configuration_preserves_the_shikigami_name_for_setup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repository = Path(temporary)
-            MODULE.write_initial_configuration(repository, "Lavelinha")
+            workspace = repository / "Trabalho Ágil"
+            MODULE.write_initial_configuration(repository, "Lavelinha", workspace)
             saved = tomllib.loads((repository / "configs" / "onmyoji-system.toml").read_text(encoding="utf-8"))
         self.assertEqual(saved["shikigami"], {"identity": "Lavelinha", "installed": False})
+        self.assertEqual(saved["codex"]["project_directory"], str(workspace.resolve()))
+
+    def test_create_instance_checks_supported_python_before_using_git(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(MODULE.sys, "version_info", (3, 10)), patch.object(MODULE, "git") as git:
+                with self.assertRaisesRegex(MODULE.BootstrapError, "Python 3.11"):
+                    MODULE.create_instance("Tsuki", root / "instância", root / "trabalho", "upstream", None, input)
+            git.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_create_instance_rejects_the_workspace_matching_the_instance_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(MODULE, "git") as git:
+                with self.assertRaisesRegex(MODULE.BootstrapError, "precisam ser diferentes"):
+                    MODULE.create_instance("Tsuki", root / "pasta", root / "pasta", "upstream", None, input)
+            git.assert_called_once_with(["--version"], capture=True)
+            self.assertEqual(list(root.iterdir()), [])
 
     def test_remote_is_empty_uses_git_reference_listing(self) -> None:
         completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
@@ -84,6 +104,7 @@ class BootstrapShikigamiTests(unittest.TestCase):
             hook = (repository / ".git" / "hooks" / "pre-commit").read_text(encoding="utf-8")
         self.assertIn("onmyoji-daemon/setupMcp.py merge=shikigami-upstream", attributes)
         self.assertIn("setupOnmyoji.py merge=shikigami-upstream", attributes)
+        self.assertIn("webui/start_setup.py merge=shikigami-upstream", attributes)
         self.assertIn("instructions.md merge=shikigami-local", attributes)
         self.assertIn("environment.toml merge=shikigami-local", attributes)
         self.assertIn("onmyoji-setup-guard", hook)
@@ -140,14 +161,54 @@ class BootstrapShikigamiTests(unittest.TestCase):
         create.assert_not_called()
         self.assertIn("Instalação cancelada.", output[-1])
 
-    def test_interactive_starts_the_setup_after_creating_the_instance(self) -> None:
-        answers = iter(["Tsuki", "", "", "", "", "", "s"])
+    def test_interactive_defaults_to_console_after_creating_the_instance(self) -> None:
+        answers = iter(["Tsuki", "", "", "", "", "", "s", ""])
+        prompts: list[str] = []
+
+        def ask(prompt: str) -> str:
+            prompts.append(prompt)
+            return next(answers)
+
         with patch.object(MODULE, "create_instance") as create, patch.object(MODULE, "clear_screen") as clear, patch.object(MODULE, "run_instance_setup", return_value=0) as setup:
-            result = MODULE.interactive(lambda _prompt: next(answers), lambda _message: None)
+            result = MODULE.interactive(ask, lambda _message: None)
         self.assertEqual(result, 0)
+        self.assertIn("Opção [1]:", prompts[-1])
         create.assert_called_once()
         clear.assert_called_once()
         setup.assert_called_once_with(Path.cwd() / "Shikigami-Tsuki")
+
+    def test_interactive_leaves_created_instance_to_resume_later(self) -> None:
+        answers = iter(["Tsuki", "", "", "", "", "", "s", "X"])
+        output: list[str] = []
+        with patch.object(MODULE, "create_instance") as create, patch.object(MODULE, "run_instance_setup") as console, patch.object(MODULE, "run_web_setup") as web:
+            result = MODULE.interactive(lambda _prompt: next(answers), output.append)
+        self.assertEqual(result, 0)
+        create.assert_called_once()
+        console.assert_not_called()
+        web.assert_not_called()
+        self.assertIn("python -B webui/start_setup.py", output[-1])
+
+    def test_web_failure_returns_to_channel_choice_without_recreating_the_instance(self) -> None:
+        answers = iter(["Tsuki", "", "", "", "", "", "s", "2", "1"])
+        output: list[str] = []
+        with patch.object(MODULE, "create_instance") as create, patch.object(MODULE, "clear_screen"), patch.object(MODULE, "run_instance_setup", return_value=0) as console, patch.object(MODULE, "run_web_setup", return_value=1) as web:
+            result = MODULE.interactive(lambda _prompt: next(answers), output.append)
+        self.assertEqual(result, 0)
+        create.assert_called_once()
+        instance = Path.cwd() / "Shikigami-Tsuki"
+        web.assert_called_once_with(instance)
+        console.assert_called_once_with(instance)
+        self.assertTrue(any("encerrado com erro" in message for message in output))
+
+    def test_web_console_handoff_preserves_the_instance_and_reports_the_requested_channel(self) -> None:
+        answers = iter(["2", ""])
+        output: list[str] = []
+        instance = Path.cwd()
+        with patch.object(MODULE, "clear_screen"), patch.object(MODULE, "run_instance_setup", return_value=0) as console, patch.object(MODULE, "run_web_setup", return_value=MODULE.SETUP_WEB_CONTINUE_CONSOLE):
+            result = MODULE.choose_setup(instance, lambda _prompt: next(answers), output.append)
+        self.assertEqual(result, 0)
+        console.assert_called_once_with(instance)
+        self.assertIn("O navegador solicitou a continuação pelo console.", output)
 
     def test_run_instance_setup_uses_the_bootstrap_python_and_instance_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -155,7 +216,18 @@ class BootstrapShikigamiTests(unittest.TestCase):
             completed = subprocess.CompletedProcess([], 0)
             with patch.object(MODULE.subprocess, "run", return_value=completed) as run:
                 self.assertEqual(MODULE.run_instance_setup(instance), 0)
-        run.assert_called_once_with([sys.executable, str(instance / "setupOnmyoji.py")], cwd=str(instance), check=False)
+        run.assert_called_once_with([sys.executable, "-B", str(instance / "setupOnmyoji.py")], cwd=str(instance), check=False)
+
+    def test_run_web_setup_uses_the_bootstrap_python_and_instance_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            instance = Path(temporary)
+            launcher = instance / "webui" / "start_setup.py"
+            launcher.parent.mkdir()
+            launcher.touch()
+            completed = subprocess.CompletedProcess([], 0)
+            with patch.object(MODULE.subprocess, "run", return_value=completed) as run:
+                self.assertEqual(MODULE.run_web_setup(instance), 0)
+        run.assert_called_once_with([sys.executable, "-B", str(launcher)], cwd=str(instance), check=False)
 
     def test_setup_import_does_not_require_aiohttp_before_runtime_installation(self) -> None:
         program = "import runpy,sys;sys.modules['aiohttp']=None;runpy.run_path(sys.argv[1],run_name='setup_import_test')"
