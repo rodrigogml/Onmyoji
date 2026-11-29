@@ -11,7 +11,7 @@ if (PHP_SAPI !== 'cli-server' || isset($_SERVER['HTTP_FORWARDED']) || isset($_SE
 
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 

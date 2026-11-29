@@ -32,7 +32,7 @@ php -S 127.0.0.1:8080 -t webui/public
 
 ### Atualizar pelo navegador
 
-O cabeçalho identifica o Shikigami instalado e linka o estado da atualização. A Web UI busca a branch `main` do remoto `upstream` configurado na instância. A consulta automática reaproveita o resultado por até cinco minutos. **Consultar upstream** refaz a consulta imediatamente. O estado atualizado significa que a branch local já contém o commit do upstream, inclusive quando a instância tem commits próprios.
+O cabeçalho identifica o Shikigami instalado e mostra a versão imediatamente antes do ícone de atualização. O ícone indica o estado e abre **Atualização do sistema**. A Web UI busca a branch `main` do remoto `upstream` configurado na instância. A consulta automática reaproveita o resultado por até cinco minutos. **Consultar upstream** refaz a consulta e exibe um indicador de carregamento na própria tela até receber a resposta. O estado atualizado significa que a branch local já contém o commit do upstream, inclusive quando a instância tem commits próprios.
 
 **Atualizar Shikigami** verifica de novo a versão disponível e integra a revisão mostrada à branch atual. Se o upstream ou a branch local tiver mudado desde a abertura do formulário, revise a tela antes de tentar novamente. O fluxo exige uma árvore de trabalho limpa, verifica conflitos antes do merge e protege os arquivos locais ignorados. A integração preserva os commits da instância e ocorre apenas no repositório local. [Git merge-tree](https://git-scm.com/docs/git-merge-tree)
 

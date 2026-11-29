@@ -23,6 +23,7 @@ $icon = static function (string $name): string {
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
         'check' => '<circle cx="12" cy="12" r="9"/><path d="m8.4 12 2.4 2.4 4.8-4.8"/>',
         'alert' => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
+        'error' => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
         'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
         'chevron' => '<path d="m7 10 5 5 5-5"/>',
@@ -39,8 +40,8 @@ $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
 $settingsHome = (string) (array_key_first(array_diff_key($sections, ['conversas' => true])) ?? $section);
 $updateIcon = match ($headerUpdate['kind']) {
     'current' => 'check',
-    'available' => 'git',
-    'error' => 'alert',
+    'available' => 'alert',
+    'error' => 'error',
     default => 'clock',
 };
 $navigationGroups = [];
@@ -78,6 +79,9 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
     <link rel="stylesheet" href="assets/app.css">
+    <?php if ($section === 'git') : ?>
+        <script src="assets/update-progress.js" defer></script>
+    <?php endif; ?>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
@@ -87,10 +91,12 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
             <img src="?asset=logo" alt="" width="38" height="38">
             <span><?= $escape($brandName) ?></span>
         </a>
-        <a class="updates-link updates-link--<?= $escape($headerUpdate['kind']) ?>" href="<?= $escape($sectionUrl('git')) ?>" aria-label="<?= $escape($headerUpdate['label'] . ' · Atualização do sistema') ?>"<?= $section === 'git' ? ' aria-current="page"' : '' ?>>
-            <?= $icon($updateIcon) ?>
-            <span><?= $escape($headerUpdate['label']) ?></span>
-        </a>
+        <div class="header-tools">
+            <span class="header-version" title="Versão instalada"><?= $escape($version) ?></span>
+            <a class="updates-link updates-link--<?= $escape($headerUpdate['kind']) ?>" href="<?= $escape($sectionUrl('git')) ?>" aria-label="<?= $escape($headerUpdate['label'] . ' · Atualização do sistema') ?>" title="<?= $escape($headerUpdate['label']) ?>"<?= $section === 'git' ? ' aria-current="page"' : '' ?>>
+                <?= $icon($updateIcon) ?>
+            </a>
+        </div>
     </header>
 
     <nav class="app-rail" aria-label="Áreas do Onmyōji">
@@ -117,7 +123,6 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
                 </nav>
             </details>
         <?php endif; ?>
-        <footer class="sidebar-footer"><span>Versão da base</span><span><?= $escape($version) ?></span></footer>
     </aside>
 
     <main class="workspace<?= $isChat ? ' workspace-chat' : '' ?>" id="main-content" tabindex="-1">
@@ -179,8 +184,13 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
                     <?php
                     $formId = 'form-' . $form['id'];
                     $fields = $form['fields'] ?? [];
+                    $updateProgress = match ($form['id']) {
+                        'update:refresh' => 'Consultando upstream…',
+                        'update:apply' => 'Atualizando Shikigami…',
+                        default => null,
+                    };
                     ?>
-                    <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>">
+                    <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?= $updateProgress !== null ? ' data-update-form' : '' ?>>
                         <header class="panel-header">
                             <?= $icon('sliders') ?>
                             <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
@@ -200,6 +210,12 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
                             </div>
                         <?php endif; ?>
                         <footer class="form-footer">
+                            <?php if ($updateProgress !== null) : ?>
+                                <span data-update-progress class="update-progress" role="status" hidden>
+                                    <span class="update-progress-spinner" aria-hidden="true"></span>
+                                    <span data-update-progress-label><?= $escape($updateProgress) ?></span>
+                                </span>
+                            <?php endif; ?>
                             <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
                         </footer>
                     </form>
