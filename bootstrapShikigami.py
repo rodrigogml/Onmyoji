@@ -24,6 +24,7 @@ UPSTREAM_SETUP_FILES = (
     "setupOnmyoji.py", "setupInitial.py", "bootstrapShikigami.py",
     "onmyoji-daemon/setupDaemon.py", "onmyoji-daemon/setupMcp.py",
     "webui/start_setup.py", "webui/setup_router.php", "webui/public/setup.php",
+    "webui/php_linux.py", "webui/php_windows.py",
 )
 WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{number}" for number in range(1, 10)), *(f"LPT{number}" for number in range(1, 10))}
 TEXT_LOGO = """⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
@@ -289,7 +290,7 @@ def choose_setup(instance_directory: Path, ask: Callable[[str], str], output: Ca
                 if web_status == 0:
                     return 0
                 if web_status == SETUP_WEB_CONTINUE_CONSOLE:
-                    output("O navegador solicitou a continuação pelo console.")
+                    output("Continue pelo console ou escolha o navegador novamente.")
                     continue
             except KeyboardInterrupt:
                 show_setup_resume(instance_directory, output)

@@ -22,33 +22,90 @@ CONTINUE_CONSOLE = 10
 START_ATTEMPTS = 3
 READY_TIMEOUT = 4
 CHECK_INTERVAL = 0.1
-ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(SCRIPT_DIR))
 sys.path.insert(0, str(ROOT / "onmyoji-daemon" / "src"))
 
 from onmyoji_daemon.setup_codex_jobs import CodexJobSupervisor
+from php_linux import LinuxPhpError, install_linux_php, linux_php_candidates, linux_php_installation
+from php_windows import WindowsPhpError, install_windows_php, windows_php_candidates, windows_php_installation
 
 
 class SetupLaunchError(RuntimeError):
     """Indica que o assistente não pôde iniciar ou foi interrompido pelo PHP."""
 
 
-def require_php() -> Path:
-    """Localiza o PHP CLI que pode servir o wizard e executar o backend."""
-    executable = shutil.which("php")
-    if not executable:
-        raise SetupLaunchError("PHP CLI não encontrado. Instale o PHP 8.1 ou superior ou continue pelo console.")
-    php = Path(executable).resolve()
+class SetupPreparationCancelled(RuntimeError):
+    """A instalação do PHP foi recusada pelo operador."""
+
+
+def validate_php(executable: Path) -> bool:
+    """Confirma versão, SAPI e recursos usados durante o assistente."""
     check = (
         "exit(PHP_SAPI === 'cli' && PHP_VERSION_ID >= 80100 "
         "&& function_exists('session_start') && function_exists('proc_open') ? 0 : 1);"
     )
     try:
-        result = subprocess.run([str(php), "-r", check], capture_output=True, timeout=5, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise SetupLaunchError("Não foi possível validar o PHP CLI.") from error
-    if result.returncode != 0:
-        raise SetupLaunchError("O assistente precisa de PHP CLI 8.1 ou superior com suporte a sessões e proc_open.")
-    return php
+        result = subprocess.run([str(executable), "-r", check], capture_output=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def find_php(root: Path) -> Path | None:
+    """Prefere um PHP compatível no PATH e verifica também as instalações conhecidas."""
+    executable = shutil.which("php")
+    if executable:
+        path = Path(executable).resolve()
+        if validate_php(path):
+            return path
+    if sys.platform == "win32":
+        candidates = windows_php_candidates(root)
+    elif sys.platform.startswith("linux"):
+        candidates = linux_php_candidates()
+    else:
+        candidates = []
+    return next((path for path in candidates if validate_php(path)), None)
+
+
+def confirm_php_installation(description: str) -> None:
+    """Solicita confirmação antes de baixar arquivos ou instalar pacotes."""
+    print("PHP CLI compatível não encontrado. O assistente exige PHP 8.1 ou superior com sessões e proc_open.")
+    print(description)
+    try:
+        confirmation = input("› Instalar PHP CLI agora? [s/N]: ").strip().casefold()
+    except (EOFError, KeyboardInterrupt):
+        confirmation = ""
+    if confirmation not in {"s", "sim"}:
+        raise SetupPreparationCancelled("Instalação do PHP cancelada. A instância criada pode ser configurada mais tarde.")
+
+
+def require_php(root: Path) -> Path:
+    """Usa PHP disponível ou oferece uma instalação compatível com o sistema."""
+    current = find_php(root)
+    if current is not None:
+        return current
+
+    try:
+        if sys.platform == "win32":
+            description = windows_php_installation(root)
+            if description is not None:
+                confirm_php_installation(description)
+                return install_windows_php(root, validate_php, report=print)
+        elif sys.platform.startswith("linux"):
+            plan = linux_php_installation()
+            if plan is not None:
+                confirm_php_installation(plan.description)
+                candidates = install_linux_php(plan)
+                installed = next((path for path in candidates if validate_php(path)), None) or find_php(root)
+                if installed is not None:
+                    return installed
+                raise SetupLaunchError("Os pacotes instalados não forneceram PHP CLI 8.1 ou superior com sessões e proc_open.")
+    except (LinuxPhpError, WindowsPhpError) as error:
+        raise SetupLaunchError(str(error)) from error
+
+    raise SetupLaunchError("PHP CLI não encontrado ou incompatível. Instale PHP 8.1 ou superior com sessões e proc_open ou continue pelo console.")
 
 
 def available_port() -> int:
@@ -165,11 +222,15 @@ def main() -> int:
             raise SetupLaunchError("Use Python 3.11 ou superior para iniciar o assistente.")
         if not (ROOT / "webui" / "public" / "setup.php").is_file() or not (ROOT / "webui" / "setup_router.php").is_file():
             raise SetupLaunchError("Os arquivos do assistente web não foram encontrados na instância.")
-        php = require_php()
+        php = require_php(ROOT)
         temporary_root = ROOT / "tmp" / "web-ui"
         temporary_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="setup-", dir=temporary_root) as session:
             action = run_session(ROOT, php, Path(session) / "stop")
+    except SetupPreparationCancelled as error:
+        print(error)
+        print(f"Para continuar em {ROOT}, execute python -B setupOnmyoji.py.")
+        return CONTINUE_CONSOLE
     except KeyboardInterrupt:
         action = "cancelled"
     except (SetupLaunchError, OSError) as error:

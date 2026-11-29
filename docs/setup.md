@@ -34,7 +34,11 @@ Na primeira execução sem `--action`, o setup abre o wizard de instalação ini
 
 Após preparar o Git, os templates e o workspace, o bootstrap oferece **1. Continuar pelo console**, **2. Continuar no navegador** e **X. Configurar mais tarde**. O console é o padrão de Enter. Identidade e workspace escolhidos ficam na configuração pendente, que ambos os caminhos usam ao retomar.
 
-O bootstrap exige Git e Python 3.11 ou superior. Para usar o navegador, instale também PHP CLI 8.1 ou superior com sessões e `proc_open`. O instalador abre um servidor temporário em `127.0.0.1` e imprime a URL e a senha da execução no terminal. Entre com o usuário `onmyoji`. Para reabrir a configuração de uma instância, execute na raiz dela:
+O bootstrap exige Git e Python 3.11 ou superior. Ao escolher o navegador, o lançador procura PHP CLI 8.1 ou superior com sessões e `proc_open`. Se faltar um executável compatível, o lançador oferece a instalação quando houver um método disponível. Enter em **Instalar PHP CLI agora? [s/N]** volta à escolha do assistente. Se a instalação falhar, a instância e o workspace já criados continuam disponíveis.
+
+No Windows, o assistente baixa o ZIP oficial do PHP CLI, compara o SHA-256 e guarda a cópia em `configs/web-runtime/php/`. As próximas execuções do assistente localizam essa cópia. Se o PHP depender de um Microsoft Visual C++ Redistributable indisponível, o lançador informa o pré-requisito. No Linux, a instalação usa os repositórios configurados pela distribuição. Uma conta sem privilégios de root pode precisar autorizar o sudo. O lançador testa o PHP antes de abrir o servidor em qualquer sistema.
+
+O assistente abre um servidor temporário em `127.0.0.1` e imprime a URL e a senha da execução no terminal. Entre com o usuário `onmyoji`. Para reabrir a configuração de uma instância, execute na raiz dela.
 
 ```text
 python -B setupOnmyoji.py

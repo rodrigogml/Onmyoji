@@ -38,6 +38,7 @@
 # Estado de instalação, conta operacional e publicação local de skills
 /configs/onmyoji-system.toml
 /configs/codex-cli/
+/configs/web-runtime/
 /configs/shikigami/skills.toml
 /configs/shikigami/linux-execution.json
 

@@ -208,7 +208,7 @@ class BootstrapShikigamiTests(unittest.TestCase):
             result = MODULE.choose_setup(instance, lambda _prompt: next(answers), output.append)
         self.assertEqual(result, 0)
         console.assert_called_once_with(instance)
-        self.assertIn("O navegador solicitou a continuação pelo console.", output)
+        self.assertIn("Continue pelo console ou escolha o navegador novamente.", output)
 
     def test_run_instance_setup_uses_the_bootstrap_python_and_instance_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

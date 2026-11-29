@@ -14,11 +14,17 @@ O bootstrap prepara uma instância utilizável pelo setup. O operador escolhe se
 
 ## Contratos da instalação inicial
 
-- O bootstrap prepara a instância, os remotos e o workspace. A configuração inicial registra o caminho absoluto do workspace e a instalação pendente. Python e Git são pré-requisitos comuns. PHP CLI é exigido ao escolher o navegador.
+- O bootstrap prepara a instância, os remotos e o workspace. A configuração inicial registra o caminho absoluto do workspace e a instalação pendente. Python e Git são pré-requisitos comuns. Ao escolher o navegador, o lançador verifica o PHP CLI e oferece instalá-lo quando precisar.
 - O lançador usa `127.0.0.1`, serve o wizard temporário e usa uma credencial nova por execução. Para reabrir, execute `python -B webui/start_setup.py` na instância criada. As escolhas ficam na sessão do navegador enquanto o servidor está ativo.
 - O console e os formulários PHP usam operações Python comuns para validar e publicar a configuração. O backend valida o estado atual, os executáveis descobertos localmente e o catálogo disponível na conta do Codex.
 - O wizard configura a conta atual, prepara o Codex quando necessário e coleta o modo Python, modelo, esforço, sandbox e aprovação. Instalação do daemon e configuração das integrações ficam nas etapas administrativas.
 - O PHP chama operações JSON de `setupInitial.py`. As operações de configuração validam a revisão recebida, serializam a conclusão e preservam as seções do Codex fora do bloco gerenciado. As operações do Codex têm estado privado em `tmp/` e o lançador mantém o processo ativo somente durante a sessão web.
+
+## Preparação do PHP
+
+A oferta aparece somente ao escolher o navegador ou reabrir o assistente web em uma instância sem PHP CLI compatível. O operador pode aceitar ou voltar à escolha do assistente. No Windows, o ZIP oficial é verificado pelo SHA-256 e publicado em `configs/web-runtime/php/`. No Linux, o gerenciador da distribuição usa os repositórios configurados. O lançador valida PHP 8.1 ou superior, sessões e `proc_open` antes de iniciar o servidor.
+
+O Windows pode exigir a preparação do Microsoft Visual C++ Redistributable quando indisponível. No Linux, a disponibilidade de versões compatíveis e o acesso administrativo dependem da distribuição e dos repositórios locais. O fluxo continua oferecendo o setup em console quando esses requisitos não forem atendidos.
 
 ## Instalação e login do Codex
 
@@ -54,3 +60,5 @@ A recuperação fica disponível em **Atualização do sistema** após uma falha
 | 2026-11-29 | O teste HTTP com PHP real simulou uma instalação do zero, cancelou e retomou o login e concluiu o setup. No Windows, baixamos o pacote oficial do Codex CLI 0.172.0, validamos o SHA-256, executamos o binário e confirmamos que a instância o redescobriu. A suíte focada teve 295 testes e 25 subtestes aprovados, com um caso específico de Linux ignorado. | Validar a instalação nativa e a autorização por dispositivo no Linux. |
 | 2026-11-29 | Implementamos a atualização local do Shikigami no Windows. O Git é verificado antes da parada, a migração roda depois do merge e o serviço só é retomado se estava ativo. O UAC autoriza somente o controle do serviço. | Validar o consentimento UAC em uma instância Windows de homologação com serviço registrado. |
 | 2026-11-29 | Passaram 236 testes focados, incluindo oito cenários HTTP com PHP e Git reais e controle de serviço simulado. Foram exercitados cancelamento antes do merge, preservação de commits locais, falhas de migração e partida, retomada e reversão segura de um merge interrompido. A migração real foi repetida em uma instância temporária e a consulta nativa ao SCM foi exercitada no Windows. Uma verificação adicional cobriu o bloqueio de supervisor ativo no layout legado. | Ampliar o ciclo de atualização para Linux e processo local em fase posterior. |
+| 2026-11-29 | O lançador passou a oferecer a instalação quando o usuário escolhe o navegador e o PHP falta ou é incompatível. Recusar a oferta mantém a instância e reabre a escolha do assistente. O README proposto documenta o fluxo e os requisitos. | Revisar a proposta do README. |
+| 2026-11-29 | Passaram 73 testes focados e três subtestes, com um caso específico de Linux ignorado no Windows. Os testes cobriram consentimento, recusa, detecção de um executável antigo no PATH, reutilização do PHP privado, falhas de integridade e escolha de pacotes Linux com gerenciadores simulados. O smoke no Windows baixou o ZIP oficial do PHP 8.6.0 x64, conferiu o SHA-256 e executou a cópia privada. | Validar o fluxo de instalação em distribuições Linux reais. |
