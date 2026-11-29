@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from onmyoji_daemon.setup_codex_jobs import CodexJobSupervisor
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,21 +65,42 @@ CODEX_TEST_PROGRAM = """
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
+authorization = os.environ.get("ONMYOJI_TEST_AUTHORIZATION")
 arguments = sys.argv[1:]
 if arguments == ["--version"]:
     print("codex-cli 1.0.0-test")
     raise SystemExit(0)
 assert Path(os.environ["CODEX_HOME"]).resolve() == Path(os.environ["ONMYOJI_TEST_INSTANCE"]).resolve()
 if arguments == ["login", "status"]:
-    print("Logged in")
-    raise SystemExit(0)
-if arguments == ["app-server"]:
+    authorized = not authorization or Path(authorization).is_file()
+    print("Logged in" if authorized else "Not logged in")
+    raise SystemExit(0 if authorized else 1)
+if "app-server" in arguments:
     for line in sys.stdin:
         request = json.loads(line)
         if request["method"] == "initialize":
             print(json.dumps({"id": request["id"], "result": {}}), flush=True)
+        if request["method"] == "account/login/start":
+            assert request["params"] == {"type": "chatgptDeviceCode"}
+            print(json.dumps({"id": request["id"], "result": {
+                "type": "chatgptDeviceCode", "loginId": "fixture-login",
+                "verificationUrl": "https://auth.openai.com/codex/device", "userCode": "TEST-LOGIN",
+            }}), flush=True)
+
+            def authorized():
+                while not Path(authorization).exists():
+                    time.sleep(0.05)
+                print(json.dumps({"method": "account/login/completed", "params": {
+                    "loginId": "fixture-login", "success": True,
+                }}), flush=True)
+
+            threading.Thread(target=authorized, daemon=True).start()
+        if request["method"] == "account/login/cancel":
+            print(json.dumps({"id": request["id"], "result": {"status": "canceled"}}), flush=True)
         if request["method"] == "model/list":
             model = {"model": "fixture-model", "displayName": "Modelo de teste",
                      "defaultReasoningEffort": "medium",
@@ -91,6 +114,40 @@ if arguments[:2] == ["exec", "--ephemeral"]:
     print("OK")
     raise SystemExit(0)
 raise SystemExit(1)
+"""
+
+
+CODEX_INSTALL_FIXTURE = """
+import os
+import shutil
+from pathlib import Path
+
+
+class CodexInstallError(RuntimeError):
+    pass
+
+
+def codex_install_supported():
+    return True
+
+
+def destination(root):
+    source = Path(os.environ["ONMYOJI_TEST_CODEX_SOURCE"])
+    return root / "configs" / "codex-cli" / "fixture" / "bin" / source.name
+
+
+def managed_codex_executables(root):
+    if "ONMYOJI_TEST_CODEX_SOURCE" not in os.environ:
+        return []
+    target = destination(root)
+    return [target] if target.is_file() else []
+
+
+def install_codex(root, report, cancelled):
+    report({"message": "Preparando o Codex simulado."})
+    path = destination(root)
+    shutil.copytree(Path(os.environ["ONMYOJI_TEST_CODEX_SOURCE"]).parent, path.parent)
+    return path
 """
 
 
@@ -121,14 +178,15 @@ def provision_installation_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     else:
         codex = bin_directory / "codex"
         codex.write_text(
-            '#!/bin/sh\nexec "$ONMYOJI_TEST_PYTHON" -B "$(dirname "$0")/codex_fixture.py" "$@"\n',
+            '#!/bin/sh\nexec "$ONMYOJI_TEST_PYTHON" -B "${0%/*}/codex_fixture.py" "$@"\n',
             encoding="ascii",
         )
         codex.chmod(0o755)
     return root, workspace, codex
 
 
-def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path):
+@pytest.mark.parametrize("install_and_login", [False, True], ids=["codex-ready", "codex-fresh"])
+def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path, install_and_login):
     php = shutil.which("php")
     if not php or subprocess.run(
         [php, "-r", 'exit(PHP_VERSION_ID >= 80100 && function_exists("proc_open") && function_exists("session_start") ? 0 : 1);'],
@@ -152,6 +210,18 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path)
         "ONMYOJI_TEST_PYTHON": sys.executable,
         "ONMYOJI_TEST_INSTANCE": str(root),
     }
+    if install_and_login:
+        (root / "onmyoji-daemon/src/onmyoji_daemon/setup_codex_install.py").write_text(
+            CODEX_INSTALL_FIXTURE, encoding="utf-8",
+        )
+        authorization = server_directory / "authorized"
+        environment.update(
+            PATH=str(tmp_path / "empty-path"),
+            ONMYOJI_TEST_AUTHORIZATION=str(authorization),
+            ONMYOJI_TEST_CODEX_SOURCE=str(codex),
+        )
+        codex = root / "configs" / "codex-cli" / "fixture" / "bin" / codex.name
+    supervisor = CodexJobSupervisor(root, server_directory, environment)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = "127.0.0.1:{}".format(listener.getsockname()[1])
@@ -177,6 +247,17 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path)
         return request(fields={
             "csrf": form.hidden["csrf"], "turn": form.hidden["turn"], "action": action, **fields,
         })
+
+    def wait_for_job(status):
+        for _ in range(80):
+            supervisor.tick()
+            job = json.loads(request("/setup.php?job=1"))["job"]
+            if job and job["status"] == status:
+                return job
+            if job and job["status"] in {"failed", "expired", "cancelled", "succeeded"}:
+                pytest.fail(f"Esperava {status}, a operação terminou com {job}")
+            time.sleep(0.075)
+        pytest.fail(f"A operação não chegou a {status}")
 
     with server_log.open("wb") as output:
         server = subprocess.Popen(
@@ -213,8 +294,29 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path)
             assert not stop_file.exists()
             assert "Teste Web" in first
             assert workspace.name in first
+            if install_and_login:
+                assert "Instalar Codex" in first
+                step(first, "install_start", python_mode="isolated")
+                assert wait_for_job("succeeded")["kind"] == "install"
+                first = request()
             form = SetupForm(first)
             codex_id = next(value for value, label in form.options["codex_id"] if str(codex) in label)
+            if install_and_login:
+                step(first, "login_start", python_mode="isolated", codex_id=codex_id)
+                challenge = wait_for_job("awaiting_authorization")
+                assert challenge["code"] == "TEST-LOGIN"
+                assert challenge["url"] == "https://auth.openai.com/codex/device"
+                step(request(), "job_cancel")
+                assert wait_for_job("cancelled")["kind"] == "login"
+                assert "TEST-LOGIN" not in request()
+
+                step(request(), "login_start", python_mode="isolated", codex_id=codex_id)
+                assert wait_for_job("awaiting_authorization")["code"] == "TEST-LOGIN"
+                authorization.touch()
+                final_job = wait_for_job("succeeded")
+                assert final_job["kind"] == "login" and "code" not in final_job and "url" not in final_job
+                assert "TEST-LOGIN" not in request()
+                first = request()
             second = step(first, "catalog", python_mode="isolated", codex_id=codex_id)
             assert "Modelo de teste" in second
             third = step(second, "model", model="fixture-model")
@@ -242,5 +344,6 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path)
             )
             assert json.loads(reopened.stdout) == {"ok": True, "skills": []}
         finally:
+            supervisor.close()
             server.terminate()
             server.wait(timeout=10)

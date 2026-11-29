@@ -32,6 +32,8 @@ function initialSetupCall(string $root, string $directory, string $action, array
         'inspect' => 25,
         'catalog' => 115,
         'complete' => 285,
+        'install_start', 'login_start', 'job_cancel' => 25,
+        'job_status' => 10,
     };
     $python = getenv('ONMYOJI_SETUP_PYTHON', true);
     $script = $root . '/setupInitial.py';
@@ -53,8 +55,7 @@ function initialSetupCall(string $root, string $directory, string $action, array
         $environment = getenv(null, true);
         unset(
             $environment['ONMYOJI_SETUP_PASSWORD'],
-            $environment['ONMYOJI_SETUP_HEALTH_TOKEN'],
-            $environment['ONMYOJI_SETUP_STOP_FILE']
+            $environment['ONMYOJI_SETUP_HEALTH_TOKEN']
         );
         set_time_limit($timeout + 5);
         $process = @proc_open([$python, '-B', $script, $action], [
@@ -106,6 +107,8 @@ function initialSetupCall(string $root, string $directory, string $action, array
                     && is_array($result['sandbox']['options'] ?? null) && is_array($result['approval']['options'] ?? null))),
             'catalog' => is_array($result['models'] ?? null) && $result['models'] !== [],
             'complete' => $status === 'installed',
+            'install_start', 'login_start', 'job_status', 'job_cancel' => array_key_exists('job', $result)
+                && ($result['job'] === null || is_array($result['job'])),
         };
         if (!$valid) {
             throw new InitialSetupError('setup_unavailable', $unavailable);
@@ -122,6 +125,56 @@ function initialSetupCall(string $root, string $directory, string $action, array
         }
         @unlink($file);
     }
+}
+
+function initialSetupJob(string $root, string $directory, string $action, array $input = []): ?array
+{
+    $job = initialSetupCall($root, $directory, $action, $input)['job'];
+    if ($job === null) {
+        return null;
+    }
+    $kind = $job['kind'] ?? '';
+    $status = $job['status'] ?? '';
+    $message = $job['message'] ?? '';
+    $invalid = new InitialSetupError('invalid_job', 'O estado da operação não pôde ser confirmado. Verifique novamente.');
+    if (!in_array($kind, ['install', 'login'], true)
+        || !in_array($status, ['running', 'awaiting_authorization', 'succeeded', 'failed', 'cancelled', 'expired'], true)
+        || !is_string($message) || strlen($message) > 1_000 || preg_match('/[\x00-\x1f\x7f]/', $message)) {
+        throw $invalid;
+    }
+    $result = ['kind' => $kind, 'status' => $status, 'message' => $message];
+    if ($status === 'awaiting_authorization') {
+        $url = $job['url'] ?? '';
+        $parts = is_string($url) && strlen($url) <= 2_048 ? parse_url($url) : false;
+        $code = $job['code'] ?? '';
+        if ($kind !== 'login' || $parts === false || ($parts['scheme'] ?? '') !== 'https'
+            || ($parts['host'] ?? '') !== 'auth.openai.com' || ($parts['port'] ?? 443) !== 443
+            || isset($parts['user']) || isset($parts['pass']) || preg_match('/[\x00-\x20\x7f\\\\]/', $url)
+            || !is_string($code) || !preg_match('/\A[A-Za-z0-9-]{4,32}\z/D', $code)) {
+            throw $invalid;
+        }
+        $result['url'] = $url;
+        $result['code'] = $code;
+    }
+    return $result;
+}
+
+function initialSetupJobActive(string $status): bool
+{
+    return in_array($status, ['running', 'awaiting_authorization'], true);
+}
+
+function initialSetupSyncJob(array &$wizard, ?array $job): void
+{
+    $status = $job['status'] ?? '';
+    if ($status === 'succeeded' && ($wizard['job_status'] ?? '') !== 'succeeded') {
+        unset($wizard['inspect'], $wizard['catalog']);
+        if ($job['kind'] === 'install') {
+            unset($wizard['choices']['codex_id'], $wizard['choices']['model'], $wizard['choices']['effort']);
+        }
+        $wizard['step'] = 'environment';
+    }
+    $wizard['job_status'] = $status;
 }
 
 function initialSetupOption(mixed $value, array $options): string

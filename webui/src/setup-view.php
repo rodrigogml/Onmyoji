@@ -9,7 +9,11 @@ $identity = $inspect['identity'] ?? '';
 $workspace = $inspect['workspace'] ?? '';
 $python = $inspect['python'] ?? [];
 $codex = $inspect['codex'] ?? [];
+$codexInstallSupported = $inspect['codex_install_supported'] ?? true;
 $models = $catalog['models'] ?? [];
+$jobStatus = $job['status'] ?? '';
+$activeJob = initialSetupJobActive($jobStatus);
+$awaitingAuthorization = $jobStatus === 'awaiting_authorization';
 $selectedCodex = initialSetupRecord($codex, $choices['codex_id'] ?? '');
 $selectedModel = initialSetupRecord($models, $choices['model'] ?? '');
 $actionNames = [
@@ -112,46 +116,81 @@ $options = static function (array $values, string $selected) use ($escape, $labe
         <?php elseif ($step === 'environment') : ?>
             <h2 id="step-title">Ambiente de execução</h2>
             <p>Este assistente usa a conta que abriu o bootstrap. Para escolher uma conta Linux dedicada, continue no console.</p>
-            <form method="post" action="/setup.php" data-progress="Consultando o login e os modelos do Codex. Isso pode levar até dois minutos.">
-                <?php $hidden(); ?>
-                <div class="setup-field">
-                    <label for="python-mode">Runtime Python</label>
-                    <div class="setup-hint" id="python-hint"><?= $escape($python['version'] ?? '') ?> · <?= $escape($python['executable'] ?? '') ?></div>
-                    <select id="python-mode" name="python_mode" aria-describedby="python-hint" required>
-                        <?php
-                        if ($python['isolated_available'] ?? false) {
-                            $options(['isolated', 'global'], $choices['python_mode'] ?? $python['mode'] ?? 'isolated');
-                        } else {
-                            $options(['global'], 'global');
-                        }
-                        ?>
-                    </select>
-                    <div class="setup-hint">O modo global pode atualizar bibliotecas compartilhadas com o sistema.</div>
-                    <?php if (!($python['isolated_available'] ?? false)) : ?>
-                        <p class="setup-hint">O módulo venv não está disponível neste Python. Use o console para reparar ou selecionar outro interpretador.</p>
+            <?php if ($job !== null) : ?>
+                <section class="setup-job<?= $jobStatus === 'succeeded' ? ' setup-job-success' : '' ?>" aria-labelledby="job-title"
+                    <?= $activeJob ? 'data-setup-job' : '' ?>>
+                    <h3 id="job-title"><?= $job['kind'] === 'install' ? 'Instalação do Codex CLI' : 'Login no Codex' ?></h3>
+                    <p data-job-message role="status"><?= $escape($job['message']) ?></p>
+                    <div class="setup-device" data-device<?= $awaitingAuthorization ? '' : ' hidden' ?>>
+                        <p>Abra a página da OpenAI e informe o código temporário abaixo.</p>
+                        <p class="setup-device-actions">
+                            <code data-device-code aria-label="Código de autorização"><?= $escape($job['code'] ?? '') ?></code>
+                            <a class="setup-button setup-primary" data-device-link
+                                <?= $awaitingAuthorization ? 'href="' . $escape($job['url']) . '"' : '' ?>
+                                target="_blank" rel="noopener noreferrer">Abrir autorização da OpenAI</a>
+                        </p>
+                    </div>
+                    <?php if ($activeJob) : ?>
+                        <p data-job-poll-error class="setup-hint" hidden>A atualização automática está indisponível. Use Verificar status.</p>
+                        <form method="post" action="/setup.php" class="setup-actions">
+                            <?php $hidden(); ?>
+                            <button class="setup-button" type="submit" name="action" value="job_check">Verificar status</button>
+                            <button class="setup-button" type="submit" name="action" value="job_cancel">Cancelar operação</button>
+                        </form>
                     <?php endif; ?>
-                </div>
-                <div class="setup-field">
-                    <?php if ($codex === []) : ?>
-                        <strong>Executável Codex CLI</strong>
-                        <p class="setup-hint">Nenhum executável foi encontrado. Continue no console para preparar o Codex CLI.</p>
-                    <?php else : ?>
-                        <label for="codex-id">Executável Codex CLI</label>
-                        <select id="codex-id" name="codex_id" required>
-                            <?php foreach ($codex as $record) : ?>
-                                <option value="<?= $escape($record['id']) ?>"<?= $record['id'] === ($choices['codex_id'] ?? '') ? ' selected' : '' ?>><?= $escape($record['label']) ?></option>
-                            <?php endforeach; ?>
+                </section>
+            <?php endif; ?>
+            <?php if (!$activeJob) : ?>
+                <form method="post" action="/setup.php" data-progress="Consultando o login e os modelos do Codex. Isso pode levar até dois minutos.">
+                    <?php $hidden(); ?>
+                    <div class="setup-field">
+                        <label for="python-mode">Runtime Python</label>
+                        <div class="setup-hint" id="python-hint"><?= $escape($python['version'] ?? '') ?> · <?= $escape($python['executable'] ?? '') ?></div>
+                        <select id="python-mode" name="python_mode" aria-describedby="python-hint" required>
+                            <?php
+                            if ($python['isolated_available'] ?? false) {
+                                $options(['isolated', 'global'], $choices['python_mode'] ?? $python['mode'] ?? 'isolated');
+                            } else {
+                                $options(['global'], 'global');
+                            }
+                            ?>
                         </select>
-                        <div class="setup-hint">Se o Codex estiver sem login nesta instância, continue no console para autenticar.</div>
-                    <?php endif; ?>
-                </div>
-                <div class="setup-actions">
-                    <button class="setup-button" type="submit" name="action" value="refresh" formnovalidate>Verificar novamente</button>
-                    <?php if ($codex !== []) : ?>
-                        <button class="setup-button setup-primary" type="submit" name="action" value="catalog">Consultar modelos</button>
-                    <?php endif; ?>
-                </div>
-            </form>
+                        <div class="setup-hint">O modo global pode atualizar bibliotecas compartilhadas com o sistema.</div>
+                        <?php if (!($python['isolated_available'] ?? false)) : ?>
+                            <p class="setup-hint">O módulo venv não está disponível neste Python. Use o console para reparar ou selecionar outro interpretador.</p>
+                        <?php endif; ?>
+                    </div>
+                    <div class="setup-field">
+                        <?php if ($codex === []) : ?>
+                            <strong>Executável Codex CLI</strong>
+                            <p class="setup-hint">Nenhum executável foi encontrado.</p>
+                        <?php else : ?>
+                            <label for="codex-id">Executável Codex CLI</label>
+                            <select id="codex-id" name="codex_id" required>
+                                <?php foreach ($codex as $record) : ?>
+                                    <option value="<?= $escape($record['id']) ?>"<?= $record['id'] === ($choices['codex_id'] ?? '') ? ' selected' : '' ?>><?= $escape($record['label']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="setup-hint">Se esta instância ainda precisar de autenticação, use Entrar no Codex.</div>
+                        <?php endif; ?>
+                        <?php if (!$codexInstallSupported) : ?>
+                            <p class="setup-hint">A instalação do Codex CLI pelo navegador está indisponível nesta plataforma. Se precisar instalar, continue no console.</p>
+                        <?php elseif ($codex !== []) : ?>
+                            <p class="setup-hint">Se o executável atual não oferecer login por dispositivo, instale uma cópia do Codex CLI para esta instância.</p>
+                        <?php endif; ?>
+                    </div>
+                    <div class="setup-actions">
+                        <button class="setup-button" type="submit" name="action" value="refresh" formnovalidate>Verificar novamente</button>
+                        <?php if ($codexInstallSupported) : ?>
+                            <button class="setup-button<?= $codex === [] ? ' setup-primary' : '' ?>" type="submit" name="action" value="install_start">Instalar Codex CLI</button>
+                        <?php endif; ?>
+                        <?php if ($codex !== []) : ?>
+                            <button class="setup-button" type="submit" name="action" value="login_start">Entrar no Codex</button>
+                            <button class="setup-button setup-primary" type="submit" name="action" value="catalog">Consultar modelos</button>
+                        <?php endif; ?>
+                    </div>
+                </form>
+            <?php endif; ?>
         <?php elseif ($step === 'model') : ?>
             <h2 id="step-title">Modelo do Codex</h2>
             <p>Selecione um modelo disponível para a conta autenticada nesta instância.</p>
@@ -220,7 +259,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
             </form>
         <?php endif; ?>
     </section>
-    <?php if ($outcome === '' && $status !== 'installed') : ?>
+    <?php if ($outcome === '' && $status !== 'installed' && !$activeJob) : ?>
         <form method="post" action="/setup.php" class="setup-exit">
             <?php $hidden(); ?>
             <button class="setup-button setup-subtle" type="submit" name="action" value="cancel">Cancelar configuração</button>

@@ -89,6 +89,21 @@ $turn = $_SESSION['turn'] ??= bin2hex(random_bytes(16));
 $wizard = &$_SESSION['wizard'];
 $wizard ??= ['step' => 'environment', 'choices' => []];
 $stopRequested = null;
+$job = null;
+
+if ($method === 'GET' && ($_GET['job'] ?? '') === '1') {
+    header('Content-Type: application/json; charset=UTF-8');
+    try {
+        $job = initialSetupJob($root, $directory, 'job_status');
+        initialSetupSyncJob($wizard, $job);
+        echo json_encode(['ok' => true, 'job' => $job], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    } catch (InitialSetupError) {
+        http_response_code(503);
+        echo '{"ok":false}';
+    }
+    session_write_close();
+    exit;
+}
 
 if ($method === 'POST') {
     $submittedCsrf = $_POST['csrf'] ?? null;
@@ -104,9 +119,17 @@ if ($method === 'POST') {
     $inspect = $wizard['inspect'] ?? [];
     $step = $wizard['step'];
     $choices = &$wizard['choices'];
+    $activeJob = initialSetupJobActive($wizard['job_status'] ?? '');
     try {
         $action = initialSetupPosted('action');
-        if ($action === 'cancel' || $action === 'console' || $action === 'finish') {
+        if ($action === 'job_check') {
+            initialSetupRedirect();
+        } elseif ($action === 'job_cancel' && $activeJob) {
+            $job = initialSetupJob($root, $directory, 'job_cancel');
+            initialSetupSyncJob($wizard, $job);
+        } elseif ($activeJob) {
+            throw new InitialSetupError('setup_busy', 'Aguarde ou cancele a operação em andamento antes de continuar.');
+        } elseif ($action === 'cancel' || $action === 'console' || $action === 'finish') {
             $installed = ($inspect['status'] ?? '') === 'installed';
             if (($action === 'finish') !== $installed || isset($wizard['outcome'])) {
                 throw new InitialSetupError('invalid_choice', 'A ação já não está disponível.');
@@ -137,22 +160,33 @@ if ($method === 'POST') {
                 'settings' => 'model',
                 default => 'environment',
             };
-        } elseif ($action === 'catalog' && $step === 'environment' && ($inspect['status'] ?? '') === 'pending') {
+        } elseif (in_array($action, ['catalog', 'install_start', 'login_start'], true)
+            && $step === 'environment' && ($inspect['status'] ?? '') === 'pending') {
+            if ($action === 'install_start' && !($inspect['codex_install_supported'] ?? true)) {
+                throw new InitialSetupError('codex_install_unavailable', 'A instalação web do Codex CLI está indisponível nesta plataforma. Continue pelo console.');
+            }
             $pythonOptions = ($inspect['python']['isolated_available'] ?? false) ? ['isolated', 'global'] : ['global'];
-            $codex = initialSetupRecord($inspect['codex'] ?? [], initialSetupPosted('codex_id'));
-            if ($codex === null) {
-                throw new InitialSetupError('invalid_choice', 'Selecione um executável Codex CLI da lista.');
-            }
             $choices['python_mode'] = initialSetupOption($_POST['python_mode'] ?? null, $pythonOptions);
-            if (($choices['codex_id'] ?? '') !== $codex['id']) {
-                unset($choices['model'], $choices['effort']);
+            $input = ['revision' => $inspect['revision']];
+            if ($action !== 'install_start') {
+                $codex = initialSetupRecord($inspect['codex'] ?? [], initialSetupPosted('codex_id'));
+                if ($codex === null) {
+                    throw new InitialSetupError('invalid_choice', 'Selecione um executável Codex CLI da lista.');
+                }
+                if (($choices['codex_id'] ?? '') !== $codex['id']) {
+                    unset($choices['model'], $choices['effort']);
+                }
+                $choices['codex_id'] = $codex['id'];
+                $input['codex_id'] = $codex['id'];
             }
-            $choices['codex_id'] = $codex['id'];
-            $wizard['catalog'] = initialSetupCall($root, $directory, 'catalog', [
-                'revision' => $inspect['revision'],
-                'codex_id' => $choices['codex_id'],
-            ]);
-            $wizard['step'] = 'model';
+            if ($action === 'catalog') {
+                $wizard['catalog'] = initialSetupCall($root, $directory, 'catalog', $input);
+                $wizard['step'] = 'model';
+            } else {
+                $job = initialSetupJob($root, $directory, $action, $input);
+                unset($wizard['job_status']);
+                initialSetupSyncJob($wizard, $job);
+            }
         } elseif ($action === 'model' && $step === 'model') {
             $model = initialSetupRecord($wizard['catalog']['models'] ?? [], initialSetupPosted('model'));
             if ($model === null) {
@@ -181,7 +215,9 @@ if ($method === 'POST') {
             throw new InitialSetupError('invalid_choice', 'A ação já não está disponível.');
         }
     } catch (InitialSetupError $error) {
-        $wizard['message'] = $error->getMessage();
+        $wizard['message'] = $error->errorCode === 'codex_login_required'
+            ? 'O Codex ainda precisa de autenticação. Selecione Entrar no Codex para continuar.'
+            : $error->getMessage();
         if (in_array($error->errorCode, ['setup_changed', 'already_installed', 'terminal_required', 'setup_timeout', 'setup_unavailable'], true)) {
             unset($wizard['inspect'], $wizard['catalog']);
             $wizard['step'] = 'environment';
@@ -196,6 +232,15 @@ if ($method === 'POST') {
     }
 }
 
+if ($wizard['step'] === 'environment' && !isset($wizard['outcome'])
+    && ($wizard['inspect']['status'] ?? 'pending') === 'pending') {
+    try {
+        $job = initialSetupJob($root, $directory, 'job_status');
+        initialSetupSyncJob($wizard, $job);
+    } catch (InitialSetupError $error) {
+        $wizard['message'] ??= $error->getMessage();
+    }
+}
 if (!isset($wizard['inspect']) && !isset($wizard['outcome'])) {
     try {
         $wizard['inspect'] = initialSetupCall($root, $directory, 'inspect');

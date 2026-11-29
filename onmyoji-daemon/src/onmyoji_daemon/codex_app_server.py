@@ -16,6 +16,7 @@ import secrets
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from .codex_execution import CodexExecutionError, CodexLaunch
@@ -115,7 +116,8 @@ class CodexAppServer:
     def __init__(self, settings: Any, *, event_limit: int = 1024, request_limit: int = 64,
                  event_workers: int = 4, request_workers: int | None = None,
                  max_frame_bytes: int = 4 * 1024 * 1024, event_drain_timeout: float = 1,
-                 notification_methods: frozenset[str] | None = None):
+                 notification_methods: frozenset[str] | None = None,
+                 launch: Callable[[], tuple[list[str], Path, dict[str, str]]] | None = None):
         limits = (event_limit, request_limit, event_workers, max_frame_bytes) + (() if request_workers is None else (request_workers,))
         if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in limits):
             raise ValueError("App Server transport limits must be positive")
@@ -126,6 +128,7 @@ class CodexAppServer:
             raise ValueError("App Server notification methods must be a frozenset of nonempty strings or None")
         self.notification_methods = notification_methods
         self.settings = settings
+        self._launch = launch
         self.process = self.reader = self.stderr_reader = None
         self.write_lock, self.pending_lock = threading.Lock(), threading.Lock()
         self._lifecycle = threading.Lock()
@@ -216,7 +219,8 @@ class CodexAppServer:
                 previous.reaped.wait(11)
                 if previous.process.poll() is None:
                     raise CodexProtocolError("O processo App Server anterior ainda não encerrou", kind="not_sent", process_epoch=previous.epoch)
-            command, workspace, environment = CodexLaunch.from_system(self.settings.root).app_server_launch()
+            launch = self._launch or (lambda: CodexLaunch.from_system(self.settings.root).app_server_launch())
+            command, workspace, environment = launch()
             process = subprocess.Popen(command, cwd=workspace, env=environment, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                        encoding="utf-8", errors="replace", bufsize=1,
@@ -298,10 +302,16 @@ class CodexAppServer:
         assert self._runtime
         self._send_runtime(self._runtime, payload)
 
-    def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = 45) -> dict[str, Any]:
-        self.start()
-        assert self._runtime
-        return self._request_runtime(self._runtime, method, params or {}, timeout)
+    def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = 45,
+                *, process_epoch: str | None = None) -> dict[str, Any]:
+        """Usa somente o transporte indicado quando a operação pertence a um processo."""
+        if process_epoch is None:
+            self.start()
+        runtime = self._runtime
+        if runtime is None or (process_epoch is not None and runtime.epoch != process_epoch):
+            raise CodexProtocolError("Codex App Server não está no processo da solicitação",
+                                     kind="not_sent", method=method, process_epoch=process_epoch)
+        return self._request_runtime(runtime, method, params or {}, timeout)
 
     def request_tracked(self, method: str, params: dict[str, Any] | None = None, *,
                         observer: Callable[[dict[str, Any]], None], timeout: float = 45) -> dict[str, Any]:

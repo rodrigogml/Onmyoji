@@ -80,6 +80,45 @@
     color: var(--muted);
 }
 
+.setup-job {
+    margin-top: 1rem;
+    padding: 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.55rem;
+    background: var(--field);
+}
+
+.setup-job-success {
+    border-color: var(--mint);
+}
+
+.setup-job h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.setup-device-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.setup-device code {
+    padding: 0.4rem 0.65rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.4rem;
+    color: var(--text);
+    font-size: 1.1rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.setup-device-actions a {
+    display: inline-flex;
+    align-items: center;
+}
+
 .setup-field {
     margin-top: 1.1rem;
 }

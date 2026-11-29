@@ -224,6 +224,9 @@ def install_codex_cli(root: Path) -> str | None:
 def choose_codex_executable(current: str, flow: bool = False, root: Path | None = None) -> str | None:
     """Oferece executáveis encontrados, instalação assistida e caminho completo."""
     found = discover_codex_executables()
+    if root is not None:
+        from onmyoji_daemon.setup_codex_install import managed_codex_executables
+        found = list(dict.fromkeys([*(str(path) for path in managed_codex_executables(root)), *found]))
     install = "Instalar ou atualizar o Codex CLI nesta conta"
     manual = "Informar caminho completo"
     if not found:

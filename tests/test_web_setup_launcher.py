@@ -7,6 +7,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from onmyoji_daemon import setup_codex_jobs as jobs
+from onmyoji_daemon.setup_initial import InitialSetupError
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "webui" / "start_setup.py"
 SPEC = importlib.util.spec_from_file_location("web_setup_launcher", SCRIPT)
@@ -41,7 +44,7 @@ def test_launch_retries_on_an_unavailable_port_and_opens_browser_after_readiness
     monkeypatch.setattr(LAUNCHER.subprocess, "Popen", spawn)
     monkeypatch.setattr(LAUNCHER, "server_ready", ready)
     monkeypatch.setattr(LAUNCHER, "stop_server", stop)
-    monkeypatch.setattr(LAUNCHER, "wait_for_stop", lambda _process, _path: "console")
+    monkeypatch.setattr(LAUNCHER, "wait_for_stop", lambda _process, _path, _jobs: "console")
     monkeypatch.setattr(LAUNCHER.threading, "Thread", browser)
     monkeypatch.setenv("PHP_CLI_SERVER_WORKERS", "4")
 
@@ -93,3 +96,32 @@ def test_launch_reports_action_and_removes_the_session_directory(tmp_path, monke
     assert LAUNCHER.main() == exit_code
     assert "Servidor do assistente encerrado" in capsys.readouterr().out
     assert list((tmp_path / "tmp" / "web-ui").iterdir()) == []
+
+
+def test_launcher_supervises_jobs_until_the_wizard_exits(tmp_path, monkeypatch):
+    stop = tmp_path / "stop"
+    php = Mock()
+    php.poll.return_value = None
+    supervisor = Mock()
+    supervisor.tick.side_effect = lambda: stop.write_text("cancelled", encoding="ascii")
+    monkeypatch.setattr(LAUNCHER, "CHECK_INTERVAL", 0)
+
+    assert LAUNCHER.wait_for_stop(php, stop, supervisor) == "cancelled"
+    supervisor.tick.assert_called_once()
+
+
+def test_setup_job_blocks_duplicates_and_hides_cancelled_challenge(tmp_path):
+    directory = tmp_path / "tmp" / "web-ui" / "setup-test"
+    directory.mkdir(parents=True)
+    jobs.enqueue(tmp_path, directory, "login", "revision", "discovered-codex")
+    with pytest.raises(InitialSetupError, match="em andamento"):
+        jobs.enqueue(tmp_path, directory, "install", "revision")
+
+    job = jobs.current_job(directory)
+    jobs.publish(directory, job, "awaiting_authorization", "Confirme o código.",
+                 url="https://auth.openai.com/codex/device", code="TEST-CODE")
+    assert jobs.public_job(directory)["code"] == "TEST-CODE"
+    assert jobs.request_cancel(directory) == {
+        "kind": "login", "status": "running", "message": jobs.CANCEL_MESSAGE,
+    }
+    assert jobs.cancelled(directory, job)

@@ -12,10 +12,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "onmyoji-daemon" / "src"))
 
-from onmyoji_daemon import setup_initial as setup
+from onmyoji_daemon import setup_codex_jobs as jobs, setup_initial as setup
+from onmyoji_daemon.setup_codex_install import codex_install_supported, managed_codex_executables
 
 REQUEST_FIELDS = {
     "inspect": set(),
+    "install_start": {"revision"},
+    "login_start": {"revision", "codex_id"},
+    "job_status": set(),
+    "job_cancel": set(),
     "catalog": {"revision", "codex_id"},
     "complete": {"revision", "python_mode", "codex_id", "model", "effort", "sandbox", "approval"},
 }
@@ -27,11 +32,11 @@ PUBLIC_ERRORS = {
 }
 
 
-def discovered_codex() -> dict[str, str]:
+def discovered_codex(root: Path) -> dict[str, str]:
     """Vincula as escolhas a executáveis visíveis à conta que iniciou o servidor."""
     return {
         hashlib.sha256(os.fsencode(executable)).hexdigest(): executable
-        for executable in setup.discover_codex_executables()
+        for executable in [*(str(path) for path in managed_codex_executables(root)), *setup.discover_codex_executables()]
     }
 
 
@@ -49,22 +54,28 @@ def inspect(root: Path) -> dict[str, object]:
             "isolated_available": importlib.util.find_spec("venv") is not None,
             "mode": data["python_mode"],
         },
-        "codex": [{"id": identifier, "label": path} for identifier, path in discovered_codex().items()],
+        "codex": [{"id": identifier, "label": path} for identifier, path in discovered_codex(root).items()],
+        "codex_install_supported": codex_install_supported(),
         "sandbox": {"selected": data["sandbox_mode"], "options": setup.SANDBOXES},
         "approval": {"selected": data["approval_policy"], "options": setup.APPROVALS},
         "message": message,
     }
 
 
-def load_pending(root: Path, request: dict[str, str]) -> dict[str, object]:
+def pending_configuration(root: Path, revision_expected: str) -> dict[str, object]:
     status, revision, data, message = setup.web_setup_state(root)
     if status == "installed":
         raise setup.InitialSetupError("already_installed", "A instalação já foi concluída.")
     if status == "terminal_required":
         raise setup.InitialSetupError(status, message)
-    if request["revision"] != revision:
+    if revision_expected != revision:
         raise setup.InitialSetupError("setup_changed", "A configuração mudou. Reabra a instalação para revisar os valores atuais.")
-    executable = discovered_codex().get(request["codex_id"])
+    return data
+
+
+def load_pending(root: Path, request: dict[str, str]) -> dict[str, object]:
+    data = pending_configuration(root, request["revision"])
+    executable = discovered_codex(root).get(request["codex_id"])
     if executable is None:
         raise setup.InitialSetupError("codex_unavailable", "Instale o Codex-CLI nesta conta ou selecione uma instalação detectada.")
     return {**data, "executable": executable}
@@ -75,7 +86,7 @@ def codex_catalog(root: Path, data: dict[str, object]) -> list[dict[str, object]
     if not authenticated:
         raise setup.InitialSetupError(
             "codex_login_required",
-            "Confirme o executável e faça login no Codex da instância pelo setup no console. Depois tente novamente.",
+            "Entre no Codex desta instância pelo assistente e tente consultar os modelos novamente.",
         )
     models, _ = setup.fetch_codex_model_catalog(root, str(data["executable"]))
     if not models:
@@ -132,8 +143,65 @@ def complete(root: Path, request: dict[str, str]) -> dict[str, object]:
     return {"ok": True, "status": "installed"}
 
 
+def codex_job(root: Path, action: str, request: dict[str, str]) -> dict[str, object]:
+    directory = jobs.session_directory(root)
+    if action == "job_status":
+        state = jobs.public_job(directory)
+    elif action == "job_cancel":
+        with setup.initial_installation_lock(root, filename="setup-codex-queue.lock"):
+            state = jobs.request_cancel(directory)
+    elif action == "install_start":
+        pending_configuration(root, request["revision"])
+        state = jobs.enqueue(root, directory, "install", request["revision"])
+    else:
+        load_pending(root, request)
+        state = jobs.enqueue(root, directory, "login", request["revision"], request["codex_id"])
+    return {"ok": True, "job": state}
+
+
+def run_codex_job(root: Path, job_id: str) -> int:
+    """Executa a operação solicitada na sessão validada do lançador."""
+    from onmyoji_daemon.setup_codex_install import CodexInstallError, install_codex
+    from onmyoji_daemon.setup_codex_login import CodexLoginError, login_codex
+
+    directory = jobs.session_directory(root)
+    job = jobs.current_job(directory)
+    if job.get("id") != job_id:
+        return 1
+
+    def cancelled() -> bool:
+        return jobs.cancelled(directory, job)
+
+    def report(update: dict[str, str]) -> None:
+        challenge = {key: update[key] for key in ("url", "code") if key in update}
+        jobs.publish(directory, job, update.get("status", "running"), update["message"], **challenge)
+
+    try:
+        with setup.initial_installation_lock(root, filename="setup-codex-operation.lock"):
+            if job["kind"] == "install":
+                pending_configuration(root, job["revision"])
+                install_codex(root, report, cancelled)
+                message = "Codex instalado. Selecione o executável para entrar na sua conta."
+            else:
+                data = load_pending(root, job)
+                jobs.publish(directory, job, "running", "Preparando a autorização no Codex…")
+                login_codex(root, str(data["executable"]), report, cancelled)
+                message = "Login confirmado. Você já pode consultar os modelos."
+    except (CodexInstallError, CodexLoginError, setup.InitialSetupError) as error:
+        status = "cancelled" if cancelled() else "expired" if error.code == "login_expired" else "failed"
+        message = "Operação cancelada." if cancelled() else str(error)
+    except (OSError, ValueError, TypeError):
+        status, message = "failed", "A operação do Codex não foi concluída. Tente novamente."
+    else:
+        status = "succeeded"
+    jobs.publish(directory, job, status, message)
+    return 0
+
+
 def main() -> int:
     """Lê uma operação e produz uma única resposta JSON UTF-8."""
+    if len(sys.argv) == 3 and sys.argv[1] == "_job_worker":
+        return run_codex_job(ROOT, sys.argv[2])
     try:
         action = sys.argv[1] if len(sys.argv) == 2 else ""
         if action not in REQUEST_FIELDS:
@@ -154,8 +222,10 @@ def main() -> int:
                 response = inspect(ROOT)
             elif action == "catalog":
                 response = catalog(ROOT, request)
-            else:
+            elif action == "complete":
                 response = complete(ROOT, request)
+            else:
+                response = codex_job(ROOT, action, request)
         except setup.InitialSetupError as error:
             response = {"ok": False, "error": {"code": error.code, "message": PUBLIC_ERRORS.get(error.code, str(error))}}
         except (OSError, ValueError, TypeError, AttributeError):

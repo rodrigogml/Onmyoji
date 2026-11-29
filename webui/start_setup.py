@@ -23,6 +23,9 @@ START_ATTEMPTS = 3
 READY_TIMEOUT = 4
 CHECK_INTERVAL = 0.1
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "onmyoji-daemon" / "src"))
+
+from onmyoji_daemon.setup_codex_jobs import CodexJobSupervisor
 
 
 class SetupLaunchError(RuntimeError):
@@ -84,7 +87,7 @@ def open_browser(url: str) -> None:
     print(f"Abra o navegador manualmente em {url}.", flush=True)
 
 
-def wait_for_stop(process: subprocess.Popen, stop_file: Path) -> str:
+def wait_for_stop(process: subprocess.Popen, stop_file: Path, jobs: CodexJobSupervisor) -> str:
     """Aguarda uma ação explícita do assistente ou detecta falha do servidor."""
     while process.poll() is None:
         try:
@@ -93,6 +96,7 @@ def wait_for_stop(process: subprocess.Popen, stop_file: Path) -> str:
             action = ""
         if action in {"console", "cancelled", "installed"}:
             return action
+        jobs.tick()
         time.sleep(CHECK_INTERVAL)
     raise SetupLaunchError("O servidor PHP foi encerrado durante a configuração.")
 
@@ -141,7 +145,11 @@ def run_session(root: Path, php: Path, stop_file: Path) -> str:
             print(f"Usuário: onmyoji\nSenha temporária: {password}", flush=True)
             print("Mantenha este terminal aberto. Ctrl+C encerra o assistente.", flush=True)
             threading.Thread(target=open_browser, args=(url,), daemon=True).start()
-            action = wait_for_stop(process, stop_file)
+            jobs = CodexJobSupervisor(root, stop_file.parent, environment)
+            try:
+                action = wait_for_stop(process, stop_file, jobs)
+            finally:
+                jobs.close()
             # A segunda requisição aguarda o PHP terminar de enviar a página final.
             server_ready(process, port, password, token)
             return action

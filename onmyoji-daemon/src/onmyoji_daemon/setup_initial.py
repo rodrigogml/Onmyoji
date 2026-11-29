@@ -592,9 +592,9 @@ class InitialSetupError(Exception):
 
 
 @contextmanager
-def initial_installation_lock(root: Path) -> Iterator[None]:
+def initial_installation_lock(root: Path, *, filename: str = "setup-initial.lock") -> Iterator[None]:
     """Serializa a preparação e a conclusão entre processos de setup."""
-    path = root / "tmp" / "setup-initial.lock"
+    path = root / "tmp" / filename
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:
         if stream.tell() == 0:
