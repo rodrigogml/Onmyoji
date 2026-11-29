@@ -30,6 +30,10 @@ Para acesso no próprio computador, execute o servidor manualmente na raiz e abr
 php -S 127.0.0.1:8080 -t webui/public
 ```
 
+### Navegar na Web UI
+
+O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de **Conversas** e as seções de **Configurações**. No desktop, o menu começa aberto e o navegador guarda a preferência de exibição. Em telas estreitas, o menu desliza da esquerda sobre a página e pode ser fechado pelo botão no painel, pela área externa ou pela tecla Esc.
+
 ### Atualizar pelo navegador
 
 O cabeçalho identifica o Shikigami instalado e mostra a versão, com o prefixo `v`, imediatamente antes do ícone que abre **Atualização do sistema**. A página mostra os dados locais primeiro. Em seguida, uma requisição separada consulta a branch `main` do remoto `upstream` configurado e atualiza o ícone e a tela de atualização. A consulta automática reaproveita o resultado por até cinco minutos.

@@ -19,15 +19,14 @@ $icon = static function (string $name): string {
         'telegram' => '<path d="m3 10 18-6-4 16-6-5-3 3v-5L3 10Zm5 3 13-9m-10 11 10-11"/>',
         'schedule' => '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>',
         'chat' => '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9.4 11.5h.1m3 0h.1m3 0h.1"/>',
-        'settings' => '<path d="M10 4h4l.6 2.4 1.7 1 2.4-.7 2 3.5-1.8 1.7v2l1.8 1.7-2 3.4-2.4-.7-1.7 1L14 22h-4l-.6-2.7-1.7-1-2.4.7-2-3.4 1.8-1.7v-2l-1.8-1.7 2-3.5 2.4.7 1.7-1L10 4Z" transform="translate(1 .3) scale(.92)"/><circle cx="12" cy="12.25" r="2.75"/>',
+        'sidebar' => '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9 5v14"/>',
+        'close' => '<path d="m6 6 12 12M18 6 6 18"/>',
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
         'check' => '<circle cx="12" cy="12" r="9"/><path d="m8.4 12 2.4 2.4 4.8-4.8"/>',
         'alert' => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
         'error' => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
         'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
-        'chevron' => '<path d="m7 10 5 5 5-5"/>',
-        'menu' => '<path d="M4 6.5h16m-16 5.5h16m-16 5.5h16"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
         default => '<path d="m12 3.5 9 5-9 5-9-5 9-5Zm-8.8 8.6 8.8 5 8.8-5m-17.6 4 8.8 5 8.8-5"/>',
     };
@@ -38,7 +37,6 @@ $icon = static function (string $name): string {
 $isChat = $section === 'conversas';
 $isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
-$settingsHome = (string) (array_key_first(array_diff_key($sections, ['conversas' => true])) ?? $section);
 $updateIcon = match ($headerUpdate['kind']) {
     'current' => 'check',
     'available' => 'alert',
@@ -110,16 +108,18 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
     <?php if ($section === 'cloudflare') : ?>
         <link rel="stylesheet" href="assets/cloudflare.css">
     <?php endif; ?>
+    <script src="assets/settings-drawer.js" defer></script>
     <script src="assets/update-progress.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
-<div class="shell">
-    <header class="app-header">
-        <a class="brand" href="<?= $escape($sectionUrl($settingsHome)) ?>" title="<?= $escape($brandName) ?>">
+<div class="app-shell" data-settings-shell>
+    <header class="topbar">
+        <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($brandName . ' · Menu de configurações') ?>" title="Menu de configurações" disabled>
             <img src="?asset=logo" alt="" width="56" height="56">
-            <span><?= $escape($brandName) ?></span>
-        </a>
+            <span class="brand-name"><?= $escape($brandName) ?></span>
+            <span class="brand-menu-icon"><?= $icon('sidebar') ?></span>
+        </button>
         <div class="header-tools">
             <?php if ($version !== '') : ?>
                 <span class="header-version" title="Versão instalada">v<?= $escape($version) ?></span>
@@ -130,136 +130,129 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
         </div>
     </header>
 
-    <nav class="app-rail" aria-label="Áreas do Onmyōji">
-        <a class="rail-link" href="<?= $escape($sectionUrl('conversas')) ?>" aria-label="Conversas" title="Conversas"<?= $isChat ? ' aria-current="page"' : '' ?>>
-            <?= $icon('chat') ?>
-            <span>Conversas</span>
-        </a>
-        <a class="rail-link" href="<?= $escape($sectionUrl($settingsHome)) ?>" aria-label="Configurações" title="Configurações"<?= $isChat ? '' : ' aria-current="true"' ?>>
-            <?= $icon('settings') ?>
-            <span>Configurações</span>
-        </a>
-    </nav>
-
-    <aside class="sidebar" aria-label="<?= $isChat ? 'Threads' : 'Configurações' ?>">
-        <div class="sidebar-title"><?= $isChat ? 'Threads' : 'Configurações' ?></div>
-        <?php if (!$isChat) : ?>
-            <nav class="section-navigation" aria-label="Seções de configuração">
+    <div class="workspace">
+        <aside class="sidebar" id="settings-drawer" data-settings-drawer aria-labelledby="settings-drawer-title">
+            <div class="sidebar-header">
+                <h2 class="sidebar-title" id="settings-drawer-title">Configurações</h2>
+                <button class="sidebar-close" type="button" data-settings-close aria-label="Recolher menu de configurações" title="Recolher menu de configurações" hidden>
+                    <?= $icon('close') ?>
+                </button>
+            </div>
+            <nav class="sidebar-scroll" aria-label="Navegação principal">
+                <a class="section-link conversations-link" href="<?= $escape($sectionUrl('conversas')) ?>"<?= $isChat ? ' aria-current="page"' : '' ?>>
+                    <?= $icon('chat') ?>
+                    <span>Conversas</span>
+                </a>
                 <?php $renderNavigation(); ?>
             </nav>
-            <details class="mobile-navigation">
-                <summary><?= $icon('menu') ?><span>Seções de configuração</span><?= $icon('chevron') ?></summary>
-                <nav aria-label="Seções de configuração">
-                    <?php $renderNavigation(); ?>
-                </nav>
-            </details>
-        <?php endif; ?>
-    </aside>
+        </aside>
+        <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 
-    <main class="workspace<?= $isChat ? ' workspace-chat' : '' ?>" id="main-content" tabindex="-1">
-        <div class="workspace-header">
-            <span class="section-icon"><?= $icon($current['icon']) ?></span>
-            <h1><?= $escape($current['label']) ?></h1>
-            <?php if (!$enabled) : ?>
-                <span class="planned-status"><?= $icon('clock') ?>Planejado</span>
-            <?php endif; ?>
-        </div>
-
-        <?php if ($message !== null) : ?>
-            <?php $renderNotice($message, true); ?>
-        <?php endif; ?>
-
-        <?php if ($isGit) : ?>
-            <div data-update-panel>
-            <?php if ($updateNotice !== null) : ?>
-                <?php $renderNotice($updateNotice, false); ?>
-            <?php endif; ?>
-        <?php endif; ?>
-
-        <?php if ($enabled && $summary !== []) : ?>
-            <dl class="summary-grid" aria-label="Resumo">
-                <?php foreach ($summary as $entry) : ?>
-                    <div class="summary-card">
-                        <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>
-                        <dd><?= $escape($entry['value']) ?></dd>
-                    </div>
-                <?php endforeach; ?>
-            </dl>
-        <?php endif; ?>
-
-        <div class="workspace-panels">
-            <?php if ($section === 'cloudflare') : ?>
-                <?php require __DIR__ . '/cloudflare-view.php'; ?>
-            <?php endif; ?>
-            <?php if ($details !== []) : ?>
-                <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
-                    <header class="panel-header">
-                        <?= $icon($enabled ? 'file' : 'layers') ?>
-                        <h2 id="details-title"><?= $enabled ? 'Estado atual' : 'Operações previstas' ?></h2>
-                    </header>
-                    <?php if ($enabled) : ?>
-                        <dl class="detail-list">
-                            <?php foreach ($details as $entry) : ?>
-                                <div class="detail-row">
-                                    <dt><?= $escape($entry['label']) ?></dt>
-                                    <dd><?= $escape($entry['value']) ?></dd>
-                                </div>
-                            <?php endforeach; ?>
-                        </dl>
-                    <?php else : ?>
-                        <ul class="detail-list operation-list">
-                            <?php foreach ($details as $entry) : ?>
-                                <li class="detail-row"><?= $escape($entry['label']) ?></li>
-                            <?php endforeach; ?>
-                        </ul>
-                    <?php endif; ?>
-                </section>
-            <?php endif; ?>
-
-            <?php if ($enabled) : ?>
-                <?php foreach ($forms as $form) : ?>
-                    <?php
-                    $formId = 'form-' . $form['id'];
-                    $fields = $form['fields'] ?? [];
-                    $updateProgress = match ($form['id']) {
-                        'update:refresh' => 'Consultando upstream…',
-                        'update:apply' => 'Atualizando Shikigami…',
-                        default => null,
-                    };
-                    ?>
-                    <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?= $updateProgress !== null ? ' data-update-form' : '' ?>>
-                        <header class="panel-header">
-                            <?= $icon('sliders') ?>
-                            <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
-                        </header>
-                        <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                        <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
-                        <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
-                        <?php if ($fields !== []) : ?>
-                            <div class="form-fields">
-                                <?php foreach ($fields as $field) : ?>
-                                    <?php $fieldId = $formId . '-' . $field['name']; ?>
-                                    <label class="switch-field" for="<?= $escape($fieldId) ?>">
-                                        <span><?= $escape($field['label']) ?></span>
-                                        <input type="checkbox" role="switch" id="<?= $escape($fieldId) ?>" name="<?= $escape($field['name']) ?>" value="1"<?= $field['value'] ? ' checked' : '' ?>>
-                                    </label>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endif; ?>
-                        <footer class="form-footer">
-                            <?php if ($updateProgress !== null) : ?>
-                                <?php $renderUpdateProgress($updateProgress); ?>
-                            <?php endif; ?>
-                            <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
-                        </footer>
-                    </form>
-                <?php endforeach; ?>
-            <?php endif; ?>
-        </div>
-        <?php if ($isGit) : ?>
+        <main class="content" id="main-content" tabindex="-1">
+            <div class="workspace-header">
+                <span class="section-icon"><?= $icon($current['icon']) ?></span>
+                <h1><?= $escape($current['label']) ?></h1>
+                <?php if (!$enabled) : ?>
+                    <span class="planned-status"><?= $icon('clock') ?>Planejado</span>
+                <?php endif; ?>
             </div>
-        <?php endif; ?>
-    </main>
+
+            <?php if ($message !== null) : ?>
+                <?php $renderNotice($message, true); ?>
+            <?php endif; ?>
+
+            <?php if ($isGit) : ?>
+                <div data-update-panel>
+                <?php if ($updateNotice !== null) : ?>
+                    <?php $renderNotice($updateNotice, false); ?>
+                <?php endif; ?>
+            <?php endif; ?>
+
+            <?php if ($enabled && $summary !== []) : ?>
+                <dl class="summary-grid" aria-label="Resumo">
+                    <?php foreach ($summary as $entry) : ?>
+                        <div class="summary-card">
+                            <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>
+                            <dd><?= $escape($entry['value']) ?></dd>
+                        </div>
+                    <?php endforeach; ?>
+                </dl>
+            <?php endif; ?>
+
+            <div class="workspace-panels">
+                <?php if ($section === 'cloudflare') : ?>
+                    <?php require __DIR__ . '/cloudflare-view.php'; ?>
+                <?php endif; ?>
+                <?php if ($details !== []) : ?>
+                    <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
+                        <header class="panel-header">
+                            <?= $icon($enabled ? 'file' : 'layers') ?>
+                            <h2 id="details-title"><?= $enabled ? 'Estado atual' : 'Operações previstas' ?></h2>
+                        </header>
+                        <?php if ($enabled) : ?>
+                            <dl class="detail-list">
+                                <?php foreach ($details as $entry) : ?>
+                                    <div class="detail-row">
+                                        <dt><?= $escape($entry['label']) ?></dt>
+                                        <dd><?= $escape($entry['value']) ?></dd>
+                                    </div>
+                                <?php endforeach; ?>
+                            </dl>
+                        <?php else : ?>
+                            <ul class="detail-list operation-list">
+                                <?php foreach ($details as $entry) : ?>
+                                    <li class="detail-row"><?= $escape($entry['label']) ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        <?php endif; ?>
+                    </section>
+                <?php endif; ?>
+
+                <?php if ($enabled) : ?>
+                    <?php foreach ($forms as $form) : ?>
+                        <?php
+                        $formId = 'form-' . $form['id'];
+                        $fields = $form['fields'] ?? [];
+                        $updateProgress = match ($form['id']) {
+                            'update:refresh' => 'Consultando upstream…',
+                            'update:apply' => 'Atualizando Shikigami…',
+                            default => null,
+                        };
+                        ?>
+                        <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?= $updateProgress !== null ? ' data-update-form' : '' ?>>
+                            <header class="panel-header">
+                                <?= $icon('sliders') ?>
+                                <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
+                            </header>
+                            <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                            <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
+                            <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
+                            <?php if ($fields !== []) : ?>
+                                <div class="form-fields">
+                                    <?php foreach ($fields as $field) : ?>
+                                        <?php $fieldId = $formId . '-' . $field['name']; ?>
+                                        <label class="switch-field" for="<?= $escape($fieldId) ?>">
+                                            <span><?= $escape($field['label']) ?></span>
+                                            <input type="checkbox" role="switch" id="<?= $escape($fieldId) ?>" name="<?= $escape($field['name']) ?>" value="1"<?= $field['value'] ? ' checked' : '' ?>>
+                                        </label>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                            <footer class="form-footer">
+                                <?php if ($updateProgress !== null) : ?>
+                                    <?php $renderUpdateProgress($updateProgress); ?>
+                                <?php endif; ?>
+                                <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
+                            </footer>
+                        </form>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+            <?php if ($isGit) : ?>
+                </div>
+            <?php endif; ?>
+        </main>
+    </div>
 </div>
 </body>
 </html>
