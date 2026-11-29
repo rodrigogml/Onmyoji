@@ -8,11 +8,21 @@
     const flashRetrySelector = '[data-update-flash-retry]';
     const progressMessages = new WeakMap();
     let pending = null;
+    let automaticIndicator = null;
     let submitted = false;
+
+    function showIndicatorLoading(indicator, loading) {
+        if (!indicator) return;
+
+        indicator.toggleAttribute('data-update-loading', loading);
+        if (loading) indicator.setAttribute('aria-busy', 'true');
+        else indicator.removeAttribute('aria-busy');
+    }
 
     function release(operation) {
         operation.button?.removeAttribute('aria-busy');
         for (const button of operation.buttons) button.removeAttribute('aria-disabled');
+        if (operation.indicator !== automaticIndicator) showIndicatorLoading(operation.indicator, false);
         pending = null;
     }
 
@@ -20,6 +30,8 @@
         const indicator = document.querySelector(indicatorSelector);
         if (submitted || !indicator || indicator.hasAttribute('data-update-checked') || document.querySelector(flashRetrySelector)) return;
 
+        automaticIndicator = indicator;
+        showIndicatorLoading(indicator, true);
         try {
             const response = await fetch('?section=git&check-update=1', { mode: 'same-origin', redirect: 'error' });
             if (!response.ok || submitted) return;
@@ -54,6 +66,9 @@
             }
         } catch {
             // A consulta manual continua disponível se o carregamento em segundo plano falhar.
+        } finally {
+            automaticIndicator = null;
+            if (pending?.indicator !== indicator) showIndicatorLoading(indicator, false);
         }
     }
 
@@ -75,8 +90,10 @@
         submitted = true;
         const button = event.submitter ?? form.querySelector(buttonSelector);
         const buttons = document.querySelectorAll(`${formSelector} ${buttonSelector}`);
-        const operation = { button, buttons, progress };
+        const indicator = form.elements.namedItem('action')?.value === 'update:refresh' ? document.querySelector(indicatorSelector) : null;
+        const operation = { button, buttons, progress, indicator };
         pending = operation;
+        showIndicatorLoading(indicator, true);
         for (const button of buttons) button.setAttribute('aria-disabled', 'true');
         button?.setAttribute('aria-busy', 'true');
         if (!progressMessages.has(label)) progressMessages.set(label, label.textContent);
@@ -110,8 +127,8 @@
     if (document.readyState === 'complete') afterPaint();
     else window.addEventListener('load', afterPaint, { once: true });
 
-    window.addEventListener('pageshow', () => {
-        if (pending) {
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted && pending) {
             pending.progress.hidden = true;
             release(pending);
         }
