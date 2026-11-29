@@ -16,25 +16,56 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
-def test_root_menu_places_keepass_before_codex_and_dispatches_independent_menus(tmp_path, monkeypatch):
+def test_root_menu_places_keepass_cloudflare_and_mcp_together_and_dispatches_each_menu(tmp_path, monkeypatch):
     items = []
     opened = []
-    answers = iter(["k", "m", "x"])
+    answers = iter(["k", "f", "m", "x"])
     monkeypatch.setattr(MODULE, "screen", lambda *_args: None)
     monkeypatch.setattr(MODULE, "item", lambda *args: items.append(args))
     monkeypatch.setattr(MODULE, "enabled_ids", lambda *_args: set())
     monkeypatch.setattr(MODULE, "prompt", lambda _label: next(answers))
     monkeypatch.setattr(MODULE, "launch_keepass_menu", lambda root: opened.append(("keepass", root)))
     monkeypatch.setattr(MODULE, "launch_mcp_menu", lambda root: opened.append(("mcp", root)))
-    monkeypatch.setattr(MODULE, "run_dedicated_menu", lambda *_args: pytest.fail("Cada destino decide quando delegar."))
+
+    def run_dedicated(root, destination):
+        assert destination == "cloudflare"
+        opened.append((destination, root))
+        return True
+
+    monkeypatch.setattr(MODULE, "run_dedicated_menu", run_dedicated)
 
     assert MODULE.menu([], tmp_path) == 0
 
     keys = [item[0] for item in items]
-    assert keys.index("P.") < keys.index("K.") < keys.index("C.")
-    assert next(item for item in items if item[0] == "K.")[1] == "KeePass"
+    start = keys.index("K.")
+    assert keys[start:start + 3] == ["K.", "F.", "M."]
+    assert keys.index("P.") < start < keys.index("C.")
+    assert items[start][1] == "Cofres KeePass"
     assert "vault" not in " ".join(next(item for item in items if item[0] == "M.")).casefold()
-    assert opened == [("keepass", tmp_path), ("mcp", tmp_path)]
+    assert opened == [("keepass", tmp_path), ("cloudflare", tmp_path), ("mcp", tmp_path)]
+
+
+def test_cloudflare_opens_dns_and_diagnoses_without_configured_daemon(tmp_path, monkeypatch, no_mcp_preparation):
+    project = tmp_path / "onmyoji-daemon"
+    project.mkdir()
+    (project / "setupDaemon.py").touch()
+    python = tmp_path / "python"
+    python.touch()
+    answers = iter(["f", "d", "!", "x", "x"])
+    screens, commands, diagnoses = [], [], []
+    monkeypatch.setattr(MODULE, "screen", lambda title, _detail: screens.append(title))
+    monkeypatch.setattr(MODULE, "enabled_ids", lambda *_args: set())
+    monkeypatch.setattr(MODULE, "prompt", lambda _label: next(answers))
+    monkeypatch.setattr(MODULE, "run_dedicated_menu", lambda *_args: False)
+    monkeypatch.setattr(MODULE.python_runtime, "python", lambda _root: python)
+    monkeypatch.setattr(MODULE, "diagnose_publication", lambda root, **_kwargs: diagnoses.append(root) or [])
+    monkeypatch.setattr(MODULE.subprocess, "run", lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0))
+
+    assert MODULE.menu([], tmp_path) == 0
+
+    assert screens == ["Central de configuração", "Cloudflare", "Cloudflare", "Cloudflare", "Central de configuração"]
+    assert diagnoses == [tmp_path]
+    assert commands == [[str(python), "-B", str(project / "setupMcp.py"), "--onmyoji-root", str(tmp_path), "--action", "cloudflare"]]
 
 
 @pytest.fixture

@@ -24,6 +24,23 @@ Ele reúne configuração, diagnóstico, instalação, provisionamento, ciclo de
 listeners e migração legada. Gateway e Tunnel iniciam por escolha do operador;
 a habilitação controla a retomada no próximo início do Daemon.
 
+Na central do setup, **F. Cloudflare** abre as ações de publicação e dá acesso
+aos perfis do MCP de zonas e registros DNS em **D. Perfis DNS**.
+[Perfis e operações DNS](mcp-cloudflare.md)
+
+Na Web UI, abra **Configurações > Integrações > Cloudflare** para consultar o
+estado do Gateway e do Tunnel, salvar os IDs da conta e da zona, o hostname e a
+referência de uma entrada KeePass existente. Use **Verificar executável** para
+consultar o binário atual ou identificar uma cópia oficial. O botão **Instalar
+versão oficial** usa o diretório mostrado na tela. A seleção de uma instalação
+personalizada continua disponível no setup de terminal.
+
+Execute **Executar diagnóstico** para localizar pendências e **Consultar
+publicação** para obter a prévia que habilita o provisionamento ou a adoção.
+Quando o daemon retornar uma operação em andamento, use **Atualizar estado**
+para acompanhar a conclusão. A tela usa o Python da instância e os mesmos
+comandos de publicação do daemon. O token permanece no KeePass.
+
 Use **!. Diagnóstico da publicação externa** para verificar pré-requisitos,
 runtime, credencial KeePass, executável, serviços, origem HTTPS e conexão. O
 diagnóstico funciona mesmo sem configuração ou serviços iniciados, apresenta

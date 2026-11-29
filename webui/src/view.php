@@ -107,6 +107,9 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
     <link rel="stylesheet" href="assets/app.css">
+    <?php if ($section === 'cloudflare') : ?>
+        <link rel="stylesheet" href="assets/cloudflare.css">
+    <?php endif; ?>
     <script src="assets/update-progress.js" defer></script>
 </head>
 <body>
@@ -185,6 +188,9 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
         <?php endif; ?>
 
         <div class="workspace-panels">
+            <?php if ($section === 'cloudflare') : ?>
+                <?php require __DIR__ . '/cloudflare-view.php'; ?>
+            <?php endif; ?>
             <?php if ($details !== []) : ?>
                 <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
                     <header class="panel-header">

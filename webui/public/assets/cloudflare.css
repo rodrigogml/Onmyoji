@@ -1,0 +1,176 @@
+.cloudflare-notice {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.cloudflare-status-panel {
+    grid-column: 1 / -1;
+}
+
+.cloudflare-status-panel .detail-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    padding-block: 0.95rem;
+}
+
+.cloudflare-status-panel .detail-row {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+    padding: 0;
+    border: 0;
+}
+
+@media (min-width: 760px) {
+    .cloudflare-status-panel .detail-list {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.cloudflare-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    align-items: start;
+}
+
+.cloudflare-field {
+    display: grid;
+    gap: 0.35rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.cloudflare-field span {
+    font-size: 0.925rem;
+    font-weight: 620;
+}
+
+.cloudflare-field input, .cloudflare-field select {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.55rem;
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+}
+
+.cloudflare-field select:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+}
+
+.cloudflare-field-wide, .cloudflare-fields > .cloudflare-help {
+    grid-column: 1 / -1;
+}
+
+.cloudflare-help {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+.cloudflare-help a {
+    color: var(--gold);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.cloudflare-block {
+    padding: 0.95rem clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
+.cloudflare-block + .cloudflare-block, .cloudflare-action-form + .cloudflare-action-form {
+    border-top: 1px solid var(--border);
+}
+
+.cloudflare-block h3, .cloudflare-action-form h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.cloudflare-block > * + * {
+    margin-top: 0.55rem;
+}
+
+.cloudflare-block .detail-list {
+    padding: 0;
+}
+
+.cloudflare-confirmation {
+    display: flex;
+    gap: 0.55rem;
+    align-items: baseline;
+    font-size: 0.925rem;
+}
+
+.cloudflare-confirmation input {
+    flex: none;
+    margin: 0;
+    accent-color: var(--gold);
+}
+
+.cloudflare-candidates {
+    display: grid;
+    gap: 0.55rem;
+    width: 100%;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.cloudflare-candidates legend {
+    margin-bottom: 0.55rem;
+    padding: 0;
+    font-size: 0.925rem;
+    font-weight: 620;
+}
+
+.cloudflare-candidate {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 0.55rem;
+    background: var(--field);
+    cursor: pointer;
+}
+
+.cloudflare-candidate input {
+    flex: none;
+    margin: 0;
+    accent-color: var(--gold);
+}
+
+.cloudflare-candidate span {
+    overflow-wrap: anywhere;
+}
+
+.cloudflare-candidate small {
+    display: block;
+    color: var(--muted);
+}
+
+.cloudflare-action-form .form-fields + .form-footer {
+    border-top: 0;
+    padding-top: 0;
+}
+
+.cloudflare-secondary-button {
+    background: var(--field);
+    color: var(--gold);
+}
+
+.cloudflare-secondary-button:not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--gold-deep);
+}
+
+.cloudflare-panel button:disabled {
+    border-color: var(--border-strong);
+    background: var(--field);
+    color: var(--muted);
+    cursor: default;
+}

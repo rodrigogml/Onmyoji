@@ -18,6 +18,8 @@ function readInstance(string $root): array
         'sandbox' => '',
         'approval' => '',
         'pythonMode' => '',
+        'pythonExecutable' => '',
+        'pythonBase' => '',
         'writableDirectories' => [],
         'version' => '',
     ];
@@ -39,7 +41,7 @@ function readInstance(string $root): array
 
         $fields = [
             'shikigami' => ['identity' => 'name', 'installed' => 'installed'],
-            'python' => ['mode' => 'pythonMode'],
+            'python' => ['mode' => 'pythonMode', 'executable' => 'pythonExecutable', 'base_python' => 'pythonBase'],
             'codex' => [
                 'executable' => 'executable',
                 'project_directory' => 'workspace',

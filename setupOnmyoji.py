@@ -1057,19 +1057,24 @@ def launch_keepass_menu(root: Path) -> bool:
     """
     if run_dedicated_menu(root, "keepass"):
         return True
+    return launch_mcp_configuration_menu(root, "vault", "KeePass")
+
+
+def launch_mcp_configuration_menu(root: Path, action: str, label: str) -> bool:
+    """Abre uma seção de configuração com o Python disponível na conta atual."""
     try:
         executable = python_runtime.python(root)
         if not executable.is_file() and python_runtime.is_isolated(root):
             executable = python_runtime.base_python(root)
         if not executable.is_file():
-            result(False, "O Python configurado para abrir o KeePass não foi encontrado.")
+            result(False, f"O Python configurado para abrir o menu {label} não foi encontrado.")
             return False
-        completed = subprocess.run([str(executable), "-B", str(root / "onmyoji-daemon" / "setupMcp.py"), "--onmyoji-root", str(root), "--action", "vault"], check=False)
+        completed = subprocess.run([str(executable), "-B", str(root / "onmyoji-daemon" / "setupMcp.py"), "--onmyoji-root", str(root), "--action", action], check=False)
     except (OSError, python_runtime.RuntimeError) as error:
-        result(False, f"Não foi possível abrir o KeePass: {error}")
+        result(False, f"Não foi possível abrir o menu {label}: {error}")
         return False
     if completed.returncode:
-        result(False, f"O configurador KeePass terminou com código {completed.returncode}.")
+        result(False, f"O configurador {label} terminou com código {completed.returncode}.")
         return False
     return True
 
@@ -1380,7 +1385,7 @@ def configure_mcp_password_reference(root: Path, integration: str, default_entry
     """Seleciona um perfil MCP e garante uma senha na entrada escolhida."""
     profiles = McpConfiguration(root).vault_profile_names()
     if not profiles:
-        result(False, "Nenhum perfil de cofre disponível. Configure-o primeiro em K. KeePass no menu principal.")
+        result(False, "Nenhum perfil de cofre disponível. Configure-o primeiro em K. Cofres KeePass no menu principal.")
         return None
     selected = current_profile if current_profile in profiles else profiles[0]
     profile = flow_choice(f"{integration} · Perfil de vault MCP", profiles, selected)
@@ -2377,7 +2382,7 @@ def request_telegram_pairing(root: Path, execute, *, timeout: float = 30.0, prog
         return None, "Não foi possível executar o controle local do pareamento. " + safe_detail(str(error))
 
 
-def daemon_menu(root: Path) -> None:
+def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
     project = root / "onmyoji-daemon"
     script = project / "setupDaemon.py"
     if not script.is_file():
@@ -3256,7 +3261,7 @@ def daemon_menu(root: Path) -> None:
                 listed = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "profiles"], quiet=True)
                 try: values = json.loads(listed.stdout)
                 except json.JSONDecodeError: values = []
-                if not values: result(False, "Nenhum perfil de cofre disponível. Configure-o primeiro em K. KeePass no menu principal."); continue
+                if not values: result(False, "Nenhum perfil de cofre disponível. Configure-o primeiro em K. Cofres KeePass no menu principal."); continue
                 print()
                 for index, profile in enumerate(values, 1): item(f"{index}.", profile)
                 item("X.", "Voltar")
@@ -4029,8 +4034,10 @@ def daemon_menu(root: Path) -> None:
 
     def publication_menu() -> None:
         while True:
-            screen("Publicação externa", "Gateway HTTP e Cloudflare Tunnel independentes de Mini Apps")
+            screen("Cloudflare" if cloudflare else "Publicação externa", "Gateway HTTP e Cloudflare Tunnel independentes de Mini Apps")
             item("!.", "Diagnóstico da publicação externa", "Pré-requisitos, KeePass, Gateway, binário e conexão")
+            if cloudflare:
+                item("D.", "Perfis DNS", "Zonas e registros DNS da integração Cloudflare")
             print()
             item("W.", "Wizard de publicação externa", "Configura e prepara Gateway e Tunnel passo a passo")
             item("T.", "Testar acesso público", "Link temporário e confirmação pelo navegador")
@@ -4048,6 +4055,7 @@ def daemon_menu(root: Path) -> None:
             choice = prompt("Opção: ").strip().casefold()
             if choice in {"x", "\x1b"}: return
             if choice in {"!", "2"}: show_publication_diagnosis()
+            elif choice == "d" and cloudflare: launch_mcp_configuration_menu(root, "cloudflare", "Cloudflare DNS")
             elif choice == "w": publication_wizard()
             elif choice == "t": test_publication()
             elif choice == "1":
@@ -4142,6 +4150,10 @@ def daemon_menu(root: Path) -> None:
         if confirmation == "desinstalar": lifecycle("remove-instance")
         else: result(False, "Desinstalação cancelada; a confirmação deve ser exatamente desinstalar.")
 
+    if cloudflare:
+        publication_menu()
+        return
+
     while True:
         status = "CONFIGURAÇÃO-BASE PREPARADA" if installed() else "NÃO CONFIGURADO"
         screen("Daemon", f"Plataforma local e serviços da instância · {status}")
@@ -4216,10 +4228,11 @@ def menu(skills: list[Skill], root: Path) -> int:
         print()
         item("G.", "Git e sincronização", "Origin da instância, upstream do Onmyōji e regras de merge")
         item("P.", "Python e bibliotecas", "Runtime único e componentes compartilhados")
-        item("K.", "KeePass", "Cofres e credenciais compartilhados do Onmyōji")
+        item("K.", "Cofres KeePass", "Perfis e credenciais compartilhados do Onmyōji")
+        item("F.", "Cloudflare", "DNS, credenciais, cloudflared e publicação externa")
+        item("M.", "MCP", "Perfis e integrações MCP")
         item("C.", "Codex-CLI", "Modelo, projeto, sandbox e permissões")
         item("D.", "Daemon", "Supervisor local e serviços da instância")
-        item("M.", "MCP", "Perfis e integrações MCP")
         conflicts = conflicting_skill_ids(skills)
         enabled = enabled_ids(root, skills)
         def rendered(index: int, skill: Skill, width: int = 50) -> str:
@@ -4252,6 +4265,9 @@ def menu(skills: list[Skill], root: Path) -> int:
         if choice == "k":
             launch_keepass_menu(root)
             continue
+        if choice == "f":
+            if not run_dedicated_menu(root, "cloudflare"): daemon_menu(root, cloudflare=True)
+            continue
         if choice == "d": daemon_menu(root); continue
         if choice == "m":
             launch_mcp_menu(root)
@@ -4261,7 +4277,7 @@ def menu(skills: list[Skill], root: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(); parser.add_argument("--action", choices=["menu", "list", "enable", "disable", "configure", "status"], default="menu"); parser.add_argument("--skill"); parser.add_argument("--json", action="store_true"); parser.add_argument("--dedicated-phase", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--dedicated-menu", choices=["diagnostics", "git", "python", "codex", "keepass", "mcp"], help=argparse.SUPPRESS); parser.add_argument("--dedicated-checks", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--resume-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--restart-daemon-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--update-service-sudo", action="store_true", help=argparse.SUPPRESS); args = parser.parse_args()
+    parser = argparse.ArgumentParser(); parser.add_argument("--action", choices=["menu", "list", "enable", "disable", "configure", "status"], default="menu"); parser.add_argument("--skill"); parser.add_argument("--json", action="store_true"); parser.add_argument("--dedicated-phase", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--dedicated-menu", choices=["diagnostics", "git", "python", "codex", "keepass", "cloudflare", "mcp"], help=argparse.SUPPRESS); parser.add_argument("--dedicated-checks", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--resume-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--restart-daemon-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--update-service-sudo", action="store_true", help=argparse.SUPPRESS); args = parser.parse_args()
     if args.action == "menu" and not (args.dedicated_phase or args.dedicated_menu or args.dedicated_checks or args.resume_after_update): opening_logo()
     try:
         with initial_installation_lock(ROOT):
@@ -4319,6 +4335,7 @@ def main() -> int:
         elif args.dedicated_menu == "python": python_menu(ROOT)
         elif args.dedicated_menu == "codex": codex_menu(ROOT)
         elif args.dedicated_menu == "keepass": return 0 if launch_keepass_menu(ROOT) else 2
+        elif args.dedicated_menu == "cloudflare": daemon_menu(ROOT, cloudflare=True)
         else: return 0 if launch_mcp_menu(ROOT) else 2
         return 0
     skills = initial_skills(ROOT); conflicts = conflicting_skill_ids(skills); by_id = {skill.identifier: skill for skill in skills if skill.identifier not in conflicts}

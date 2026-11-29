@@ -3132,24 +3132,21 @@ def menu(root: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Abre cofres ou integrações sem instalar componentes ao navegar.
-
-    A ação ``vault`` usa somente as configurações e o CLI KeePassXC; abrir
-    ou criar um cofre não depende da instalação do SDK MCP.
-    """
+    """Abre as integrações, os cofres ou os perfis DNS sem instalar o SDK MCP."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--onmyoji-root", type=Path, default=ROOT)
-    parser.add_argument("--action", choices=["menu", "vault"], default="menu")
+    parser.add_argument("--action", choices=["menu", "vault", "cloudflare"], default="menu")
     args = parser.parse_args(argv)
     root = args.onmyoji_root.resolve()
-    if args.action == "vault":
-        try:
-            vault_profiles_menu(McpConfiguration(root))
-        except McpConfigurationError as error:
-            result(False, str(error))
-            return 2
-        return 0
-    return menu(root)
+    if args.action == "menu":
+        return menu(root)
+    section = vault_profiles_menu if args.action == "vault" else cloudflare_menu
+    try:
+        section(McpConfiguration(root))
+    except McpConfigurationError as error:
+        result(False, str(error))
+        return 2
+    return 0
 
 
 if __name__ == "__main__": raise SystemExit(main())

@@ -82,12 +82,13 @@ def test_mcp_menu_no_longer_offers_vault_management(tmp_path, monkeypatch, capsy
 
 
 @pytest.mark.parametrize("cancel", ["x", "\x1b"])
-def test_vault_cli_opens_without_site_packages_or_mcp_sdk(tmp_path, cancel):
-    """KeePass abre no Python-base antes de instalar daemon, MCP ou bibliotecas opcionais."""
-    completed = subprocess.run([sys.executable, "-S", "-B", str(SCRIPT), "--onmyoji-root", str(tmp_path), "--action", "vault"], input=cancel + "\n", text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=15, check=False)
+@pytest.mark.parametrize(("action", "title"), [("vault", "keepass"), ("cloudflare", "zonas e registros dns")])
+def test_configuration_cli_opens_without_site_packages_or_mcp_sdk(tmp_path, cancel, action, title):
+    """As seções de configuração abrem no Python-base da instância."""
+    completed = subprocess.run([sys.executable, "-S", "-B", str(SCRIPT), "--onmyoji-root", str(tmp_path), "--action", action], input=cancel + "\n", text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=15, check=False)
 
     assert completed.returncode == 0, completed.stderr
-    assert "keepass" in completed.stdout.casefold()
+    assert title in completed.stdout.casefold()
     assert "Instalando dependências" not in completed.stdout
     assert not (tmp_path / "configs").exists()
 

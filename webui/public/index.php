@@ -61,6 +61,7 @@ require __DIR__ . '/../src/instance.php';
 require __DIR__ . '/../src/skills.php';
 require __DIR__ . '/../src/daemon.php';
 require __DIR__ . '/../src/update.php';
+require __DIR__ . '/../src/cloudflare.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
@@ -70,8 +71,9 @@ $sections = [
     'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
     'publicacao' => ['label' => 'Publicação externa', 'group' => 'Serviços', 'icon' => 'globe'],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
-    'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Integrações', 'icon' => 'vault'],
+    'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Integrações', 'icon' => 'globe'],
+    'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'git'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -124,6 +126,9 @@ if ($method === 'POST') {
             set_time_limit(90);
             applyUpdate($root, $revision);
             $success = 'Shikigami atualizado.';
+        } elseif ($section === 'cloudflare' && str_starts_with($action, 'cloudflare:')) {
+            $operation = substr($action, strlen('cloudflare:'));
+            $success = submitCloudflare($root, $operation, $_POST, $_SESSION['cloudflare_results']);
         } elseif ($section === 'skills' && str_starts_with($action, 'skill:')
             && in_array($_POST['enabled'] ?? '0', ['0', '1'], true)) {
             updateSkill($root, substr($action, 6), ($_POST['enabled'] ?? '0') === '1', $revision);
@@ -152,6 +157,7 @@ $updateResult = $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
 if (!$backgroundUpdate) {
     unset($_SESSION['message'], $_SESSION['update_result']);
 }
+$cloudflareResults = $section === 'cloudflare' ? ($_SESSION['cloudflare_results'] ?? []) : [];
 session_write_close();
 
 $instance = readInstance($root);
@@ -184,7 +190,7 @@ $forms = [];
 $summary = [];
 $updateNotice = null;
 $revision = '';
-$enabled = in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git'], true);
+$enabled = in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git', 'cloudflare'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -243,6 +249,14 @@ switch ($section) {
         $daemon = readDaemon($root);
         $summary = [['label' => 'Supervisor', 'value' => $daemon['status'], 'icon' => 'activity']];
         $details = $daemon['services'];
+        break;
+    case 'cloudflare':
+        $cloudflareState = [];
+        try {
+            $cloudflareState = cloudflareCall($root, $instance, 'status');
+        } catch (RuntimeException $error) {
+            $cloudflareState['error'] = $error->getMessage();
+        }
         break;
     case 'git':
         $revision = $update['revision'];
