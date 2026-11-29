@@ -19,7 +19,6 @@ $icon = static function (string $name): string {
         'telegram' => '<path d="m3 10 18-6-4 16-6-5-3 3v-5L3 10Zm5 3 13-9m-10 11 10-11"/>',
         'schedule' => '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>',
         'chat' => '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9.4 11.5h.1m3 0h.1m3 0h.1"/>',
-        'sidebar' => '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9 5v14"/>',
         'close' => '<path d="m6 6 12 12M18 6 6 18"/>',
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
         'check' => '<circle cx="12" cy="12" r="9"/><path d="m8.4 12 2.4 2.4 4.8-4.8"/>',
@@ -128,7 +127,6 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
         <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($brandName . ' · Menu de configurações') ?>" title="Menu de configurações" disabled>
             <img src="?asset=logo" alt="" width="56" height="56">
             <span class="brand-name"><?= $escape($brandName) ?></span>
-            <span class="brand-menu-icon"><?= $icon('sidebar') ?></span>
         </button>
         <div class="header-tools">
             <?php if ($version !== '') : ?>
