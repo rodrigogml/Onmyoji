@@ -8,7 +8,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'pin' => '<path d="m15 3 6 6-3 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-3ZM9.5 14.5 4 20"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
         'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
-        'send' => '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+        'send' => '<path d="m21 3-6.5 18-3.6-7.9L3 9.5 21 3Zm0 0L10.9 13.1"/>',
         'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
@@ -183,7 +183,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                         <button class="chat-icon-button" type="button" data-chat-voice aria-label="Microfone" title="Prévia de mensagem de áudio"><?= $chatIcon('microphone') ?></button>
                         <span class="chat-composer-hint">Solte arquivos aqui</span>
                     </div>
-                    <button class="chat-send" type="submit" data-chat-send disabled><span>Enviar</span><?= $chatIcon('send') ?></button>
+                    <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
                 </div>
                 <div class="chat-drop-overlay" data-chat-drop-overlay hidden><?= $chatIcon('upload') ?><span>Solte para anexar</span></div>
             </form>

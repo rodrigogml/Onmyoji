@@ -40,6 +40,8 @@ O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de *
 
 O clipe abre o seletor nativo de vários arquivos. Também é possível arrastar arquivos para o compositor no desktop. O microfone demonstra a etapa de revisar ou cancelar um anexo de áudio. Texto, pins e metadados dos anexos escolhidos mudam apenas na página aberta. O protótipo usa dados sintéticos e fica independente do Gateway e do histórico do Shikigami.
 
+O [plano de Conversas pelo Gateway](web-ui-conversas-gateway.md) define a integração do protótipo com a execução, a persistência e os eventos da instância.
+
 ### Atualizar pelo navegador
 
 O cabeçalho identifica o Shikigami instalado e mostra a versão, com o prefixo `v`, imediatamente antes do ícone que abre **Atualização do sistema**. A página mostra os dados locais primeiro. Em seguida, uma requisição separada consulta a branch `main` do remoto `upstream` configurado e atualiza o ícone e a tela de atualização. A consulta automática reaproveita o resultado por até cinco minutos.
