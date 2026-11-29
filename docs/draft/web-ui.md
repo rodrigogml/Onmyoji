@@ -12,7 +12,7 @@ A Web UI será um configurador em PHP e CSS para a instância do Shikigami. Ela 
 - Navegação para os módulos das próximas fases com indicação explícita do que está planejado. Cada ação disponível executa uma operação real e apresenta resultado verificável.
 
 > [!NOTE]
-> A primeira entrega é o recorte de implementação deste plano. As fases seguintes registram o trabalho necessário para paridade. Conversas e um gateway adicional ficam adiados e aparecem somente na arquitetura visual futura.
+> A primeira entrega é o recorte de implementação deste plano. As fases seguintes registram o trabalho necessário para paridade. A tela **Conversas** inclui um protótipo local da interface para validar a navegação e a composição.
 
 ### Iniciar a prévia
 
@@ -32,7 +32,13 @@ php -S 127.0.0.1:8080 -t webui/public
 
 ### Navegar na Web UI
 
-O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de **Conversas** e as seções de **Configurações**. No desktop, o menu começa aberto e o navegador guarda a preferência de exibição. Em telas estreitas, o menu desliza da esquerda sobre a página e pode ser fechado pelo botão no painel, pela área externa ou pela tecla Esc.
+O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de **Conversas** e as seções de **Configurações**. Nas telas de configuração do desktop, o menu começa aberto e o navegador guarda a preferência de exibição. Em telas estreitas, o menu desliza da esquerda sobre a página e pode ser fechado pelo botão no painel, pela área externa ou pela tecla Esc.
+
+### Experimentar Conversas
+
+**Conversas** abre uma prévia com threads de exemplo, busca, conversas fixadas, mensagens formatadas e um painel de arquivos por thread. No desktop, o painel de configurações começa recolhido para dar espaço à conversa. No celular, a lista de threads e os arquivos têm telas próprias.
+
+O clipe abre o seletor nativo de vários arquivos. Também é possível arrastar arquivos para o compositor no desktop. O microfone demonstra a etapa de revisar ou cancelar um anexo de áudio. Texto, pins e metadados dos anexos escolhidos mudam apenas na página aberta. O protótipo usa dados sintéticos e fica independente do Gateway e do histórico do Shikigami.
 
 ### Atualizar pelo navegador
 
@@ -66,7 +72,7 @@ A personalização de cores e logotipo por Shikigami segue o [plano de aparênci
 | 1. Instalação, diagnóstico e skills | Prévia, navegação, visão local da instância e do Codex, publicação de skills registradas | A aplicação abre no loopback ou, pelo script, na rede local com autenticação HTTP Basic. Ela lê configurações existentes e deixa o estado da skill consistente para o próximo lançamento. Sem configuração, a interface indica o que falta. |
 | 2. Administração local da instância | Python, Codex, Git, daemon e administração do vault, conforme a matriz | Cada operação com escrita ou execução tem contrato delimitado. Windows e Linux exibem estado real e diferenças de disponibilidade, com confirmação e retorno verificável. |
 | 3. Perfis MCP em ondas | Formulários, habilitação, testes de conexão, fluxos OAuth e diagnósticos para as 21 entradas do menu | Uma onda só tem paridade quando reproduz a configuração, os diagnósticos, as validações, os efeitos operacionais e as recuperações que o setup oferece para suas integrações. |
-| Posterior. Conversas e gateway | Arquitetura visual para navegação e áreas de conversa | A implementação terá escopo próprio. Nenhum recurso de conversa ou gateway adicional depende da entrega do configurador. |
+| Conversas e gateway | Protótipo visual de threads, mensagens, composição e anexos | O protótipo valida os fluxos em dados sintéticos. A conexão com o Gateway, a persistência e o transporte de mensagens e arquivos têm escopo próprio. |
 
 ### Administração local
 

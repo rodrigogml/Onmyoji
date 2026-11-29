@@ -114,6 +114,10 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
     <link rel="stylesheet" href="assets/app.css">
+    <?php if ($isChat) : ?>
+        <link rel="stylesheet" href="assets/chat.css">
+        <script src="assets/chat.js" defer></script>
+    <?php endif; ?>
     <?php if ($section === 'cloudflare') : ?>
         <link rel="stylesheet" href="assets/cloudflare.css">
     <?php endif; ?>
@@ -122,7 +126,7 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
-<div class="app-shell" data-settings-shell>
+<div class="app-shell<?= $isChat ? ' chat-shell' : '' ?>" data-settings-shell>
     <header class="topbar">
         <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($brandName . ' · Menu de configurações') ?>" title="Menu de configurações" disabled>
             <img src="?asset=logo" alt="" width="56" height="56">
@@ -156,7 +160,10 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
         </aside>
         <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 
-        <main class="content" id="main-content" tabindex="-1">
+        <main class="content<?= $isChat ? ' chat-content' : '' ?>" id="main-content" tabindex="-1">
+            <?php if ($isChat) : ?>
+                <?php require __DIR__ . '/chat-view.php'; ?>
+            <?php else : ?>
             <div class="workspace-header">
                 <span class="section-icon"><?= $icon($current['icon']) ?></span>
                 <h1><?= $escape($current['label']) ?></h1>
@@ -263,6 +270,7 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
             </div>
             <?php if ($isGit) : ?>
                 </div>
+            <?php endif; ?>
             <?php endif; ?>
         </main>
     </div>

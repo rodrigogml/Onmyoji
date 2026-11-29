@@ -1,0 +1,251 @@
+<?php
+declare(strict_types=1);
+
+$chatIcon = static function (string $name) use ($icon): string {
+    $path = match ($name) {
+        'plus' => '<path d="M12 5v14M5 12h14"/>',
+        'search' => '<circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.5 4.5"/>',
+        'pin' => '<path d="m15 3 6 6-3 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-3ZM9.5 14.5 4 20"/>',
+        'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
+        'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
+        'send' => '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+        'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
+        'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
+        'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
+        'chevron' => '<path d="m9 6 6 6-6 6"/>',
+        'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+        default => null,
+    };
+    return $path === null ? $icon($name) : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
+};
+
+$portalCommand = "# Na raiz do Onmyōji\nphp -S 127.0.0.1:8080 -t webui/public";
+$threads = [
+    'portal' => [
+        'title' => 'Prévia do portal', 'preview' => 'Separei o roteiro de validação em três etapas.', 'time' => '14:32',
+        'tone' => 'gold', 'icon' => 'globe', 'pinned' => true,
+        'prompt' => 'Pode preparar o roteiro para eu validar a prévia do portal? Quero abrir localmente e conferir a navegação e os anexos no celular.',
+        'reply' => 'Separei o roteiro em três etapas. O comando abaixo abre a prévia local do portal.',
+        'files' => [
+            ['name' => 'roteiro-validacao.txt', 'meta' => 'TXT · 2 KB', 'icon' => 'file', 'preview' => "1. Abrir a prévia e alternar entre duas conversas.\n2. Anexar dois arquivos e remover um antes de enviar.\n3. Conferir os arquivos da conversa no celular."],
+            ['name' => 'validar-portal.sh', 'meta' => 'Shell · 1 KB', 'icon' => 'code', 'preview' => $portalCommand],
+            ['name' => 'fluxo-de-navegacao.pdf', 'meta' => 'PDF · 164 KB', 'icon' => 'file'],
+        ],
+    ],
+    'automacoes' => [
+        'title' => 'Automações da semana', 'preview' => 'Podemos começar pelo resumo de segunda.', 'time' => '11:08',
+        'tone' => 'mint', 'icon' => 'schedule', 'pinned' => true,
+        'prompt' => 'Quais tarefas repetitivas vale a pena revisar nas nossas automações?',
+        'reply' => 'Podemos começar pelo resumo de segunda. Depois, vale revisar os agendamentos e separar as notificações que exigem uma resposta das que servem apenas para acompanhamento.',
+        'files' => [['name' => 'agenda-semanal.txt', 'meta' => 'TXT · 3 KB', 'icon' => 'file', 'preview' => 'Segunda: consolidar a lista de tarefas. Quinta: revisar as notificações agendadas.']],
+    ],
+    'gateway' => [
+        'title' => 'Gateway e integrações', 'preview' => 'Organizei as verificações por serviço.', 'time' => '10:21',
+        'tone' => 'blue', 'icon' => 'plug', 'pinned' => false,
+        'prompt' => 'Me ajude a organizar uma revisão das integrações da instância.',
+        'reply' => 'Organizei as verificações por serviço. Comece pelo daemon, confira a disponibilidade do gateway e registre o resultado de cada integração no roteiro.',
+        'files' => [['name' => 'verificacao-integracoes.txt', 'meta' => 'TXT · 2 KB', 'icon' => 'file', 'preview' => 'Daemon, gateway e perfis de integração. Registrar o resultado de cada verificação.']],
+    ],
+    'diagnostico' => [
+        'title' => 'Diagnóstico da instância', 'preview' => 'Confira o estado do daemon e do runtime.', 'time' => '16:18', 'yesterday' => true,
+        'tone' => 'red', 'icon' => 'activity', 'pinned' => false,
+        'prompt' => 'Que informações devemos registrar no diagnóstico da instância?',
+        'reply' => 'Confira o estado do daemon e do runtime, a versão instalada e o resultado da consulta ao upstream. Registre a hora de cada verificação.',
+        'files' => [],
+    ],
+    'ideias' => [
+        'title' => 'Notas do projeto', 'preview' => 'Agrupei as ideias para a próxima revisão.', 'time' => '09:44', 'yesterday' => true,
+        'tone' => 'gold', 'icon' => 'file', 'pinned' => false,
+        'prompt' => 'Guarde as ideias para testar a navegação no próximo ciclo.',
+        'reply' => 'Agrupei as ideias para a próxima revisão. Vamos começar pela busca de conversas, pelos atalhos de teclado e pelo fluxo de anexos em telas estreitas.',
+        'files' => [],
+    ],
+];
+$initialThread = 'portal';
+
+$renderThread = static function (string $id, array $thread, bool $active) use ($escape, $chatIcon): void { ?>
+    <li class="chat-thread-row" data-chat-item<?= $thread['pinned'] ? ' data-chat-pinned' : '' ?>>
+        <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
+            <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone']) ?>"><?= $chatIcon($thread['icon']) ?></span>
+            <span class="chat-thread-copy">
+                <span class="chat-thread-title" data-chat-thread-title><?= $escape($thread['title']) ?></span>
+                <span class="chat-thread-preview" data-chat-thread-preview><?= $escape($thread['preview']) ?></span>
+            </span>
+            <span class="chat-thread-time" data-chat-thread-time><?= $escape(($thread['yesterday'] ?? false) ? 'Ontem' : $thread['time']) ?></span>
+        </button>
+        <button class="chat-pin-button" type="button" data-chat-pin aria-label="<?= $escape('Fixar conversa: ' . $thread['title']) ?>" aria-pressed="<?= $thread['pinned'] ? 'true' : 'false' ?>" title="<?= $thread['pinned'] ? 'Desafixar conversa' : 'Fixar conversa' ?>">
+            <?= $chatIcon('pin') ?>
+        </button>
+    </li>
+<?php };
+
+$renderFileCard = static function (array $file, bool $disclosure = false) use ($escape, $chatIcon): void { ?>
+    <span class="chat-file-icon"><?= $chatIcon($file['icon']) ?></span>
+    <span class="chat-file-copy">
+        <span class="chat-file-name" data-chat-file-name><?= $escape($file['name']) ?></span>
+        <span class="chat-file-meta" data-chat-file-meta><?= $escape($file['meta']) ?></span>
+    </span>
+    <?php if ($disclosure) : ?><span class="chat-file-disclosure"><?= $chatIcon('chevron') ?></span><?php endif; ?>
+<?php };
+
+$assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" width="34" height="34"><?php };
+?>
+<div class="chat-app" data-chat data-chat-panel="messages">
+    <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
+        <div class="chat-pane-header chat-section-heading">
+            <div class="chat-thread-heading">
+                <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
+                <h2 id="chat-threads-title">Conversas</h2>
+            </div>
+            <button class="chat-new-button" type="button" data-chat-new><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
+        </div>
+        <label class="chat-search">
+            <?= $chatIcon('search') ?>
+            <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
+        </label>
+        <nav class="chat-thread-scroll" aria-label="Lista de conversas">
+            <?php foreach (['pinned' => 'Fixadas', 'recent' => 'Recentes'] as $group => $label) : ?>
+                <div class="chat-thread-group" data-chat-group="<?= $escape($group) ?>">
+                    <p class="chat-group-label"><?= $escape($label) ?></p>
+                    <ul data-chat-group-list>
+                        <?php foreach ($threads as $id => $thread) : ?>
+                            <?php if ($thread['pinned'] === ($group === 'pinned')) $renderThread($id, $thread, $id === $initialThread); ?>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
+            <?php endforeach; ?>
+            <p class="chat-empty" data-chat-search-empty hidden>Nenhuma conversa encontrada.</p>
+        </nav>
+    </section>
+
+    <section class="chat-conversation" aria-labelledby="chat-current-title" data-chat-region="messages" tabindex="-1">
+        <header class="chat-pane-header chat-conversation-header">
+            <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
+            <div class="chat-conversation-title">
+                <h1 id="chat-current-title" data-chat-title><?= $escape($threads[$initialThread]['title']) ?></h1>
+                <p class="chat-thread-subtitle"><?= $chatIcon('chat') ?> Web UI</p>
+            </div>
+            <div class="chat-header-actions">
+                <span class="chat-preview-badge">Protótipo</span>
+                <button class="chat-icon-button chat-files-toggle" type="button" data-chat-toggle-files aria-controls="chat-details" aria-expanded="false" aria-label="Arquivos da conversa" title="Arquivos da conversa"><?= $chatIcon('files') ?></button>
+            </div>
+        </header>
+
+        <div class="chat-timeline" data-chat-timeline tabindex="0" role="region" aria-label="Histórico de mensagens">
+            <?php foreach ($threads as $id => $thread) : ?>
+                <div class="chat-history" data-chat-history="<?= $escape($id) ?>"<?= $id === $initialThread ? '' : ' hidden' ?>>
+                    <div class="chat-date"><span><?= ($thread['yesterday'] ?? false) ? 'Ontem' : 'Hoje' ?></span></div>
+                    <article class="chat-message chat-message-user">
+                        <span class="chat-message-avatar" aria-hidden="true">V</span>
+                        <div class="chat-message-content">
+                            <div class="chat-message-meta"><strong>Você</strong><time><?= $escape($thread['time']) ?></time></div>
+                            <div class="chat-message-body"><p><?= $escape($thread['prompt']) ?></p></div>
+                        </div>
+                    </article>
+                    <article class="chat-message chat-message-assistant">
+                        <span class="chat-message-avatar" aria-hidden="true"><?php $assistantAvatar(); ?></span>
+                        <div class="chat-message-content">
+                            <div class="chat-message-meta"><strong><?= $escape($brandName) ?></strong><time><?= $escape($thread['time']) ?></time></div>
+                            <div class="chat-message-body">
+                                <p><?= $escape($thread['reply']) ?></p>
+                                <?php if ($id === $initialThread) : ?>
+                                    <ol>
+                                        <li>Abra <strong>Conversas</strong> pelo menu do logotipo.</li>
+                                        <li>Teste a busca e a troca de threads.</li>
+                                        <li>Anexe dois arquivos e confira o painel <strong>Arquivos</strong>.</li>
+                                    </ol>
+                                    <div class="chat-code">
+                                        <div class="chat-code-header"><span><?= $chatIcon('code') ?> Shell</span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>
+                                        <pre tabindex="0" aria-label="Código Shell"><code><span class="chat-code-comment"># Na raiz do Onmyōji</span><?php echo "\n"; ?><span class="chat-code-command">php</span> -S 127.0.0.1:8080 -t webui/public</code></pre>
+                                    </div>
+                                    <div class="chat-file-card chat-message-file"><?php $renderFileCard($thread['files'][0]); ?></div>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </article>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
+        <div class="chat-composer-area">
+            <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
+                <div class="chat-draft-files" data-chat-draft-files hidden></div>
+                <div class="chat-voice-preview" data-chat-voice-preview hidden>
+                    <span class="chat-voice-status"><?= $chatIcon('microphone') ?> Áudio de demonstração</span>
+                    <button class="chat-icon-button" type="button" data-chat-cancel-voice aria-label="Cancelar áudio"><?= $chatIcon('close') ?></button>
+                    <button class="chat-voice-add" type="button" data-chat-add-voice>Adicionar</button>
+                </div>
+                <textarea rows="2" data-chat-input aria-label="Mensagem" placeholder="Escreva uma mensagem…"></textarea>
+                <div class="chat-compose-row">
+                    <div class="chat-compose-tools">
+                        <input type="file" data-chat-picker multiple hidden>
+                        <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos"><?= $chatIcon('paperclip') ?></button>
+                        <button class="chat-icon-button" type="button" data-chat-voice aria-label="Microfone" title="Prévia de mensagem de áudio"><?= $chatIcon('microphone') ?></button>
+                        <span class="chat-composer-hint">Solte arquivos aqui</span>
+                    </div>
+                    <button class="chat-send" type="submit" data-chat-send disabled><span>Enviar</span><?= $chatIcon('send') ?></button>
+                </div>
+                <div class="chat-drop-overlay" data-chat-drop-overlay hidden><?= $chatIcon('upload') ?><span>Solte para anexar</span></div>
+            </form>
+        </div>
+    </section>
+
+    <section class="chat-details" id="chat-details" aria-labelledby="chat-files-title" data-chat-region="files" tabindex="-1">
+        <div class="chat-pane-header chat-section-heading">
+            <h2 id="chat-files-title">Arquivos <span class="chat-file-count" data-chat-file-count><?= count($threads[$initialThread]['files']) ?></span></h2>
+            <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
+        </div>
+        <div class="chat-details-scroll">
+            <?php foreach ($threads as $id => $thread) : ?>
+                <div data-chat-files="<?= $escape($id) ?>"<?= $id === $initialThread ? '' : ' hidden' ?>>
+                    <div class="chat-files-list">
+                        <?php foreach ($thread['files'] as $file) : ?>
+                            <?php if (isset($file['preview'])) : ?>
+                                <details class="chat-file-details">
+                                    <summary class="chat-file-card"><?php $renderFileCard($file, true); ?></summary>
+                                    <pre class="chat-file-preview" tabindex="0" aria-label="Prévia do arquivo"><code><?= $escape($file['preview']) ?></code></pre>
+                                </details>
+                            <?php else : ?>
+                                <div class="chat-file-card"><?php $renderFileCard($file); ?></div>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </div>
+                    <p class="chat-empty" data-chat-files-empty<?= $thread['files'] === [] ? '' : ' hidden' ?>>Nenhum arquivo nesta conversa.</p>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </section>
+
+    <p class="chat-visually-hidden" data-chat-status role="status" aria-live="polite"></p>
+
+    <template data-chat-thread-template>
+        <?php $renderThread('', ['title' => '', 'preview' => '', 'time' => '', 'tone' => 'blue', 'icon' => 'chat', 'pinned' => false], false); ?>
+    </template>
+    <template data-chat-history-template>
+        <div class="chat-history" data-chat-history="" hidden><p class="chat-empty" data-chat-history-empty>Escreva uma mensagem para começar.</p></div>
+    </template>
+    <template data-chat-files-template>
+        <div data-chat-files="" hidden><div class="chat-files-list"></div><p class="chat-empty" data-chat-files-empty>Nenhum arquivo nesta conversa.</p></div>
+    </template>
+    <template data-chat-file-template>
+        <div class="chat-file-card"><?php $renderFileCard(['name' => '', 'meta' => '', 'icon' => 'file']); ?></div>
+    </template>
+    <template data-chat-message-template>
+        <article class="chat-message chat-message-user">
+            <span class="chat-message-avatar" aria-hidden="true">V</span>
+            <div class="chat-message-content">
+                <div class="chat-message-meta"><strong>Você</strong><time data-chat-message-time></time></div>
+                <div class="chat-message-body"><div data-chat-message-text></div><div class="chat-message-files" data-chat-message-files hidden></div></div>
+            </div>
+        </article>
+    </template>
+    <template data-chat-draft-template>
+        <div class="chat-draft-file"><?= $chatIcon('paperclip') ?><span data-chat-draft-name></span><button class="chat-icon-button" type="button" data-chat-remove-file aria-label="Remover anexo"><?= $chatIcon('close') ?></button></div>
+    </template>
+    <template data-chat-code-template>
+        <div class="chat-code">
+            <div class="chat-code-header"><span><?= $chatIcon('code') ?> <span data-chat-code-label>Código</span></span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>
+            <pre tabindex="0" aria-label="Código"><code></code></pre>
+        </div>
+    </template>
+</div>

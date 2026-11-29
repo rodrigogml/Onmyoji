@@ -9,17 +9,19 @@
     if (!drawer || !toggle || !close || !backdrop) return;
 
     const mobile = window.matchMedia('(max-width: 820px)');
-    const preference = 'onmyoji.settings-drawer.desktop';
+    const chat = shell.classList.contains('chat-shell');
+    const preference = chat ? 'onmyoji.settings-drawer.desktop.chat' : 'onmyoji.settings-drawer.desktop';
     const background = [shell.querySelector('.topbar'), shell.querySelector('#main-content'), document.querySelector('.skip-link')]
         .filter(Boolean);
     const previousInert = new Map();
-    let desktopOpen = readPreference(true);
+    let desktopOpen = readPreference(!chat);
     let mobileOpen = false;
     let modal = false;
 
     function readPreference(fallback) {
         try {
-            return window.localStorage.getItem(preference) !== 'closed';
+            const stored = window.localStorage.getItem(preference);
+            return stored === null ? fallback : stored === 'open';
         } catch {
             return fallback;
         }
