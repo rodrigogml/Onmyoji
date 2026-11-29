@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/instance.php';
+require_once __DIR__ . '/windows-update.php';
 
 const WEBUI_UPDATE_UPSTREAM = 'refs/remotes/upstream/main';
 const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';
@@ -26,6 +27,13 @@ function readUpdate(string $root): array
         }
         $state['head'] = $head;
         $state['version'] = updateVersion($root, $head);
+        if (PHP_OS_FAMILY === 'Windows') {
+            $recovery = updateWindowsReadRecovery($root);
+            if ($recovery !== null) {
+                $state['recovery'] = updateWindowsDescribeRecovery($root, $recovery);
+                $state['blocked'] = 'Conclua a recuperação da atualização anterior antes de aplicar outra atualização.';
+            }
+        }
         if (!updateHasUpstream($root)) {
             $state['error'] = 'O remoto upstream não está configurado nesta instância.';
             return $state;
@@ -48,9 +56,11 @@ function readUpdate(string $root): array
         if ($state['missing'] > 0) {
             $branch = updateBranch($root);
             $state['revision'] = updateRevision($branch, $head, $target);
-            $reason = updateWorktreeBlocker($root, $branch);
-            if ($reason !== null) {
-                $state['blocked'] = $reason;
+            if (!isset($state['blocked'])) {
+                $reason = updateWorktreeBlocker($root, $branch);
+                if ($reason !== null) {
+                    $state['blocked'] = $reason;
+                }
             }
         }
     } catch (RuntimeException $error) {
@@ -98,9 +108,12 @@ function refreshUpdate(string $root): void
     });
 }
 
-function applyUpdate(string $root, string $revision): void
+function applyUpdate(string $root, string $revision, bool $local = false): string
 {
-    updateWithLock($root, static function () use ($root, $revision) {
+    return updateWithLock($root, static function () use ($root, $revision, $local): string {
+        if (PHP_OS_FAMILY === 'Windows' && updateWindowsReadRecovery($root) !== null) {
+            throw new RuntimeException('Conclua a recuperação da atualização anterior antes de aplicar outra atualização.');
+        }
         updateRequireUpstream($root);
         $branch = updateBranch($root);
         updateRequireCleanWorktree($root, $branch);
@@ -117,7 +130,7 @@ function applyUpdate(string $root, string $revision): void
 
         $ancestor = updateGit($root, ['merge-base', '--is-ancestor', $target, $head]);
         if ($ancestor['code'] === 0) {
-            return;
+            return 'Shikigami atualizado.';
         }
         if ($ancestor['code'] !== 1) {
             throw new RuntimeException('Não foi possível conferir o histórico do upstream.');
@@ -132,34 +145,52 @@ function applyUpdate(string $root, string $revision): void
             throw new RuntimeException('Não foi possível simular o merge. Verifique o histórico e a versão do Git no host.');
         }
 
-        updateCheckRuntime($root, $head, $tree);
-        if (updateBranch($root) !== $branch || updateCommit($root, 'HEAD') !== $head) {
-            throw new RuntimeException('A branch mudou. Recarregue a página antes de continuar.');
-        }
-        updateRequireCleanWorktree($root, $branch);
-        updateCheckAddedPaths($root, $head, $tree);
-
-        try {
-            updateGit($root, ['merge', '--no-edit', '--no-stat', '--no-overwrite-ignore', '--strategy=ort', '-m', 'Merge upstream/main', $target], 25);
-        } catch (RuntimeException) {
-            // O timeout pode ocorrer depois do início de um merge.
-        }
-
-        $currentBranch = updateBranch($root);
-        $currentHead = updateCommit($root, 'HEAD');
-        if ($currentBranch === $branch && $currentHead !== null
-            && updateGit($root, ['merge-base', '--is-ancestor', $target, $currentHead])['code'] === 0) {
-            return;
-        }
-        if ($currentBranch === $branch && $currentHead === $head && updateCommit($root, 'MERGE_HEAD') === $target) {
-            $abort = updateGit($root, ['merge', '--abort']);
-            if ($abort['code'] !== 0) {
-                throw new RuntimeException('O merge não foi concluído. Confira a operação pendente no Git local.');
+        $impact = updateRuntimeImpact($root, $head, $tree);
+        if (PHP_OS_FAMILY === 'Windows' && ($impact['layout'] || $impact['runtime'])) {
+            if (!$local) {
+                throw new RuntimeException('A atualização exige coordenação com o daemon. Abra a Web UI diretamente no computador Windows para continuar.');
             }
+            updateRequireMergeReady($root, $branch, $head, $tree);
+            return updateWindowsApply($root, $branch, $head, $target, $tree);
         }
-
-        throw new RuntimeException('O Git não concluiu a atualização. Confira o estado do repositório antes de tentar novamente.');
+        updateRequireRuntimeCompatible($root, $impact);
+        updateRequireMergeReady($root, $branch, $head, $tree);
+        updateMerge($root, $branch, $head, $target);
+        return 'Shikigami atualizado.';
     });
+}
+
+function updateRequireMergeReady(string $root, string $branch, string $head, string $tree): void
+{
+    if (updateBranch($root) !== $branch || updateCommit($root, 'HEAD') !== $head) {
+        throw new RuntimeException('A branch mudou. Recarregue a página antes de continuar.');
+    }
+    updateRequireCleanWorktree($root, $branch);
+    updateCheckAddedPaths($root, $head, $tree);
+}
+
+function updateMerge(string $root, string $branch, string $head, string $target): string
+{
+    try {
+        updateGit($root, ['merge', '--no-edit', '--no-stat', '--no-overwrite-ignore', '--strategy=ort', '-m', 'Merge upstream/main', $target], 25);
+    } catch (RuntimeException) {
+        // O timeout pode ocorrer depois do início de um merge.
+    }
+
+    $currentBranch = updateBranch($root);
+    $currentHead = updateCommit($root, 'HEAD');
+    if ($currentBranch === $branch && $currentHead !== null
+        && updateGit($root, ['merge-base', '--is-ancestor', $target, $currentHead])['code'] === 0) {
+        return $currentHead;
+    }
+    if ($currentBranch === $branch && $currentHead === $head && updateCommit($root, 'MERGE_HEAD') === $target) {
+        $abort = updateGit($root, ['merge', '--abort']);
+        if ($abort['code'] !== 0) {
+            throw new RuntimeException('O merge não foi concluído. Confira a operação pendente no Git local.');
+        }
+    }
+
+    throw new RuntimeException('O Git não concluiu a atualização. Confira o estado do repositório antes de tentar novamente.');
 }
 
 function updateUnknown(array $state, string $message): array
@@ -313,31 +344,39 @@ function updateCheckAddedPaths(string $root, string $head, string $tree): void
     }
 }
 
-function updateCheckRuntime(string $root, string $head, string $tree): void
+function updateRuntimeImpact(string $root, string $head, string $tree): array
 {
     $result = updateGit($root, ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', $head, $tree, '--', 'onmyoji-daemon']);
     if ($result['code'] !== 0) {
         throw new RuntimeException('Não foi possível verificar o impacto da atualização no daemon.');
     }
 
-    $runtimeChange = false;
+    $impact = ['layout' => false, 'runtime' => false];
     foreach (explode("\0", $result['stdout']) as $path) {
         if ($path === WEBUI_UPDATE_LAYOUT) {
             $old = updateBlob($root, $head, $path);
             $new = updateBlob($root, $tree, $path);
             if ($old === null || $new === null || !preg_match('/^LAYOUT_VERSION[ \t]*=[ \t]*(\d+)/m', $old, $before)
                 || !preg_match('/^LAYOUT_VERSION[ \t]*=[ \t]*(\d+)/m', $new, $after) || $before[1] !== $after[1]) {
-                throw new RuntimeException('A atualização altera o layout do estado. Use Atualizar Onmyōji no setup de terminal para migrá-lo.');
+                $impact['layout'] = true;
+                continue;
             }
             $versionLine = '/^SETUP_VERSION[ \t]*=[^\r\n]*(?:\r?\n|$)/m';
-            $runtimeChange = $runtimeChange || preg_replace($versionLine, '', $old) !== preg_replace($versionLine, '', $new);
+            $impact['runtime'] = $impact['runtime'] || preg_replace($versionLine, '', $old) !== preg_replace($versionLine, '', $new);
         } elseif ($path === 'onmyoji-daemon/pyproject.toml' || str_starts_with($path, 'onmyoji-daemon/src/')
             || str_starts_with($path, 'onmyoji-daemon/resources/')) {
-            $runtimeChange = true;
+            $impact['runtime'] = true;
         }
     }
+    return $impact;
+}
 
-    if ($runtimeChange && !updateDaemonKnownStopped($root)) {
+function updateRequireRuntimeCompatible(string $root, array $impact): void
+{
+    if ($impact['layout']) {
+        throw new RuntimeException('A atualização altera o layout do estado. Use Atualizar Onmyōji no setup de terminal para migrá-lo.');
+    }
+    if ($impact['runtime'] && !updateDaemonKnownStopped($root)) {
         throw new RuntimeException('A atualização pode exigir retomar o daemon. Use Atualizar Onmyōji no setup de terminal para coordenar a operação.');
     }
 }
@@ -357,15 +396,6 @@ function updateDaemonKnownStopped(string $root): bool
     $name = $service['name'] ?? null;
     if (!is_string($name) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.@-]*\z/', $name)) {
         return false;
-    }
-
-    if (PHP_OS_FAMILY === 'Windows') {
-        $sc = getenv('SystemRoot', true) . '\\System32\\sc.exe';
-        if (!is_file($sc)) {
-            return false;
-        }
-        $result = updateProcess($root, [$sc, 'query', $name], 3);
-        return $result['code'] === 0 && preg_match('/\b1[ \t]+STOPPED\b/', $result['stdout']) === 1;
     }
 
     $systemctl = updateExecutable('systemctl', $root);
@@ -403,7 +433,7 @@ function updateDirectory(string $root): string
     return $path;
 }
 
-function updateWithLock(string $root, callable $action): void
+function updateWithLock(string $root, callable $action): mixed
 {
     $path = updateDirectory($root) . DIRECTORY_SEPARATOR . 'operation.lock';
     $lock = !is_link($path) ? @fopen($path, 'c+b') : false;
@@ -415,7 +445,7 @@ function updateWithLock(string $root, callable $action): void
         if (!flock($lock, LOCK_EX | LOCK_NB)) {
             throw new RuntimeException('Já há uma consulta ou atualização em andamento.');
         }
-        $action();
+        return $action();
     } finally {
         fclose($lock);
     }
@@ -467,7 +497,7 @@ function updateGit(string $root, array $arguments, int $timeout = 5): array
     if ($git === null) {
         throw new RuntimeException('Git executável não encontrado no PATH do servidor.');
     }
-    return updateProcess($root, [$git, '--no-optional-locks', '-c', 'core.fsmonitor=false',
+    return updateProcess($root, [$git, '--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false',
         '-c', 'credential.interactive=false', '-c', 'merge.autoStash=false', '-c', 'rerere.enabled=false',
         '-c', 'submodule.recurse=false', '-c', 'protocol.ext.allow=never', '-c', 'maintenance.auto=false', '-C', $root, ...$arguments], $timeout);
 }
@@ -488,10 +518,17 @@ function updateProcess(string $root, array $arguments, int $timeout): array
 
     $process = null;
     try {
-        $environment = getenv();
-        foreach (['ONMYOJI_WEBUI_PASSWORD', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
-            'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_EXTERNAL_DIFF', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR'] as $variable) {
-            unset($environment[$variable]);
+        $environment = getenv(null, true);
+        $isolated = ['ONMYOJI_WEBUI_PASSWORD', 'ONMYOJI_SETUP_PASSWORD', 'ONMYOJI_SETUP_HEALTH_TOKEN',
+            'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_EXTERNAL_DIFF',
+            'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_NAMESPACE', 'GIT_SHALLOW_FILE', 'GIT_EXEC_PATH',
+            'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_QUARANTINE_PATH'];
+        foreach (array_keys($environment) as $variable) {
+            $key = strtoupper($variable);
+            if (in_array($key, $isolated, true) || str_starts_with($key, 'GIT_CONFIG_KEY_') || str_starts_with($key, 'GIT_CONFIG_VALUE_')) {
+                unset($environment[$variable]);
+            }
         }
         $environment['GIT_TERMINAL_PROMPT'] = '0';
         $environment['GCM_INTERACTIVE'] = 'never';

@@ -42,7 +42,9 @@ O ícone do cabeçalho mostra um indicador circular durante a consulta. **Consul
 
 **Atualizar Shikigami** verifica de novo a versão disponível e integra a revisão mostrada à branch atual. Se o upstream ou a branch local tiver mudado desde a abertura do formulário, revise a tela antes de tentar novamente. O fluxo exige uma árvore de trabalho limpa, verifica conflitos antes do merge e protege os arquivos locais ignorados. A integração preserva os commits da instância e ocorre apenas no repositório local. [Git merge-tree](https://git-scm.com/docs/git-merge-tree)
 
-Quando a atualização muda o layout do estado ou afeta o runtime com o daemon em execução, a tela encaminha para **U. Atualizar Onmyōji**. O roteiro do setup coordena migração e retomada do daemon. [Setup](../setup.md)
+No Windows, abra a Web UI localmente em **localhost** para atualizações que afetam o runtime ou o layout do estado. Com um serviço registrado em execução, a atualização confirma a parada antes de integrar o Git, migra o estado com o Python atualizado e confirma a retomada. O Windows pode solicitar consentimento UAC ao parar e ao iniciar o serviço. A interface, o Git e a migração usam o token do processo que abriu a Web UI.
+
+Se o operador cancelar a parada, a revisão atual é preservada. Se a migração ou a retomada falhar depois do merge, a tela exibe a etapa pendente e permite retomá-la em **Atualização do sistema**. Uma instância que já estava parada permanece parada. No Linux, o setup em terminal coordena as atualizações que exigem migração ou a retomada do daemon. [Setup](../setup.md)
 
 ## Arquitetura e contratos
 
@@ -74,7 +76,7 @@ A personalização de cores e logotipo por Shikigami segue o [plano de aparênci
 | Daemon | Consultar estado, prontidão e configuração. Implementar instalação e controle de processo ou serviço, atualização, diagnóstico e administração de Telegram, eventos, agendamentos, Mini Apps e publicação externa por operações explícitas do supervisor ou do SO. [Daemon](../daemon.md) |
 | Codex | Ler valores locais na primeira fase. Depois, identificar executáveis, verificar versão e login, autorizar pelo fluxo suportado, consultar modelos e esforços disponíveis, configurar workspace, sandbox e permissões e persistir só os campos gerenciados. Uma validação que abra um turno é ação separada e explícita. [Setup](../setup.md#convenção-de-scripts) |
 | KeePass | Criar ou associar KDBX, gerenciar perfil, executável, entradas permitidas, senha mestra e provedor, testar acesso e remover perfil. Recriação de cofre com validação, confirmação e restauração em caso de falha. Respeitar Windows Credential Manager, arquivo protegido no Linux e perfis Linux existentes baseados em comando. [Setup KeePass](../../onmyoji-daemon/setupMcp.py#L655) |
-| Git e atualização | A Web UI verifica e integra `upstream/main` quando a atualização pode ser aplicada pelo navegador. A administração de identidade, acesso e remotos, a preservação de alterações por stash ou commit e a retomada do daemon seguem o fluxo do terminal. [Setup Git](../../setupOnmyoji.py#L1167) |
+| Git e atualização | A Web UI verifica e integra `upstream/main` quando a atualização pode ser aplicada pelo navegador. A administração de identidade, acesso e remotos e a preservação de alterações por stash ou commit seguem o fluxo do terminal. No Windows, o navegador coordena o ciclo do serviço registrado. [Setup Git](../../setupOnmyoji.py#L1167) |
 | Skills | Listar e ajustar a publicação das registradas na primeira fase. A futura configuração de cada skill depende de um contrato declarativo ou operacional específico. A descoberta de um `setupSkill.py` identifica uma skill sem transformar o script em ação web. [Setup das skills](../setup.md#protocolo-de-discovery-e-perfis) |
 
 ### Perfis MCP por onda

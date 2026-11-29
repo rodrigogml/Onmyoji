@@ -21,6 +21,8 @@ if (!in_array($path, ['/', '/index.php'], true)) {
     exit('Página não encontrada.');
 }
 
+$localUpdate = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+    && preg_match('/\A(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\z/i', $_SERVER['HTTP_HOST'] ?? '') === 1;
 // O lançador cria uma senha de uso temporário para a escuta em rede.
 $networkPassword = getenv('ONMYOJI_WEBUI_PASSWORD', true);
 if ($networkPassword !== false && $networkPassword !== '') {
@@ -30,8 +32,7 @@ if ($networkPassword !== false && $networkPassword !== '') {
         http_response_code(401);
         exit('Use a senha exibida pelo lançador.');
     }
-} elseif (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
-    || !preg_match('/\A(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\z/i', $_SERVER['HTTP_HOST'] ?? '')) {
+} elseif (!$localUpdate) {
     http_response_code(403);
     exit('Acesso restrito à prévia local.');
 }
@@ -121,11 +122,12 @@ if ($method === 'POST') {
         if ($section === 'git' && $action === 'update:refresh') {
             refreshUpdate($root);
             $success = 'Consulta ao upstream concluída.';
-        } elseif ($section === 'git' && $action === 'update:apply') {
+        } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume'], true)) {
             ignore_user_abort(true);
-            set_time_limit(90);
-            applyUpdate($root, $revision);
-            $success = 'Shikigami atualizado.';
+            set_time_limit($localUpdate && PHP_OS_FAMILY === 'Windows' ? 600 : 90);
+            $success = $action === 'update:apply'
+                ? applyUpdate($root, $revision, $localUpdate)
+                : resumeUpdate($root, $revision, $localUpdate);
         } elseif ($section === 'cloudflare' && str_starts_with($action, 'cloudflare:')) {
             $operation = substr($action, strlen('cloudflare:'));
             $success = submitCloudflare($root, $operation, $_POST, $_SESSION['cloudflare_results']);
@@ -138,6 +140,8 @@ if ($method === 'POST') {
             exit('Operação inválida.');
         }
         $_SESSION['message'] = ['kind' => 'success', 'text' => $success];
+    } catch (UpdateCancelled $error) {
+        $_SESSION['message'] = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
         $_SESSION['message'] = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
     }
@@ -172,14 +176,16 @@ $update = $backgroundUpdate ? checkUpdate($root) : ($updateResult ?? [
     'missing' => 0,
     'revision' => '',
 ]);
-$headerUpdate = match ($update['status']) {
-    'current' => ['label' => 'Instância atualizada', 'kind' => 'current'],
-    'available' => ['label' => 'Atualização disponível', 'kind' => 'available'],
-    'unknown' => isset($update['error'])
-        ? ['label' => 'Consulta indisponível', 'kind' => 'error']
-        : ['label' => 'Verificar atualização', 'kind' => 'pending'],
-    default => ['label' => 'Consulta indisponível', 'kind' => 'error'],
-};
+$headerUpdate = isset($update['recovery'])
+    ? ['label' => 'Atualização pendente de retomada', 'kind' => 'pending']
+    : match ($update['status']) {
+        'current' => ['label' => 'Instância atualizada', 'kind' => 'current'],
+        'available' => ['label' => 'Atualização disponível', 'kind' => 'available'],
+        'unknown' => isset($update['error'])
+            ? ['label' => 'Consulta indisponível', 'kind' => 'error']
+            : ['label' => 'Verificar atualização', 'kind' => 'pending'],
+        default => ['label' => 'Consulta indisponível', 'kind' => 'error'],
+    };
 $installation = match (true) {
     isset($instance['error']) => 'Verificar configuração',
     $instance['installed'] => 'Instância instalada',
@@ -260,6 +266,10 @@ switch ($section) {
         break;
     case 'git':
         $revision = $update['revision'];
+        $recovery = $update['recovery'] ?? null;
+        $windowsUpdateDescription = PHP_OS_FAMILY === 'Windows'
+            ? 'Se for preciso parar ou iniciar o daemon, o Windows poderá solicitar a confirmação do UAC na máquina que hospeda a interface. A elevação é usada pelo sc.exe. O Git e a migração usam a conta da Web UI.'
+            : null;
         $summary = [
             ['label' => 'Versão instalada', 'value' => ($update['version'] ?: $version) ?: 'Indisponível', 'icon' => 'instance'],
             ['label' => 'Versão do upstream', 'value' => $update['available'] ?: ($updateChecked ? 'Indisponível' : 'Aguardando consulta'), 'icon' => 'git'],
@@ -267,18 +277,40 @@ switch ($section) {
         $details = [['label' => 'Branch de atualização', 'value' => 'upstream/main']];
         if ($update['status'] === 'available') {
             $details[] = ['label' => 'Commits pendentes', 'value' => (string) $update['missing']];
-            if (!isset($update['blocked'])) {
+            if (!isset($update['blocked']) && $recovery === null) {
                 $forms[] = [
                     'id' => 'update:apply',
                     'title' => 'Atualização disponível',
                     'submit' => 'Atualizar Shikigami',
+                    'description' => $windowsUpdateDescription === null || $localUpdate
+                        ? $windowsUpdateDescription
+                        : 'Se a atualização exigir parar ou iniciar o daemon, abra esta página em localhost na máquina que hospeda a interface.',
                 ];
             }
         }
+        if ($recovery !== null) {
+            $recoveryMessage = $recovery['message'];
+            if ($recovery['phase'] !== 'manual') {
+                if ($localUpdate) {
+                    $forms[] = [
+                        'id' => 'update:resume',
+                        'title' => 'Retomada da atualização',
+                        'submit' => 'Retomar atualização',
+                        'revision' => $recovery['revision'],
+                        'description' => $windowsUpdateDescription,
+                    ];
+                } else {
+                    $recoveryMessage .= ' Abra esta página em localhost na máquina que hospeda a interface para retomar.';
+                }
+            }
+            if (($message['text'] ?? null) !== $recoveryMessage) {
+                $updateNotice = ['kind' => $recovery['phase'] === 'manual' ? 'error' : 'pending', 'text' => $recoveryMessage];
+            }
+        }
         $forms[] = ['id' => 'update:refresh', 'title' => 'Verificar atualizações', 'submit' => 'Consultar upstream'];
-        if (isset($update['error']) && !($message['retry'] ?? false)) {
+        if ($recovery === null && isset($update['error']) && !($message['retry'] ?? false)) {
             $updateNotice = ['kind' => 'error', 'text' => $update['error'], 'retry' => true];
-        } elseif (isset($update['blocked'])) {
+        } elseif ($recovery === null && isset($update['blocked'])) {
             $updateNotice = ['kind' => 'error', 'text' => $update['blocked']];
         }
         break;

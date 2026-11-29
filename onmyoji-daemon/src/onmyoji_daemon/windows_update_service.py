@@ -1,0 +1,380 @@
+"""Controle delimitado do Serviço do Windows durante a atualização local."""
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+import json
+import os
+import re
+import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import management
+from .state_layout import daemon_runtime_path
+
+SC_MANAGER_CONNECT = 0x0001
+SERVICE_QUERY_STATUS = 0x0004
+SERVICE_START = 0x0010
+SERVICE_STOP = 0x0020
+SERVICE_WIN32_OWN_PROCESS = 0x0010
+SERVICE_STOPPED = 1
+SERVICE_RUNNING = 4
+ERROR_ACCESS_DENIED = 5
+ERROR_SERVICE_DOES_NOT_EXIST = 1060
+ERROR_CANCELLED = 1223
+COMMAND_TIMEOUT = 15
+READINESS_TIMEOUT = 30
+
+
+class WindowsUpdateServiceError(RuntimeError):
+    """Falha com código estável e mensagem segura para mostrar no atualizador."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class _ServiceStatusProcess(ctypes.Structure):
+    _fields_ = [(field, wintypes.DWORD) for field in (
+        "service_type", "state", "controls_accepted", "win32_exit_code", "service_exit_code",
+        "check_point", "wait_hint", "pid", "service_flags",
+    )]
+
+
+class _ShellExecuteInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD), ("mask", wintypes.ULONG), ("owner", wintypes.HWND),
+        ("verb", wintypes.LPCWSTR), ("file", wintypes.LPCWSTR), ("parameters", wintypes.LPCWSTR),
+        ("directory", wintypes.LPCWSTR), ("show", ctypes.c_int), ("instance", wintypes.HINSTANCE),
+        ("id_list", wintypes.LPVOID), ("class_name", wintypes.LPCWSTR), ("class_key", wintypes.HKEY),
+        ("hot_key", wintypes.DWORD), ("icon_or_monitor", wintypes.HANDLE), ("process", wintypes.HANDLE),
+    ]
+
+
+@dataclass(frozen=True)
+class _ServiceStatus:
+    state: int
+    pid: int
+    service_type: int = SERVICE_WIN32_OWN_PROCESS
+
+
+def _error_status() -> WindowsUpdateServiceError:
+    return WindowsUpdateServiceError("service_state_unknown", "O Windows não confirmou o estado do serviço da instância.")
+
+
+def _error_registration() -> WindowsUpdateServiceError:
+    return WindowsUpdateServiceError(
+        "service_registration_mismatch",
+        "O registro local do serviço não corresponde ao Serviço do Windows desta instância. Verifique o registro pelo setup no terminal.",
+    )
+
+
+def _error_conflict() -> WindowsUpdateServiceError:
+    return WindowsUpdateServiceError(
+        "service_runtime_conflict",
+        "Há um supervisor em execução fora do serviço registrado. Verifique o daemon pelo setup no terminal.",
+    )
+
+
+def _same_path(first: Path, second: Path) -> bool:
+    return first.is_absolute() and second.is_absolute() and Path(os.path.normpath(first)) == Path(os.path.normpath(second))
+
+
+def _local_service_name(root: Path) -> str | None:
+    try:
+        record = json.loads(management.service_path(root).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise _error_registration() from error
+    if not isinstance(record, dict):
+        raise _error_registration()
+    name, directory = record.get("name"), record.get("root")
+    if (
+        not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}", name)
+        or not isinstance(directory, str) or not _same_path(Path(directory), root)
+        or record.get("platform", "Windows") != "Windows"
+    ):
+        raise _error_registration()
+    return name
+
+
+def _registered_host(name: str) -> tuple[str, str]:
+    """Lê o caminho do executável e a classe gravados pelo instalador pywin32."""
+    import winreg
+
+    service_key = rf"SYSTEM\CurrentControlSet\Services\{name}"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, service_key, access=winreg.KEY_QUERY_VALUE) as key:
+        image, image_type = winreg.QueryValueEx(key, "ImagePath")
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, service_key + r"\PythonClass", access=winreg.KEY_QUERY_VALUE) as key:
+        python_class, class_type = winreg.QueryValueEx(key, None)
+    if image_type not in {winreg.REG_SZ, winreg.REG_EXPAND_SZ} or class_type != winreg.REG_SZ:
+        raise _error_registration()
+    return image, python_class
+
+
+def _validate_registration(root: Path, name: str) -> None:
+    try:
+        image, python_class = _registered_host(name)
+        daemon_python = management.daemon_python(root)
+        expected_image = daemon_python.parent / "pythonservice.exe"
+        expected_module = root / "onmyoji-daemon" / "src" / "onmyoji_daemon" / "windows_service.py"
+        match = re.fullmatch(r'"([^"\x00]+)"', image)
+        suffix = ".OnmyojiManagedService"
+        if (
+            not match or not _same_path(Path(match[1]), expected_image)
+            or not python_class.endswith(suffix)
+            or not _same_path(Path(python_class.removesuffix(suffix) + ".py"), expected_module)
+            or expected_module.resolve() != expected_module
+        ):
+            raise _error_registration()
+    except WindowsUpdateServiceError:
+        raise
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError) as error:
+        raise _error_registration() from error
+
+
+@contextmanager
+def _open_service(name: str, access: int) -> Iterator[tuple[ctypes.WinDLL, int]]:
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    api.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    api.OpenSCManagerW.restype = wintypes.HANDLE
+    api.OpenServiceW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD]
+    api.OpenServiceW.restype = wintypes.HANDLE
+    api.CloseServiceHandle.argtypes = [wintypes.HANDLE]
+    api.CloseServiceHandle.restype = wintypes.BOOL
+    manager = api.OpenSCManagerW(None, None, SC_MANAGER_CONNECT)
+    if not manager:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        service = api.OpenServiceW(manager, name, access)
+        if not service:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield api, service
+        finally:
+            api.CloseServiceHandle(service)
+    finally:
+        api.CloseServiceHandle(manager)
+
+
+def _query_status(name: str) -> _ServiceStatus:
+    try:
+        with _open_service(name, SERVICE_QUERY_STATUS) as (api, service):
+            api.QueryServiceStatusEx.argtypes = [
+                wintypes.HANDLE, ctypes.c_int, wintypes.LPBYTE, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            ]
+            api.QueryServiceStatusEx.restype = wintypes.BOOL
+            status, needed = _ServiceStatusProcess(), wintypes.DWORD()
+            if not api.QueryServiceStatusEx(
+                service, 0, ctypes.cast(ctypes.byref(status), wintypes.LPBYTE), ctypes.sizeof(status), ctypes.byref(needed),
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+    except OSError as error:
+        if getattr(error, "winerror", None) == ERROR_SERVICE_DOES_NOT_EXIST:
+            raise _error_registration() from error
+        raise _error_status() from error
+    if status.service_type != SERVICE_WIN32_OWN_PROCESS:
+        raise _error_registration()
+    return _ServiceStatus(status.state, status.pid, status.service_type)
+
+
+def _can_control(name: str, action: str) -> bool:
+    access = SERVICE_STOP if action == "stop" else SERVICE_START
+    try:
+        with _open_service(name, access):
+            return True
+    except OSError as error:
+        if getattr(error, "winerror", None) == ERROR_ACCESS_DENIED:
+            return False
+        raise _error_status() from error
+
+
+def _system_sc() -> Path:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+    kernel.GetSystemDirectoryW.restype = wintypes.UINT
+    buffer = ctypes.create_unicode_buffer(32_768)
+    size = kernel.GetSystemDirectoryW(buffer, len(buffer))
+    executable = Path(buffer.value) / "sc.exe"
+    if not 0 < size < len(buffer) or not executable.is_absolute() or not executable.is_file():
+        raise WindowsUpdateServiceError("service_control_failed", "O Windows não disponibilizou o executável de controle de serviços.")
+    return executable
+
+
+def _run_elevated(executable: Path, action: str, name: str) -> int:
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell.ShellExecuteExW.argtypes = [ctypes.POINTER(_ShellExecuteInfo)]
+    shell.ShellExecuteExW.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    request = _ShellExecuteInfo()
+    request.size = ctypes.sizeof(request)
+    request.mask = 0x00000040 | 0x00000100 | 0x00000400  # NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
+    request.verb = "runas"
+    request.file = str(executable)
+    request.parameters = subprocess.list2cmdline([action, name])
+    request.directory = str(executable.parent)
+    request.show = 0  # SW_HIDE oculta a janela do sc.exe, não o consentimento do Windows.
+    if not shell.ShellExecuteExW(ctypes.byref(request)):
+        error = ctypes.get_last_error()
+        if error == ERROR_CANCELLED:
+            raise WindowsUpdateServiceError("uac_cancelled", "A autorização do Windows foi cancelada.")
+        if error == ERROR_ACCESS_DENIED:
+            raise WindowsUpdateServiceError("service_control_denied", "O Windows negou a autorização para controlar este serviço.")
+        raise WindowsUpdateServiceError("service_control_failed", "Não foi possível solicitar autorização para o serviço no Windows.")
+    if not request.process:
+        raise WindowsUpdateServiceError("service_control_failed", "O Windows não confirmou o processo de controle do serviço.")
+    try:
+        code = wintypes.DWORD()
+        if kernel.WaitForSingleObject(request.process, COMMAND_TIMEOUT * 1000) != 0 or not kernel.GetExitCodeProcess(
+            request.process, ctypes.byref(code),
+        ):
+            raise WindowsUpdateServiceError("service_state_unknown", "O Windows não confirmou o resultado da operação. Consulte o estado do serviço.")
+        return code.value
+    finally:
+        kernel.CloseHandle(request.process)
+
+
+def _send_control(root: Path, name: str, action: str) -> None:
+    executable = _system_sc()
+    if _can_control(name, action):
+        try:
+            code = subprocess.run(
+                [str(executable), action, name], cwd=executable.parent, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW, timeout=COMMAND_TIMEOUT,
+            ).returncode
+        except subprocess.TimeoutExpired as error:
+            raise _error_status() from error
+        except OSError as error:
+            raise WindowsUpdateServiceError("service_control_failed", "O Windows não conseguiu executar o controle do serviço.") from error
+    else:
+        _validate_registration(root, name)
+        code = _run_elevated(executable, action, name)
+    if code == ERROR_ACCESS_DENIED:
+        raise WindowsUpdateServiceError("service_control_denied", "O Windows negou a operação para este serviço.")
+    if code not in ({0, 1062} if action == "stop" else {0, 1056}):
+        raise WindowsUpdateServiceError("service_control_failed", "O Serviço do Windows não aceitou a operação solicitada.")
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER indica que o PID não existe.
+    try:
+        return kernel.WaitForSingleObject(handle, 0) != 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _has_conflicting_daemon(root: Path, service_pid: int = 0) -> bool:
+    local = management.running_process(root)
+    if local and int(local["pid"]) != service_pid:
+        return True
+    legacy = root / "configs" / "daemon" / "runtime"
+    for marker in (
+        legacy / "process.json", legacy / "supervisor.lock", daemon_runtime_path(root) / "supervisor.lock",
+    ):
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+            pid = int(data.get("pid", 0))
+            directory = data.get("root")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            raise _error_status() from error
+        if pid > 0 and pid != service_pid and isinstance(directory, str) and _same_path(Path(directory), root) and _pid_alive(pid):
+            return True
+    if not management.daemon_reachable(root):
+        return False
+    confirmed = management._confirmed_daemon(root) if service_pid else None
+    return not confirmed or int(confirmed["pid"]) != service_pid
+
+
+def _inspect(root: Path) -> tuple[str | None, _ServiceStatus | None]:
+    if os.name != "nt":
+        raise WindowsUpdateServiceError("service_state_unknown", "O controle do Serviço do Windows exige um host Windows.")
+    name = _local_service_name(root)
+    if name is None:
+        if _has_conflicting_daemon(root):
+            raise _error_conflict()
+        return None, None
+    _validate_registration(root, name)
+    status = _query_status(name)
+    if status.state not in {SERVICE_RUNNING, SERVICE_STOPPED}:
+        raise WindowsUpdateServiceError("service_transition", "O serviço está em transição ou pausado. Aguarde um estado estável antes de atualizar.")
+    if (status.state == SERVICE_RUNNING) != (status.pid > 0):
+        raise _error_status()
+    if _has_conflicting_daemon(root, status.pid):
+        raise _error_conflict()
+    return name, status
+
+
+def inspect_service(root: Path) -> str:
+    """Retorna running, stopped ou absent quando o estado da instância é verificável."""
+    _, status = _inspect(root.resolve())
+    if status is None:
+        return "absent"
+    return "running" if status.state == SERVICE_RUNNING else "stopped"
+
+
+def _wait_for_control(root: Path, name: str, action: str, previous_pid: int) -> None:
+    deadline = time.monotonic() + READINESS_TIMEOUT
+    while True:
+        status = _query_status(name)
+        if action == "stop" and status.state == SERVICE_STOPPED and status.pid == 0:
+            if not _pid_alive(previous_pid) and not _has_conflicting_daemon(root):
+                return
+        if action == "start" and status.state == SERVICE_RUNNING and status.pid > 0:
+            daemon = management._confirmed_daemon(root)
+            if (
+                daemon and int(daemon["pid"]) == status.pid
+                and daemon.get("setup_version") == management.SETUP_VERSION
+                and daemon.get("configuration_revision") == management.configuration_revision(root)
+            ):
+                return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.25, remaining))
+    if action == "stop":
+        raise WindowsUpdateServiceError("service_readiness_failed", "A parada do serviço e do supervisor não foi confirmada. Consulte o estado do daemon.")
+    raise WindowsUpdateServiceError("service_readiness_failed", "O serviço não confirmou a prontidão do daemon com a versão e a configuração atuais.")
+
+
+def control_service(root: Path, action: str) -> None:
+    """Executa apenas stop/start na instância verificada e confirma o efeito real."""
+    if action not in {"stop", "start"}:
+        raise WindowsUpdateServiceError("service_control_failed", "A operação de controle do serviço é inválida.")
+    root = root.resolve()
+    name, status = _inspect(root)
+    if name is None or status is None:
+        raise _error_registration()
+    if action == "stop" and status.state == SERVICE_STOPPED:
+        return
+    if action == "start" and status.state == SERVICE_RUNNING:
+        _wait_for_control(root, name, action, 0)
+        return
+    _send_control(root, name, action)
+    _validate_registration(root, name)
+    _wait_for_control(root, name, action, status.pid)

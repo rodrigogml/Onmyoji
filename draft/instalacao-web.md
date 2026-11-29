@@ -29,10 +29,16 @@ O bootstrap prepara uma instância utilizável pelo setup. O operador escolhe se
 ## Pendências para a retomada
 
 - Separar a criação da conta Linux, ACLs e acesso Git do relançamento atual do setup. Preservar a política de acesso da conta instaladora e validar Python, Codex e os remotos na conta que executará o Shikigami.
-- Planejar a administração posterior de daemon, Telegram, KeePass, MCPs e atualização em conjunto com o [plano de paridade da Web UI](../docs/draft/web-ui.md).
+- Ampliar a administração posterior de daemon, Telegram, KeePass e MCPs. A atualização de runtime em Linux e de processos fora de um serviço registrado segue pelo setup de terminal, conforme o [plano de paridade da Web UI](../docs/draft/web-ui.md).
 - Repetir a validação ponta a ponta no Linux e com uma conta real do Codex. Os testes HTTP no Windows usam um Codex simulado que confirma o desafio por dispositivo, responde ao catálogo e executa o turno efêmero.
 - Transformar também a consulta de catálogo e a validação do modelo em tarefas com estado consultável e cancelamento pelo navegador. Essas duas ações ainda usam requisições com limite de tempo. Uma nova execução do servidor recomeça o formulário a partir da configuração persistida.
 - Avaliar o atendimento pelo navegador para clones antigos cujo workspace ainda não foi registrado e catálogos de skills com scripts próprios sem estado inicial. Esses casos encaminham ao setup no console.
+
+## Atualização Windows após a instalação
+
+Pela Web UI local, a atualização que afeta o daemon verifica primeiro o Git e o estado do serviço. Se o serviço estiver ativo, confirma a parada antes de mesclar o upstream e só retoma após executar a migração com o Python atualizado. Quando o SCM exige elevação, o consentimento do Windows autoriza apenas o `sc.exe` para controlar o serviço registrado. Git e migração continuam com o token da Web UI.
+
+A recuperação fica disponível em **Atualização do sistema** após uma falha depois da parada. O navegador reaplica somente a etapa pendente quando consegue comprovar o estado do Git. Se a branch, a árvore de trabalho ou os arquivos não correspondem ao plano, a tela preserva o estado e indica que é preciso revisá-lo antes de retomar.
 
 ## Log
 
@@ -46,3 +52,5 @@ O bootstrap prepara uma instância utilizável pelo setup. O operador escolhe se
 | 2026-11-29 | Exercitamos o bootstrap copiado com um upstream e um origin descartáveis. A instância manteve o workspace personalizado e pôde encerrar antes da configuração. A suíte completa teve 6.453 testes aprovados, 49 ignorados e 18 falhas, todas reproduzidas ao reexecutar os mesmos casos na versão anterior. | Retomar pelo login e pela instalação do Codex no navegador, com testes no Linux. |
 | 2026-11-29 | Implementamos a instalação nativa e o login por dispositivo no wizard. Os trabalhos exibem progresso, aceitam cancelamento e liberam a seleção de modelo depois de confirmar o login da instância. | Exercitar a autorização com uma conta real em ambiente de validação. |
 | 2026-11-29 | O teste HTTP com PHP real simulou uma instalação do zero, cancelou e retomou o login e concluiu o setup. No Windows, baixamos o pacote oficial do Codex CLI 0.172.0, validamos o SHA-256, executamos o binário e confirmamos que a instância o redescobriu. A suíte focada teve 295 testes e 25 subtestes aprovados, com um caso específico de Linux ignorado. | Validar a instalação nativa e a autorização por dispositivo no Linux. |
+| 2026-11-29 | Implementamos a atualização local do Shikigami no Windows. O Git é verificado antes da parada, a migração roda depois do merge e o serviço só é retomado se estava ativo. O UAC autoriza somente o controle do serviço. | Validar o consentimento UAC em uma instância Windows de homologação com serviço registrado. |
+| 2026-11-29 | Passaram 236 testes focados, incluindo oito cenários HTTP com PHP e Git reais e controle de serviço simulado. Foram exercitados cancelamento antes do merge, preservação de commits locais, falhas de migração e partida, retomada e reversão segura de um merge interrompido. A migração real foi repetida em uma instância temporária e a consulta nativa ao SCM foi exercitada no Windows. Uma verificação adicional cobriu o bloqueio de supervisor ativo no layout legado. | Ampliar o ciclo de atualização para Linux e processo local em fase posterior. |

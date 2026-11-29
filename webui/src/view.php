@@ -77,11 +77,21 @@ $renderUpdateProgress = static function (string $label) use ($escape): void { ?>
 
 $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $sectionUrl, $icon, $csrf, $revision, $renderUpdateProgress): void {
     $isError = $notice['kind'] === 'error';
+    $style = match ($notice['kind']) {
+        'error' => ' notice-error',
+        'success' => ' notice-success',
+        default => '',
+    };
+    $noticeIcon = match ($notice['kind']) {
+        'error' => 'alert',
+        'success' => 'check',
+        default => 'clock',
+    };
     $canRetry = ($notice['retry'] ?? false) === true;
     $marker = $isFlash ? ($canRetry ? ' data-update-flash-retry' : '') : ' data-update-status-notice';
     ?>
-    <div class="notice <?= $isError ? 'notice-error' : 'notice-success' ?>" role="<?= $isError ? 'alert' : 'status' ?>"<?= $marker ?>>
-        <?= $icon($isError ? 'alert' : 'check') ?>
+    <div class="notice<?= $style ?>" role="<?= $isError ? 'alert' : 'status' ?>"<?= $marker ?>>
+        <?= $icon($noticeIcon) ?>
         <span class="notice-text"><?= $escape($notice['text']) ?></span>
         <?php if ($canRetry) : ?>
             <form class="notice-retry" method="post" action="<?= $escape($sectionUrl('git')) ?>" data-update-form>
@@ -213,20 +223,25 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
                         <?php
                         $formId = 'form-' . $form['id'];
                         $fields = $form['fields'] ?? [];
+                        $description = $form['description'] ?? null;
                         $updateProgress = match ($form['id']) {
                             'update:refresh' => 'Consultando upstream…',
                             'update:apply' => 'Atualizando Shikigami…',
+                            'update:resume' => 'Retomando a atualização…',
                             default => null,
                         };
                         ?>
-                        <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?= $updateProgress !== null ? ' data-update-form' : '' ?>>
+                        <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?php if ($description !== null) : ?> aria-describedby="<?= $escape($formId . '-description') ?>"<?php endif; ?><?= $updateProgress !== null ? ' data-update-form' : '' ?>>
                             <header class="panel-header">
                                 <?= $icon('sliders') ?>
                                 <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
                             </header>
                             <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                            <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
+                            <input type="hidden" name="revision" value="<?= $escape($form['revision'] ?? $revision) ?>">
                             <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
+                            <?php if ($description !== null) : ?>
+                                <div class="form-fields" id="<?= $escape($formId . '-description') ?>"><?= $escape($description) ?></div>
+                            <?php endif; ?>
                             <?php if ($fields !== []) : ?>
                                 <div class="form-fields">
                                     <?php foreach ($fields as $field) : ?>
