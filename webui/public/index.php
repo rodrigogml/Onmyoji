@@ -60,6 +60,7 @@ if (isset($_GET['asset'])) {
 require __DIR__ . '/../src/instance.php';
 require __DIR__ . '/../src/skills.php';
 require __DIR__ . '/../src/daemon.php';
+require __DIR__ . '/../src/update.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
@@ -72,7 +73,7 @@ $sections = [
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Integrações', 'icon' => 'vault'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
-    'git' => ['label' => 'Git e atualizações', 'group' => 'Manutenção', 'icon' => 'git'],
+    'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'git'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'visao-geral';
@@ -105,23 +106,36 @@ if ($method === 'POST') {
     $submittedCsrf = $_POST['csrf'] ?? null;
     $action = $_POST['action'] ?? null;
     $revision = $_POST['revision'] ?? null;
-    $enabledValue = $_POST['enabled'] ?? '0';
     if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
         http_response_code(403);
         exit('Sessão inválida. Recarregue a página.');
     }
-    if ($section !== 'skills' || !is_string($action) || !str_starts_with($action, 'skill:')
-        || !is_string($revision) || !in_array($enabledValue, ['0', '1'], true)) {
+    if (!is_string($action) || !is_string($revision)) {
         http_response_code(400);
         exit('Operação inválida.');
     }
     try {
-        updateSkill($root, substr($action, 6), $enabledValue === '1', $revision);
-        $_SESSION['message'] = ['kind' => 'success', 'text' => 'Estado de publicação da skill salvo para o próximo lançamento.'];
+        if ($section === 'git' && $action === 'update:refresh') {
+            refreshUpdate($root);
+            $success = 'Consulta ao upstream concluída.';
+        } elseif ($section === 'git' && $action === 'update:apply') {
+            ignore_user_abort(true);
+            set_time_limit(90);
+            applyUpdate($root, $revision);
+            $success = 'Shikigami atualizado.';
+        } elseif ($section === 'skills' && str_starts_with($action, 'skill:')
+            && in_array($_POST['enabled'] ?? '0', ['0', '1'], true)) {
+            updateSkill($root, substr($action, 6), ($_POST['enabled'] ?? '0') === '1', $revision);
+            $success = 'Estado de publicação da skill salvo para o próximo lançamento.';
+        } else {
+            http_response_code(400);
+            exit('Operação inválida.');
+        }
+        $_SESSION['message'] = ['kind' => 'success', 'text' => $success];
     } catch (RuntimeException $error) {
         $_SESSION['message'] = ['kind' => 'error', 'text' => $error->getMessage()];
     }
-    header('Location: ?section=skills', true, 303);
+    header('Location: ?section=' . $section, true, 303);
     exit;
 }
 
@@ -131,7 +145,17 @@ session_write_close();
 
 $instance = readInstance($root);
 $workspaceTitle = $instance['name'];
+$brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
 $version = $instance['version'];
+$update = checkUpdate($root);
+$headerUpdate = match ($update['status']) {
+    'current' => ['label' => 'Instância atualizada', 'kind' => 'current'],
+    'available' => ['label' => 'Atualização disponível', 'kind' => 'available'],
+    'unknown' => isset($update['error'])
+        ? ['label' => 'Consulta indisponível', 'kind' => 'error']
+        : ['label' => 'Verificar atualização', 'kind' => 'pending'],
+    default => ['label' => 'Consulta indisponível', 'kind' => 'error'],
+};
 $installation = match (true) {
     isset($instance['error']) => 'Verificar configuração',
     $instance['installed'] => 'Instância instalada',
@@ -141,7 +165,7 @@ $details = [];
 $forms = [];
 $summary = [];
 $revision = '';
-$enabled = in_array($section, ['visao-geral', 'codex', 'skills', 'daemon'], true);
+$enabled = in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -201,6 +225,29 @@ switch ($section) {
         $summary = [['label' => 'Supervisor', 'value' => $daemon['status'], 'icon' => 'activity']];
         $details = $daemon['services'];
         break;
+    case 'git':
+        $revision = $update['revision'];
+        $summary = [
+            ['label' => 'Versão instalada', 'value' => ($update['version'] ?: $version) ?: 'Indisponível', 'icon' => 'instance'],
+            ['label' => 'Versão do upstream', 'value' => $update['available'] ?: 'Indisponível', 'icon' => 'git'],
+        ];
+        $details = [['label' => 'Branch de atualização', 'value' => 'upstream/main']];
+        if ($update['status'] === 'available') {
+            $details[] = ['label' => 'Commits pendentes', 'value' => (string) $update['missing']];
+            if (!isset($update['blocked'])) {
+                $forms[] = [
+                    'id' => 'update:apply',
+                    'title' => 'Atualização disponível',
+                    'submit' => 'Atualizar Shikigami',
+                ];
+            }
+        }
+        $forms[] = ['id' => 'update:refresh', 'title' => 'Verificar atualizações', 'submit' => 'Consultar upstream'];
+        $updateError = $update['error'] ?? $update['blocked'] ?? null;
+        if ($updateError !== null) {
+            $message ??= ['kind' => 'error', 'text' => $updateError];
+        }
+        break;
     default:
         $planned = [
             'telegram' => ['Bot e credenciais', 'Pareamento e permissões', 'Mídia e preferências do agente'],
@@ -209,7 +256,6 @@ switch ($section) {
             'mcp' => ['Integrações e perfis', 'Credenciais referenciadas', 'Diagnóstico e reconciliação'],
             'keepass' => ['Cofres KDBX', 'Perfis e associação', 'Teste de acesso'],
             'python' => ['Runtime', 'Bibliotecas e componentes', 'Diagnóstico'],
-            'git' => ['Remotos e credenciais', 'Sincronização', 'Atualização do Onmyōji'],
             'conversas' => ['Threads', 'Mensagens e anexos'],
         ];
         foreach ($planned[$section] as $operation) {

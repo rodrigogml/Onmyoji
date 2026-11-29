@@ -94,6 +94,8 @@ Todoist, Omie, BTG Empresas, EccoVox, Cloudflare, Forward Email, Notion, AWS, My
 2. Na instância de validação, confirme que `upstream` aponta para o repositório Onmyōji e incorpore `upstream/main`. Use **U. Atualizar Onmyōji** para aplicar atualizações que exigem migração ou retomada do daemon.
 3. Confirme a versão incorporada e valide a funcionalidade na própria instância. Para mudanças na Web UI, sirva o diretório público da instância e confira se a página identifica o Shikigami esperado. [Prévia da Web UI](draft/web-ui.md#iniciar-a-prévia)
 
+Em **Configurações › Atualização do sistema**, a Web UI compara a instância com `upstream/main` e permite incorporar a revisão disponível. A tela sinaliza as condições que exigem o roteiro de terminal. [Atualizar pelo navegador](draft/web-ui.md#atualizar-pelo-navegador)
+
 ## Funções do setup geral
 
 Além de encaminhar chamadas ao setup de cada skill própria, `setupOnmyoji.py` permite listar o estado, habilitar ou desabilitar skills em `configs/shikigami/skills.toml` e abrir um menu interativo. As integrações compartilhadas são configuradas no menu MCP e publicadas pelo servidor MCP interno. O arquivo `config.toml` contém somente o bloco gerenciado de configurações nativas do Codex; a gravação preserva opções não gerenciadas e cria backup temporário antes da validação.

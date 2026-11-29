@@ -37,6 +37,12 @@ $icon = static function (string $name): string {
 $isChat = $section === 'conversas';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
 $settingsHome = (string) (array_key_first(array_diff_key($sections, ['conversas' => true])) ?? $section);
+$updateIcon = match ($headerUpdate['kind']) {
+    'current' => 'check',
+    'available' => 'git',
+    'error' => 'alert',
+    default => 'clock',
+};
 $navigationGroups = [];
 foreach ($sections as $id => $item) {
     if ($id !== 'conversas') {
@@ -69,7 +75,7 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0b101c">
-    <title><?= $escape($current['label']) ?> · Onmyōji</title>
+    <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
     <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -77,15 +83,14 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
 <div class="shell">
     <header class="app-header">
-        <a class="brand" href="<?= $escape($sectionUrl($settingsHome)) ?>">
+        <a class="brand" href="<?= $escape($sectionUrl($settingsHome)) ?>" title="<?= $escape($brandName) ?>">
             <img src="?asset=logo" alt="" width="38" height="38">
-            <span>Onmyōji</span>
+            <span><?= $escape($brandName) ?></span>
         </a>
-        <div class="instance">
-            <span class="instance-name" title="<?= $escape($workspaceTitle) ?>"><?= $escape($workspaceTitle) ?></span>
-            <span class="instance-divider" aria-hidden="true"></span>
-            <span class="instance-status"><?= $icon('activity') ?><?= $escape($installation) ?></span>
-        </div>
+        <a class="updates-link updates-link--<?= $escape($headerUpdate['kind']) ?>" href="<?= $escape($sectionUrl('git')) ?>" aria-label="<?= $escape($headerUpdate['label'] . ' · Atualização do sistema') ?>"<?= $section === 'git' ? ' aria-current="page"' : '' ?>>
+            <?= $icon($updateIcon) ?>
+            <span><?= $escape($headerUpdate['label']) ?></span>
+        </a>
     </header>
 
     <nav class="app-rail" aria-label="Áreas do Onmyōji">
@@ -171,7 +176,10 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
 
             <?php if ($enabled) : ?>
                 <?php foreach ($forms as $form) : ?>
-                    <?php $formId = 'form-' . $form['id']; ?>
+                    <?php
+                    $formId = 'form-' . $form['id'];
+                    $fields = $form['fields'] ?? [];
+                    ?>
                     <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>">
                         <header class="panel-header">
                             <?= $icon('sliders') ?>
@@ -180,16 +188,20 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
                         <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                         <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
                         <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
-                        <div class="form-fields">
-                            <?php foreach ($form['fields'] as $field) : ?>
-                                <?php $fieldId = $formId . '-' . $field['name']; ?>
-                                <label class="switch-field" for="<?= $escape($fieldId) ?>">
-                                    <span><?= $escape($field['label']) ?></span>
-                                    <input type="checkbox" role="switch" id="<?= $escape($fieldId) ?>" name="<?= $escape($field['name']) ?>" value="1"<?= $field['value'] ? ' checked' : '' ?>>
-                                </label>
-                            <?php endforeach; ?>
-                        </div>
-                        <footer class="form-footer"><button class="primary-button" type="submit">Salvar</button></footer>
+                        <?php if ($fields !== []) : ?>
+                            <div class="form-fields">
+                                <?php foreach ($fields as $field) : ?>
+                                    <?php $fieldId = $formId . '-' . $field['name']; ?>
+                                    <label class="switch-field" for="<?= $escape($fieldId) ?>">
+                                        <span><?= $escape($field['label']) ?></span>
+                                        <input type="checkbox" role="switch" id="<?= $escape($fieldId) ?>" name="<?= $escape($field['name']) ?>" value="1"<?= $field['value'] ? ' checked' : '' ?>>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                        <footer class="form-footer">
+                            <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
+                        </footer>
                     </form>
                 <?php endforeach; ?>
             <?php endif; ?>
