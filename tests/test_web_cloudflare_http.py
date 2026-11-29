@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
-import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -10,12 +9,13 @@ import shutil
 import socket
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import pytest
+
+from tests.web_admin_http import create_admin, new_browser, sign_in
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,28 +68,21 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
     config = tmp_path / "configs/onmyoji-system.toml"
     config.parent.mkdir()
     config.write_text(f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8")
+    create_admin(php, tmp_path)
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     address = f"127.0.0.1:{port}"
     url = f"http://{address}/?section=cloudflare"
-    environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PASSWORD"}
-    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
+    browser, _ = new_browser()
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
         try:
-            for _ in range(40):
-                try:
-                    with browser.open(url, timeout=5) as response:
-                        page = response.read().decode("utf-8")
-                    break
-                except urllib.error.URLError as error:
-                    if isinstance(error, urllib.error.HTTPError) or server.poll() is not None:
-                        raise
-                    time.sleep(0.05)
-            else:
-                pytest.fail("O servidor PHP não iniciou")
+            sign_in(browser, f"http://{address}", server=server)
+            with browser.open(url, timeout=5) as response:
+                page = response.read().decode("utf-8")
 
             assert page.index('href="?section=keepass"') < page.index('href="?section=cloudflare"') < page.index('href="?section=mcp"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')

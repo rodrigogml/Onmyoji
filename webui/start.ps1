@@ -1,31 +1,31 @@
+[CmdletBinding()]
+param(
+    [string]$Listen,
+    [ValidateRange(1, 65535)]
+    [int]$Port,
+    [string]$Cert,
+    [string]$Key,
+    [string]$LanHostname
+)
+
 $ErrorActionPreference = 'Stop'
-
-$php = Get-Command php -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($null -eq $php) {
-    throw 'PHP CLI nao encontrado no PATH.'
+$python = Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$pythonArguments = @()
+if ($null -ne $python) {
+    $pythonArguments += '-3'
+} else {
+    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+if ($null -eq $python) {
+    throw 'Python 3.11 ou superior e necessario para iniciar o painel.'
 }
 
-$address = '0.0.0.0:666'
-$documentRoot = Join-Path $PSScriptRoot 'public'
-$passwordBytes = [byte[]]::new(24)
-$random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-try {
-    $random.GetBytes($passwordBytes)
-} finally {
-    $random.Dispose()
-}
+$pythonArguments += '-B', (Join-Path $PSScriptRoot 'start.py')
+if ($PSBoundParameters.ContainsKey('Listen')) { $pythonArguments += '--listen', $Listen }
+if ($PSBoundParameters.ContainsKey('Port')) { $pythonArguments += '--port', $Port.ToString() }
+if ($PSBoundParameters.ContainsKey('Cert')) { $pythonArguments += '--cert', $Cert }
+if ($PSBoundParameters.ContainsKey('Key')) { $pythonArguments += '--key', $Key }
+if ($PSBoundParameters.ContainsKey('LanHostname')) { $pythonArguments += '--lan-hostname', $LanHostname }
 
-$password = [BitConverter]::ToString($passwordBytes).Replace('-', '').ToLowerInvariant()
-$previousPassword = $env:ONMYOJI_WEBUI_PASSWORD
-try {
-    $env:ONMYOJI_WEBUI_PASSWORD = $password
-    Write-Host "Web UI em http://127.0.0.1:666/ (na rede, use o IP desta maquina)."
-    Write-Host 'Usuario: onmyoji'
-    Write-Host "Senha: $password"
-    & $php.Source -S $address -t $documentRoot
-    $serverExitCode = $LASTEXITCODE
-} finally {
-    $env:ONMYOJI_WEBUI_PASSWORD = $previousPassword
-}
-
-exit $serverExitCode
+& $python.Source @pythonArguments
+exit $LASTEXITCODE

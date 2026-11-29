@@ -63,6 +63,7 @@ if ($method === 'HEAD') {
 }
 
 require __DIR__ . '/../src/setup.php';
+require_once __DIR__ . '/../src/auth.php';
 
 try {
     $directory = initialSetupDirectory($root);
@@ -90,9 +91,21 @@ $wizard = &$_SESSION['wizard'];
 $wizard ??= ['step' => 'environment', 'choices' => []];
 $stopRequested = null;
 $job = null;
+$accountUnavailable = false;
+try {
+    $accountRequired = readWebAccount($root) === null;
+} catch (RuntimeException) {
+    $accountRequired = true;
+    $accountUnavailable = true;
+}
 
 if ($method === 'GET' && ($_GET['job'] ?? '') === '1') {
     header('Content-Type: application/json; charset=UTF-8');
+    if ($accountRequired) {
+        http_response_code(403);
+        session_write_close();
+        exit('{"ok":false}');
+    }
     try {
         $job = initialSetupJob($root, $directory, 'job_status');
         initialSetupSyncJob($wizard, $job);
@@ -122,7 +135,24 @@ if ($method === 'POST') {
     $activeJob = initialSetupJobActive($wizard['job_status'] ?? '');
     try {
         $action = initialSetupPosted('action');
-        if ($action === 'job_check') {
+        if ($action === 'create_account') {
+            if (!$accountRequired || $accountUnavailable) {
+                throw new InitialSetupError('account_unavailable', 'A criação da conta administrativa já não está disponível.');
+            }
+            $username = initialSetupPosted('username');
+            $secret = initialSetupPosted('password');
+            if (!hash_equals($secret, initialSetupPosted('password_confirmation'))) {
+                throw new InitialSetupError('password_mismatch', 'A confirmação deve ser igual à senha.');
+            }
+            try {
+                createWebAccount($root, $username, $secret);
+            } catch (RuntimeException $error) {
+                throw new InitialSetupError('account_creation_failed', $error->getMessage());
+            }
+            initialSetupRedirect();
+        } elseif ($accountRequired && !in_array($action, ['cancel', 'console'], true)) {
+            throw new InitialSetupError('account_required', 'Crie a conta administrativa para continuar a instalação pelo navegador.');
+        } elseif ($action === 'job_check') {
             initialSetupRedirect();
         } elseif ($action === 'job_cancel' && $activeJob) {
             $job = initialSetupJob($root, $directory, 'job_cancel');
@@ -130,7 +160,7 @@ if ($method === 'POST') {
         } elseif ($activeJob) {
             throw new InitialSetupError('setup_busy', 'Aguarde ou cancele a operação em andamento antes de continuar.');
         } elseif ($action === 'cancel' || $action === 'console' || $action === 'finish') {
-            $installed = ($inspect['status'] ?? '') === 'installed';
+            $installed = !$accountRequired && ($inspect['status'] ?? '') === 'installed';
             if (($action === 'finish') !== $installed || isset($wizard['outcome'])) {
                 throw new InitialSetupError('invalid_choice', 'A ação já não está disponível.');
             }
@@ -232,7 +262,7 @@ if ($method === 'POST') {
     }
 }
 
-if ($wizard['step'] === 'environment' && !isset($wizard['outcome'])
+if (!$accountRequired && $wizard['step'] === 'environment' && !isset($wizard['outcome'])
     && ($wizard['inspect']['status'] ?? 'pending') === 'pending') {
     try {
         $job = initialSetupJob($root, $directory, 'job_status');
@@ -241,7 +271,7 @@ if ($wizard['step'] === 'environment' && !isset($wizard['outcome'])
         $wizard['message'] ??= $error->getMessage();
     }
 }
-if (!isset($wizard['inspect']) && !isset($wizard['outcome'])) {
+if (!$accountRequired && !isset($wizard['inspect']) && !isset($wizard['outcome'])) {
     try {
         $wizard['inspect'] = initialSetupCall($root, $directory, 'inspect');
     } catch (InitialSetupError $error) {

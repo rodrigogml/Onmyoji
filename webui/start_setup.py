@@ -44,7 +44,8 @@ def validate_php(executable: Path) -> bool:
     """Confirma versão, SAPI e recursos usados durante o assistente."""
     check = (
         "exit(PHP_SAPI === 'cli' && PHP_VERSION_ID >= 80100 "
-        "&& function_exists('session_start') && function_exists('proc_open') ? 0 : 1);"
+        "&& function_exists('session_start') && function_exists('proc_open') "
+        "&& function_exists('password_hash') && function_exists('password_verify') ? 0 : 1);"
     )
     try:
         result = subprocess.run([str(executable), "-r", check], capture_output=True, timeout=5, check=False)
@@ -71,7 +72,7 @@ def find_php(root: Path) -> Path | None:
 
 def confirm_php_installation(description: str) -> None:
     """Solicita confirmação antes de baixar arquivos ou instalar pacotes."""
-    print("PHP CLI compatível não encontrado. O assistente exige PHP 8.1 ou superior com sessões e proc_open.")
+    print("PHP CLI compatível não encontrado. Use PHP 8.1 ou superior com sessões, proc_open e hash de senhas.")
     print(description)
     try:
         confirmation = input("› Instalar PHP CLI agora? [s/N]: ").strip().casefold()
@@ -101,11 +102,11 @@ def require_php(root: Path) -> Path:
                 installed = next((path for path in candidates if validate_php(path)), None) or find_php(root)
                 if installed is not None:
                     return installed
-                raise SetupLaunchError("Os pacotes instalados não forneceram PHP CLI 8.1 ou superior com sessões e proc_open.")
+                raise SetupLaunchError("Os pacotes instalados não forneceram PHP CLI 8.1 ou superior com sessões, proc_open e hash de senhas.")
     except (LinuxPhpError, WindowsPhpError) as error:
         raise SetupLaunchError(str(error)) from error
 
-    raise SetupLaunchError("PHP CLI não encontrado ou incompatível. Instale PHP 8.1 ou superior com sessões e proc_open ou continue pelo console.")
+    raise SetupLaunchError("PHP CLI não encontrado ou incompatível. Instale PHP 8.1 ou superior com sessões, proc_open e hash de senhas ou continue pelo console.")
 
 
 def available_port() -> int:

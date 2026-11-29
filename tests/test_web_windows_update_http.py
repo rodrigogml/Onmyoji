@@ -1,15 +1,12 @@
 """Exercita o Git e os formulários do atualizador com o serviço Windows simulado."""
 from __future__ import annotations
 
-import base64
-import http.cookiejar
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +14,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+
+from tests.web_admin_http import create_admin, new_browser, sign_in
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +118,7 @@ def windows_preview(tmp_path):
         encoding="utf-8",
     )
     (instance / "tmp").mkdir()
+    create_admin(php, instance)
     state_path = instance / "tmp/fixture-service.json"
     state_path.write_text(json.dumps({"service": "running", "fail": None, "calls": []}), encoding="utf-8")
     layout.write_text('LAYOUT_VERSION = 3\nSETUP_VERSION = "2026.11.29.9"\n', encoding="utf-8")
@@ -129,19 +129,14 @@ def windows_preview(tmp_path):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{listener.getsockname()[1]}"
-    password = "fixture-update"
-    environment = {**os.environ, "ONMYOJI_WEBUI_PASSWORD": password}
+    environment = os.environ.copy()
+    environment.pop("ONMYOJI_WEBUI_PROXY_TOKEN", None)
     environment.pop("PHP_CLI_SERVER_WORKERS", None)
-    browser = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-    )
+    browser, _ = new_browser()
 
     def request(fields=None, *, check=False, host=None):
         url = f"http://{address}/?section=git" + ("&check-update=1" if check else "")
-        authorization = "Basic " + base64.b64encode(f"onmyoji:{password}".encode()).decode()
-        headers = {"Authorization": authorization}
-        if host:
-            headers["Host"] = host
+        headers = {"Host": host} if host else {}
         data = urllib.parse.urlencode(fields).encode() if fields is not None else None
         with browser.open(urllib.request.Request(url, data=data, headers=headers), timeout=30) as response:
             return response.read().decode("utf-8")
@@ -161,18 +156,8 @@ def windows_preview(tmp_path):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
-        for _ in range(80):
-            try:
-                first = request(check=True)
-                break
-            except urllib.error.HTTPError:
-                raise
-            except urllib.error.URLError:
-                if server.poll() is not None:
-                    raise
-                time.sleep(0.05)
-        else:
-            pytest.fail("O servidor PHP não iniciou.")
+        sign_in(browser, f"http://{address}", server=server)
+        first = request(check=True)
         yield instance, initial, target, request, page_fields, first, edit_state, read_state
     finally:
         server.terminate()
@@ -264,7 +249,9 @@ def test_windows_update_does_not_continue_after_checkout_changes_during_uac(wind
 def test_windows_update_rejects_runtime_operation_when_host_is_not_local(windows_preview):
     root, initial, _, request, fields, first, _, read_state = windows_preview
 
-    request(fields(first, "update:apply"), host="shikigami.example.test")
+    with pytest.raises(urllib.error.HTTPError) as response:
+        request(fields(first, "update:apply"), host="shikigami.example.test")
+    assert response.value.code == 403
     assert git(root, "rev-parse", "HEAD") == initial
     assert not read_state()["calls"]
 

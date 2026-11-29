@@ -79,7 +79,8 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
     try {
         $discard = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
         $environment = getenv(null, true);
-        unset($environment['ONMYOJI_WEBUI_PASSWORD'], $environment['ONMYOJI_SETUP_PASSWORD'], $environment['ONMYOJI_SETUP_HEALTH_TOKEN']);
+        unset($environment['ONMYOJI_WEBUI_PROXY_TOKEN'], $environment['ONMYOJI_WEBUI_READY_TOKEN'],
+            $environment['ONMYOJI_SETUP_PASSWORD'], $environment['ONMYOJI_SETUP_HEALTH_TOKEN']);
         set_time_limit($timeout + 5);
         $process = @proc_open($arguments, [['pipe', 'r'], $output, ['file', $discard, 'wb']], $pipes,
             $root, $environment, ['bypass_shell' => true]);

@@ -34,11 +34,11 @@ Na primeira execução sem `--action`, o setup abre o wizard de instalação ini
 
 Após preparar o Git, os templates e o workspace, o bootstrap oferece **1. Continuar pelo console**, **2. Continuar no navegador** e **X. Configurar mais tarde**. O console é o padrão de Enter. Identidade e workspace escolhidos ficam na configuração pendente, que ambos os caminhos usam ao retomar.
 
-O bootstrap exige Git e Python 3.11 ou superior. Ao escolher o navegador, o lançador procura PHP CLI 8.1 ou superior com sessões e `proc_open`. Se faltar um executável compatível, o lançador oferece a instalação quando houver um método disponível. Enter em **Instalar PHP CLI agora? [s/N]** volta à escolha do assistente. Se a instalação falhar, a instância e o workspace já criados continuam disponíveis.
+O bootstrap exige Git e Python 3.11 ou superior. Ao escolher o navegador, o lançador procura PHP CLI 8.1 ou superior com sessões, `proc_open` e hash de senhas. Se faltar um executável compatível, o lançador oferece a instalação quando houver um método disponível. Enter em **Instalar PHP CLI agora? [s/N]** volta à escolha do assistente. Se a instalação falhar, a instância e o workspace já criados continuam disponíveis.
 
 No Windows, o assistente baixa o ZIP oficial do PHP CLI, compara o SHA-256 e guarda a cópia em `configs/web-runtime/php/`. As próximas execuções do assistente localizam essa cópia. Se o PHP depender de um Microsoft Visual C++ Redistributable indisponível, o lançador informa o pré-requisito. No Linux, a instalação usa os repositórios configurados pela distribuição. Uma conta sem privilégios de root pode precisar autorizar o sudo. O lançador testa o PHP antes de abrir o servidor em qualquer sistema.
 
-O assistente abre um servidor temporário em `127.0.0.1` e imprime a URL e a senha da execução no terminal. Entre com o usuário `onmyoji`. Para reabrir a configuração de uma instância, execute na raiz dela.
+O assistente abre um servidor temporário em `127.0.0.1` e imprime a URL e a senha da execução no terminal. Entre com o usuário `onmyoji`. A primeira etapa exige que você crie a conta de administrador do painel, com usuário próprio e senha de pelo menos 12 caracteres. Instâncias configuradas pelo console podem abrir o assistente local posteriormente para criar a conta. Para reabrir a configuração de uma instância, execute na raiz dela.
 
 ```text
 python -B setupOnmyoji.py
@@ -50,6 +50,20 @@ Use o primeiro comando para o console ou o segundo para o navegador. O wizard we
 Use **Instalar Codex CLI** para baixar o pacote nativo oficial para Windows ou Linux x64 ou ARM64. O assistente verifica o SHA-256 publicado, testa o binário e guarda o pacote em `configs/codex-cli/` na instância. A instalação usa rede HTTPS e a conta atual, sem depender de npm ou alterar o PATH do sistema.
 
 Selecione o executável e clique em **Entrar no Codex**. Abra o endereço oficial da OpenAI que o assistente mostrar e informe o código temporário. O wizard acompanha a autorização, confirma o login no `CODEX_HOME` da instância e permite consultar os modelos da conta. Você pode cancelar a operação e tentar novamente pelo próprio wizard. Consulte a [instalação pelo navegador](../draft/instalacao-web.md) para acompanhar as fases restantes.
+
+### Painel administrativo
+
+Na raiz da instância, execute `python -B webui/start.py` ou, no Windows, `.\webui\start.ps1`. O painel abre em `http://127.0.0.1:8080/`. Use a conta de administrador criada no assistente com **Entrar**.
+
+Para acessar da rede local, informe o IP privado da máquina e um certificado e chave em PEM. O certificado deve cobrir o endereço usado no navegador e ser confiável nos dispositivos. Por exemplo, para `192.168.1.10`, abra `https://192.168.1.10:8443/` após iniciar o painel com o comando abaixo.
+
+```text
+python -B webui/start.py --listen 192.168.1.10 --cert caminho/do/certificado.pem --key caminho/da/chave.pem
+```
+
+Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescente `--lan-hostname nome.local` e abra o painel com esse nome.
+
+Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual. Operações de atualização que controlam o serviço Windows exigem o painel local, com o consentimento do UAC quando necessário.
 
 ## Configuração e manutenção
 

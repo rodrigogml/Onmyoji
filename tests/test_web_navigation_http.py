@@ -7,12 +7,11 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 import pytest
+
+from tests.web_admin_http import create_admin, new_browser, sign_in
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,30 +63,24 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
     if not php:
         pytest.skip("PHP CLI não disponível")
     shutil.copytree(ROOT / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{listener.getsockname()[1]}"
     environment = os.environ.copy()
-    environment.pop("ONMYOJI_WEBUI_PASSWORD", None)
+    environment.pop("ONMYOJI_WEBUI_PROXY_TOKEN", None)
+    browser, _ = new_browser()
 
     def read_section(section: str) -> Navigation:
-        with urllib.request.urlopen(f"http://{address}/?section={section}", timeout=5) as response:
+        with browser.open(f"http://{address}/?section={section}", timeout=5) as response:
             return Navigation(response.read().decode("utf-8"))
 
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
         try:
-            for _ in range(40):
-                try:
-                    conversations = read_section("conversas")
-                    break
-                except urllib.error.URLError as error:
-                    if isinstance(error, urllib.error.HTTPError) or server.poll() is not None:
-                        raise
-                    time.sleep(0.05)
-            else:
-                pytest.fail("O servidor PHP não iniciou")
+            sign_in(browser, f"http://{address}", server=server)
+            conversations = read_section("conversas")
 
             expected_routes = [section for section, _ in conversations.links]
             assert expected_routes == list(SECTIONS)

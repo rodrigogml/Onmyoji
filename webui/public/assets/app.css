@@ -852,3 +852,75 @@ svg {
         background: Highlight;
     }
 }
+
+.admin-login {
+    display: grid;
+    min-height: 100dvh;
+    padding: 1.25rem;
+    place-items: center;
+}
+
+.admin-login-panel {
+    width: min(100%, 27rem);
+    padding: clamp(1.25rem, 5vw, 2rem);
+}
+
+.admin-login-panel h1 {
+    margin: 0.65rem 0 1.35rem;
+    font-size: clamp(1.45rem, 5vw, 1.8rem);
+    line-height: 1.2;
+}
+
+.admin-login-panel form {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.admin-login-panel input:not([type="checkbox"]) {
+    min-width: 0;
+    min-height: 2.75rem;
+    margin-bottom: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.5rem;
+    background: var(--field);
+    color: var(--text);
+}
+
+.admin-remember {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin: 0.15rem 0 0.75rem;
+}
+
+.admin-remember input {
+    accent-color: var(--gold);
+}
+
+.admin-login-error {
+    color: var(--red);
+}
+
+.admin-logout {
+    margin-top: auto;
+    padding: 0.6rem 0.7rem;
+    border-top: 1px solid var(--border);
+}
+
+.admin-logout button {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.55rem;
+    border: 0;
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--muted);
+    text-align: start;
+    cursor: pointer;
+}
+
+.admin-logout button:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+}

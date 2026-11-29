@@ -170,6 +170,10 @@ if ($portalResponse !== null) {
                 </a>
                 <?php $renderNavigation(); ?>
             </nav>
+            <form class="admin-logout" method="post" action="/?auth=sair">
+                <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                <button type="submit">Sair deste dispositivo</button>
+            </form>
         </aside>
         <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 

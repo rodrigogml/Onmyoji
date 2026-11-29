@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__, 2);
 
-if (PHP_SAPI !== 'cli-server' || isset($_SERVER['HTTP_FORWARDED']) || isset($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-    http_response_code(403);
-    exit('A prévia exige conexão direta.');
-}
+require __DIR__ . '/../src/admin-access.php';
+$secure = webUiUsesHttps();
+$localUpdate = !$secure;
 
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
@@ -19,22 +18,6 @@ $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
 if (!in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
-}
-
-$localUpdate = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
-    && preg_match('/\A(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\z/i', $_SERVER['HTTP_HOST'] ?? '') === 1;
-// O lançador cria uma senha de uso temporário para a escuta em rede.
-$networkPassword = getenv('ONMYOJI_WEBUI_PASSWORD', true);
-if ($networkPassword !== false && $networkPassword !== '') {
-    if (($_SERVER['PHP_AUTH_USER'] ?? '') !== 'onmyoji'
-        || !hash_equals($networkPassword, $_SERVER['PHP_AUTH_PW'] ?? '')) {
-        header('WWW-Authenticate: Basic realm="Onmyoji"');
-        http_response_code(401);
-        exit('Use a senha exibida pelo lançador.');
-    }
-} elseif (!$localUpdate) {
-    http_response_code(403);
-    exit('Acesso restrito à prévia local.');
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
@@ -57,6 +40,9 @@ if (isset($_GET['asset'])) {
     }
     exit;
 }
+
+require __DIR__ . '/../src/auth.php';
+requireWebAdministrator($root, $secure, $method);
 
 require __DIR__ . '/../src/instance.php';
 require __DIR__ . '/../src/skills.php';
@@ -100,26 +86,7 @@ $portalResponse = null;
 $publicationSession = 'publication_results_' . $section;
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
 
-$sessionDirectory = $root . '/tmp/web-ui/sessions';
-if (!is_dir($sessionDirectory) && !@mkdir($sessionDirectory, 0700, true) && !is_dir($sessionDirectory)) {
-    http_response_code(500);
-    exit('Não foi possível iniciar a sessão da interface.');
-}
-
-if (!@session_start([
-    'save_path' => $sessionDirectory,
-    'use_strict_mode' => 1,
-    'use_only_cookies' => 1,
-    'use_trans_sid' => 0,
-    'cookie_httponly' => 1,
-    'cookie_samesite' => 'Strict',
-    'name' => 'ONMYOJI_WEB',
-])) {
-    http_response_code(500);
-    exit('Não foi possível iniciar a sessão da interface.');
-}
-
-$csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
+$csrf = $_SESSION['csrf'];
 if ($method === 'POST') {
     $operation = '';
     $revisionConflict = false;

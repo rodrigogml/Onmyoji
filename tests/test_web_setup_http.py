@@ -185,8 +185,8 @@ def provision_installation_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     return root, workspace, codex
 
 
-@pytest.mark.parametrize("install_and_login", [False, True], ids=["codex-ready", "codex-fresh"])
-def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path, install_and_login):
+@pytest.mark.parametrize("scenario", ["codex-ready", "codex-fresh", "already-installed"])
+def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path, scenario):
     php = shutil.which("php")
     if not php or subprocess.run(
         [php, "-r", 'exit(PHP_VERSION_ID >= 80100 && function_exists("proc_open") && function_exists("session_start") ? 0 : 1);'],
@@ -195,6 +195,12 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
         pytest.skip("O teste de navegador exige PHP CLI com sessões e proc_open.")
 
     root, workspace, codex = provision_installation_fixture(tmp_path)
+    system_file = root / "configs/onmyoji-system.toml"
+    account_file = root / "configs/web-ui/admin-auth.json"
+    if scenario == "already-installed":
+        previous_configuration = system_file.read_text(encoding="utf-8")
+        system_file.write_text(previous_configuration.replace("installed = false", "installed = true"), encoding="utf-8")
+    install_and_login = scenario == "codex-fresh"
     server_directory = root / "tmp" / "web-ui" / "setup-fixture"
     server_directory.mkdir(parents=True)
     stop_file = server_directory / "stop"
@@ -287,11 +293,65 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
                 request(host="external.invalid")
             assert external_host.value.code == 403
 
-            first = request()
+            if scenario == "already-installed":
+                account_file.parent.mkdir(parents=True)
+                account_file.write_text("configuração incompleta", encoding="utf-8")
+                unavailable = request()
+                assert "Conta administrativa indisponível" in unavailable
+                assert "Configuração concluída" not in unavailable
+                step(unavailable, "create_account", username="admin-teste", password="senha-nao-publicada")
+                assert account_file.read_text(encoding="utf-8") == "configuração incompleta"
+                account_file.unlink()
+
+            account_form = request()
+            assert "Crie a conta do painel" in account_form
+            assert "Ambiente de execução" not in account_form
+            assert workspace.name not in account_form
             with pytest.raises(urllib.error.HTTPError) as csrf:
-                request(fields={"csrf": "invalido", "action": "cancel"})
+                request(fields={"csrf": "invalido", "action": "create_account"})
             assert csrf.value.code == 403
+            with pytest.raises(urllib.error.HTTPError) as job_without_account:
+                request("/setup.php?job=1")
+            assert job_without_account.value.code == 403
+            denied = step(account_form, "finish")
+            assert "Crie a conta administrativa para continuar" in denied
+            denied = step(denied, "complete")
+            assert "Crie a conta administrativa para continuar" in denied
             assert not stop_file.exists()
+            assert not account_file.exists()
+            account_password = "senha-da-conta-administrativa-123"
+            mismatch = step(
+                denied, "create_account", username="admin-teste", password=account_password,
+                password_confirmation="outra-senha-administrativa-123",
+            )
+            assert "A confirmação deve ser igual à senha." in mismatch
+            assert account_password not in mismatch
+            assert not account_file.exists()
+
+            first = step(
+                mismatch, "create_account", username="admin-teste", password=account_password,
+                password_confirmation=account_password,
+            )
+            assert "Crie a conta do painel" not in first
+            assert account_file.is_file()
+            saved_account = account_file.read_bytes()
+            assert account_password.encode() not in saved_account
+            first = step(
+                first, "create_account", username="outro-admin", password=account_password,
+                password_confirmation=account_password,
+            )
+            assert "A criação da conta administrativa já não está disponível." in first
+            assert account_file.read_bytes() == saved_account
+            assert account_password not in first
+
+            if scenario == "already-installed":
+                assert "Configuração concluída" in first
+                assert "python -B webui/start.py" in first
+                closed = step(first, "finish")
+                assert "python -B webui/start.py" in closed
+                assert stop_file.read_text(encoding="ascii").strip() == "installed"
+                return
+
             assert "Teste Web" in first
             assert workspace.name in first
             if install_and_login:
@@ -327,7 +387,7 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
             step(completed, "finish")
             assert stop_file.read_text(encoding="ascii").strip() == "installed"
 
-            state = tomllib.loads((root / "configs/onmyoji-system.toml").read_text(encoding="utf-8"))
+            state = tomllib.loads(system_file.read_text(encoding="utf-8"))
             assert state["shikigami"] == {"identity": "Teste Web", "installed": True}
             assert state["codex"]["project_directory"] == str(workspace)
             assert state["codex"]["model"] == "fixture-model"

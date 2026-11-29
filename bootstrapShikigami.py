@@ -25,6 +25,7 @@ UPSTREAM_SETUP_FILES = (
     "onmyoji-daemon/setupDaemon.py", "onmyoji-daemon/setupMcp.py",
     "webui/start_setup.py", "webui/setup_router.php", "webui/public/setup.php",
     "webui/php_linux.py", "webui/php_windows.py",
+    "webui/start.py", "webui/start.ps1", "webui/panel_router.php", "webui/src/auth.php",
 )
 WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{number}" for number in range(1, 10)), *(f"LPT{number}" for number in range(1, 10))}
 TEXT_LOGO = """⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀

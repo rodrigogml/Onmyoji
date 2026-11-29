@@ -519,7 +519,7 @@ function updateProcess(string $root, array $arguments, int $timeout): array
     $process = null;
     try {
         $environment = getenv(null, true);
-        $isolated = ['ONMYOJI_WEBUI_PASSWORD', 'ONMYOJI_SETUP_PASSWORD', 'ONMYOJI_SETUP_HEALTH_TOKEN',
+        $isolated = ['ONMYOJI_WEBUI_PROXY_TOKEN', 'ONMYOJI_WEBUI_READY_TOKEN', 'ONMYOJI_SETUP_PASSWORD', 'ONMYOJI_SETUP_HEALTH_TOKEN',
             'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
             'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_EXTERNAL_DIFF',
             'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_NAMESPACE', 'GIT_SHALLOW_FILE', 'GIT_EXEC_PATH',

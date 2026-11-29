@@ -26,6 +26,7 @@ $activeStep = array_search($step, array_keys($actionNames), true);
 $title = match (true) {
     $outcome === 'console' => 'Continue no console',
     $outcome === 'cancelled' => 'Configuração pausada',
+    $accountRequired => 'Acesso administrativo',
     $status === 'installed' => 'Instância configurada',
     $status === 'terminal_required' => 'Etapa necessária no console',
     default => 'Configure seu Shikigami',
@@ -68,13 +69,13 @@ $options = static function (array $values, string $selected) use ($escape, $labe
 </header>
 <main id="main-content" class="setup-main">
     <h1><?= $escape($title) ?></h1>
-    <?php if (in_array($status, ['pending', 'installed'], true) && $outcome === '') : ?>
+    <?php if (!$accountRequired && in_array($status, ['pending', 'installed'], true) && $outcome === '') : ?>
         <dl class="setup-instance">
             <div><dt>Shikigami</dt><dd><?= $escape($identity) ?></dd></div>
             <div><dt>Workspace</dt><dd><?= $escape($workspace) ?></dd></div>
         </dl>
     <?php endif; ?>
-    <?php if ($status === 'pending' && $outcome === '') : ?>
+    <?php if (!$accountRequired && $status === 'pending' && $outcome === '') : ?>
         <ol class="setup-steps" aria-label="Etapas da configuração">
             <?php foreach (array_values($actionNames) as $index => $name) : ?>
                 <li<?= $index === $activeStep ? ' aria-current="step"' : '' ?><?= $index < $activeStep ? ' class="setup-step-done"' : '' ?>>
@@ -91,7 +92,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
         <?php if ($outcome !== '') : ?>
             <?php if ($outcome === 'installed') : ?>
                 <h2 id="step-title">Assistente encerrado</h2>
-                <p>Abra o setup da instância para administrar o daemon, serviços e integrações.</p>
+                <p>Na pasta da instância, execute <code>python -B webui/start.py</code> para abrir o painel e entre com a conta administrativa.</p>
             <?php elseif ($outcome === 'console') : ?>
                 <h2 id="step-title">Assistente web encerrado</h2>
                 <p>Volte ao terminal onde você iniciou o assistente para continuar a configuração.</p>
@@ -99,9 +100,40 @@ $options = static function (array $values, string $selected) use ($escape, $labe
                 <h2 id="step-title">Instância criada</h2>
                 <p>Volte ao terminal para ver o comando de retomada da configuração desta instância.</p>
             <?php endif; ?>
+        <?php elseif ($accountRequired) : ?>
+            <?php if ($accountUnavailable) : ?>
+                <h2 id="step-title">Conta administrativa indisponível</h2>
+                <p>O assistente não conseguiu confirmar o estado da conta. Revise as permissões e a configuração local antes de continuar.</p>
+            <?php else : ?>
+                <h2 id="step-title">Crie a conta do painel</h2>
+                <p>Use estas credenciais para entrar no painel da instância depois do setup.</p>
+                <form method="post" action="/setup.php">
+                    <?php $hidden(); ?>
+                    <div class="setup-field">
+                        <label for="account-username">Usuário</label>
+                        <input id="account-username" name="username" type="text" autocomplete="username"
+                            autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required>
+                        <p class="setup-hint" id="username-hint">Comece com uma letra sem acento ou um número. Você pode usar ponto, sublinhado e hífen.</p>
+                    </div>
+                    <div class="setup-field">
+                        <label for="account-password">Senha</label>
+                        <input id="account-password" name="password" type="password" autocomplete="new-password"
+                            minlength="12" maxlength="256" aria-describedby="password-hint" required>
+                        <p class="setup-hint" id="password-hint">Use de 12 a 128 caracteres.</p>
+                    </div>
+                    <div class="setup-field">
+                        <label for="account-confirmation">Confirme a senha</label>
+                        <input id="account-confirmation" name="password_confirmation" type="password" autocomplete="new-password"
+                            minlength="12" maxlength="256" required>
+                    </div>
+                    <div class="setup-actions">
+                        <button class="setup-button setup-primary" type="submit" name="action" value="create_account">Criar conta</button>
+                    </div>
+                </form>
+            <?php endif; ?>
         <?php elseif ($status === 'installed') : ?>
             <h2 id="step-title">Configuração concluída</h2>
-            <p>A instância está pronta para executar o Codex. Você pode administrar o daemon, serviços e integrações pelo setup.</p>
+            <p>Na pasta da instância, execute <code>python -B webui/start.py</code> para abrir o painel. Entre com a conta administrativa do Shikigami.</p>
             <form method="post" action="/setup.php" class="setup-actions">
                 <?php $hidden(); ?>
                 <button class="setup-button setup-primary" type="submit" name="action" value="finish">Encerrar o assistente</button>
@@ -259,7 +291,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
             </form>
         <?php endif; ?>
     </section>
-    <?php if ($outcome === '' && $status !== 'installed' && !$activeJob) : ?>
+    <?php if ($outcome === '' && ($accountRequired || $status !== 'installed') && !$activeJob) : ?>
         <form method="post" action="/setup.php" class="setup-exit">
             <?php $hidden(); ?>
             <button class="setup-button setup-subtle" type="submit" name="action" value="cancel">Cancelar configuração</button>

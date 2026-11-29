@@ -39,6 +39,7 @@
 /configs/onmyoji-system.toml
 /configs/codex-cli/
 /configs/web-runtime/
+/configs/web-ui/
 /configs/shikigami/skills.toml
 /configs/shikigami/linux-execution.json
 
