@@ -36,6 +36,7 @@ $icon = static function (string $name): string {
 };
 
 $isChat = $section === 'conversas';
+$isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
 $settingsHome = (string) (array_key_first(array_diff_key($sections, ['conversas' => true])) ?? $section);
 $updateIcon = match ($headerUpdate['kind']) {
@@ -68,6 +69,33 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
         </div>
     <?php endforeach;
 };
+
+$renderUpdateProgress = static function (string $label) use ($escape): void { ?>
+    <span data-update-progress class="update-progress" role="status" hidden>
+        <span class="update-progress-spinner" aria-hidden="true"></span>
+        <span data-update-progress-label><?= $escape($label) ?></span>
+    </span>
+<?php };
+
+$renderNotice = static function (array $notice, bool $isFlash) use ($escape, $sectionUrl, $icon, $csrf, $revision, $renderUpdateProgress): void {
+    $isError = $notice['kind'] === 'error';
+    $canRetry = ($notice['retry'] ?? false) === true;
+    $marker = $isFlash ? ($canRetry ? ' data-update-flash-retry' : '') : ' data-update-status-notice';
+    ?>
+    <div class="notice <?= $isError ? 'notice-error' : 'notice-success' ?>" role="<?= $isError ? 'alert' : 'status' ?>"<?= $marker ?>>
+        <?= $icon($isError ? 'alert' : 'check') ?>
+        <span class="notice-text"><?= $escape($notice['text']) ?></span>
+        <?php if ($canRetry) : ?>
+            <form class="notice-retry" method="post" action="<?= $escape($sectionUrl('git')) ?>" data-update-form>
+                <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
+                <input type="hidden" name="action" value="update:refresh">
+                <?php $renderUpdateProgress('Consultando upstream…'); ?>
+                <button class="primary-button" type="submit">Tentar novamente</button>
+            </form>
+        <?php endif; ?>
+    </div>
+<?php };
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -79,21 +107,21 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
     <link rel="stylesheet" href="assets/app.css">
-    <?php if ($section === 'git') : ?>
-        <script src="assets/update-progress.js" defer></script>
-    <?php endif; ?>
+    <script src="assets/update-progress.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
 <div class="shell">
     <header class="app-header">
         <a class="brand" href="<?= $escape($sectionUrl($settingsHome)) ?>" title="<?= $escape($brandName) ?>">
-            <img src="?asset=logo" alt="" width="38" height="38">
+            <img src="?asset=logo" alt="" width="56" height="56">
             <span><?= $escape($brandName) ?></span>
         </a>
         <div class="header-tools">
-            <span class="header-version" title="Versão instalada"><?= $escape($version) ?></span>
-            <a class="updates-link updates-link--<?= $escape($headerUpdate['kind']) ?>" href="<?= $escape($sectionUrl('git')) ?>" aria-label="<?= $escape($headerUpdate['label'] . ' · Atualização do sistema') ?>" title="<?= $escape($headerUpdate['label']) ?>"<?= $section === 'git' ? ' aria-current="page"' : '' ?>>
+            <?php if ($version !== '') : ?>
+                <span class="header-version" title="Versão instalada">v<?= $escape($version) ?></span>
+            <?php endif; ?>
+            <a class="updates-link updates-link--<?= $escape($headerUpdate['kind']) ?>" href="<?= $escape($sectionUrl('git')) ?>" aria-label="<?= $escape($headerUpdate['label'] . ' · Atualização do sistema') ?>" title="<?= $escape($headerUpdate['label']) ?>" data-update-indicator<?= ($updateChecked ?? false) ? ' data-update-checked' : '' ?><?= $isGit ? ' aria-current="page"' : '' ?>>
                 <?= $icon($updateIcon) ?>
             </a>
         </div>
@@ -135,11 +163,14 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
         </div>
 
         <?php if ($message !== null) : ?>
-            <?php $isError = $message['kind'] === 'error'; ?>
-            <div class="notice <?= $isError ? 'notice-error' : 'notice-success' ?>" role="<?= $isError ? 'alert' : 'status' ?>">
-                <?= $icon($isError ? 'alert' : 'check') ?>
-                <span><?= $escape($message['text']) ?></span>
-            </div>
+            <?php $renderNotice($message, true); ?>
+        <?php endif; ?>
+
+        <?php if ($isGit) : ?>
+            <div data-update-panel>
+            <?php if ($updateNotice !== null) : ?>
+                <?php $renderNotice($updateNotice, false); ?>
+            <?php endif; ?>
         <?php endif; ?>
 
         <?php if ($enabled && $summary !== []) : ?>
@@ -211,10 +242,7 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
                         <?php endif; ?>
                         <footer class="form-footer">
                             <?php if ($updateProgress !== null) : ?>
-                                <span data-update-progress class="update-progress" role="status" hidden>
-                                    <span class="update-progress-spinner" aria-hidden="true"></span>
-                                    <span data-update-progress-label><?= $escape($updateProgress) ?></span>
-                                </span>
+                                <?php $renderUpdateProgress($updateProgress); ?>
                             <?php endif; ?>
                             <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
                         </footer>
@@ -222,6 +250,9 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
                 <?php endforeach; ?>
             <?php endif; ?>
         </div>
+        <?php if ($isGit) : ?>
+            </div>
+        <?php endif; ?>
     </main>
 </div>
 </body>

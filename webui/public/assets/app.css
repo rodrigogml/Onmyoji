@@ -110,8 +110,8 @@ svg {
 .brand img {
     display: block;
     flex: 0 0 auto;
-    width: 2.5rem;
-    height: 2.5rem;
+    width: 3.5rem;
+    height: 3.5rem;
     object-fit: contain;
 }
 
@@ -139,8 +139,8 @@ svg {
     display: grid;
     flex: 0 0 auto;
     place-items: center;
-    width: 2.75rem;
-    height: 2.75rem;
+    width: 2.25rem;
+    height: 2.25rem;
     border: 1px solid var(--border);
     border-radius: 0.55rem;
     background: var(--surface);
@@ -372,6 +372,24 @@ svg {
 .notice svg {
     width: 1.25rem;
     height: 1.25rem;
+}
+
+.notice:has(.notice-retry) {
+    flex-wrap: wrap;
+}
+
+.notice-text {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.notice-retry {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-inline-start: auto;
 }
 
 .notice-success {
@@ -658,6 +676,19 @@ svg {
     background: #ffe194;
 }
 
+.notice-retry .primary-button {
+    min-height: 2.375rem;
+    padding: 0.35rem 0.7rem;
+    border-color: currentColor;
+    background: transparent;
+    color: inherit;
+}
+
+.notice-retry .primary-button:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: currentColor;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
 [data-update-form] .primary-button[aria-disabled="true"] {
     opacity: 0.72;
     cursor: wait;
@@ -774,7 +805,7 @@ svg {
     .app-header {
         gap: 0.55rem;
         min-height: var(--header-height);
-        padding: 0.375rem var(--content-padding);
+        padding: 0.125rem var(--content-padding);
     }
 
     .brand {
@@ -783,8 +814,8 @@ svg {
     }
 
     .brand img {
-        width: 2rem;
-        height: 2rem;
+        width: 3rem;
+        height: 3rem;
     }
 
     .header-tools {

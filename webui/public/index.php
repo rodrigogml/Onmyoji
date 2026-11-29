@@ -81,6 +81,7 @@ if (!is_string($section) || !isset($sections[$section])) {
     http_response_code(404);
     exit('Seção não encontrada.');
 }
+$backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
 
 $sessionDirectory = $root . '/tmp/web-ui/sessions';
 if (!is_dir($sessionDirectory) && !@mkdir($sessionDirectory, 0700, true) && !is_dir($sessionDirectory)) {
@@ -133,21 +134,38 @@ if ($method === 'POST') {
         }
         $_SESSION['message'] = ['kind' => 'success', 'text' => $success];
     } catch (RuntimeException $error) {
-        $_SESSION['message'] = ['kind' => 'error', 'text' => $error->getMessage()];
+        $_SESSION['message'] = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
+    }
+    if ($section === 'git') {
+        $checked = readUpdate($root);
+        if ($_SESSION['message']['retry'] ?? false) {
+            $checked = updateUnknown($checked, $_SESSION['message']['text']);
+        }
+        $_SESSION['update_result'] = $checked;
     }
     header('Location: ?section=' . $section, true, 303);
     exit;
 }
 
-$message = $_SESSION['message'] ?? null;
-unset($_SESSION['message']);
+$message = $backgroundUpdate ? null : ($_SESSION['message'] ?? null);
+$updateResult = $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
+if (!$backgroundUpdate) {
+    unset($_SESSION['message'], $_SESSION['update_result']);
+}
 session_write_close();
 
 $instance = readInstance($root);
 $workspaceTitle = $instance['name'];
 $brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
 $version = $instance['version'];
-$update = checkUpdate($root);
+$updateChecked = $backgroundUpdate || $updateResult !== null;
+$update = $backgroundUpdate ? checkUpdate($root) : ($updateResult ?? [
+    'status' => 'unknown',
+    'version' => $version,
+    'available' => '',
+    'missing' => 0,
+    'revision' => '',
+]);
 $headerUpdate = match ($update['status']) {
     'current' => ['label' => 'Instância atualizada', 'kind' => 'current'],
     'available' => ['label' => 'Atualização disponível', 'kind' => 'available'],
@@ -164,6 +182,7 @@ $installation = match (true) {
 $details = [];
 $forms = [];
 $summary = [];
+$updateNotice = null;
 $revision = '';
 $enabled = in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git'], true);
 
@@ -229,7 +248,7 @@ switch ($section) {
         $revision = $update['revision'];
         $summary = [
             ['label' => 'Versão instalada', 'value' => ($update['version'] ?: $version) ?: 'Indisponível', 'icon' => 'instance'],
-            ['label' => 'Versão do upstream', 'value' => $update['available'] ?: 'Indisponível', 'icon' => 'git'],
+            ['label' => 'Versão do upstream', 'value' => $update['available'] ?: ($updateChecked ? 'Indisponível' : 'Aguardando consulta'), 'icon' => 'git'],
         ];
         $details = [['label' => 'Branch de atualização', 'value' => 'upstream/main']];
         if ($update['status'] === 'available') {
@@ -243,9 +262,10 @@ switch ($section) {
             }
         }
         $forms[] = ['id' => 'update:refresh', 'title' => 'Verificar atualizações', 'submit' => 'Consultar upstream'];
-        $updateError = $update['error'] ?? $update['blocked'] ?? null;
-        if ($updateError !== null) {
-            $message ??= ['kind' => 'error', 'text' => $updateError];
+        if (isset($update['error']) && !($message['retry'] ?? false)) {
+            $updateNotice = ['kind' => 'error', 'text' => $update['error'], 'retry' => true];
+        } elseif (isset($update['blocked'])) {
+            $updateNotice = ['kind' => 'error', 'text' => $update['blocked']];
         }
         break;
     default:
