@@ -48,7 +48,7 @@ class PublicGateway:
         self.http_runner: web.AppRunner | None = None
         self.ready = False
         self.last_error: str | None = None
-        self.proxy = HttpProxy(self.registry, self._origin, lambda: f"localhost:{self.http_port}")
+        self.proxy = HttpProxy(self.registry, self._origin, lambda: f"localhost:{self.http_port}", route_policy=self._authorize_publication)
         self.publication_test = PublicationTest()
 
     def _configuration(self) -> dict:
@@ -76,6 +76,24 @@ class PublicGateway:
         with self.context_lock:
             return self.public_origin
 
+    def _authorize_publication(self, request: web.Request, prefix: str | None) -> None:
+        """Restringe a publicação vinculada às Mini Apps aos namespaces a e oauth.
+
+        Usa a autoridade HTTP original. O acesso em loopback mantém os mesmos
+        limites e também suporta um Tunnel que envie Host da origem local.
+        """
+        with self.context_lock:
+            if self.tunnel.get("publication_scope") != "mini-apps":
+                return
+            origin = self.public_origin
+        authority = request.headers.getall("Host", [])
+        hosts = {"localhost", "127.0.0.1", f"localhost:{self.http_port}", f"127.0.0.1:{self.http_port}"}
+        if origin:
+            hostname = urlsplit(origin).hostname
+            hosts.update((hostname, f"{hostname}:443"))
+        if len(authority) != 1 or authority[0].lower() not in hosts or prefix not in {None, "a", "oauth"}:
+            raise web.HTTPNotFound()
+
     def context(self, params: dict) -> dict:
         """Recebe a origem e o estado sanitizado do Tunnel fornecidos pelo Supervisor."""
         origin = params.get("public_origin")
@@ -93,7 +111,8 @@ class PublicGateway:
             raise GatewayError("invalid_context", "Estado público inválido.")
         # The context is operational state, never a transport for credentials or
         # arbitrary errors returned by a remote API.
-        fields = {"configured", "provisioned", "running", "connected", "ingress_ready", "hostname", "cloudflared_available", "last_error", "state"}
+        fields = {"configured", "provisioned", "running", "connected", "ingress_ready", "hostname", "cloudflared_available", "last_error", "state",
+                  "publication_scope"}
         with self.context_lock:
             if origin != self.public_origin:
                 self.publication_test.close()
@@ -167,6 +186,7 @@ class PublicGateway:
         app.on_cleanup.append(self.proxy.close)
         async def handle(request):
             if request.raw_path.startswith(PublicationTest.PATH_PREFIX):
+                self._authorize_publication(request, None)
                 return await self.publication_test.handle(request)
             return await self.proxy.handle(request)
         app.router.add_route("*", "/{tail:.*}", handle)

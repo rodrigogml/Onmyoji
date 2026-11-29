@@ -30,7 +30,7 @@ from onmyoji_daemon.codex_execution import CodexExecutionError, CodexLaunch
 from onmyoji_daemon.codex_capabilities import CapabilitySet, load_profile_capability
 from onmyoji_daemon.shikigami_agents import ShikigamiAgentMaterializationError, ShikigamiAgentMaterializer
 from onmyoji_daemon.instance import telegram_configuration_path
-from onmyoji_daemon.mcp.configuration import McpConfiguration
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon import runtime as python_runtime
@@ -2382,6 +2382,118 @@ def request_telegram_pairing(root: Path, execute, *, timeout: float = 30.0, prog
         return None, "Não foi possível executar o controle local do pareamento. " + safe_detail(str(error))
 
 
+def cloudflare_catalog_menu(root: Path) -> None:
+    """Configura o catálogo local usado pelo daemon, pelo MCP e pela Web UI."""
+    from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
+    from onmyoji_daemon.cloudflare_tunnel.management.catalog import GROUPS, CloudflareManagementCatalog, alias
+
+    catalog = CloudflareManagementCatalog(root)
+    actions = {
+        "2": ("account", "Contas", "Cadastrar ou editar conta"),
+        "3": ("zone", "Zonas", "Cadastrar ou editar zona"),
+        "4": ("hostname", "Hostnames", "Cadastrar ou editar hostname"),
+        "5": ("origin", "Origens", "Cadastrar ou editar origem HTTP(S)"),
+        "6": ("tunnel", "Túneis", "Cadastrar ou editar túnel"),
+    }
+
+    def ask_value(label: str, current: str = "", *, optional: bool = False) -> str | None:
+        """Usa Enter para manter o valor atual ou omitir um campo opcional."""
+        default = current or ("vazio = omitir" if optional else "X cancela")
+        while True:
+            value = prompt(f"{label} [{default}]: ").strip()
+            if value.casefold() in {"x", "\x1b"}:
+                return None
+            if value or current or optional:
+                return value or current
+            alert("Informe um valor ou cancele.")
+
+    def list_catalog(state: dict) -> None:
+        flow_heading("Catálogo Cloudflare", f"Revisão {state['revision']}")
+        for kind, title, _ in actions.values():
+            entries = state[GROUPS[kind]]
+            note(f"{title} ({len(entries)})")
+            for entry in entries:
+                if kind == "hostname":
+                    description = f"{entry['hostname']} · zona {entry['zone']}"
+                else:
+                    detail_key = {"account": "account_id", "zone": "domain", "origin": "url", "tunnel": "name"}[kind]
+                    description = f"{entry['alias']} · {entry[detail_key]}"
+                print(f"    {description}")
+        if hostname := state["gateway"].get("hostname"):
+            note(f"{hostname} · reservado para a publicação integrada do Gateway")
+
+    def save(kind: str, title: str, state: dict) -> None:
+        flow_heading(title, "Cadastro no catálogo da instância")
+        identity = "hostname" if kind == "hostname" else "alias"
+        value = ask_value("Hostname público" if kind == "hostname" else "Alias")
+        if value is None:
+            return
+        identifier = value.lower().rstrip(".") if kind == "hostname" else alias({"alias": value}, "alias")
+        current = next((entry for entry in state[GROUPS[kind]] if entry.get(identity) == identifier), {})
+        values = {identity: identifier}
+        if kind in {"zone", "tunnel", "hostname"}:
+            owner = "zone" if kind == "hostname" else "account"
+            owners = [entry["alias"] for entry in state[GROUPS[owner]]]
+            if not owners:
+                result(False, "Cadastre primeiro uma zona." if owner == "zone" else "Cadastre primeiro uma conta.")
+                return
+            selected = flow_choice("Zona associada" if owner == "zone" else "Conta associada", owners, current.get(owner, ""))
+            if selected is None:
+                return
+            values[owner] = selected
+        fields = {
+            "account": [("account_id", "Account ID")],
+            "zone": [("domain", "Domínio da zona"), ("zone_id", "Zone ID")],
+            "hostname": [],
+            "origin": [("url", "URL HTTP(S) da origem")],
+            "tunnel": [("name", "Nome do túnel"), ("tunnel_id", "Tunnel ID existente")],
+        }
+        for key, label in fields[kind]:
+            value = ask_value(label, current.get(key, ""), optional=key == "tunnel_id")
+            if value is None:
+                return
+            if key in {"account_id", "zone_id"} and not re.fullmatch(r"[0-9a-fA-F]{32}", value):
+                raise TunnelError("invalid_identifier", f"{label} deve ter 32 caracteres hexadecimais.")
+            values[key] = value
+        if kind in {"account", "zone"}:
+            role, token = ("Conta", "TunnelApiToken") if kind == "account" else ("Zona", "DnsApiToken")
+            note("Use um API Token de Tunnel limitado à conta." if kind == "account"
+                 else "Use um API Token com leitura da zona e acesso a DNS limitado à zona cadastrada.")
+            reference = configure_mcp_password_reference(
+                root, f"Cloudflare {role}", vault_entry_path(root, "Serviço", "Cloudflare", f"{role}:{identifier}", token),
+                current.get("credential_profile", ""), current.get("credential_entry_path", ""),
+            )
+            if reference is None:
+                return
+            values["credential_profile"], values["credential_entry_path"] = reference
+        if prompt("Salvar no catálogo Cloudflare? [S/n]: ").strip().casefold() not in {"", "s", "sim"}:
+            return
+        catalog.save(kind, {**values, "revision": state["revision"], "confirm": True})
+        result(True, "Cadastro Cloudflare salvo.")
+
+    while True:
+        screen("Catálogo Cloudflare", "Contas, zonas, hostnames, origens e túneis da instância")
+        item("1.", "Consultar catálogo")
+        for key, (_kind, _title, label) in actions.items():
+            item(f"{key}.", label)
+        item("X.", "Voltar")
+        choice = prompt("Opção: ").strip().casefold()
+        if choice in {"x", "\x1b"}:
+            return
+        if choice != "1" and choice not in actions:
+            alert("Opção inválida. Escolha uma das alternativas ou volte.")
+            continue
+        try:
+            state = catalog.status()
+            if choice == "1":
+                list_catalog(state)
+            else:
+                kind, _, title = actions[choice]
+                save(kind, title, state)
+        except (TunnelError, McpConfigurationError) as error:
+            result(False, str(error))
+
+
 def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
     project = root / "onmyoji-daemon"
     script = project / "setupDaemon.py"
@@ -4038,6 +4150,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             item("!.", "Diagnóstico da publicação externa", "Pré-requisitos, KeePass, Gateway, binário e conexão")
             if cloudflare:
                 item("D.", "Perfis DNS", "Zonas e registros DNS da integração Cloudflare")
+                item("C.", "Catálogo Cloudflare", "Contas, zonas, hostnames, origens e túneis externos")
             print()
             item("W.", "Wizard de publicação externa", "Configura e prepara Gateway e Tunnel passo a passo")
             item("T.", "Testar acesso público", "Link temporário e confirmação pelo navegador")
@@ -4056,6 +4169,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             if choice in {"x", "\x1b"}: return
             if choice in {"!", "2"}: show_publication_diagnosis()
             elif choice == "d" and cloudflare: launch_mcp_configuration_menu(root, "cloudflare", "Cloudflare DNS")
+            elif choice == "c" and cloudflare: cloudflare_catalog_menu(root)
             elif choice == "w": publication_wizard()
             elif choice == "t": test_publication()
             elif choice == "1":

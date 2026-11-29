@@ -23,9 +23,31 @@ from ..supervisor import endpoint
 from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared
+from .management.catalog import CloudflareManagementCatalog
+from .web_miniapps import miniapps_bind, miniapps_status
 
 
 CONFIG_FIELDS = ("account_id", "zone_id", "hostname", "credential_profile", "credential_entry_path")
+CATALOG_FIELDS = {
+    "save_account": ("alias", "account_id", "credential_profile", "credential_entry_path"),
+    "save_zone": ("alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path"),
+    "save_hostname": ("hostname", "zone"),
+    "save_origin": ("alias", "url"),
+    "save_tunnel": ("alias", "account", "name", "tunnel_id"),
+}
+MANAGEMENT_ACTIONS = {
+    "diagnose_access": ("diagnose", ("account", "zone")),
+    "list_tunnels": ("list-tunnels", ("account",)),
+    "diagnose_route": ("diagnose-route", ("hostname",)),
+    "import_gateway": ("import-gateway", ("confirm",)),
+    "preview_route": ("preview-route", ("hostname", "tunnel", "origin", "route_action")),
+    "apply_route": ("apply-route", ("preview_id", "confirm")),
+    "rollback_route": ("rollback-route", ("preview_id", "confirm")),
+    "start_connector": ("start-connector", ("tunnel", "confirm")),
+    "stop_connector": ("stop-connector", ("tunnel", "confirm")),
+    "restart_connector": ("restart-connector", ("tunnel", "confirm")),
+    "management_operation_status": ("operations.status", ("operation_id",)),
+}
 ACTIONS = {
     "status": (),
     "inspect_binary": ("path", "version", "online"),
@@ -33,14 +55,20 @@ ACTIONS = {
     "install_binary": ("path", "version", "confirm"),
     "configure": (*CONFIG_FIELDS, "revision", "confirm"),
     "diagnose": (),
+    "diagnose_executable": (),
     "inspect_publication": ("confirm",),
     "adopt_publication": ("preview_id", "confirm"),
     "provision": ("preview_id", "confirm"),
     "rollback_publication": ("preview_id", "confirm"),
     "rollback_binary": ("confirm",),
     "operation_status": ("operation_id",),
+    "miniapps_status": (),
+    "miniapps_bind": ("revision", "zone_alias", "hostname", "confirm", "register_hostname"),
+    **{action: (*fields, "revision", "confirm") for action, fields in CATALOG_FIELDS.items()},
+    **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
-CONFIRMED = frozenset(ACTIONS) - {"status", "inspect_binary", "diagnose", "operation_status"}
+CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable",
+                                 "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
 MAX_BINARY = 256 * 1024 * 1024
@@ -167,11 +195,19 @@ def _same_path(path: Path, candidate: Any) -> bool:
 
 
 def _known_binary(path: Path, settings: dict[str, Any]) -> dict[str, str] | None:
-    if not _same_path(path, settings.get("cloudflared_executable")):
-        return None
-    if settings.get("managed_digest") and _digest(path) != settings["managed_digest"]:
-        raise TunnelError("checksum_mismatch", "O executável gerenciado foi alterado desde a instalação.")
-    return probe_cloudflared(path)
+    if _same_path(path, settings.get("cloudflared_executable")):
+        if settings.get("managed_digest") and _digest(path) != settings["managed_digest"]:
+            raise TunnelError("checksum_mismatch", "O executável gerenciado foi alterado desde a instalação.")
+        return probe_cloudflared(path)
+    if os.name == "nt":
+        roots = (Path(base) for key in ("ProgramFiles", "ProgramFiles(x86)") if (base := os.environ.get(key)))
+        if any(path.is_relative_to(base) for base in roots) and _same_path(path, shutil.which("cloudflared")):
+            return probe_cloudflared(path)
+    elif path.parent in {Path("/usr/bin"), Path("/usr/local/bin"), Path("/bin")} and all(
+        info.st_uid == 0 and not info.st_mode & 0o022 for info in (path.stat(), path.parent.stat())
+    ):
+        return probe_cloudflared(path)
+    return None
 
 
 def _verified_binary(path: Path, release: tuple[str, str, int]) -> dict[str, str]:
@@ -182,7 +218,8 @@ def _verified_binary(path: Path, release: tuple[str, str, int]) -> dict[str, str
 
 
 def _revision(settings: dict[str, Any]) -> str:
-    values = {key: settings.get(key) for key in CONFIG_FIELDS}
+    keys = (*CONFIG_FIELDS, "catalog_zone_alias", "publication_scope", "dns_credential_profile", "dns_credential_entry_path")
+    values = {key: settings.get(key) for key in keys}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
@@ -272,6 +309,17 @@ class CloudflareWebSetup:
     def _install_directory(self) -> Path:
         return self.configuration.path.parent / "bin"
 
+    def _management_status(self, daemon_running: bool) -> dict[str, Any]:
+        try:
+            if daemon_running and self._service("cloudflare-management").get("state") == "running":
+                return self._call("cloudflare-management.status")
+        except (TunnelError, RpcError):
+            pass
+        try:
+            return CloudflareManagementCatalog(self.root).status()
+        except TunnelError as error:
+            return {"error": _text(str(error))}
+
     def _rollback_previews(self) -> list[dict[str, str]]:
         backups = []
         directory = self.configuration.path.parent / "publication-recovery"
@@ -293,7 +341,7 @@ class CloudflareWebSetup:
                 break
         return backups
 
-    def status(self) -> dict[str, Any]:
+    def status(self, *, include_management: bool = True) -> dict[str, Any]:
         """Fornece o estado para renderização sem executar binário ou acessar o cofre."""
         issue = None
         try:
@@ -331,16 +379,47 @@ class CloudflareWebSetup:
         directory = self._install_directory()
         current = settings.get("cloudflared_executable", "cloudflared")
         suggested_path = current if isinstance(current, str) and Path(current).is_absolute() else (binary or str(directory))
-        return {
+        result = {
             "settings": _public_settings(settings), "configuration_issue": issue, "revision": _revision(settings),
             "vault_profiles": [_text(profile, 100) for profile in profiles], "default_entry_path": self._default_entry(),
             "install_directory": str(directory), "inspection_path": suggested_path, "daemon_running": daemon_running,
             "tunnel": _public_tunnel(tunnel), "state": _text(service.get("state"), 30), "enabled": service.get("enabled") is True,
             "gateway": gateway, "rollback_previews": self._rollback_previews(),
         }
+        if include_management:
+            result["management"] = self._management_status(daemon_running)
+        return result
+
+    def _diagnose_executable(self) -> dict[str, Any]:
+        """Inspeciona somente a seleção local do binário e os pré-requisitos de instalação."""
+        settings = self.configuration.settings()
+        checks = []
+        selected = _active_binary(settings)
+        if selected:
+            try:
+                verified = _known_binary(_binary_path(selected), settings)
+                checks.append({"state": "ok" if verified else "warning", "label": "Executável",
+                               "detail": f"{selected} · versão {verified['version']}" if verified else selected,
+                               "action": "" if verified else "Use Verificar executável para conferir o SHA-256 da versão oficial."})
+            except (TunnelError, OSError) as error:
+                checks.append({"state": "failed", "label": "Executável", "detail": _text(str(error))})
+        else:
+            checks.append({"state": "missing", "label": "Executável", "detail": "Executável ainda não encontrado.",
+                           "action": "Selecione uma instalação existente ou instale a versão oficial."})
+        try:
+            checks.append({"state": "ok", "label": "Plataforma", "detail": asset_name()})
+            directory = _local_path(self._install_directory(), allow_missing=True)
+            existing = next((path for path in (directory, *directory.parents) if path.exists()), directory)
+            ready = existing.is_dir() and os.access(existing, os.W_OK | os.X_OK)
+            checks.append({"state": "ok" if ready else "failed", "label": "Pasta gerenciada", "detail": str(directory),
+                           "action": "" if ready else "Verifique o acesso de escrita da conta operacional."})
+        except (TunnelError, OSError) as error:
+            checks.append({"state": "failed", "label": "Instalação gerenciada", "detail": _text(str(error))})
+        return {"checks": checks}
 
     def _inspect_binary(self, payload: dict[str, Any]) -> dict[str, Any]:
-        path = _local_path(_field(payload, "path") or self._install_directory(), allow_missing=True)
+        requested_path = _field(payload, "path")
+        path = _local_path(requested_path or self._install_directory(), allow_missing=True)
         settings = self.configuration.settings()
         requested, online = _version(payload), payload.get("online", True)
         if type(online) is not bool:
@@ -363,6 +442,8 @@ class CloudflareWebSetup:
                     errors.append({"executable": str(candidate), "code": "invalid_path", "message": "O candidato não é um caminho local acessível sem links."})
         elif path.exists():
             paths = [path]
+        if not requested_path and (active := _active_binary(settings)):
+            paths.insert(0, Path(active))
         release, latest_error = None, None
         if online:
             try:
@@ -370,7 +451,7 @@ class CloudflareWebSetup:
             except TunnelError as error:
                 latest_error = str(error)
         candidates = []
-        for candidate in sorted(set(paths)):
+        for candidate in dict.fromkeys(paths):
             try:
                 binary = _binary_path(candidate)
                 verified = _known_binary(binary, settings)
@@ -397,11 +478,17 @@ class CloudflareWebSetup:
         TunnelDefinition(values["account_id"], values["zone_id"], values["hostname"]).validate()
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", values["credential_profile"]) or not values["credential_entry_path"] or TOKEN_TEXT.search(values["credential_entry_path"]):
             raise TunnelError("invalid_credential_reference", "Informe o perfil e o caminho da entrada KeePass que armazena o API Token.")
+        return self._save_configuration(values, _field(payload, "revision", 64))
+
+    def _save_configuration(self, values: dict[str, Any], revision: str, *, register_hostname: bool = False) -> dict[str, Any]:
+        """Aplica a configuração integrada pela autoridade local responsável."""
         with initial_installation_lock(self.root):
             current = self.configuration.settings()
-            revision = _field(payload, "revision", 64)
             if not re.fullmatch(r"[a-f0-9]{64}", revision) or revision != _revision(current):
                 raise TunnelError("stale_config", "A configuração foi alterada. Recarregue a página antes de salvar.")
+            if current.get("tunnel_id") and any(values.get(key, current.get(key)) != current.get(key)
+                                                for key in ("account_id", "zone_id", "hostname")):
+                raise TunnelError("publication_migration_required", "A publicação já está ativa. Preserve o endereço atual dos links e callbacks.")
             if not current.get("account_id") and (self.configuration.path.parent.parent / "mini-apps" / "tunnel.toml").is_file():
                 raise TunnelError("legacy_configuration", "Migre a configuração de publicação antiga pelo setup para preservar o Tunnel e seu endereço.")
             try:
@@ -413,11 +500,63 @@ class CloudflareWebSetup:
                     raise
                 service = {}
             if service.get("state") == "running":
+                if register_hostname:
+                    self._register_miniapps_hostname(values)
                 return self._started_operation("configure", {**values, "confirm": True})
             if service.get("state") == "starting":
                 raise TunnelError("service_starting", "Aguarde a inicialização do serviço antes de salvar.")
+            if register_hostname:
+                self._register_miniapps_hostname(values)
             saved = self.configuration.configure(values)
             return {"settings": _public_settings(saved), "revision": _revision(saved)}
+
+    def _register_miniapps_hostname(self, values: dict[str, Any]) -> None:
+        catalog = CloudflareManagementCatalog(self.root)
+        catalog.save("hostname", {"hostname": values["hostname"], "zone": values["catalog_zone_alias"],
+                                  "revision": catalog.read()["revision"], "confirm": True})
+
+    def _binary_operation(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Delega ao serviço ativo ou prepara o binário antes de haver um daemon."""
+        try:
+            self._service("cloudflare-tunnel", start=True)
+        except TunnelError as error:
+            if error.code != "daemon_unavailable" or not isinstance(error.__cause__, FileNotFoundError):
+                raise
+            installer = CloudflaredInstaller(self.configuration)
+            with initial_installation_lock(self.root):
+                if action == "use-cloudflared":
+                    return installer.use_existing(True, params["executable"])
+                if action == "rollback-cloudflared":
+                    return installer.rollback(True)
+                return installer.install(True, params["install_directory"], params.get("adopt", False),
+                                         version=params.get("version"))
+        return self._started_operation(action, params)
+
+    def _management_operation(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        method, _ = MANAGEMENT_ACTIONS[action]
+        params = {key: value for key, value in payload.items() if value != ""}
+        if action == "preview_route" and "route_action" in params:
+            params["action"] = params.pop("route_action")
+        if action != "management_operation_status":
+            self._service("cloudflare-management", start=True)
+        if action in {"start_connector", "restart_connector"}:
+            self._call("enable", {"service": "cloudflare-management"})
+        return self._call("cloudflare-management." + method, params)
+
+    def _save_catalog(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if type(revision := payload.get("revision")) is not int or revision < 0:
+            raise TunnelError("invalid_arguments", "Atualize a aba antes de salvar a configuração.")
+        try:
+            service = self._service("cloudflare-management")
+        except TunnelError as error:
+            if error.code != "daemon_unavailable" or not isinstance(error.__cause__, FileNotFoundError):
+                raise
+            service = {}
+        if service.get("state") == "running":
+            return self._call("cloudflare-management." + action.replace("_", "-"), payload)
+        if service.get("state") == "starting":
+            raise TunnelError("service_starting", "Aguarde a inicialização do serviço antes de salvar.")
+        return CloudflareManagementCatalog(self.root).save(action.removeprefix("save_"), payload)
 
     def _prepare_publication(self) -> dict[str, Any]:
         settings = self.configuration.settings()
@@ -442,10 +581,20 @@ class CloudflareWebSetup:
             raise TunnelError("confirmation_required", "Confirme esta ação antes de enviá-la.")
         if action == "status":
             return self.status()
+        if action == "miniapps_status":
+            return miniapps_status(self)
+        if action == "miniapps_bind":
+            return miniapps_bind(self, payload)
+        if action in CATALOG_FIELDS:
+            return self._save_catalog(action, payload)
+        if action in MANAGEMENT_ACTIONS:
+            return self._management_operation(action, payload)
         if action == "configure":
             return self._configure(payload)
         if action == "inspect_binary":
             return self._inspect_binary(payload)
+        if action == "diagnose_executable":
+            return self._diagnose_executable()
         if action == "diagnose":
             return {"checks": [{key: _text(value) for key, value in check.items() if key in {"state", "label", "detail", "action"}}
                                for check in diagnose(self.root)]}
@@ -455,8 +604,7 @@ class CloudflareWebSetup:
             executable = _binary_path(_field(payload, "path"))
             if _known_binary(executable, self.configuration.settings()) is None:
                 _verified_binary(executable, _official_release(_version(payload)))
-            self._service("cloudflare-tunnel", start=True)
-            return self._started_operation("use-cloudflared", {"executable": str(executable), "confirm": True})
+            return self._binary_operation("use-cloudflared", {"executable": str(executable), "confirm": True})
         if action == "install_binary":
             directory = _local_path(self._install_directory(), allow_missing=True)
             path = _field(payload, "path")
@@ -470,16 +618,14 @@ class CloudflareWebSetup:
             if version:
                 arguments["version"] = version
             _local_path(directory / "versions", allow_missing=True)
-            self._service("cloudflare-tunnel", start=True)
-            return self._started_operation("install-cloudflared", arguments)
+            return self._binary_operation("install-cloudflared", arguments)
         if action == "rollback_binary":
             previous = self.configuration.settings().get("previous_executable")
             if not isinstance(previous, str) or not previous:
                 raise TunnelError("rollback_unavailable", "Não há executável anterior registrado.")
             if previous != "cloudflared":
                 _binary_path(previous)
-            self._service("cloudflare-tunnel", start=True)
-            return self._started_operation("rollback-cloudflared", {"confirm": True})
+            return self._binary_operation("rollback-cloudflared", {"confirm": True})
         if action == "inspect_publication":
             self._prepare_publication()
             return self._started_operation("inspect-publication", {})

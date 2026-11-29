@@ -120,6 +120,10 @@ def _safe_difference_paths(expected: dict[str, Any], actual: dict[str, Any]) -> 
     def walk(a: Any, b: Any, path: str) -> None:
         if len(paths) >= 6:
             return
+        if a is missing and isinstance(b, dict) and b:
+            a = {}
+        elif b is missing and isinstance(a, dict) and a:
+            b = {}
         if isinstance(a, dict) and isinstance(b, dict):
             for key in sorted(set(a) | set(b)):
                 label = str(key) if isinstance(key, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", key) else "campo"
@@ -193,6 +197,7 @@ class PublicationRecovery:
     def inspect(self, settings: dict[str, Any], progress) -> dict[str, Any]:
         definition = self._definition(settings)
         definition.validate()
+        self.configuration.check_catalog_ownership(definition)
         validate_origin(settings["gateway_url"], settings.get("ca_file", ""))
         records, matches, token_status = self.client.preflight_access(definition, progress)
         progress("consultando DNS e procurando publicação existente na conta Cloudflare")
@@ -201,6 +206,7 @@ class PublicationRecovery:
             return {"status": "new", "hostname": definition.hostname, "new_origin": settings["gateway_url"],
                     "token_verification": token_status,
                     "message": "Nenhum DNS ou Tunnel com este nome foi encontrado; o provisionamento criará uma nova publicação após confirmação."}
+        self.configuration.check_catalog_ownership(found)
         progress("validando a configuração remota do Tunnel encontrado")
         remote = self._remote_config(self.client.get_configuration(found), found.hostname)
         progress("validando acesso ao token de execução; o API Token permanece somente em memória")
@@ -255,6 +261,7 @@ class PublicationRecovery:
         if sha256(Path(settings["ca_file"]).read_bytes()).hexdigest() != data["ca_sha256"]:
             raise TunnelError("stale_preview", "A CA do Gateway mudou após a prévia; consulte novamente antes de substituir a origem.")
         definition = self._definition({**settings, "tunnel_id": data["tunnel_id"], "tunnel_name": data["tunnel_name"]})
+        self.configuration.check_catalog_ownership(definition)
         progress("revalidando DNS, Tunnel e origem remota contra a prévia confirmada")
         found, dns = self.client.discover_tunnel(definition)
         if found != definition or _dns_snapshot(dns) != data["dns_before"] or self._remote_config(self.client.get_configuration(definition), definition.hostname) != data["remote_before"]:
@@ -304,6 +311,7 @@ class PublicationRecovery:
         if settings not in allowed_settings:
             raise TunnelError("stale_preview", "A configuração local mudou desde a substituição; confira o backup antes de restaurar.")
         definition = self._definition({**settings, "tunnel_id": data["tunnel_id"], "tunnel_name": data["tunnel_name"]})
+        self.configuration.check_catalog_ownership(definition)
         progress("comparando a publicação atual com o backup antes de restaurar")
         remote = self._remote_config(self.client.get_configuration(definition), definition.hostname)
         expected_dns = data.get("dns_created", data["dns_before"])

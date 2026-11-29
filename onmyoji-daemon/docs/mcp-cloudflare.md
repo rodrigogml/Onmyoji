@@ -21,3 +21,11 @@ O `zone_id` informado na chamada tem precedência sobre o padrão do perfil. Nen
 
 > [!IMPORTANT]
 > Conceda ao API Token somente as permissões e zonas necessárias. O servidor não aceita API Key global nem credenciais OAuth para esta integração.
+
+## Catálogo e túneis externos
+
+Em **Configurações > Integrações > Cloudflare**, use **Executável** para manter o `cloudflared` da instância e abrir seu diagnóstico. **Contas, zonas e hostnames** administra as referências KeePass e permite importar a configuração integrada existente após verificar a zona na Cloudflare. A importação atualiza o catálogo local e mantém o vínculo do Gateway. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo cadastro.
+
+Em **Túneis e rotas**, cadastre uma origem HTTP(S) alcançável pelo conector, escolha ou crie um túnel na conta da zona e vincule um hostname. A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
+
+O agente pode consultar o catálogo e operar hostnames, túneis, conectores e rotas externas pelos comandos `cloudflare_management.*`. Inicie o serviço `cloudflare-management` antes das operações MCP e habilite-o para retomada após reinício. Acompanhe as ações de rede por `operation_status` e conserve o `preview_id` para aplicar ou restaurar mudanças. As origens e referências KeePass são cadastradas pelo operador. A publicação integrada do Gateway é administrada em **Serviços > Mini Apps**. [Publicação integrada](publicacao-externa.md)

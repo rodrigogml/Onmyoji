@@ -1,0 +1,28 @@
+[data-portal-messages]:empty, [data-portal-dialog-messages]:empty {
+    display: none;
+}
+
+.portal-message {
+    margin-block: 0.75rem;
+}
+
+[data-portal-form][aria-busy="true"] button[type="submit"] {
+    cursor: progress;
+    opacity: 0.75;
+}
+
+dialog:has([data-portal-fragment]) {
+    width: min(42rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    margin: auto;
+    padding: 1.15rem;
+    overflow: auto;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 0.85rem;
+}
+
+dialog::backdrop {
+    background-color: rgb(0 0 0 / 0.65);
+}

@@ -59,7 +59,11 @@ class TunnelService:
         return token
 
     def _client(self, settings: dict[str, Any]) -> CloudflareClient:
-        return CloudflareClient(self._token(settings), timeout=settings.get("timeout_seconds", 30))
+        token = self._token(settings)
+        if settings.get("dns_credential_profile"):
+            dns_token = self._token({"credential_profile": settings["dns_credential_profile"], "credential_entry_path": settings["dns_credential_entry_path"]})
+            return CloudflareClient(token, timeout=settings.get("timeout_seconds", 30), dns_token=dns_token)
+        return CloudflareClient(token, timeout=settings.get("timeout_seconds", 30))
 
     @staticmethod
     def _definition(settings: dict[str, Any]) -> TunnelDefinition:
@@ -94,6 +98,7 @@ class TunnelService:
                 "gateway_url": settings.get("gateway_url"), "ca_file": settings.get("ca_file"),
                 "ingress_ready": self._ingress_ready(settings) and runtime_matches, "activated": self.activated,
                 "managed_version": settings.get("managed_version"), "previous_executable": settings.get("previous_executable"),
+                "publication_scope": settings.get("publication_scope", "gateway"),
                 "error_code": error_code, **state}
 
     @staticmethod
@@ -178,6 +183,7 @@ class TunnelService:
     def _provision(self, progress) -> dict[str, Any]:
         settings = self.configuration.settings()
         definition = self._definition(settings)
+        self.configuration.check_catalog_ownership(definition)
         if self.origin:
             settings = self.configuration.configure(self.origin, validate_credentials=False)
         validate_origin(settings["gateway_url"], settings.get("ca_file", ""))

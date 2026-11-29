@@ -59,7 +59,7 @@ class Supervisor:
         self.host, self.token, self.stop_event = "127.0.0.1", secrets.token_urlsafe(32), threading.Event()
         from .agent_notification.configuration import NotificationConfiguration
         limits = NotificationConfiguration(self.onmyoji_root).load()
-        reserved = self._http_ports(limits["port"])
+        reserved = self._http_ports(limits["port"]) | self._cloudflare_origin_ports()
         for _attempt in range(64):
             rpc = RpcServer(self.host, 0, self.token, self.handle, long_methods=("notification.submit",), long_limit=limits["long_limit"], event_max_bytes=limits["max_request_bytes"], on_rejection=self._notification_transport_rejected)
             if rpc.port not in reserved:
@@ -97,13 +97,22 @@ class Supervisor:
 
     def _worker_rpc_port(self) -> int:
         """Escolhe transporte privado sem ocupar listeners HTTP ou outros RPCs."""
-        reserved = self._http_ports() | {self.rpc.port}
+        reserved = self._http_ports() | self._cloudflare_origin_ports() | {self.rpc.port}
         reserved.update(service.port for service in self.services.values() if service.port)
         for _attempt in range(64):
             port = free_port()
             if port not in reserved:
                 return port
         raise OSError("Não foi possível selecionar uma porta RPC livre das reservas da instância.")
+
+    def _cloudflare_origin_ports(self) -> set[int]:
+        from .cloudflare_tunnel.exception import TunnelError
+        from .cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+
+        try:
+            return CloudflareManagementCatalog(self.onmyoji_root).origin_ports()
+        except (TunnelError, KeyError):
+            return set()
 
     def _acquire_lock(self) -> None:
         """Garante um único supervisor por CODEX_HOME, removendo somente lock órfão."""
@@ -228,6 +237,9 @@ class Supervisor:
                     call(self.host, service.port, service.token, "ping", timeout=0.4)
                     if name == "task-scheduler":
                         call(self.host, service.port, service.token, "task.activate", timeout=5)
+                    if name == "cloudflare-management":
+                        ports = self._http_ports() | {self.rpc.port, *(item.port for item in self.services.values() if item.port)}
+                        call(self.host, service.port, service.token, "cloudflare-management.activate", {"administrative_ports": sorted(ports)}, timeout=5)
                     with self.publications.lock:
                         service.state, service.last_error = "running", None
                     return self.status(name)
@@ -320,7 +332,7 @@ class Supervisor:
     def handle(self, method: str, params: dict[str, Any]) -> Any:
         if method == "ping": return {"service": "onmyoji-daemon", "state": "running", **self.process_identity}
         if method == "list-services": return [self.status(name) for name in self.services]
-        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "mini-apps.publication.update"}:
+        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:
             name = str(params.get("service") or "telegram")

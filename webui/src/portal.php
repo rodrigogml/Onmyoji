@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+function portalJson(array $payload, int $status = 200): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+    exit;
+}
+
+/** Seleciona os blocos que refletem o resultado da ação, incluindo suas dependências. */
+function portalPublicationFragments(string $section, string $action): array
+{
+    if ($section === 'mini-apps') {
+        return match ($action) {
+            'diagnose' => ['miniapps-diagnostics'],
+            'check_publication', 'inspect_publication' => ['miniapps-operations', 'miniapps-publication'],
+            default => ['miniapps-status', 'miniapps-operations', 'miniapps-bind', 'miniapps-publication'],
+        };
+    }
+
+    return match ($action) {
+        'diagnose_executable' => ['cloudflare-executable-diagnostic'],
+        'inspect_binary', 'use_binary', 'install_binary', 'rollback_binary' => ['cloudflare-executavel'],
+        'save_account', 'save_zone', 'save_hostname', 'import_gateway' => ['cloudflare-contas', 'cloudflare-tuneis'],
+        'diagnose_access' => ['cloudflare-contas'],
+        default => ['cloudflare-tuneis'],
+    };
+}

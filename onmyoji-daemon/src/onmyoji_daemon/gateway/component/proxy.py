@@ -72,9 +72,10 @@ def forwarded_headers(headers, *, request: bool = False, host: str | None = None
 class HttpProxy:
     """Encaminha apenas destinos declarados; não segue redirects nem guarda cookies."""
 
-    def __init__(self, registry: ListenerRegistry, origin_reader, local_authority_reader=lambda: "localhost"):
+    def __init__(self, registry: ListenerRegistry, origin_reader, local_authority_reader=lambda: "localhost", *, route_policy=None):
         self.registry, self.origin_reader = registry, origin_reader
         self.local_authority_reader = local_authority_reader
+        self.route_policy = route_policy
         self.session: ClientSession | None = None
 
     async def start(self, _app=None) -> None:
@@ -106,6 +107,8 @@ class HttpProxy:
         prefix = route_prefix(request.raw_path)
         if prefix is None:
             raise web.HTTPNotFound()
+        if self.route_policy is not None:
+            self.route_policy(request, prefix)
         try:
             listener = self.registry.inspect(prefix, include_removed=False)
         except GatewayError as error:

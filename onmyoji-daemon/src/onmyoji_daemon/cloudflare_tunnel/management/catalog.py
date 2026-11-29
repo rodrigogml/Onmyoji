@@ -1,0 +1,317 @@
+"""Catálogo local de Cloudflare com referências ao cofre e revisão de escrita."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import ipaddress
+import json
+from pathlib import Path
+import re
+import tomllib
+from typing import Any
+from urllib.parse import urlsplit
+
+from ...setup_initial import InitialSetupError, initial_installation_lock
+from ..configuration import TunnelConfiguration, TunnelDefinition, write_local_json
+from ..exception import TunnelError
+
+
+GROUPS = {
+    "account": "accounts", "zone": "zones", "hostname": "hostnames",
+    "origin": "origins", "tunnel": "tunnels",
+}
+STATE_GROUPS = (*GROUPS.values(), "routes", "route_watermarks")
+FIELDS = {
+    "account": {"alias", "account_id", "credential_profile", "credential_entry_path"},
+    "zone": {"alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path"},
+    "hostname": {"hostname", "zone"},
+    "origin": {"alias", "url"},
+    "tunnel": {"alias", "account", "name", "tunnel_id"},
+}
+CF_ID = re.compile(r"[a-f0-9]{32}")
+TUNNEL_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+NUMERIC_HOST_PART = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)")
+NO_CONTROL = re.compile(r"[^\x00-\x1f\x7f]+")
+BLOCKED_ORIGIN_PORTS = {39390, 39391, 39392, 8200}
+
+
+def field(values: dict[str, Any], key: str, maximum: int = 256, *, optional: bool = False) -> str:
+    value = values.get(key, "")
+    if not isinstance(value, str) or len(value) > maximum or (value and not NO_CONTROL.fullmatch(value)):
+        raise TunnelError("invalid_arguments", f"Campo {key} inválido.")
+    text = value.strip()
+    if not text and not optional:
+        raise TunnelError("invalid_arguments", f"Campo {key} obrigatório.")
+    return text
+
+
+def alias(values: dict[str, Any], key: str) -> str:
+    value = field(values, key, 64).lower()
+    if not ALIAS.fullmatch(value):
+        raise TunnelError("invalid_alias", f"Informe um alias válido para {key}.")
+    return value
+
+
+def dns_name(value: str) -> str:
+    value = value.lower().removesuffix(".")
+    TunnelDefinition("known", "known", value).validate()
+    return value
+
+
+def within_zone(hostname: str, domain: str) -> bool:
+    return hostname == domain or hostname.endswith("." + domain)
+
+
+def origin_address_allowed(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return not (address.is_link_local or address.is_multicast or address.is_unspecified
+                or address.is_reserved and not address.is_loopback
+                or address in ipaddress.ip_network("100.100.100.200/32") or address in ipaddress.ip_network("fd00:ec2::254/128"))
+
+
+def _origin_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        if (parsed.scheme not in {"http", "https"} or not host or not NO_CONTROL.fullmatch(value)
+                or any(char in value for char in " \\%#?") or parsed.username is not None or parsed.password is not None
+                or parsed.path not in {"", "/"} or parsed.port == 0 or parsed.port in BLOCKED_ORIGIN_PORTS):
+            raise ValueError
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            host = host.rstrip(".")
+            labels = host.split(".")
+            if (len(host) > 253 or not all(DNS_LABEL.fullmatch(label) for label in labels)
+                    or host in {"metadata.google.internal", "metadata"} or all(NUMERIC_HOST_PART.fullmatch(label) for label in labels)):
+                raise ValueError
+        else:
+            if not origin_address_allowed(address):
+                raise ValueError
+        return f"{parsed.scheme}://{parsed.netloc.lower()}"
+    except (ValueError, TunnelError) as error:
+        raise TunnelError("invalid_origin", "Informe a origem HTTP ou HTTPS autorizada, usando apenas host e porta.") from error
+
+
+class CloudflareManagementCatalog:
+    """Persiste o catálogo da instância sem assumir a publicação do Gateway."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.path = self.root / "configs" / "daemon" / "services" / "cloudflare-management" / "catalog.json"
+        self.gateway_configuration = TunnelConfiguration(self.root)
+
+    def read(self) -> dict[str, Any]:
+        try:
+            value = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {"schema_version": 1, "revision": 0, **{group: {} for group in STATE_GROUPS}}
+        except (OSError, ValueError) as error:
+            raise TunnelError("invalid_catalog", "O catálogo Cloudflare está ilegível.") from error
+        if (not isinstance(value, dict) or type(value.get("schema_version")) is not int or value["schema_version"] != 1
+                or type(value.get("revision")) is not int or value["revision"] < 0
+                or any(not isinstance(value.get(group), dict) or any(not isinstance(entry, dict) for entry in value[group].values())
+                       for group in (*GROUPS.values(), "routes"))
+                or not isinstance(value.get("route_watermarks"), dict)):
+            raise TunnelError("invalid_catalog", "O formato do catálogo Cloudflare é inválido.")
+        return value
+
+    def _gateway_settings(self) -> list[dict[str, Any]]:
+        settings = self.gateway_configuration.settings()
+        legacy = self.gateway_configuration.path.parent.parent / "mini-apps" / "tunnel.toml"
+        try:
+            old = tomllib.loads(legacy.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            old = {}
+        except (OSError, ValueError) as error:
+            raise TunnelError("gateway_unverified", "A reserva da publicação legada do Gateway não pôde ser verificada.") from error
+        return [settings, old]
+
+    def gateway(self) -> dict[str, Any]:
+        """Expõe identidade de publicação integrada, sem entradas ou segredos do Vault."""
+        chosen = self.gateway_source()
+        return {**{key: chosen[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name")
+                   if isinstance(chosen.get(key), str)}, "reserved": bool(chosen.get("hostname") or chosen.get("tunnel_id"))}
+
+    def gateway_source(self) -> dict[str, Any]:
+        """Lê a publicação integrada e usa a configuração legada quando ainda ativa."""
+        current, legacy = self._gateway_settings()
+        return current if current.get("hostname") or current.get("tunnel_id") else legacy
+
+    @staticmethod
+    def _import_alias(entries: dict[str, Any], prefix: str, identifier: str) -> str:
+        if prefix not in entries:
+            return prefix
+        for length in (8, 16, 32):
+            candidate = f"{prefix}-{identifier[:length]}"
+            if candidate not in entries:
+                return candidate
+        raise TunnelError("catalog_conflict", "Os aliases reservados para a importação já estão em uso.")
+
+    def import_gateway(self, source: dict[str, Any], domain: str, account_reference: dict[str, str],
+                       zone_reference: dict[str, str]) -> dict[str, Any]:
+        """Registra a projeção confirmada, preservando v1 e sem habilitar uso externo por importação."""
+        account_id, zone_id, hostname = source["account_id"], source["zone_id"], dns_name(source["hostname"])
+        imported = False
+        with self.transaction() as state:
+            if self.gateway_source() != source:
+                raise TunnelError("stale_config", "A publicação integrada mudou após a consulta de identidade.")
+            account_key = next((key for key, item in state["accounts"].items() if item["account_id"] == account_id), None)
+            if account_key is None:
+                account_key = self._import_alias(state["accounts"], "gateway-account", account_id)
+                state["accounts"][account_key] = {"alias": account_key, "account_id": account_id,
+                                                  "gateway_only": True, **account_reference}
+                imported = True
+            zone_key = next((key for key, item in state["zones"].items() if item["zone_id"] == zone_id), None)
+            if zone_key is None:
+                zone_key = self._import_alias(state["zones"], "gateway-zone", zone_id)
+                state["zones"][zone_key] = {"alias": zone_key, "account": account_key, "zone_id": zone_id,
+                                            "domain": domain, "gateway_only": True, **zone_reference}
+                imported = True
+            zone = state["zones"][zone_key]
+            previous = state["hostnames"].get(hostname)
+            if (zone["account"] != account_key or zone["domain"] != domain or hostname in state["routes"]
+                    or previous and previous["zone"] != zone_key):
+                raise TunnelError("catalog_conflict", "O catálogo contém uma identidade incompatível com a publicação integrada.")
+            reserved = {"hostname": hostname, "zone": zone_key, "reserved": True}
+            if previous != reserved:
+                imported = True
+                state["hostnames"][hostname] = reserved
+        return {"account": account_key, "zone": zone_key, "hostname": hostname,
+                "tunnel_id": str(source.get("tunnel_id") or ""), "imported": imported}
+
+    def assert_unreserved(self, *, hostname: str = "", account_id: str = "", tunnel_id: str = "", tunnel_name: str = "") -> None:
+        for entry in self._gateway_settings():
+            gateway_host = str(entry.get("hostname") or "").lower().rstrip(".")
+            same_account = bool(account_id) and str(entry.get("account_id") or "").lower() == account_id.lower()
+            if (hostname and hostname.lower().rstrip(".") == gateway_host
+                    or tunnel_id and tunnel_id.lower() == str(entry.get("tunnel_id") or "").lower()
+                    or same_account and tunnel_name and tunnel_name.casefold() == str(entry.get("tunnel_name") or "onmyoji-gateway").casefold()):
+                raise TunnelError("gateway_reserved", "A publicação integrada do Gateway usa este hostname ou Tunnel.")
+
+    def status(self) -> dict[str, Any]:
+        state = self.read()
+        return {"revision": state["revision"],
+                **{name: [state[name][key] for key in sorted(state[name])] for name in (*GROUPS.values(), "routes")},
+                "gateway": self.gateway()}
+
+    def origin_ports(self) -> set[int]:
+        """Reserva portas de origens autorizadas ao selecionar o transporte RPC."""
+        ports = set()
+        for origin in self.read()["origins"].values():
+            parsed = urlsplit(_origin_url(origin["url"]))
+            ports.add(parsed.port or (443 if parsed.scheme == "https" else 80))
+        return ports
+
+    @contextmanager
+    def transaction(self, revision: int | None = None):
+        """Grava uma revisão por vez e conserva o arquivo ao ocorrer validação ou falha."""
+        try:
+            with initial_installation_lock(self.root, filename="cloudflare-management.lock"):
+                state = self.read()
+                if revision is not None and (type(revision) is not int or state["revision"] != revision):
+                    raise TunnelError("stale_config", "O catálogo Cloudflare mudou. Atualize a consulta e revise os dados.")
+                before = json.dumps(state, ensure_ascii=False, sort_keys=True)
+                yield state
+                if json.dumps(state, ensure_ascii=False, sort_keys=True) != before:
+                    state["revision"] += 1
+                    write_local_json(self.root, self.path, state)
+        except InitialSetupError as error:
+            raise TunnelError("operation_in_progress", "Outra alteração Cloudflare está em andamento.") from error
+        except OSError as error:
+            raise TunnelError("catalog_write_failed", "Não foi possível gravar a configuração Cloudflare.") from error
+
+    @staticmethod
+    def require(state: dict[str, Any], group: str, key: str) -> dict[str, Any]:
+        item = state[group].get(key)
+        if item is None:
+            raise TunnelError("unknown_resource", "O recurso selecionado não existe no catálogo Cloudflare.")
+        return item
+
+    @staticmethod
+    def credential_reference(params: dict[str, Any]) -> dict[str, str]:
+        profile = field(params, "credential_profile", 100)
+        entry = field(params, "credential_entry_path", 512)
+        if (not re.fullmatch(r"[A-Za-z0-9_-]+", profile) or not entry
+                or re.search(r"(?i)bearer\s|(?:^|/)eyJ[A-Za-z0-9_-]{20,}", entry)):
+            raise TunnelError("invalid_credential_reference", "Selecione uma entrada KeePass que contenha a senha da API.")
+        return {"credential_profile": profile, "credential_entry_path": entry}
+
+    def save(self, kind: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Cadastra metadados declarativos. Exige confirmação e referências existentes no catálogo."""
+        if kind not in FIELDS or not isinstance(params, dict) or set(params) - FIELDS[kind] - {"confirm", "revision"}:
+            raise TunnelError("invalid_arguments", "Parâmetros de cadastro Cloudflare inválidos.")
+        if params.get("confirm") is not True:
+            raise TunnelError("confirmation_required", "Confirme o salvamento do cadastro Cloudflare.")
+        revision = params.get("revision")
+        if "revision" in params and type(revision) is not int:
+            raise TunnelError("invalid_arguments", "Revisão do catálogo Cloudflare inválida.")
+        with self.transaction(revision) as state:
+            key, entry = getattr(self, f"_save_{kind}")(state, params)
+            state[GROUPS[kind]][key] = entry
+        return self.status()
+
+    def _save_account(self, state, params):
+        key = alias(params, "alias")
+        account_id = field(params, "account_id", 32).lower()
+        if not CF_ID.fullmatch(account_id):
+            raise TunnelError("invalid_account_id", "Account ID deve ter 32 caracteres hexadecimais.")
+        if any(other != key and item["account_id"] == account_id for other, item in state["accounts"].items()):
+            raise TunnelError("duplicate_account", "A conta Cloudflare já está cadastrada em outro alias.")
+        previous = state["accounts"].get(key)
+        if previous and previous["account_id"] != account_id and any(
+                item["account"] == key for group in ("zones", "tunnels") for item in state[group].values()):
+            raise TunnelError("account_in_use", "Use outro alias para cadastrar um Account ID diferente.")
+        return key, {"alias": key, "account_id": account_id, **self.credential_reference(params)}
+
+    def _save_zone(self, state, params):
+        key, account = alias(params, "alias"), alias(params, "account")
+        self.require(state, "accounts", account)
+        domain, zone_id = dns_name(field(params, "domain", 254)), field(params, "zone_id", 32).lower()
+        if not CF_ID.fullmatch(zone_id):
+            raise TunnelError("invalid_zone_id", "Zone ID deve ter 32 caracteres hexadecimais.")
+        if any(other != key and item["zone_id"] == zone_id for other, item in state["zones"].items()):
+            raise TunnelError("duplicate_zone", "A zona Cloudflare já está cadastrada em outro alias.")
+        entry = {"alias": key, "account": account, "zone_id": zone_id, "domain": domain, **self.credential_reference(params)}
+        previous = state["zones"].get(key)
+        if previous and any(previous[name] != entry[name] for name in ("account", "zone_id", "domain")) and any(
+                item["zone"] == key for item in state["hostnames"].values()):
+            raise TunnelError("zone_in_use", "Use outro alias para cadastrar uma zona com outra identidade.")
+        return key, entry
+
+    def _save_hostname(self, state, params):
+        hostname, zone = dns_name(field(params, "hostname", 254)), alias(params, "zone")
+        entry = self.require(state, "zones", zone)
+        self.assert_unreserved(hostname=hostname)
+        if not within_zone(hostname, entry["domain"]):
+            raise TunnelError("zone_mismatch", "O hostname informado está fora do domínio da zona cadastrada.")
+        previous = state["hostnames"].get(hostname)
+        if previous and previous["zone"] != zone and hostname in state["routes"]:
+            raise TunnelError("hostname_in_use", "Retire a rota publicada antes de alterar sua zona.")
+        return hostname, {"hostname": hostname, "zone": zone}
+
+    def _save_origin(self, state, params):
+        key = alias(params, "alias")
+        url = _origin_url(field(params, "url", 2048))
+        previous = state["origins"].get(key)
+        if previous and previous["url"] != url and any(route["origin"] == key for route in state["routes"].values()):
+            raise TunnelError("origin_in_use", "Cadastre outro alias de origem e altere o destino pela prévia da rota.")
+        return key, {"alias": key, "url": url}
+
+    def _save_tunnel(self, state, params):
+        key, account = alias(params, "alias"), alias(params, "account")
+        account_data = self.require(state, "accounts", account)
+        name = field(params, "name", 100)
+        previous = state["tunnels"].get(key, {})
+        tunnel_id = field(params, "tunnel_id", 36, optional=True).lower() or previous.get("tunnel_id", "")
+        if tunnel_id and not TUNNEL_ID.fullmatch(tunnel_id):
+            raise TunnelError("invalid_tunnel_id", "Tunnel ID deve ser um UUID Cloudflare.")
+        if previous.get("tunnel_id") and any(previous[field] != value for field, value in (("tunnel_id", tunnel_id), ("account", account), ("name", name))):
+            raise TunnelError("tunnel_in_use", "Use outro alias para cadastrar um Tunnel com outra identidade.")
+        if any(other != key and item["account"] == account and (item["name"].casefold() == name.casefold()
+                or tunnel_id and item["tunnel_id"] == tunnel_id) for other, item in state["tunnels"].items()):
+            raise TunnelError("duplicate_tunnel", "Já há um Tunnel com esse nome ou ID nesta conta.")
+        self.assert_unreserved(account_id=account_data["account_id"], tunnel_id=tunnel_id, tunnel_name=name)
+        return key, {"alias": key, "account": account, "name": name, "tunnel_id": tunnel_id, "enabled": previous.get("enabled", False)}

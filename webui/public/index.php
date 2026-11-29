@@ -63,27 +63,41 @@ require __DIR__ . '/../src/skills.php';
 require __DIR__ . '/../src/daemon.php';
 require __DIR__ . '/../src/update.php';
 require __DIR__ . '/../src/cloudflare.php';
+require __DIR__ . '/../src/portal.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Instância', 'icon' => 'code'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
-    'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
-    'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
-    'publicacao' => ['label' => 'Publicação externa', 'group' => 'Serviços', 'icon' => 'globe'],
-    'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Integrações', 'icon' => 'vault'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Integrações', 'icon' => 'globe'],
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
+    'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
+    'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
+    'mini-apps' => ['label' => 'Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
+    'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'git'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'visao-geral';
+if ($section === 'publicacao' && $method !== 'POST') {
+    header('Location: ?section=mini-apps', true, 302);
+    exit;
+}
 if (!is_string($section) || !isset($sections[$section])) {
     http_response_code(404);
     exit('Seção não encontrada.');
 }
+$isPublicationSettings = in_array($section, ['cloudflare', 'mini-apps'], true);
+$isPortalRequest = $isPublicationSettings && (($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json');
+$cloudflareTab = $_GET['tab'] ?? 'executavel';
+if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis'], true)) {
+    $cloudflareTab = 'executavel';
+}
+$returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab=' . $cloudflareTab : '');
+$portalResponse = null;
+$publicationSession = 'publication_results_' . $section;
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
 
 $sessionDirectory = $root . '/tmp/web-ui/sessions';
@@ -107,14 +121,22 @@ if (!@session_start([
 
 $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 if ($method === 'POST') {
+    $operation = '';
+    $revisionConflict = false;
     $submittedCsrf = $_POST['csrf'] ?? null;
     $action = $_POST['action'] ?? null;
     $revision = $_POST['revision'] ?? null;
     if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
+        if ($isPortalRequest) {
+            portalJson(['ok' => false, 'message' => ['kind' => 'error', 'text' => 'Sessão inválida. Abra a página novamente.']], 403);
+        }
         http_response_code(403);
         exit('Sessão inválida. Recarregue a página.');
     }
     if (!is_string($action) || !is_string($revision)) {
+        if ($isPortalRequest) {
+            portalJson(['ok' => false, 'message' => ['kind' => 'error', 'text' => 'Operação inválida.']], 400);
+        }
         http_response_code(400);
         exit('Operação inválida.');
     }
@@ -128,22 +150,37 @@ if ($method === 'POST') {
             $success = $action === 'update:apply'
                 ? applyUpdate($root, $revision, $localUpdate)
                 : resumeUpdate($root, $revision, $localUpdate);
-        } elseif ($section === 'cloudflare' && str_starts_with($action, 'cloudflare:')) {
-            $operation = substr($action, strlen('cloudflare:'));
-            $success = submitCloudflare($root, $operation, $_POST, $_SESSION['cloudflare_results']);
+        } elseif ($isPublicationSettings && str_starts_with($action, $section . ':')) {
+            $operation = substr($action, strlen($section) + 1);
+            $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
+            $success = $outcome['text'];
         } elseif ($section === 'skills' && str_starts_with($action, 'skill:')
             && in_array($_POST['enabled'] ?? '0', ['0', '1'], true)) {
             updateSkill($root, substr($action, 6), ($_POST['enabled'] ?? '0') === '1', $revision);
             $success = 'Estado de publicação da skill salvo para o próximo lançamento.';
+        } elseif ($isPortalRequest) {
+            throw new RuntimeException('Operação inválida.');
         } else {
             http_response_code(400);
             exit('Operação inválida.');
         }
-        $_SESSION['message'] = ['kind' => 'success', 'text' => $success];
+        $submittedMessage = ['kind' => $outcome['kind'] ?? 'success', 'text' => $success];
     } catch (UpdateCancelled $error) {
-        $_SESSION['message'] = ['kind' => 'cancelled', 'text' => $error->getMessage()];
+        $submittedMessage = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
-        $_SESSION['message'] = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
+        $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
+        $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
+            && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
+    }
+    if ($isPortalRequest) {
+        $portalResponse = [
+            'ok' => isset($outcome),
+            'message' => $submittedMessage,
+            'fragments' => isset($outcome) || $revisionConflict ? portalPublicationFragments($section, $outcome['action'] ?? $operation) : [],
+            'conflict' => $revisionConflict,
+        ];
+    } else {
+        $_SESSION['message'] = $submittedMessage;
     }
     if ($section === 'git') {
         $checked = readUpdate($root);
@@ -152,8 +189,10 @@ if ($method === 'POST') {
         }
         $_SESSION['update_result'] = $checked;
     }
-    header('Location: ?section=' . $section, true, 303);
-    exit;
+    if ($portalResponse === null) {
+        header('Location: ' . $returnToSection, true, 303);
+        exit;
+    }
 }
 
 $message = $backgroundUpdate ? null : ($_SESSION['message'] ?? null);
@@ -161,7 +200,7 @@ $updateResult = $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
 if (!$backgroundUpdate) {
     unset($_SESSION['message'], $_SESSION['update_result']);
 }
-$cloudflareResults = $section === 'cloudflare' ? ($_SESSION['cloudflare_results'] ?? []) : [];
+$cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];
 session_write_close();
 
 $instance = readInstance($root);
@@ -196,7 +235,7 @@ $forms = [];
 $summary = [];
 $updateNotice = null;
 $revision = '';
-$enabled = in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git', 'cloudflare'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -257,9 +296,12 @@ switch ($section) {
         $details = $daemon['services'];
         break;
     case 'cloudflare':
+    case 'mini-apps':
         $cloudflareState = [];
         try {
-            $cloudflareState = cloudflareCall($root, $instance, 'status');
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+                $cloudflareState = cloudflareCall($root, $instance, $section === 'cloudflare' ? 'status' : 'miniapps_status');
+            }
         } catch (RuntimeException $error) {
             $cloudflareState['error'] = $error->getMessage();
         }
@@ -317,7 +359,6 @@ switch ($section) {
     default:
         $planned = [
             'telegram' => ['Bot e credenciais', 'Pareamento e permissões', 'Mídia e preferências do agente'],
-            'publicacao' => ['Mini Apps e OAuth', 'Gateway HTTPS', 'Cloudflare Tunnel'],
             'agendamentos' => ['Ingresso de eventos', 'Notificações do agente', 'Serviço do agendador'],
             'mcp' => ['Integrações e perfis', 'Credenciais referenciadas', 'Diagnóstico e reconciliação'],
             'keepass' => ['Cofres KDBX', 'Perfis e associação', 'Teste de acesso'],

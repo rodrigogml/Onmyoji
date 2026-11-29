@@ -28,9 +28,11 @@ assert sys.argv[1] == '--home'
 request_path = Path(sys.argv[2]) / 'tmp' / 'request.json'
 action = sys.argv[3]
 data = json.load(sys.stdin)
-if action == 'status':
+if action in {'status', 'miniapps_status'}:
     result = {'settings': {'hostname': 'apps.exemplo.test'}, 'revision': 'a' * 64,
-              'vault_profiles': ['local'], 'install_directory': str(request_path.parent)}
+              'vault_profiles': ['local'], 'install_directory': str(request_path.parent),
+              'management': {'revision': 3}, 'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
+              'tunnel': {'configured': True, 'cloudflared_available': True}, 'daemon_running': True}
 else:
     request_path.write_text(json.dumps({'action': action, 'data': data}), encoding='utf-8')
     if action == 'inspect_publication':
@@ -38,6 +40,8 @@ else:
     elif action == 'operation_status':
         result = {'operation_id': 'b' * 32, 'operation': 'inspect-publication', 'state': 'succeeded',
                   'result': {'status': 'new'}}
+    elif action == 'diagnose_executable':
+        result = {'checks': [{'label': 'Plataforma', 'state': 'ok', 'detail': 'cloudflared fixture'}]}
     else:
         result = {'settings': data, 'revision': 'a' * 64}
 print(json.dumps({'ok': True, 'data': result}))
@@ -88,13 +92,14 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 pytest.fail("O servidor PHP não iniciou")
 
             assert page.index('href="?section=keepass"') < page.index('href="?section=cloudflare"') < page.index('href="?section=mcp"')
-            assert "apps.exemplo.test" in page and 'value="local"' in page
+            assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
+            assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
             parser = CsrfField()
             parser.feed(page)
             assert parser.token
 
-            fields = {"action": "cloudflare:configure", "revision": "a" * 64, "confirm": "1",
-                      "account_id": "1" * 32, "zone_id": "2" * 32, "hostname": "apps.exemplo.test",
+            fields = {"action": "cloudflare:save_account", "revision": "3", "confirm": "1",
+                      "alias": "principal", "account_id": "1" * 32,
                       "credential_profile": "local", "credential_entry_path": "Akuma/Serviço/Cloudflare:APIToken"}
             with pytest.raises(urllib.error.HTTPError) as failure:
                 browser.open(url, urllib.parse.urlencode({**fields, "csrf": "invalid"}).encode(), timeout=5)
@@ -102,18 +107,33 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             request_path = tmp_path / "tmp/request.json"
             assert not request_path.exists()
 
-            with browser.open(url, urllib.parse.urlencode({**fields, "csrf": parser.token, "token": "extra"}).encode(), timeout=5) as response:
-                assert "Configuração Cloudflare salva" in response.read().decode("utf-8")
-            expected = {key: value for key, value in fields.items() if key != "action"} | {"confirm": True}
-            assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "configure", "data": expected}
+            def post_json(url: str, values: dict[str, str]) -> dict:
+                request = urllib.request.Request(url, data=urllib.parse.urlencode({**values, "csrf": parser.token}).encode(),
+                                                 headers={"Accept": "application/json"})
+                with browser.open(request, timeout=5) as response:
+                    assert response.headers.get_content_type() == "application/json"
+                    return json.load(response)
 
+            reply = post_json(url + "&tab=contas", {**fields, "token": "extra"})
+            assert reply["ok"] and reply["fragments"] == ["cloudflare-contas", "cloudflare-tuneis"]
+            assert "<!doctype html>" not in reply["markup"]
+            expected = {key: value for key, value in fields.items() if key != "action"} | {"confirm": True, "revision": 3}
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "save_account", "data": expected}
+
+            diagnostic = post_json(url, {"action": "cloudflare:diagnose_executable", "revision": ""})
+            assert diagnostic["fragments"] == ["cloudflare-executable-diagnostic"]
+            assert "cloudflared fixture" in diagnostic["markup"]
+
+            with browser.open(url + "&tab=contas", urllib.parse.urlencode({**fields, "csrf": parser.token}).encode(), timeout=5) as response:
+                assert response.url.endswith("section=cloudflare&tab=contas")
+
+            mini_apps = f"http://{address}/?section=mini-apps"
             for action in ("inspect_publication", "operation_status"):
-                payload = {"csrf": parser.token, "action": "cloudflare:" + action, "revision": "a" * 64,
+                payload = {"action": "mini-apps:" + action, "revision": "a" * 64,
                            "confirm": "1", "operation_id": "b" * 32}
-                with browser.open(url, urllib.parse.urlencode(payload).encode(), timeout=5) as response:
-                    page = response.read().decode("utf-8")
+                result = post_json(mini_apps, payload)
 
-            assert 'value="cloudflare:provision"' in page
-            assert 'name="preview_id" value="' + "b" * 32 + '"' in page
+            assert 'value="mini-apps:provision"' in result["markup"]
+            assert 'name="preview_id" value="' + "b" * 32 + '"' in result["markup"]
         finally:
             server.terminate()

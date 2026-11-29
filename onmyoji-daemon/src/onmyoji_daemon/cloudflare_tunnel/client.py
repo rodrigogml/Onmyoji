@@ -123,14 +123,16 @@ class CloudflareHTTPError(TunnelError):
 
 
 class CloudflareClient:
-    def __init__(self, token: str, base_url: str = "https://api.cloudflare.com/client/v4", timeout: float = 30):
+    def __init__(self, token: str, base_url: str = "https://api.cloudflare.com/client/v4", timeout: float = 30, *, dns_token: str | None = None):
         if not token:
             raise TunnelError("credential_missing", "Token Cloudflare não informado.")
         self.token, self.base_url, self.timeout = token, base_url.rstrip("/"), timeout
+        self.dns_token = dns_token
 
     def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         payload = json.dumps(body).encode("utf-8") if body is not None else None
-        request = urllib.request.Request(self.base_url + path, data=payload, headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}, method=method)
+        token = self.dns_token if self.dns_token is not None and path.startswith("/zones/") else self.token
+        request = urllib.request.Request(self.base_url + path, data=payload, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 value = json.loads(response.read())
@@ -183,16 +185,20 @@ class CloudflareClient:
         except TunnelError as error:
             raise TunnelError(
                 "zone_unverified",
-                "Não foi possível confirmar a identidade da zona Cloudflare; nenhum DNS foi alterado. "
+                "Não foi possível confirmar a identidade da zona Cloudflare. Nenhum DNS foi alterado. "
                 "Verifique o Zone ID e as permissões Zone > DNS > Edit do API Token no KeePass.",
             ) from error
         name = zone.get("name") if isinstance(zone, dict) else None
         if not isinstance(name, str) or not name.strip():
             raise TunnelError(
                 "zone_unverified",
-                "A Cloudflare não retornou o domínio da zona selecionada; nenhum DNS foi alterado. "
+                "A Cloudflare não retornou o domínio da zona selecionada. Nenhum DNS foi alterado. "
                 "Confira o Zone ID informado no painel.",
             )
+        account = zone.get("account")
+        account_id = account.get("id") if isinstance(account, dict) else None
+        if (self.dns_token is not None or account_id is not None) and account_id != definition.account_id:
+            raise TunnelError("zone_account_mismatch", "O Zone ID não pertence à conta selecionada para o Tunnel.")
         zone_name = name.strip().rstrip(".").casefold()
         hostname = definition.hostname.rstrip(".").casefold()
         if hostname != zone_name and not hostname.endswith("." + zone_name):

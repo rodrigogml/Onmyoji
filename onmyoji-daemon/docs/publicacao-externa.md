@@ -12,10 +12,11 @@ Cloudflare → cloudflared → Gateway HTTPS → listener local
                                           └─ outro prefixo → serviço registrado
 ```
 
-Há um Tunnel e um hostname por instância. Seu ingress contém uma única origem
-Gateway e o fallback final `http_status:404`. Não existem regras Cloudflare nem
-registros DNS por listener. Reikon não está implementado: um futuro serviço
-participará pelo mesmo contrato de publicação.
+O Gateway integrado mantém um Tunnel e um hostname por instância. Seu ingress
+contém uma única origem Gateway e o fallback final `http_status:404`. Os
+listeners são selecionados no Gateway pelo primeiro segmento do caminho.
+Túneis externos da instância encaminham diretamente à origem cadastrada em
+Cloudflare.
 
 ## Configuração e operação
 
@@ -28,18 +29,29 @@ Na central do setup, **F. Cloudflare** abre as ações de publicação e dá ace
 aos perfis do MCP de zonas e registros DNS em **D. Perfis DNS**.
 [Perfis e operações DNS](mcp-cloudflare.md)
 
-Na Web UI, abra **Configurações > Integrações > Cloudflare** para consultar o
-estado do Gateway e do Tunnel, salvar os IDs da conta e da zona, o hostname e a
-referência de uma entrada KeePass existente. Use **Verificar executável** para
-consultar o binário atual ou identificar uma cópia oficial. O botão **Instalar
-versão oficial** usa o diretório mostrado na tela. A seleção de uma instalação
-personalizada continua disponível no setup de terminal.
+Na Web UI, use **Integrações > Cloudflare** para cadastrar as contas, zonas e
+hostnames, consultar o binário e operar os túneis externos. A configuração do
+executável é compartilhada com o Tunnel integrado. O botão **Instalar versão
+oficial** usa o diretório mostrado. O setup de terminal aceita a seleção de uma
+instalação personalizada.
 
-Execute **Executar diagnóstico** para localizar pendências e **Consultar
-publicação** para obter a prévia que habilita o provisionamento ou a adoção.
-Quando o daemon retornar uma operação em andamento, use **Atualizar estado**
-para acompanhar a conclusão. A tela usa o Python da instância e os mesmos
-comandos de publicação do daemon. O token permanece no KeePass.
+Em **Serviços > Mini Apps**, vincule a publicação integrada ao hostname de uma
+zona cadastrada. O serviço salva as referências de conta e DNS do KeePass. Em
+uma publicação nova, o Gateway admite o hostname selecionado e encaminha
+somente `/a/` e `/oauth/`. Os diagnósticos e callbacks locais em loopback
+seguem a mesma restrição de prefixos da publicação. A configuração legada
+continua disponível para recuperação e preserva os listeners já expostos.
+
+Em uma publicação já provisionada, associe a conta, a zona e o hostname em uso.
+A troca desse endereço exige migração própria, pois os links das Mini Apps e
+as URIs de callback cadastradas nos provedores OAuth dependem dele. Quando uma
+referência KeePass for movida no catálogo, salve o vínculo outra vez para
+atualizar a seleção usada pela publicação.
+
+Na página Mini Apps, execute o diagnóstico para localizar pendências e consulte
+a publicação para obter a prévia de provisionamento ou adoção. Operações em
+andamento mostram o estado na página. A tela usa o Python da instância e os
+comandos do Daemon. As credenciais permanecem no KeePass.
 
 Use **!. Diagnóstico da publicação externa** para verificar pré-requisitos,
 runtime, credencial KeePass, executável, serviços, origem HTTPS e conexão. O

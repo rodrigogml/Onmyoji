@@ -42,7 +42,8 @@ def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_pat
 
 
 @pytest.mark.parametrize("integration,callback", [(EMAIL_INTEGRATION, "/oauth/mcp/email/callback"), (BTG_INTEGRATION, "/oauth/mcp/btg/callback")])
-def test_oauth_callbacks_and_redirect_keep_original_paths_through_proxy(tmp_path, integration, callback):
+@pytest.mark.parametrize("scope", ["gateway", "mini-apps"])
+def test_oauth_callbacks_and_redirect_keep_original_paths_through_proxy(tmp_path, integration, callback, scope):
     root = tmp_path / "instance"
     root.mkdir()
     with socket.socket() as probe:
@@ -77,7 +78,7 @@ def test_oauth_callbacks_and_redirect_keep_original_paths_through_proxy(tmp_path
     try:
         mini.start_http()
         gateway.start_http()
-        gateway.rpc("gateway.publication.context", {"public_origin": "https://gateway.example.com", "tunnel": {"configured": True}})
+        gateway.rpc("gateway.publication.context", {"public_origin": "https://gateway.example.com", "tunnel": {"configured": True, "publication_scope": scope}})
         listeners = mini.rpc("mini-apps.publication.describe", {})["listeners"]
         result = gateway.rpc("gateway.publication.sync", {"owner": "mini-apps", "generation": "one", "listeners": listeners})
         mini.rpc("mini-apps.publication.update", {"public_origin": "https://gateway.example.com", "public_ready": True, "gateway_ready": True, "listeners": result["listeners"], "tunnel": {"running": True}})
@@ -87,6 +88,10 @@ def test_oauth_callbacks_and_redirect_keep_original_paths_through_proxy(tmp_path
         async def verify():
             context = ssl.create_default_context(cafile=str(gateway.data_dir / "tls/ca.pem"))
             async with ClientSession(connector=TCPConnector(ssl=context)) as session:
+                if scope == "mini-apps":
+                    headers = {"Host": "external.example.com", "X-Forwarded-Host": "gateway.example.com"}
+                    async with session.get(gateway.status()["http_url"] + callback, headers=headers) as response:
+                        assert response.status == 404
                 async with session.get(gateway.status()["http_url"] + callback + "?code=example&state=one&state=two", headers={"Host": "gateway.example.com"}, allow_redirects=False) as response:
                     assert response.status == 303
                     assert response.headers["Location"] == "/oauth/result/session-id"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import time
 import tomllib
 from typing import Any, Mapping
@@ -10,6 +11,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from ...cloudflare_tunnel.exception import TunnelError
+from ...cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from ..credentials import CredentialError, KeePassCredentialResolver
 
 
@@ -75,7 +78,60 @@ class CloudflareService:
         if method in {"POST", "PATCH", "PUT"} and body is None:
             raise CloudflareError("body_required", "body é obrigatório para esta operação.")
         path = route.format(zone_id=str(zone_id).strip(), record_id=str(record_id).strip())
+        if writes:
+            zone_id = zone_id.strip()
+            record_id = record_id.strip() if "{record_id}" in route else None
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", zone_id) or (
+                record_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", record_id)
+            ):
+                raise CloudflareError("invalid_identifier", "Identificador de zona ou registro DNS inválido.")
+            self._protect_managed_dns(profile, defaults, operation, zone_id, record_id, path, body)
         return {"data": self._request(profile, defaults, method, path, query, body)}
+
+    @staticmethod
+    def _dns_name(value: Any) -> str:
+        return value.strip().rstrip(".").casefold() if isinstance(value, str) else ""
+
+    def _protect_managed_dns(
+        self, profile: Mapping[str, Any], defaults: Mapping[str, Any], operation: str,
+        zone_id: str, record_id: str | None, path: str, body: Any,
+    ) -> None:
+        """Reserva DNS do Gateway e das rotas de Tunnel às operações de publicação."""
+        catalog = CloudflareManagementCatalog(self.root)
+        zone_key = zone_id.casefold()
+        try:
+            state = catalog.read()
+            gateway = catalog.gateway()
+            zones = {key: zone for key, zone in state["zones"].items()
+                     if str(zone.get("zone_id", "")).casefold() == zone_key}
+            managed_routes = [item for item in state["routes"].values() if item["zone"] in zones]
+        except (TunnelError, KeyError, TypeError) as error:
+            raise CloudflareError("managed_dns_unverifiable", "Não foi possível verificar as reservas DNS das publicações.") from error
+        protected_names = {self._dns_name(item.get("hostname")) for item in managed_routes}
+        if str(gateway.get("zone_id", "")).casefold() == zone_key:
+            protected_names.add(self._dns_name(gateway.get("hostname")))
+        protected_names.discard("")
+        protected_ids = {str(item["dns_record_id"]).casefold() for item in managed_routes if item.get("dns_record_id")}
+        if not protected_names and not protected_ids:
+            return
+        if operation == "import_dns_records":
+            raise CloudflareError("managed_dns_import", "A importação BIND não pode validar as reservas DNS desta zona.")
+        proposed_name = self._dns_name(body.get("name")) if isinstance(body, Mapping) else ""
+        expanded = {
+            self._dns_name(zone.get("domain")) if proposed_name == "@" else
+            f"{proposed_name}.{self._dns_name(zone.get('domain'))}"
+            for zone in zones.values() if proposed_name and zone.get("domain")
+        }
+        protected = CloudflareError("managed_dns_record", "Altere o DNS reservado pelo fluxo de publicação do Gateway ou da rota.")
+        if ({proposed_name, *expanded} & protected_names
+                or record_id is not None and record_id.casefold() in protected_ids):
+            raise protected
+        if record_id is not None:
+            current = self._request(profile, defaults, "GET", path, {}, None)
+            if not isinstance(current, Mapping) or not (current_name := self._dns_name(current.get("name"))):
+                raise CloudflareError("managed_dns_unverifiable", "A Cloudflare não confirmou o nome do registro DNS.")
+            if current_name in protected_names:
+                raise protected
 
     def _profile(self, profile_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
         try:

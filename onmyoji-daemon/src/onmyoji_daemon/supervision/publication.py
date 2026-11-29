@@ -61,6 +61,7 @@ class PublicationCoordinator:
         configured = type(settings.get("schema_version")) is int and settings["schema_version"] == 1 and TunnelConfiguration.is_configured(settings)
         return {"configured": configured, "provisioned": configured and bool(settings.get("tunnel_id")),
                 "hostname": settings.get("hostname"), "running": False, "connected": False,
+                "publication_scope": settings.get("publication_scope", "gateway"),
                 "cloudflared_available": bool(shutil.which(executable) or Path(executable).is_file())}
 
     def validate_description(self, owner: str, description: dict) -> dict:

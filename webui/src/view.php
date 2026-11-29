@@ -103,6 +103,14 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
         <?php endif; ?>
     </div>
 <?php };
+if ($portalResponse !== null) {
+    if ($portalResponse['fragments'] !== []) {
+        ob_start();
+        require __DIR__ . ($section === 'cloudflare' ? '/cloudflare-view.php' : '/miniapps-view.php');
+        $portalResponse['markup'] = ob_get_clean();
+    }
+    portalJson($portalResponse, $portalResponse['ok'] ? 200 : ($portalResponse['conflict'] ? 409 : 422));
+}
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -118,8 +126,13 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
         <link rel="stylesheet" href="assets/chat.css">
         <script src="assets/chat.js" defer></script>
     <?php endif; ?>
-    <?php if ($section === 'cloudflare') : ?>
+    <?php if ($isPublicationSettings) : ?>
         <link rel="stylesheet" href="assets/cloudflare.css">
+        <link rel="stylesheet" href="assets/portal.css">
+        <script src="assets/portal.js" defer></script>
+        <?php if ($section === 'cloudflare') : ?>
+            <script src="assets/cloudflare.js" defer></script>
+        <?php endif; ?>
     <?php endif; ?>
     <script src="assets/settings-drawer.js" defer></script>
     <script src="assets/update-progress.js" defer></script>
@@ -175,6 +188,9 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
             <?php if ($message !== null) : ?>
                 <?php $renderNotice($message, true); ?>
             <?php endif; ?>
+            <?php if ($isPublicationSettings) : ?>
+                <div data-portal-messages aria-live="polite"></div>
+            <?php endif; ?>
 
             <?php if ($isGit) : ?>
                 <div data-update-panel>
@@ -197,6 +213,8 @@ $renderNotice = static function (array $notice, bool $isFlash) use ($escape, $se
             <div class="workspace-panels">
                 <?php if ($section === 'cloudflare') : ?>
                     <?php require __DIR__ . '/cloudflare-view.php'; ?>
+                <?php elseif ($section === 'mini-apps') : ?>
+                    <?php require __DIR__ . '/miniapps-view.php'; ?>
                 <?php endif; ?>
                 <?php if ($details !== []) : ?>
                     <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">

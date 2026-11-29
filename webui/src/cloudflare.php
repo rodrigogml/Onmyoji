@@ -2,6 +2,14 @@
 
 declare(strict_types=1);
 
+final class CloudflareWebException extends RuntimeException
+{
+    public function __construct(public readonly string $reason, string $message)
+    {
+        parent::__construct($message);
+    }
+}
+
 /** Seleciona o Python configurado na instância ou o Python-base disponível para diagnóstico. */
 function cloudflarePython(string $root, array $instance): string
 {
@@ -54,6 +62,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
     $arguments = [$python, '-B', '-I', '-X', 'utf8', '-c', $loader, $source, '--home', $root, $action];
     $timeout = match ($action) {
         'status', 'operation_status' => 12,
+        'install_binary' => 240,
         'diagnose', 'inspect_binary', 'configure' => 50,
         default => 65,
     };
@@ -96,7 +105,9 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
         if (($response['ok'] ?? null) === false) {
             $error = $response['error']['message'] ?? null;
             if (is_string($error) && $error !== '' && strlen($error) <= 1000 && !preg_match('/[\x00-\x1f\x7f]/', $error)) {
-                throw new RuntimeException($error);
+                $code = $response['error']['code'] ?? '';
+                $reason = is_string($code) && preg_match('/\A[a-z0-9_]{1,80}\z/', $code) ? $code : 'operation_failed';
+                throw new CloudflareWebException($reason, $error);
             }
         }
         if (($response['ok'] ?? null) !== true || !is_array($response['data'] ?? null) || $processStatus['exitcode'] !== 0) {
@@ -115,14 +126,35 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
     }
 }
 
-function submitCloudflare(string $root, string $action, array $form, ?array &$results): string
+/** Encaminha somente os campos de uma ação autorizada para sua superfície. */
+function submitCloudflare(string $root, string $section, string $action, array $form, ?array &$results): array
 {
+    $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
+    $catalog = ['save_account', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
+        'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
+    $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
+        'rollback_publication'];
+    $allowed = $section === 'cloudflare' ? [...$binary, ...$catalog] : $integrated;
+    if ($action !== 'operation_status' && !in_array($action, $allowed, true)) {
+        throw new RuntimeException('Operação indisponível nesta seção.');
+    }
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
-        'inspect_binary', 'use_binary' => ['path'],
-        'adopt_publication', 'provision', 'rollback_publication' => ['preview_id'],
+        'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
+        'inspect_binary', 'use_binary' => ['path', 'version'],
+        'adopt_publication', 'provision', 'rollback_publication', 'apply_route', 'rollback_route' => ['preview_id'],
         'operation_status' => ['operation_id'],
-        'diagnose', 'inspect_publication', 'install_binary', 'rollback_binary' => [],
+        'save_account' => ['revision', 'alias', 'account_id', 'credential_profile', 'credential_entry_path'],
+        'save_zone' => ['revision', 'alias', 'account', 'zone_id', 'domain', 'credential_profile', 'credential_entry_path'],
+        'save_hostname' => ['revision', 'hostname', 'zone'],
+        'save_origin' => ['revision', 'alias', 'url'],
+        'save_tunnel' => ['revision', 'alias', 'account', 'name', 'tunnel_id'],
+        'diagnose_access' => ['account', 'zone'],
+        'diagnose_route' => ['hostname'],
+        'list_tunnels' => ['account'],
+        'preview_route' => ['hostname', 'tunnel', 'origin', 'route_action'],
+        'start_connector', 'stop_connector', 'restart_connector' => ['tunnel'],
+        'diagnose', 'diagnose_executable', 'inspect_publication', 'install_binary', 'rollback_binary', 'import_gateway' => [],
         default => throw new RuntimeException('Operação Cloudflare inválida.'),
     };
     $input = [];
@@ -131,46 +163,74 @@ function submitCloudflare(string $root, string $action, array $form, ?array &$re
         if (!is_string($value) || strlen($value) > 4096 || preg_match('/[\x00-\x1f\x7f]/', $value)) {
             throw new RuntimeException('Dados Cloudflare inválidos.');
         }
-        $input[$name] = trim($value);
+        if ($name === 'revision' && in_array($action, $catalog, true)) {
+            if (!preg_match('/\A[0-9]{1,14}\z/', $value)) {
+                throw new RuntimeException('Atualize a aba antes de salvar a configuração.');
+            }
+            $input[$name] = (int) $value;
+        } elseif ($value !== '' || $name !== 'version') {
+            $input[$name] = trim($value);
+        }
     }
-    if (!in_array($action, ['inspect_binary', 'diagnose', 'operation_status'], true)) {
+    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'preview_route', 'operation_status'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
         }
         $input['confirm'] = true;
     }
+    if ($action === 'miniapps_bind' && ($form['register_hostname'] ?? null) === '1') {
+        $input['register_hostname'] = true;
+    }
 
     $results ??= [];
     $resultKey = $action;
+    $backendAction = $action;
     if ($action === 'operation_status') {
-        $resultKey = null;
-        foreach ($results as $name => $result) {
-            if (($result['operation_id'] ?? null) === $input['operation_id']) {
-                $resultKey = $name;
-                break;
-            }
-        }
+        $resultKey = $results['_operations'][$input['operation_id']] ?? null;
         if ($resultKey === null) {
             throw new RuntimeException('Operação Cloudflare indisponível nesta sessão.');
         }
+        if (in_array($resultKey, $catalog, true)) {
+            $backendAction = 'management_operation_status';
+        }
     }
-    $response = cloudflareCall($root, readInstance($root), $action, $input);
-    $results[$resultKey] = $response;
+    $response = cloudflareCall($root, readInstance($root), $backendAction, $input);
+    if ($action === 'apply_route') {
+        $response['requested_preview_id'] = $input['preview_id'];
+    } elseif ($action === 'operation_status' && isset($results[$resultKey]['requested_preview_id'])) {
+        $response['requested_preview_id'] = $results[$resultKey]['requested_preview_id'];
+    }
+    $identifier = $response['operation_id'] ?? null;
+    if (is_string($identifier)) {
+        $results['_operations'] ??= [];
+        $results['_operations'][$identifier] = $resultKey;
+        $results['_operations'] = array_slice($results['_operations'], -100, null, true);
+    }
+    if ($action !== 'operation_status' || ($results[$resultKey]['operation_id'] ?? null) === $identifier) {
+        $results[$resultKey] = $response;
+    }
     if ($action === 'operation_status') {
-        return 'Estado da operação atualizado.';
+        $state = $response['state'] ?? '';
+        $active = in_array($state, ['queued', 'running'], true);
+        $failed = in_array($state, ['failed', 'interrupted', 'cancelled'], true);
+        return ['action' => $resultKey, 'kind' => $failed ? 'error' : ($active ? 'pending' : 'success'),
+            'text' => $failed ? ($response['error'] ?? 'Operação interrompida.')
+                : ($active ? ($response['progress'] ?? 'Operação em andamento.') : 'Operação concluída.')];
     }
-    if (in_array($action, ['configure', 'provision', 'adopt_publication', 'rollback_publication'], true)) {
+    if (in_array($action, ['configure', 'miniapps_bind', 'provision', 'adopt_publication', 'rollback_publication'], true)) {
         unset($results['inspect_publication'], $results['diagnose']);
     }
-    $results[$action] = $response;
-    if (isset($response['operation_id'])) {
-        return 'Operação Cloudflare registrada. Acompanhe o estado na página.';
+    if (in_array($action, ['apply_route', 'rollback_route'], true)) {
+        unset($results['preview_route']);
     }
-    return match ($action) {
-        'configure' => 'Configuração Cloudflare salva.',
+    $message = match ($action) {
+        'configure', 'miniapps_bind' => 'Configuração da publicação salva.',
         'inspect_binary' => 'Verificação do executável concluída.',
-        'diagnose' => 'Diagnóstico Cloudflare concluído.',
+        'diagnose', 'diagnose_executable' => 'Diagnóstico concluído.',
         'inspect_publication' => 'Consulta da publicação concluída.',
-        default => 'Operação Cloudflare concluída.',
+        'save_account', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel' => 'Configuração salva.',
+        default => 'Operação concluída.',
     };
+    return ['action' => $resultKey, 'kind' => $identifier === null ? 'success' : 'pending',
+        'text' => $identifier === null ? $message : 'Operação registrada. Acompanhe o andamento nesta aba.'];
 }

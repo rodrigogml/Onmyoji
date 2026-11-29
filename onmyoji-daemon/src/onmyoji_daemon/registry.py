@@ -53,6 +53,10 @@ def cloudflare_tunnel_command(data_dir: Path) -> list[str]:
     return [runtime_python(data_dir), "-m", "onmyoji_daemon.cloudflare_tunnel", "--data-dir", str(data_dir)]
 
 
+def cloudflare_management_command(data_dir: Path) -> list[str]:
+    return [runtime_python(data_dir), "-m", "onmyoji_daemon.cloudflare_tunnel.management", "--data-dir", str(data_dir)]
+
+
 def task_scheduler_command(data_dir: Path) -> list[str]:
     return [runtime_python(data_dir), "-m", "onmyoji_daemon.task_scheduler.service", "--data-dir", str(data_dir)]
 
@@ -63,6 +67,7 @@ SERVICES: dict[str, ServiceSpec] = {
     "btg-payments-monitor": ServiceSpec("btg-payments-monitor", "btg-monitor.", btg_monitor_command, "Acompanhamento de pagamentos BTG por consultas"),
     "gateway": ServiceSpec("gateway", "gateway.", gateway_command, "Gateway HTTP compartilhado da instância"),
     "cloudflare-tunnel": ServiceSpec("cloudflare-tunnel", "cloudflare-tunnel.", cloudflare_tunnel_command, "Publicação Cloudflare Tunnel da instância", contain_process_tree=True),
+    "cloudflare-management": ServiceSpec("cloudflare-management", "cloudflare-management.", cloudflare_management_command, "Gestão de contas, rotas e conectores Cloudflare", contain_process_tree=True),
     "task-scheduler": ServiceSpec("task-scheduler", "task.", task_scheduler_command, "Agendador local de ações", contain_process_tree=True),
 }
 

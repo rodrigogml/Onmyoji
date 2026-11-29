@@ -54,7 +54,7 @@ Se o operador cancelar a parada, a revisão atual é preservada. Se a migração
 
 ## Arquitetura e contratos
 
-A tela Cloudflare é a primeira aplicação proposta do padrão compartilhado de formulários assíncronos, respostas parciais e notificações. [Plano da interface Cloudflare e da publicação de Mini Apps](../../onmyoji-daemon/docs/plans/interface-cloudflare-mini-apps.md#padrão-assíncrono-do-portal)
+Cloudflare e Mini Apps usam o controlador de formulários assíncronos em `webui/public/assets/portal.js`. Formulários com `data-portal-form` enviam a ação pela mesma origem e recebem mensagens, estado e o conteúdo dos blocos atualizados. Use `data-portal-fragment` com identificador estável nos blocos que podem ser substituídos. Operações em andamento têm acompanhamento pelo identificador e os mesmos formulários continuam navegáveis sem JavaScript. [Contrato de interação e critérios de aceite](../../onmyoji-daemon/docs/plans/interface-cloudflare-mini-apps.md#padrão-assíncrono-do-portal)
 
 - O PHP controla páginas, formulários, validações e coordenação das operações. Arquivos privados e diretórios da instância ficam fora do diretório público. A prévia usa como raiz da instância o diretório que contém `webui/` e resolve caminhos a partir dessa raiz. Requisições do navegador não escolhem a raiz nem os executáveis confiáveis.
 - A Web UI funciona sem chamar `setupOnmyoji.py`, `setupDaemon.py`, `setupMcp.py` ou `setupSkill.py`. O runtime Python continua atendendo o daemon, o MCP e seus serviços. Operações que dependem de Codex, supervisor, KeePassXC, Git ou serviços de integração usam seus contratos operacionais. Ausência de um contrato é uma lacuna da fase correspondente.

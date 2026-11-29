@@ -17,8 +17,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = (
-    "conversas", "visao-geral", "codex", "skills", "daemon", "telegram", "publicacao",
-    "agendamentos", "keepass", "cloudflare", "mcp", "python", "git",
+    "conversas", "visao-geral", "codex", "skills", "keepass", "cloudflare", "mcp",
+    "daemon", "telegram", "mini-apps", "agendamentos", "python", "git",
 )
 
 
@@ -49,7 +49,7 @@ class Navigation(HTMLParser):
 
         if "data-settings-toggle" in attrs:
             self.toggles.append((tag, "brand" in classes, attrs.get("aria-controls")))
-        if "app-rail" in classes or attrs.get("role") == "tablist" or (tag == "details" and "mobile-navigation" in classes):
+        if "app-rail" in classes or (self.in_drawer and attrs.get("role") == "tablist") or (tag == "details" and "mobile-navigation" in classes):
             self.has_legacy_menu = True
 
     def handle_endtag(self, tag: str) -> None:
@@ -90,8 +90,7 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
                 pytest.fail("O servidor PHP não iniciou")
 
             expected_routes = [section for section, _ in conversations.links]
-            assert set(expected_routes) == set(SECTIONS)
-            assert len(expected_routes) == len(SECTIONS)
+            assert expected_routes == list(SECTIONS)
             for section in SECTIONS:
                 navigation = conversations if section == "conversas" else read_section(section)
                 assert navigation.drawers == 1, section
@@ -100,5 +99,6 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
                 assert [route for route, _ in navigation.links] == expected_routes, section
                 active = [(route, current) for route, current in navigation.links if current not in (None, "false")]
                 assert active == [(section, "page")]
+            assert [(route, current) for route, current in read_section("publicacao").links if current == "page"] == [("mini-apps", "page")]
         finally:
             server.terminate()
