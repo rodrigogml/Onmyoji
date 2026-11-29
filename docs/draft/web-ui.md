@@ -42,6 +42,8 @@ Quando a atualização muda o layout do estado ou afeta o runtime com o daemon e
 
 ## Arquitetura e contratos
 
+A tela Cloudflare é a primeira aplicação proposta do padrão compartilhado de formulários assíncronos, respostas parciais e notificações. [Plano da interface Cloudflare e da publicação de Mini Apps](../../onmyoji-daemon/docs/plans/interface-cloudflare-mini-apps.md#padrão-assíncrono-do-portal)
+
 - O PHP controla páginas, formulários, validações e coordenação das operações. Arquivos privados e diretórios da instância ficam fora do diretório público. A prévia usa como raiz da instância o diretório que contém `webui/` e resolve caminhos a partir dessa raiz. Requisições do navegador não escolhem a raiz nem os executáveis confiáveis.
 - A Web UI funciona sem chamar `setupOnmyoji.py`, `setupDaemon.py`, `setupMcp.py` ou `setupSkill.py`. O runtime Python continua atendendo o daemon, o MCP e seus serviços. Operações que dependem de Codex, supervisor, KeePassXC, Git ou serviços de integração usam seus contratos operacionais. Ausência de um contrato é uma lacuna da fase correspondente.
 - As configurações existentes seguem como fonte de verdade. Para cada campo, verificar sua origem, precedência, formato, valor padrão, validação e efeito no runtime. O setup usa `configs/onmyoji-system.toml` para a configuração da instância e aplica ao `config.toml` do Codex apenas os campos gerenciados. [Setup](../setup.md)

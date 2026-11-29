@@ -4,6 +4,8 @@
 
 O Akuma poderá consultar contas e zonas cadastradas, administrar DNS, criar ou adotar túneis gerenciados remotamente e operar os conectores no servidor da instância. Cada rota pública apontará para uma origem HTTP ou HTTPS autorizada e alcançável pelo `cloudflared`, seja um processo local, outro equipamento da rede ou um servidor externo. O Gateway mantém sua publicação integrada para Mini Apps, OAuth e outros listeners registrados.
 
+O [plano da interface Cloudflare e da publicação de Mini Apps](interface-cloudflare-mini-apps.md) detalha as abas, a escolha de hostname por consumidor e a transição da publicação integrada.
+
 ## O que existe hoje
 
 | Componente | Comportamento atual e implicação |
