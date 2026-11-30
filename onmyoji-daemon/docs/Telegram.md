@@ -114,9 +114,12 @@ Sem essa solicitação, o parâmetro não é enviado à API do Telegram.
 
 `/config` confirma o clique antes de processar a alteração; a atualização do
 controle não bloqueia o recebimento de novas mensagens do Telegram. A seção
-**Execução** preserva o limite de modelos e esforços definido no setup e, ao
-abrir a lista de modelos, consulta o catálogo atual da conta pelo App Server
-do Codex. Assim, opções removidas da conta não são oferecidas à conversa.
+**Execução** permite escolher o modelo e o esforço para a conversa atual.
+O Gateway consulta o App Server do Codex instalado e apresenta os modelos
+disponíveis para a conta. A lista de esforços acompanha o modelo escolhido.
+O setup define os valores padrão da instância. O operador pode restaurá-los
+pelo mesmo menu. Instalações anteriores que tinham listas locais de modelos
+ou esforços passam a usar o catálogo do Codex.
 
 Enquanto essa consulta ocorre, o controle mostra que está atualizando o
 catálogo. Se a API do Telegram, o App Server ou a configuração não puderem

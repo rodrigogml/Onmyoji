@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/[A-Za-z0-9_-]{16,64}(?:/messages(?:/[A-Za-z0-9_-]{16,64})?)?)?\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/messages(?:/[A-Za-z0-9_-]{16,64})?)?)?\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -36,7 +36,11 @@ function handleWebConversations(string $root, string $path, string $method, bool
 {
     header('Content-Type: application/json; charset=UTF-8');
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages');
-    $methods = $collection ? ['GET', 'POST'] : (str_contains($path, '/messages/') ? ['GET'] : ['PATCH']);
+    $methods = match (true) {
+        $collection => ['GET', 'POST'],
+        $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
+        default => ['PATCH'],
+    };
     if (!in_array($method, $methods, true)) {
         header('Allow: ' . implode(', ', $methods));
         webConversationsError(405, 'method_not_allowed');

@@ -7,6 +7,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'search' => '<circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.5 4.5"/>',
         'pin' => '<path d="m15 3 6 6-3 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-3ZM9.5 14.5 4 20"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
+        'more' => '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
         'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
         'send' => '<path d="m21 3-6.5 18-3.6-7.9L3 9.5 21 3Zm0 0L10.9 13.1"/>',
@@ -19,6 +20,34 @@ $chatIcon = static function (string $name) use ($icon): string {
     };
     return $path === null ? $icon($name) : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
 };
+
+$renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?>
+    <div class="chat-conversation-menu">
+        <button class="chat-icon-button" type="button" data-chat-conversation-menu aria-haspopup="menu" aria-expanded="false" aria-controls="chat-conversation-actions" aria-label="Opções da conversa" title="Opções da conversa" disabled><?= $chatIcon('more') ?></button>
+        <div class="chat-conversation-actions" id="chat-conversation-actions" data-chat-menu role="menu" aria-label="Opções da conversa" hidden>
+            <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="rename" data-chat-rename aria-haspopup="dialog"><?= $chatIcon('edit') ?><span>Renomear</span></button>
+            <?php if ($live) : ?>
+                <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Modelo e raciocínio</span></button>
+                <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('activity') ?><span>Mostrar atividade do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+            <?php endif; ?>
+        </div>
+    </div>
+<?php };
+
+$renderRenameDialog = static function (): void { ?>
+    <dialog class="chat-rename-dialog" data-chat-rename-dialog aria-labelledby="chat-rename-title">
+        <form data-chat-rename-form>
+            <h2 id="chat-rename-title">Renomear conversa</h2>
+            <label for="chat-rename-input">Título</label>
+            <input id="chat-rename-input" type="text" maxlength="200" autocomplete="off" data-chat-rename-input required autofocus>
+            <p class="chat-rename-feedback" data-chat-rename-feedback role="status" hidden></p>
+            <div class="chat-rename-actions">
+                <button type="button" class="chat-icon-button" data-chat-rename-cancel>Cancelar</button>
+                <button type="submit" class="chat-new-button" data-chat-rename-save>Salvar</button>
+            </div>
+        </form>
+    </dialog>
+<?php };
 
 if ($chatLive ?? false) : ?>
 <div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
@@ -52,7 +81,7 @@ if ($chatLive ?? false) : ?>
                 <p class="chat-thread-subtitle"><?= $chatIcon('chat') ?> Conversa de texto</p>
             </div>
             <div class="chat-header-actions">
-                <button class="chat-icon-button" type="button" data-chat-rename aria-haspopup="dialog" aria-label="Renomear conversa" title="Renomear conversa" disabled><?= $chatIcon('edit') ?></button>
+                <?php $renderConversationMenu(true); ?>
             </div>
         </header>
         <div class="chat-timeline" data-chat-timeline tabindex="0" aria-label="Histórico de mensagens">
@@ -66,12 +95,12 @@ if ($chatLive ?? false) : ?>
             <p class="chat-live-feedback" data-chat-live-feedback role="status" hidden></p>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
-                <textarea rows="2" data-chat-input aria-label="Mensagem" placeholder="Escreva uma mensagem…" disabled></textarea>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <button class="chat-icon-button" type="button" aria-label="Anexos indisponíveis" title="Anexos indisponíveis" disabled><?= $chatIcon('paperclip') ?></button>
                         <button class="chat-icon-button" type="button" aria-label="Áudio indisponível" title="Áudio indisponível" disabled><?= $chatIcon('microphone') ?></button>
                     </div>
+                    <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…" disabled></textarea>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
                 </div>
             </form>
@@ -79,15 +108,19 @@ if ($chatLive ?? false) : ?>
     </section>
 
     <p class="chat-visually-hidden" data-chat-status role="status"></p>
-    <dialog class="chat-rename-dialog" data-chat-rename-dialog aria-labelledby="chat-rename-title">
-        <form data-chat-rename-form>
-            <h2 id="chat-rename-title">Renomear conversa</h2>
-            <label for="chat-rename-input">Título</label>
-            <input id="chat-rename-input" type="text" maxlength="200" autocomplete="off" data-chat-rename-input required autofocus>
-            <p class="chat-rename-feedback" data-chat-rename-feedback role="status" hidden></p>
+    <?php $renderRenameDialog(); ?>
+    <dialog class="chat-rename-dialog chat-model-dialog" data-chat-model-dialog aria-labelledby="chat-model-title">
+        <form data-chat-model-form>
+            <h2 id="chat-model-title">Modelo e raciocínio</h2>
+            <label for="chat-model-select">Modelo</label>
+            <select id="chat-model-select" data-chat-model-select disabled><option value="">Herdar padrão</option></select>
+            <label for="chat-effort-select">Esforço de raciocínio</label>
+            <select id="chat-effort-select" data-chat-effort-select disabled><option value="">Herdar padrão</option></select>
+            <p class="chat-model-feedback" data-chat-model-feedback role="status" hidden></p>
             <div class="chat-rename-actions">
-                <button type="button" class="chat-icon-button" data-chat-rename-cancel>Cancelar</button>
-                <button type="submit" class="chat-new-button" data-chat-rename-save>Salvar</button>
+                <button type="button" class="chat-icon-button" data-chat-model-retry hidden>Tentar novamente</button>
+                <button type="button" class="chat-icon-button" data-chat-model-cancel autofocus>Cancelar</button>
+                <button type="submit" class="chat-new-button" data-chat-model-save disabled>Salvar</button>
             </div>
         </form>
     </dialog>
@@ -109,6 +142,12 @@ if ($chatLive ?? false) : ?>
                 <div class="chat-message-content">
                     <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
                     <div class="chat-message-body" data-chat-message-text></div>
+                    <?php if ($role === 'user') : ?>
+                        <section class="chat-message-activity" data-chat-message-activity aria-label="Atividade pública do agente" hidden>
+                            <h2 data-chat-activity-kind>Atividade do agente</h2>
+                            <p data-chat-activity-text></p>
+                        </section>
+                    <?php endif; ?>
                 </div>
             </article>
         </template>
@@ -231,6 +270,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
             <div class="chat-header-actions">
                 <span class="chat-preview-badge">Protótipo</span>
                 <button class="chat-icon-button chat-files-toggle" type="button" data-chat-toggle-files aria-controls="chat-details" aria-expanded="false" aria-label="Arquivos da conversa" title="Arquivos da conversa"><?= $chatIcon('files') ?></button>
+                <?php $renderConversationMenu(false); ?>
             </div>
         </header>
 
@@ -278,14 +318,13 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                     <button class="chat-icon-button" type="button" data-chat-cancel-voice aria-label="Cancelar áudio"><?= $chatIcon('close') ?></button>
                     <button class="chat-voice-add" type="button" data-chat-add-voice>Adicionar</button>
                 </div>
-                <textarea rows="2" data-chat-input aria-label="Mensagem" placeholder="Escreva uma mensagem…"></textarea>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <input type="file" data-chat-picker multiple hidden>
                         <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos"><?= $chatIcon('paperclip') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-voice aria-label="Microfone" title="Prévia de mensagem de áudio"><?= $chatIcon('microphone') ?></button>
-                        <span class="chat-composer-hint">Solte arquivos aqui</span>
                     </div>
+                    <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…"></textarea>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
                 </div>
                 <div class="chat-drop-overlay" data-chat-drop-overlay hidden><?= $chatIcon('upload') ?><span>Solte para anexar</span></div>
@@ -320,6 +359,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
     </section>
 
     <p class="chat-visually-hidden" data-chat-status role="status" aria-live="polite"></p>
+    <?php $renderRenameDialog(); ?>
 
     <template data-chat-thread-template>
         <?php $renderThread('', ['title' => '', 'preview' => '', 'time' => '', 'tone' => 'blue', 'icon' => 'chat', 'pinned' => false], false); ?>

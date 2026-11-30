@@ -35,6 +35,36 @@ def test_gateway_execution_defaults_and_preservation_across_other_actions(tmp_pa
     assert saved["telegram"]["default_share_thoughts"] is False
 
 
+def test_gateway_configuration_stops_writing_legacy_owner_execution_keys(tmp_path):
+    module = setup_module()
+    path = module.bootstrap(tmp_path)
+    retired = {"owner_execution_preferences": False, "owner_allowed_models": ["legacy"],
+               "owner_allowed_reasoning_efforts": ["high"]}
+    assert not retired.keys() & module.telegram_data(tmp_path)["agent"].keys()
+    original = path.read_text(encoding="utf-8")
+    lines = "".join(f"{key} = {json.dumps(value)}\n" for key, value in retired.items())
+    path.write_text(original.replace("[agent]\n", "[agent]\n" + lines), encoding="utf-8")
+    assert module.telegram_data(tmp_path)["agent"]["owner_allowed_models"] == ["legacy"]
+    module.save_gateway_execution(tmp_path, "steer", 6, 20, True)
+    saved = module.telegram_data(tmp_path)
+    assert not retired.keys() & saved["agent"].keys()
+    assert saved["agent"]["busy_input_policy"] == "steer"
+
+
+def test_retired_owner_execution_action_guides_to_chat_without_rewriting_setup(tmp_path, capsys):
+    module = setup_module()
+    path = module.bootstrap(tmp_path)
+    original = path.read_bytes()
+    arguments = ["setupDaemon.py", "--onmyoji-root", str(tmp_path), "--action", "set-owner-execution-preferences",
+                 "--models", "legacy", "--efforts", "high", "--disabled"]
+    with patch.object(sys, "argv", arguments):
+        assert module.main() == 2
+    output = capsys.readouterr()
+    assert "em cada conversa" in output.err
+    assert output.out == ""
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("schema", [1, 2])
 def test_setup_reads_both_editable_versions_and_always_saves_version_two(tmp_path, schema):
     module = setup_module(); module.bootstrap(tmp_path)

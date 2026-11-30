@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
 from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.telegram import Gateway, Settings
+from onmyoji_daemon.web_conversations.repository import WebConversationError
+from onmyoji_daemon.web_conversations.service import _ExecutionOptions
 
 
 class AppServer:
@@ -20,6 +23,8 @@ class AppServer:
         self.turns = 0
         self.history = []
         self.withhold_start = False
+        self.catalogue_unavailable = False
+        self.before_completion = None
 
     def request_tracked(self, method, params, *, observer):
         observer({"method": method, "process_epoch": self.process_epoch, "rpc_id": str(self.turns + 1)})
@@ -27,6 +32,17 @@ class AppServer:
 
     def request(self, method, params, timeout=45):
         self.calls.append((method, params))
+        if method == "model/list":
+            if self.catalogue_unavailable:
+                raise CodexProtocolError("Catálogo fora do ar.")
+            if params.get("cursor") == "next-page":
+                return {"data": [{"model": "no-effort", "supportedReasoningEfforts": []}], "nextCursor": None}
+            return {"data": [
+                {"model": "probe", "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]},
+                {"model": "alternate", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}],
+                 "defaultReasoningEffort": "high"},
+                {"model": "hidden-model", "hidden": True, "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]},
+            ], "nextCursor": "next-page"}
         if method == "thread/start":
             self.threads += 1
             return {"thread": {"id": f"thread-{self.threads}"}}
@@ -42,6 +58,8 @@ class AppServer:
         turn = f"turn-{self.turns}"
         event = {"process_epoch": self.process_epoch}
         context = {"threadId": thread, "turnId": turn}
+        if self.before_completion is not None:
+            self.before_completion(context, event)
         for phase, text in (("commentary", "Comentário privado"), ("final_answer", f"Resposta {self.turns}")):
             self.gateway._app_event("item/completed", {
                 **context, "item": {"id": phase, "type": "agentMessage", "phase": phase, "text": text},
@@ -167,3 +185,158 @@ def test_web_preserves_uncertain_start_without_replaying_input(web_gateway):
     assert repeated["state"] == "uncertain" and repeated["failure_code"] == "outcome_unknown"
     assert [method for method, _ in app.calls] == ["thread/start", "turn/start"]
     assert gateway.database.execute("SELECT state FROM input_operations").fetchall() == [("uncertain",)]
+
+
+def test_web_catalog_uses_all_visible_models_and_compatible_efforts(web_gateway):
+    gateway, app = web_gateway
+    service = _ExecutionOptions(gateway)
+    options = service.public()
+    assert options == {
+        "editable": True, "available": True,
+        "defaults": {"model": "probe", "reasoning_effort": "medium"},
+        "models": [
+            {"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium"},
+            {"id": "alternate", "reasoning_efforts": ("low", "high"), "default_reasoning_effort": "high"},
+            {"id": "no-effort", "reasoning_efforts": (), "default_reasoning_effort": ""},
+        ],
+    }
+    assert app.calls == [("model/list", {"limit": 100, "includeHidden": False}),
+                         ("model/list", {"limit": 100, "includeHidden": False, "cursor": "next-page"})]
+    assert service.resolve_for(lambda resolve: resolve("alternate", None)) == ("alternate", "high")
+    assert service.resolve_for(lambda resolve: resolve("no-effort", None)) == ("no-effort", "")
+    for model, effort in (("alternate", "medium"), ("hidden-model", None), ("no-effort", "high")):
+        with pytest.raises(WebConversationError) as unavailable:
+            service.resolve_for(lambda resolve: resolve(model, effort))
+        assert unavailable.value.code == "invalid_execution_preferences"
+    assert len(app.calls) == 2
+
+
+def test_web_catalogue_signals_loading_until_a_shared_refresh_finishes(web_gateway, monkeypatch):
+    gateway, _ = web_gateway
+    release = threading.Event()
+    started = threading.Event()
+
+    def catalogue(**_kwargs):
+        started.set()
+        if not release.wait(5):
+            raise CodexProtocolError("O teste não liberou a consulta do catálogo.")
+        return {"probe": (("medium",), "medium")}
+
+    monkeypatch.setattr(gateway, "_execution_model_catalog", catalogue)
+    monkeypatch.setattr("onmyoji_daemon.web_conversations.service._OPTIONS_WAIT", 0)
+    service = _ExecutionOptions(gateway)
+    try:
+        first = service.public()
+        assert started.wait(2)
+        pending = service.refresh
+        assert first["loading"] is True and first["available"] is False and first["models"] == []
+        assert service.public() == first and service.refresh is pending
+    finally:
+        release.set()
+
+    assert pending.wait(2)
+    ready = service.public()
+    assert ready["available"] is True and "loading" not in ready
+    assert ready["models"] == [{"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium"}]
+
+
+def test_web_uses_admitted_preferences_on_start_and_resume(web_gateway):
+    gateway, app = web_gateway
+    owner = "d" * 64
+    conversation = gateway.store.web_create(owner, "Turnos com preferências")
+    identifier = conversation["id"]
+    service = _ExecutionOptions(gateway)
+
+    def update(revision, **preferences):
+        return service.resolve_for(lambda resolve: gateway.store.web_update_preferences(
+            owner, identifier, revision=revision, resolve_options=resolve, **preferences,
+        ))
+
+    def submit(token, text):
+        return service.resolve_for(lambda resolve: gateway.store.web_submit(owner, identifier, token, text, resolve_options=resolve))
+
+    first = update(conversation["revision"], model="alternate", reasoning_effort="low", show_activity=True)
+    submit("1" * 16, "Preferência original")
+    second = update(first["revision"], model="no-effort", reasoning_effort=None, show_activity=False)
+    submit("2" * 16, "Modelo sem esforço")
+    update(second["revision"], model=None, reasoning_effort=None)
+    submit("3" * 16, "Padrão da instância")
+    gateway._wake_worker("web:" + identifier)
+    wait_idle(gateway)
+
+    threads = [(method, params.get("model")) for method, params in app.calls if method.startswith("thread/")]
+    assert threads == [("thread/start", "alternate"), ("thread/resume", "no-effort"), ("thread/resume", "probe")]
+    turns = [params for method, params in app.calls if method == "turn/start"]
+    assert [(turn["model"], turn.get("effort"), turn["summary"]) for turn in turns] == [
+        ("alternate", "low", "concise"), ("no-effort", None, "none"), ("probe", "medium", "none"),
+    ]
+    assert "effort" not in turns[1]
+
+
+def test_web_does_not_downgrade_saved_choices_when_catalogue_is_unavailable(web_gateway):
+    gateway, app = web_gateway
+    owner = "e" * 64
+    conversation = gateway.store.web_create(owner, "Catálogo fora do ar")
+    identifier = conversation["id"]
+    service = _ExecutionOptions(gateway)
+    message = service.resolve_for(lambda resolve: gateway.store.web_submit(owner, identifier, "1" * 16, "Sem override", resolve_options=resolve))
+    assert not app.calls
+    selected = service.resolve_for(lambda resolve: gateway.store.web_update_preferences(
+        owner, identifier, revision=conversation["revision"], model="alternate", resolve_options=resolve,
+    ))
+    app.catalogue_unavailable = True
+    unavailable_service = _ExecutionOptions(gateway)
+    assert unavailable_service.resolve_for(lambda resolve: gateway.store.web_submit(
+        owner, identifier, "1" * 16, "Sem override", resolve_options=resolve,
+    )) == message  # Repetição previamente admitida não precisa de nova validação.
+    assert len(app.calls) == 2
+    with pytest.raises(WebConversationError) as unavailable:
+        unavailable_service.resolve_for(lambda resolve: gateway.store.web_submit(
+            owner, identifier, "2" * 16, "Com override", resolve_options=resolve,
+        ))
+    assert unavailable.value.code == "execution_options_unavailable"
+    options = unavailable_service.public()
+    assert options["available"] is False and "loading" not in options
+    assert len(gateway.store.web_history(owner, identifier)["messages"]) == 1
+    restored = unavailable_service.resolve_for(lambda resolve: gateway.store.web_update_preferences(
+        owner, identifier, revision=selected["revision"], model=None, reasoning_effort=None, resolve_options=resolve,
+    ))
+    assert restored["model"] is None and restored["reasoning_effort"] is None
+    unavailable_service.resolve_for(lambda resolve: gateway.store.web_submit(
+        owner, identifier, "3" * 16, "Padrão restaurado", resolve_options=resolve,
+    ))
+    assert len(app.calls) == 3
+
+
+def test_web_activity_admits_only_correlated_public_items_while_running(web_gateway):
+    gateway, app = web_gateway
+    owner = "f" * 64
+    conversation = gateway.store.web_create(owner, "Atividade autorizada")
+    identifier = conversation["id"]
+    gateway.store.web_update_preferences(owner, identifier, revision=conversation["revision"], show_activity=True)
+    pending = gateway.store.web_submit(owner, identifier, "1" * 16, "Acompanhamento", resolve_options=lambda *_: ("probe", "medium"))
+    observations = []
+
+    def observe(context, event):
+        def emit(item, *, epoch=event):
+            gateway._app_event("item/completed", {**context, "item": item}, epoch)
+            observations.append(gateway.store.web_message(owner, identifier, pending["id"]).get("activity"))
+
+        emit({"id": "raw", "type": "reasoning", "content": ["Raciocínio interno"]})
+        emit({"id": "tool", "type": "commandExecution", "text": "Saída da ferramenta"})
+        emit({"id": "partial", "type": "agentMessage", "phase": "partial_answer", "text": "Parcial"})
+        emit({"id": "stale", "type": "agentMessage", "phase": "commentary", "text": "Outro processo"},
+             epoch={"process_epoch": "stale"})
+        emit({"type": "agentMessage", "phase": "commentary", "text": "Sem identificador"})
+        emit({"id": "comment", "type": "agentMessage", "phase": "commentary", "text": "Vou verificar o índice."})
+        emit({"id": "summary", "type": "reasoning", "summary": ["Resumo público.", "x" * 4000], "content": ["Raciocínio interno"]})
+
+    app.before_completion = observe
+    gateway._wake_worker("web:" + identifier)
+    wait_idle(gateway)
+    assert observations[:5] == [None] * 5
+    assert observations[5]["kind"] == "commentary" and observations[5]["text"] == "Vou verificar o índice."
+    assert observations[6]["kind"] == "reasoning_summary"
+    assert len(observations[6]["text"]) == 4000 and observations[6]["text"].startswith("Resumo público.\n")
+    assert "Raciocínio interno" not in observations[6]["text"]
+    assert "activity" not in gateway.store.web_message(owner, identifier, pending["id"])

@@ -106,6 +106,9 @@ class LaboratoryClient:
         params = json.loads(json.dumps(params or {}))
         with self.changed:
             self.calls.append((method, params, time.perf_counter()))
+            if method == "model/list":
+                return {"data": [{"model": name, "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]}
+                                 for name in ("gpt-fixture", "gpt-other")]}
             if method == "thread/start":
                 self.thread_count += 1
                 return {"thread": {"id": f"thread-{self.thread_count}"}}
@@ -182,7 +185,7 @@ def laboratory(tmp_path: Path, monkeypatch):
         (root / "configs" / "onmyoji-system.toml").write_text('[codex]\nexecutable="fixture-codex"\nproject_directory="' + workspace.as_posix() + '"\nmodel="gpt-fixture"\nmodel_reasoning_effort="medium"\n', encoding="utf-8")
         (root / "configs" / "daemon" / "daemon.toml").write_text('[app_server]\nenabled=true\n[instructions]\nenabled=true\n', encoding="utf-8")
         (data / "config.toml").write_text('schema_version=1\n[telegram]\nvault_profile="fixture"\ntoken_entry="fixture"\n', encoding="utf-8")
-        settings = replace(Settings.load(root, data), parallel=parallel, busy_input_policy=policy, turn_timeout=10, interrupt_grace_seconds=0.2, voice_enabled=voice, owner_allowed_models=("gpt-fixture", "gpt-other"), owner_allowed_efforts=("medium", "high"))
+        settings = replace(Settings.load(root, data), parallel=parallel, busy_input_policy=policy, turn_timeout=10, interrupt_grace_seconds=0.2, voice_enabled=voice)
         gw = Gateway(settings)
         api, client = LaboratoryApi(), LaboratoryClient(gw)
         gw.api, gw.app_server, gw.bot_id = api, client, 999
@@ -346,6 +349,7 @@ def test_execution_preferences_changed_by_config_form_a_next_turn_barrier(labora
     gw._open_config("9")
     token, session = next(iter(gw.config_sessions.items()))
     callback = {"id": "model-change", "data": f"cfg:{token}:model-1", "from": {"id": 9}, "message": {"message_id": session["message_id"], "chat": {"id": 9, "type": "private"}}}
+    gw._config_callback("9", {}, ["cfg", token, "models"])
     gw._callback(callback)
     assert gw._execution_preferences("9")[0] == "gpt-other"
     gw._receive_update(update(2, 9, "Usar nova preferência")); assert barrier_seen.wait(2)

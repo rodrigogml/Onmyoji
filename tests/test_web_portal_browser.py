@@ -126,8 +126,17 @@ PORTAL_CHECK = r"""
     await waitFor("location.search === '?section=cloudflare&tab=executavel' && document.querySelector('#cloudflare-executable-dialog')", 'O histórico não restaurou o Executável.');
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('Voltar no histórico recarregou o portal.');
 
-    await evaluate("document.querySelector('#settings-drawer a[href=\"?section=conversas\"]').click()");
+    await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
+        args[0] === 'field-sizing' ? false : supports(...args);
+        document.querySelector('#settings-drawer a[href="?section=conversas"]').click()`);
     await waitFor("document.querySelector('#portal-view[data-portal-chat=preview] [data-chat-input]')", 'A navegação não abriu a prévia de conversas.');
+    await evaluate(`window.chatDraft = document.querySelector('[data-chat-input]');
+        chatDraft.style.fieldSizing = 'fixed'; window.singleLine = chatDraft.clientHeight;
+        chatDraft.value = 'Linha do rascunho\\n'.repeat(80);
+        chatDraft.dispatchEvent(new Event('input', {bubbles:true}))`);
+    await waitFor("chatDraft.clientHeight > singleLine * 2 && chatDraft.scrollHeight > chatDraft.clientHeight && chatDraft.clientHeight <= document.querySelector('[data-chat]').clientHeight * .35 + 2", 'O compositor da prévia não cresceu até o limite.');
+    await evaluate("chatDraft.value = ''; chatDraft.dispatchEvent(new Event('input', {bubbles:true}));");
+    await waitFor("chatDraft.clientHeight === singleLine", 'O compositor da prévia não voltou a uma linha.');
     await evaluate("window.chatDraft = document.querySelector('[data-chat-input]'); window.chatDraft.value = 'Rascunho no portal'; document.querySelector('#settings-drawer a[href=\"?section=skills\"]').click()");
     await waitFor("document.querySelector('input[value=\"skill:fixture\"]')", 'A saída de Conversas não abriu as configurações.');
     await evaluate("history.back()");

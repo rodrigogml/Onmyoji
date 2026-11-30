@@ -1,4 +1,6 @@
 import { bindCodeCopy, renderMessageText } from './chat-format.js';
+import { bindComposerSize } from './chat-composer.js';
+import { bindConversationMenu } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -17,9 +19,15 @@ export function initializeChat(chat) {
     const dropOverlay = composer?.querySelector('[data-chat-drop-overlay]');
     const send = composer?.querySelector('[data-chat-send]');
     const status = chat.querySelector('[data-chat-status]');
+    const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
+    const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
+    const renameForm = chat.querySelector('[data-chat-rename-form]');
+    const renameInput = chat.querySelector('[data-chat-rename-input]');
+    const renameFeedback = chat.querySelector('[data-chat-rename-feedback]');
     if (!search || !searchEmpty || !title || !timeline || !composer || !input || !picker || !attach
         || !draftFiles || !voice || !voicePreview || !dropOverlay || !send || !status) return;
 
+    const resizeComposer = bindComposerSize(input);
     const media = window.matchMedia('(max-width: 820px)');
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
     const groups = new Map([...chat.querySelectorAll('[data-chat-group]')].map((group) => [group.dataset.chatGroup, group]));
@@ -39,6 +47,7 @@ export function initializeChat(chat) {
     let dragDepth = 0;
     let desktopFilesPreference = null;
     let desktopFilesOverlay = false;
+    let renameThread;
 
     function clone(name) {
         return chat.querySelector(`template[data-chat-${name}-template]`)?.content.firstElementChild?.cloneNode(true);
@@ -113,6 +122,7 @@ export function initializeChat(chat) {
         const wasOverlay = desktopFilesOverlay;
         const messageHadFocus = regions.get('messages')?.contains(document.activeElement);
         desktopFilesOverlay = desktopFilesOpen && chat.clientWidth <= 1060;
+        if (desktopFilesOverlay) closeConversationMenu();
         for (const [name, region] of regions) {
             region.inert = media.matches ? name !== selected
                 : (name === 'files' && !filesVisible) || (name === 'messages' && desktopFilesOverlay);
@@ -123,6 +133,7 @@ export function initializeChat(chat) {
 
     function showPanel(panel, focus = true) {
         if (!regions.has(panel)) return;
+        closeConversationMenu();
         chat.dataset.chatPanel = panel;
         syncRegions();
         if (media.matches && focus) regions.get(panel).focus({ preventScroll: true });
@@ -153,6 +164,7 @@ export function initializeChat(chat) {
     }
 
     function syncSend() {
+        resizeComposer();
         send.disabled = !active || active.draft.voice || (!input.value.trim() && active.draft.files.length === 0);
     }
 
@@ -178,6 +190,7 @@ export function initializeChat(chat) {
     }
 
     function activate(thread, navigate = true) {
+        closeConversationMenu();
         if (active && active !== thread) {
             active.draft.text = input.value;
             active.scroll = timeline.scrollTop;
@@ -337,6 +350,38 @@ export function initializeChat(chat) {
         dropOverlay.hidden = !dragging;
     }
 
+    const closeConversationMenu = bindConversationMenu(chat, {
+        rename: () => {
+            if (!active) return;
+            renameThread = active;
+            renameInput.value = threadTitle(active);
+            renameFeedback.hidden = true;
+            renameDialog.showModal();
+            renameInput.select();
+        },
+    });
+    renameForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!renameThread) return;
+        const name = renameInput.value.trim();
+        if (!name || [...name].length > 100) {
+            renameFeedback.textContent = 'Use de 1 a 100 caracteres para o título.';
+            renameFeedback.hidden = false;
+            return;
+        }
+        putText(renameThread.control, '[data-chat-thread-title]', name);
+        renameThread.isNew = false;
+        const pin = renameThread.row.querySelector('[data-chat-pin]');
+        pin?.setAttribute('aria-label', `Fixar conversa: ${name}`);
+        if (pin) pin.title = `${renameThread.row.hasAttribute('data-chat-pinned') ? 'Desafixar' : 'Fixar'} conversa: ${name}`;
+        if (active === renameThread) title.textContent = name;
+        filterThreads();
+        renameDialog.close();
+        announce('Conversa de demonstração renomeada.');
+    });
+    renameDialog.addEventListener('close', () => { renameThread = undefined; });
+    renameDialog.querySelector('[data-chat-rename-cancel]').addEventListener('click', () => renameDialog.close());
+
     for (const control of chat.querySelectorAll('[data-chat-thread]')) {
         const id = control.dataset.chatThread;
         registerThread(control, histories.get(id), filePanels.get(id));
@@ -344,6 +389,7 @@ export function initializeChat(chat) {
     const initial = [...threads.values()].find(({ control }) => control.getAttribute('aria-current') === 'true')
         ?? threads.values().next().value;
     if (!initial) return;
+    conversationMenu.disabled = false;
     initial.draft.text = input.value;
     filterThreads();
     activate(initial, false);

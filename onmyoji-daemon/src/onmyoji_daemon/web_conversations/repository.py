@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from contextlib import contextmanager
 import hashlib
 import hmac
@@ -25,6 +26,7 @@ MAX_SEARCH = 200
 MAX_PREVIEW = 180
 MAX_TEXT = 16_000
 MAX_REPLY = 64_000
+MAX_ACTIVITY = 4_000
 MAX_PAGE = 100
 MAX_HISTORY_BYTES = 512 * 1024
 MAX_CURSOR = 2**63 - 1
@@ -32,6 +34,9 @@ PUBLIC_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 PRINCIPAL = re.compile(r"[a-f0-9]{64}")
 CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({"cancelled", "empty_result", "input_not_sent", "outcome_unknown", "turn_failed", "turn_interrupted"})
+PUBLIC_ACTIVITY_KINDS = frozenset({"commentary", "reasoning_summary"})
+OMITTED = object()
+ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]
 
 
 class WebConversationError(RuntimeError):
@@ -89,15 +94,45 @@ def migrate_web_catalog(database: sqlite3.Connection) -> None:
         ON web_conversations(owner,pinned DESC,updated_at DESC,id DESC)""")
 
 
-_CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "preview")
-_CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,
+def migrate_web_execution_preferences(database: sqlite3.Connection) -> None:
+    """Inclui preferências Web sem alterar revisões ou reescrever turnos admitidos."""
+    columns = {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}
+    if "model" not in columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN model TEXT")
+    if "reasoning_effort" not in columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN reasoning_effort TEXT")
+    if "show_activity" not in columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN show_activity INTEGER NOT NULL DEFAULT 0 CHECK(show_activity IN (0,1))")
+    database.execute("""CREATE TABLE IF NOT EXISTS web_activity(
+        inbox_id TEXT PRIMARY KEY, item_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('commentary','reasoning_summary')),
+        text TEXT NOT NULL, updated_at REAL NOT NULL,
+        FOREIGN KEY(inbox_id) REFERENCES inbox_items(id)
+    )""")
+    database.execute("""CREATE TRIGGER IF NOT EXISTS clear_web_activity_after_execution
+        AFTER UPDATE OF state,user_cancelled ON execution_turns
+        WHEN NEW.conversation_id GLOB 'web:*' AND (NEW.state NOT IN ('active','interrupting') OR NEW.user_cancelled=1)
+        BEGIN
+            DELETE FROM web_activity WHERE inbox_id IN (
+                SELECT id FROM inbox_items WHERE origin='web' AND execution_id=NEW.execution_id
+            );
+        END""")
+
+
+_CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort", "show_activity", "preview")
+_CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(m.text) FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
-    m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
+    m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
+    a.kind,a.text,a.updated_at"""
 _MESSAGE_FROM = """FROM web_messages m
+    JOIN web_conversations w ON w.id=m.conversation_id
     JOIN inbox_items i ON i.id=m.inbox_id
     LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-    LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'"""
+    LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
+    LEFT JOIN web_activity a ON a.inbox_id=m.inbox_id AND m.role='user' AND w.show_activity=1
+        AND e.state IN ('active','interrupting') AND e.user_cancelled=0
+        AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id)"""
 
 
 def _validate_owner(owner: str) -> None:
@@ -122,6 +157,13 @@ def _validate_text(value: str, maximum: int, label: str) -> bytes:
         return value.encode("utf-8")
     except UnicodeEncodeError as error:
         raise WebConversationError("invalid_request", f"{label} contém caracteres inválidos.") from error
+
+
+def _validate_option(value: object, label: str) -> None:
+    if value is None or value is OMITTED:
+        return
+    if not isinstance(value, str) or not value.strip() or not value.isprintable():
+        raise WebConversationError("invalid_request", f"{label} inválido.")
 
 
 def _search_key(value: str) -> str:
@@ -165,7 +207,8 @@ def _failure(result: str | None) -> str:
 
 
 def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
-    identifier, sequence, role, text, state, failure, client_id, created, updated, input_state, execution_state, result, completed, cancelled, reply_id = row
+    (identifier, sequence, role, text, state, failure, client_id, created, updated, input_state,
+     execution_state, result, completed, cancelled, reply_id, activity_kind, activity_text, activity_at) = row
     if state not in {"completed", "failed"}:
         if cancelled or input_state in {"failed", "cancelled"}:
             state, failure = "failed", "cancelled" if cancelled or input_state == "cancelled" else _failure(result)
@@ -185,6 +228,8 @@ def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
         response["failure_code"] = failure
     if reply_id is not None:
         response["in_reply_to"] = reply_id
+    if state == "running" and activity_kind in PUBLIC_ACTIVITY_KINDS:
+        response["activity"] = {"kind": activity_kind, "text": activity_text, "updated_at": activity_at}
     return response
 
 
@@ -210,6 +255,7 @@ class WebConversationRepository:
     def _conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         result = dict(zip(_CATALOG_FIELDS, row))
         result["pinned"] = bool(result["pinned"])
+        result["show_activity"] = bool(result["show_activity"])
         return result
 
     def _owned(self, owner: str, identifier: str) -> tuple[Any, ...]:
@@ -239,7 +285,7 @@ class WebConversationRepository:
             self.db.execute("INSERT INTO conversations(chat_id,generation,updated_at) VALUES (?,0,?)", (gateway_id, now))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,auto_title)
                 VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title))
-        return self._conversation((identifier, title, now, now, 0, 1, None))
+        return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None))
 
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int) -> dict[str, Any]:
         _validate_owner(owner)
@@ -265,11 +311,16 @@ class WebConversationRepository:
         return {"conversations": [self._conversation(row) for row in rows[:limit]],
                 "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
 
-    def update_preferences(self, owner: str, conversation: str, *, revision: int,
-                           title: str | None, pinned: bool | None) -> dict[str, Any]:
+    def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,
+                           model: object, reasoning_effort: object, show_activity: object,
+                           resolve_options: ExecutionOptions | None) -> dict[str, Any]:
         if (type(revision) is not int or not 1 <= revision <= MAX_CURSOR
-                or (pinned is not None and type(pinned) is not bool) or (title is None and pinned is None)):
+                or (pinned is not None and type(pinned) is not bool)
+                or (show_activity is not OMITTED and type(show_activity) is not bool)
+                or (title is None and pinned is None and model is OMITTED and reasoning_effort is OMITTED and show_activity is OMITTED)):
             raise WebConversationError("invalid_request", "Preferências ou revisão inválidas.")
+        _validate_option(model, "Modelo")
+        _validate_option(reasoning_effort, "Esforço de raciocínio")
         if title is not None:
             _validate_text(title, MAX_TITLE, "Título")
             title = title.strip()
@@ -279,13 +330,29 @@ class WebConversationRepository:
             if revision != current["revision"]:
                 raise WebConversationError("revision_conflict", "As preferências da conversa mudaram.", current=current)
             previous_auto_title = bool(owned[-3])
+            values = {
+                "title": current["title"] if title is None else title,
+                "pinned": current["pinned"] if pinned is None else pinned,
+                "model": current["model"] if model is OMITTED else model,
+                "reasoning_effort": current["reasoning_effort"] if reasoning_effort is OMITTED else reasoning_effort,
+                "show_activity": current["show_activity"] if show_activity is OMITTED else show_activity,
+            }
+            if ((values["model"], values["reasoning_effort"]) != (current["model"], current["reasoning_effort"])
+                    and (values["model"] is not None or values["reasoning_effort"] is not None)):
+                if resolve_options is None:
+                    raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
+                resolve_options(values["model"], values["reasoning_effort"])
             auto_title = previous_auto_title and title is None
-            title = current["title"] if title is None else title
-            pinned = current["pinned"] if pinned is None else pinned
-            if (title, pinned, auto_title) != (current["title"], current["pinned"], previous_auto_title):
-                self.db.execute("UPDATE web_conversations SET title=?,title_search=?,pinned=?,auto_title=?,revision=revision+1 WHERE id=?",
-                                (title, _search_key(title), pinned, auto_title, conversation))
-                current.update(title=title, pinned=pinned, revision=revision + 1)
+            if auto_title != previous_auto_title or any(value != current[key] for key, value in values.items()):
+                self.db.execute("""UPDATE web_conversations SET title=:title,title_search=:title_search,pinned=:pinned,
+                    auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,show_activity=:show_activity,
+                    revision=revision+1 WHERE id=:id""", {**values, "title_search": _search_key(values["title"]),
+                    "auto_title": auto_title, "id": conversation})
+                if current["show_activity"] and not values["show_activity"]:
+                    self.db.execute("""DELETE FROM web_activity WHERE EXISTS (
+                        SELECT 1 FROM web_messages m WHERE m.inbox_id=web_activity.inbox_id AND m.conversation_id=? AND m.role='user'
+                    )""", (conversation,))
+                current.update(values, revision=revision + 1)
         return current
 
     def _message(self, conversation: str, message: str) -> dict[str, Any]:
@@ -333,20 +400,31 @@ class WebConversationRepository:
                 "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous}
 
-    def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int, global_limit: int) -> dict[str, Any]:
+    def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
+               global_limit: int, resolve_options: ExecutionOptions | None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
 
         _validate_id(client_message_id)
         fingerprint = hashlib.sha256(_validate_text(text, MAX_TEXT, "Mensagem")).hexdigest()
         with self._write():
-            auto_title, gateway_id, generation = self._owned(owner, conversation)[-3:]
+            owned = self._owned(owner, conversation)
+            auto_title, gateway_id, generation = owned[-3:]
             prior = self.db.execute("SELECT id,payload_hash FROM web_messages WHERE conversation_id=? AND client_message_id=?", (conversation, client_message_id)).fetchone()
             if prior:
                 if not hmac.compare_digest(prior[1], fingerprint):
                     raise WebConversationError("idempotency_conflict", "A solicitação já foi usada para outro conteúdo.")
                 return self._message(conversation, prior[0])
+            preferences = self._conversation(owned)
+            model, effort = preferences["model"], preferences["reasoning_effort"]
+            context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": True}
+            if resolve_options is not None:
+                actual_model, actual_effort = resolve_options(model, effort)
+                context["web_execution"] = {"model": actual_model, "reasoning_effort": actual_effort,
+                                            "show_activity": preferences["show_activity"]}
+            elif model is not None or effort is not None:
+                raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
             try:
-                inbox = self.store._enqueue(gateway_id, generation, text, [], {"source_trust": "AUTHORIZED_USER", "has_text": True},
+                inbox = self.store._enqueue(gateway_id, generation, text, [], context,
                                             source=f"{gateway_id}:{client_message_id}", route="queue", limit=limit,
                                             origin="web", global_limit=global_limit)
             except GatewayPersistenceError as error:
@@ -364,6 +442,33 @@ class WebConversationRepository:
             else:
                 self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, identifier)
+
+    def record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str) -> bool:
+        """Registra exclusivamente a última atualização pública de um turno Web em andamento."""
+        if (not isinstance(item_id, str) or not 1 <= len(item_id) <= 512
+                or not isinstance(kind, str) or kind not in PUBLIC_ACTIVITY_KINDS or not isinstance(text, str)):
+            return False
+        text = text.strip()
+        if len(text) > MAX_ACTIVITY:
+            text = text[: MAX_ACTIVITY - 1].rstrip() + "…"
+        try:
+            _validate_text(item_id, 512, "Item")
+            _validate_text(text, MAX_ACTIVITY, "Atividade")
+        except WebConversationError:
+            return False
+        with self._write():
+            cursor = self.db.execute("""INSERT INTO web_activity(inbox_id,item_id,kind,text,updated_at)
+                SELECT i.id,?,?,?,? FROM execution_turns e
+                JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web' AND i.state IN ('running','accepted')
+                JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
+                JOIN web_conversations w ON w.id=m.conversation_id AND w.show_activity=1
+                JOIN conversations c ON c.chat_id=w.gateway_id AND c.chat_id=e.conversation_id
+                WHERE e.execution_id=? AND e.state IN ('active','interrupting') AND e.turn_id IS NOT NULL
+                    AND e.user_cancelled=0 AND c.generation=e.generation AND i.generation=e.generation
+                ON CONFLICT(inbox_id) DO UPDATE SET item_id=excluded.item_id,kind=excluded.kind,
+                    text=excluded.text,updated_at=excluded.updated_at WHERE web_activity.item_id!=excluded.item_id""",
+                (item_id, kind, text, time.time(), execution_id))
+            return cursor.rowcount != 0
 
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "") -> None:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""

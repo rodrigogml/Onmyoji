@@ -95,9 +95,6 @@ class Settings:
     parallel: int
     instructions_file: str
     instructions_enabled: bool
-    owner_execution_preferences: bool
-    owner_allowed_models: tuple[str, ...]
-    owner_allowed_efforts: tuple[str, ...]
     app_server_enabled: bool
     app_server_idle_seconds: int
     max_attachment_bytes: int
@@ -165,8 +162,6 @@ class Settings:
         context_messages, context_age = int(limits.get("context_max_messages", 100)), int(limits.get("context_max_age_seconds", 7 * 24 * 3600))
         context_bytes, compact_interval = int(limits.get("context_max_bytes", 512 * 1024)), int(limits.get("context_compaction_message_interval", 16))
         if context_messages < 0 or context_age < 0 or not 64 * 1024 <= context_bytes < 4 * 1024 * 1024 or compact_interval < 0: raise ValueError("Telegram context window limits are invalid")
-        permitted_models = tuple(dict.fromkeys(str(value).strip() for value in agent.get("owner_allowed_models", []) if isinstance(value, str) and value.strip())) or (str(system.get("model") or ""),)
-        permitted_efforts = tuple(dict.fromkeys(str(value).strip() for value in agent.get("owner_allowed_reasoning_efforts", []) if isinstance(value, str) and value.strip())) or (str(system.get("model_reasoning_effort") or "medium"),)
         enabled, voice_profile = bool(voice.get("enabled", False)), str(voice.get("eccovox_profile") or "")
         outbound_media = bool(telegram.get("agent_outbound_media", voice.get("agent_outbound_media", False)))
         requested_format, voice_text, auto_off = str(voice.get("response_format") or "mp3").casefold(), int(voice.get("max_text_characters") or 3500), int(voice.get("auto_off_minutes") or 15)
@@ -186,7 +181,7 @@ class Settings:
                         raise ValueError("TOTP habilitado exige senhas real e falsa existentes no vault MCP.")
             except CredentialError as error:
                 raise ValueError("Não foi possível validar as senhas TOTP no vault MCP.") from error
-        value = cls(root, data_dir, profile, entry, project, str(system.get("executable") or "codex"), str(system.get("model") or ""), str(system.get("model_reasoning_effort") or "medium"), str(system.get("sandbox_mode") or "workspace-write"), str(system.get("approval_policy") or "never"), int(telegram.get("poll_timeout_seconds") or 30), int(agent.get("turn_timeout_seconds") or 900), max(1, int(agent.get("max_parallel_conversations") or 1)), str(instructions.get("shikigami_file") or "instructions.md"), bool(instructions.get("enabled", True)), bool(agent.get("owner_execution_preferences", True)), permitted_models, permitted_efforts, bool(app_server.get("enabled", False)), idle, per_file, batch, max(1, pending), retained, output_bytes, output_count, context_messages, context_age, context_bytes, compact_interval, enabled, voice_profile, str(voice.get("language") or ""), str(voice.get("voice") or ""), float(voice.get("speed") or 1.0), voice_format, voice_text, auto_off, bool(voice.get("fallback_to_text", True)), outbound_media, bool(totp.get("enabled", False)), bool(telegram.get("default_share_thoughts", True)), bool(telegram.get("default_delete_thoughts", True)))
+        value = cls(root, data_dir, profile, entry, project, str(system.get("executable") or "codex"), str(system.get("model") or ""), str(system.get("model_reasoning_effort") or "medium"), str(system.get("sandbox_mode") or "workspace-write"), str(system.get("approval_policy") or "never"), int(telegram.get("poll_timeout_seconds") or 30), int(agent.get("turn_timeout_seconds") or 900), max(1, int(agent.get("max_parallel_conversations") or 1)), str(instructions.get("shikigami_file") or "instructions.md"), bool(instructions.get("enabled", True)), bool(app_server.get("enabled", False)), idle, per_file, batch, max(1, pending), retained, output_bytes, output_count, context_messages, context_age, context_bytes, compact_interval, enabled, voice_profile, str(voice.get("language") or ""), str(voice.get("voice") or ""), float(voice.get("speed") or 1.0), voice_format, voice_text, auto_off, bool(voice.get("fallback_to_text", True)), outbound_media, bool(totp.get("enabled", False)), bool(telegram.get("default_share_thoughts", True)), bool(telegram.get("default_delete_thoughts", True)))
         user_roles_enabled = telegram.get("user_roles_enabled", False)
         if type(user_roles_enabled) is not bool:
             raise ValueError("user_roles_enabled deve ser booleano.")
@@ -1229,7 +1224,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         detail = str(error).casefold()
         return any(fragment in detail for fragment in ("thread not found", "unknown thread", "no such thread", "thread does not exist", "invalid thread id"))
 
-    def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int) -> str:
+    def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
         bundle = self.instructions.compose(identity=self.identity, telegram=False)
         contract = f"{bundle.baseline_hash}:web-text-v1"
@@ -1239,8 +1234,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             "developerInstructions": bundle.text + "\n\n[WEB — CONVERSA]\nEntregue a resposta ao operador desta conversa na mensagem final. Novas entradas aguardam na fila.",
             "dynamicTools": [],
         }
-        if self.settings.model:
-            params["model"] = self.settings.model
+        if model:
+            params["model"] = model
         with self.database_lock:
             row = self.database.execute(
                 "SELECT codex_thread_id FROM conversations WHERE chat_id=? AND generation=?", (conversation, generation)
@@ -1959,46 +1954,66 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         with self.database_lock:
             self.database.execute("INSERT OR IGNORE INTO conversations(chat_id, updated_at, share_thoughts, delete_thoughts) VALUES (?, ?, ?, ?)", (str(chat_id), time.time(), self.settings.default_share_thoughts, self.settings.default_delete_thoughts)); self.database.commit()
             row = self.database.execute("SELECT share_thoughts, delete_thoughts, reply_mode, voice_expires_at, owner_model, owner_effort FROM conversations WHERE chat_id=?", (str(chat_id),)).fetchone()
-        return {"share_thoughts": bool(row[0]), "delete_thoughts": bool(row[1]), "reply_mode": str(row[2] or "text"), "voice_expires_at": row[3], "owner_model": str(row[4] or ""), "owner_effort": str(row[5] or "")} if row else {"share_thoughts": True, "delete_thoughts": True, "reply_mode": "text", "voice_expires_at": None, "owner_model": "", "owner_effort": ""}
+        share, delete, mode, expires, model, effort = row or (True, True, "text", None, None, None)
+        return {"share_thoughts": bool(share), "delete_thoughts": bool(delete), "reply_mode": mode or "text",
+                "voice_expires_at": expires, "owner_model": model or "", "owner_effort": effort}
 
     def _execution_preferences(self, chat_id: int) -> tuple[str, str]:
         settings = self._conversation_settings(chat_id)
-        model = settings["owner_model"] if self.settings.owner_execution_preferences and settings["owner_model"] in self.settings.owner_allowed_models else self.settings.model
-        effort = settings["owner_effort"] if self.settings.owner_execution_preferences and settings["owner_effort"] in self.settings.owner_allowed_efforts else self.settings.effort
+        model = settings["owner_model"] or self.settings.model
+        effort = self.settings.effort if settings["owner_effort"] is None else settings["owner_effort"]
         return model, effort
 
     def _config_execution_choices(self, session: dict[str, Any], settings: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """Retorna escolhas estáticas ou o catálogo já confirmado para esta sessão."""
-        models = tuple(session.get("models") or self.settings.owner_allowed_models)
-        configured = str(settings.get("owner_model") or "")
-        selected = configured if configured in models else (models[0] if models else "")
-        efforts_by_model = session.get("efforts_by_model")
-        efforts = tuple(efforts_by_model.get(selected, ()) if isinstance(efforts_by_model, dict) else self.settings.owner_allowed_efforts)
-        return models, efforts
+        """Seleciona os esforços que o Codex anunciou para o modelo vigente."""
+        model = settings["owner_model"] or self.settings.model
+        return session.get("models", ()), session.get("efforts_by_model", {}).get(model, ())
+
+    def _execution_model_catalog(self, *, timeout: float = 25) -> dict[str, tuple[tuple[str, ...], str]]:
+        """Obtém todos os modelos visíveis e os esforços anunciados pelo App Server atual."""
+        client = self._app_client()
+        deadline = time.monotonic() + timeout
+        params = {"limit": 100, "includeHidden": False}
+        cursors = set()
+        catalogue: dict[str, tuple[tuple[str, ...], str]] = {}
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CodexProtocolError("O catálogo de modelos não pôde ser concluído no prazo.")
+            response = client.request("model/list", dict(params), timeout=remaining)
+            data = response.get("data")
+            if not isinstance(data, list):
+                raise CodexProtocolError("O Codex não retornou uma lista de modelos válida.")
+            for entry in data:
+                if not isinstance(entry, dict) or entry.get("hidden") is True:
+                    continue
+                identifier = entry.get("model", entry.get("id", ""))
+                if not isinstance(identifier, str) or not identifier.strip():
+                    continue
+                raw_efforts = entry.get("supportedReasoningEfforts", [])
+                if not isinstance(raw_efforts, list):
+                    continue
+                efforts = tuple(dict.fromkeys(item["reasoningEffort"].strip() for item in raw_efforts
+                                if isinstance(item, dict) and isinstance(item.get("reasoningEffort"), str)
+                                and item["reasoningEffort"].strip()))
+                default = entry.get("defaultReasoningEffort")
+                catalogue[identifier.strip()] = (efforts, default if default in efforts else (efforts[0] if efforts else ""))
+            cursor = response.get("nextCursor")
+            if cursor is None or cursor == "":
+                return catalogue
+            if not isinstance(cursor, str) or cursor in cursors:
+                raise CodexProtocolError("O Codex não retornou um cursor de catálogo válido.")
+            cursors.add(cursor)
+            params["cursor"] = cursor
 
     def _refresh_config_model_catalog(self, session: dict[str, Any]) -> None:
-        """Consulta o App Server uma vez e só publica modelos visíveis e autorizados."""
-        response = self._app_client().request("model/list", {"limit": 100, "includeHidden": False}, timeout=25)
-        data = response.get("data")
-        if not isinstance(data, list):
-            raise CodexProtocolError("O Codex não retornou uma lista de modelos válida.")
-        allowed_models = set(self.settings.owner_allowed_models)
-        allowed_efforts = set(self.settings.owner_allowed_efforts)
-        models: list[str] = []
-        efforts_by_model: dict[str, tuple[str, ...]] = {}
-        for entry in data:
-            if not isinstance(entry, dict) or entry.get("hidden") is True:
-                continue
-            model = entry.get("model", entry.get("id", ""))
-            if not isinstance(model, str) or not model.strip() or model.strip() not in allowed_models:
-                continue
-            raw_efforts = entry.get("supportedReasoningEfforts", [])
-            efforts = tuple(dict.fromkeys(str(item.get("reasoningEffort")).strip() for item in raw_efforts if isinstance(item, dict) and isinstance(item.get("reasoningEffort"), str) and str(item["reasoningEffort"]).strip() in allowed_efforts)) if isinstance(raw_efforts, list) else ()
-            if efforts:
-                models.append(model.strip()); efforts_by_model[model.strip()] = efforts
-        if not models:
-            raise CodexProtocolError("Nenhum modelo permitido pelo setup está disponível para a conta atual do Codex.")
-        session["models"] = tuple(dict.fromkeys(models)); session["efforts_by_model"] = efforts_by_model
+        """Publica os modelos confirmados para a sessão do menu Telegram."""
+        catalogue = self._execution_model_catalog()
+        if not catalogue:
+            raise CodexProtocolError("Nenhum modelo visível está disponível para a conta atual do Codex.")
+        session["models"] = tuple(catalogue)
+        session["efforts_by_model"] = {model: efforts for model, (efforts, _default) in catalogue.items()}
+        session["default_efforts_by_model"] = {model: default for model, (_efforts, default) in catalogue.items()}
 
     def _render_config(self, chat_id: int, token: str, session: dict[str, Any], settings: dict[str, Any], page: str | bool) -> None:
         """Renderiza somente o controle da geração vigente, sem I/O sob mutex DB."""
@@ -2021,9 +2036,12 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise DeliverySuppressed("O controle pertence a uma geração encerrada.")
         models, efforts = self._config_execution_choices(session, settings)
         effective = dict(settings)
-        if effective.get("owner_model") not in models: effective["owner_model"] = ""
-        if effective.get("owner_effort") not in efforts: effective["owner_effort"] = ""
-        text, keyboard = self._config_keyboard(token, effective, page, self.settings.voice_enabled, self.settings.owner_execution_preferences, models, efforts)
+        effective["owner_model"] = settings["owner_model"] or self.settings.model
+        effective["owner_effort"] = self.settings.effort if settings["owner_effort"] is None else settings["owner_effort"]
+        if page == "efforts":
+            session["effort_model"] = effective["owner_model"]
+        text, keyboard = self._config_keyboard(token, effective, page, self.settings.voice_enabled, models, efforts,
+                                               model_page=session.get("model_page", 0))
         assert self.api
         if not current():
             invalidate(previous)
@@ -2065,25 +2083,37 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._record_error(notify_error); self._diagnostic("config.error_notification_failed", conversation=str(chat_id), action=action, error=_telegram_error_detail(notify_error))
 
     @staticmethod
-    def _config_keyboard(token: str, settings: dict[str, Any], thoughts: bool = False, voice_available: bool = False, execution_available: bool = False, allowed_models: tuple[str, ...] = (), allowed_efforts: tuple[str, ...] = ()) -> tuple[str, dict[str, Any]]:
+    def _config_keyboard(token: str, settings: dict[str, Any], thoughts: bool | str = False, voice_available: bool = False, models: tuple[str, ...] = (), efforts: tuple[str, ...] = (), *, model_page: int = 0) -> tuple[str, dict[str, Any]]:
         if not thoughts:
             rows = [[{"text": "💭 Pensamentos", "callback_data": f"cfg:{token}:thoughts"}]]
             if voice_available: rows.append([{"text": ("🔊 Respostas em áudio" if settings["reply_mode"] == "audio" else "💬 Respostas em texto"), "callback_data": f"cfg:{token}:audio"}])
-            if execution_available: rows.append([{"text": "⚙️ Execução", "callback_data": f"cfg:{token}:execution"}])
+            rows.append([{"text": "⚙️ Execução", "callback_data": f"cfg:{token}:execution"}])
             rows.append([{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]); return "Configurações do bot", {"inline_keyboard": rows}
         if thoughts == "execution":
-            model = settings["owner_model"] or allowed_models[0]; effort = settings["owner_effort"] or allowed_efforts[0]
+            model = settings["owner_model"] or "Padrão do Codex"
+            effort = settings["owner_effort"] or "Padrão do modelo"
             return "Configurações › Execução", {"inline_keyboard": [[{"text": f"Modelo: {model}", "callback_data": f"cfg:{token}:models"}], [{"text": f"Raciocínio: {effort}", "callback_data": f"cfg:{token}:efforts"}], [{"text": "↺ Padrão do setup", "callback_data": f"cfg:{token}:execution-reset"}], [{"text": "‹ Voltar", "callback_data": f"cfg:{token}:back"}], [{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]]}
         if thoughts == "models_loading":
             return "Configurações › Execução", {"inline_keyboard": [[{"text": "⌛ Consultando modelos disponíveis no Codex…", "callback_data": f"cfg:{token}:models-loading"}], [{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]]}
         if thoughts == "models":
-            selected = settings["owner_model"] or allowed_models[0]
-            rows = [[{"text": f"{'✓ ' if model == selected else ''}{model}", "callback_data": f"cfg:{token}:model-{index}"}] for index, model in enumerate(allowed_models)]
+            start = model_page * 16
+            rows = [[{"text": f"{'✓ ' if model == settings['owner_model'] else ''}{model}", "callback_data": f"cfg:{token}:model-{index}"}]
+                    for index, model in enumerate(models[start:start + 16], start)]
+            navigation = []
+            if start:
+                navigation.append({"text": "‹ Anteriores", "callback_data": f"cfg:{token}:page-{model_page - 1}"})
+            if start + 16 < len(models):
+                navigation.append({"text": "Próximos ›", "callback_data": f"cfg:{token}:page-{model_page + 1}"})
+            if navigation:
+                rows.append(navigation)
             return "Configurações › Execução › Modelo", {"inline_keyboard": rows + [[{"text": "‹ Voltar", "callback_data": f"cfg:{token}:execution"}], [{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]]}
         if thoughts == "efforts":
-            selected = settings["owner_effort"] or allowed_efforts[0]
-            rows = [[{"text": f"{'✓ ' if effort == selected else ''}{effort}", "callback_data": f"cfg:{token}:effort-{index}"}] for index, effort in enumerate(allowed_efforts)]
-            return "Configurações › Execução › Raciocínio", {"inline_keyboard": rows + [[{"text": "‹ Voltar", "callback_data": f"cfg:{token}:execution"}], [{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]]}
+            selected = settings["owner_effort"]
+            rows = [[{"text": f"{'✓ ' if effort == selected else ''}{effort}", "callback_data": f"cfg:{token}:effort-{index}"}] for index, effort in enumerate(efforts)]
+            title = "Configurações › Execução › Raciocínio"
+            if not efforts:
+                title += "\nO Codex não oferece ajuste de esforço para este modelo."
+            return title, {"inline_keyboard": rows + [[{"text": "‹ Voltar", "callback_data": f"cfg:{token}:execution"}], [{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]]}
         shared, deleted = ("☑" if settings["share_thoughts"] else "☐"), ("☑" if settings["delete_thoughts"] else "☐")
         return "Configurações › Pensamentos", {"inline_keyboard": [[{"text": f"{shared} Compartilha Pensamentos", "callback_data": f"cfg:{token}:share"}], [{"text": f"{deleted} Excluir Pensamentos", "callback_data": f"cfg:{token}:delete"}], [{"text": "‹ Voltar", "callback_data": f"cfg:{token}:back"}], [{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]]}
 
@@ -2096,7 +2126,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if incoming_generation is not None and incoming_generation != generation: return
             settings = self._conversation_settings(chat_id)
         token = secrets.token_urlsafe(8)
-        text, keyboard = self._config_keyboard(token, settings, voice_available=self.settings.voice_enabled, execution_available=self.settings.owner_execution_preferences, allowed_models=self.settings.owner_allowed_models, allowed_efforts=self.settings.owner_allowed_efforts)
+        text, keyboard = self._config_keyboard(token, settings, voice_available=self.settings.voice_enabled)
         started = time.monotonic()
         sent = self._ephemeral(chat_id, text, 180, reply_markup=keyboard)
         self._diagnostic("menu.publish", stage="config", duration_ms=int((time.monotonic() - started) * 1000))
@@ -2144,7 +2174,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             invalidate()
             self._diagnostic("config.close", conversation=str(chat_id), message_id=session["message_id"])
             return True
-        if action not in {"thoughts", "share", "delete", "back", "audio", "execution", "models", "efforts", "model", "effort", "execution-reset"} and not action.startswith(("model-", "effort-")):
+        if action == "models-loading": return True
+        if action not in {"thoughts", "share", "delete", "back", "audio", "execution", "models", "efforts", "model", "effort", "execution-reset"} and not action.startswith(("page-", "model-", "effort-")):
             self._close_config_with_error(chat_id, token, session, action, "Opção de configuração inválida."); return True
         try:
             settings = self._conversation_settings(chat_id)
@@ -2158,45 +2189,52 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 column = "share_thoughts" if action == "share" else "delete_thoughts"
                 mutate(f"UPDATE conversations SET {column} = NOT {column}, updated_at=? WHERE chat_id=?", (time.time(), str(chat_id)))
                 settings, page = self._conversation_settings(chat_id), True
-            elif action.startswith(("model-", "effort-")):
-                if not self.settings.owner_execution_preferences: raise ValueError("Preferências de execução não estão liberadas pelo setup.")
-                prefix, _, raw_index = action.partition("-"); models, efforts = self._config_execution_choices(session, settings); permitted = models if prefix == "model" else efforts
-                try: index = int(raw_index)
-                except ValueError: index = -1
-                if not 0 <= index < len(permitted): raise ValueError("A opção escolhida não pertence mais ao catálogo atual do Codex.")
-                column = "owner_model" if prefix == "model" else "owner_effort"
-                mutate(f"UPDATE conversations SET {column}=?, updated_at=? WHERE chat_id=?", (permitted[index], time.time(), str(chat_id)))
+            elif action == "execution-reset":
+                mutate("UPDATE conversations SET owner_model=NULL,owner_effort=NULL,updated_at=? WHERE chat_id=?", (time.time(), str(chat_id)))
                 settings, page = self._conversation_settings(chat_id), "execution"
-            elif action == "model":
-                if not self.settings.owner_execution_preferences: raise ValueError("Preferências de execução não estão liberadas pelo setup.")
-                permitted, _efforts = self._config_execution_choices(session, settings)
-                if not permitted: raise ValueError("Não há modelos permitidos pelo setup.")
-                selected = str(settings["owner_model"] or ""); value = permitted[(permitted.index(selected) + 1) % len(permitted)] if selected in permitted else permitted[0]
-                mutate("UPDATE conversations SET owner_model=?, updated_at=? WHERE chat_id=?", (value, time.time(), str(chat_id)))
-                settings, page = self._conversation_settings(chat_id), "execution"
-            elif action == "models":
-                if not self.settings.owner_execution_preferences: raise ValueError("Preferências de execução não estão liberadas pelo setup.")
-                if isinstance(self.api, TelegramApi):
+            elif action in {"models", "efforts", "model", "effort"} or action.startswith(("page-", "model-", "effort-")):
+                if action in {"models", "efforts", "model", "effort"}:
                     self._render_config(chat_id, token, session, settings, "models_loading")
                     self._refresh_config_model_catalog(session)
                     if not current(): raise DeliverySuppressed("A conversa foi reiniciada durante a consulta de modelos.")
                     settings = self._conversation_settings(chat_id)
-                page = "models"
-            elif action in {"effort", "execution-reset"}:
-                if not self.settings.owner_execution_preferences: raise ValueError("Preferências de execução não estão liberadas pelo setup.")
-                if action == "execution-reset":
-                    mutate("UPDATE conversations SET owner_model=NULL, owner_effort=NULL, updated_at=? WHERE chat_id=?", (time.time(), str(chat_id)))
+                models, efforts = self._config_execution_choices(session, settings)
+                if action in {"models", "efforts"}:
+                    session["model_page"] = 0
+                    page = action
+                elif action.startswith("page-"):
+                    index = int(action.removeprefix("page-"))
+                    if not 0 <= index * 16 < len(models): raise ValueError("Página do catálogo inválida.")
+                    session["model_page"] = index
+                    page = "models"
                 else:
-                    _models, permitted = self._config_execution_choices(session, settings)
-                    if not permitted: raise ValueError("O modelo atual não possui esforços de raciocínio permitidos pelo setup.")
-                    selected = str(settings["owner_effort"] or ""); value = permitted[(permitted.index(selected) + 1) % len(permitted)] if selected in permitted else permitted[0]
-                    mutate("UPDATE conversations SET owner_effort=?, updated_at=? WHERE chat_id=?", (value, time.time(), str(chat_id)))
-                settings, page = self._conversation_settings(chat_id), "execution"
+                    field, _, raw_index = action.partition("-")
+                    choices = models if field == "model" else efforts
+                    if not choices: raise ValueError("O Codex não anunciou opções para esta seleção.")
+                    selected = settings["owner_model" if field == "model" else "owner_effort"]
+                    if raw_index:
+                        index = int(raw_index)
+                        if not 0 <= index < len(choices): raise ValueError("Esta opção não pertence ao catálogo em exibição.")
+                    else:
+                        index = (choices.index(selected) + 1) % len(choices) if selected in choices else 0
+                    choice = choices[index]
+                    if field == "model":
+                        compatible = session["efforts_by_model"][choice]
+                        effort = settings["owner_effort"] or self.settings.effort
+                        if effort not in compatible:
+                            effort = session["default_efforts_by_model"][choice]
+                        mutate("UPDATE conversations SET owner_model=?,owner_effort=?,updated_at=? WHERE chat_id=?",
+                               (choice, effort, time.time(), str(chat_id)))
+                    else:
+                        model = settings["owner_model"] or self.settings.model
+                        if raw_index and model != session.get("effort_model"):
+                            raise ValueError("O modelo foi alterado. Reabra a seleção de raciocínio.")
+                        mutate("UPDATE conversations SET owner_effort=?,updated_at=? WHERE chat_id=? AND COALESCE(owner_model,'')=?",
+                               (choice, time.time(), str(chat_id), settings["owner_model"]))
+                    settings, page = self._conversation_settings(chat_id), "execution"
             else:
-                page = "execution" if action == "execution" else action if action in {"thoughts", "efforts"} else False
+                page = "execution" if action == "execution" else action if action == "thoughts" else False
             if not current(): raise DeliverySuppressed("A geração do controle já foi encerrada.")
-            models, efforts = self._config_execution_choices(session, settings)
-            if page in {"execution", "models", "efforts"} and (not models or not efforts): raise ValueError("A configuração de execução não possui modelo e esforço permitidos. Corrija-a no setup do Telegram.")
             self._render_config(chat_id, token, session, settings, page)
             _telegram_chat_id, topic_values = self._telegram_address(str(chat_id))
             self._diagnostic("config.rendered", conversation=str(chat_id), generation=generation, action=action, message_id=session["message_id"], route="direct" if "direct_messages_topic_id" in topic_values else "thread" if "message_thread_id" in topic_values else "chat")

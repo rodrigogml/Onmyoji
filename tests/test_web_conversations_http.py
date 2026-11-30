@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import ssl
 import threading
+from types import SimpleNamespace
 import urllib.error
 from urllib.parse import urlencode
 import urllib.request
@@ -69,6 +70,22 @@ def gateway_for(root):
     (service / "config.toml").write_text('schema_version=1\n[telegram]\nvault_profile="fixture"\ntoken_entry="fixture"\n',
                                          encoding="utf-8")
     return Gateway(Settings.load(root, service))
+
+
+def install_model_catalog(gateway, monkeypatch):
+    def model_list(method, params, **_kwargs):
+        assert method == "model/list"
+        if params.get("cursor") == "next-model-page":
+            return {"data": [{"model": "sem-esforco", "supportedReasoningEfforts": []}]}
+        return {"nextCursor": "next-model-page", "data": [
+            {"model": "fixture", "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [{"reasoningEffort": "medium"}, {"reasoningEffort": "high"}]},
+            {"model": "rapido", "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}]},
+            {"model": "indisponivel", "hidden": True, "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]},
+        ]}
+
+    monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=model_list))
 
 
 def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeypatch):
@@ -135,6 +152,7 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
     shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    install_model_catalog(gateway, monkeypatch)
     create_admin(php, tmp_path)
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     certificate, key = tls_certificate(tmp_path)
@@ -148,21 +166,42 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
         with panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process):
             csrf = csrf_from(sign_in(browser, url, server=process))
             catalog = "/api/conversations"
+            options = f"{catalog}/options"
+            assert request(guest, url, options)[0] == 401
+            assert request(browser, url, options, {}, csrf=csrf) == (405, {"error": {"code": "method_not_allowed"}})
+            assert request(browser, url, options + "?limit=1")[0] == 400
+            status, execution_options = request(browser, url, options)
+            assert status == 200
+            assert execution_options == {
+                "editable": True, "available": True,
+                "defaults": {"model": "fixture", "reasoning_effort": gateway.settings.effort},
+                "models": [
+                    {"id": "fixture", "reasoning_efforts": ["medium", "high"], "default_reasoning_effort": "medium"},
+                    {"id": "rapido", "reasoning_efforts": ["low"], "default_reasoning_effort": "low"},
+                    {"id": "sem-esforco", "reasoning_efforts": [], "default_reasoning_effort": ""},
+                ],
+            }
             first = request(browser, url, catalog, {"title": "Plano de execução"}, csrf=csrf)[1]["conversation"]
             second = request(browser, url, catalog, {"title": "Outra conversa"}, csrf=csrf)[1]["conversation"]
             resource = f"{catalog}/{first['id']}"
-            preferences = {"revision": first["revision"], "title": "Decisão técnica", "pinned": True}
+            assert first["model"] is None and first["reasoning_effort"] is None and first["show_activity"] is False
+            preferences = {"revision": first["revision"], "title": "Decisão técnica", "pinned": True,
+                           "model": "rapido", "reasoning_effort": "low", "show_activity": True}
             assert request(guest, url, resource, preferences, method="PATCH", csrf=csrf)[0] == 401
             assert request(browser, url, resource, preferences, method="PATCH")[0] == 403
             assert request(browser, url, resource, preferences, method="PATCH", csrf=csrf,
                            headers={"Origin": "https://outro.exemplo"})[0] == 403
             assert request(browser, url, resource, dict(preferences, pinned=1), method="PATCH", csrf=csrf)[0] == 400
+            assert request(browser, url, resource, dict(preferences, reasoning_effort="high"), method="PATCH", csrf=csrf) == (
+                400, {"error": {"code": "invalid_execution_preferences"}},
+            )
             assert request(browser, url, resource)[0] == 405
             assert request(browser, url, catalog, preferences, method="PATCH", csrf=csrf)[0] == 405
             status, body = request(browser, url, resource, preferences, method="PATCH", csrf=csrf, headers={"Origin": url})
             assert status == 200
             current = body["conversation"]
             assert current["pinned"] is True and current["title"] == preferences["title"]
+            assert current["model"] == "rapido" and current["reasoning_effort"] == "low" and current["show_activity"] is True
             assert current["revision"] == first["revision"] + 1
             assert request(browser, url, resource, preferences, method="PATCH", csrf=csrf) == (
                 409, {"error": {"code": "revision_conflict"}, "conversation": current},
@@ -192,6 +231,16 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             assert incremental["next_cursor"] == latest["next_cursor"]
             assert request(browser, url, f"{history}?after=1&before=2")[0] == 400
 
+            reset = {"revision": current["revision"], "model": None, "reasoning_effort": None, "show_activity": False}
+            status, reset_body = request(browser, url, resource, reset, method="PATCH", csrf=csrf)
+            assert status == 200
+            restored = reset_body["conversation"]
+            assert restored["model"] is None and restored["reasoning_effort"] is None and restored["show_activity"] is False
+            queued = gateway.store.next_input("web:" + first["id"], 0)
+            assert json.loads(queued["turn_context"])["web_execution"] == {
+                "model": "rapido", "reasoning_effort": "low", "show_activity": True,
+            }
+
             assert request(browser, url, catalog, {"title": None}, csrf=csrf)[0] == 400
             status, created = request(browser, url, catalog, {}, csrf=csrf)
             assert status == 201 and created["conversation"]["title"] == "Nova conversa"
@@ -201,6 +250,10 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             assert request(browser, url, automatic_history, payload, csrf=csrf)[0] == 202
             renamed = request(browser, url, automatic_history)[1]["conversation"]
             assert renamed["title"] == "Primeiro passo" and renamed["revision"] == automatic["revision"] + 1
+            inherited = gateway.store.next_input("web:" + automatic["id"], 0)
+            assert json.loads(inherited["turn_context"])["web_execution"] == {
+                "model": "fixture", "reasoning_effort": gateway.settings.effort, "show_activity": False,
+            }
 
             endpoint = json.loads((tmp_path / ENDPOINT).read_text(encoding="utf-8"))
             link = http.client.HTTPConnection("127.0.0.1", endpoint["port"], timeout=5)

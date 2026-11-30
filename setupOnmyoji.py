@@ -3317,13 +3317,11 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                 instruction_file = str(daemon_instructions.get("shikigami_file") or "instructions.md")
             except (OSError, tomllib.TOMLDecodeError, AttributeError, TypeError, ValueError):
                 app_server_enabled, app_server_idle, instruction_file = False, 1800, "instructions.md"
-            agent_preferences = telegram_settings.get("agent", {}) if "telegram_settings" in locals() and isinstance(telegram_settings.get("agent", {}), dict) else {}
-            owner_preferences = bool(agent_preferences.get("owner_execution_preferences", True)); owner_models = ";".join(str(value) for value in agent_preferences.get("owner_allowed_models", []) if isinstance(value, str)); owner_efforts = ";".join(str(value) for value in agent_preferences.get("owner_allowed_reasoning_efforts", []) if isinstance(value, str))
             title, subtitle = {
                 "gateway": ("Gateway Telegram", "Ativação e teste da conexão com o bot"),
                 "credential": ("Credencial do bot", "KeePass Vault e autenticação protegida"),
                 "app-server": ("Codex App Server", "Conversa persistente e teste controlado do agente"),
-                "owners": ("Owners e comandos", "Pareamento, comandos privados e preferências"),
+                "owners": ("Owners e comandos", "Pareamento e comandos privados"),
                 "security": ("Segurança e instruções", "TOTP e instruções particulares do Shikigami"),
                 "media": ("Arquivos e fotos do agente", "Permissão do gateway Telegram para mídia de saída"),
             }[section]
@@ -3341,7 +3339,6 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             elif section == "owners":
                 item("1.", "Parear owner", "Exige gateway em execução")
                 item("2.", "Atualizar comandos privados", "Regrava e confirma comandos de cada owner")
-                item("3.", "Preferências de execução do owner", "Habilitadas" if owner_preferences else "Desabilitadas")
             elif section == "security":
                 item("1.", "Desabilitar TOTP" if totp_enabled else "Configurar e habilitar TOTP")
                 item("2.", "Instruções do Shikigami", instruction_file)
@@ -3354,7 +3351,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                 "gateway": {"1": "1", "2": "3"},
                 "credential": {"1": "2", "2": "3"},
                 "app-server": {"1": "7", "2": "9", "3": "10"},
-                "owners": {"1": "4", "2": "8", "3": "12"},
+                "owners": {"1": "4", "2": "8"},
                 "security": {"1": "6", "2": "13"},
                 "media": {"1": "14"},
             }[section]
@@ -3464,13 +3461,6 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                 except ValueError: result(False, "Informe um número inteiro de minutos."); continue
                 changed = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-app-server", "--idle-timeout", str(minutes * 60)], quiet=True)
                 result(changed.returncode == 0, (changed.stdout or changed.stderr).strip())
-                if changed.returncode == 0: offer_restart()
-            elif choice == "12":
-                enabled = prompt(f"Permitir que o owner escolha modelo e raciocínio por conversa? [{'S' if owner_preferences else 'n'}]: ").strip().casefold() or ("s" if owner_preferences else "n")
-                models = prompt(f"Modelos permitidos, separados por ; (vazio = padrão do setup) [{owner_models}]: ").strip() or owner_models
-                efforts = prompt(f"Esforços permitidos, separados por ; (vazio = padrão do setup) [{owner_efforts}]: ").strip() or owner_efforts
-                arguments = [sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-owner-execution-preferences", "--models", models, "--efforts", efforts] + (["--disabled"] if enabled != "s" else [])
-                changed = command(arguments, quiet=True); result(changed.returncode == 0, (changed.stdout or changed.stderr).strip())
                 if changed.returncode == 0: offer_restart()
             elif choice == "13":
                 status = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "instructions-status"], quiet=True)

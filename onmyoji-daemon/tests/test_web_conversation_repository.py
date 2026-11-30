@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import sqlite3
 import threading
 import time
@@ -10,7 +11,9 @@ import pytest
 
 from onmyoji_daemon.telegram_persistence import GatewayStore, SCHEMA_VERSION
 from onmyoji_daemon.web_conversations import repository
-from onmyoji_daemon.web_conversations.repository import DEFAULT_TITLE, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError
+from onmyoji_daemon.web_conversations.repository import (
+    DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
+)
 
 
 OWNER = "a" * 64
@@ -42,10 +45,19 @@ def reserve_message(store, conversation):
     return inbox, store.reserve(gateway_id, 0, inbox, 30)
 
 
+def remove_v9_schema(db):
+    db.execute("DROP TRIGGER clear_web_activity_after_execution")
+    db.execute("DROP TABLE web_activity")
+    for name in ("model", "reasoning_effort", "show_activity"):
+        db.execute(f"ALTER TABLE web_conversations DROP COLUMN {name}")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=9")
+
+
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     conversation = store.web_create(OWNER, "Revisão")
     identifier = conversation["id"]
-    assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview"}
+    assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
+                                 "model", "reasoning_effort", "show_activity"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
@@ -179,6 +191,7 @@ def test_additive_version_seven_migration_preserves_telegram_inbox(tmp_path):
     with sqlite3.connect(path) as db:
         store = create_store(db)
         telegram = store.enqueue("9", 0, "Telegram legado", [], {})
+        remove_v9_schema(db)
         db.execute("DROP TABLE web_messages")
         db.execute("DROP TABLE web_conversations")
         db.execute("DROP INDEX web_inbox_execution")
@@ -204,6 +217,7 @@ def test_v8_migration_backfills_search_and_preserves_existing_conversations(tmp_
         identifier = existing["id"]
         message = store.web_submit(OWNER, identifier, CLIENT_ID, "Envio pré-existente")
         with db:
+            remove_v9_schema(db)
             db.execute("DROP INDEX web_conversations_catalog")
             db.execute("CREATE INDEX web_conversations_owner ON web_conversations(owner,updated_at DESC,id DESC)")
             db.execute("ALTER TABLE web_messages DROP COLUMN text_search")
@@ -231,6 +245,41 @@ def test_v8_migration_backfills_search_and_preserves_existing_conversations(tmp_
         assert backup.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (7,)
     finally:
         backup.close()
+
+
+def test_v9_migration_defaults_to_inherited_execution_and_activity_opt_in(tmp_path):
+    path = tmp_path / "gateway.sqlite3"
+    db = sqlite3.connect(path)
+    try:
+        store = create_store(db)
+        created = store.web_create(OWNER, "Título existente")
+        identifier = created["id"]
+        pinned = store.web_update_preferences(OWNER, identifier, revision=1, pinned=True)
+        received = store.web_submit(OWNER, identifier, CLIENT_ID, "Turno admitido antes da migração")
+        with db:
+            remove_v9_schema(db)
+        expected_context = db.execute("SELECT turn_context FROM inbox_items").fetchone()[0]
+    finally:
+        db.close()
+
+    db = sqlite3.connect(path)
+    try:
+        store = GatewayStore(db, threading.RLock())
+        history = store.web_history(OWNER, identifier)
+        assert history["messages"] == [received]
+        assert history["conversation"]["title"] == created["title"]
+        assert history["conversation"]["revision"] == pinned["revision"]
+        assert history["conversation"]["pinned"] is True
+        assert history["conversation"]["model"] is None
+        assert history["conversation"]["reasoning_effort"] is None
+        assert history["conversation"]["show_activity"] is False
+        queued = store.next_input("web:" + identifier, 0)
+        assert queued["turn_context"] == expected_context
+        assert "web_execution" not in json.loads(queued["turn_context"])
+        assert db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)
+    finally:
+        db.close()
+    assert path.with_name("gateway-before-delegation-v8.sqlite3").is_file()
 
 
 def test_catalog_pages_pinned_then_activity_with_stable_tiebreak_and_previews(store):
@@ -323,6 +372,146 @@ def test_only_one_concurrent_preference_edit_succeeds_for_same_revision(store):
     assert results.keys() == {"ok", "revision_conflict"}
     assert results["ok"]["revision"] == 2
     assert results["revision_conflict"] == results["ok"]
+
+
+def test_execution_choices_share_one_revision_and_null_restores_inheritance(store):
+    current = store.web_create(OWNER, "Revisão")
+    identifier = current["id"]
+    assert (current["model"], current["reasoning_effort"], current["show_activity"]) == (None, None, False)
+
+    def allowed(model, effort):
+        if (model, effort) != ("fixture-model", "high"):
+            raise WebConversationError("invalid_request", "Combinação não permitida.")
+        return model, effort
+
+    with pytest.raises(WebConversationError) as invalid:
+        store.web_update_preferences(OWNER, identifier, revision=1, title="Alteração atômica", model="fixture-model",
+                                     reasoning_effort="low", resolve_options=allowed, show_activity=True)
+    assert invalid.value.code == "invalid_request"
+    assert store.web_catalog(OWNER)["conversations"] == [current]
+
+    enabled = store.web_update_preferences(OWNER, identifier, revision=1, title="Alteração atômica", pinned=True,
+                                           model="fixture-model", reasoning_effort="high", resolve_options=allowed,
+                                           show_activity=True)
+    assert (enabled["model"], enabled["reasoning_effort"], enabled["show_activity"]) == ("fixture-model", "high", True)
+    assert (enabled["revision"], enabled["pinned"], enabled["title"]) == (2, True, "Alteração atômica")
+
+    def unexpected_resolver(*_args):
+        pytest.fail("O store não deve consultar a política para uma revisão obsoleta ou para limpar as opções.")
+
+    with pytest.raises(WebConversationError) as stale:
+        store.web_update_preferences(OWNER, identifier, revision=1, model="outro", resolve_options=unexpected_resolver)
+    assert stale.value.code == "revision_conflict"
+    assert stale.value.current == enabled
+    with pytest.raises(WebConversationError) as not_owner:
+        store.web_update_preferences(OTHER, identifier, revision=2, show_activity=False, resolve_options=unexpected_resolver)
+    assert not_owner.value.code == "not_found"
+    assert not_owner.value.current is None
+    renamed = store.web_update_preferences(OWNER, identifier, revision=2, title="Outro nome", resolve_options=unexpected_resolver)
+    assert (renamed["revision"], renamed["model"], renamed["reasoning_effort"], renamed["show_activity"]) == (
+        3, "fixture-model", "high", True,
+    )
+    reset = store.web_update_preferences(OWNER, identifier, revision=3, model=None, reasoning_effort=None,
+                                         resolve_options=unexpected_resolver)
+    assert (reset["revision"], reset["model"], reset["reasoning_effort"], reset["show_activity"]) == (4, None, None, True)
+
+
+def test_web_admission_freezes_effective_options_and_retries_do_not_reconsult(store):
+    identifier = store.web_create(OWNER, "Opções imutáveis")["id"]
+    calls = []
+
+    def resolve(model, effort):
+        calls.append((model, effort))
+        return model or "setup-model", effort or "medium"
+
+    initial = store.web_submit(OWNER, identifier, CLIENT_ID, "Roda com padrão", resolve_options=resolve)
+    store.web_update_preferences(OWNER, identifier, revision=1, model="other-model", reasoning_effort="high",
+                                 show_activity=True, resolve_options=resolve)
+    later = store.web_submit(OWNER, identifier, "f" * 24, "Roda com override", resolve_options=resolve)
+    assert not {"web_execution", "model", "reasoning_effort"} & (initial.keys() | later.keys())
+
+    def no_longer_available(*_args):
+        raise WebConversationError("service_unavailable", "Catálogo temporariamente indisponível.")
+
+    assert store.web_submit(OWNER, identifier, CLIENT_ID, "Roda com padrão", resolve_options=no_longer_available) == initial
+    with pytest.raises(WebConversationError) as blocked:
+        store.web_submit(OWNER, identifier, "g" * 24, "Falha antes do aceite", resolve_options=no_longer_available)
+    assert blocked.value.code == "service_unavailable"
+    rows = store.db.execute("SELECT turn_context FROM inbox_items ORDER BY global_sequence").fetchall()
+    assert [json.loads(row[0])["web_execution"] for row in rows] == [
+        {"model": "setup-model", "reasoning_effort": "medium", "show_activity": False},
+        {"model": "other-model", "reasoning_effort": "high", "show_activity": True},
+    ]
+    assert calls == [(None, None), ("other-model", "high"), ("other-model", "high")]
+    assert [m["id"] for m in store.web_history(OWNER, identifier)["messages"]] == [initial["id"], later["id"]]
+
+
+def test_web_activity_requires_opt_in_and_clears_on_disable_and_terminal(store):
+    identifier = store.web_create(OWNER, "Atividade durante o turno")["id"]
+    message = store.web_submit(OWNER, identifier, CLIENT_ID, "Turno em curso")
+    _, execution = reserve_message(store, identifier)
+    assert not store.web_record_activity(execution, "before-bind", kind="commentary", text="Sem identidade de turno")
+    store.bind(execution, "epoch", "private-thread", "private-turn")
+    assert not store.web_record_activity(execution, "not-opted", kind="commentary", text="Sem consentimento")
+    enabled = store.web_update_preferences(OWNER, identifier, revision=1, show_activity=True)
+    assert not store.web_record_activity(execution, "private-item", kind="reasoning", text="Conteúdo interno")
+    assert not store.web_record_activity(execution, "empty-item", kind="commentary", text="\n ")
+    assert store.web_record_activity(execution, "commentary-item", kind="commentary", text=" Primeira atualização ")
+    first = store.web_message(OWNER, identifier, message["id"])
+    assert first["state"] == "running"
+    assert first["activity"]["text"] == "Primeira atualização"
+    assert set(first["activity"]) == {"kind", "text", "updated_at"}
+    assert not store.web_record_activity(execution, "commentary-item", kind="commentary", text="Notificação repetida")
+    assert store.web_message(OWNER, identifier, message["id"]) == first
+
+    assert store.web_record_activity(execution, "summary-item", kind="reasoning_summary", text="🙂" * (MAX_ACTIVITY + 10))
+    latest = store.web_history(OWNER, identifier)["messages"][0]
+    assert latest["id"] == first["id"] and latest["sequence"] == first["sequence"] and latest["state"] == first["state"]
+    assert latest["activity"]["kind"] == "reasoning_summary"
+    assert latest["activity"]["text"] == "🙂" * (MAX_ACTIVITY - 1) + "…"
+    with pytest.raises(WebConversationError) as not_owner:
+        store.web_message(OTHER, identifier, message["id"])
+    assert not_owner.value.code == "not_found"
+
+    disabled = store.web_update_preferences(OWNER, identifier, revision=enabled["revision"], show_activity=False)
+    assert "activity" not in store.web_message(OWNER, identifier, message["id"])
+    assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (0,)
+    assert not store.web_record_activity(execution, "skipped", kind="commentary", text="Durante opt-out")
+    store.web_update_preferences(OWNER, identifier, revision=disabled["revision"], show_activity=True)
+    assert "activity" not in store.web_history(OWNER, identifier)["messages"][0]
+    assert store.web_record_activity(execution, "fresh", kind="commentary", text="Nova atualização pública")
+    store.save_terminal_output(execution, "completed", "Resposta final", "item", "text", False)
+    assert not store.web_record_activity(execution, "late", kind="commentary", text="Depois do turno")
+    finished = store.web_history(OWNER, identifier)["messages"]
+    assert [entry["role"] for entry in finished] == ["user", "assistant"]
+    assert all("activity" not in entry for entry in finished)
+    assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (0,)
+
+
+def test_web_activity_rejects_old_generations_and_clears_on_uncertain_turn(store):
+    identifier = store.web_create(OWNER, "Atividade volátil")["id"]
+    store.web_update_preferences(OWNER, identifier, revision=1, show_activity=True)
+    message = store.web_submit(OWNER, identifier, CLIENT_ID, "Mensagem aceita")
+    inbox, execution = reserve_message(store, identifier)
+    store.bind(execution, "epoch", "thread", "turn")
+    operation = store.operation(inbox, execution, "turn/start", "turn")
+    assert store.web_record_activity(execution, "item", kind="commentary", text="Turno ativo")
+    store.operation_result(operation, "uncertain")
+    uncertain = store.web_message(OWNER, identifier, message["id"])
+    assert uncertain["state"] == "uncertain"
+    assert "activity" not in uncertain
+    assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (0,)
+
+    separate = store.web_create(OWNER, "Geração nova")["id"]
+    store.web_update_preferences(OWNER, separate, revision=1, show_activity=True)
+    old_message = store.web_submit(OWNER, separate, CLIENT_ID, "Mensagem aceita na geração anterior")
+    _, old_execution = reserve_message(store, separate)
+    store.bind(old_execution, "epoch", "another-thread", "another-turn")
+    assert store.web_record_activity(old_execution, "old-visible", kind="commentary", text="Última da geração anterior")
+    with store.db:
+        store.db.execute("UPDATE conversations SET generation=1 WHERE chat_id=?", ("web:" + separate,))
+    assert "activity" not in store.web_message(OWNER, separate, old_message["id"])
+    assert not store.web_record_activity(old_execution, "old", kind="commentary", text="Geração anterior")
 
 
 def test_first_acceptance_derives_title_once_and_preserves_pinning(store):

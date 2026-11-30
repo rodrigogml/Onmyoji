@@ -58,7 +58,7 @@ def control_gateway(tmp_path: Path, monkeypatch):
     (root / "configs" / "onmyoji-system.toml").write_text('[codex]\nproject_directory="' + workspace.as_posix() + '"\n', encoding="utf-8")
     (root / "configs" / "daemon" / "daemon.toml").write_text('[app_server]\nenabled=false\n[instructions]\nenabled=true\n', encoding="utf-8")
     (data / "config.toml").write_text('schema_version=2\n[telegram]\nvault_profile="fixture"\ntoken_entry="fixture"\n[totp]\nenabled=false\nreal_password_entry="fixture-real"\nfake_password_entry="fixture-fake"\n', encoding="utf-8")
-    settings = replace(Settings.load(root, data), voice_enabled=True, totp_enabled=True, owner_allowed_models=("gpt-a", "gpt-b"), owner_allowed_efforts=("low", "high"))
+    settings = replace(Settings.load(root, data), voice_enabled=True, totp_enabled=True)
     gw = Gateway(settings); api = ControlApi(); api.gateway = gw; gw.api = api
     gw.contacts.add_owner({"id": 9})
     monkeypatch.setattr(gw, "_schedule_delete", lambda *_args: None)

@@ -516,10 +516,20 @@ def test_private_topic_ephemeral_controls_stay_in_the_active_topic(tmp_path):
     assert sent == [(9, "controle", {"message_thread_id": 42})]
 
 
+def mock_config_models(gateway, catalog):
+    class Client:
+        def request(self, method, params, **kwargs):
+            assert method == "model/list"
+            return {"data": [{"model": model, "supportedReasoningEfforts": [{"reasoningEffort": effort} for effort in efforts]}
+                             for model, efforts in catalog.items()]}
+    gateway._app_client = lambda: Client()
+
+
 def test_config_command_keeps_execution_preferences_scoped_to_each_private_topic(tmp_path):
     data = tmp_path / "configs" / "daemon" / "services" / "telegram"; write_settings(tmp_path, data)
     gateway = Gateway(Settings.load(tmp_path, data)); gateway.contacts.add_owner({"id": 9, "first_name": "owner"})
-    gateway.settings = replace(gateway.settings, model="default-model", effort="medium", owner_allowed_models=("topic-model", "other-model"), owner_allowed_efforts=("low", "high"))
+    gateway.settings = replace(gateway.settings, model="default-model", effort="medium")
+    mock_config_models(gateway, {"topic-model": ("medium",), "default-model": ("low", "medium")})
     sent, edited = [], []
     gateway.api = type("Api", (), {
         "delete": lambda *_args: None,
@@ -538,12 +548,16 @@ def test_config_command_keeps_execution_preferences_scoped_to_each_private_topic
 
     assert gateway._execution_preferences(9) == ("topic-model", "medium")
     assert gateway._execution_preferences("private:9:42") == ("default-model", "low")
-    assert sent[-1][2]["message_thread_id"] == 42 and len(edited) == 2
+    assert sent[-1][2]["message_thread_id"] == 42 and len(edited) == 4
 
 def test_config_execution_submenus_select_the_current_private_topic(tmp_path):
     data = tmp_path / "configs" / "daemon" / "services" / "telegram"; write_settings(tmp_path, data)
     gateway = Gateway(Settings.load(tmp_path, data)); gateway.contacts.add_owner({"id": 9, "first_name": "owner"})
-    gateway.settings = replace(gateway.settings, model="default-model", owner_allowed_models=("first-model", "second-model"), owner_allowed_efforts=("low", "high"))
+    gateway.settings = replace(gateway.settings, model="first-model")
+    catalog = {"first-model": ("medium", "high"), "second-model": ("low",)}
+    catalog.update({f"model-{index}": ("high",) for index in range(2, 16)})
+    catalog["last-model"] = ()
+    mock_config_models(gateway, catalog)
     sent, edited = [], []
     gateway.api = type("Api", (), {
         "delete": lambda *_args: None,
@@ -564,14 +578,30 @@ def test_config_execution_submenus_select_the_current_private_topic(tmp_path):
     assert keyboard["inline_keyboard"][1][0]["callback_data"] == f"cfg:{token}:model-1"
 
     gateway._callback({"id": "choose", "from": {"id": 9}, "message": callback_message, "data": f"cfg:{token}:model-1"})
-    assert gateway._execution_preferences("private:9:42")[0] == "second-model"
+    assert gateway._execution_preferences("private:9:42") == ("second-model", "low")
     assert edited[-1][2] == "Configurações › Execução"
 
+    def choose(action):
+        gateway._callback({"id": action, "from": {"id": 9}, "message": callback_message, "data": f"cfg:{token}:{action}"})
 
-def test_config_model_catalog_only_exposes_models_and_efforts_allowed_by_setup(tmp_path):
+    choose("models")
+    choose("page-1")
+    assert edited[-1][3]["inline_keyboard"][0] == [{"text": "last-model", "callback_data": f"cfg:{token}:model-16"}]
+    choose("model-16")
+    assert gateway._execution_preferences("private:9:42") == ("last-model", "")
+    choose("efforts")
+    assert "não oferece ajuste de esforço" in edited[-1][2]
+    choose("execution-reset")
+    assert gateway._execution_preferences("private:9:42") == ("first-model", "medium")
+
+
+def test_config_catalog_uses_the_models_and_efforts_the_installed_codex_announces(tmp_path):
     data = tmp_path / "configs" / "daemon" / "services" / "telegram"; write_settings(tmp_path, data)
     gateway = Gateway(Settings.load(tmp_path, data))
-    gateway.settings = replace(gateway.settings, owner_allowed_models=("approved",), owner_allowed_efforts=("low", "high"))
+    config = data / "config.toml"
+    with config.open("a", encoding="utf-8") as out:
+        out.write('\n[agent]\nowner_execution_preferences=false\nowner_allowed_models=["approved"]\nowner_allowed_reasoning_efforts=["low"]\n')
+    gateway.settings = Settings.load(tmp_path, data)
     gateway._app_client = lambda: type("Client", (), {"request": lambda *_args, **_kwargs: {"data": [
         {"model": "approved", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "xhigh"}]},
         {"model": "unapproved", "supportedReasoningEfforts": [{"reasoningEffort": "high"}]},
@@ -580,7 +610,8 @@ def test_config_model_catalog_only_exposes_models_and_efforts_allowed_by_setup(t
 
     gateway._refresh_config_model_catalog(session)
 
-    assert session == {"models": ("approved",), "efforts_by_model": {"approved": ("low",)}}
+    assert session["models"] == ("approved", "unapproved")
+    assert session["efforts_by_model"] == {"approved": ("low", "xhigh"), "unapproved": ("high",)}
 
 
 def test_config_render_failure_closes_session_and_reports_sanitized_reason(tmp_path):

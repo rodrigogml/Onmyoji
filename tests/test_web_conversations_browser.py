@@ -54,6 +54,7 @@ CHAT_CHECK = r"""
     await waitFor("document.querySelector('[data-chat-live-list=pinned] [data-chat-live-pin]')?.getAttribute('aria-pressed') === 'true'", 'A conversa não foi fixada.');
     await click('[data-chat-thread]');
     await waitFor("document.querySelector('[data-chat-title]').textContent === 'Primeiro tópico'", 'A busca não abriu a conversa selecionada.');
+    await click('[data-chat-conversation-menu]');
     await click('[data-chat-rename]');
     await type('[data-chat-rename-input]', 'Revisão no celular');
     const concurrent = await evaluate(`(async () => {

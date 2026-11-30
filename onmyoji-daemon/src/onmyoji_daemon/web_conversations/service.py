@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import threading
+import time
 import tomllib
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,10 +23,13 @@ MAX_QUERY = 4096
 MAX_CATALOG_PAGE = 100
 MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
+OPTIONS_PATH = "/api/conversations/options"
+_OPTIONS_WAIT = 0.9
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
-ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409, "capacity_exceeded": 429}
+ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
+                "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 
 
 def _integer(value: str, minimum: int, maximum: int) -> int:
@@ -37,12 +41,103 @@ def _integer(value: str, minimum: int, maximum: int) -> int:
     return parsed
 
 
+class _CatalogueRequired(RuntimeError):
+    """Pede confirmação do catálogo fora da transação que lê as preferências."""
+
+
+class _ExecutionOptions:
+    """Compartilha a consulta de modelos do App Server entre requisições Web."""
+
+    def __init__(self, gateway):
+        self.gateway = gateway
+        self.lock = threading.Lock()
+        self.refresh = None
+        self.expires = 0.0
+        self.catalogue = None
+
+    def _load(self, done):
+        catalogue = None
+        try:
+            if not self.gateway.stop_event.is_set():
+                catalogue = self.gateway._execution_model_catalog(timeout=10)
+        except (OSError, RuntimeError, ValueError):
+            pass  # A resposta pública informa indisponibilidade com código estável.
+        finally:
+            with self.lock:
+                self.catalogue = catalogue
+                self.expires = time.monotonic() + (60 if catalogue is not None else 4)
+                self.refresh = None
+                done.set()
+
+    def _get(self, *, fetch):
+        with self.lock:
+            if time.monotonic() < self.expires:
+                return self.catalogue
+            if not fetch or self.gateway.stop_event.is_set():
+                return None
+            if self.refresh is None:
+                self.refresh = threading.Event()
+                threading.Thread(target=self._load, args=(self.refresh,), daemon=True, name="web-execution-options").start()
+            done = self.refresh
+        done.wait(_OPTIONS_WAIT)  # Uma inicialização a frio pode continuar após responder ao PHP.
+        with self.lock:
+            return self.catalogue if done.is_set() else None
+
+    def public(self):
+        self._get(fetch=True)
+        with self.lock:
+            catalogue = self.catalogue if time.monotonic() < self.expires else None
+            loading = catalogue is None and self.refresh is not None
+        settings = self.gateway.settings
+        result = {
+            "editable": True, "available": catalogue is not None,
+            "defaults": {"model": settings.model, "reasoning_effort": settings.effort},
+            "models": [{"id": model, "reasoning_efforts": efforts, "default_reasoning_effort": default}
+                       for model, (efforts, default) in (catalogue or {}).items()],
+        }
+        if loading:
+            result["loading"] = True
+        return result
+
+    def _resolver(self, catalogue, *, may_fetch):
+        settings = self.gateway.settings
+
+        def resolve(model, reasoning_effort):
+            if model is None and reasoning_effort is None:
+                return settings.model, settings.effort
+            if catalogue is None:
+                if may_fetch:
+                    raise _CatalogueRequired
+                raise WebConversationError("execution_options_unavailable", "O catálogo de execução está indisponível.")
+            selected = model if model is not None else settings.model
+            if selected not in catalogue:
+                raise WebConversationError("invalid_execution_preferences", "O modelo selecionado não está disponível.")
+            efforts, default = catalogue[selected]
+            if reasoning_effort is not None and reasoning_effort not in efforts:
+                raise WebConversationError("invalid_execution_preferences", "O esforço não é compatível com o modelo selecionado.")
+            if reasoning_effort is None:
+                reasoning_effort = settings.effort if settings.effort in efforts else default
+            return selected, reasoning_effort
+
+        return resolve
+
+    def resolve_for(self, operation):
+        """Valida a seleção no snapshot vigente, consultando o Codex só para overrides."""
+        catalogue = self._get(fetch=False)
+        try:
+            return operation(self._resolver(catalogue, may_fetch=True))
+        except _CatalogueRequired:
+            catalogue = self._get(fetch=True)
+            return operation(self._resolver(catalogue, may_fetch=False))
+
+
 class _LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 16
 
     def __init__(self, gateway):
         self.gateway = gateway
+        self.options = _ExecutionOptions(gateway)
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         super().__init__(("127.0.0.1", 0), _Handler)
@@ -108,6 +203,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _dispatch(self, owner, path, query):
         gateway = self.server.gateway
         store = gateway.store
+        if path == OPTIONS_PATH:
+            if query:
+                raise ValueError
+            return 200, self.server.options.public()
         if path == "/api/conversations":
             if self.command == "GET":
                 if query.keys() - {"q", "cursor", "limit"}:
@@ -127,11 +226,16 @@ class _Handler(BaseHTTPRequestHandler):
             fields = self._json()
             revision = fields.pop("revision", None)
             if (type(revision) is not int or not 1 <= revision <= MAX_BROWSER_INTEGER or not fields
-                    or fields.keys() - {"title", "pinned"}
+                    or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "show_activity"}
                     or "title" in fields and not isinstance(fields["title"], str)
-                    or "pinned" in fields and type(fields["pinned"]) is not bool):
+                    or any(field in fields and type(fields[field]) is not bool for field in ("pinned", "show_activity"))
+                    or any(field in fields and fields[field] is not None and not isinstance(fields[field], str)
+                           for field in ("model", "reasoning_effort"))):
                 raise ValueError
-            return 200, {"conversation": store.web_update_preferences(owner, resource[1], revision=revision, **fields)}
+            conversation = self.server.options.resolve_for(
+                lambda resolve: store.web_update_preferences(owner, resource[1], revision=revision, resolve_options=resolve, **fields)
+            )
+            return 200, {"conversation": conversation}
         match = HISTORY_PATH.fullmatch(path)
         if not match:
             return 404, {"error": {"code": "not_found"}}
@@ -150,8 +254,10 @@ class _Handler(BaseHTTPRequestHandler):
         fields = self._json()
         if fields.keys() != {"client_message_id", "text"}:
             raise ValueError
-        receipt = store.web_submit(owner, conversation, fields["client_message_id"], fields["text"],
-                                   limit=gateway.settings.max_pending_items)
+        receipt = self.server.options.resolve_for(
+            lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], fields["text"],
+                                             limit=gateway.settings.max_pending_items, resolve_options=resolve)
+        )
         gateway._wake_worker("web:" + conversation)
         return 202, {"message": receipt}
 
@@ -174,6 +280,8 @@ class _Handler(BaseHTTPRequestHandler):
             allowed = None
             if target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
+            elif target.path == OPTIONS_PATH:
+                allowed = "GET"
             elif CONVERSATION_PATH.fullmatch(target.path):
                 allowed = "PATCH"
             elif HISTORY_PATH.fullmatch(target.path):

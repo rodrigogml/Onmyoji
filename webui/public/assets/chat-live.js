@@ -1,4 +1,6 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
+import { bindComposerSize } from './chat-composer.js';
+import { bindConversationMenu, bindModelPreferences } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -24,9 +26,11 @@ export function initializeChat(chat) {
     const feedback = chat.querySelector('[data-chat-live-feedback]');
     const form = chat.querySelector('[data-chat-composer]');
     const input = form.querySelector('[data-chat-input]');
+    const resizeComposer = bindComposerSize(input);
     const send = form.querySelector('[data-chat-send]');
     const retry = chat.querySelectorAll('[data-chat-live-retry]');
-    const rename = chat.querySelector('[data-chat-rename]');
+    const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
+    const activityToggle = chat.querySelector('[data-chat-activity-toggle]');
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
     const renameInput = chat.querySelector('[data-chat-rename-input]');
@@ -43,6 +47,7 @@ export function initializeChat(chat) {
         uncertain: 'Resultado incerto · aguarde a verificação antes de reenviar',
     };
     const liveStates = new Set(['accepted', 'queued', 'pending', 'running', 'active', 'uncertain']);
+    const activityLabels = { commentary: 'Comentário do agente', reasoning_summary: 'Resumo público do raciocínio' };
     const conversations = new Map();
     const cataloguePageSize = 30;
     let catalogueIds = new Set();
@@ -154,7 +159,11 @@ export function initializeChat(chat) {
         }
         if (thread.record?.revision > record.revision
             || (thread.record?.revision === record.revision && thread.record.updated_at > record.updated_at)) return thread;
+        const activityChanged = thread.record?.show_activity !== record.show_activity;
         thread.record = record;
+        if (activityChanged && record.show_activity !== true) {
+            for (const message of thread.messages.values()) delete message.activity;
+        }
         thread.title = record.title || 'Nova conversa';
         if (thread === active) title.textContent = thread.title;
         thread.row.querySelector('[data-chat-thread-title]').textContent = thread.title;
@@ -166,6 +175,10 @@ export function initializeChat(chat) {
         thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
         setTime(thread.row.querySelector('[data-chat-thread-time]'), record.updated_at, true);
+        if (thread === active && activityChanged) {
+            syncControls();
+            renderHistory(thread, 'preserve');
+        }
         return thread;
     }
 
@@ -203,9 +216,11 @@ export function initializeChat(chat) {
     }
 
     function syncControls() {
+        resizeComposer();
         create.disabled = !connected || loadingList || creating;
         more.disabled = loadingList;
-        rename.disabled = !active || Boolean(active.mutating);
+        conversationMenu.disabled = !active || Boolean(active.mutating);
+        activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
         historyActions.hidden = active?.previousCursor == null;
         older.disabled = Boolean(active?.loadingOlder || active?.loadingLatest);
         latest.hidden = !active?.readingOlder;
@@ -216,6 +231,7 @@ export function initializeChat(chat) {
     }
 
     function showPanel(panel, focus = true) {
+        closeConversationMenu();
         if (media.matches && chat.dataset.chatPanel === 'messages' && panel !== 'messages') saveAnchor();
         chat.dataset.chatPanel = panel;
         for (const region of chat.querySelectorAll('[data-chat-region]')) {
@@ -303,6 +319,16 @@ export function initializeChat(chat) {
                 }
                 entry.item = item;
             }
+            const activity = publicActivity(thread, item);
+            if (entry.activity !== activity) {
+                const panel = entry.node.querySelector('[data-chat-message-activity]');
+                if (panel) {
+                    panel.hidden = !activity;
+                    panel.querySelector('[data-chat-activity-kind]').textContent = activity ? activityLabels[activity.kind] : '';
+                    panel.querySelector('[data-chat-activity-text]').textContent = activity?.text ?? '';
+                }
+                entry.activity = activity;
+            }
             if (entry.day) rendered.push(entry.day);
             rendered.push(entry.node);
             previousTime = item.created_at;
@@ -322,6 +348,7 @@ export function initializeChat(chat) {
     }
 
     function rememberThread(thread, navigate) {
+        closeConversationMenu();
         if (active && active !== thread) saveAnchor();
         active = thread;
         writeStorage('onmyoji.chat.active', thread.id);
@@ -344,12 +371,22 @@ export function initializeChat(chat) {
             && Number.isSafeInteger(message.sequence) && ['user', 'assistant'].includes(message.role);
     }
 
+    function publicActivity(thread, message) {
+        const activity = message.activity;
+        return thread.record.show_activity === true && message.role === 'user' && ['running', 'active'].includes(message.state)
+            && activity && Object.hasOwn(activityLabels, activity.kind) && typeof activity.text === 'string'
+            && activity.text.trim() && Number.isFinite(activity.updated_at) ? activity : null;
+    }
+
     function mergeMessage(thread, message) {
         if (!validMessage(message)) return false;
+        if (message.activity && !publicActivity(thread, message)) delete message.activity;
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
         if (previous?.state === message.state && previous?.text === message.text
-            && previous?.failure_code === message.failure_code) return false;
+            && previous?.failure_code === message.failure_code
+            && previous?.activity?.kind === message.activity?.kind && previous?.activity?.text === message.activity?.text
+            && previous?.activity?.updated_at === message.activity?.updated_at) return false;
         thread.messages.set(message.id, message);
         return true;
     }
@@ -662,6 +699,33 @@ export function initializeChat(chat) {
         }
     }
 
+    function openRename() {
+        if (!active || active.mutating) return;
+        renameTarget = { thread: active, revision: active.record.revision };
+        renameInput.value = active.title;
+        renameNotice();
+        renameDialog.showModal();
+        renameInput.select();
+    }
+
+    async function toggleActivity() {
+        const thread = active;
+        if (!thread || thread.mutating) return;
+        const visible = thread.record.show_activity !== true;
+        try {
+            await updateConversation(thread, { show_activity: visible });
+            if (thread === active) setFeedback(visible ? 'Atividade do agente visível.' : 'Atividade do agente oculta.', 'preferences');
+        } catch (error) {
+            if (thread === active) setFeedback(error.code === 'revision_conflict'
+                ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error), 'preferences', true);
+        } finally {
+            if (thread === active) {
+                renderHistory(thread, 'preserve');
+                void refreshHistory(thread);
+            }
+        }
+    }
+
     function attemptKey(thread) {
         return `onmyoji.chat.pending.${thread.id}`;
     }
@@ -739,7 +803,11 @@ export function initializeChat(chat) {
         } catch (error) {
             if (thread === active) {
                 let failure = 'Envio sem confirmação. Para tentar o mesmo envio, não edite a mensagem.';
-                if (error.status === 400 || error.status === 413) {
+                if (error.code === 'invalid_execution_preferences') {
+                    failure = 'Revise o modelo e o esforço em Opções da conversa.';
+                } else if (error.code === 'execution_options_unavailable') {
+                    failure = 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
+                } else if (error.status === 400 || error.status === 413) {
                     failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
                 } else if (error.status === 429) {
                     failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
@@ -799,13 +867,18 @@ export function initializeChat(chat) {
         const control = event.target.closest('[data-chat-thread]');
         if (control) rememberThread(conversations.get(control.dataset.chatThread), true);
     });
-    rename.addEventListener('click', () => {
-        if (!active || active.mutating) return;
-        renameTarget = { thread: active, revision: active.record.revision };
-        renameInput.value = active.title;
-        renameNotice();
-        renameDialog.showModal();
-        renameInput.select();
+    const openModel = bindModelPreferences(chat, {
+        load: () => request('/api/conversations/options'),
+        save: async (thread, fields, revision) => {
+            await updateConversation(thread, fields, revision);
+            if (thread === active) setFeedback('Preferências de execução salvas.', 'preferences');
+        },
+        connectionMessage,
+    });
+    const closeConversationMenu = bindConversationMenu(chat, {
+        rename: openRename,
+        model: () => { if (active && !active.mutating) openModel(active); },
+        activity: toggleActivity,
     });
     renameCancel.addEventListener('click', () => renameDialog.close());
     renameDialog.addEventListener('close', () => { renameTarget = undefined; });

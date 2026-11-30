@@ -19,10 +19,13 @@ from typing import Any
 
 from .config_publication import write_instance_bytes, write_instance_text
 from .telegram_user_schema import migrate_telegram_users
-from .web_conversations.repository import WebConversationRepository, migrate_web_catalog, migrate_web_conversations
+from .web_conversations.repository import (
+    OMITTED, ExecutionOptions, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
+    migrate_web_execution_preferences,
+)
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -108,8 +111,11 @@ class GatewayStore:
             if version <= 6:
                 migrate_web_conversations(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (7,?)", (time.time(),))
-            migrate_web_catalog(self.db)
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (8,?)", (time.time(),))
+            if version <= 7:
+                migrate_web_catalog(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (8,?)", (time.time(),))
+            migrate_web_execution_preferences(self.db)
+            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (9,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -396,8 +402,12 @@ class GatewayStore:
         return self.web.catalog(owner, q=q, cursor=cursor, limit=limit)
 
     def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
-                               title: str | None = None, pinned: bool | None = None) -> dict[str, Any]:
-        return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned)
+                               title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
+                               reasoning_effort: object = OMITTED, show_activity: object = OMITTED,
+                               resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
+        return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned, model=model,
+                                           reasoning_effort=reasoning_effort, show_activity=show_activity,
+                                           resolve_options=resolve_options)
 
     def web_history(self, owner: str, conversation: str, *, after: int | None = None, before: int | None = None,
                     limit: int = 50) -> dict[str, Any]:
@@ -406,8 +416,13 @@ class GatewayStore:
     def web_message(self, owner: str, conversation: str, message: str) -> dict[str, Any]:
         return self.web.message(owner, conversation, message)
 
-    def web_submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int = 50, global_limit: int = 1024) -> dict[str, Any]:
-        return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit)
+    def web_submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int = 50,
+                   global_limit: int = 1024, resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
+        return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
+                               resolve_options=resolve_options)
+
+    def web_record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str) -> bool:
+        return self.web.record_activity(execution_id, item_id, kind=kind, text=text)
 
     def finish_web_execution(self, execution_id: str, *, state: str, text: str = "", failure_code: str = "") -> None:
         with self.lock, self.db:

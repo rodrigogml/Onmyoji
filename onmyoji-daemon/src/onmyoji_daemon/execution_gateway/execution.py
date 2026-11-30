@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 from typing import Any
@@ -31,6 +32,7 @@ from .recovery import ExecutionRecovery
 _APP_NOTIFICATION_METHODS = frozenset({
     "account/login/completed", "turn/started", "turn/completed", "item/completed",
 })
+_WEB_ACTIVITY_LIMIT = 4000
 
 
 class ExecutionGateway(ExecutionRecovery):
@@ -375,7 +377,16 @@ class ExecutionGateway(ExecutionRecovery):
         if item.get("origin") == "web":
             if wanted != []:
                 raise GatewayPersistenceError("O canal Web aceita somente texto nesta fase.")
-            return [], {}
+            context = json.loads(item["turn_context"])
+            if not isinstance(context, dict):
+                raise GatewayPersistenceError("O contexto Web persistido é inválido.")
+            if "web_execution" not in context:
+                return [], {}  # Entradas já admitidas antes da preferência por conversa.
+            options = context["web_execution"]
+            if (not isinstance(options, dict) or not isinstance(options.get("model"), str)
+                    or not isinstance(options.get("reasoning_effort"), str) or type(options.get("show_activity")) is not bool):
+                raise GatewayPersistenceError("As preferências de execução Web persistidas são inválidas.")
+            return [], {"web_execution": options}
         available = {entry["id"]: entry for entry in self._attachment_rows(conversation, 50)}
         if not isinstance(wanted, list) or any(identifier not in available for identifier in wanted):
             raise RuntimeError("Um anexo desta solicitação não está mais disponível; não é seguro omiti-lo.")
@@ -722,7 +733,13 @@ class ExecutionGateway(ExecutionRecovery):
         client = self._app_client()
         notification = None if web else (turn_context or {}).get("notification")
         self._execution_local.failure_stage = "thread"
-        thread = self._app_web_thread(conversation, client, generation) if web else self._app_thread(chat_id, client, turn_context)
+        options = (turn_context or {}).get("web_execution", {}) if web else {}
+        if web:
+            preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
+            thread = self._app_web_thread(conversation, client, generation, preferences[0])
+        else:
+            thread = self._app_thread(chat_id, client, turn_context)
+            preferences = self._execution_preferences(chat_id)
         email = notification and notification["response_channel"]["type"] == "email"
         address, topic = (0, {}) if web or email else self._telegram_address(conversation)
         reply_mode = "text" if web else self._channel_state(chat_id)["reply_mode"]
@@ -735,7 +752,7 @@ class ExecutionGateway(ExecutionRecovery):
             origin="web" if web else "event" if notification else "telegram",
             channel_type="web" if web else "email" if email else "telegram",
         )
-        active.execution_preferences = (self.settings.model, self.settings.effort) if web else self._execution_preferences(chat_id)
+        active.execution_preferences = preferences
         if slot:
             active.execution_id, active.inbox_id = slot.identifier, slot.inbox["id"]
             slot.active = active
@@ -757,7 +774,11 @@ class ExecutionGateway(ExecutionRecovery):
             if external:
                 inputs[0]["text"] = external + "\n\n" + inputs[0]["text"]
             model, effort = active.execution_preferences
-            params = {"threadId": thread, "input": inputs, "cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandboxPolicy": self._app_sandbox_policy(), "effort": effort}
+            params = {"threadId": thread, "input": inputs, "cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandboxPolicy": self._app_sandbox_policy()}
+            if effort:
+                params["effort"] = effort
+            if web:
+                params["summary"] = "concise" if options.get("show_activity") else "none"
             if system_result:
                 if not self.settings.post_turn_results or not self.capabilities.supports("post_turn"):
                     raise CodexProtocolError("Continuação de resultado não está disponível.", kind="not_sent")
@@ -998,9 +1019,13 @@ class ExecutionGateway(ExecutionRecovery):
                 self._observe_work(active, item)
             return
         item_type, identifier = item.get("type"), str(item.get("id") or "")
+        if getattr(active, "channel_type", "telegram") == "web" and not (item_type == "agentMessage" and item.get("phase") in {None, "final_answer"}):
+            if event and params.get("turnId") == active.turn_id:
+                self._record_web_activity(active, item)
+            return
         if item_type == "reasoning":
-            fragments = item.get("summary") or item.get("content") or []
-            text = fragments if isinstance(fragments, str) else "\n".join(fragment if isinstance(fragment, str) else str(fragment.get("text") or "") for fragment in fragments if isinstance(fragment, (str, dict))) if isinstance(fragments, list) else ""
+            fragments = item.get("summary")
+            text = "\n".join(fragment for fragment in fragments if isinstance(fragment, str)) if isinstance(fragments, list) else ""
         else:
             text = item.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -1010,7 +1035,7 @@ class ExecutionGateway(ExecutionRecovery):
             active.final_items[identifier] = text
             active.final_item_id, active.final_text = identifier, text
             return
-        if getattr(active, "channel_type", "telegram") in {"email", "web"}:
+        if getattr(active, "channel_type", "telegram") == "email":
             return
         if item_type == "agentMessage" and item.get("phase") == "partial_answer":
             if self.api:
@@ -1030,6 +1055,36 @@ class ExecutionGateway(ExecutionRecovery):
             self._visible_text(active, f"{active.execution_id}:thought:{key}", "thought", key, "💭 " + text, event)
         except (DeliveryUncertain, DeliverySuppressed):
             self._diagnostic("delivery.uncertain", generation=active.generation, kind="thought")
+
+    def _record_web_activity(self, active: Any, item: dict[str, Any]) -> None:
+        identifier = item.get("id")
+        if not active.inbox_id or active.cancel_requested or not isinstance(identifier, str) or not 1 <= len(identifier) <= 256:
+            return
+        if item.get("type") == "agentMessage" and item.get("phase") == "commentary":
+            kind = "commentary"
+            value = item.get("text")
+            fragments = [value] if isinstance(value, str) else []
+        elif item.get("type") == "reasoning" and isinstance(item.get("summary"), list):
+            kind = "reasoning_summary"
+            fragments = item["summary"]
+        else:
+            return
+
+        lines, remaining = [], _WEB_ACTIVITY_LIMIT
+        for fragment in fragments:
+            if not isinstance(fragment, str) or not fragment.strip():
+                continue
+            line = fragment.strip()[:remaining]
+            lines.append(line)
+            remaining -= len(line) + 1
+            if remaining <= 0:
+                break
+        if not lines:
+            return
+        try:
+            self.store.web_record_activity(active.execution_id, identifier, kind=kind, text="\n".join(lines))
+        except sqlite3.Error:
+            self._diagnostic("web.activity_unavailable", execution_id=active.execution_id)
 
     def _observe_work(self, active: Any, item: dict[str, Any]) -> None:
         sender = item.get("senderThreadId")
@@ -1238,6 +1293,8 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _app_client(self) -> CodexAppServer:
         with self._client_start_lock:
+            if self.stop_event.is_set():
+                raise CodexProtocolError("O Gateway de execução está encerrando.", kind="not_sent")
             existing = self.app_server
             if not existing or not existing.running():
                 recovered = recover_process(self.store, self.settings.root, self.settings.executable)
@@ -1272,6 +1329,9 @@ class ExecutionGateway(ExecutionRecovery):
             client.event_handler = self._app_event
             client.request_event_handler = self._app_request_event
             client.start()
+            if self.stop_event.is_set():
+                client.stop()
+                raise CodexProtocolError("O Gateway de execução está encerrando.", kind="not_sent")
             epoch = str(getattr(client, "process_epoch", "legacy"))
             if epoch != self._recorded_process_epoch:
                 try:

@@ -12,6 +12,7 @@
     --chat-gutter: clamp(1rem, 2.7vw, 3.5rem);
     position: relative;
     isolation: isolate;
+    container: chat-canvas / size;
     display: grid;
     grid-template-columns: var(--chat-thread-width) minmax(0, 1fr);
     height: calc(100vh - var(--header-height));
@@ -374,6 +375,65 @@
     flex: 0 0 auto;
     align-items: center;
     gap: 0.45rem;
+}
+
+.chat-conversation-menu {
+    position: relative;
+}
+
+.chat-conversation-actions {
+    position: absolute;
+    inset: calc(100% + 0.4rem) 0 auto auto;
+    z-index: 3;
+    display: grid;
+    gap: 0.2rem;
+    width: min(16rem, calc(100vw - 2rem));
+    max-height: 55dvh;
+    padding: 0.35rem;
+    overflow-y: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.65rem;
+    background: var(--surface);
+    box-shadow: 0 0.65rem 1.85rem #03070eb3;
+}
+
+.chat-conversation-actions button {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.55rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.9rem;
+    text-align: start;
+    cursor: pointer;
+}
+
+.chat-conversation-actions button:hover,
+.chat-conversation-actions button:focus-visible {
+    background: var(--surface-hover);
+    color: var(--gold);
+    outline-offset: -2px;
+}
+
+.chat-conversation-actions svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+.chat-menu-check {
+    display: inline-flex;
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    color: var(--gold);
+    visibility: hidden;
+}
+
+.chat-conversation-actions [aria-checked='true'] .chat-menu-check {
+    visibility: visible;
 }
 
 .chat-preview-badge, .chat-file-count {
@@ -751,9 +811,12 @@
     display: block;
     width: 100%;
     min-width: 0;
-    min-height: 2.6rem;
-    max-height: 9rem;
-    padding: 0.45rem 0.55rem;
+    field-sizing: content;
+    min-height: calc(1.45em + .8rem);
+    max-height: 35vh;
+    max-height: 35cqh;
+    padding: .4rem .55rem;
+    overflow-y: auto;
     resize: none;
     border: 0;
     background: transparent;
@@ -766,7 +829,7 @@
     outline: none;
 }
 
-.chat-compose-row, .chat-compose-tools, .chat-draft-files {
+.chat-compose-tools, .chat-draft-files {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -775,22 +838,19 @@
 }
 
 .chat-compose-row {
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: end;
+    gap: .4rem;
 }
 
 .chat-compose-tools {
-    flex: 1 1 auto;
+    flex-wrap: nowrap;
 }
 
 .chat-compose-tools .chat-icon-button {
     min-width: 2.35rem;
     min-height: 2.35rem;
-}
-
-.chat-composer-hint {
-    color: var(--muted);
-    font-size: 0.8125rem;
-    line-height: 1.25;
 }
 
 .chat-draft-files {
@@ -1005,7 +1065,7 @@
     font-size: 1.2rem;
 }
 
-.chat-rename-dialog input {
+.chat-rename-dialog input, .chat-model-dialog select {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.35rem 0.65rem;
@@ -1013,12 +1073,28 @@
     border-radius: 0.5rem;
     background: var(--field);
     color: var(--text);
+    font: inherit;
 }
 
 .chat-rename-feedback {
     margin: 0;
     color: #ff9ba4;
     overflow-wrap: anywhere;
+}
+
+.chat-model-feedback {
+    margin: 0;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.chat-model-feedback[data-kind='error'] {
+    color: #ff9ba4;
+}
+
+.chat-model-dialog select:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
 }
 
 .chat-rename-actions {
@@ -1043,6 +1119,31 @@
 .chat-live-message-state:is([data-state='failed'], [data-state='uncertain']) {
     border-color: #743944;
     color: #ff9ba4;
+}
+
+.chat-message-activity {
+    margin-top: 0.55rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--border);
+    border-inline-start: 2px solid var(--gold);
+    border-radius: 0.5rem;
+    background: var(--field);
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.chat-message-activity h2 {
+    margin: 0 0 0.2rem;
+    color: var(--gold);
+    font-size: 0.82rem;
+    font-weight: 680;
+}
+
+.chat-message-activity p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+    white-space: pre-wrap;
 }
 
 .chat-message-retry {
@@ -1172,10 +1273,6 @@
 @media (max-width: 470px) {
     .chat-conversation-header {
         gap: 0.5rem;
-    }
-
-    .chat-composer-hint {
-        display: none;
     }
 
     .chat-composer textarea {
