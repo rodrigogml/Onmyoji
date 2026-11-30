@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+?>
+<div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '"' : '' ?>>
+<?php if ($isChat) : ?>
+    <?php require __DIR__ . '/chat-view.php'; ?>
+<?php else : ?>
+<div class="workspace-header">
+    <span class="section-icon"><?= $icon($current['icon']) ?></span>
+    <h1><?= $escape($current['label']) ?></h1>
+    <?php if (!$enabled) : ?>
+        <span class="planned-status"><?= $icon('clock') ?>Planejado</span>
+    <?php endif; ?>
+</div>
+
+<?php if ($message !== null) : ?>
+    <?php $renderNotice($message, true); ?>
+<?php endif; ?>
+<?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
+<?php if ($hasSettingsPanel) : ?>
+    <div id="portal-settings-panel" data-portal-fragment="portal-settings-panel">
+    <?php if ($updateNotice !== null) : ?>
+        <?php $renderNotice($updateNotice, false); ?>
+    <?php endif; ?>
+<?php endif; ?>
+
+<?php if ($enabled && $summary !== []) : ?>
+    <dl class="summary-grid" aria-label="Resumo">
+        <?php foreach ($summary as $entry) : ?>
+            <div class="summary-card">
+                <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>
+                <dd><?= $escape($entry['value']) ?></dd>
+            </div>
+        <?php endforeach; ?>
+    </dl>
+<?php endif; ?>
+
+<div class="workspace-panels">
+    <?php if ($section === 'cloudflare') : ?>
+        <?php require __DIR__ . '/cloudflare-view.php'; ?>
+    <?php elseif ($section === 'mini-apps') : ?>
+        <?php require __DIR__ . '/miniapps-view.php'; ?>
+    <?php endif; ?>
+    <?php if ($details !== []) : ?>
+        <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
+            <header class="panel-header">
+                <?= $icon($enabled ? 'file' : 'layers') ?>
+                <h2 id="details-title"><?= $enabled ? 'Estado atual' : 'Operações previstas' ?></h2>
+            </header>
+            <?php if ($enabled) : ?>
+                <dl class="detail-list">
+                    <?php foreach ($details as $entry) : ?>
+                        <div class="detail-row">
+                            <dt><?= $escape($entry['label']) ?></dt>
+                            <dd><?= $escape($entry['value']) ?></dd>
+                        </div>
+                    <?php endforeach; ?>
+                </dl>
+            <?php else : ?>
+                <ul class="detail-list operation-list">
+                    <?php foreach ($details as $entry) : ?>
+                        <li class="detail-row"><?= $escape($entry['label']) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
+
+    <?php if ($enabled) : ?>
+        <?php foreach ($forms as $form) : ?>
+            <?php
+            $formId = 'form-' . $form['id'];
+            $fields = $form['fields'] ?? [];
+            $description = $form['description'] ?? null;
+            $updateProgress = match ($form['id']) {
+                'update:refresh' => 'Consultando upstream…',
+                'update:apply' => 'Atualizando Shikigami…',
+                'update:resume' => 'Retomando a atualização…',
+                default => null,
+            };
+            ?>
+        <form class="panel settings-form" id="<?= $escape($formId . '-controls') ?>" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?php if ($description !== null) : ?> aria-describedby="<?= $escape($formId . '-description') ?>"<?php endif; ?> data-portal-form data-portal-pending="<?= $escape($updateProgress ?? 'Salvando configuração…') ?>">
+                <header class="panel-header">
+                    <?= $icon('sliders') ?>
+                    <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
+                </header>
+                <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                <input type="hidden" name="revision" value="<?= $escape($form['revision'] ?? $revision) ?>">
+                <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
+                <?php if ($description !== null) : ?>
+                    <div class="form-fields" id="<?= $escape($formId . '-description') ?>"><?= $escape($description) ?></div>
+                <?php endif; ?>
+                <?php if ($fields !== []) : ?>
+                    <div class="form-fields">
+                        <?php foreach ($fields as $field) : ?>
+                            <?php $fieldId = $formId . '-' . $field['name']; ?>
+                            <label class="switch-field" for="<?= $escape($fieldId) ?>">
+                                <span><?= $escape($field['label']) ?></span>
+                                <input type="checkbox" role="switch" id="<?= $escape($fieldId) ?>" name="<?= $escape($field['name']) ?>" value="1"<?= $field['value'] ? ' checked' : '' ?>>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+                <footer class="form-footer">
+                    <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
+                </footer>
+            </form>
+        <?php endforeach; ?>
+    <?php endif; ?>
+</div>
+<?php if ($hasSettingsPanel) : ?>
+    </div>
+<?php endif; ?>
+<?php endif; ?>
+</div>

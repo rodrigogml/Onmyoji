@@ -9,6 +9,9 @@ $cloudflareTabs = [
 ];
 $cloudflareTab ??= 'executavel';
 $cloudflareResults ??= [];
+$cloudflareFragments = isset($portalResponse) && !($portalResponse['navigation'] ?? false)
+    ? $portalResponse['fragments']
+    : null;
 $cloudflareRevision = $cloudflareState['revision'] ?? '';
 $cloudflareError = $cloudflareState['error'] ?? $cloudflareState['configuration_issue']['message'] ?? '';
 $cloudflareUrl = static fn (string $tab): string => $sectionUrl('cloudflare') . '&tab=' . rawurlencode($tab);
@@ -121,6 +124,8 @@ $cloudflareOperations = static function (string $tab, array $titles) use (
         <?php endif; ?>
     </div>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
+        <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)
+                  && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))) { continue; } ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
              data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $cloudflareTab === $tab ? '' : ' hidden' ?>>
             <div class="cloudflare-tab-content" id="cloudflare-<?= $escape($tab) ?>" data-portal-fragment="cloudflare-<?= $escape($tab) ?>">

@@ -2,6 +2,10 @@
     display: none;
 }
 
+#portal-view {
+    display: contents;
+}
+
 .portal-message {
     margin-block: 0.75rem;
 }
@@ -11,18 +15,57 @@
     opacity: 0.75;
 }
 
-dialog:has([data-portal-fragment]) {
+:root:has(dialog[data-portal-dialog][open]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+    scrollbar-gutter: stable;
+}
+
+:root:has(dialog[data-portal-dialog][open]) body {
+    overflow: hidden;
+}
+
+dialog[data-portal-dialog] {
     width: min(42rem, calc(100% - 2rem));
-    max-height: calc(100% - 2rem);
+    max-height: min(48rem, calc(100dvh - 2rem));
     margin: auto;
-    padding: 1.15rem;
-    overflow: auto;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: contain;
     color: var(--text);
     background: var(--surface);
     border: 1px solid var(--border-strong);
     border-radius: 0.85rem;
 }
 
-dialog::backdrop {
+dialog[data-portal-dialog][open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.portal-dialog-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+}
+
+dialog[data-portal-dialog]::backdrop {
     background-color: rgb(0 0 0 / 0.65);
+}
+
+[data-portal-action-status][data-portal-kind="pending"]:not(:empty)::before {
+    display: inline-block;
+    width: 0.9em;
+    height: 0.9em;
+    margin-inline-end: 0.5rem;
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--gold);
+    border-radius: 50%;
+    animation: update-spin 0.8s linear infinite;
+    content: "";
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-portal-action-status][data-portal-kind="pending"]::before { animation: none; }
 }

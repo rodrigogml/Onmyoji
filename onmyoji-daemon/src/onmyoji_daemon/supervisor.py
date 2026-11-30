@@ -332,6 +332,15 @@ class Supervisor:
     def handle(self, method: str, params: dict[str, Any]) -> Any:
         if method == "ping": return {"service": "onmyoji-daemon", "state": "running", **self.process_identity}
         if method == "list-services": return [self.status(name) for name in self.services]
+        if method == "cloudflare-tunnel.executable-inventory":
+            if params:
+                raise RpcError("O inventário de executáveis não recebe parâmetros.", "invalid_arguments")
+            from .cloudflare_tunnel.configuration import TunnelConfiguration
+            from .cloudflare_tunnel.installer import runtime_cloudflared_path, system_cloudflared_paths
+
+            settings = TunnelConfiguration(self.onmyoji_root).settings()
+            resolved = runtime_cloudflared_path(str(settings.get("cloudflared_executable") or "cloudflared"))
+            return {"paths": system_cloudflared_paths(), "resolved": resolved}
         if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:

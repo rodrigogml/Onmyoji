@@ -653,21 +653,6 @@ svg {
     border-top: 1px solid var(--border);
 }
 
-.update-progress:not([hidden]) {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    color: var(--muted);
-    font-size: 0.875rem;
-}
-
-.update-progress-spinner {
-    flex: 0 0 auto;
-    width: 1rem;
-    height: 1rem;
-}
-
-.update-progress-spinner,
 .updates-link[data-update-loading]::after {
     border: 2px solid var(--border-strong);
     border-top-color: var(--gold);
@@ -680,7 +665,6 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .update-progress-spinner,
     .updates-link[data-update-loading]::after {
         animation: none;
     }

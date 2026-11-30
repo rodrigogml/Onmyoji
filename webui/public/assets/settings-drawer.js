@@ -9,8 +9,8 @@
     if (!drawer || !toggle || !close || !backdrop) return;
 
     const mobile = window.matchMedia('(max-width: 820px)');
-    const chat = shell.classList.contains('chat-shell');
-    const preference = chat ? 'onmyoji.settings-drawer.desktop.chat' : 'onmyoji.settings-drawer.desktop';
+    let chat = shell.classList.contains('chat-shell');
+    const preference = () => chat ? 'onmyoji.settings-drawer.desktop.chat' : 'onmyoji.settings-drawer.desktop';
     const background = [shell.querySelector('.topbar'), shell.querySelector('#main-content'), document.querySelector('.skip-link')]
         .filter(Boolean);
     const previousInert = new Map();
@@ -20,7 +20,7 @@
 
     function readPreference(fallback) {
         try {
-            const stored = window.localStorage.getItem(preference);
+            const stored = window.localStorage.getItem(preference());
             return stored === null ? fallback : stored === 'open';
         } catch {
             return fallback;
@@ -37,7 +37,7 @@
         } else {
             desktopOpen = open;
             try {
-                window.localStorage.setItem(preference, open ? 'open' : 'closed');
+                window.localStorage.setItem(preference(), open ? 'open' : 'closed');
             } catch {
                 // O controle continua disponível quando o navegador bloqueia o armazenamento.
             }
@@ -93,6 +93,15 @@
     }
 
     toggle.addEventListener('click', () => setOpen(!isOpen()));
+    document.addEventListener('portal:section', () => {
+        const nextChat = shell.classList.contains('chat-shell');
+        if (nextChat !== chat) {
+            chat = nextChat;
+            desktopOpen = readPreference(!chat);
+        }
+        mobileOpen = false;
+        render();
+    });
     close.addEventListener('click', () => setOpen(false));
     backdrop.addEventListener('click', () => {
         if (modal) setOpen(false);

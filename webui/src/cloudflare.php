@@ -216,7 +216,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
         $failed = in_array($state, ['failed', 'interrupted', 'cancelled'], true);
         return ['action' => $resultKey, 'kind' => $failed ? 'error' : ($active ? 'pending' : 'success'),
             'text' => $failed ? ($response['error'] ?? 'Operação interrompida.')
-                : ($active ? ($response['progress'] ?? 'Operação em andamento.') : 'Operação concluída.')];
+                : ($active ? ($response['progress'] ?? 'Operação em andamento.')
+                    : cloudflareSuccess($resultKey, $response['result'] ?? []))];
     }
     if (in_array($action, ['configure', 'miniapps_bind', 'provision', 'adopt_publication', 'rollback_publication'], true)) {
         unset($results['inspect_publication'], $results['diagnose']);
@@ -224,14 +225,23 @@ function submitCloudflare(string $root, string $section, string $action, array $
     if (in_array($action, ['apply_route', 'rollback_route'], true)) {
         unset($results['preview_route']);
     }
-    $message = match ($action) {
+    return ['action' => $resultKey, 'kind' => $identifier === null ? 'success' : 'pending',
+        'text' => $identifier === null ? cloudflareSuccess($action, $response) : ($response['progress'] ?? 'Operação em andamento.')];
+}
+
+function cloudflareSuccess(string $action, array $result): string
+{
+    $version = $result['version'] ?? '';
+    $binary = is_string($version) && $version !== '' ? 'cloudflared ' . $version : 'cloudflared';
+    return match ($action) {
         'configure', 'miniapps_bind' => 'Configuração da publicação salva.',
         'inspect_binary' => 'Verificação do executável concluída.',
-        'diagnose', 'diagnose_executable' => 'Diagnóstico concluído.',
+        'diagnose_executable' => '',
+        'diagnose' => 'Diagnóstico concluído.',
+        'install_binary' => $binary . ' instalado e selecionado.',
+        'use_binary' => $binary . ' selecionado.',
         'inspect_publication' => 'Consulta da publicação concluída.',
         'save_account', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel' => 'Configuração salva.',
         default => 'Operação concluída.',
     };
-    return ['action' => $resultKey, 'kind' => $identifier === null ? 'success' : 'pending',
-        'text' => $identifier === null ? $message : 'Operação registrada. Acompanhe o andamento nesta aba.'];
 }

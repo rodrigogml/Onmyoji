@@ -82,7 +82,7 @@ if (!is_string($section) || !isset($sections[$section])) {
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
 $isPublicationSettings = in_array($section, ['cloudflare', 'mini-apps'], true);
-$isPortalRequest = $isPublicationSettings && (($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json');
+$isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
 $cloudflareTab = $_GET['tab'] ?? 'executavel';
 if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis'], true)) {
     $cloudflareTab = 'executavel';
@@ -91,11 +91,18 @@ $returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab='
 $portalResponse = null;
 $publicationSession = 'publication_results_' . $section;
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
+if ($isPortalRequest && $method === 'GET') {
+    $portalResponse = $backgroundUpdate
+        ? ['ok' => true, 'fragments' => ['portal-update', 'portal-settings-panel']]
+        : ['ok' => true, 'navigation' => true, 'fragments' => ['portal-view']];
+}
 
 $csrf = $_SESSION['csrf'];
 if ($method === 'POST') {
     $operation = '';
     $revisionConflict = false;
+    $updateResult = null;
+    $settingsAction = false;
     $submittedCsrf = $_POST['csrf'] ?? null;
     $action = $_POST['action'] ?? null;
     $revision = $_POST['revision'] ?? null;
@@ -115,9 +122,11 @@ if ($method === 'POST') {
     }
     try {
         if ($section === 'git' && $action === 'update:refresh') {
+            $settingsAction = true;
             refreshUpdate($root);
             $success = 'Consulta ao upstream concluída.';
         } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume'], true)) {
+            $settingsAction = true;
             ignore_user_abort(true);
             set_time_limit($localUpdate && PHP_OS_FAMILY === 'Windows' ? 600 : 90);
             $success = $action === 'update:apply'
@@ -129,6 +138,7 @@ if ($method === 'POST') {
             $success = $outcome['text'];
         } elseif ($section === 'skills' && str_starts_with($action, 'skill:')
             && in_array($_POST['enabled'] ?? '0', ['0', '1'], true)) {
+            $settingsAction = true;
             updateSkill($root, substr($action, 6), ($_POST['enabled'] ?? '0') === '1', $revision);
             $success = 'Estado de publicação da skill salvo para o próximo lançamento.';
         } elseif ($isPortalRequest) {
@@ -145,22 +155,27 @@ if ($method === 'POST') {
         $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
             && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
     }
+    if ($section === 'git' && $settingsAction) {
+        $updateResult = readUpdate($root);
+        if ($submittedMessage['retry'] ?? false) {
+            $updateResult = updateUnknown($updateResult, $submittedMessage['text']);
+        }
+    }
     if ($isPortalRequest) {
         $portalResponse = [
-            'ok' => isset($outcome),
+            'ok' => $submittedMessage['kind'] !== 'error',
             'message' => $submittedMessage,
             'fragments' => isset($outcome) || $revisionConflict ? portalPublicationFragments($section, $outcome['action'] ?? $operation) : [],
             'conflict' => $revisionConflict,
         ];
+        if ($settingsAction) {
+            $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
+        }
     } else {
         $_SESSION['message'] = $submittedMessage;
-    }
-    if ($section === 'git') {
-        $checked = readUpdate($root);
-        if ($_SESSION['message']['retry'] ?? false) {
-            $checked = updateUnknown($checked, $_SESSION['message']['text']);
+        if ($updateResult !== null) {
+            $_SESSION['update_result'] = $updateResult;
         }
-        $_SESSION['update_result'] = $checked;
     }
     if ($portalResponse === null) {
         header('Location: ' . $returnToSection, true, 303);
@@ -168,9 +183,9 @@ if ($method === 'POST') {
     }
 }
 
-$message = $backgroundUpdate ? null : ($_SESSION['message'] ?? null);
-$updateResult = $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
-if (!$backgroundUpdate) {
+$message = $backgroundUpdate || $isPortalRequest ? null : ($_SESSION['message'] ?? null);
+$updateResult ??= $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
+if (!$backgroundUpdate && !$isPortalRequest) {
     unset($_SESSION['message'], $_SESSION['update_result']);
 }
 $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];

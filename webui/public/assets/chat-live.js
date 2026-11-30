@@ -451,10 +451,12 @@
     });
     form.addEventListener('submit', submitMessage);
     media.addEventListener('change', () => showPanel(chat.dataset.chatPanel, false));
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) void refreshHistory(active);
-    });
-    setInterval(() => { if (!document.hidden) void refreshHistory(active); }, 2200);
+    const refreshVisibleHistory = () => {
+        if (chat.isConnected && !document.hidden) void refreshHistory(active);
+    };
+    document.addEventListener('visibilitychange', refreshVisibleHistory);
+    document.addEventListener('portal:section', refreshVisibleHistory);
+    setInterval(refreshVisibleHistory, 2200);
     showPanel(chat.dataset.chatPanel, false);
     void loadConversations();
 })();

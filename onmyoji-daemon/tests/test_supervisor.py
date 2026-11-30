@@ -6,19 +6,36 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from onmyoji_daemon import management
+from onmyoji_daemon.cloudflare_tunnel import installer
 from onmyoji_daemon.registry import btg_monitor_command, miniapps_command, telegram_command
-from onmyoji_daemon.rpc import call
+from onmyoji_daemon.rpc import RpcError, call
 from onmyoji_daemon.supervisor import Supervisor, endpoint
 from onmyoji_daemon.management import default_service_description, default_service_name, install_instance, is_installed, set_enabled
 
 
 def test_supervisor_exposes_registered_services(tmp_path):
     supervisor = Supervisor(tmp_path)
-    assert [item["name"] for item in supervisor.handle("list-services", {})] == ["telegram", "mini-apps", "btg-payments-monitor", "gateway", "cloudflare-tunnel", "task-scheduler"]
+    assert [item["name"] for item in supervisor.handle("list-services", {})] == [
+        "telegram", "mini-apps", "btg-payments-monitor", "gateway", "cloudflare-tunnel", "cloudflare-management", "task-scheduler",
+    ]
     assert supervisor.handle("status", {"service": "telegram"})["enabled"] is False
     assert supervisor.handle("status", {"service": "mini-apps"})["enabled"] is False
     assert supervisor.handle("status", {"service": "btg-payments-monitor"})["enabled"] is False
+
+
+def test_cloudflare_inventory_does_not_start_the_tunnel_service(tmp_path, monkeypatch):
+    supervisor = Supervisor(tmp_path)
+    executable = str(tmp_path / "cloudflared")
+    monkeypatch.setattr(installer, "system_cloudflared_paths", lambda: [executable])
+    monkeypatch.setattr(installer, "runtime_cloudflared_path", lambda selected: executable if selected == "cloudflared" else "")
+
+    assert supervisor.handle("cloudflare-tunnel.executable-inventory", {}) == {"paths": [executable], "resolved": executable}
+    assert supervisor.handle("status", {"service": "cloudflare-tunnel"})["state"] == "stopped"
+    with pytest.raises(RpcError, match="não recebe parâmetros"):
+        supervisor.handle("cloudflare-tunnel.executable-inventory", {"path": executable})
 
 
 def test_supervisor_service_output_redacts_sensitive_values(tmp_path):

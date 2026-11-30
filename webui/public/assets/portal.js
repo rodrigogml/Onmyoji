@@ -5,10 +5,23 @@
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
     const pollFailures = new Map();
+    const main = document.getElementById('main-content');
+    const shell = document.querySelector('[data-settings-shell]');
+    if (!main || !shell) return;
+    let chatView = null;
+    let navigation;
     let running = false;
     let pollTimer;
+    let updateCheck;
 
-    function notify(message, dialog = null) {
+    function notify(message, dialog = null, feedback = '') {
+        const local = feedback && document.getElementById(feedback);
+        if (local && (!dialog || dialog.open)) {
+            if (message?.kind === 'pending' && local.nextElementSibling?.querySelector('progress')) return;
+            local.textContent = message?.text ?? '';
+            local.dataset.portalKind = message?.kind ?? '';
+            return;
+        }
         let region = dialog?.querySelector('[data-portal-dialog-messages]');
         if (dialog?.open && !region) {
             region = document.createElement('div');
@@ -26,6 +39,12 @@
         item.setAttribute('role', message.kind === 'error' ? 'alert' : 'status');
         item.textContent = message.text;
         region.append(item);
+    }
+
+    function fetchPortal(url, options = {}) {
+        return fetch(url, { ...options, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+            headers: { Accept: 'application/json' }, cache: 'no-store',
+        }).then((response) => response.json());
     }
 
     function fieldKey(element) {
@@ -73,10 +92,101 @@
             const current = document.getElementById(name);
             const replacement = next.getElementById(name);
             if (current?.dataset.portalFragment === name && replacement?.dataset.portalFragment === name) {
+                if (name === 'portal-update') {
+                    if (currentSection() === 'git') replacement.querySelector('[data-update-indicator]')?.setAttribute('aria-current', 'page');
+                    else replacement.querySelector('[data-update-indicator]')?.removeAttribute('aria-current');
+                }
+                if (name === 'portal-settings-panel' && next.querySelector('[data-portal-view]')?.dataset.portalView !== currentSection()) continue;
                 replacePart(current, replacement, form);
             }
         }
         syncTabs();
+    }
+
+    function currentSection() {
+        return document.getElementById('portal-view')?.dataset.portalView;
+    }
+
+    function initializeChat(view) {
+        if (!view?.dataset.portalChat || view.dataset.portalChatStarted) return;
+        view.dataset.portalChatStarted = 'true';
+        const script = document.createElement('script');
+        script.src = view.dataset.portalChat === 'live' ? '/assets/chat-live.js' : '/assets/chat.js';
+        script.addEventListener('error', () => {
+            delete view.dataset.portalChatStarted;
+            if (view.isConnected) notify({ kind: 'error', text: 'Não foi possível carregar os controles de conversas.' });
+        });
+        script.addEventListener('load', () => {
+            if (!view.isConnected) delete view.dataset.portalChatStarted;
+        });
+        document.head.append(script);
+    }
+
+    async function navigate(url, push) {
+        navigation?.abort();
+        const controller = new AbortController();
+        navigation = controller;
+        main.setAttribute('aria-busy', 'true');
+        clearTimeout(pollTimer);
+        notify({ kind: 'pending', text: 'Carregando seção…' });
+        try {
+            const reply = await fetchPortal(url, { signal: controller.signal });
+            if (navigation !== controller) return;
+            if (!reply.ok || !reply.navigation || !reply.markup) {
+                notify(reply.message ?? { kind: 'error', text: 'Não foi possível carregar esta seção.' });
+                return;
+            }
+            const parsed = new DOMParser().parseFromString(reply.markup, 'text/html');
+            const view = document.getElementById('portal-view');
+            const existingChat = reply.chat && chatView?.dataset.portalChat === reply.chat ? chatView : null;
+            const next = existingChat || parsed.getElementById('portal-view');
+            if (!next || next.dataset.portalView !== reply.section) throw new Error('invalid_portal_view');
+            if (view.dataset.portalChat) chatView = view;
+            if (next !== view) view.replaceWith(next);
+            if (next.dataset.portalChat) chatView = next;
+            if (push && location.href !== url.href) history.pushState(null, '', url);
+            document.title = reply.title;
+            shell.classList.toggle('chat-shell', Boolean(reply.chat));
+            main.classList.toggle('chat-content', Boolean(reply.chat));
+            for (const link of document.querySelectorAll('.section-link, [data-update-indicator]')) {
+                if (new URL(link.href).searchParams.get('section') === reply.section) link.setAttribute('aria-current', 'page');
+                else link.removeAttribute('aria-current');
+            }
+            document.dispatchEvent(new Event('portal:section'));
+            notify(null);
+            syncTabs();
+            initializeChat(next);
+            main.focus({ preventScroll: true });
+            window.scrollTo(0, 0);
+            if (reply.section === 'git') checkForUpdates(true);
+        } catch (error) {
+            if (error.name !== 'AbortError' && navigation === controller) {
+                notify({ kind: 'error', text: 'Não foi possível carregar esta seção. Tente novamente.' });
+            }
+        } finally {
+            if (navigation === controller) {
+                navigation = null;
+                main.removeAttribute('aria-busy');
+                schedulePoll();
+            }
+        }
+    }
+
+    async function checkForUpdates(refreshPanel = false) {
+        const indicator = document.querySelector('[data-update-indicator]');
+        if (updateCheck || !indicator || (!refreshPanel && indicator.hasAttribute('data-update-checked'))) return;
+        const controller = new AbortController();
+        updateCheck = controller;
+        indicator.setAttribute('data-update-loading', '');
+        try {
+            const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
+            if (reply.ok && updateCheck === controller) applyFragments(reply, null);
+        } catch {
+            // A consulta manual continua disponível após falha de rede.
+        } finally {
+            if (updateCheck === controller) updateCheck = null;
+            indicator.removeAttribute('data-update-loading');
+        }
     }
 
     function syncTabs() {
@@ -101,7 +211,7 @@
 
     function schedulePoll() {
         clearTimeout(pollTimer);
-        if (document.hidden || running) return;
+        if (document.hidden || running || navigation) return;
         const form = [...document.querySelectorAll(`${formSelector}[data-portal-poll]`)]
             .find((candidate) => !candidate.closest('[hidden]') && (pollFailures.get(pollIdentifier(candidate)) ?? 0) < 3);
         if (form) pollTimer = setTimeout(() => submit(form, null, true), 1600);
@@ -110,11 +220,17 @@
     async function submit(form, submitter, automatic = false) {
         if (!form.isConnected) return;
         if (running) {
-            if (!automatic) notify({ kind: 'pending', text: 'Aguarde a consulta em andamento.' }, form.closest('dialog'));
+            if (!automatic) notify({ kind: 'pending', text: 'Aguarde a consulta em andamento.' }, form.closest('dialog'), form.dataset.portalFeedback);
             return;
         }
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
+        const section = currentSection();
+        const feedback = form.dataset.portalFeedback;
+        if (url.searchParams.get('section') === 'git') {
+            updateCheck?.abort();
+            updateCheck = null;
+        }
         running = true;
         clearTimeout(pollTimer);
         const openId = submitter?.dataset.portalOpenDialog || form.dataset.portalOpenDialog;
@@ -126,23 +242,24 @@
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         form.setAttribute('aria-busy', 'true');
         submitter?.setAttribute('aria-disabled', 'true');
-        if (!automatic) notify({ kind: 'pending', text: 'Consultando o servidor…' }, dialog);
+        if (!automatic) notify({ kind: 'pending', text: form.dataset.portalPending || 'Consultando o servidor…' }, dialog, feedback);
         const identifier = pollIdentifier(form);
         try {
-            const response = await fetch(url, {
-                method: 'POST', mode: 'same-origin', redirect: 'error',
-                headers: { Accept: 'application/json' }, body,
-            });
-            const reply = await response.json();
-            if (reply.ok || reply.conflict) applyFragments(reply, automatic || reply.conflict ? null : form);
+            const reply = await fetchPortal(url, { method: 'POST', body });
+            const staysInSection = currentSection() === section;
+            if (reply.markup && staysInSection) applyFragments(reply, automatic || !reply.ok ? null : form);
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if ((!automatic || reply.message?.kind !== 'pending') && (!dialog || dialog.open || !automatic)) notify(reply.message, dialog);
+            if (staysInSection && (!dialog || dialog.open) && (!automatic || feedback || reply.message?.kind !== 'pending')) {
+                notify(reply.message, dialog, feedback);
+            }
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
-            notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, dialog);
+            if (currentSection() === section && (!dialog || dialog.open)) {
+                notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, dialog, feedback);
+            }
         } finally {
             form.removeAttribute('aria-busy');
             submitter?.removeAttribute('aria-disabled');
@@ -162,15 +279,24 @@
     document.addEventListener('click', (event) => {
         const closer = event.target.closest('[data-portal-close-dialog]');
         if (closer) {
+            event.preventDefault();
             closer.closest('dialog')?.close();
             return;
         }
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         const tab = event.target.closest('a[data-portal-tab]');
-        if (!tab || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        if (location.href !== tab.href) history.pushState(null, '', tab.href);
-        syncTabs();
-        schedulePoll();
+        if (tab) {
+            event.preventDefault();
+            if (location.href !== tab.href) history.pushState(null, '', tab.href);
+            syncTabs();
+            schedulePoll();
+            return;
+        }
+        const link = event.target.closest('a[href^="?section="]:not([target]):not([download])');
+        if (link) {
+            event.preventDefault();
+            void navigate(new URL(link.href), true);
+        }
     });
     document.addEventListener('keydown', (event) => {
         const current = event.target.closest('[data-portal-tab]');
@@ -196,8 +322,16 @@
         const trigger = dialogTriggers.get(event.target);
         if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     }, true);
-    window.addEventListener('popstate', () => { syncTabs(); schedulePoll(); });
+    window.addEventListener('popstate', () => {
+        const url = new URL(location.href);
+        if ((url.searchParams.get('section') || 'visao-geral') !== currentSection()) void navigate(url, false);
+        else { syncTabs(); schedulePoll(); }
+    });
     document.addEventListener('visibilitychange', schedulePoll);
     syncTabs();
     schedulePoll();
+    initializeChat(document.getElementById('portal-view'));
+    const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(checkForUpdates));
+    if (document.readyState === 'complete') afterPaint();
+    else window.addEventListener('load', afterPaint, { once: true });
 })();

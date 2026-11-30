@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import threading
 from typing import Any
 
@@ -12,7 +11,7 @@ from ..state_layout import cloudflare_tunnel_state_path
 from .client import CloudflareClient, gateway_ingress
 from .configuration import TunnelConfiguration, TunnelDefinition, validate_origin
 from .exception import TunnelError
-from .installer import CloudflaredInstaller
+from .installer import CloudflaredInstaller, runtime_cloudflared_path
 from .operations import TunnelOperations
 from .process import TunnelProcess
 from .recovery import PublicationRecovery
@@ -87,6 +86,7 @@ class TunnelService:
             return {"configured": False, "provisioned": False, "running": False, "connected": False, "ingress_ready": False,
                     "error_code": error.code, "last_error": str(error), "activated": self.activated}
         executable = str(settings.get("cloudflared_executable", "cloudflared"))
+        resolved = runtime_cloudflared_path(executable)
         with self.state_lock:
             process = self.process
             last_error, error_code = self.last_error, self.error_code
@@ -94,7 +94,7 @@ class TunnelService:
         runtime_matches = not state["running"] or self.running_identity == self._identity(settings)
         return {"configured": TunnelConfiguration.is_configured(settings), "provisioned": TunnelConfiguration.is_configured(settings) and bool(settings.get("tunnel_id")), "hostname": settings.get("hostname"),
                 "tunnel_id": settings.get("tunnel_id"), "cloudflared_executable": executable,
-                "cloudflared_available": bool(shutil.which(executable) or Path(executable).is_file()),
+                "cloudflared_available": bool(resolved), "cloudflared_resolved": resolved,
                 "gateway_url": settings.get("gateway_url"), "ca_file": settings.get("ca_file"),
                 "ingress_ready": self._ingress_ready(settings) and runtime_matches, "activated": self.activated,
                 "managed_version": settings.get("managed_version"), "previous_executable": settings.get("previous_executable"),
@@ -242,7 +242,8 @@ class TunnelService:
         previous_executable = str(self.configuration.settings().get("cloudflared_executable") or "cloudflared")
         if use_existing:
             progress("validando e selecionando o executável cloudflared existente")
-            result = installer.use_existing(True, params.get("executable"))
+            verification = {key: params[key] for key in ("expected_version", "expected_digest", "managed_directory") if key in params}
+            result = installer.use_existing(True, params.get("executable"), **verification)
             try:
                 unchanged = Path(previous_executable).is_absolute() and Path(previous_executable).resolve() == Path(result["executable"])
             except OSError:
