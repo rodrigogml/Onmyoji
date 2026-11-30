@@ -19,6 +19,88 @@ $chatIcon = static function (string $name) use ($icon): string {
     return $path === null ? $icon($name) : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
 };
 
+if ($chatLive ?? false) : ?>
+<div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
+    <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
+        <div class="chat-pane-header chat-section-heading">
+            <div class="chat-thread-heading">
+                <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
+                <h2 id="chat-threads-title">Conversas</h2>
+            </div>
+            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
+        </div>
+        <label class="chat-search">
+            <?= $chatIcon('search') ?>
+            <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
+        </label>
+        <nav class="chat-thread-scroll" aria-label="Lista de conversas">
+            <div class="chat-thread-group"><ul data-chat-live-list></ul></div>
+            <p class="chat-empty" data-chat-live-list-empty>Carregando conversas…</p>
+            <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
+        </nav>
+    </section>
+
+    <section class="chat-conversation" aria-labelledby="chat-current-title" data-chat-region="messages" tabindex="-1">
+        <header class="chat-pane-header chat-conversation-header">
+            <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
+            <div class="chat-conversation-title">
+                <h1 id="chat-current-title" data-chat-title>Conversas</h1>
+                <p class="chat-thread-subtitle"><?= $chatIcon('chat') ?> Web UI</p>
+            </div>
+            <div class="chat-header-actions">
+                <span class="chat-preview-badge">Somente texto</span>
+                <button class="chat-icon-button chat-files-toggle" type="button" aria-label="Arquivos indisponíveis" title="Arquivos indisponíveis" disabled><?= $chatIcon('files') ?></button>
+            </div>
+        </header>
+        <div class="chat-timeline" data-chat-timeline tabindex="0" aria-label="Histórico de mensagens">
+            <div class="chat-history" data-chat-live-history><p class="chat-empty">Carregando conversas…</p></div>
+        </div>
+        <div class="chat-composer-area">
+            <p class="chat-live-feedback" data-chat-live-feedback role="status" hidden></p>
+            <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
+            <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
+                <textarea rows="2" data-chat-input aria-label="Mensagem" placeholder="Escreva uma mensagem…" disabled></textarea>
+                <div class="chat-compose-row">
+                    <div class="chat-compose-tools">
+                        <button class="chat-icon-button" type="button" aria-label="Anexos indisponíveis" title="Anexos indisponíveis" disabled><?= $chatIcon('paperclip') ?></button>
+                        <button class="chat-icon-button" type="button" aria-label="Áudio indisponível" title="Áudio indisponível" disabled><?= $chatIcon('microphone') ?></button>
+                    </div>
+                    <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <template data-chat-thread-template>
+        <li class="chat-thread-row" data-chat-item>
+            <button class="chat-thread-button" type="button" data-chat-thread>
+                <span class="chat-thread-avatar chat-tone-blue"><?= $chatIcon('chat') ?></span>
+                <span class="chat-thread-copy"><span class="chat-thread-title" data-chat-thread-title></span></span>
+                <time class="chat-thread-time" data-chat-thread-time></time>
+            </button>
+            <button class="chat-pin-button" type="button" aria-label="Fixação indisponível" title="Fixação indisponível" disabled><?= $chatIcon('pin') ?></button>
+        </li>
+    </template>
+    <?php foreach (['user' => 'Você', 'assistant' => $brandName] as $role => $name) : ?>
+        <template data-chat-message-template="<?= $role ?>">
+            <article class="chat-message chat-message-<?= $role ?>">
+                <span class="chat-message-avatar" aria-hidden="true"><?php if ($role === 'assistant') : ?><img src="?asset=logo" alt="" width="34" height="34"><?php else : ?>V<?php endif; ?></span>
+                <div class="chat-message-content">
+                    <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden></span></div>
+                    <div class="chat-message-body" data-chat-message-text></div>
+                </div>
+            </article>
+        </template>
+    <?php endforeach; ?>
+    <template data-chat-code-template>
+        <div class="chat-code">
+            <div class="chat-code-header"><span><?= $chatIcon('code') ?> <span data-chat-code-label>Código</span></span></div>
+            <pre tabindex="0" aria-label="Código"><code></code></pre>
+        </div>
+    </template>
+</div>
+<?php return; endif;
+
 $portalCommand = "# Na raiz do Onmyōji\nphp -S 127.0.0.1:8080 -t webui/public";
 $threads = [
     'portal' => [

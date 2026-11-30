@@ -70,3 +70,15 @@ Eventos do processo podem ser apresentados como mudanças de estado do turno. Ev
 | 4. Eventos e saída contínua | Introduzir SSE por cursor e, em entrega própria, destino Web para eventos e agendamentos. Avaliar vínculo multicanal após o piloto. | Retomada do stream sem duplicatas. Evento para destino Web autorizado encontra a thread conforme a política e entrega o resultado no chat certo. Telegram e e-mail mantêm seus contratos. |
 
 Começar com App Server simulado nos testes de fila e transporte. Cobrir autorização de uploads e leitura, limite de concorrência, confirmação perdida, reinício antes e depois de `turn/start`, retomada de thread e falha de entrega. Depois validar ponta a ponta no Akuma em loopback, incluindo navegador desktop e celular. Ativar o canal por configuração após validar as migrações aditivas do store e a possibilidade de desabilitar o ingresso sem perder turnos já aceitos.
+
+## Piloto de mensagens de texto
+
+Crie o arquivo local `configs/web-ui/conversations.toml` da instância com o conteúdo abaixo. Reinicie o serviço do Gateway de execução que o supervisor registra como `telegram` e reabra o painel pelo lançador `webui/start.py`, que encaminha a API também no HTTPS da rede local. O piloto usa a conta administrativa já criada no assistente e o App Server configurado na instância. [Painel administrativo](../setup.md#painel-administrativo)
+
+```toml
+enabled = true
+```
+
+O processo do Gateway anuncia seu endpoint autenticado em loopback por um arquivo transitório sob `tmp/web-ui/`. O PHP chama a API com a identidade da conta em sessão e verifica CSRF nas operações de escrita. O Gateway usa a fila e o SQLite existentes. A Web UI apresenta a resposta final da mesma thread e acompanha o estado por consultas curtas. As ferramentas dinâmicas de entrega do Telegram se restringem ao canal Telegram. O App Server continua aplicando as políticas e integrações MCP configuradas na instância.
+
+O arquivo ausente ou com `enabled = false` mantém a interface em demonstração. Se o piloto está habilitado e o Gateway fica indisponível, a tela indica a indisponibilidade e preserva o rascunho. Desabilitar o ingresso interrompe novos envios Web. Mensagens aceitas permanecem na fila e no histórico. A criação e leitura de conversas e o envio de texto fazem parte deste recorte. Anexos, gravação, fixação persistente e saídas de eventos seguem as etapas acima.

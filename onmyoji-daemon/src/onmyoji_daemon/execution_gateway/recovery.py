@@ -20,6 +20,14 @@ _LABELS = {
 class ExecutionRecovery:
     """Operações de recuperação compartilhadas pelo coordenador do Gateway."""
 
+    @staticmethod
+    def _visible_final_item(turn: dict[str, Any]) -> dict[str, Any]:
+        items = turn.get("items")
+        if not isinstance(items, list):
+            return {}
+        return next((item for item in reversed(items) if isinstance(item, dict) and item.get("type") == "agentMessage"
+                     and item.get("phase") in {None, "final_answer"} and isinstance(item.get("text"), str)), {})
+
     def _recovery_read_error(self, execution: str, error: Exception) -> None:
         reason = getattr(error, "kind", "history_unavailable")
         now = time.monotonic()
@@ -223,8 +231,7 @@ class ExecutionRecovery:
                 if current[1] == "terminal" and current[2] in _TERMINAL | {"completed_silent"}:
                     terminal = True
                 else:
-                    items = turn.get("items") if isinstance(turn.get("items"), list) else []
-                    final_item = next((item for item in reversed(items) if isinstance(item, dict) and item.get("type") == "agentMessage" and item.get("phase") in {None, "final_answer"} and isinstance(item.get("text"), str)), {})
+                    final_item = self._visible_final_item(turn)
                     final = final_item.get("text", "")
                     silent = bool(current[8] and status == "completed")
                     answer = None if silent else (final or (None if current[7] == "event" else "O agente concluiu o turno sem uma resposta textual.")) if status == "completed" else "Resposta parcial; o turno foi interrompido ou falhou.\n\n" + final if final else "O agente não conseguiu concluir esta solicitação."
@@ -232,7 +239,11 @@ class ExecutionRecovery:
                         answer = "O turno foi cancelado. As mensagens ainda na fila foram preservadas. Efeitos externos já iniciados podem exigir conferência."
                     answer = answer if current[3] == self._generation(conversation) else None
                     item_id = current[5] or final_item.get("id") or "recovered-final"
-                    self.store.save_terminal_output(execution, "completed_silent" if silent else status, answer, item_id, current[4] or "text", self._conversation_settings(conversation)["delete_thoughts"])
+                    if current[7] == "web":
+                        web_answer = final if status == "completed" and not current[6] and current[3] == self._generation(conversation) else None
+                        self.store.save_terminal_output(execution, status, web_answer, item_id, "text", False)
+                    else:
+                        self.store.save_terminal_output(execution, "completed_silent" if silent else status, answer, item_id, current[4] or "text", self._conversation_settings(conversation)["delete_thoughts"])
                     terminal = True
                 saved = self.database.execute("SELECT terminal_text,final_item_id,reply_mode FROM execution_turns WHERE execution_id=?", (execution,)).fetchone()
             if terminal:

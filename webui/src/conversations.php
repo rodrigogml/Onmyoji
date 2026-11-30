@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/[A-Za-z0-9_-]{16,64}/messages(?:/[A-Za-z0-9_-]{16,64})?)?\z~D';
+const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
+const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
+
+function webConversationsConfigured(string $root): bool
+{
+    try {
+        $config = readOnmyojiFile($root, 'configs/web-ui/conversations.toml');
+    } catch (RuntimeException) {
+        return false;
+    }
+    if ($config === null) {
+        return false;
+    }
+    $directives = array_filter(array_map(
+        static fn (string $line): string => trim(explode('#', $line, 2)[0]),
+        explode("\n", $config),
+    ), static fn (string $line): bool => $line !== '');
+
+    return count($directives) === 1 && preg_match('/\Aenabled[ \t]*=[ \t]*true\z/', reset($directives)) === 1;
+}
+
+function webConversationsError(int $status, string $code): never
+{
+    http_response_code($status);
+    echo json_encode(['error' => ['code' => $code]], JSON_THROW_ON_ERROR);
+    exit;
+}
+
+/** Encaminha somente operações de conversa, usando a identidade da sessão já autenticada. */
+function handleWebConversations(string $root, string $path, string $method, bool $secure): never
+{
+    header('Content-Type: application/json; charset=UTF-8');
+    if (!in_array($method, ['GET', 'POST'], true)) {
+        header('Allow: GET, POST');
+        webConversationsError(405, 'method_not_allowed');
+    }
+    $owner = $_SESSION['webAuth']['account'] ?? null;
+    $csrf = $_SESSION['csrf'];
+    session_write_close();
+    if (!is_string($owner) || preg_match('/\A[a-f0-9]{64}\z/', $owner) !== 1) {
+        webConversationsError(401, 'unauthorized');
+    }
+
+    $query = $_SERVER['QUERY_STRING'] ?? '';
+    if ($query !== '' && ($method !== 'GET' || !str_ends_with($path, '/messages')
+        || preg_match('/\Aafter=[0-9]{1,15}\z/', $query) !== 1)) {
+        webConversationsError(400, 'invalid_request');
+    }
+    $content = null;
+    if ($method === 'POST') {
+        $expectedOrigin = ($secure ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
+        $origin = $_SERVER['HTTP_ORIGIN'] ?? $expectedOrigin;
+        $providedCsrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+        if ($origin !== $expectedOrigin || !hash_equals($csrf, $providedCsrf)) {
+            webConversationsError(403, 'invalid_session');
+        }
+        if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/json') {
+            webConversationsError(400, 'invalid_request');
+        }
+        $content = file_get_contents('php://input', false, null, 0, WEB_CONVERSATIONS_MAX_REQUEST + 1);
+        if ($content === false) {
+            webConversationsError(400, 'invalid_request');
+        }
+        if (strlen($content) > WEB_CONVERSATIONS_MAX_REQUEST) {
+            webConversationsError(413, 'request_too_large');
+        }
+    }
+
+    if (!webConversationsConfigured($root)) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    try {
+        $endpointPath = resolveOnmyojiPath($root, 'tmp/web-ui/conversations-endpoint.json');
+        $raw = $endpointPath !== null && is_file($endpointPath) ? @file_get_contents($endpointPath, false, null, 0, 4097) : false;
+        $endpoint = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 4) : null;
+    } catch (RuntimeException) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    $port = $endpoint['port'] ?? null;
+    $token = $endpoint['token'] ?? null;
+    if (($endpoint['host'] ?? null) !== '127.0.0.1' || !is_int($port) || $port < 1 || $port > 65535
+        || !is_string($token) || preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token) !== 1) {
+        webConversationsError(503, 'service_unavailable');
+    }
+
+    $options = [
+        'method' => $method,
+        'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
+        'timeout' => 2.0,
+        'ignore_errors' => true,
+        'follow_location' => 0,
+    ];
+    if ($content !== null) {
+        $options['header'] .= "Content-Type: application/json\r\n";
+        $options['content'] = $content;
+    }
+    $target = "http://127.0.0.1:$port$path" . ($query === '' ? '' : '?' . $query);
+    $reply = @file_get_contents($target, false, stream_context_create(['http' => $options]), 0, WEB_CONVERSATIONS_MAX_REPLY + 1);
+    $responseHeaders = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? []);
+    if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
+        || preg_match('/\AHTTP\/1\.[01] ([0-9]{3})\b/', $responseHeaders[0] ?? '', $statusMatch) !== 1) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    $status = (int) $statusMatch[1];
+    if (!in_array($status, [200, 201, 202, 400, 404, 409, 413, 429, 503], true)
+        || !is_array(json_decode($reply, true, 32))) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    http_response_code($status);
+    echo $reply;
+    exit;
+}

@@ -124,7 +124,7 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/app.css">
     <?php if ($isChat) : ?>
         <link rel="stylesheet" href="assets/chat.css">
-        <script src="assets/chat.js" defer></script>
+        <script src="assets/<?= $chatLive ? 'chat-live.js' : 'chat.js' ?>" defer></script>
     <?php endif; ?>
     <?php if ($isPublicationSettings) : ?>
         <link rel="stylesheet" href="assets/cloudflare.css">

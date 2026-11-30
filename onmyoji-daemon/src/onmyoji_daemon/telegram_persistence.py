@@ -19,9 +19,10 @@ from typing import Any
 
 from .config_publication import write_instance_bytes, write_instance_text
 from .telegram_user_schema import migrate_telegram_users
+from .web_conversations.repository import WebConversationRepository, migrate_web_conversations
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -65,6 +66,7 @@ class GatewayStore:
         self.db, self.lock = database, lock
         self._lease: Any = None
         self.migrate()
+        self.web = WebConversationRepository(self)
 
     @staticmethod
     def validate_schema(database: sqlite3.Connection) -> None:
@@ -89,60 +91,48 @@ class GatewayStore:
                 backup = Path(database_path).with_name(f"gateway-before-delegation-v{version}.sqlite3")
                 if not backup.exists():
                     self.backup(backup)
-            if version == 5:
-                self._migrate_operation_rpcs()
-                return
-            if version == 4:
-                migrate_telegram_users(self.db)
-                self._migrate_operation_rpcs()
-                return
-            if version == 3:
-                self._migrate_multiorigin()
-                migrate_telegram_users(self.db)
-                self._migrate_operation_rpcs()
-                return
-            if version == 2:
-                self._migrate_structured_content()
-                self._migrate_multiorigin()
-                migrate_telegram_users(self.db)
-                self._migrate_operation_rpcs()
-                return
-            if version == 1:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            if version == 0:
+                self._migrate_ledger()
+            if version <= 1:
                 self._migrate_terminal_outputs()
+            if version <= 2:
                 self._migrate_structured_content()
+            if version <= 3:
                 self._migrate_multiorigin()
+            if version <= 4:
                 migrate_telegram_users(self.db)
+            if version <= 5:
                 self._migrate_operation_rpcs()
-                return
-            columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
-            for name, definition in (("source_key", "TEXT"), ("sequence", "INTEGER"), ("route", "TEXT NOT NULL DEFAULT 'auto'"), ("execution_id", "TEXT"), ("failure_reason", "TEXT")):
-                if name not in columns:
-                    self.db.execute(f"ALTER TABLE inbox_items ADD COLUMN {name} {definition}")
-            self.db.execute("UPDATE inbox_items SET sequence=rowid WHERE sequence IS NULL")
-            self.db.execute("UPDATE inbox_items SET state='uncertain_legacy', failure_reason='legacy_running' WHERE state='running'")
-            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS inbox_source ON inbox_items(source_key) WHERE source_key IS NOT NULL")
-            self.db.execute("CREATE INDEX IF NOT EXISTS inbox_sequence ON inbox_items(chat_id,generation,state,sequence)")
-            statements = (
-                "CREATE TABLE ingress_updates(source_key TEXT PRIMARY KEY, bot_scope TEXT NOT NULL, update_id INTEGER, conversation_id TEXT, generation INTEGER, payload TEXT, state TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL)",
-                "CREATE TABLE gateway_checkpoints(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-                "CREATE TABLE execution_turns(execution_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, generation INTEGER NOT NULL, process_epoch TEXT, thread_id TEXT, turn_id TEXT, state TEXT NOT NULL, result TEXT, resource_revision TEXT, created_at REAL NOT NULL, deadline REAL, completed_at REAL)",
-                "CREATE UNIQUE INDEX execution_conversation_active ON execution_turns(conversation_id) WHERE state IN ('starting','active','interrupting','reconciling','uncertain')",
-                "CREATE UNIQUE INDEX execution_runtime_id ON execution_turns(process_epoch,thread_id,turn_id) WHERE turn_id IS NOT NULL",
-                "CREATE TABLE input_operations(operation_id TEXT PRIMARY KEY, inbox_id TEXT NOT NULL, execution_id TEXT NOT NULL, method TEXT NOT NULL, expected_turn_id TEXT, client_message_id TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)",
-                "CREATE UNIQUE INDEX input_operation_accepted ON input_operations(inbox_id) WHERE state IN ('dispatching','accepted','uncertain')",
-                "CREATE TABLE related_work(work_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, parent_thread_id TEXT NOT NULL, child_thread_id TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL, result_hash TEXT, result_ref TEXT, result_version INTEGER NOT NULL DEFAULT 0, delivered_version INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL, UNIQUE(execution_id,child_thread_id,attempt))",
-                "CREATE TABLE gateway_deliveries(delivery_key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, generation INTEGER NOT NULL, execution_id TEXT, thread_id TEXT, turn_id TEXT, kind TEXT NOT NULL, item_id TEXT, part INTEGER NOT NULL DEFAULT 0, payload TEXT, state TEXT NOT NULL, telegram_message_id INTEGER, attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, cleanup_state TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)",
-                "CREATE INDEX deliveries_owner ON gateway_deliveries(conversation_id,generation,execution_id,state)",
-                "CREATE TABLE resource_references(resource TEXT NOT NULL, consumer TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(resource,consumer))",
-            )
-            for statement in statements:
-                self.db.execute(statement)
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (?,?)", (1, time.time()))
-            self._migrate_terminal_outputs()
-            self._migrate_structured_content()
-            self._migrate_multiorigin()
-            migrate_telegram_users(self.db)
-            self._migrate_operation_rpcs()
+            migrate_web_conversations(self.db)
+            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (7,?)", (time.time(),))
+
+    def _migrate_ledger(self) -> None:
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
+        for name, definition in (("source_key", "TEXT"), ("sequence", "INTEGER"), ("route", "TEXT NOT NULL DEFAULT 'auto'"), ("execution_id", "TEXT"), ("failure_reason", "TEXT")):
+            if name not in columns:
+                self.db.execute(f"ALTER TABLE inbox_items ADD COLUMN {name} {definition}")
+        self.db.execute("UPDATE inbox_items SET sequence=rowid WHERE sequence IS NULL")
+        self.db.execute("UPDATE inbox_items SET state='uncertain_legacy', failure_reason='legacy_running' WHERE state='running'")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS inbox_source ON inbox_items(source_key) WHERE source_key IS NOT NULL")
+        self.db.execute("CREATE INDEX IF NOT EXISTS inbox_sequence ON inbox_items(chat_id,generation,state,sequence)")
+        statements = (
+            "CREATE TABLE ingress_updates(source_key TEXT PRIMARY KEY, bot_scope TEXT NOT NULL, update_id INTEGER, conversation_id TEXT, generation INTEGER, payload TEXT, state TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL)",
+            "CREATE TABLE gateway_checkpoints(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            "CREATE TABLE execution_turns(execution_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, generation INTEGER NOT NULL, process_epoch TEXT, thread_id TEXT, turn_id TEXT, state TEXT NOT NULL, result TEXT, resource_revision TEXT, created_at REAL NOT NULL, deadline REAL, completed_at REAL)",
+            "CREATE UNIQUE INDEX execution_conversation_active ON execution_turns(conversation_id) WHERE state IN ('starting','active','interrupting','reconciling','uncertain')",
+            "CREATE UNIQUE INDEX execution_runtime_id ON execution_turns(process_epoch,thread_id,turn_id) WHERE turn_id IS NOT NULL",
+            "CREATE TABLE input_operations(operation_id TEXT PRIMARY KEY, inbox_id TEXT NOT NULL, execution_id TEXT NOT NULL, method TEXT NOT NULL, expected_turn_id TEXT, client_message_id TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)",
+            "CREATE UNIQUE INDEX input_operation_accepted ON input_operations(inbox_id) WHERE state IN ('dispatching','accepted','uncertain')",
+            "CREATE TABLE related_work(work_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, parent_thread_id TEXT NOT NULL, child_thread_id TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL, result_hash TEXT, result_ref TEXT, result_version INTEGER NOT NULL DEFAULT 0, delivered_version INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL, UNIQUE(execution_id,child_thread_id,attempt))",
+            "CREATE TABLE gateway_deliveries(delivery_key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, generation INTEGER NOT NULL, execution_id TEXT, thread_id TEXT, turn_id TEXT, kind TEXT NOT NULL, item_id TEXT, part INTEGER NOT NULL DEFAULT 0, payload TEXT, state TEXT NOT NULL, telegram_message_id INTEGER, attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, cleanup_state TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)",
+            "CREATE INDEX deliveries_owner ON gateway_deliveries(conversation_id,generation,execution_id,state)",
+            "CREATE TABLE resource_references(resource TEXT NOT NULL, consumer TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(resource,consumer))",
+        )
+        for statement in statements:
+            self.db.execute(statement)
+        self.db.execute("INSERT INTO gateway_schema_migrations VALUES (?,?)", (1, time.time()))
 
     def _migrate_operation_rpcs(self) -> None:
         """Preserva a identidade de RPC mesmo depois do timeout do chamador."""
@@ -366,26 +356,51 @@ class GatewayStore:
 
     def enqueue(self, conversation: str, generation: int, text: str, attachments: list[str], context: dict[str, Any], *, structured_content: dict[str, Any] | None = None, source: str | None = None, route: str = "auto", limit: int = 50, origin: str = "telegram", receipt: dict | None = None, global_limit: int = 1024) -> str | None:
         with self.lock, self.db:
-            if source and self.db.execute("SELECT 1 FROM inbox_items WHERE source_key=?", (source,)).fetchone():
-                return None
-            count = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE chat_id=? AND generation=? AND state IN ('pending','running','accepted','uncertain','uncertain_legacy')", (conversation, generation)).fetchone()[0]
-            if count >= limit:
-                raise GatewayPersistenceError("A fila desta conversa atingiu o limite configurado.")
-            total = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE state IN ('pending','running','accepted','uncertain','uncertain_legacy')").fetchone()[0]
-            if total >= global_limit:
-                raise GatewayPersistenceError("A fila global atingiu o limite configurado.")
-            sequence = self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM inbox_items WHERE chat_id=?", (conversation,)).fetchone()[0]
-            identifier = secrets.token_urlsafe(18)
-            self.db.execute("INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,structured_content,state,created_at,source_key,sequence,route) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?)", (identifier, conversation, generation, text, json.dumps(attachments), json.dumps(context, ensure_ascii=False), json.dumps(structured_content or {}, ensure_ascii=False, allow_nan=False), time.time(), source, sequence, route))
-            previous = self.db.execute("SELECT value FROM gateway_checkpoints WHERE key='global_sequence'").fetchone()
-            maximum = self.db.execute("SELECT COALESCE(MAX(global_sequence),0) FROM inbox_items").fetchone()[0]
-            global_sequence = max(int(previous[0]) if previous else 0, maximum) + 1
-            self.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES ('global_sequence',?)", (str(global_sequence),))
-            self.db.execute("UPDATE inbox_items SET origin=?,priority=?,global_sequence=? WHERE id=?", (origin, 0 if origin == "telegram" else 1, global_sequence, identifier))
-            if receipt:
-                self.db.execute("INSERT INTO notification_receipts(inbox_id,event_id,received_at,envelope) VALUES (?,?,?,?)", (identifier, receipt["event_id"], receipt["received_at"], json.dumps(receipt["envelope"], ensure_ascii=False)))
-                self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **receipt}, ensure_ascii=False)))
+            return self._enqueue(conversation, generation, text, attachments, context, structured_content=structured_content,
+                                 source=source, route=route, limit=limit, origin=origin, receipt=receipt, global_limit=global_limit)
+
+    def _enqueue(self, conversation: str, generation: int, text: str, attachments: list[str], context: dict[str, Any], *, structured_content: dict[str, Any] | None = None, source: str | None = None, route: str = "auto", limit: int = 50, origin: str = "telegram", receipt: dict | None = None, global_limit: int = 1024) -> str | None:
+        """Admite a entrada sob o mutex e na transação aberta pelo chamador."""
+        if source and self.db.execute("SELECT 1 FROM inbox_items WHERE source_key=?", (source,)).fetchone():
+            return None
+        count = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE chat_id=? AND generation=? AND state IN ('pending','running','accepted','uncertain','uncertain_legacy')", (conversation, generation)).fetchone()[0]
+        if count >= limit:
+            raise GatewayPersistenceError("A fila desta conversa atingiu o limite configurado.")
+        total = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE state IN ('pending','running','accepted','uncertain','uncertain_legacy')").fetchone()[0]
+        if total >= global_limit:
+            raise GatewayPersistenceError("A fila global atingiu o limite configurado.")
+        sequence = self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM inbox_items WHERE chat_id=?", (conversation,)).fetchone()[0]
+        identifier = secrets.token_urlsafe(18)
+        self.db.execute("INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,structured_content,state,created_at,source_key,sequence,route) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?)", (identifier, conversation, generation, text, json.dumps(attachments), json.dumps(context, ensure_ascii=False), json.dumps(structured_content or {}, ensure_ascii=False, allow_nan=False), time.time(), source, sequence, route))
+        previous = self.db.execute("SELECT value FROM gateway_checkpoints WHERE key='global_sequence'").fetchone()
+        maximum = self.db.execute("SELECT COALESCE(MAX(global_sequence),0) FROM inbox_items").fetchone()[0]
+        global_sequence = max(int(previous[0]) if previous else 0, maximum) + 1
+        self.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES ('global_sequence',?)", (str(global_sequence),))
+        priority = 0 if origin in {"telegram", "web"} else 1
+        self.db.execute("UPDATE inbox_items SET origin=?,priority=?,global_sequence=? WHERE id=?", (origin, priority, global_sequence, identifier))
+        if receipt:
+            self.db.execute("INSERT INTO notification_receipts(inbox_id,event_id,received_at,envelope) VALUES (?,?,?,?)", (identifier, receipt["event_id"], receipt["received_at"], json.dumps(receipt["envelope"], ensure_ascii=False)))
+            self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **receipt}, ensure_ascii=False)))
         return identifier
+
+    def web_create(self, owner: str, title: str = "Nova conversa") -> dict[str, Any]:
+        return self.web.create(owner, title)
+
+    def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        return self.web.list(owner, limit=limit)
+
+    def web_history(self, owner: str, conversation: str, *, after: int = 0, limit: int = 50) -> dict[str, Any]:
+        return self.web.history(owner, conversation, after=after, limit=limit)
+
+    def web_message(self, owner: str, conversation: str, message: str) -> dict[str, Any]:
+        return self.web.message(owner, conversation, message)
+
+    def web_submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int = 50, global_limit: int = 1024) -> dict[str, Any]:
+        return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit)
+
+    def finish_web_execution(self, execution_id: str, *, state: str, text: str = "", failure_code: str = "") -> None:
+        with self.lock, self.db:
+            self.web.finish(execution_id, state=state, text=text, failure_code=failure_code)
 
     def next_input(self, conversation: str, generation: int) -> dict[str, Any] | None:
         with self.lock:
@@ -530,7 +545,9 @@ class GatewayStore:
         o modelo. Incerteza de input adicional permanece na operação/inbox.
         """
         with self.lock, self.db:
-            previous = self.db.execute("SELECT state,result,turn_id,delivery_state FROM execution_turns WHERE execution_id=?", (execution,)).fetchone()
+            previous = self.db.execute("""SELECT e.state,e.result,e.turn_id,e.delivery_state,
+                EXISTS(SELECT 1 FROM inbox_items i WHERE i.execution_id=e.execution_id AND i.origin='web')
+                FROM execution_turns e WHERE e.execution_id=?""", (execution,)).fetchone()
             if previous and previous[0] == "terminal" and previous[1] == "owner_discarded":
                 return
             if previous and previous[0] == "terminal" and previous[1] in CONFIRMED_TERMINAL and previous[2] and previous[3] is not None:
@@ -552,6 +569,12 @@ class GatewayStore:
                     AND source_key IN (SELECT i.source_key FROM inbox_items i JOIN input_operations o ON o.inbox_id=i.id
                         WHERE o.execution_id=? AND o.method='turn/start' AND o.state='accepted')""", (time.time(), execution))
             self.db.execute("UPDATE inbox_items SET state='done' WHERE execution_id=? AND state='accepted'", (execution,))
+            if previous and previous[4]:
+                if result == "completed":
+                    self.web.finish(execution, state="completed", text=text or "")
+                else:
+                    failure = {"completed_silent": "empty_result", "interrupted": "turn_interrupted"}.get(result, "turn_failed")
+                    self.web.finish(execution, state="failed", failure_code=failure)
 
     def fail_input(self, inbox: str, reason: str) -> None:
         with self.lock, self.db:

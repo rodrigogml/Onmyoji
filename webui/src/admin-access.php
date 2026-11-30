@@ -27,9 +27,9 @@ function webUiUsesHttps(): bool
     exit('Abra o painel pelo endereço informado pelo lançador.');
 }
 
-function requireWebAdministrator(string $root, bool $secure, string $method): void
+function requireWebAdministrator(string $root, bool $secure, string $method, bool $json = false): void
 {
-    $action = $_GET['auth'] ?? null;
+    $action = $json ? null : ($_GET['auth'] ?? null);
     if ($action !== null && !in_array($action, ['entrar', 'sair'], true)) {
         http_response_code(404);
         exit('Página não encontrada.');
@@ -82,7 +82,7 @@ function requireWebAdministrator(string $root, bool $secure, string $method): vo
     }
 
     http_response_code(!$configured || $unavailable ? 503 : (($result ?? null) === 'limited' ? 429 : 401));
-    if (($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json') {
+    if ($json || ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json') {
         header('Content-Type: application/json; charset=UTF-8');
         $message = $unavailable ? 'A autenticação administrativa está indisponível.' : ($configured
             ? 'Entre no painel novamente.' : 'Crie a conta no assistente web local.');

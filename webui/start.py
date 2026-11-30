@@ -30,11 +30,12 @@ BACKEND_HOST = "127.0.0.1"
 READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
-                  "Accept-Language", "If-None-Match", "If-Modified-Since")
+                  "Accept-Language", "If-None-Match", "If-Modified-Since", "X-CSRF-Token")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
+CONVERSATION_PATTERN = re.compile(r"/api/conversations(?:/[A-Za-z0-9_-]{16,64}/messages(?:/[A-Za-z0-9_-]{16,64})?)?")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
@@ -100,7 +101,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         self.close_connection = True
         path = self.path.split("?", 1)[0]
-        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path):
+        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not CONVERSATION_PATTERN.fullmatch(path):
             self.send_error(404)
             return
         try:

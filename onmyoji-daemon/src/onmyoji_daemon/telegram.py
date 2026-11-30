@@ -263,6 +263,8 @@ class AppServerTurn:
     cleanup_lock: Any = field(default_factory=threading.RLock)
     output_futures: list[Any] = field(default_factory=list)
     progress_failed: bool = False
+    origin: str = "telegram"
+    channel_type: str = "telegram"
 
     def __post_init__(self) -> None:
         if not self.conversation_id:
@@ -762,6 +764,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 self._restore_totp_cleanup()
                 self._request_command_sync()
             self._start_execution_state()
+            from .web_conversations.service import start_web_conversations
+            self._web_conversations = start_web_conversations(self)
             if self.api:
                 threading.Thread(target=self._owner_commands_watch, daemon=True).start()
             threading.Thread(target=self._notification_watch, daemon=True).start()
@@ -772,6 +776,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 threading.Thread(target=self._app_server_idle_watch, daemon=True).start()
         except Exception:
             self.stop_event.set()
+            if getattr(self, "_web_conversations", None) is not None:
+                self._stop_web_conversations()
             raise
 
     def _channel_state(self, chat_id: int, renew: bool = False) -> dict[str, Any]:
@@ -1222,6 +1228,53 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         """Distingue uma thread removida de falhas transitórias ao retomá-la."""
         detail = str(error).casefold()
         return any(fragment in detail for fragment in ("thread not found", "unknown thread", "no such thread", "thread does not exist", "invalid thread id"))
+
+    def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int) -> str:
+        """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
+        bundle = self.instructions.compose(identity=self.identity, telegram=False)
+        contract = f"{bundle.baseline_hash}:web-text-v1"
+        self._execution_local.thread_contract = contract
+        params = {
+            "cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
+            "developerInstructions": bundle.text + "\n\n[WEB — CONVERSA]\nEntregue a resposta ao operador desta conversa na mensagem final. Novas entradas aguardam na fila.",
+            "dynamicTools": [],
+        }
+        if self.settings.model:
+            params["model"] = self.settings.model
+        with self.database_lock:
+            row = self.database.execute(
+                "SELECT codex_thread_id FROM conversations WHERE chat_id=? AND generation=?", (conversation, generation)
+            ).fetchone()
+        if row is None:
+            raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
+        previous = row[0]
+        if previous:
+            try:
+                client.request("thread/resume", {"threadId": previous, **params})
+            except CodexProtocolError as error:
+                if not self._thread_is_missing(error):
+                    raise
+                self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
+            else:
+                self._bind_web_thread(conversation, generation, previous, contract)
+                return previous
+
+        started = client.request("thread/start", {**params, "serviceName": "onmyoji_web"})
+        thread = started.get("thread", started)
+        identifier = thread.get("id") if isinstance(thread, dict) else None
+        if not isinstance(identifier, str) or not identifier:
+            raise CodexProtocolError("Codex App Server não retornou uma thread Web.")
+        self._bind_web_thread(conversation, generation, identifier, contract)
+        return identifier
+
+    def _bind_web_thread(self, conversation: str, generation: int, identifier: str, contract: str) -> None:
+        with self.database_lock, self.database:
+            changed = self.database.execute(
+                "UPDATE conversations SET codex_thread_id=?, instruction_baseline_hash=?, updated_at=? WHERE chat_id=? AND generation=?",
+                (identifier, contract, time.time(), conversation, generation),
+            ).rowcount
+        if not changed:
+            raise DeliverySuppressed("A conversa Web mudou durante a associação da thread.")
 
     def _app_thread(self, chat_id: int, client: CodexAppServer, turn_context: dict[str, Any] | None = None) -> str:
         notification = (turn_context or {}).get("notification")

@@ -49,6 +49,7 @@ def panel_root(tmp_path, monkeypatch):
             'spoofed' => isset($_SERVER['HTTP_X_FORWARDED_FOR']) || isset($_SERVER['HTTP_FORWARDED']),
             'host' => $_SERVER['HTTP_HOST'],
             'cookie' => $_SERVER['HTTP_COOKIE'] ?? '',
+            'csrf' => $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null,
             'body' => file_get_contents('php://input'),
         ]);
         """,
@@ -136,7 +137,7 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
                 assert status == 200
                 assert json.loads(body) == {
                     "proxy": True, "client": "127.0.0.1", "spoofed": False,
-                    "host": f"127.0.0.1:{port}", "cookie": "id=fixture", "body": "revision=example",
+                    "host": f"127.0.0.1:{port}", "cookie": "id=fixture", "csrf": None, "body": "revision=example",
                 }
                 assert [value for name, value in headers if name == "Set-Cookie"] == [
                     "fixture=one; Path=/; Secure", "another=two; Path=/; Secure",
@@ -145,6 +146,10 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
                 assert _request(port, context=client, headers={"Host": f"panel.lan:{port}"})[0] == 200
                 assert _request(port, context=client, headers={"Host": "other.lan"})[0] == 400
                 assert _request(port, "/setup.php", context=client)[0] == 404
+                status, body, _ = _request(port, "/api/conversations", method="POST", context=client,
+                                           headers={"X-CSRF-Token": "example"}, body="{}")
+                assert status == 200 and json.loads(body)["csrf"] == "example"
+                assert _request(port, "/api/conversations/invalid/messages", context=client)[0] == 404
                 assert _request(port, start.READY_PATH, context=client)[0] == 404
                 assert _request(port, method="POST", context=client, headers={"Transfer-Encoding": "chunked"})[0] == 400
                 assert _request(port, method="POST", context=client, headers={"Content-Length": str(start.MAX_BODY_BYTES + 1)})[0] == 413

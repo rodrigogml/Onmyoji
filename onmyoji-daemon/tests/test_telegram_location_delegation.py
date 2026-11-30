@@ -149,6 +149,8 @@ def test_schema_two_upgrade_preserves_pending_content_and_keeps_backup(factory, 
     gateway = factory()
     item = enqueue_point(gateway, text="texto legado")
     with gateway.database:
+        for table in ("web_messages", "web_conversations", "input_operation_rpcs", "telegram_user_audit", "telegram_user_roles", "telegram_users"):
+            gateway.database.execute(f"DROP TABLE {table}")
         gateway.database.execute("DELETE FROM gateway_schema_migrations WHERE version>2")
         if not already_has_location_column:
             gateway.database.execute("ALTER TABLE inbox_items DROP COLUMN structured_content")

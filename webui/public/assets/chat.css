@@ -891,6 +891,59 @@
     outline-offset: -2px;
 }
 
+[data-chat-live] :is(.chat-icon-button, .chat-pin-button, .chat-new-button):disabled {
+    border-color: var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    opacity: 0.55;
+    cursor: default;
+}
+
+[data-chat-live] .chat-pin-button:disabled {
+    border-color: transparent;
+    background: transparent;
+}
+
+.chat-live-feedback {
+    width: min(100%, var(--chat-line-width));
+    margin: 0 auto 0.55rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.55rem;
+    background: var(--field);
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+.chat-live-feedback[data-kind='error'] {
+    border-color: #743944;
+    background: #2c1823;
+    color: #ff9ba4;
+}
+
+.chat-live-retry {
+    display: inline-flex;
+    padding-inline: 0.65rem;
+    margin-bottom: 0.55rem;
+    font-size: 0.875rem;
+}
+
+.chat-thread-scroll .chat-live-retry {
+    margin-top: 0.55rem;
+}
+
+.chat-live-message-state {
+    padding: 0.1rem 0.4rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.35rem;
+    background: var(--field);
+}
+
+.chat-live-message-state:is([data-state='failed'], [data-state='uncertain']) {
+    border-color: #743944;
+    color: #ff9ba4;
+}
+
 @container chat-view (max-width: 1060px) {
     .chat-app {
         --chat-thread-width: clamp(12.75rem, 25cqw, 16rem);

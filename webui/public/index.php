@@ -15,7 +15,9 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
 $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
-if (!in_array($path, ['/', '/index.php'], true)) {
+require __DIR__ . '/../src/conversations.php';
+$conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1;
+if (!$conversationApi && !in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
 }
@@ -27,7 +29,7 @@ if (!in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     exit;
 }
 
-if (isset($_GET['asset'])) {
+if (!$conversationApi && isset($_GET['asset'])) {
     $logo = $root . '/etc/ID Visual/logo_small.png';
     if ($_GET['asset'] !== 'logo' || $method === 'POST' || !is_file($logo)) {
         http_response_code(404);
@@ -42,9 +44,12 @@ if (isset($_GET['asset'])) {
 }
 
 require __DIR__ . '/../src/auth.php';
-requireWebAdministrator($root, $secure, $method);
+requireWebAdministrator($root, $secure, $method, $conversationApi);
 
 require __DIR__ . '/../src/instance.php';
+if ($conversationApi) {
+    handleWebConversations($root, $path, $method, $secure);
+}
 require __DIR__ . '/../src/skills.php';
 require __DIR__ . '/../src/daemon.php';
 require __DIR__ . '/../src/update.php';
@@ -75,6 +80,7 @@ if (!is_string($section) || !isset($sections[$section])) {
     http_response_code(404);
     exit('Seção não encontrada.');
 }
+$chatLive = $section === 'conversas' && webConversationsConfigured($root);
 $isPublicationSettings = in_array($section, ['cloudflare', 'mini-apps'], true);
 $isPortalRequest = $isPublicationSettings && (($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json');
 $cloudflareTab = $_GET['tab'] ?? 'executavel';

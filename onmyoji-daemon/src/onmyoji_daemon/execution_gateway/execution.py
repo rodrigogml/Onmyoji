@@ -372,6 +372,10 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _load_input(self, conversation: str, item: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         wanted = json.loads(item["attachment_ids"])
+        if item.get("origin") == "web":
+            if wanted != []:
+                raise GatewayPersistenceError("O canal Web aceita somente texto nesta fase.")
+            return [], {}
         available = {entry["id"]: entry for entry in self._attachment_rows(conversation, 50)}
         if not isinstance(wanted, list) or any(identifier not in available for identifier in wanted):
             raise RuntimeError("Um anexo desta solicitação não está mais disponível; não é seguro omiti-lo.")
@@ -392,7 +396,12 @@ class ExecutionGateway(ExecutionRecovery):
                 self.store.fail_input(slot.inbox["id"], "generation_reset")
                 self.store.terminal(slot.identifier, "cancelled")
                 return
-            structured = self._load_structured_input(slot.inbox)
+            if slot.inbox.get("origin") == "web":
+                if json.loads(slot.inbox.get("structured_content") or "{}") != {}:
+                    raise GatewayPersistenceError("O canal Web aceita somente texto nesta fase.")
+                structured = {}
+            else:
+                structured = self._load_structured_input(slot.inbox)
             if structured:
                 self._turn(slot.conversation_id, slot.inbox["text"], attachments, context, structured)
             else:
@@ -402,7 +411,7 @@ class ExecutionGateway(ExecutionRecovery):
             self.store.fail_input(slot.inbox["id"], reason)
             self.store.terminal(slot.identifier, "not_started" if slot.inbox.get("notification") else "failed")
             self._record_error("Não foi possível preparar a solicitação.")
-            if self.api and not slot.inbox.get("notification") and slot.generation == self._generation(slot.conversation_id):
+            if self.api and slot.inbox.get("origin") != "web" and not slot.inbox.get("notification") and slot.generation == self._generation(slot.conversation_id):
                 self._ephemeral(slot.conversation_id, "Não foi possível preparar a solicitação ou seus anexos. Envie novamente após conferir os arquivos.")
         finally:
             if getattr(slot, "budget_reserved", False):
@@ -420,6 +429,8 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _can_steer(self, slot: Any, item: dict[str, Any]) -> bool:
         active = slot.active
+        if item.get("origin", "telegram") != "telegram" or getattr(active, "channel_type", "telegram") != "telegram":
+            return False
         if not active or active.completed.is_set() or not active.turn_id or active.cancel_requested or active.suppressed or slot.generation != self._generation(slot.conversation_id):
             return False
         if item["route"] == "queue":
@@ -562,6 +573,8 @@ class ExecutionGateway(ExecutionRecovery):
     def _terminal_answer(self, active: Any) -> str | None:
         if active.suppressed or active.status == "completed" and (active.sticker_only_sent or active.silent_completion):
             return None
+        if getattr(active, "origin", "telegram") == "web":
+            return (getattr(active, "recovered_answer", active.final_text) or None) if active.status == "completed" and not active.user_cancelled else None
         if active.user_cancelled:
             return "O turno foi cancelado. As mensagens ainda na fila foram preservadas. Efeitos externos já iniciados podem exigir conferência."
         if hasattr(active, "recovered_answer"):
@@ -637,7 +650,7 @@ class ExecutionGateway(ExecutionRecovery):
             return
         try:
             with self.database_lock:
-                rows = self.database.execute("SELECT execution_id,conversation_id,generation,thread_id,turn_id,process_epoch,terminal_text,final_item_id,reply_mode,delete_thoughts,delivery_state,user_cancelled FROM execution_turns WHERE state='terminal' AND terminal_text IS NOT NULL AND delivery_state IN ('pending','sent') AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.execution_id=execution_turns.execution_id AND i.origin='event') ORDER BY completed_at LIMIT 32").fetchall()
+                rows = self.database.execute("SELECT execution_id,conversation_id,generation,thread_id,turn_id,process_epoch,terminal_text,final_item_id,reply_mode,delete_thoughts,delivery_state,user_cancelled FROM execution_turns WHERE state='terminal' AND terminal_text IS NOT NULL AND delivery_state IN ('pending','sent') AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.execution_id=execution_turns.execution_id AND i.origin IN ('event','web')) ORDER BY completed_at LIMIT 32").fetchall()
             for execution, conversation, generation, thread, turn, epoch, text, item, mode, delete, delivery_state, user_cancelled in rows:
                 with self.app_server_lock:
                     if any(slot.identifier == execution and not slot.done.is_set() for slot in self._slots.values()):
@@ -701,23 +714,28 @@ class ExecutionGateway(ExecutionRecovery):
         from ..telegram import AppServerTurn
         conversation = str(chat_id)
         slot = getattr(self._execution_local, "slot", None)
+        web = bool(slot and slot.inbox.get("origin") == "web")
         generation = slot.generation if slot else self._generation(conversation)
         if self.stop_event.is_set() or slot and (slot.cancel_requested or generation != self._generation(conversation)):
             raise CodexProtocolError("Solicitação cancelada antes de iniciar geração.", kind="not_sent")
         self._execution_local.failure_stage = "app_server"
         client = self._app_client()
-        notification = (turn_context or {}).get("notification")
+        notification = None if web else (turn_context or {}).get("notification")
         self._execution_local.failure_stage = "thread"
-        thread = self._app_thread(chat_id, client, turn_context)
+        thread = self._app_web_thread(conversation, client, generation) if web else self._app_thread(chat_id, client, turn_context)
         email = notification and notification["response_channel"]["type"] == "email"
-        address, topic = (0, {}) if email else self._telegram_address(conversation)
-        context = TelegramTurnContext.from_value(turn_context)
-        active = AppServerTurn(address, thread, threading.Event(), reply_mode=self._channel_state(chat_id)["reply_mode"], telegram_topic_values=topic, conversation_id=conversation, source_trust=context.source_trust, generation=generation, process_epoch=str(getattr(client, "process_epoch", "legacy")))
-        active.origin = "event" if notification else "telegram"
-        active.channel_type = "email" if email else "telegram"
-        if email:
-            active.reply_mode = "text"
-        active.execution_preferences = self._execution_preferences(chat_id)
+        address, topic = (0, {}) if web or email else self._telegram_address(conversation)
+        reply_mode = "text" if web else self._channel_state(chat_id)["reply_mode"]
+        active = AppServerTurn(
+            address, thread, threading.Event(),
+            reply_mode="text" if email else reply_mode,
+            telegram_topic_values=topic, conversation_id=conversation,
+            source_trust="WEB_OPERATOR" if web else TelegramTurnContext.from_value(turn_context).source_trust,
+            generation=generation, process_epoch=str(getattr(client, "process_epoch", "legacy")),
+            origin="web" if web else "event" if notification else "telegram",
+            channel_type="web" if web else "email" if email else "telegram",
+        )
+        active.execution_preferences = (self.settings.model, self.settings.effort) if web else self._execution_preferences(chat_id)
         if slot:
             active.execution_id, active.inbox_id = slot.identifier, slot.inbox["id"]
             slot.active = active
@@ -728,10 +746,12 @@ class ExecutionGateway(ExecutionRecovery):
         with self.app_server_lock:
             self.app_turns[thread] = active
         try:
-            system_result = (turn_context or {}).get("system_result")
-            external, external_ids = ("", []) if system_result or email else self._pending_external(conversation)
+            system_result = None if web else (turn_context or {}).get("system_result")
+            external, external_ids = ("", []) if system_result or email or web else self._pending_external(conversation)
             inputs = []
-            if not system_result:
+            if web:
+                inputs = [{"type": "text", "text": text}]
+            elif not system_result:
                 turn_attachments = [*(attachments or []), *self._external_attachment_rows(conversation, external_ids)]
                 inputs = [{"type": "text", "text": text}] if email else self._serialize_input(active, text, turn_attachments, turn_context, structured_content) if structured_content else self._serialize_input(active, text, turn_attachments, turn_context)
             if external:
@@ -774,7 +794,7 @@ class ExecutionGateway(ExecutionRecovery):
                 client.request("turn/interrupt", {"threadId": thread, "turnId": identifier}, timeout=self.settings.interrupt_grace_seconds)
                 if not active.completed.wait(max(0.0, deadline - time.monotonic())):
                     raise CodexProtocolError("Interrupção sem terminalidade confirmada.", kind="uncertain")
-            if active.status == "completed":
+            if active.status == "completed" and not web:
                 self._mark_external(conversation, external_ids)
                 self._schedule_context_compaction(conversation, thread, client)
             if slot:
@@ -935,7 +955,16 @@ class ExecutionGateway(ExecutionRecovery):
             if active.status != "completed":
                 active.failure_detail = self._turn_failure_detail(turn)
             if active.inbox_id:
-                delete = active.delete_on_finish if active.delete_on_finish is not None else self._conversation_settings(active.conversation_id)["delete_thoughts"]
+                web = getattr(active, "channel_type", "telegram") == "web"
+                if web:
+                    delete = False
+                    if active.status == "completed" and not active.suppressed and not active.final_text:
+                        item = self._visible_final_item(turn)
+                        active.final_text = item.get("text", "")
+                        if item.get("id"):
+                            active.final_item_id = str(item["id"])
+                else:
+                    delete = active.delete_on_finish if active.delete_on_finish is not None else self._conversation_settings(active.conversation_id)["delete_thoughts"]
                 result = "completed_silent" if active.status == "completed" and active.silent_completion else active.status
                 self.store.save_terminal_output(active.execution_id, result, self._terminal_answer(active), active.final_item_id, active.reply_mode, delete)
                 if active.status == "completed" and active.sticker_only_sent and getattr(active, "origin", "telegram") == "event":
@@ -965,7 +994,8 @@ class ExecutionGateway(ExecutionRecovery):
                 self.store.operation_result(operation, "accepted", "event_confirmed")
             return
         if item.get("type") in {"collabAgentToolCall", "collabToolCall"}:
-            self._observe_work(active, item)
+            if getattr(active, "channel_type", "telegram") != "web":
+                self._observe_work(active, item)
             return
         item_type, identifier = item.get("type"), str(item.get("id") or "")
         if item_type == "reasoning":
@@ -980,7 +1010,7 @@ class ExecutionGateway(ExecutionRecovery):
             active.final_items[identifier] = text
             active.final_item_id, active.final_text = identifier, text
             return
-        if getattr(active, "channel_type", "telegram") == "email":
+        if getattr(active, "channel_type", "telegram") in {"email", "web"}:
             return
         if item_type == "agentMessage" and item.get("phase") == "partial_answer":
             if self.api:
@@ -1027,7 +1057,7 @@ class ExecutionGateway(ExecutionRecovery):
     def _tool_active(self, params: dict[str, Any]) -> Any:
         context = getattr(self._tool_local, "event", None)
         active = self._correlate(params, context)
-        if not active or getattr(active, "channel_type", "telegram") == "email" or active.suppressed or active.cancel_requested or active.completed.is_set() or active.generation != self._generation(active.conversation_id):
+        if not active or getattr(active, "channel_type", "telegram") != "telegram" or active.suppressed or active.cancel_requested or active.completed.is_set() or active.generation != self._generation(active.conversation_id):
             raise RuntimeError("Ferramenta sem turno ativo ou pertencente a contexto encerrado.")
         return active
 
@@ -1107,10 +1137,11 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _turn_serial(self, chat_id: Any, text: str, attachments: list[dict[str, Any]], turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None) -> None:
         conversation = str(chat_id)
-        notification = (turn_context or {}).get("notification")
-        email = notification and notification["response_channel"]["type"] == "email"
-        address, topic = (0, {}) if email else self._telegram_address(conversation)
         slot = getattr(self._execution_local, "slot", None)
+        web = bool(slot and slot.inbox.get("origin") == "web")
+        notification = None if web else (turn_context or {}).get("notification")
+        email = notification and notification["response_channel"]["type"] == "email"
+        address, topic = (0, {}) if email or web else self._telegram_address(conversation)
         if slot and getattr(slot, "budget_reserved", False):
             slot.budget_reserved = False
         else:
@@ -1132,15 +1163,19 @@ class ExecutionGateway(ExecutionRecovery):
                 except Exception:
                     pass
                 typing_stop.wait(4)
-        thread = threading.Thread(target=renew, daemon=True); thread.start()
+        thread = None if web else threading.Thread(target=renew, daemon=True)
+        if thread:
+            thread.start()
         active = None
         permit_released = False
         try:
             if not self.settings.app_server_enabled:
-                raise RuntimeError("O Gateway Telegram exige App Server.")
+                raise RuntimeError("O Gateway de execução exige App Server.")
             answer, mode = self._app_turn(chat_id, text, attachments, turn_context, structured_content) if structured_content else self._app_turn(chat_id, text, attachments, turn_context)
             active = getattr(self._execution_local, "active", None)
             self.work.release(); permit_released = True
+            if web:
+                return  # O ledger projeta a resposta para o canal Web.
             if notification:
                 self._notification_sync()
                 return
@@ -1165,7 +1200,7 @@ class ExecutionGateway(ExecutionRecovery):
             self._record_error(error)
             reason = error.reason if isinstance(error, ProcessRecoveryError) else error.kind if isinstance(error, CodexProtocolError) else "operational_failure"
             self._diagnostic("turn.failed", stage=getattr(self._execution_local, "failure_stage", "preparation"), reason=reason, code=type(error).__name__, execution_id=active.execution_id if active else "unreserved", method=getattr(error, "method", "unknown"))
-            if self.api and not notification and (not active or not active.suppressed):
+            if self.api and not web and not notification and (not active or not active.suppressed):
                 message = self._public_turn_error(error)
                 if active and self.store.blocked(conversation):
                     message = self._recovery_error_text(conversation, error)
@@ -1180,12 +1215,14 @@ class ExecutionGateway(ExecutionRecovery):
                         active.delivery_failed = True
         finally:
             active = active or getattr(self._execution_local, "active", None)
-            if active:
+            if active and not web:
                 self._settle_visible(active)
                 self._finish_resources(active)
             self._execution_local.active = None
             self._execution_local.failure_stage = "preparation"
-            typing_stop.set(); thread.join(timeout=1)
+            if thread:
+                typing_stop.set()
+                thread.join(timeout=1)
             if not permit_released:
                 with self.app_server_lock:
                     if active and not active.completed.is_set() and self.app_server and self.app_server.running():
@@ -1393,6 +1430,12 @@ class ExecutionGateway(ExecutionRecovery):
             return True
         return cancelled_pending or slot is not None or bool(children) or bool(deferred_parents)
 
+    def _stop_web_conversations(self) -> None:
+        web = getattr(self, "_web_conversations", None)
+        if web is not None:
+            self._web_conversations = None
+            web.close()
+
     def _shutdown_execution(self) -> None:
         """Drena por prazo finito e conserva fronteiras sem confirmação.
 
@@ -1402,6 +1445,7 @@ class ExecutionGateway(ExecutionRecovery):
         """
         self._stop_notification_http()
         self.stop_event.set()
+        self._stop_web_conversations()
         with self.app_server_lock:
             for slot in self._slots.values():
                 slot.cancel_requested = True

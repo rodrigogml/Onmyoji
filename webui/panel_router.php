@@ -23,7 +23,7 @@ if (($proxy !== false && $proxy !== '')
     return true;
 }
 
-if ($path === '/' || $path === '/index.php') {
+if ($path === '/' || $path === '/index.php' || str_starts_with($path, '/api/conversations')) {
     require __DIR__ . '/public/index.php';
     return true;
 }

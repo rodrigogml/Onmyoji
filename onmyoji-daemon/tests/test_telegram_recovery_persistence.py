@@ -368,7 +368,7 @@ def test_rpc_migration_is_additive_and_preserves_existing_operations(store):
     _, _, operation = start(store)
     before = store.db.execute("SELECT * FROM input_operations").fetchall()
     store.db.execute("DROP TABLE input_operation_rpcs")
-    store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=6")
+    store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=6")
     GatewayStore(store.db, threading.RLock())
     assert store.db.execute("SELECT * FROM input_operations").fetchall() == before
     assert store.db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)

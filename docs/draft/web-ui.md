@@ -28,7 +28,7 @@ O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de *
 
 O clipe abre o seletor nativo de vários arquivos. Também é possível arrastar arquivos para o compositor no desktop. O microfone demonstra a etapa de revisar ou cancelar um anexo de áudio. Texto, pins e metadados dos anexos escolhidos mudam apenas na página aberta. O protótipo usa dados sintéticos e fica independente do Gateway e do histórico do Shikigami.
 
-O [plano de Conversas pelo Gateway](web-ui-conversas-gateway.md) define a integração do protótipo com a execução, a persistência e os eventos da instância.
+O [plano de Conversas pelo Gateway](web-ui-conversas-gateway.md#piloto-de-mensagens-de-texto) documenta a ativação do piloto de texto. A instância usa a demonstração quando o piloto está desabilitado.
 
 ### Atualizar pelo navegador
 
