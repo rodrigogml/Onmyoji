@@ -81,4 +81,16 @@ enabled = true
 
 O processo do Gateway anuncia seu endpoint autenticado em loopback por um arquivo transitório sob `tmp/web-ui/`. O PHP chama a API com a identidade da conta em sessão e verifica CSRF nas operações de escrita. O Gateway usa a fila e o SQLite existentes. A Web UI apresenta a resposta final da mesma thread e acompanha o estado por consultas curtas. As ferramentas dinâmicas de entrega do Telegram se restringem ao canal Telegram. O App Server continua aplicando as políticas e integrações MCP configuradas na instância.
 
-O arquivo ausente ou com `enabled = false` mantém a interface em demonstração. Se o piloto está habilitado e o Gateway fica indisponível, a tela indica a indisponibilidade e preserva o rascunho. Desabilitar o ingresso interrompe novos envios Web. Mensagens aceitas permanecem na fila e no histórico. A criação e leitura de conversas e o envio de texto fazem parte deste recorte. Anexos, gravação, fixação persistente e saídas de eventos seguem as etapas acima.
+O arquivo ausente ou com `enabled = false` mantém a interface em demonstração. Se o piloto está habilitado e o Gateway fica indisponível, a tela indica a indisponibilidade e preserva o rascunho. Desabilitar o ingresso interrompe novos envios Web. Mensagens aceitas permanecem na fila e no histórico. Anexos, gravação e saídas de eventos seguem as etapas 3 e 4.
+
+### Catálogo e histórico do operador
+
+Em **Conversas**, a primeira mensagem dá nome à nova thread. O lápis ao lado do título permite renomeá-la. A busca localiza títulos e trechos de mensagens mesmo com diferenças de acentuação ou maiúsculas e alcança as threads fora da página atual. O alfinete mantém a conversa no grupo **Fixadas**. Em cada grupo, a atividade mais recente aparece primeiro. O Gateway armazena as preferências por conta e verifica a revisão ao salvar. Se duas abas editarem a mesma conversa, a segunda recebe o estado vigente e pode rever sua edição.
+
+Ao abrir uma thread, o painel busca as mensagens recentes. **Ver mensagens anteriores** carrega a página precedente na mesma tela. Ao recarregar a aba durante a leitura, o navegador retoma a conversa e a posição da leitura. **Ir para mensagens recentes** volta ao acompanhamento do turno. O histórico apresenta as mensagens em ordem de envio, com separadores de data e cópia de blocos de código. O texto exibido e o conteúdo copiado vêm da projeção pública do turno.
+
+| Operação autenticada | Paginação e concorrência |
+| --- | --- |
+| `GET /api/conversations` | `q` filtra título e conteúdo. `next_cursor` permite obter a página seguinte usando `cursor` com a mesma busca. O catálogo retorna título, prévia da última mensagem, atividade, fixação e revisão. |
+| `PATCH /api/conversations/{id}` | Envie a revisão apresentada e os campos a alterar (`title`, `pinned`). O conflito HTTP 409 traz o registro atual em `conversation`. |
+| `GET /api/conversations/{id}/messages` | Sem cursor, entrega até 20 mensagens recentes. Use `before=previous_cursor` para ler as anteriores e `after=next_cursor` para acompanhar novas mensagens. Os recibos individuais permitem consultar mudanças de estado de mensagens já entregues. |

@@ -8,8 +8,9 @@ import time
 
 import pytest
 
-from onmyoji_daemon.telegram_persistence import GatewayStore
-from onmyoji_daemon.web_conversations.repository import MAX_TEXT, MAX_TITLE, WebConversationError
+from onmyoji_daemon.telegram_persistence import GatewayStore, SCHEMA_VERSION
+from onmyoji_daemon.web_conversations import repository
+from onmyoji_daemon.web_conversations.repository import DEFAULT_TITLE, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError
 
 
 OWNER = "a" * 64
@@ -44,7 +45,8 @@ def reserve_message(store, conversation):
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     conversation = store.web_create(OWNER, "Revisão")
     identifier = conversation["id"]
-    assert set(conversation) == {"id", "title", "created_at", "updated_at"}
+    assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview"}
+    assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
     assert store.web_list(OTHER) == []
@@ -53,6 +55,7 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     received = store.web_submit(OWNER, identifier, CLIENT_ID, "Mensagem privada")
     for read in (lambda: store.web_history(OTHER, identifier),
                  lambda: store.web_message(OTHER, identifier, received["id"]),
+                 lambda: store.web_update_preferences(OTHER, identifier, revision=99, pinned=True),
                  lambda: store.web_submit(OTHER, identifier, CLIENT_ID, "Envio sem permissão")):
         with pytest.raises(WebConversationError) as error:
             read()
@@ -84,13 +87,15 @@ def test_idempotency_is_per_conversation_and_web_shares_interactive_priority(sto
 
 
 def test_inbox_and_idempotency_roll_back_as_one_admission(store):
-    identifier = store.web_create(OWNER)["id"]
+    created = store.web_create(OWNER)
+    identifier = created["id"]
     with store.db:
         store.db.execute("CREATE TRIGGER reject_projection BEFORE INSERT ON web_messages BEGIN SELECT RAISE(ABORT, 'simulated failure'); END")
     with pytest.raises(sqlite3.IntegrityError):
         store.web_submit(OWNER, identifier, CLIENT_ID, "Envio")
     assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (0,)
     assert store.web_history(OWNER, identifier)["messages"] == []
+    assert store.web_history(OWNER, identifier)["conversation"] == created
     with store.db:
         store.db.execute("DROP TRIGGER reject_projection")
     assert store.web_submit(OWNER, identifier, CLIENT_ID, "Envio")["sequence"] == 1
@@ -118,7 +123,7 @@ def test_history_tracks_ledger_and_keeps_confirmed_answer_after_operational_expi
     store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
     store.save_terminal_output(execution, "completed", "Callback repetido", "item", "text", False)
     assert store.db.execute("SELECT delivery_state FROM execution_turns WHERE execution_id=?", (execution,)).fetchone() == ("done",)
-    first = store.web_history(OWNER, identifier, limit=1)
+    first = store.web_history(OWNER, identifier, after=0, limit=1)
     assert first["messages"][0]["state"] == "completed"
     last = store.web_history(OWNER, identifier, after=first["next_cursor"])
     assert len(last["messages"]) == 1
@@ -177,17 +182,241 @@ def test_additive_version_seven_migration_preserves_telegram_inbox(tmp_path):
         db.execute("DROP TABLE web_messages")
         db.execute("DROP TABLE web_conversations")
         db.execute("DROP INDEX web_inbox_execution")
-        db.execute("DELETE FROM gateway_schema_migrations WHERE version=7")
+        db.execute("DELETE FROM gateway_schema_migrations WHERE version>=7")
     try:
         reopened = GatewayStore(db, threading.RLock())
         assert reopened.next_input("9", 0)["id"] == telegram
         assert reopened.web_list(OWNER) == []
-        assert db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (7,)
+        assert db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)
         with sqlite3.connect(path.with_name("gateway-before-delegation-v6.sqlite3")) as backup:
             assert backup.execute("SELECT id,text FROM inbox_items").fetchall() == [(telegram, "Telegram legado")]
             assert backup.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (6,)
     finally:
         db.close()
+
+
+def test_v8_migration_backfills_search_and_preserves_existing_conversations(tmp_path):
+    path = tmp_path / "gateway.sqlite3"
+    db = sqlite3.connect(path)
+    try:
+        store = create_store(db)
+        existing = store.web_create(OWNER, "Histórico em produção")
+        identifier = existing["id"]
+        message = store.web_submit(OWNER, identifier, CLIENT_ID, "Envio pré-existente")
+        with db:
+            db.execute("DROP INDEX web_conversations_catalog")
+            db.execute("CREATE INDEX web_conversations_owner ON web_conversations(owner,updated_at DESC,id DESC)")
+            db.execute("ALTER TABLE web_messages DROP COLUMN text_search")
+            for column in ("pinned", "revision", "auto_title", "title_search"):
+                db.execute(f"ALTER TABLE web_conversations DROP COLUMN {column}")
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version=8")
+    finally:
+        db.close()
+
+    db = sqlite3.connect(path)
+    try:
+        store = GatewayStore(db, threading.RLock())
+        expected = {**existing, "preview": message["text"], "updated_at": message["created_at"]}
+        assert store.web_catalog(OWNER, q="PRODUÇÃO")["conversations"] == [expected]
+        assert store.web_catalog(OWNER, q="pré-existente")["conversations"] == [expected]
+        assert store.web_history(OWNER, identifier)["messages"] == [message]
+        store.web_submit(OWNER, identifier, "f" * 24, "Continuar")
+        assert store.web_history(OWNER, identifier)["conversation"]["title"] == existing["title"]
+        assert db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)
+    finally:
+        db.close()
+    backup = sqlite3.connect(path.with_name("gateway-before-delegation-v7.sqlite3"))
+    try:
+        assert backup.execute("SELECT id,text FROM web_messages").fetchall() == [(message["id"], message["text"])]
+        assert backup.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (7,)
+    finally:
+        backup.close()
+
+
+def test_catalog_pages_pinned_then_activity_with_stable_tiebreak_and_previews(store):
+    pinned = store.web_create(OWNER, "Fixada")["id"]
+    another_pin = store.web_create(OWNER, "Fixada recentemente")["id"]
+    older = store.web_create(OWNER, "Txn comum antiga")["id"]
+    tied = [store.web_create(OWNER, "Txn comum")["id"] for _ in range(2)]
+    secret = store.web_create(OTHER, "Conversa de outro operador")["id"]
+    for identifier in (pinned, another_pin, secret):
+        store.web_update_preferences(OWNER if identifier != secret else OTHER, identifier, revision=1, pinned=True)
+    store.web_submit(OWNER, pinned, CLIENT_ID, "Linha 1\n\nLinha 2\t" + "é" * 200)
+    with store.db:
+        store.db.executemany("UPDATE web_conversations SET updated_at=? WHERE id=?", [
+            (1, pinned), (2, another_pin), (3, older), (4, tied[0]), (4, tied[1]), (5, secret),
+        ])
+
+    first = store.web_catalog(OWNER, limit=2)
+    second = store.web_catalog(OWNER, limit=2, cursor=first["next_cursor"])
+    last = store.web_catalog(OWNER, limit=2, cursor=second["next_cursor"])
+    assert [row["id"] for row in first["conversations"]] == [another_pin, pinned]
+    assert [row["id"] for row in second["conversations"]] == sorted(tied, reverse=True)
+    assert [row["id"] for row in last["conversations"]] == [older]
+    assert last["next_cursor"] is None
+    preview = first["conversations"][1]["preview"]
+    assert preview.startswith("Linha 1 Linha 2 ") and preview.endswith("…")
+    assert len(preview) == MAX_PREVIEW
+
+
+def test_catalog_searches_normalized_public_content_from_any_page(store, monkeypatch):
+    title_match = store.web_create(OWNER, "Revisa\u0303o do turno")["id"]
+    history_match = store.web_create(OWNER, "Execução")["id"]
+    store.web_update_preferences(OWNER, history_match, revision=1, pinned=True)
+    store.web_create(OTHER, "REVISÃO privada")
+    store.enqueue("9", 0, "Segredo Telegram", [], {})
+    store.web_submit(OWNER, history_match, CLIENT_ID, "Z" * 300 + " revisão: 20%")
+    _, execution = reserve_message(store, history_match)
+    store.save_terminal_output(execution, "completed", "Última saída pública", "private-item", "text", False)
+    normalized = repository._search_key
+    normalizations = []
+
+    def count_normalizations(text):
+        normalizations.append(text)
+        return normalized(text)
+
+    monkeypatch.setattr(repository, "_search_key", count_normalizations)
+    first = store.web_catalog(OWNER, q=" REVISÃO ", limit=1)
+    second = store.web_catalog(OWNER, q="revisao", limit=1, cursor=first["next_cursor"])
+    assert first["conversations"][0]["id"] == history_match
+    assert first["conversations"][0]["preview"] == "Última saída pública"
+    assert second["conversations"][0]["id"] == title_match
+    assert second["next_cursor"] is None
+    assert [row["id"] for row in store.web_catalog(OWNER, q="%")["conversations"]] == [history_match]
+    assert [row["id"] for row in store.web_catalog(OWNER, q="SAIDA PUBLICA")["conversations"]] == [history_match]
+    assert store.web_catalog(OWNER, q="Segredo Telegram")["conversations"] == []
+    assert store.web_catalog(OWNER, q="private-item")["conversations"] == []
+    assert normalizations == ["REVISÃO", "revisao", "%", "SAIDA PUBLICA", "Segredo Telegram", "private-item"]
+    with pytest.raises(WebConversationError) as error:
+        store.web_catalog(OWNER, q="outra consulta", cursor=first["next_cursor"])
+    assert error.value.code == "invalid_request"
+
+
+def test_preferences_use_revision_only_for_changes_and_report_current_record(store):
+    created = store.web_create(OWNER, "Título antigo")
+    identifier = created["id"]
+    store.web_submit(OWNER, identifier, CLIENT_ID, "Atividade recente")
+    updated = store.web_update_preferences(OWNER, identifier, revision=1, title="  Título novo  ", pinned=True)
+    assert (updated["revision"], updated["pinned"], updated["title"]) == (2, True, "Título novo")
+    assert updated["preview"] == "Atividade recente"
+    assert updated["updated_at"] == store.web_history(OWNER, identifier)["messages"][0]["created_at"]
+    assert store.web_update_preferences(OWNER, identifier, revision=2, pinned=True) == updated
+    assert store.web_catalog(OWNER, q="Título antigo")["conversations"] == []
+    assert store.web_catalog(OWNER, q="Título novo")["conversations"] == [updated]
+    with pytest.raises(WebConversationError) as stale:
+        store.web_update_preferences(OWNER, identifier, revision=1, title="Título desatualizado")
+    assert stale.value.code == "revision_conflict"
+    assert stale.value.current == updated
+
+
+def test_only_one_concurrent_preference_edit_succeeds_for_same_revision(store):
+    identifier = store.web_create(OWNER)["id"]
+
+    def rename(title):
+        try:
+            return "ok", store.web_update_preferences(OWNER, identifier, revision=1, title=title)
+        except WebConversationError as error:
+            return error.code, error.current
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = dict(pool.map(rename, ("Resultado A", "Resultado B")))
+    assert results.keys() == {"ok", "revision_conflict"}
+    assert results["ok"]["revision"] == 2
+    assert results["revision_conflict"] == results["ok"]
+
+
+def test_first_acceptance_derives_title_once_and_preserves_pinning(store):
+    created = store.web_create(OWNER)
+    identifier = created["id"]
+    pinned = store.web_update_preferences(OWNER, identifier, revision=1, pinned=True)
+    text = "\n  \n  Revisão   " + "🙂" * 90 + "\nEste trecho não faz parte do título"
+    receipt = store.web_submit(OWNER, identifier, CLIENT_ID, text)
+    titled = store.web_history(OWNER, identifier)["conversation"]
+    assert titled["revision"] == pinned["revision"] + 1
+    assert titled["pinned"] is True
+    assert len(titled["title"]) == MAX_AUTO_TITLE
+    assert titled["title"] == "Revisão " + "🙂" * (MAX_AUTO_TITLE - len("Revisão ") - 1) + "…"
+    assert store.web_submit(OWNER, identifier, CLIENT_ID, text) == receipt
+    store.web_submit(OWNER, identifier, "f" * 24, "Outra mensagem")
+    updated = store.web_history(OWNER, identifier)["conversation"]
+    assert (updated["title"], updated["revision"], updated["pinned"]) == (titled["title"], titled["revision"], True)
+
+
+def test_explicit_default_title_is_preserved_when_first_message_is_sent(store):
+    at_creation = store.web_create(OWNER, DEFAULT_TITLE)
+    before_send = store.web_create(OWNER)
+    manually_set = store.web_update_preferences(OWNER, before_send["id"], revision=1, title=DEFAULT_TITLE)
+    assert manually_set["revision"] == 2
+    for original in (at_creation, manually_set):
+        store.web_submit(OWNER, original["id"], CLIENT_ID, "Mensagem não deve virar título")
+        updated = store.web_history(OWNER, original["id"])["conversation"]
+        assert (updated["title"], updated["revision"]) == (DEFAULT_TITLE, original["revision"])
+
+
+def test_first_send_and_concurrent_title_edit_never_overwrite_each_other(store):
+    identifier = store.web_create(OWNER)["id"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sending = pool.submit(store.web_submit, OWNER, identifier, CLIENT_ID, "Título automático")
+        editing = pool.submit(store.web_update_preferences, OWNER, identifier, revision=1, title="Título explícito")
+        assert sending.result()["sequence"] == 1
+        try:
+            expected_title = editing.result()["title"]
+            assert expected_title == "Título explícito"
+        except WebConversationError as error:
+            assert error.code == "revision_conflict"
+            expected_title = error.current["title"]
+            assert expected_title == "Título automático"
+    updated = store.web_history(OWNER, identifier)["conversation"]
+    assert (updated["title"], updated["revision"]) == (expected_title, 2)
+
+
+def test_history_opens_latest_and_keeps_independent_forward_and_older_cursors(store):
+    identifier = store.web_create(OWNER)["id"]
+    for sequence in range(1, 6):
+        store.web_submit(OWNER, identifier, f"{sequence:024}", f"Texto {sequence}")
+    latest = store.web_history(OWNER, identifier, limit=2)
+    assert [message["sequence"] for message in latest["messages"]] == [4, 5]
+    assert (latest["previous_cursor"], latest["next_cursor"]) == (4, 5)
+
+    store.web_submit(OWNER, identifier, "000000000000000000000006", "Texto 6")
+    older = store.web_history(OWNER, identifier, before=latest["previous_cursor"], limit=2)
+    assert [message["sequence"] for message in older["messages"]] == [2, 3]
+    oldest = store.web_history(OWNER, identifier, before=older["previous_cursor"], limit=2)
+    assert [message["sequence"] for message in oldest["messages"]] == [1]
+    assert oldest["previous_cursor"] is None
+    newest = store.web_history(OWNER, identifier, after=latest["next_cursor"], limit=2)
+    assert [message["sequence"] for message in newest["messages"]] == [6]
+    polled = store.web_history(OWNER, identifier, after=newest["next_cursor"], limit=2)
+    assert (polled["messages"], polled["previous_cursor"], polled["next_cursor"]) == ([], None, 6)
+
+
+def test_history_byte_limit_keeps_messages_adjacent_to_requested_boundary(store, monkeypatch):
+    monkeypatch.setattr(repository, "MAX_HISTORY_BYTES", 950)
+    identifier = store.web_create(OWNER)["id"]
+    for sequence in range(1, 4):
+        store.web_submit(OWNER, identifier, f"{sequence:024}", "🙂" * 100)
+    latest = store.web_history(OWNER, identifier)
+    earlier = store.web_history(OWNER, identifier, before=latest["previous_cursor"])
+    first = store.web_history(OWNER, identifier, before=earlier["previous_cursor"])
+    assert [[message["sequence"] for message in page["messages"]] for page in (latest, earlier, first)] == [[3], [2], [1]]
+    assert first["previous_cursor"] is None
+
+
+def test_catalog_preferences_and_history_reject_out_of_range_inputs(store):
+    identifier = store.web_create(OWNER)["id"]
+    for action in (lambda: store.web_catalog(OWNER, q="é" * (MAX_SEARCH + 1)),
+                   lambda: store.web_catalog(OWNER, q="\ud800"),
+                   lambda: store.web_catalog(OWNER, cursor="abcd"),
+                   lambda: store.web_catalog(OWNER, limit=0),
+                   lambda: store.web_update_preferences(OWNER, identifier, revision=True, pinned=True),
+                   lambda: store.web_update_preferences(OWNER, identifier, revision=1, pinned=1),
+                   lambda: store.web_update_preferences(OWNER, identifier, revision=1, title=" "),
+                   lambda: store.web_update_preferences(OWNER, identifier, revision=1),
+                   lambda: store.web_history(OWNER, identifier, before=0),
+                   lambda: store.web_history(OWNER, identifier, after=0, before=2)):
+        with pytest.raises(WebConversationError) as error:
+            action()
+        assert error.value.code == "invalid_request"
 
 
 def test_recovery_preserves_receipt_and_never_requeues_an_unconfirmed_send(tmp_path):

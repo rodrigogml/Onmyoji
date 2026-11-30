@@ -28,7 +28,7 @@ O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de *
 
 O clipe abre o seletor nativo de vários arquivos. Também é possível arrastar arquivos para o compositor no desktop. O microfone demonstra a etapa de revisar ou cancelar um anexo de áudio. Texto, pins e metadados dos anexos escolhidos mudam apenas na página aberta. O protótipo usa dados sintéticos e fica independente do Gateway e do histórico do Shikigami.
 
-O [plano de Conversas pelo Gateway](web-ui-conversas-gateway.md#piloto-de-mensagens-de-texto) documenta a ativação do piloto de texto. A instância usa a demonstração quando o piloto está desabilitado.
+Ao ativar o piloto, o painel abre o catálogo real da conta. A busca alcança títulos e mensagens, as threads podem ser fixadas e renomeadas, e o histórico permite voltar às mensagens anteriores. A instância usa a demonstração quando o piloto está desabilitado. [Ativação e uso das conversas pelo Gateway](web-ui-conversas-gateway.md#piloto-de-mensagens-de-texto)
 
 ### Atualizar pelo navegador
 
@@ -62,7 +62,7 @@ A personalização de cores e logotipo por Shikigami segue o [plano de aparênci
 | 1. Instalação, diagnóstico e skills | Prévia, navegação, visão local da instância e do Codex, publicação de skills registradas | A aplicação exige a conta de administrador e abre no loopback, com opção de rede local via HTTPS. Ela lê configurações existentes e deixa o estado da skill consistente para o próximo lançamento. Sem configuração, a interface indica o que falta. |
 | 2. Administração local da instância | Python, Codex, Git, daemon e administração do vault, conforme a matriz | Cada operação com escrita ou execução tem contrato delimitado. Windows e Linux exibem estado real e diferenças de disponibilidade, com confirmação e retorno verificável. |
 | 3. Perfis MCP em ondas | Formulários, habilitação, testes de conexão, fluxos OAuth e diagnósticos para as 21 entradas do menu | Uma onda só tem paridade quando reproduz a configuração, os diagnósticos, as validações, os efeitos operacionais e as recuperações que o setup oferece para suas integrações. |
-| Conversas e gateway | Protótipo visual de threads, mensagens, composição e anexos | O protótipo valida os fluxos em dados sintéticos. A conexão com o Gateway, a persistência e o transporte de mensagens e arquivos têm escopo próprio. |
+| Conversas e gateway | Conversas de texto no Gateway, busca, preferências por conta e histórico paginado | O transporte de arquivos e áudio continua em desenvolvimento. A prévia de composição e anexos usa dados de demonstração. |
 
 ### Administração local
 

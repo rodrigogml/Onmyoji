@@ -1,6 +1,7 @@
 """Catálogo e histórico público de conversas Web no SQLite do Gateway."""
 from __future__ import annotations
 
+import base64
 from contextlib import contextmanager
 import hashlib
 import hmac
@@ -8,14 +9,20 @@ import json
 import re
 import secrets
 import sqlite3
+import sys
 import time
 from typing import TYPE_CHECKING, Any
+import unicodedata
 
 if TYPE_CHECKING:
     from ..telegram_persistence import GatewayStore
 
 
+DEFAULT_TITLE = "Nova conversa"
 MAX_TITLE = 100
+MAX_AUTO_TITLE = 60
+MAX_SEARCH = 200
+MAX_PREVIEW = 180
 MAX_TEXT = 16_000
 MAX_REPLY = 64_000
 MAX_PAGE = 100
@@ -23,15 +30,17 @@ MAX_HISTORY_BYTES = 512 * 1024
 MAX_CURSOR = 2**63 - 1
 PUBLIC_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 PRINCIPAL = re.compile(r"[a-f0-9]{64}")
+CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({"cancelled", "empty_result", "input_not_sent", "outcome_unknown", "turn_failed", "turn_interrupted"})
 
 
 class WebConversationError(RuntimeError):
     """Erro público do catálogo Web com código estável e mensagem sanitizada."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, current: dict[str, Any] | None = None):
         super().__init__(message)
         self.code = code
+        self.current = current
 
 
 def migrate_web_conversations(database: sqlite3.Connection) -> None:
@@ -57,6 +66,32 @@ def migrate_web_conversations(database: sqlite3.Connection) -> None:
     )""")
 
 
+def migrate_web_catalog(database: sqlite3.Connection) -> None:
+    """Conserva conversas existentes e inicia a revisão de suas preferências."""
+    conversation_columns = {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}
+    message_columns = {row[1] for row in database.execute("PRAGMA table_info(web_messages)")}
+    if "pinned" not in conversation_columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))")
+    if "revision" not in conversation_columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1)")
+    if "auto_title" not in conversation_columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN auto_title INTEGER NOT NULL DEFAULT 0 CHECK(auto_title IN (0,1))")
+    if "title_search" not in conversation_columns or "text_search" not in message_columns:
+        database.create_function("web_search_key", 1, _search_key, deterministic=True)
+    if "title_search" not in conversation_columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN title_search TEXT NOT NULL DEFAULT ''")
+        database.execute("UPDATE web_conversations SET title_search=web_search_key(title)")
+    if "text_search" not in message_columns:
+        database.execute("ALTER TABLE web_messages ADD COLUMN text_search TEXT NOT NULL DEFAULT ''")
+        database.execute("UPDATE web_messages SET text_search=web_search_key(text)")
+    database.execute("DROP INDEX IF EXISTS web_conversations_owner")
+    database.execute("""CREATE INDEX IF NOT EXISTS web_conversations_catalog
+        ON web_conversations(owner,pinned DESC,updated_at DESC,id DESC)""")
+
+
+_CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "preview")
+_CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,
+    (SELECT web_preview(m.text) FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_FROM = """FROM web_messages m
@@ -87,6 +122,38 @@ def _validate_text(value: str, maximum: int, label: str) -> bytes:
         return value.encode("utf-8")
     except UnicodeEncodeError as error:
         raise WebConversationError("invalid_request", f"{label} contém caracteres inválidos.") from error
+
+
+def _search_key(value: str) -> str:
+    folded = value.casefold()
+    if folded.isascii():
+        return folded
+    decomposed = unicodedata.normalize("NFD", folded)
+    return unicodedata.normalize("NFC", "".join(char for char in decomposed if not unicodedata.combining(char)))
+
+
+def _short_text(value: str, maximum: int) -> str:
+    text = " ".join(value.split())
+    return text if len(text) <= maximum else text[: maximum - 1].rstrip() + "…"
+
+
+def _catalog_cursor(row: tuple[Any, ...], query_key: str) -> str:
+    identifier, _, _, updated_at, pinned, *_ = row
+    data = json.dumps([pinned, updated_at, identifier, query_key], separators=(",", ":")).encode("ascii")
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+def _catalog_boundary(cursor: str, query_key: str) -> tuple[int, float, str]:
+    if isinstance(cursor, str) and CATALOG_CURSOR.fullmatch(cursor):
+        try:
+            pinned, at, identifier, key = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+            if (type(pinned) is int and pinned in (0, 1) and type(at) in (float, int)
+                    and 0 <= at <= sys.float_info.max and isinstance(identifier, str)
+                    and PUBLIC_ID.fullmatch(identifier) and key == query_key):
+                return pinned, float(at), identifier
+        except (ValueError, TypeError, RecursionError):
+            pass
+    raise WebConversationError("invalid_request", "Cursor do catálogo inválido.")
 
 
 def _failure(result: str | None) -> str:
@@ -130,6 +197,7 @@ class WebConversationRepository:
 
     def __init__(self, store: GatewayStore):
         self.store, self.db = store, store.db
+        self.db.create_function("web_preview", 1, lambda value: _short_text(value, MAX_PREVIEW), deterministic=True)
 
     @contextmanager
     def _write(self):
@@ -140,12 +208,14 @@ class WebConversationRepository:
 
     @staticmethod
     def _conversation(row: tuple[Any, ...]) -> dict[str, Any]:
-        return dict(zip(("id", "title", "created_at", "updated_at"), row[:4]))
+        result = dict(zip(_CATALOG_FIELDS, row))
+        result["pinned"] = bool(result["pinned"])
+        return result
 
     def _owned(self, owner: str, identifier: str) -> tuple[Any, ...]:
         _validate_owner(owner)
         _validate_id(identifier)
-        row = self.db.execute("""SELECT w.id,w.title,w.created_at,w.updated_at,w.gateway_id,c.generation
+        row = self.db.execute(f"""SELECT {_CATALOG_COLUMNS},w.auto_title,w.gateway_id,c.generation
             FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
             WHERE w.owner=? AND w.id=?""", (owner, identifier)).fetchone()
         if row is None:
@@ -155,22 +225,68 @@ class WebConversationRepository:
     def _sequence(self, conversation: str) -> int:
         return self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM web_messages WHERE conversation_id=?", (conversation,)).fetchone()[0]
 
-    def create(self, owner: str, title: str) -> dict[str, Any]:
+    def create(self, owner: str, title: str | None) -> dict[str, Any]:
         _validate_owner(owner)
-        _validate_text(title, MAX_TITLE, "Título")
+        auto_title = title is None
+        if title is None:
+            title = DEFAULT_TITLE
+        else:
+            _validate_text(title, MAX_TITLE, "Título")
+            title = title.strip()
         identifier, now = secrets.token_urlsafe(18), time.time()
         gateway_id = "web:" + identifier
         with self._write():
             self.db.execute("INSERT INTO conversations(chat_id,generation,updated_at) VALUES (?,0,?)", (gateway_id, now))
-            self.db.execute("INSERT INTO web_conversations VALUES (?,?,?,?,?,?)", (identifier, owner, gateway_id, title.strip(), now, now))
-        return self._conversation((identifier, title.strip(), now, now))
+            self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,auto_title)
+                VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title))
+        return self._conversation((identifier, title, now, now, 0, 1, None))
 
-    def list(self, owner: str, *, limit: int) -> list[dict[str, Any]]:
+    def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)
+        if not isinstance(q, str) or len(q) > MAX_SEARCH:
+            raise WebConversationError("invalid_request", "Busca do catálogo inválida.")
+        trimmed = q.strip()
+        if trimmed:
+            _validate_text(q, MAX_SEARCH, "Busca")
+        search = _search_key(trimmed)
+        query_key = hashlib.sha256(search.encode("utf-8")).hexdigest()[:16]
+        clauses, values = ["w.owner=?"], [owner]
+        if cursor is not None:
+            clauses.append("(w.pinned,w.updated_at,w.id)<(?,?,?)")
+            values.extend(_catalog_boundary(cursor, query_key))
+        if search:
+            clauses.append("""(instr(w.title_search,?)>0 OR EXISTS (
+                SELECT 1 FROM web_messages m WHERE m.conversation_id=w.id AND instr(m.text_search,?)>0))""")
+            values.extend((search, search))
         with self.store.lock:
-            rows = self.db.execute("SELECT id,title,created_at,updated_at FROM web_conversations WHERE owner=? ORDER BY updated_at DESC,id DESC LIMIT ?", (owner, limit)).fetchall()
-        return [self._conversation(row) for row in rows]
+            rows = self.db.execute(f"""SELECT {_CATALOG_COLUMNS} FROM web_conversations w WHERE {' AND '.join(clauses)}
+                ORDER BY w.pinned DESC,w.updated_at DESC,w.id DESC LIMIT ?""", (*values, limit + 1)).fetchall()
+        return {"conversations": [self._conversation(row) for row in rows[:limit]],
+                "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
+
+    def update_preferences(self, owner: str, conversation: str, *, revision: int,
+                           title: str | None, pinned: bool | None) -> dict[str, Any]:
+        if (type(revision) is not int or not 1 <= revision <= MAX_CURSOR
+                or (pinned is not None and type(pinned) is not bool) or (title is None and pinned is None)):
+            raise WebConversationError("invalid_request", "Preferências ou revisão inválidas.")
+        if title is not None:
+            _validate_text(title, MAX_TITLE, "Título")
+            title = title.strip()
+        with self._write():
+            owned = self._owned(owner, conversation)
+            current = self._conversation(owned)
+            if revision != current["revision"]:
+                raise WebConversationError("revision_conflict", "As preferências da conversa mudaram.", current=current)
+            previous_auto_title = bool(owned[-3])
+            auto_title = previous_auto_title and title is None
+            title = current["title"] if title is None else title
+            pinned = current["pinned"] if pinned is None else pinned
+            if (title, pinned, auto_title) != (current["title"], current["pinned"], previous_auto_title):
+                self.db.execute("UPDATE web_conversations SET title=?,title_search=?,pinned=?,auto_title=?,revision=revision+1 WHERE id=?",
+                                (title, _search_key(title), pinned, auto_title, conversation))
+                current.update(title=title, pinned=pinned, revision=revision + 1)
+        return current
 
     def _message(self, conversation: str, message: str) -> dict[str, Any]:
         row = self.db.execute(f"SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
@@ -184,11 +300,22 @@ class WebConversationRepository:
             self._owned(owner, conversation)
             return self._message(conversation, message)
 
-    def history(self, owner: str, conversation: str, *, after: int, limit: int) -> dict[str, Any]:
-        _validate_page(after, limit)
+    def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int) -> dict[str, Any]:
+        if before is not None and (after is not None or before == 0):
+            raise WebConversationError("invalid_request", "Cursor de histórico inválido.")
+        position = before if before is not None else after
+        _validate_page(0 if position is None else position, limit)
+        order = "ASC" if after is not None else "DESC"
+        if after is not None:
+            boundary, parameters = "AND m.sequence>?", (after,)
+        elif before is not None:
+            boundary, parameters = "AND m.sequence<?", (before,)
+        else:
+            boundary, parameters = "", ()
         with self.store.lock:
             owned = self._owned(owner, conversation)
-            cursor = self.db.execute(f"SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.sequence>? ORDER BY m.sequence LIMIT ?", (conversation, after, limit))
+            cursor = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=?
+                {boundary} ORDER BY m.sequence {order} LIMIT ?""", (conversation, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
             for row in cursor:
                 message = _public_message(row)
@@ -196,8 +323,15 @@ class WebConversationRepository:
                 if messages and remaining < 0:
                     break
                 messages.append(message)
+            if after is None:
+                messages.reverse()
+            previous = None
+            if messages and self.db.execute("SELECT 1 FROM web_messages WHERE conversation_id=? AND sequence<? LIMIT 1",
+                                            (conversation, messages[0]["sequence"])).fetchone():
+                previous = messages[0]["sequence"]
         return {"conversation": self._conversation(owned), "messages": messages,
-                "next_cursor": messages[-1]["sequence"] if messages else after}
+                "next_cursor": messages[-1]["sequence"] if messages else after or 0,
+                "previous_cursor": previous}
 
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int, global_limit: int) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
@@ -205,7 +339,7 @@ class WebConversationRepository:
         _validate_id(client_message_id)
         fingerprint = hashlib.sha256(_validate_text(text, MAX_TEXT, "Mensagem")).hexdigest()
         with self._write():
-            _, _, _, _, gateway_id, generation = self._owned(owner, conversation)
+            auto_title, gateway_id, generation = self._owned(owner, conversation)[-3:]
             prior = self.db.execute("SELECT id,payload_hash FROM web_messages WHERE conversation_id=? AND client_message_id=?", (conversation, client_message_id)).fetchone()
             if prior:
                 if not hmac.compare_digest(prior[1], fingerprint):
@@ -220,9 +354,15 @@ class WebConversationRepository:
             if inbox is None:
                 raise WebConversationError("idempotency_conflict", "A solicitação já está associada a outra mensagem.")
             identifier, now = secrets.token_urlsafe(18), time.time()
-            self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,state,created_at,updated_at)
-                VALUES (?,?,?,?,'user',?,?,?,'pending',?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, now, now))
-            self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+            self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at)
+                VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now))
+            if auto_title:
+                first_line = next(line for line in text.splitlines() if line.strip())
+                title = _short_text(first_line, MAX_AUTO_TITLE)
+                self.db.execute("""UPDATE web_conversations SET title=?,title_search=?,updated_at=?,auto_title=0,revision=revision+1
+                    WHERE id=?""", (title, _search_key(title), now, conversation))
+            else:
+                self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, identifier)
 
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "") -> None:
@@ -246,9 +386,9 @@ class WebConversationRepository:
             now = time.time()
             if state == "completed":
                 public_text = text if len(text) <= MAX_REPLY else text[: MAX_REPLY - 1] + "…"
-                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,state,created_at,updated_at)
-                    VALUES (?,?,?,?,'assistant',?,'completed',?,?)""",
-                    (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text, now, now))
+                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at)
+                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?)""",
+                    (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text, _search_key(public_text), now, now))
             public_failure = failure_code if failure_code in PUBLIC_FAILURES else "outcome_unknown" if state == "uncertain" else "turn_failed"
             self.db.execute("UPDATE web_messages SET state=?,failure_code=?,updated_at=? WHERE inbox_id=? AND role='user'",
                             (state, None if state == "completed" else public_failure, now, inbox))

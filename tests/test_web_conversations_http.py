@@ -3,12 +3,12 @@
 from contextlib import contextmanager
 import http.client
 import json
-import os
 from pathlib import Path
 import shutil
-import socket
-import subprocess
+import ssl
+import threading
 import urllib.error
+from urllib.parse import urlencode
 import urllib.request
 from uuid import uuid4
 
@@ -16,30 +16,38 @@ import pytest
 
 from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.web_conversations.service import ENDPOINT, start_web_conversations
-from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in
+from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in, tls_certificate
+from webui import start
 
 
 @contextmanager
-def panel(php, root):
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{listener.getsockname()[1]}"
-    environment = {name: value for name, value in os.environ.items() if name not in {
-        "PHP_CLI_SERVER_WORKERS", "ONMYOJI_WEBUI_PROXY_TOKEN",
-    }}
-    with subprocess.Popen([php, "-S", address, "-t", "webui/public", "webui/panel_router.php"],
-                          cwd=root, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
-        try:
-            yield f"http://{address}", server
-        finally:
-            server.terminate()
+def panel(php, root, monkeypatch, *, tls_context=None):
+    monkeypatch.setattr(start, "ROOT", root)
+    port = start.available_port()
+    ready, token = uuid4().hex, uuid4().hex if tls_context else ""
+    server = start._start_php(Path(php), "127.0.0.1", port, ready, token)
+    try:
+        assert start._readiness(server, "127.0.0.1", port, ready)
+        if tls_context is None:
+            yield f"http://127.0.0.1:{port}", server
+            return
+        with start._TlsProxy(("127.0.0.1", 0), tls_context, port, token) as proxy:
+            worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+            worker.start()
+            try:
+                yield f"https://127.0.0.1:{proxy.server_address[1]}", server
+            finally:
+                proxy.shutdown()
+                worker.join(timeout=5)
+    finally:
+        start.stop_server(server)
 
 
-def request(browser, url, path, data=None, *, csrf=None, headers=None):
+def request(browser, url, path, data=None, *, method=None, csrf=None, headers=None):
     outgoing = {"Accept": "application/json", "Content-Type": "application/json", **(headers or {})}
     if csrf is not None:
         outgoing["X-CSRF-Token"] = csrf
-    req = urllib.request.Request(url + path, headers=outgoing,
+    req = urllib.request.Request(url + path, headers=outgoing, method=method,
                                  data=None if data is None else json.dumps(data).encode("utf-8"))
     try:
         response = browser.open(req, timeout=5)
@@ -74,7 +82,7 @@ def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeyp
     create_admin(php, tmp_path)
     browser, _ = new_browser()
     guest, _ = new_browser()
-    with panel(php, tmp_path) as (url, process):
+    with panel(php, tmp_path, monkeypatch) as (url, process):
         csrf = csrf_from(sign_in(browser, url, server=process))
         assert request(guest, url, "/api/conversations")[0] == 401
         assert request(browser, url, "/api/conversations")[0] == 503
@@ -118,3 +126,93 @@ def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeyp
             api.close()
             gateway.database.close()
         assert not (tmp_path / ENDPOINT).exists()
+
+
+def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    certificate, key = tls_certificate(tmp_path)
+    client_context = ssl.create_default_context(cafile=str(certificate))
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    guest, _ = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    api = start_web_conversations(gateway)
+    assert api is not None
+
+    try:
+        with panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process):
+            csrf = csrf_from(sign_in(browser, url, server=process))
+            catalog = "/api/conversations"
+            first = request(browser, url, catalog, {"title": "Plano de execução"}, csrf=csrf)[1]["conversation"]
+            second = request(browser, url, catalog, {"title": "Outra conversa"}, csrf=csrf)[1]["conversation"]
+            resource = f"{catalog}/{first['id']}"
+            preferences = {"revision": first["revision"], "title": "Decisão técnica", "pinned": True}
+            assert request(guest, url, resource, preferences, method="PATCH", csrf=csrf)[0] == 401
+            assert request(browser, url, resource, preferences, method="PATCH")[0] == 403
+            assert request(browser, url, resource, preferences, method="PATCH", csrf=csrf,
+                           headers={"Origin": "https://outro.exemplo"})[0] == 403
+            assert request(browser, url, resource, dict(preferences, pinned=1), method="PATCH", csrf=csrf)[0] == 400
+            assert request(browser, url, resource)[0] == 405
+            assert request(browser, url, catalog, preferences, method="PATCH", csrf=csrf)[0] == 405
+            status, body = request(browser, url, resource, preferences, method="PATCH", csrf=csrf, headers={"Origin": url})
+            assert status == 200
+            current = body["conversation"]
+            assert current["pinned"] is True and current["title"] == preferences["title"]
+            assert current["revision"] == first["revision"] + 1
+            assert request(browser, url, resource, preferences, method="PATCH", csrf=csrf) == (
+                409, {"error": {"code": "revision_conflict"}, "conversation": current},
+            )
+
+            page = request(browser, url, catalog + "?limit=1")[1]
+            assert page["conversations"] == [current] and page["next_cursor"]
+            query = urlencode({"cursor": page["next_cursor"], "limit": 1})
+            assert request(browser, url, f"{catalog}?{query}")[1] == {"conversations": [second], "next_cursor": None}
+            query = urlencode({"q": "Decisão técnica"})
+            assert request(browser, url, f"{catalog}?{query}")[1] == {"conversations": [current], "next_cursor": None}
+            assert request(browser, url, catalog + "?q=%ZZ")[0] == 400
+            assert request(browser, url, catalog + "?q=one&q=two")[0] == 400
+
+            history = f"{resource}/messages"
+            messages = []
+            for text in ("Uma", "Duas", "Três"):
+                status, body = request(browser, url, history, {"text": text, "client_message_id": str(uuid4())}, csrf=csrf)
+                assert status == 202
+                messages.append(body["message"])
+            latest = request(browser, url, f"{history}?limit=2")[1]
+            assert latest["messages"] == messages[1:]
+            older = request(browser, url, f"{history}?before={latest['previous_cursor']}")[1]
+            assert older["messages"] == messages[:1] and older["previous_cursor"] is None
+            incremental = request(browser, url, f"{history}?after={older['next_cursor']}")[1]
+            assert incremental["messages"] == messages[1:]
+            assert incremental["next_cursor"] == latest["next_cursor"]
+            assert request(browser, url, f"{history}?after=1&before=2")[0] == 400
+
+            assert request(browser, url, catalog, {"title": None}, csrf=csrf)[0] == 400
+            status, created = request(browser, url, catalog, {}, csrf=csrf)
+            assert status == 201 and created["conversation"]["title"] == "Nova conversa"
+            automatic = created["conversation"]
+            automatic_history = f"{catalog}/{automatic['id']}/messages"
+            payload = {"text": "Primeiro passo\nMais detalhes", "client_message_id": str(uuid4())}
+            assert request(browser, url, automatic_history, payload, csrf=csrf)[0] == 202
+            renamed = request(browser, url, automatic_history)[1]["conversation"]
+            assert renamed["title"] == "Primeiro passo" and renamed["revision"] == automatic["revision"] + 1
+
+            endpoint = json.loads((tmp_path / ENDPOINT).read_text(encoding="utf-8"))
+            link = http.client.HTTPConnection("127.0.0.1", endpoint["port"], timeout=5)
+            try:
+                link.request("PATCH", resource, body=json.dumps(preferences), headers={
+                    "Authorization": "Bearer " + endpoint["token"], "X-Onmyoji-Principal": "a" * 64,
+                    "Content-Type": "application/json",
+                })
+                response = link.getresponse()
+                assert response.status == 404 and json.load(response) == {"error": {"code": "not_found"}}
+            finally:
+                link.close()
+    finally:
+        api.close()
+        gateway.database.close()

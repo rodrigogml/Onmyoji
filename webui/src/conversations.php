@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/[A-Za-z0-9_-]{16,64}/messages(?:/[A-Za-z0-9_-]{16,64})?)?\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/[A-Za-z0-9_-]{16,64}(?:/messages(?:/[A-Za-z0-9_-]{16,64})?)?)?\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -35,28 +35,31 @@ function webConversationsError(int $status, string $code): never
 function handleWebConversations(string $root, string $path, string $method, bool $secure): never
 {
     header('Content-Type: application/json; charset=UTF-8');
-    if (!in_array($method, ['GET', 'POST'], true)) {
-        header('Allow: GET, POST');
+    $collection = $path === '/api/conversations' || str_ends_with($path, '/messages');
+    $methods = $collection ? ['GET', 'POST'] : (str_contains($path, '/messages/') ? ['GET'] : ['PATCH']);
+    if (!in_array($method, $methods, true)) {
+        header('Allow: ' . implode(', ', $methods));
         webConversationsError(405, 'method_not_allowed');
     }
     $owner = $_SESSION['webAuth']['account'] ?? null;
-    $csrf = $_SESSION['csrf'];
+    $csrf = $_SESSION['csrf'] ?? '';
     session_write_close();
     if (!is_string($owner) || preg_match('/\A[a-f0-9]{64}\z/', $owner) !== 1) {
         webConversationsError(401, 'unauthorized');
     }
 
     $query = $_SERVER['QUERY_STRING'] ?? '';
-    if ($query !== '' && ($method !== 'GET' || !str_ends_with($path, '/messages')
-        || preg_match('/\Aafter=[0-9]{1,15}\z/', $query) !== 1)) {
+    if ($query !== '' && ($method !== 'GET' || !$collection || strlen($query) > 4096
+        || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1
+        || preg_match('/%(?![A-Fa-f0-9]{2})/', $query) === 1)) {
         webConversationsError(400, 'invalid_request');
     }
     $content = null;
-    if ($method === 'POST') {
+    if ($method !== 'GET') {
         $expectedOrigin = ($secure ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
         $origin = $_SERVER['HTTP_ORIGIN'] ?? $expectedOrigin;
         $providedCsrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-        if ($origin !== $expectedOrigin || !hash_equals($csrf, $providedCsrf)) {
+        if ($origin !== $expectedOrigin || !is_string($csrf) || $csrf === '' || !hash_equals($csrf, $providedCsrf)) {
             webConversationsError(403, 'invalid_session');
         }
         if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/json') {

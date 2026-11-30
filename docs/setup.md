@@ -65,6 +65,8 @@ Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescent
 
 Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual. Operações de atualização que controlam o serviço Windows exigem o painel local, com o consentimento do UAC quando necessário.
 
+Com o canal de conversas habilitado, abra **Conversas** pelo menu do logotipo para enviar texto ao Shikigami ou retomar uma thread da sua conta. [Ativação e uso do chat](draft/web-ui-conversas-gateway.md#piloto-de-mensagens-de-texto)
+
 ## Configuração e manutenção
 
 O bootstrap protege os scripts de setup como base do Onmyōji, incluindo os pontos de entrada da instalação pelo navegador. Um commit da instância que inclua um deles é bloqueado; se houver conflito ao receber o `upstream`, a versão do Onmyōji prevalece. Identidade, configurações e skills próprias continuam pertencendo ao repositório do Shikigami.

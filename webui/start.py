@@ -35,7 +35,7 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
-CONVERSATION_PATTERN = re.compile(r"/api/conversations(?:/[A-Za-z0-9_-]{16,64}/messages(?:/[A-Za-z0-9_-]{16,64})?)?")
+CONVERSATION_PATTERN = re.compile(r"/api/conversations(?:/[A-Za-z0-9_-]{16,64}(?:/messages(?:/[A-Za-z0-9_-]{16,64})?)?)?")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
@@ -89,9 +89,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         length = int(lengths[0]) if lengths else 0
         if length > MAX_BODY_BYTES:
             raise OverflowError
-        if length and self.command != "POST":
+        allows_body = self.command in {"POST", "PATCH"}
+        if length and not allows_body:
             raise ValueError("Método sem corpo HTTP.")
-        if self.command != "POST":
+        if not allows_body:
             return None
         body = self.rfile.read(length)
         if len(body) != length:
@@ -101,7 +102,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         self.close_connection = True
         path = self.path.split("?", 1)[0]
-        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not CONVERSATION_PATTERN.fullmatch(path):
+        conversation_path = CONVERSATION_PATTERN.fullmatch(path)
+        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not conversation_path:
             self.send_error(404)
             return
         try:
@@ -114,6 +116,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         except OSError:
+            return
+        if self.command == "PATCH" and not conversation_path:
+            self.send_response(405)
+            self.send_header("Allow", "GET, HEAD, POST" if path in {"/", "/index.php"} else "GET, HEAD")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
 
         upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=510)
@@ -141,6 +149,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     do_GET = _forward
     do_HEAD = _forward
     do_POST = _forward
+    do_PATCH = _forward
 
 
 class _TlsProxy(ThreadingHTTPServer):

@@ -107,19 +107,17 @@
         return document.getElementById('portal-view')?.dataset.portalView;
     }
 
-    function initializeChat(view) {
+    async function initializeChat(view) {
         if (!view?.dataset.portalChat || view.dataset.portalChatStarted) return;
         view.dataset.portalChatStarted = 'true';
-        const script = document.createElement('script');
-        script.src = view.dataset.portalChat === 'live' ? '/assets/chat-live.js' : '/assets/chat.js';
-        script.addEventListener('error', () => {
+        try {
+            const module = view.dataset.portalChat === 'live'
+                ? await import('/assets/chat-live.js') : await import('/assets/chat.js');
+            module.initializeChat(view.querySelector('[data-chat]'));
+        } catch {
             delete view.dataset.portalChatStarted;
-            if (view.isConnected) notify({ kind: 'error', text: 'Não foi possível carregar os controles de conversas.' });
-        });
-        script.addEventListener('load', () => {
-            if (!view.isConnected) delete view.dataset.portalChatStarted;
-        });
-        document.head.append(script);
+            if (view.isConnected) notify({ kind: 'error', text: 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.' });
+        }
     }
 
     async function navigate(url, push) {

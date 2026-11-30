@@ -18,10 +18,23 @@ from .repository import WebConversationError
 CONFIGURATION = Path("configs/web-ui/conversations.toml")
 ENDPOINT = Path("tmp/web-ui/conversations-endpoint.json")
 MAX_REQUEST = 256 * 1024
+MAX_QUERY = 4096
+MAX_CATALOG_PAGE = 100
 MAX_HISTORY_PAGE = 20
+MAX_BROWSER_INTEGER = 2**53 - 1
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
+CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
-ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "capacity_exceeded": 429}
+ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409, "capacity_exceeded": 429}
+
+
+def _integer(value: str, minimum: int, maximum: int) -> int:
+    if not re.fullmatch(r"[0-9]{1,16}", value):
+        raise ValueError
+    parsed = int(value)
+    if not minimum <= parsed <= maximum:
+        raise ValueError
+    return parsed
 
 
 class _LocalServer(ThreadingHTTPServer):
@@ -60,13 +73,15 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, _format, *_args):
         pass
 
-    def _reply(self, status, body):
+    def _reply(self, status, body, allow=None):
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=UTF-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
+        if allow is not None:
+            self.send_header("Allow", allow)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -93,27 +108,44 @@ class _Handler(BaseHTTPRequestHandler):
     def _dispatch(self, owner, path, query):
         gateway = self.server.gateway
         store = gateway.store
-        match = HISTORY_PATH.fullmatch(path)
-        if path == "/api/conversations" and not query:
+        if path == "/api/conversations":
             if self.command == "GET":
-                return 200, {"conversations": store.web_list(owner)}
-            fields = self._json()
-            if fields.keys() - {"title"}:
+                if query.keys() - {"q", "cursor", "limit"}:
+                    raise ValueError
+                limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
+                return 200, store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit)
+            if query:
                 raise ValueError
-            return 201, {"conversation": store.web_create(owner, fields.get("title", "Nova conversa"))}
+            fields = self._json()
+            if fields.keys() - {"title"} or "title" in fields and not isinstance(fields["title"], str):
+                raise ValueError
+            return 201, {"conversation": store.web_create(owner, **fields)}
+        resource = CONVERSATION_PATH.fullmatch(path)
+        if resource:
+            if query:
+                raise ValueError
+            fields = self._json()
+            revision = fields.pop("revision", None)
+            if (type(revision) is not int or not 1 <= revision <= MAX_BROWSER_INTEGER or not fields
+                    or fields.keys() - {"title", "pinned"}
+                    or "title" in fields and not isinstance(fields["title"], str)
+                    or "pinned" in fields and type(fields["pinned"]) is not bool):
+                raise ValueError
+            return 200, {"conversation": store.web_update_preferences(owner, resource[1], revision=revision, **fields)}
+        match = HISTORY_PATH.fullmatch(path)
         if not match:
             return 404, {"error": {"code": "not_found"}}
         conversation, message = match.groups()
         if self.command == "GET":
             if message and not query:
                 return 200, {"message": store.web_message(owner, conversation, message)}
-            if message or query.keys() - {"after"}:
+            if message or query.keys() - {"after", "before", "limit"} or {"after", "before"} <= query.keys():
                 raise ValueError
-            cursor = query.get("after", ["0"])
-            if len(cursor) != 1 or not re.fullmatch(r"[0-9]{1,15}", cursor[0]):
-                raise ValueError
-            return 200, store.web_history(owner, conversation, after=int(cursor[0]), limit=MAX_HISTORY_PAGE)
-        if message or query:
+            limit = _integer(query.get("limit", str(MAX_HISTORY_PAGE)), 1, MAX_HISTORY_PAGE)
+            after = _integer(query["after"], 0, MAX_BROWSER_INTEGER) if "after" in query else None
+            before = _integer(query["before"], 1, MAX_BROWSER_INTEGER) if "before" in query else None
+            return 200, store.web_history(owner, conversation, after=after, before=before, limit=limit)
+        if query:
             raise ValueError
         fields = self._json()
         if fields.keys() != {"client_message_id", "text"}:
@@ -136,12 +168,28 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             target = urlsplit(self.path)
-            if target.scheme or target.netloc or target.fragment:
+            if (target.scheme or target.netloc or target.fragment or len(target.query) > MAX_QUERY
+                    or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
-            query = parse_qs(target.query, keep_blank_values=True, max_num_fields=1)
+            allowed = None
+            if target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+                allowed = "GET, POST"
+            elif CONVERSATION_PATH.fullmatch(target.path):
+                allowed = "PATCH"
+            elif HISTORY_PATH.fullmatch(target.path):
+                allowed = "GET"
+            if allowed is not None and self.command not in allowed.split(", "):
+                self._reply(405, {"error": {"code": "method_not_allowed"}}, allow=allowed)
+                return
+            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=3, errors="strict")
+            if any(len(values) != 1 for values in params.values()):
+                raise ValueError
+            query = {field: values[0] for field, values in params.items()}
             status, result = self._dispatch(principals[0], target.path, query)
         except WebConversationError as error:
             status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
+            if error.code == "revision_conflict":
+                result["conversation"] = error.current
         except OverflowError:
             status, result = 413, {"error": {"code": "request_too_large"}}
         except (ValueError, RecursionError):
@@ -152,6 +200,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     do_GET = _handle
     do_POST = _handle
+    do_PATCH = _handle
 
 
 class WebConversationsServer:

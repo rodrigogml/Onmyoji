@@ -23,7 +23,7 @@ if (!$conversationApi && !in_array($path, ['/', '/index.php'], true)) {
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
-if (!in_array($method, ['GET', 'HEAD', 'POST'], true)) {
+if (!$conversationApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     header('Allow: GET, HEAD, POST');
     http_response_code(405);
     exit;

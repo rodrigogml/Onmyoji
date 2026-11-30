@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
 import shutil
 import ssl
 import subprocess
@@ -14,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
+from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from webui import start
 
 
@@ -76,27 +75,6 @@ def _php_server(token=""):
         start.stop_server(process)
 
 
-def _openssl() -> Path:
-    command = shutil.which("openssl")
-    if command:
-        return Path(command)
-    packaged = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "usr" / "bin" / "openssl.exe"
-    if packaged.is_file():
-        return packaged
-    pytest.skip("OpenSSL indisponível para gerar o certificado transitório")
-
-
-def _certificate(root):
-    certificate, private_key = root / "certificate.pem", root / "private.pem"
-    subprocess.run(
-        [str(_openssl()), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-         "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
-         "-out", str(certificate), "-keyout", str(private_key)],
-        capture_output=True, check=True, timeout=15,
-    )
-    return certificate, private_key
-
-
 def test_loopback_server_rejects_non_local_hosts_and_unlisted_public_files(panel_root):
     with _php_server() as port:
         status, data, _ = _request(port)
@@ -110,7 +88,7 @@ def test_loopback_server_rejects_non_local_hosts_and_unlisted_public_files(panel
 
 
 def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(panel_root):
-    certificate, private_key = _certificate(panel_root)
+    certificate, private_key = tls_certificate(panel_root)
     context = start._tls_context(certificate, private_key)
     client = ssl.create_default_context(cafile=str(certificate))
     proxy_token = "backend-secret-known-only-to-proxy"
@@ -149,6 +127,9 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
                 status, body, _ = _request(port, "/api/conversations", method="POST", context=client,
                                            headers={"X-CSRF-Token": "example"}, body="{}")
                 assert status == 200 and json.loads(body)["csrf"] == "example"
+                assert _request(port, "/?section=git", method="PATCH", context=client, body="{}")[0] == 405
+                assert _request(port, "/api/conversations/" + "a" * 16, method="PATCH", context=client,
+                                headers={"Transfer-Encoding": "chunked"})[0] == 400
                 assert _request(port, "/api/conversations/invalid/messages", context=client)[0] == 404
                 assert _request(port, start.READY_PATH, context=client)[0] == 404
                 assert _request(port, method="POST", context=client, headers={"Transfer-Encoding": "chunked"})[0] == 400
@@ -165,7 +146,7 @@ def test_admin_devices_keep_separate_secure_logins_over_tls(tmp_path, monkeypatc
     shutil.copytree(ROOT / "webui", tmp_path / "webui")
     monkeypatch.setattr(start, "ROOT", tmp_path)
     create_admin(php, tmp_path)
-    certificate, key = _certificate(tmp_path)
+    certificate, key = tls_certificate(tmp_path)
     server_context = start._tls_context(certificate, key)
     browser_context = ssl.create_default_context(cafile=str(certificate))
     phone, phone_cookies = new_browser(urllib.request.HTTPSHandler(context=browser_context))

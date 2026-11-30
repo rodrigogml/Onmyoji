@@ -1,5 +1,6 @@
-(() => {
-    const chat = document.querySelector('[data-chat]');
+import { bindCodeCopy, renderMessageText } from './chat-format.js';
+
+export function initializeChat(chat) {
     if (!chat) return;
 
     const search = chat.querySelector('[data-chat-search]');
@@ -28,7 +29,8 @@
     const histories = new Map([...timeline.querySelectorAll('[data-chat-history]')].map((history) => [history.dataset.chatHistory, history]));
     const filePanels = new Map([...chat.querySelectorAll('[data-chat-files]')].map((files) => [files.dataset.chatFiles, files]));
     const threads = new Map();
-    const copyTimers = new WeakMap();
+    bindCodeCopy(chat);
+    const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
     let active = null;
@@ -275,33 +277,6 @@
         list.append(card);
     }
 
-    function appendMessageText(element, text) {
-        const lines = text.split(/\r?\n/);
-        let plain = [];
-        for (let index = 0; index < lines.length; index++) {
-            const opener = /^\s*\x60{3}[ \t]*([\w+.#-]*)[ \t]*$/.exec(lines[index]);
-            if (!opener) {
-                plain.push(lines[index]);
-                continue;
-            }
-
-            let end = index + 1;
-            while (end < lines.length && !/^\s*\x60{3}[ \t]*$/.test(lines[end])) end++;
-            const code = end < lines.length ? clone('code') : null;
-            if (!code) {
-                plain = plain.concat(lines.slice(index));
-                break;
-            }
-            if (plain.length) element.append(document.createTextNode(plain.join('\n')));
-            plain = [];
-            putText(code, '[data-chat-code-label]', opener[1] || 'Código');
-            putText(code, 'pre > code', lines.slice(index + 1, end).join('\n'));
-            element.append(code);
-            index = end;
-        }
-        if (plain.length) element.append(document.createTextNode(plain.join('\n')));
-    }
-
     function setTime(element, instant) {
         if (!element) return;
         element.textContent = clock.format(instant);
@@ -318,7 +293,7 @@
         const draft = active.draft;
         const text = input.value;
         const now = new Date();
-        appendMessageText(textNode, text);
+        renderMessageText(textNode, text, codeTemplate);
         textNode.hidden = text.trim() === '';
         for (const file of draft.files) {
             const pill = document.createElement('span');
@@ -353,50 +328,6 @@
         announce('Mensagem adicionada à conversa de demonstração.');
     }
 
-    function copyFeedback(button, visible, message) {
-        const label = button.querySelector('span');
-        if (label) {
-            const previous = copyTimers.get(button);
-            if (previous) clearTimeout(previous.timer);
-            const original = previous?.original ?? label.textContent;
-            label.textContent = visible;
-            const timer = setTimeout(() => {
-                label.textContent = original;
-                copyTimers.delete(button);
-            }, 2400);
-            copyTimers.set(button, { original, timer });
-        }
-        announce(message);
-    }
-
-    function selectSnippet(button, snippet) {
-        const selection = window.getSelection();
-        if (!selection) {
-            copyFeedback(button, 'Selecione o código', 'Selecione o código para copiar.');
-            return;
-        }
-        const range = document.createRange();
-        range.selectNodeContents(snippet);
-        selection.removeAllRanges();
-        selection.addRange(range);
-        copyFeedback(button, 'Ctrl/Cmd+C', 'Código selecionado. Use o atalho de copiar.');
-    }
-
-    async function copySnippet(button) {
-        const snippet = button.closest('.chat-code')?.querySelector('pre > code');
-        if (!snippet) return;
-        if (!navigator.clipboard?.writeText) {
-            selectSnippet(button, snippet);
-            return;
-        }
-        try {
-            await navigator.clipboard.writeText(snippet.textContent);
-            copyFeedback(button, 'Copiado', 'Código copiado.');
-        } catch {
-            selectSnippet(button, snippet);
-        }
-    }
-
     function hasDraggedFiles(event) {
         return !media.matches && Array.from(event.dataTransfer?.types ?? []).includes('Files');
     }
@@ -413,6 +344,7 @@
     const initial = [...threads.values()].find(({ control }) => control.getAttribute('aria-current') === 'true')
         ?? threads.values().next().value;
     if (!initial) return;
+    initial.draft.text = input.value;
     filterThreads();
     activate(initial, false);
     syncRegions();
@@ -445,7 +377,7 @@
     });
 
     chat.addEventListener('click', (event) => {
-        const target = event.target.closest('[data-chat-thread], [data-chat-pin], [data-chat-remove-file], [data-chat-copy]');
+        const target = event.target.closest('[data-chat-thread], [data-chat-pin], [data-chat-remove-file]');
         if (!target) return;
         if (target.hasAttribute('data-chat-thread')) {
             const thread = threads.get(target.dataset.chatThread);
@@ -454,10 +386,8 @@
             const row = target.closest('[data-chat-item]');
             const thread = threads.get(row?.querySelector('[data-chat-thread]')?.dataset.chatThread);
             if (thread) changePin(thread, target);
-        } else if (target.hasAttribute('data-chat-remove-file')) {
-            removeFile(target);
         } else {
-            copySnippet(target);
+            removeFile(target);
         }
     });
 
@@ -515,4 +445,4 @@
         setDragging(false);
         addFiles([...event.dataTransfer.files]);
     });
-})();
+}

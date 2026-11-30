@@ -1,19 +1,38 @@
-(() => {
-    const chat = document.querySelector('[data-chat-live]');
+import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
+
+export function initializeChat(chat) {
     if (!chat) return;
 
-    const list = chat.querySelector('[data-chat-live-list]');
+    bindCodeCopy(chat);
+    const codeTemplate = chat.querySelector('[data-chat-code-template]');
+    const catalogue = chat.querySelector('[data-chat-live-catalogue]');
+    const catalogueFeedback = chat.querySelector('[data-chat-live-catalogue-feedback]');
+    const lists = {
+        pinned: chat.querySelector('[data-chat-live-list="pinned"]'),
+        recent: chat.querySelector('[data-chat-live-list="recent"]'),
+    };
     const listEmpty = chat.querySelector('[data-chat-live-list-empty]');
+    const more = chat.querySelector('[data-chat-live-more]');
     const search = chat.querySelector('[data-chat-search]');
     const create = chat.querySelector('[data-chat-new]');
     const title = chat.querySelector('[data-chat-title]');
     const timeline = chat.querySelector('[data-chat-timeline]');
     const history = chat.querySelector('[data-chat-live-history]');
+    const historyActions = chat.querySelector('[data-chat-live-history-actions]');
+    const older = chat.querySelector('[data-chat-live-older]');
+    const latest = chat.querySelector('[data-chat-live-latest]');
     const feedback = chat.querySelector('[data-chat-live-feedback]');
     const form = chat.querySelector('[data-chat-composer]');
     const input = form.querySelector('[data-chat-input]');
     const send = form.querySelector('[data-chat-send]');
     const retry = chat.querySelectorAll('[data-chat-live-retry]');
+    const rename = chat.querySelector('[data-chat-rename]');
+    const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
+    const renameForm = chat.querySelector('[data-chat-rename-form]');
+    const renameInput = chat.querySelector('[data-chat-rename-input]');
+    const renameFeedback = chat.querySelector('[data-chat-rename-feedback]');
+    const renameSave = chat.querySelector('[data-chat-rename-save]');
+    const renameCancel = chat.querySelector('[data-chat-rename-cancel]');
     const media = matchMedia('(max-width: 820px)');
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -21,10 +40,19 @@
         accepted: 'Na fila', queued: 'Na fila', pending: 'Na fila',
         running: 'Em execução', active: 'Em execução',
         failed: 'Falhou', interrupted: 'Interrompida', cancelled: 'Cancelada',
-        uncertain: 'Resultado incerto',
+        uncertain: 'Resultado incerto · aguarde a verificação antes de reenviar',
     };
     const liveStates = new Set(['accepted', 'queued', 'pending', 'running', 'active', 'uncertain']);
     const conversations = new Map();
+    const cataloguePageSize = 30;
+    let catalogueIds = new Set();
+    let catalogueCursor = null;
+    let catalogueQuery = '';
+    let catalogueRequest = 0;
+    let catalogueFailures = 0;
+    let catalogueReconnectAt = Infinity;
+    let searchTimer;
+    let renameTarget;
     let active;
     let loadingList = false;
     let connected = false;
@@ -33,20 +61,21 @@
     let feedbackSource = '';
 
     class RequestError extends Error {
-        constructor(status, code = '') {
+        constructor(status, code = '', conversation = null) {
             super(code || 'request_failed');
             this.status = status;
             this.code = code;
+            this.conversation = conversation;
         }
     }
 
-    async function request(path, body) {
+    async function request(path, body, method = 'POST') {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 6000);
         const headers = { Accept: 'application/json' };
         const options = { credentials: 'same-origin', cache: 'no-store', signal: controller.signal, headers };
         if (body !== undefined) {
-            options.method = 'POST';
+            options.method = method;
             options.body = JSON.stringify(body);
             headers['Content-Type'] = 'application/json';
             headers['X-CSRF-Token'] = chat.dataset.chatCsrf;
@@ -54,7 +83,7 @@
         try {
             const response = await fetch(path, options);
             const payload = await response.json().catch(() => null);
-            if (!response.ok || !payload) throw new RequestError(response.status, payload?.error?.code);
+            if (!response.ok || !payload) throw new RequestError(response.status, payload?.error?.code, payload?.conversation);
             return payload;
         } catch (error) {
             if (error instanceof RequestError) throw error;
@@ -92,8 +121,12 @@
         } catch { /* A conversa ainda funciona quando o navegador bloqueia armazenamento. */ }
     }
 
+    function conversationEndpoint(id) {
+        return `/api/conversations/${encodeURIComponent(id)}`;
+    }
+
     function endpoint(thread) {
-        return `/api/conversations/${encodeURIComponent(thread.id)}/messages`;
+        return `${conversationEndpoint(thread.id)}/messages`;
     }
 
     function clone(selector) {
@@ -114,37 +147,76 @@
             const row = clone('[data-chat-thread-template]');
             const control = row.querySelector('[data-chat-thread]');
             control.dataset.chatThread = record.id;
-            thread = { id: record.id, row, control, draft: '', attempt: null, messages: new Map() };
+            const pin = row.querySelector('[data-chat-live-pin]');
+            pin.dataset.chatLivePin = record.id;
+            thread = { id: record.id, row, control, pin, draft: '', attempt: null, messages: new Map(), messageNodes: new Map(), nextCursor: 0 };
             conversations.set(thread.id, thread);
         }
+        if (thread.record?.revision > record.revision
+            || (thread.record?.revision === record.revision && thread.record.updated_at > record.updated_at)) return thread;
+        thread.record = record;
         thread.title = record.title || 'Nova conversa';
+        if (thread === active) title.textContent = thread.title;
         thread.row.querySelector('[data-chat-thread-title]').textContent = thread.title;
+        const preview = thread.row.querySelector('[data-chat-thread-preview]');
+        preview.textContent = record.preview ?? '';
+        preview.hidden = !record.preview;
+        const pinLabel = `${record.pinned ? 'Desafixar' : 'Fixar'} conversa: ${thread.title}`;
+        thread.pin.title = pinLabel;
+        thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
+        thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
         setTime(thread.row.querySelector('[data-chat-thread-time]'), record.updated_at, true);
         return thread;
     }
 
-    function filter() {
-        const normalize = (value) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
-        const query = normalize(search.value.trim());
-        let count = 0;
-        for (const thread of conversations.values()) {
-            thread.row.hidden = !normalize(thread.title).includes(query);
-            if (!thread.row.hidden) count++;
+    function placeChildren(parent, ordered) {
+        let cursor = parent.firstChild;
+        for (const child of ordered) {
+            if (child === cursor) cursor = cursor.nextSibling;
+            else parent.insertBefore(child, cursor);
+        }
+        while (cursor) {
+            const following = cursor.nextSibling;
+            cursor.remove();
+            cursor = following;
+        }
+    }
+
+    function renderCatalogue() {
+        const focus = catalogue.contains(document.activeElement) ? document.activeElement : null;
+        const top = catalogue.scrollTop;
+        const ordered = [...catalogueIds].map((id) => conversations.get(id)).sort((left, right) =>
+            right.record.updated_at - left.record.updated_at || (left.id < right.id ? 1 : -1));
+        const pinned = ordered.filter((thread) => thread.record.pinned);
+        const recent = ordered.filter((thread) => !thread.record.pinned);
+        for (const [kind, items] of Object.entries({ pinned, recent })) {
+            placeChildren(lists[kind], items.map((thread) => thread.row));
+            lists[kind].parentElement.hidden = items.length === 0;
         }
         if (loadedList) {
-            listEmpty.hidden = count > 0;
-            listEmpty.textContent = query ? 'Nenhuma conversa encontrada.' : 'Nenhuma conversa ainda.';
+            listEmpty.hidden = ordered.length > 0;
+            listEmpty.textContent = catalogueQuery ? 'Nenhuma conversa encontrada.' : 'Nenhuma conversa ainda.';
         }
+        more.hidden = !catalogueCursor;
+        if (focus?.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
+        catalogue.scrollTop = top;
     }
 
     function syncControls() {
         create.disabled = !connected || loadingList || creating;
+        more.disabled = loadingList;
+        rename.disabled = !active || Boolean(active.mutating);
+        historyActions.hidden = active?.previousCursor == null;
+        older.disabled = Boolean(active?.loadingOlder || active?.loadingLatest);
+        latest.hidden = !active?.readingOlder;
+        latest.disabled = Boolean(active?.loading || active?.loadingOlder);
         input.disabled = !active;
         input.readOnly = Boolean(active?.sending);
-        send.disabled = !active || active.sending || !input.value.trim();
+        send.disabled = !active?.loaded || active.sending || !input.value.trim();
     }
 
     function showPanel(panel, focus = true) {
+        if (media.matches && chat.dataset.chatPanel === 'messages' && panel !== 'messages') saveAnchor();
         chat.dataset.chatPanel = panel;
         for (const region of chat.querySelectorAll('[data-chat-region]')) {
             const selected = region.dataset.chatRegion === panel;
@@ -153,57 +225,104 @@
         }
     }
 
-    function appendText(container, text) {
-        const appendParagraph = (value) => {
-            if (!value) return;
-            const paragraph = document.createElement('p');
-            paragraph.textContent = value;
-            container.append(paragraph);
-        };
-        const fences = /^```([^\s`]*)[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
-        let start = 0;
-        for (const block of text.matchAll(fences)) {
-            appendParagraph(text.slice(start, block.index).trim());
-            const code = clone('[data-chat-code-template]');
-            code.querySelector('[data-chat-code-label]').textContent = block[1] || 'Código';
-            code.querySelector('code').textContent = block[2];
-            container.append(code);
-            start = block.index + block[0].length;
-        }
-        appendParagraph(start ? text.slice(start).trim() : text);
+    function visibleMessage() {
+        const limit = timeline.getBoundingClientRect().top;
+        return [...history.querySelectorAll('[data-chat-sequence]')].find((node) => node.getBoundingClientRect().bottom > limit);
     }
 
-    function renderHistory(thread, stickToEnd = false) {
+    function anchorKey(thread) {
+        return `onmyoji.chat.anchor.${thread.id}`;
+    }
+
+    function savedAnchor(thread) {
+        try {
+            const anchor = JSON.parse(readStorage(anchorKey(thread)));
+            if (Number.isSafeInteger(anchor?.sequence) && anchor.sequence > 0
+                && anchor.sequence <= 999999999999993 && Number.isFinite(anchor.offset)) return anchor;
+        } catch { /* Posições locais inválidas são descartadas. */ }
+        return null;
+    }
+
+    function saveAnchor() {
+        const thread = active;
+        if (!thread?.loaded || !timeline.clientHeight || (media.matches && chat.dataset.chatPanel !== 'messages')) return;
+        thread.scroll = timeline.scrollTop;
+        if (!thread.readingOlder && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 80) {
+            writeStorage(anchorKey(thread), null);
+            return;
+        }
+        const anchor = visibleMessage();
+        if (!anchor) return;
+        const offset = anchor.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+        writeStorage(anchorKey(thread), JSON.stringify({ sequence: Number(anchor.dataset.chatSequence), offset }));
+    }
+
+    function restoreAnchor(anchor) {
+        if (!anchor) return;
+        const node = history.querySelector(`[data-chat-sequence="${anchor.sequence}"]`);
+        if (node) timeline.scrollTop += node.getBoundingClientRect().top - timeline.getBoundingClientRect().top - anchor.offset;
+    }
+
+    function renderHistory(thread, position = 'follow') {
         const nearEnd = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 80;
-        const position = timeline.scrollTop;
-        const rendered = document.createDocumentFragment();
+        const scroll = timeline.scrollTop;
+        const anchor = visibleMessage();
+        const anchorTop = anchor?.getBoundingClientRect().top;
+        const rendered = [];
         const items = thread ? [...thread.messages.values()].sort((left, right) => left.sequence - right.sequence) : [];
+        let previousTime = null;
         for (const item of items) {
             const role = item.role === 'assistant' ? 'assistant' : 'user';
-            const node = clone(`[data-chat-message-template='${role}']`);
-            setTime(node.querySelector('[data-chat-message-time]'), item.created_at);
-            appendText(node.querySelector('[data-chat-message-text]'), item.text);
-            const label = node.querySelector('[data-chat-message-state]');
-            if (role === 'user' && Object.hasOwn(states, item.state)) {
-                label.hidden = false;
-                label.dataset.state = item.state;
-                label.textContent = states[item.state];
+            let entry = thread.messageNodes.get(item.id);
+            if (!entry) {
+                const node = clone(`[data-chat-message-template='${role}']`);
+                node.dataset.chatSequence = item.sequence;
+                entry = { node };
+                thread.messageNodes.set(item.id, entry);
             }
-            rendered.append(node);
+            if (entry.previousTime !== previousTime || entry.item?.created_at !== item.created_at) {
+                entry.day = messageDaySeparator(item.created_at, previousTime);
+                entry.previousTime = previousTime;
+            }
+            if (entry.item !== item) {
+                setTime(entry.node.querySelector('[data-chat-message-time]'), item.created_at);
+                if (entry.item?.text !== item.text) {
+                    const body = entry.node.querySelector('[data-chat-message-text]');
+                    body.replaceChildren();
+                    renderMessageText(body, item.text, codeTemplate);
+                }
+                const label = entry.node.querySelector('[data-chat-message-state]');
+                label.hidden = role !== 'user' || !Object.hasOwn(states, item.state);
+                label.dataset.state = item.state;
+                const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
+                label.textContent = notSent ? 'Não enviada' : (states[item.state] ?? '');
+                const retryMessage = entry.node.querySelector('[data-chat-message-retry]');
+                if (retryMessage) {
+                    retryMessage.hidden = !notSent;
+                    retryMessage.dataset.chatMessageRetry = item.id;
+                }
+                entry.item = item;
+            }
+            if (entry.day) rendered.push(entry.day);
+            rendered.push(entry.node);
+            previousTime = item.created_at;
         }
-        if (!rendered.childNodes.length) {
+        if (!rendered.length) {
             const empty = document.createElement('p');
             empty.className = 'chat-empty';
             empty.textContent = thread
                 ? (thread.loaded ? 'Escreva uma mensagem para começar.' : 'Carregando mensagens…')
                 : (loadedList ? 'Crie uma conversa para começar.' : 'Carregando conversas…');
-            rendered.append(empty);
+            rendered.push(empty);
         }
-        history.replaceChildren(rendered);
-        timeline.scrollTop = stickToEnd || nearEnd ? timeline.scrollHeight : position;
+        placeChildren(history, rendered);
+        if (position === 'end' || (position === 'follow' && nearEnd)) timeline.scrollTop = timeline.scrollHeight;
+        else if (anchor?.isConnected) timeline.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+        else timeline.scrollTop = scroll;
     }
 
     function rememberThread(thread, navigate) {
+        if (active && active !== thread) saveAnchor();
         active = thread;
         writeStorage('onmyoji.chat.active', thread.id);
         for (const option of conversations.values()) {
@@ -214,8 +333,9 @@
         input.value = thread.draft;
         syncControls();
         setFeedback();
-        renderHistory(thread, true);
         if (navigate) showPanel('messages');
+        renderHistory(thread, thread.scroll === undefined ? 'end' : 'preserve');
+        if (thread.scroll !== undefined) timeline.scrollTop = thread.scroll;
         void refreshHistory(thread);
     }
 
@@ -228,91 +348,222 @@
         if (!validMessage(message)) return false;
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
-        if (previous?.state === message.state && previous?.text === message.text) return false;
+        if (previous?.state === message.state && previous?.text === message.text
+            && previous?.failure_code === message.failure_code) return false;
         thread.messages.set(message.id, message);
         return true;
     }
 
-    function historyStart(thread) {
-        let latest = 0;
-        let unsettled = Infinity;
-        for (const message of thread.messages.values()) {
-            latest = Math.max(latest, message.sequence);
-            if (message.role === 'user' && liveStates.has(message.state)) unsettled = Math.min(unsettled, message.sequence);
-        }
-        return Math.min(latest, unsettled - 1);
+    function applyHistoryPage(thread, page, direction) {
+        if (page.conversation?.id === thread.id) register(page.conversation);
+        let changed = false;
+        for (const message of page.messages) changed = mergeMessage(thread, message) || changed;
+        if (direction !== 'older') thread.nextCursor = page.next_cursor;
+        if (direction !== 'newer') thread.previousCursor = page.previous_cursor;
+        return changed;
+    }
+
+    function unsettledMessages(thread) {
+        return [...thread.messages.values()].filter((message) => message.role === 'user' && liveStates.has(message.state));
+    }
+
+    async function pollTrackedMessage(thread) {
+        const unsettled = unsettledMessages(thread);
+        if (!unsettled.length) return;
+        const index = (thread.statusOffset ?? 0) % unsettled.length;
+        thread.statusOffset = index + 1;
+        const pending = unsettled[index];
+        try {
+            const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(pending.id)}`);
+            if (mergeMessage(thread, message) && thread === active) renderHistory(thread);
+        } catch { /* A próxima consulta pode confirmar o estado individual. */ }
     }
 
     async function refreshHistory(thread) {
-        if (!thread || thread.loading || thread.sending) return;
+        if (!thread || thread.loading || thread.sending || thread.readingOlder) return;
         thread.loading = true;
         const opening = !thread.loaded;
         let changed = opening;
-        let after = opening ? 0 : historyStart(thread);
         try {
-            while (true) {
-                const page = await request(`${endpoint(thread)}${after ? `?after=${after}` : ''}`);
-                if (page.conversation?.id === thread.id) register(page.conversation);
-                for (const message of page.messages) changed = mergeMessage(thread, message) || changed;
-                if (!Number.isSafeInteger(page.next_cursor) || page.next_cursor <= after) break;
-                after = page.next_cursor;
+            const after = opening ? '' : `?after=${thread.nextCursor}`;
+            let page = thread.prefetched ?? await request(`${endpoint(thread)}${after}`);
+            thread.prefetched = null;
+            const anchor = opening ? savedAnchor(thread) : null;
+            if (anchor && !page.messages.some((message) => message.sequence === anchor.sequence)) {
+                const olderPage = await request(`${endpoint(thread)}?before=${anchor.sequence + 6}`);
+                if (olderPage.messages.some((message) => message.sequence === anchor.sequence)) {
+                    page = olderPage;
+                    thread.readingOlder = true;
+                }
             }
+            changed = applyHistoryPage(thread, page, opening ? 'initial' : 'newer') || changed;
             thread.loaded = true;
             reconcileAttempt(thread);
             if (thread === active) {
                 title.textContent = thread.title;
                 if (feedbackSource === 'history') {
                     setFeedback();
-                    toggleRetry(false);
+                    toggleRetry(!connected);
                 }
-                if (changed) renderHistory(thread, opening);
+                syncControls();
+                if (changed) renderHistory(thread, opening ? 'end' : 'follow');
+                restoreAnchor(anchor);
             }
+            if (!opening && !thread.readingOlder && thread === active) await pollTrackedMessage(thread);
+            thread.failures = 0;
+            thread.pollAfter = Date.now() + (unsettledMessages(thread).length ? 1900 : 6000);
         } catch (error) {
+            thread.failures = (thread.failures ?? 0) + 1;
+            thread.pollAfter = Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, thread.failures)));
             if (thread === active && feedbackSource !== 'send') {
                 setFeedback(connectionMessage(error), 'history', true);
                 toggleRetry(true);
             }
         } finally {
             thread.loading = false;
+            if (thread === active) syncControls();
         }
     }
 
-    async function loadConversations() {
-        if (loadingList) return;
-        loadingList = true;
+    function clearHistoryWindow(thread) {
+        thread.windowVersion = (thread.windowVersion ?? 0) + 1;
+        thread.readingOlder = false;
+        thread.messages.clear();
+        thread.messageNodes.clear();
+        thread.scroll = undefined;
+        writeStorage(anchorKey(thread), null);
+    }
+
+    async function loadLatest() {
+        const thread = active;
+        if (!thread?.readingOlder || thread.loading || thread.loadingOlder) return;
+        thread.loading = thread.loadingLatest = true;
         syncControls();
         try {
-            const { conversations: choices } = await request('/api/conversations');
-            const selectedId = active?.id ?? readStorage('onmyoji.chat.active');
-            const returned = new Set(choices.map((record) => record.id));
-            for (const id of conversations.keys()) if (!returned.has(id)) conversations.delete(id);
-            for (const record of choices) register(record);
-            list.replaceChildren(...choices.map((record) => conversations.get(record.id).row));
-            connected = true;
-            loadedList = true;
-            if (feedbackSource === 'list' || feedbackSource === 'history') setFeedback();
-            toggleRetry(false);
-            filter();
-            const selected = conversations.get(selectedId) ?? conversations.values().next().value;
-            if (selected && selected !== active) rememberThread(selected, false);
-            else if (selected) void refreshHistory(selected);
-            else {
-                active = undefined;
-                renderHistory();
-                showPanel('threads', false);
+            const page = await request(endpoint(thread));
+            clearHistoryWindow(thread);
+            applyHistoryPage(thread, page, 'initial');
+            if (thread === active) {
+                syncControls();
+                setFeedback();
+                renderHistory(thread, 'end');
             }
         } catch (error) {
+            if (thread === active) setFeedback(connectionMessage(error), 'history', true);
+        } finally {
+            thread.loading = thread.loadingLatest = false;
+            syncControls();
+        }
+    }
+
+    async function loadOlder() {
+        const thread = active;
+        if (thread?.previousCursor == null || thread.loadingOlder || thread.loadingLatest) return;
+        const windowVersion = thread.windowVersion;
+        thread.loadingOlder = true;
+        syncControls();
+        try {
+            const page = await request(`${endpoint(thread)}?before=${thread.previousCursor}`);
+            if (windowVersion !== thread.windowVersion) return;
+            applyHistoryPage(thread, page, 'older');
+            if (thread === active) renderHistory(thread, 'preserve');
+        } catch (error) {
+            if (thread === active) setFeedback(connectionMessage(error), 'history', true);
+        } finally {
+            thread.loadingOlder = false;
+            syncControls();
+            if (historyActions.hidden && document.activeElement === older) timeline.focus({ preventScroll: true });
+        }
+    }
+
+    function catalogueNotice(text = '', isError = false) {
+        catalogueFeedback.textContent = text;
+        catalogueFeedback.hidden = !text;
+        catalogueFeedback.dataset.kind = isError ? 'error' : 'status';
+    }
+
+    async function restoreThread(requestNumber) {
+        const selectedId = readStorage('onmyoji.chat.active');
+        let selected = conversations.get(selectedId);
+        if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
+            try {
+                const page = await request(`${conversationEndpoint(selectedId)}/messages`);
+                if (active || requestNumber !== catalogueRequest) return;
+                selected = register(page.conversation);
+                selected.prefetched = page;
+            } catch (error) {
+                if (error.status !== 404) {
+                    setFeedback(connectionMessage(error), 'history', true);
+                    toggleRetry(true);
+                    return;
+                }
+            }
+        }
+        if (active || requestNumber !== catalogueRequest) return;
+        selected ??= conversations.get(catalogueIds.values().next().value);
+        if (selected) rememberThread(selected, false);
+        else {
+            renderHistory();
+            showPanel('threads', false);
+        }
+    }
+
+    async function loadConversations({ append = false, preserve = false } = {}) {
+        if (append && (loadingList || !catalogueCursor)) return;
+        const requestNumber = ++catalogueRequest;
+        const query = [...search.value.trim()].slice(0, 200).join('');
+        const wanted = preserve ? Math.max(cataloguePageSize, catalogueIds.size) : cataloguePageSize;
+        let cursor = append ? catalogueCursor : null;
+        const choices = [];
+        loadingList = true;
+        catalogue.setAttribute('aria-busy', 'true');
+        syncControls();
+        try {
+            do {
+                const params = new URLSearchParams({ limit: String(Math.min(wanted - choices.length, 100)) });
+                if (query) params.set('q', query);
+                if (cursor) params.set('cursor', cursor);
+                const page = await request(`/api/conversations?${params}`);
+                if (requestNumber !== catalogueRequest) return;
+                choices.push(...page.conversations);
+                if (page.next_cursor === cursor) break;
+                cursor = page.next_cursor;
+            } while (preserve && !append && cursor && choices.length < wanted);
+            if (!append) catalogueIds = new Set();
+            for (const record of choices) register(record);
+            for (const record of choices) catalogueIds.add(record.id);
+            catalogueQuery = query;
+            catalogueCursor = cursor;
+            connected = true;
+            catalogueFailures = 0;
+            catalogueReconnectAt = Infinity;
+            loadedList = true;
+            catalogueNotice();
+            if (feedbackSource === 'list') setFeedback();
+            if (feedbackSource !== 'history') toggleRetry(false);
+            renderCatalogue();
+            if (!active) await restoreThread(requestNumber);
+        } catch (error) {
+            if (requestNumber !== catalogueRequest) return;
             connected = false;
+            const reconnectable = error.status === 0 || error.status >= 500;
+            catalogueFailures++;
+            catalogueReconnectAt = reconnectable
+                ? Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, catalogueFailures)))
+                : Infinity;
             if (!loadedList) {
-                listEmpty.hidden = false;
-                listEmpty.textContent = connectionMessage(error);
+                listEmpty.hidden = true;
                 showPanel('threads', false);
             }
+            catalogueNotice(connectionMessage(error), true);
             setFeedback(connectionMessage(error), 'list', true);
             toggleRetry(true);
         } finally {
-            loadingList = false;
-            syncControls();
+            if (requestNumber === catalogueRequest) {
+                loadingList = false;
+                catalogue.removeAttribute('aria-busy');
+                syncControls();
+            }
         }
     }
 
@@ -324,16 +575,90 @@
             const { conversation } = await request('/api/conversations', {});
             const thread = register(conversation);
             search.value = '';
-            list.prepend(thread.row);
-            filter();
+            if (catalogueQuery) catalogueIds = new Set();
+            catalogueIds.add(thread.id);
+            renderCatalogue();
             rememberThread(thread, true);
             input.focus({ preventScroll: true });
+            void loadConversations({ preserve: true });
         } catch (error) {
-            setFeedback('Não foi possível confirmar a criação. Atualize a lista de conversas.', 'list', true);
+            const message = 'Criação sem confirmação. Atualize a lista de conversas.';
+            catalogueNotice(message, true);
+            setFeedback(message, 'list', true);
             toggleRetry(true);
         } finally {
             creating = false;
             syncControls();
+        }
+    }
+
+    async function updateConversation(thread, fields, revision = thread.record.revision) {
+        thread.mutating = true;
+        thread.pin.disabled = true;
+        syncControls();
+        try {
+            const { conversation } = await request(conversationEndpoint(thread.id), { revision, ...fields }, 'PATCH');
+            register(conversation);
+        } catch (error) {
+            if (error.code === 'revision_conflict' && error.conversation?.id === thread.id) register(error.conversation);
+            throw error;
+        } finally {
+            thread.mutating = false;
+            thread.pin.disabled = false;
+            syncControls();
+            renderCatalogue();
+        }
+    }
+
+    async function togglePin(thread) {
+        if (!thread || thread.mutating) return;
+        const restoreFocus = document.activeElement === thread.pin;
+        try {
+            await updateConversation(thread, { pinned: !thread.record.pinned });
+            void loadConversations({ preserve: true });
+        } catch (error) {
+            const message = error.code === 'revision_conflict'
+                ? 'A conversa foi alterada. Confira e tente fixar ou desafixar novamente.'
+                : connectionMessage(error);
+            catalogueNotice(message, true);
+        } finally {
+            if (restoreFocus && thread.pin.isConnected) thread.pin.focus({ preventScroll: true });
+        }
+    }
+
+    function renameNotice(text = '') {
+        renameFeedback.textContent = text;
+        renameFeedback.hidden = !text;
+    }
+
+    async function saveTitle(event) {
+        event.preventDefault();
+        if (!renameTarget || renameSave.disabled) return;
+        const name = renameInput.value.trim();
+        if (!name || [...name].length > 100) {
+            renameNotice('Use de 1 a 100 caracteres para o título.');
+            return;
+        }
+        const { thread, revision } = renameTarget;
+        renameSave.disabled = true;
+        renameCancel.disabled = true;
+        renameInput.readOnly = true;
+        renameNotice();
+        try {
+            await updateConversation(thread, { title: name }, revision);
+            renameDialog.close();
+            void loadConversations({ preserve: true });
+        } catch (error) {
+            if (renameTarget?.thread === thread) {
+                if (error.code === 'revision_conflict') {
+                    renameTarget.revision = thread.record.revision;
+                    renameNotice(`Título atual: ${thread.title}. Confira antes de salvar de novo.`);
+                } else renameNotice(connectionMessage(error));
+            }
+        } finally {
+            renameSave.disabled = false;
+            renameCancel.disabled = false;
+            renameInput.readOnly = false;
         }
     }
 
@@ -398,14 +723,19 @@
             const clientMessageId = await messageId(thread, text);
             const { message } = await request(endpoint(thread), { client_message_id: clientMessageId, text });
             if (!validMessage(message)) throw new RequestError(0);
+            if (thread.readingOlder) {
+                clearHistoryWindow(thread);
+                thread.loaded = false;
+            }
             mergeMessage(thread, message);
             forgetAttempt(thread);
             thread.draft = '';
             if (thread === active) {
                 input.value = '';
                 setFeedback();
-                renderHistory(thread, true);
+                renderHistory(thread, 'end');
             }
+            void loadConversations({ preserve: true });
         } catch (error) {
             if (thread === active) {
                 let failure = 'Envio sem confirmação. Para tentar o mesmo envio, não edite a mensagem.';
@@ -427,16 +757,62 @@
         }
     }
 
-    search.addEventListener('input', filter);
+    search.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        catalogueRequest++;
+        catalogueCursor = null;
+        more.hidden = true;
+        searchTimer = setTimeout(() => { void loadConversations(); }, 260);
+    });
     create.addEventListener('click', createConversation);
-    for (const button of retry) button.addEventListener('click', loadConversations);
+    more.addEventListener('click', () => { void loadConversations({ append: true }); });
+    older.addEventListener('click', loadOlder);
+    latest.addEventListener('click', loadLatest);
+    timeline.addEventListener('scroll', saveAnchor, { passive: true });
+    window.addEventListener('pagehide', saveAnchor);
+    history.addEventListener('click', (event) => {
+        const retryMessage = event.target.closest('[data-chat-message-retry]');
+        const message = retryMessage && active?.messages.get(retryMessage.dataset.chatMessageRetry);
+        if (!message || active.sending) return;
+        if (input.value.trim()) {
+            setFeedback('Conclua o rascunho atual antes de recuperar a mensagem.', 'send', true);
+        } else {
+            input.value = active.draft = message.text;
+            setFeedback('Mensagem recuperada no rascunho.', 'send');
+            syncControls();
+        }
+        input.focus({ preventScroll: true });
+    });
+    for (const button of retry) button.addEventListener('click', () => {
+        void loadConversations({ preserve: true });
+        void refreshHistory(active);
+    });
     for (const button of chat.querySelectorAll('[data-chat-show]')) {
-        button.addEventListener('click', () => showPanel(button.dataset.chatShow));
+        button.addEventListener('click', () => {
+            showPanel(button.dataset.chatShow);
+            if (button.dataset.chatShow === 'messages') void refreshHistory(active);
+        });
     }
-    list.addEventListener('click', (event) => {
+    catalogue.addEventListener('click', (event) => {
+        const pin = event.target.closest('[data-chat-live-pin]');
+        if (pin) { void togglePin(conversations.get(pin.dataset.chatLivePin)); return; }
         const control = event.target.closest('[data-chat-thread]');
         if (control) rememberThread(conversations.get(control.dataset.chatThread), true);
     });
+    rename.addEventListener('click', () => {
+        if (!active || active.mutating) return;
+        renameTarget = { thread: active, revision: active.record.revision };
+        renameInput.value = active.title;
+        renameNotice();
+        renameDialog.showModal();
+        renameInput.select();
+    });
+    renameCancel.addEventListener('click', () => renameDialog.close());
+    renameDialog.addEventListener('close', () => { renameTarget = undefined; });
+    renameDialog.addEventListener('cancel', (event) => {
+        if (renameSave.disabled) event.preventDefault();
+    });
+    renameForm.addEventListener('submit', saveTitle);
     input.addEventListener('input', () => {
         if (!active) return;
         active.draft = input.value;
@@ -451,12 +827,17 @@
     });
     form.addEventListener('submit', submitMessage);
     media.addEventListener('change', () => showPanel(chat.dataset.chatPanel, false));
-    const refreshVisibleHistory = () => {
-        if (chat.isConnected && !document.hidden) void refreshHistory(active);
+    const refreshVisibleHistory = (event) => {
+        if (!chat.isConnected || document.hidden) return;
+        if (!connected && !loadingList && Number.isFinite(catalogueReconnectAt)
+            && (event || Date.now() >= catalogueReconnectAt)) void loadConversations({ preserve: true });
+        if (media.matches && chat.dataset.chatPanel !== 'messages') return;
+        if (event || !active?.pollAfter || Date.now() >= active.pollAfter) void refreshHistory(active);
     };
     document.addEventListener('visibilitychange', refreshVisibleHistory);
     document.addEventListener('portal:section', refreshVisibleHistory);
+    window.addEventListener('online', refreshVisibleHistory);
     setInterval(refreshVisibleHistory, 2200);
     showPanel(chat.dataset.chatPanel, false);
     void loadConversations();
-})();
+}

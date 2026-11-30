@@ -2,15 +2,37 @@
 
 from html.parser import HTMLParser
 import http.cookiejar
+import os
+from pathlib import Path
+import shutil
 import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+import pytest
+
 
 ADMIN = "operador-teste"
 PASSWORD = "Senha de teste longo prazo 27"
+
+
+def tls_certificate(root):
+    command = shutil.which("openssl")
+    if not command:
+        packaged = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "usr" / "bin" / "openssl.exe"
+        if not packaged.is_file():
+            pytest.skip("OpenSSL indisponível para gerar o certificado transitório")
+        command = str(packaged)
+    certificate, private_key = root / "certificate.pem", root / "private.pem"
+    subprocess.run(
+        [command, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+         "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+         "-out", str(certificate), "-keyout", str(private_key)],
+        capture_output=True, check=True, timeout=15,
+    )
+    return certificate, private_key
 
 
 class CsrfField(HTMLParser):

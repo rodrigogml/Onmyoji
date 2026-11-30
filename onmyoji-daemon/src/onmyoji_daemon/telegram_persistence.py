@@ -19,10 +19,10 @@ from typing import Any
 
 from .config_publication import write_instance_bytes, write_instance_text
 from .telegram_user_schema import migrate_telegram_users
-from .web_conversations.repository import WebConversationRepository, migrate_web_conversations
+from .web_conversations.repository import WebConversationRepository, migrate_web_catalog, migrate_web_conversations
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -105,8 +105,11 @@ class GatewayStore:
                 migrate_telegram_users(self.db)
             if version <= 5:
                 self._migrate_operation_rpcs()
-            migrate_web_conversations(self.db)
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (7,?)", (time.time(),))
+            if version <= 6:
+                migrate_web_conversations(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (7,?)", (time.time(),))
+            migrate_web_catalog(self.db)
+            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (8,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -383,14 +386,22 @@ class GatewayStore:
             self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **receipt}, ensure_ascii=False)))
         return identifier
 
-    def web_create(self, owner: str, title: str = "Nova conversa") -> dict[str, Any]:
+    def web_create(self, owner: str, title: str | None = None) -> dict[str, Any]:
         return self.web.create(owner, title)
 
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
-        return self.web.list(owner, limit=limit)
+        return self.web_catalog(owner, limit=limit)["conversations"]
 
-    def web_history(self, owner: str, conversation: str, *, after: int = 0, limit: int = 50) -> dict[str, Any]:
-        return self.web.history(owner, conversation, after=after, limit=limit)
+    def web_catalog(self, owner: str, *, q: str = "", cursor: str | None = None, limit: int = 50) -> dict[str, Any]:
+        return self.web.catalog(owner, q=q, cursor=cursor, limit=limit)
+
+    def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
+                               title: str | None = None, pinned: bool | None = None) -> dict[str, Any]:
+        return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned)
+
+    def web_history(self, owner: str, conversation: str, *, after: int | None = None, before: int | None = None,
+                    limit: int = 50) -> dict[str, Any]:
+        return self.web.history(owner, conversation, after=after, before=before, limit=limit)
 
     def web_message(self, owner: str, conversation: str, message: str) -> dict[str, Any]:
         return self.web.message(owner, conversation, message)
