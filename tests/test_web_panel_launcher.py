@@ -128,6 +128,8 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
                                            headers={"X-CSRF-Token": "example"}, body="{}")
                 assert status == 200 and json.loads(body)["csrf"] == "example"
                 assert _request(port, "/?section=git", method="PATCH", context=client, body="{}")[0] == 405
+                assert _request(port, "/?section=git", method="DELETE", context=client, body="{}")[0] == 405
+                assert _request(port, "/assets/app.css", method="DELETE", context=client)[0] == 405
                 assert _request(port, "/api/conversations/" + "a" * 16, method="PATCH", context=client,
                                 headers={"Transfer-Encoding": "chunked"})[0] == 400
                 assert _request(port, "/api/conversations/invalid/messages", context=client)[0] == 404

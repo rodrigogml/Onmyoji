@@ -95,6 +95,14 @@ def test_owner_group_commands_stay_separate_from_user_chat():
         assert not authorize_command(command, scope=ChatScope.GROUP).allowed
 
 
+@pytest.mark.parametrize("command", ["/arquivar", "/desarquivar", "/excluir"])
+def test_only_owner_can_manage_a_thread_in_its_own_dm_or_group(command):
+    for scope in (ChatScope.OWN_DM, ChatScope.GROUP):
+        assert authorize_command(command, scope=scope, is_owner=True).allowed
+        assert not authorize_command(command, scope=scope).allowed
+    assert not authorize_command(command, scope=ChatScope.INVALID, is_owner=True).allowed
+
+
 def test_flag_off_preserves_owner_and_legacy_but_blocks_new_roles():
     assert authorize(UserAction.CHAT_DM, scope=ChatScope.OWN_DM, is_owner=True).allowed
     assert authorize(UserAction.LEGACY_DM_CONTROL, scope=ChatScope.OWN_DM).allowed

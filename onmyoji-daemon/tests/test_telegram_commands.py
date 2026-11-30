@@ -16,6 +16,7 @@ from onmyoji_daemon.telegram import Contacts, Gateway, Settings, TelegramApi, Te
 from onmyoji_daemon.telegram_commands import (
     CONTROL_COMMANDS,
     REGISTERED_COMMANDS,
+    THREAD_LIFECYCLE_COMMANDS,
     command_catalog_revision,
     command_sync_is_current,
     normalize_language_code,
@@ -24,7 +25,10 @@ from onmyoji_daemon.telegram_commands import (
 )
 
 
-COMMAND_NAMES = ["new", "topic", "config", "channel", "usage", "resetusage", "login", "fila", "direcionar", "cancel", "resolver", "users", "register", "status", "unregister"]
+COMMAND_NAMES = [
+    "new", "arquivar", "desarquivar", "excluir", "topic", "config", "channel", "usage", "resetusage",
+    "login", "fila", "direcionar", "cancel", "resolver", "users", "register", "status", "unregister",
+]
 
 
 class MenuService:
@@ -90,10 +94,13 @@ def test_menu_catalog_covers_all_owner_commands_and_respects_telegram_contract()
     assert all(1 <= len(entry["description"]) <= 256 for entry in commands)
     assert {"/" + entry["command"] for entry in owner_commands(True)} == REGISTERED_COMMANDS - {"/pair"}
     assert {"/usage", "/resetusage", "/login", "/new", "/topic", "/cancel", "/resolver", "/pair"} <= CONTROL_COMMANDS
+    assert set(THREAD_LIFECYCLE_COMMANDS) <= CONTROL_COMMANDS
     assert not {"/fila", "/direcionar"}.intersection(CONTROL_COMMANDS)
     assert [entry["command"] for entry in other_private_commands()] == ["new", "resolver", "register", "status", "unregister"]
     assert set(item["command"] for item in other_private_commands()) <= set(COMMAND_NAMES)
-    assert not {"resetusage", "topic"}.intersection(item["command"] for item in other_private_commands())
+    assert not {"resetusage", "topic", "arquivar", "desarquivar", "excluir"}.intersection(
+        item["command"] for item in other_private_commands()
+    )
 
 
 def test_documented_permission_matrix_covers_all_registered_commands():
@@ -125,6 +132,9 @@ def test_menu_catalog_covers_commands_recognized_by_the_actual_handlers():
         if not isinstance(node, ast.Compare) or not isinstance(node.left, ast.Name) or node.left.id != "command":
             continue
         for comparator in node.comparators:
+            if isinstance(comparator, ast.Name) and comparator.id == "THREAD_LIFECYCLE_COMMANDS":
+                handled.update(THREAD_LIFECYCLE_COMMANDS)
+                continue
             literals = comparator.elts if isinstance(comparator, ast.Set) else (comparator,)
             handled.update(value.value for value in literals
                            if isinstance(value, ast.Constant) and isinstance(value.value, str)

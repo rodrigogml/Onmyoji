@@ -1,3 +1,6 @@
+import { marked } from './marked.js';
+import purify from './purify.js';
+
 const fullDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' });
 
 export function messageDaySeparator(epochSeconds, previousEpochSeconds) {
@@ -18,85 +21,82 @@ export function messageDaySeparator(epochSeconds, previousEpochSeconds) {
     return separator;
 }
 
-function appendInline(element, text) {
-    const tokens = /`[^`\n]+`|\*\*[^*\n]+\*\*|\[([^\[\]\n]{1,300})\]\((https?:\/\/[^\s()<>]{1,2048})\)|https?:\/\/[^\s<>()]+/gi;
-    let position = 0;
-    for (const match of text.matchAll(tokens)) {
-        const token = match[0];
-        element.append(text.slice(position, match.index));
-        if (token.startsWith('`') || token.startsWith('**')) {
-            const bold = token.startsWith('**');
-            const span = document.createElement(bold ? 'strong' : 'code');
-            span.textContent = bold ? token.slice(2, -2) : token.slice(1, -1);
-            element.append(span);
-        } else {
-            const url = match[2] ?? token.replace(/[.,;:!?]+$/, '');
-            try {
-                const link = document.createElement('a');
-                link.href = new URL(url).href;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.textContent = match[1] ?? url;
-                element.append(link, match[2] ? '' : token.slice(url.length));
-            } catch {
-                element.append(token);
-            }
-        }
-        position = match.index + token.length;
+const formattingTags = (
+    'p br hr h1 h2 h3 h4 h5 h6 blockquote strong b em i u s del ins mark small sub sup ' +
+    'ul ol li input dl dt dd a span div pre code kbd samp table caption thead tbody tfoot tr th td details summary'
+).split(' ');
+
+// A mensagem pode nomear a linguagem de um bloco. As classes do próprio painel são reservadas.
+purify.addHook?.('uponSanitizeAttribute', (element, data) => {
+    if (data.attrName === 'class') {
+        data.keepAttr = element.localName === 'code' && /^language-[a-z\d_+#.-]{1,48}$/i.test(data.attrValue);
+    } else if (data.attrName === 'align') {
+        data.keepAttr = ['th', 'td'].includes(element.localName) && /^(?:left|center|right)$/.test(data.attrValue);
+    } else if (['colspan', 'rowspan'].includes(data.attrName)) {
+        data.keepAttr = ['th', 'td'].includes(element.localName) && /^[1-9]\d?$/.test(data.attrValue);
+    } else if (data.attrName === 'start') {
+        data.keepAttr = element.localName === 'ol' && /^-?\d{1,9}$/.test(data.attrValue);
     }
-    element.append(text.slice(position));
+});
+
+function snippet(pre, codeTemplate) {
+    const block = codeTemplate.content.firstElementChild.cloneNode(true);
+    const raw = pre.querySelector(':scope > code');
+    const language = raw?.className.match(/^language-([a-z\d_+#.-]{1,48})$/i)?.[1];
+    block.querySelector('[data-chat-code-label]').textContent = language || 'Código';
+    block.querySelector('pre').setAttribute('aria-label', language ? 'Código ' + language : 'Código');
+    block.querySelector('code').textContent = pre.textContent;
+    return block;
+}
+
+function formatLink(link) {
+    const href = link.getAttribute('href') || '';
+    if (/^https?:\/\//i.test(href) && ['http:', 'https:'].includes(link.protocol) && link.hostname) {
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        return;
+    }
+    while (link.firstChild) link.before(link.firstChild);
+    link.remove();
 }
 
 export function renderMessageText(container, text, codeTemplate) {
-    const lines = text.split(/\r\n|\n|\r/);
-    let paragraph = [];
-    let list = null;
-    function flushParagraph() {
-        if (!paragraph.length) return;
-        const block = document.createElement('p');
-        appendInline(block, paragraph.join('\n'));
-        container.append(block);
-        paragraph = [];
+    if (!text) return;
+    if (!purify.isSupported) {
+        container.textContent = text;
+        return;
     }
-    for (let index = 0; index < lines.length; index++) {
-        const line = lines[index];
-        const fence = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`~]*)[^\r\n]*$/.exec(line);
-        if (fence) {
-            flushParagraph();
-            list = null;
-            const start = ++index;
-            while (index < lines.length) {
-                const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(lines[index]);
-                if (close && close[1][0] === fence[1][0] && close[1].length >= fence[1].length) break;
-                index++;
-            }
-            const code = codeTemplate.content.firstElementChild.cloneNode(true);
-            const label = fence[2] || 'Código';
-            code.querySelector('[data-chat-code-label]').textContent = label;
-            code.querySelector('pre').setAttribute('aria-label', label === 'Código' ? label : 'Código ' + label);
-            code.querySelector('code').textContent = lines.slice(start, index).join('\n') + (index < lines.length && index > start ? '\n' : '');
-            container.append(code);
-            continue;
+    try {
+        const inert = document.createElement('template');
+        inert.innerHTML = marked.parse(text, { gfm: true, breaks: true });
+        const content = purify.sanitize(inert.content, {
+            ALLOWED_TAGS: formattingTags,
+            ALLOWED_ATTR: ['href', 'class', 'start', 'colspan', 'rowspan', 'align', 'type', 'checked'],
+            ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false, RETURN_DOM_FRAGMENT: true,
+        });
+        for (const pre of content.querySelectorAll('pre')) pre.replaceWith(snippet(pre, codeTemplate));
+        for (const link of content.querySelectorAll('a')) formatLink(link);
+        for (const field of content.querySelectorAll('input')) {
+            field.replaceWith(field.type === 'checkbox' ? (field.defaultChecked ? '☑ ' : '☐ ') : '');
         }
-        const bullet = /^ {0,3}(?:[-*+]\s+|(\d{1,9})[.)]\s+)(\S.*)$/.exec(line);
-        if (bullet) {
-            flushParagraph();
-            const kind = bullet[1] ? 'ol' : 'ul';
-            if (list?.localName !== kind) {
-                list = document.createElement(kind);
-                if (kind === 'ol') list.start = Number(bullet[1]);
-                container.append(list);
-            }
-            const item = document.createElement('li');
-            appendInline(item, bullet[2]);
-            list.append(item);
-            continue;
+        for (const table of content.querySelectorAll('table')) {
+            const viewport = document.createElement('div');
+            viewport.className = 'chat-table-scroll';
+            viewport.tabIndex = 0;
+            viewport.setAttribute('role', 'region');
+            viewport.setAttribute('aria-label', table.caption?.textContent.trim() || 'Tabela da mensagem');
+            table.replaceWith(viewport);
+            viewport.append(table);
         }
-        list = null;
-        if (line.trim()) paragraph.push(line);
-        else flushParagraph();
+        // Remove os separadores gerados entre blocos, preservando os espaços entre elementos de texto.
+        content.normalize();
+        for (const node of [...content.childNodes]) {
+            if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim() && node.textContent.includes('\n')) node.remove();
+        }
+        container.append(content);
+    } catch {
+        container.textContent = text;
     }
-    flushParagraph();
 }
 
 export function bindCodeCopy(chat) {

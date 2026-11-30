@@ -85,19 +85,28 @@ O arquivo ausente ou com `enabled = false` mantém a interface em demonstração
 
 ### Catálogo e histórico do operador
 
-Em **Conversas**, a primeira mensagem dá nome à nova thread. O menu de três pontos ao lado do título abre **Renomear**, **Modelo e raciocínio** e **Mostrar atividade do agente**. O campo de escrita começa com uma linha e cresce até 35% da altura do chat. A partir daí, o texto rola dentro do campo.
+Em **Conversas**, a primeira mensagem dá nome à nova thread. O menu de três pontos ao lado do título permite renomear a conversa, ajustar modelo e atividade, arquivar ou excluir. Arquivamento e exclusão exigem confirmação. O campo de escrita começa com uma linha e cresce até 35% da altura do chat. A partir daí, o texto rola dentro do campo.
 
 As conversas herdam o modelo e o esforço definidos na instância. Ao abrir **Modelo e raciocínio**, o Gateway consulta o catálogo do App Server do Codex. A escolha do modelo determina os esforços disponíveis. É possível voltar ao padrão da instância. Cada mensagem leva para a fila as preferências vigentes no envio, inclusive quando o operador altera a conversa antes de o turno começar.
 
-**Mostrar atividade do agente** vem desativado. Quando habilitado, o painel pode exibir o comentário ou o resumo público mais recente que o Codex emitir durante o turno. A atividade desaparece ao desativar a opção ou ao encerrar o turno.
+**Mostrar atividade do agente** vem desativado. Uma notificação temporária no topo confirma a alteração. Quando habilitado, o painel pode exibir o comentário ou o resumo público mais recente que o Codex emitir durante o turno. A atividade desaparece ao desativar a opção ou ao encerrar o turno.
 
 A busca localiza títulos e trechos de mensagens mesmo com diferenças de acentuação ou maiúsculas e alcança as threads fora da página atual. O alfinete mantém a conversa no grupo **Fixadas**. Em cada grupo, a atividade mais recente aparece primeiro. O Gateway armazena as preferências por conta e verifica a revisão ao salvar. Se duas abas editarem a mesma conversa, a segunda recebe o estado vigente e pode rever sua edição.
 
+**Conversas arquivadas** abre um catálogo pesquisável. A conversa arquivada conserva seu histórico e o Gateway termina o trabalho já aceito. **Restaurar** devolve a conversa à lista ativa. Se houver uma thread Codex vinculada, o compositor aguarda a confirmação da restauração antes de aceitar novos envios.
+
+**Excluir** remove o histórico do painel e as cópias de mensagens do canal no Gateway. A exclusão exige que o trabalho pendente tenha terminado. O Gateway registra em SQLite a operação para a thread exclusiva do Codex e a retoma após uma interrupção. Uma thread compartilhada com outro destino é preservada.
+
 Ao abrir uma thread, o painel busca as mensagens recentes. **Ver mensagens anteriores** carrega a página precedente na mesma tela. Ao recarregar a aba durante a leitura, o navegador retoma a conversa e a posição da leitura. **Ir para mensagens recentes** volta ao acompanhamento do turno. O histórico apresenta as mensagens em ordem de envio, com separadores de data e cópia de blocos de código. O texto exibido e o conteúdo copiado vêm da projeção pública do turno.
+
+O painel formata as mensagens novas e o histórico salvo a partir do texto original. Títulos, ênfase, listas aninhadas, citações e tabelas aceitam Markdown ou HTML de apresentação. Tabelas largas têm rolagem horizontal própria. Blocos de código delimitados por cercas ou por `<pre>` preservam o texto para cópia. Links HTTP e HTTPS abrem em outra aba.
+
+A distribuição inclui os módulos Marked 18.4.0 e DOMPurify 3.5.0 para funcionar também na rede local sem CDN. O renderizador sanitiza a saída antes de colocá-la na tela e admite apenas elementos e atributos de apresentação. As licenças estão em `webui/licenses/`. [Marked](https://marked.js.org/) · [DOMPurify](https://github.com/cure53/DOMPurify)
 
 | Operação autenticada | Paginação e concorrência |
 | --- | --- |
-| `GET /api/conversations` | `q` filtra título e conteúdo. `next_cursor` permite obter a página seguinte usando `cursor` com a mesma busca. O catálogo retorna título, prévia da última mensagem, atividade, fixação e revisão. |
+| `GET /api/conversations` | O catálogo abre nas conversas ativas. Use `archived=true` para as arquivadas. `q` filtra título e conteúdo. Use `cursor=next_cursor` com os mesmos filtros para obter a próxima página. |
 | `GET /api/conversations/options` | Entrega os padrões da instância, os modelos selecionáveis e os esforços de cada modelo. `available` informa se o catálogo pôde ser consultado. Enquanto o Codex prepara a lista, `loading: true` orienta o painel a consultar novamente. |
-| `PATCH /api/conversations/{id}` | Envie a revisão apresentada e os campos a alterar entre `title`, `pinned`, `model`, `reasoning_effort` e `show_activity`. Envie os dois campos de execução como `null` para restaurar o padrão. O conflito HTTP 409 traz o registro atual em `conversation`. |
+| `PATCH /api/conversations/{id}` | Envie a revisão apresentada e os campos a alterar entre `title`, `pinned`, `archived`, `model`, `reasoning_effort` e `show_activity`. Envie os dois campos de execução como `null` para restaurar o padrão. O conflito de revisão HTTP 409 traz o registro atual em `conversation`. |
+| `DELETE /api/conversations/{id}` | Envie `{"revision": N}`. A exclusão confirmada retorna `{"deleted": true}`. Uma conversa com trabalho pendente retorna HTTP 409 com `conversation_busy`. |
 | `GET /api/conversations/{id}/messages` | Sem cursor, entrega até 20 mensagens recentes. Use `before=previous_cursor` para ler as anteriores e `after=next_cursor` para acompanhar novas mensagens. Os recibos individuais permitem consultar mudanças de estado de mensagens já entregues. |

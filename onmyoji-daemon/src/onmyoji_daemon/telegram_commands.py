@@ -7,8 +7,13 @@ import re
 from typing import Any
 
 
+THREAD_LIFECYCLE_COMMANDS = {"/arquivar": "archive", "/desarquivar": "unarchive", "/excluir": "delete"}
+
 _OWNER_COMMANDS = (
     ("new", "Iniciar uma nova conversa"),
+    ("arquivar", "Arquivar o contexto Codex desta conversa"),
+    ("desarquivar", "Restaurar o contexto Codex desta conversa"),
+    ("excluir", "Excluir o contexto Codex desta conversa"),
     ("topic", "Renomear o tópico atual: /topic <nome>"),
     ("config", "Configurar esta conversa"),
     ("channel", "Gerenciar canal de envio"),

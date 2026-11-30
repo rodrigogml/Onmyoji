@@ -89,7 +89,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         length = int(lengths[0]) if lengths else 0
         if length > MAX_BODY_BYTES:
             raise OverflowError
-        allows_body = self.command in {"POST", "PATCH"}
+        allows_body = self.command in {"POST", "PATCH", "DELETE"}
         if length and not allows_body:
             raise ValueError("Método sem corpo HTTP.")
         if not allows_body:
@@ -117,7 +117,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except OSError:
             return
-        if self.command == "PATCH" and not conversation_path:
+        if self.command in {"PATCH", "DELETE"} and not conversation_path:
             self.send_response(405)
             self.send_header("Allow", "GET, HEAD, POST" if path in {"/", "/index.php"} else "GET, HEAD")
             self.send_header("Content-Length", "0")
@@ -150,6 +150,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     do_HEAD = _forward
     do_POST = _forward
     do_PATCH = _forward
+    do_DELETE = _forward
 
 
 class _TlsProxy(ThreadingHTTPServer):

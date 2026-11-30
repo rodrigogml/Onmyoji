@@ -129,6 +129,7 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/app.css">
     <script src="assets/settings-drawer.js" defer></script>
     <link rel="stylesheet" href="assets/chat.css">
+    <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="assets/cloudflare.css">
     <link rel="stylesheet" href="assets/portal.css">
     <script src="assets/portal.js" defer></script>

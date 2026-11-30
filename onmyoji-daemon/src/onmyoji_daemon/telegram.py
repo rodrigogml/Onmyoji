@@ -34,6 +34,7 @@ from .telegram_persistence import GatewayStore, GatewayPersistenceError, protect
 from .telegram_users import TelegramUserRegistry
 from .telegram_user_controls import TelegramUserControls, own_dm_sender, public_command_name
 from .telegram_user_menus import TelegramUserMenus
+from .telegram_thread_lifecycle import TelegramThreadLifecycle, TelegramThreadLifecycleError
 from .telegram_process import ProcessRecoveryError
 from .telegram_delivery import GatewayDelivery, DeliveryOwner, DeliveryUncertain, DeliverySuppressed
 from .codex_capabilities import CapabilitySet
@@ -49,7 +50,7 @@ from .mcp.reconciliation import mcp_reconciliation_pending
 from .telegram_stickers import load as load_sticker_catalog
 from .mcp.artifacts import ArtifactPathError, authorized_file, transfer_roots
 from .telegram_formatting import MAX_MESSAGE_LENGTH, plain_text, render_html, split_html
-from .telegram_commands import (COMMAND_REFRESH_SECONDS, COMMAND_RETRY_SECONDS, COMMAND_SYNC_BUDGET_SECONDS,
+from .telegram_commands import (COMMAND_REFRESH_SECONDS, COMMAND_RETRY_SECONDS, COMMAND_SYNC_BUDGET_SECONDS, THREAD_LIFECYCLE_COMMANDS,
                                 command_catalog_matches, command_catalog_revision, command_sync_is_current, invalid_command_message,
                                 normalize_language_code, owner_commands, other_private_commands)
 
@@ -472,7 +473,7 @@ def under(path: Path, root: Path) -> bool:
     except ValueError: return False
 
 
-class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramChannels, TelegramUserControls, TelegramUserMenus):
+class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramChannels, TelegramUserControls, TelegramUserMenus, TelegramThreadLifecycle):
     def __init__(self, settings: Settings):
         lease = GatewayStore.open_lease(settings.state_dir / "gateway-writer.lock")
         try:
@@ -491,6 +492,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self.control_state_lock = threading.RLock()
         self._init_user_controls()
         self._init_users_menus()
+        self._init_telegram_thread_lifecycle()
         self._reset_usage_lock = threading.RLock()
         self._reset_usage_pending: dict[str, dict[str, Any]] = {}
         self._reset_usage_inflight = False
@@ -1703,6 +1705,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if chat_name or topic_name:
             self._remember_channel_label(conversation_id, chat_name, str(topic_name or ""))
         text = str(message.get("text") or message.get("caption") or "").strip(); assert self.api
+        command, separator, recipient = text.split(maxsplit=1)[0].casefold().partition("@") if text else ("", "", "")
+        if command in THREAD_LIFECYCLE_COMMANDS:
+            if (sender["id"] in self.contacts.owners() and sender.get("is_bot") is not True and (not private or verified_user_dm)
+                    and "edited_message" not in update and len(text.split()) == 1 and isinstance(message.get("text"), str)
+                    and (not separator or recipient == self.bot_username.casefold())
+                    and not any(message.get(kind) for kind in ("photo", "voice", "audio", "document", "location", "venue"))):
+                self._telegram_thread_confirmation(conversation_id, THREAD_LIFECYCLE_COMMANDS[command], sender["id"])
+            return
         identified_generation = None
         with self.database_lock:
             generation = self._generation(conversation_id)
@@ -1788,7 +1798,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if channel["expired"]: self._ephemeral(conversation_id, "O modo de respostas em áudio foi desligado por inatividade.")
         telegram_chat_id, topic_values = self._telegram_address(conversation_id)
         if command == "/new":
-            had_thread = self._new_conversation(conversation_id)
+            try:
+                had_thread = self._new_conversation(conversation_id)
+            except TelegramThreadLifecycleError as error:
+                self._ephemeral(conversation_id, str(error))
+                return
             self.api.send(telegram_chat_id, "Conversa reiniciada." if had_thread else "Nova conversa criada.", **topic_values)
             return
         if command == "/cancel":
@@ -1824,6 +1838,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if command == "/direcionar" and not self.capabilities.supports("steering"):
                 self._ephemeral(conversation_id, "Direcionamento não certificado neste runtime; a solicitação entrará na fila.")
         if text.startswith("/") and command not in {"/fila", "/direcionar"}: self._ephemeral(conversation_id, invalid_command_message(self._totp_enabled())); return
+        if blocked := self._telegram_thread_block(conversation_id):
+            self._ephemeral(conversation_id, blocked)
+            return
         structured: dict[str, Any] = {}
         location_error = ""
         try:
@@ -1875,7 +1892,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                     self._rename_topic(conversation_id, chat, parts[1] if len(parts) > 1 else "")
                 return
             if sender.get("id") in self.contacts.owners() and command == "/new":
-                had_thread = self._new_conversation(conversation_id)
+                try:
+                    had_thread = self._new_conversation(conversation_id)
+                except TelegramThreadLifecycleError as error:
+                    self._ephemeral(conversation_id, str(error))
+                    return
                 values = {"message_thread_id": message["message_thread_id"]} if isinstance(message.get("message_thread_id"), int) else {}
                 self.api.send(int(chat["id"]), "Conversa reiniciada." if had_thread else "Nova conversa criada.", **values)
             if sender.get("id") in self.contacts.owners() and text.split(maxsplit=1)[0].split("@", 1)[0].casefold() == "/config":
@@ -1891,6 +1912,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if sender.get("id") in self.contacts.owners() and text.split(maxsplit=1)[0].split("@", 1)[0].casefold() == "/resolver":
                 argument = text[len(text.split(maxsplit=1)[0]):].strip().casefold()
                 self._recovery_control(conversation_id, argument)
+            return
+        owner = sender.get("id") in self.contacts.owners()
+        if blocked := self._telegram_thread_block(conversation_id):
+            if owner and self._group_message_targets_bot(conversation_id, message, text):
+                self._ephemeral(conversation_id, blocked)
             return
         attachments: list[dict[str, Any]] = []
         structured: dict[str, Any] = {}
@@ -1908,7 +1934,16 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             except Exception as error: self._record_error(error); return
         if structured: self._cache_message(conversation_id, message, sender, text, attachments, structured)
         elif text or attachments: self._cache_message(conversation_id, message, sender, text, attachments)
-        if sender.get("id") not in self.contacts.owners(): return
+        if not owner or not self._group_message_targets_bot(conversation_id, message, text):
+            return
+        if location_error:
+            self._ephemeral(conversation_id, location_error)
+            if not text and not attachments: return
+        snapshot, cached_attachments, summary = self._context_snapshot(conversation_id)
+        try: self._enqueue_turn(conversation_id, snapshot, cached_attachments, self._turn_context(conversation_id, sender, text, cached_attachments, contains_untrusted_context=summary["contains_untrusted_context"], is_context_snapshot=True, has_location=summary.get("has_location", False)))
+        except Exception as error: self._record_error(error)
+
+    def _group_message_targets_bot(self, conversation_id: str, message: dict[str, Any], text: str) -> bool:
         entities = message.get("entities") or message.get("caption_entities") or []
         mentioned = any(isinstance(entity, dict) and entity.get("type") == "mention" and isinstance(entity.get("offset"), int) and isinstance(entity.get("length"), int) and bool(getattr(self, "bot_username", "")) and text[entity["offset"]:entity["offset"] + entity["length"]].casefold() == f"@{self.bot_username}".casefold() for entity in entities)
         reply = message.get("reply_to_message") if isinstance(message.get("reply_to_message"), dict) else {}
@@ -1916,13 +1951,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         with self.database_lock:
             known_reply = isinstance(reply_id, int) and bool(self.database.execute("SELECT 1 FROM bot_messages WHERE chat_id=? AND generation=? AND telegram_message_id=?", (conversation_id, self._generation(conversation_id), reply_id)).fetchone())
         direct_reply = known_reply or (self.bot_id is not None and reply_from.get("id") == self.bot_id)
-        if not (mentioned or direct_reply): return
-        if location_error:
-            self._ephemeral(conversation_id, location_error)
-            if not text and not attachments: return
-        snapshot, cached_attachments, summary = self._context_snapshot(conversation_id)
-        try: self._enqueue_turn(conversation_id, snapshot, cached_attachments, self._turn_context(conversation_id, sender, text, cached_attachments, contains_untrusted_context=summary["contains_untrusted_context"], is_context_snapshot=True, has_location=summary.get("has_location", False)))
-        except Exception as error: self._record_error(error)
+        return mentioned or direct_reply
 
     def _delete_control_message(self, chat_id: int, message_id: Any) -> None:
         """Remove controles sem colocar um segundo HTTP na frente do menu."""
@@ -2470,6 +2499,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if self._users_menu_callback(callback): return
         if self._registration_callback(callback): return
         if self._channel_callback(callback): return
+        if self._telegram_thread_callback(callback): return
         if chat.get("type") != "private" or not isinstance(chat_id, int) or chat_id not in self.contacts.owners(): return
         if not isinstance(chat.get("id"), int): chat = {**chat, "id": chat_id}
         conversation_id = self._conversation_id(chat, message)

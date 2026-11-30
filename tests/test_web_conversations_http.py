@@ -255,6 +255,30 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
                 "model": "fixture", "reasoning_effort": gateway.settings.effort, "show_activity": False,
             }
 
+            archived_path = f"{catalog}/{second['id']}"
+            assert request(browser, url, f"{catalog}?archived=talvez")[0] == 400
+            archive = {"revision": second["revision"], "archived": True}
+            status, body = request(browser, url, archived_path, archive, method="PATCH", csrf=csrf)
+            archived = body["conversation"]
+            assert status == 200 and archived["archived"] is True
+            assert request(browser, url, f"{catalog}?archived=true&q=Outra")[1]["conversations"] == [archived]
+            assert second["id"] not in [record["id"] for record in request(browser, url, catalog)[1]["conversations"]]
+            assert request(browser, url, archived_path + "/messages")[0] == 200
+            assert request(browser, url, archived_path + "/messages", payload, csrf=csrf)[1]["error"]["code"] == "conversation_archived"
+            status, body = request(browser, url, archived_path, {"revision": archived["revision"], "archived": False},
+                                   method="PATCH", csrf=csrf)
+            assert status == 200 and body["conversation"]["archived"] is False
+            delete = {"revision": body["conversation"]["revision"]}
+            assert request(guest, url, archived_path, delete, method="DELETE", csrf=csrf)[0] == 401
+            assert request(browser, url, archived_path, delete, method="DELETE")[0] == 403
+            assert request(browser, url, catalog, delete, method="DELETE", csrf=csrf)[0] == 405
+            assert request(browser, url, archived_path, {"revision": second["revision"]}, method="DELETE", csrf=csrf)[0] == 409
+            assert request(browser, url, resource, {"revision": restored["revision"]}, method="DELETE", csrf=csrf) == (
+                409, {"error": {"code": "conversation_busy"}},
+            )
+            assert request(browser, url, archived_path, delete, method="DELETE", csrf=csrf) == (200, {"deleted": True})
+            assert request(browser, url, archived_path + "/messages")[0] == 404
+
             endpoint = json.loads((tmp_path / ENDPOINT).read_text(encoding="utf-8"))
             link = http.client.HTTPConnection("127.0.0.1", endpoint["port"], timeout=5)
             try:

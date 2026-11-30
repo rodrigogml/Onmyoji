@@ -8,6 +8,9 @@ $chatIcon = static function (string $name) use ($icon): string {
         'pin' => '<path d="m15 3 6 6-3 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-3ZM9.5 14.5 4 20"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
         'more' => '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+        'archive' => '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8m-10 4h6"/>',
+        'restore' => '<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/>',
+        'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
         'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
         'send' => '<path d="m21 3-6.5 18-3.6-7.9L3 9.5 21 3Zm0 0L10.9 13.1"/>',
@@ -30,6 +33,10 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Modelo e raciocínio</span></button>
                 <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('activity') ?><span>Mostrar atividade do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
             <?php endif; ?>
+            <div class="chat-menu-divider" role="separator"></div>
+            <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-menu-action="archive" data-chat-archive aria-haspopup="dialog"><?= $chatIcon('archive') ?><span>Arquivar</span></button>
+            <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-menu-action="restore" data-chat-restore aria-haspopup="dialog" hidden><?= $chatIcon('restore') ?><span>Restaurar</span></button>
+            <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-menu-action="delete" data-chat-delete aria-haspopup="dialog"><?= $chatIcon('delete') ?><span>Excluir</span></button>
         </div>
     </div>
 <?php };
@@ -49,24 +56,47 @@ $renderRenameDialog = static function (): void { ?>
     </dialog>
 <?php };
 
-if ($chatLive ?? false) : ?>
-<div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
-    <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
-        <div class="chat-pane-header chat-section-heading">
-            <div class="chat-thread-heading">
-                <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
-                <h2 id="chat-threads-title">Conversas</h2>
-            </div>
-            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
-        </div>
+$renderCatalogueTools = static function () use ($chatIcon): void { ?>
+    <div class="chat-catalogue-tools">
         <label class="chat-search">
             <?= $chatIcon('search') ?>
             <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
         </label>
+        <button class="chat-catalogue-switch" type="button" data-chat-show-archived><?= $chatIcon('archive') ?><span>Conversas arquivadas</span></button>
+        <button class="chat-catalogue-switch" type="button" data-chat-show-active hidden><?= $chatIcon('back') ?><span>Voltar às conversas</span></button>
+    </div>
+<?php };
+
+$renderLifecycleDialog = static function (): void { ?>
+    <dialog class="chat-rename-dialog chat-lifecycle-dialog" data-chat-lifecycle-dialog aria-labelledby="chat-lifecycle-title" aria-describedby="chat-lifecycle-effect">
+        <form data-chat-lifecycle-form>
+            <h2 id="chat-lifecycle-title" data-chat-lifecycle-title></h2>
+            <p id="chat-lifecycle-effect" data-chat-lifecycle-effect></p>
+            <p class="chat-rename-feedback" data-chat-lifecycle-feedback role="status" hidden></p>
+            <div class="chat-rename-actions">
+                <button type="button" class="chat-icon-button" data-chat-lifecycle-cancel autofocus>Cancelar</button>
+                <button type="submit" class="chat-danger-button" data-chat-lifecycle-confirm></button>
+            </div>
+        </form>
+    </dialog>
+<?php };
+
+if ($chatLive ?? false) : ?>
+<div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
+    <div class="chat-top-notice" data-chat-top-notice aria-live="polite"></div>
+    <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
+        <div class="chat-pane-header chat-section-heading">
+            <div class="chat-thread-heading">
+                <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
+                <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
+            </div>
+            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
+        </div>
+        <?php $renderCatalogueTools(); ?>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
             <p class="chat-live-feedback" data-chat-live-catalogue-feedback role="status" hidden></p>
             <div class="chat-thread-group" data-chat-live-group="pinned" hidden><p class="chat-group-label">Fixadas</p><ul data-chat-live-list="pinned"></ul></div>
-            <div class="chat-thread-group" data-chat-live-group="recent" hidden><p class="chat-group-label">Recentes</p><ul data-chat-live-list="recent"></ul></div>
+            <div class="chat-thread-group" data-chat-live-group="recent" hidden><p class="chat-group-label" data-chat-live-recent-title>Recentes</p><ul data-chat-live-list="recent"></ul></div>
             <p class="chat-empty" data-chat-live-list-empty>Carregando conversas…</p>
             <button class="chat-icon-button chat-live-more" type="button" data-chat-live-more hidden>Carregar mais conversas</button>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
@@ -78,7 +108,6 @@ if ($chatLive ?? false) : ?>
             <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
-                <p class="chat-thread-subtitle"><?= $chatIcon('chat') ?> Conversa de texto</p>
             </div>
             <div class="chat-header-actions">
                 <?php $renderConversationMenu(true); ?>
@@ -94,6 +123,7 @@ if ($chatLive ?? false) : ?>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
             <p class="chat-live-feedback" data-chat-live-feedback role="status" hidden></p>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
+            <p class="chat-live-feedback" data-chat-archived-notice hidden>Conversa arquivada. Restaure para enviar mensagens.</p>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
@@ -109,6 +139,7 @@ if ($chatLive ?? false) : ?>
 
     <p class="chat-visually-hidden" data-chat-status role="status"></p>
     <?php $renderRenameDialog(); ?>
+    <?php $renderLifecycleDialog(); ?>
     <dialog class="chat-rename-dialog chat-model-dialog" data-chat-model-dialog aria-labelledby="chat-model-title">
         <form data-chat-model-form>
             <h2 id="chat-model-title">Modelo e raciocínio</h2>
@@ -233,26 +264,26 @@ $renderFileCard = static function (array $file, bool $disclosure = false) use ($
 $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" width="34" height="34"><?php };
 ?>
 <div class="chat-app" data-chat data-chat-panel="messages">
+    <div class="chat-top-notice" data-chat-top-notice aria-live="polite"></div>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
                 <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
-                <h2 id="chat-threads-title">Conversas</h2>
+                <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
             </div>
             <button class="chat-new-button" type="button" data-chat-new><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
         </div>
-        <label class="chat-search">
-            <?= $chatIcon('search') ?>
-            <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
-        </label>
+        <?php $renderCatalogueTools(); ?>
         <nav class="chat-thread-scroll" aria-label="Lista de conversas">
-            <?php foreach (['pinned' => 'Fixadas', 'recent' => 'Recentes'] as $group => $label) : ?>
+            <?php foreach (['pinned' => 'Fixadas', 'recent' => 'Recentes', 'archived' => 'Arquivadas'] as $group => $label) : ?>
                 <div class="chat-thread-group" data-chat-group="<?= $escape($group) ?>">
-                    <p class="chat-group-label"><?= $escape($label) ?></p>
+                    <p class="chat-group-label"<?= $group === 'archived' ? ' hidden' : '' ?>><?= $escape($label) ?></p>
                     <ul data-chat-group-list>
-                        <?php foreach ($threads as $id => $thread) : ?>
-                            <?php if ($thread['pinned'] === ($group === 'pinned')) $renderThread($id, $thread, $id === $initialThread); ?>
-                        <?php endforeach; ?>
+                        <?php if ($group !== 'archived') : ?>
+                            <?php foreach ($threads as $id => $thread) : ?>
+                                <?php if ($thread['pinned'] === ($group === 'pinned')) $renderThread($id, $thread, $id === $initialThread); ?>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
                     </ul>
                 </div>
             <?php endforeach; ?>
@@ -265,7 +296,6 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
             <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title><?= $escape($threads[$initialThread]['title']) ?></h1>
-                <p class="chat-thread-subtitle"><?= $chatIcon('chat') ?> Web UI</p>
             </div>
             <div class="chat-header-actions">
                 <span class="chat-preview-badge">Protótipo</span>
@@ -275,6 +305,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         </header>
 
         <div class="chat-timeline" data-chat-timeline tabindex="0" role="region" aria-label="Histórico de mensagens">
+            <p class="chat-empty chat-demo-empty" data-chat-demo-empty hidden></p>
             <?php foreach ($threads as $id => $thread) : ?>
                 <div class="chat-history" data-chat-history="<?= $escape($id) ?>"<?= $id === $initialThread ? '' : ' hidden' ?>>
                     <div class="chat-date"><span><?= ($thread['yesterday'] ?? false) ? 'Ontem' : 'Hoje' ?></span></div>
@@ -311,6 +342,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         </div>
 
         <div class="chat-composer-area">
+            <p class="chat-live-feedback" data-chat-archived-notice hidden>Conversa arquivada. Restaure para enviar mensagens.</p>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-draft-files" data-chat-draft-files hidden></div>
                 <div class="chat-voice-preview" data-chat-voice-preview hidden>
@@ -360,6 +392,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
 
     <p class="chat-visually-hidden" data-chat-status role="status" aria-live="polite"></p>
     <?php $renderRenameDialog(); ?>
+    <?php $renderLifecycleDialog(); ?>
 
     <template data-chat-thread-template>
         <?php $renderThread('', ['title' => '', 'preview' => '', 'time' => '', 'tone' => 'blue', 'icon' => 'chat', 'pinned' => false], false); ?>

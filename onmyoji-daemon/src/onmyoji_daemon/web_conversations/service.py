@@ -7,11 +7,13 @@ import json
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import tomllib
 from urllib.parse import parse_qs, urlsplit
 
+from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..config_publication import write_instance_text
 from .repository import WebConversationError
 
@@ -29,6 +31,7 @@ IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
 ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
+                "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 
 
@@ -138,6 +141,7 @@ class _LocalServer(ThreadingHTTPServer):
     def __init__(self, gateway):
         self.gateway = gateway
         self.options = _ExecutionOptions(gateway)
+        self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         super().__init__(("127.0.0.1", 0), _Handler)
@@ -209,10 +213,12 @@ class _Handler(BaseHTTPRequestHandler):
             return 200, self.server.options.public()
         if path == "/api/conversations":
             if self.command == "GET":
-                if query.keys() - {"q", "cursor", "limit"}:
+                archived = query.get("archived", "false")
+                if query.keys() - {"q", "cursor", "limit", "archived"} or archived not in {"true", "false"}:
                     raise ValueError
                 limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
-                return 200, store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit)
+                return 200, store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
+                                              archived=archived == "true")
             if query:
                 raise ValueError
             fields = self._json()
@@ -225,16 +231,25 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             fields = self._json()
             revision = fields.pop("revision", None)
-            if (type(revision) is not int or not 1 <= revision <= MAX_BROWSER_INTEGER or not fields
-                    or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "show_activity"}
+            if type(revision) is not int or not 1 <= revision <= MAX_BROWSER_INTEGER:
+                raise ValueError
+            if self.command == "DELETE":
+                if fields:
+                    raise ValueError
+                store.web_delete(owner, resource[1], revision=revision)
+                self.server.lifecycle.wake.set()
+                return 200, {"deleted": True}
+            if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "show_activity", "archived"}
                     or "title" in fields and not isinstance(fields["title"], str)
-                    or any(field in fields and type(fields[field]) is not bool for field in ("pinned", "show_activity"))
+                    or any(field in fields and type(fields[field]) is not bool for field in ("pinned", "show_activity", "archived"))
                     or any(field in fields and fields[field] is not None and not isinstance(fields[field], str)
                            for field in ("model", "reasoning_effort"))):
                 raise ValueError
             conversation = self.server.options.resolve_for(
                 lambda resolve: store.web_update_preferences(owner, resource[1], revision=revision, resolve_options=resolve, **fields)
             )
+            if "archived" in fields:
+                self.server.lifecycle.wake.set()
             return 200, {"conversation": conversation}
         match = HISTORY_PATH.fullmatch(path)
         if not match:
@@ -283,13 +298,13 @@ class _Handler(BaseHTTPRequestHandler):
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"
             elif CONVERSATION_PATH.fullmatch(target.path):
-                allowed = "PATCH"
+                allowed = "PATCH, DELETE"
             elif HISTORY_PATH.fullmatch(target.path):
                 allowed = "GET"
             if allowed is not None and self.command not in allowed.split(", "):
                 self._reply(405, {"error": {"code": "method_not_allowed"}}, allow=allowed)
                 return
-            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=3, errors="strict")
+            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4, errors="strict")
             if any(len(values) != 1 for values in params.values()):
                 raise ValueError
             query = {field: values[0] for field, values in params.items()}
@@ -309,6 +324,61 @@ class _Handler(BaseHTTPRequestHandler):
     do_GET = _handle
     do_POST = _handle
     do_PATCH = _handle
+    do_DELETE = _handle
+
+
+class _ThreadLifecycleWorker:
+    """Drena o journal Web após reinício e preserva tarefas sem resposta confirmada."""
+
+    def __init__(self, gateway):
+        self.gateway = gateway
+        self.repository = gateway.store.web
+        self.wake = threading.Event()
+        self.closed = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="web-thread-lifecycle")
+
+    def start(self):
+        self.thread.start()
+
+    def close(self):
+        self.closed.set()
+        self.wake.set()
+        if self.thread.ident is not None:
+            self.thread.join(timeout=2)
+
+    def _stopping(self) -> bool:
+        return self.closed.is_set() or self.gateway.stop_event.is_set()
+
+    def _run(self):
+        while not self._stopping():
+            self.wake.clear()
+            try:
+                if self._sync_one():
+                    continue
+            except (RuntimeError, sqlite3.Error):
+                pass  # Uma falha na sessão mantém as operações no journal.
+            self.wake.wait(1)
+
+    def _sync_one(self) -> bool:
+        task = self.repository.next_thread_operation()
+        if task is None or self._stopping():
+            return False
+        operation, _, action, thread, shared = task
+        if thread is None or shared:
+            self.repository.finish_thread_operation(operation, missing_thread=thread if action == "unarchive" else None)
+            return True
+        try:
+            client = self.gateway._app_client()
+            if self._stopping():
+                return False
+            missing = apply_thread_lifecycle(client, action, thread, home=self.gateway.settings.root)
+        except (OSError, RuntimeError, ValueError):
+            if not self._stopping():
+                self.repository.finish_thread_operation(operation, retry=True)
+            return True
+        if not self._stopping():
+            self.repository.finish_thread_operation(operation, missing_thread=thread if missing else None)
+        return True
 
 
 class WebConversationsServer:
@@ -326,6 +396,7 @@ class WebConversationsServer:
         host, port = self.server.server_address
         self.thread.start()
         write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token}))
+        self.server.lifecycle.start()
 
     def close(self):
         with self.lock:
@@ -344,6 +415,7 @@ class WebConversationsServer:
                     self.server.shutdown()
                     self.thread.join(timeout=2)
                 self.server.server_close()
+                self.server.lifecycle.close()
 
 
 def start_web_conversations(gateway):
@@ -358,11 +430,15 @@ def start_web_conversations(gateway):
             with configuration.open("rb") as file:
                 settings = tomllib.load(file)
         except FileNotFoundError:
-            return None
+            settings = {"enabled": False}
         if settings not in ({"enabled": True}, {"enabled": False}) or type(settings["enabled"]) is not bool:
             raise ValueError
         if not settings["enabled"]:
-            return None
+            if not gateway.settings.app_server_enabled or not gateway.store.web.thread_operations_pending():
+                return None
+            worker = _ThreadLifecycleWorker(gateway)
+            worker.start()
+            return worker
         if not gateway.settings.app_server_enabled:
             gateway._diagnostic("web.unavailable", reason="app_server_disabled")
             return None

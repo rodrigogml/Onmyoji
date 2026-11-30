@@ -212,6 +212,9 @@ Telegram. `DM` significa conversa privada com o bot.
 | Comando | Owner | Outros |
 | --- | --- | --- |
 | `/new` | DM e grupos: criar ou reiniciar a conversa correspondente. | Somente DM: criar ou reiniciar a própria conversa. |
+| `/arquivar` | Arquivar a conversa do agente no chat ou tópico atual após confirmação. | Não permitido. |
+| `/desarquivar` | Restaurar a conversa arquivada no chat ou tópico atual após confirmação. | Não permitido. |
+| `/excluir` | Excluir o contexto do agente no chat ou tópico atual após confirmação. | Não permitido. |
 | `/topic <nome>` | Tópicos de DM e de grupos: renomear o tópico atual, sem iniciar Codex. | Não permitido. |
 | `/config` | DM: abrir preferências; grupos: ajustar a janela de contexto com argumentos numéricos. | Não permitido. |
 | `/channel` | DM e grupos: cadastrar, identificar e gerenciar canais. | Não permitido, inclusive para solicitar cadastro. |
@@ -314,6 +317,33 @@ Mensagens comuns de terceiros continuam sem acionar o agente, mesmo que
 o cadastro esteja ativo; a conversação somente será habilitada na Fase 4.
 A origem `NOTIFY_TARGET` não gera destinos de saída até a Fase 5.
 
+## Ciclo de vida do contexto Codex
+
+O owner envia `/arquivar`, `/desarquivar` ou `/excluir` no próprio chat ou
+tópico para operar sobre a thread Codex vinculada a esse destino. Cada ação
+pede confirmação ao mesmo owner e no mesmo destino. O botão expira após dois
+minutos. A confirmação confere novamente a geração e o vínculo. Os comandos
+também podem ser digitados em grupos e tópicos do bot.
+
+Arquivar pausa a admissão de solicitações para esse contexto, inclusive eventos
+que usam o mesmo destino de execução. Restaurar volta a aceitar solicitações
+na mesma geração e thread. Enquanto estiver arquivada, use `/desarquivar`
+para retomar o histórico ou `/excluir` para iniciar outro. `/new` fica disponível
+com o contexto ativo.
+
+As operações exigem uma conversa ociosa. Quando houver turnos, fila, entregas
+ou resultados de subagentes pendentes, aguarde a conclusão antes de confirmar.
+Se o Codex não confirmar a operação, repita o mesmo comando
+para conferir o estado da thread antes de uma nova tentativa. Uma versão do
+Codex sem suporte informa a recusa e conserva o vínculo.
+
+Após a exclusão confirmada, o Gateway expurga a cópia local das mensagens,
+respostas e anexos recebidos que pertenciam à geração excluída. Preserva as
+chaves de deduplicação, recibos e journals independentes de eventos. As
+mensagens e o tópico nativos do Telegram, outros destinos e arquivos criados
+pelo usuário no workspace permanecem preservados. A próxima solicitação abre
+uma nova geração de conversa Codex.
+
 ## Menu de comandos do bot
 
 O catálogo central em `telegram_commands.py` publica o conjunto completo de
@@ -322,6 +352,9 @@ comandos no chat privado de cada owner:
 | Comando | Função |
 | --- | --- |
 | `/new` | Criar ou reiniciar a conversa atual. |
+| `/arquivar` | Arquivar o contexto Codex atual com confirmação do owner. |
+| `/desarquivar` | Restaurar o contexto Codex arquivado com confirmação do owner. |
+| `/excluir` | Excluir o contexto Codex atual com confirmação do owner. |
 | `/topic <nome>` | Renomear o tópico atual diretamente no Telegram. |
 | `/config` | Configurar a conversa atual. |
 | `/channel` | Gerenciar canal de envio. |

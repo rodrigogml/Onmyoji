@@ -1,0 +1,65 @@
+[data-chat-message-text], .chat-message-body [data-chat-message-text] p, [data-chat-message-text].chat-message-body p {
+    white-space: normal;
+}
+
+[data-chat-message-text] {
+    min-width: 0;
+    line-height: 1.55;
+}
+
+[data-chat-message-text] :is(h1, h2, h3, h4, h5, h6) {
+    margin: 0;
+    line-height: 1.25;
+    font-weight: 700;
+    text-wrap: pretty;
+}
+
+[data-chat-message-text] h1 { font-size: 1.4em; }
+[data-chat-message-text] h2 { font-size: 1.22em; }
+[data-chat-message-text] h3 { font-size: 1.1em; }
+[data-chat-message-text] :is(h4, h5, h6) { font-size: 1em; }
+
+[data-chat-message-text] :is(ul, ol) { padding-inline-start: 1.5em; }
+[data-chat-message-text] li + li { margin-block-start: 0.16em; }
+[data-chat-message-text] blockquote {
+    padding-inline: 0.8em;
+    border-inline-start: 3px solid var(--gold);
+    color: var(--muted);
+}
+
+[data-chat-message-text] :is(blockquote, li) > :first-child { margin-block-start: 0; }
+[data-chat-message-text] :is(blockquote, li) > :last-child { margin-block-end: 0; }
+[data-chat-message-text] hr { width: 100%; border: 0; border-top: 1px solid var(--border); }
+[data-chat-message-text] :is(:not(pre) > code, kbd) {
+    border-radius: 0.25em;
+    padding: 0.07em 0.3em;
+    background: var(--field);
+    font-size: 0.92em;
+}
+
+.chat-table-scroll {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--surface);
+}
+
+.chat-table-scroll table {
+    width: 100%;
+    border-spacing: 0;
+    font-size: 0.95em;
+    line-height: 1.4;
+    overflow-wrap: normal;
+}
+
+.chat-table-scroll :is(th, td, caption) {
+    padding: 0.5em 0.75em;
+    vertical-align: top;
+}
+
+.chat-table-scroll :is(th, td):not([align]), .chat-table-scroll caption { text-align: start; }
+.chat-table-scroll th, .chat-table-scroll caption { background: var(--field); font-weight: 650; }
+.chat-table-scroll tr + tr > *, .chat-table-scroll thead + tbody tr:first-child > * { border-top: 1px solid var(--border); }
+.chat-table-scroll tr > * + * { border-inline-start: 1px solid var(--border); }

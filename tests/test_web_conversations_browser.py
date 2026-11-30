@@ -32,6 +32,19 @@ CHAT_CHECK = r"""
     if (await evaluate("document.querySelector('[data-chat-live-history]').textContent.includes('Etapa inicial 1.')")) throw Error('A primeira página exibiu mensagens antigas.');
     if (!await evaluate("document.querySelector('.chat-code code').textContent === '<b>texto</b>\\n' && !document.querySelector('.chat-code b') && document.querySelector('[data-chat-message-text] strong')?.textContent === 'Exemplo' && document.querySelector('[data-chat-live-history] li > code')")) throw Error('Formatação da mensagem ou escape de HTML incorretos.');
     if (!await evaluate("document.querySelector('[data-chat-message-text] a')?.href === 'https://example.org/guia' && document.querySelectorAll('[data-chat-message-text] a').length === 1")) throw Error('O histórico deve abrir apenas links HTTP e HTTPS.');
+    if (!await evaluate(`(() => {
+        const body = document.querySelector('.chat-message-assistant [data-chat-message-text] h2')?.parentElement;
+        return body?.querySelector('h2')?.textContent === 'Acompanhamento'
+            && body.querySelector('blockquote em')?.textContent === 'Em revisão'
+            && body.querySelector('del')?.textContent === 'antigo'
+            && body.querySelector('td[align=right]')?.textContent === '42'
+            && body.querySelector('td[rowspan="2"] b')?.textContent === 'Concluído'
+            && !body.querySelector('img, [style], [id], .classe-da-mensagem');
+    })()`)) throw Error('Títulos, citação, tabelas ou formatação HTML incorretos.');
+    await resize(320, 568);
+    await waitFor(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.chat-table-scroll')]
+        .some(region => region.scrollWidth > region.clientWidth)`, 'A tabela larga deve rolar dentro da mensagem no celular.');
+    await resize(3840, 2160);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.fixtureClipboard = text; }}})");
     await click('[data-chat-live-history] [data-chat-copy]');
     await waitFor("document.querySelector('[data-chat-live-history] [data-chat-copy]').textContent.includes('Copiado')", 'O bloco de código não confirmou a cópia.');
@@ -123,7 +136,12 @@ def test_operator_manages_and_reads_conversations_across_screen_sizes(tmp_path: 
             execution = store.reserve("web:" + current, 0, inbox, 30)
             store.bind(execution, "fixture", "thread-fixture", f"turn-{number}")
             reply = ("**Exemplo**\n\n- `arquivo.txt`\n- [Guia](https://example.org/guia)\n"
-                     "- [Entrada](data:text/plain,teste)\n\n~~~html\n<b>texto</b>\n~~~") if number == 14 else f"Resposta {number}."
+                     "- [Entrada](data:text/plain,teste)\n\n~~~html\n<b>texto</b>\n~~~\n\n"
+                     "## Acompanhamento\n\n> *Em revisão*\n\n~~antigo~~\n\n"
+                     "| Chave | Valor |\n| --- | ---: |\n| " + "identificador" * 8 + " | 42 |\n\n"
+                     '<table><tbody><tr><td rowspan="2"><b class="classe-da-mensagem" style="color:red">Concluído</b></td>'
+                     '<td>Web</td></tr><tr><td>Telegram</td></tr></tbody></table>\n\n'
+                     '<img alt="Ilustração" src="https://example.org/ilustracao.png">') if number == 14 else f"Resposta {number}."
             store.save_terminal_output(execution, "completed", reply, f"item-{number}", "text", False)
         browser, cookies = new_browser()
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):

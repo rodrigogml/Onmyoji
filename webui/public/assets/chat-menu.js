@@ -62,6 +62,95 @@ export function bindConversationMenu(chat, actions) {
     return close;
 }
 
+export function bindChatNotice(chat) {
+    const region = chat.querySelector('[data-chat-top-notice]');
+    let timer;
+    return (message) => {
+        clearTimeout(timer);
+        const item = document.createElement('p');
+        item.className = 'notice portal-message';
+        item.textContent = message;
+        region.replaceChildren(item);
+        timer = setTimeout(() => region.replaceChildren(), 4200);
+    };
+}
+
+export function bindCatalogueMode(chat, onMode) {
+    const showArchived = chat.querySelector('[data-chat-show-archived]');
+    const showActive = chat.querySelector('[data-chat-show-active]');
+    const title = chat.querySelector('[data-chat-catalogue-title]');
+    const search = chat.querySelector('[data-chat-search]');
+    showArchived.addEventListener('click', () => onMode(true));
+    showActive.addEventListener('click', () => onMode(false));
+    return (archived, focus = false) => {
+        title.textContent = archived ? 'Arquivadas' : 'Conversas';
+        search.placeholder = archived ? 'Buscar arquivadas' : 'Buscar conversas';
+        search.setAttribute('aria-label', search.placeholder);
+        showArchived.hidden = archived;
+        showActive.hidden = !archived;
+        if (focus) (archived ? showActive : showArchived).focus({ preventScroll: true });
+    };
+}
+
+export function bindConversationLifecycle(chat, { apply, completed, failure }) {
+    const dialog = chat.querySelector('[data-chat-lifecycle-dialog]');
+    const form = dialog.querySelector('[data-chat-lifecycle-form]');
+    const title = dialog.querySelector('[data-chat-lifecycle-title]');
+    const effect = dialog.querySelector('[data-chat-lifecycle-effect]');
+    const feedback = dialog.querySelector('[data-chat-lifecycle-feedback]');
+    const cancel = dialog.querySelector('[data-chat-lifecycle-cancel]');
+    const submit = dialog.querySelector('[data-chat-lifecycle-confirm]');
+    const labels = { archive: 'Arquivar', restore: 'Restaurar', delete: 'Excluir' };
+    const effects = {
+        archive: 'O histórico ficará em Conversas arquivadas. Restaure a conversa para enviar novas mensagens.',
+        restore: 'A conversa voltará à lista de conversas ativas.',
+        delete: 'A conversa e suas mensagens serão excluídas definitivamente.',
+    };
+    let target;
+
+    function describe() {
+        title.textContent = `${labels[target.action]} conversa?`;
+        effect.textContent = `“${target.title}”. ${effects[target.action]}`;
+        submit.textContent = labels[target.action];
+    }
+
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', (event) => {
+        if (submit.disabled) event.preventDefault();
+    });
+    dialog.addEventListener('close', () => {
+        if (!dialog.open) target = undefined;
+    });
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const operation = target;
+        if (!operation || submit.disabled) return;
+        submit.disabled = cancel.disabled = true;
+        feedback.hidden = true;
+        try {
+            const outcome = await apply(operation);
+            dialog.close();
+            completed(operation, outcome);
+        } catch (error) {
+            if (error.code === 'revision_conflict' && error.conversation?.id === operation.thread.id) {
+                operation.revision = error.conversation.revision;
+                operation.title = error.conversation.title;
+                describe();
+            }
+            feedback.textContent = failure(error);
+            feedback.hidden = false;
+        } finally {
+            submit.disabled = cancel.disabled = false;
+        }
+    });
+    return (action, thread, name, revision) => {
+        target = { action, thread, title: name, revision };
+        describe();
+        feedback.hidden = true;
+        dialog.showModal();
+    };
+}
+
 export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     const dialog = chat.querySelector('[data-chat-model-dialog]');
     const form = dialog.querySelector('[data-chat-model-form]');
@@ -164,7 +253,9 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     });
     cancel.addEventListener('click', () => dialog.close());
     retry.addEventListener('click', loadCatalog);
-    dialog.addEventListener('close', () => { target = undefined; });
+    dialog.addEventListener('close', () => {
+        if (!dialog.open) target = undefined;
+    });
     dialog.addEventListener('cancel', (event) => {
         if (target?.saving) event.preventDefault();
     });

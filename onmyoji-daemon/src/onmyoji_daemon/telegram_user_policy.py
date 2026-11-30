@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable
 
+from .telegram_commands import THREAD_LIFECYCLE_COMMANDS
+
 
 class UserRole(str, Enum):
     CHAT_USER = "CHAT_USER"
@@ -51,9 +53,9 @@ LEGACY_DM_COMMANDS = frozenset({"/new", "/resolver"})
 OWNER_DM_COMMANDS = frozenset({
     "/new", "/topic", "/resolver", "/config", "/channel", "/usage",
     "/resetusage", "/login", "/fila", "/direcionar", "/cancel",
-    "/totp", "/users",
+    "/totp", "/users", *THREAD_LIFECYCLE_COMMANDS,
 })
-OWNER_GROUP_COMMANDS = frozenset({"/new", "/topic", "/resolver", "/config", "/channel"})
+OWNER_GROUP_COMMANDS = frozenset({"/new", "/topic", "/resolver", "/config", "/channel", *THREAD_LIFECYCLE_COMMANDS})
 
 
 @dataclass(frozen=True)

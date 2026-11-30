@@ -39,7 +39,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $methods = match (true) {
         $collection => ['GET', 'POST'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
-        default => ['PATCH'],
+        default => ['PATCH', 'DELETE'],
     };
     if (!in_array($method, $methods, true)) {
         header('Allow: ' . implode(', ', $methods));

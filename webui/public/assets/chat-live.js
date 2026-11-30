@@ -1,6 +1,6 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
-import { bindConversationMenu, bindModelPreferences } from './chat-menu.js';
+import { bindCatalogueMode, bindChatNotice, bindConversationLifecycle, bindConversationMenu, bindModelPreferences } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -9,6 +9,7 @@ export function initializeChat(chat) {
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const catalogue = chat.querySelector('[data-chat-live-catalogue]');
     const catalogueFeedback = chat.querySelector('[data-chat-live-catalogue-feedback]');
+    const recentTitle = chat.querySelector('[data-chat-live-recent-title]');
     const lists = {
         pinned: chat.querySelector('[data-chat-live-list="pinned"]'),
         recent: chat.querySelector('[data-chat-live-list="recent"]'),
@@ -30,6 +31,10 @@ export function initializeChat(chat) {
     const send = form.querySelector('[data-chat-send]');
     const retry = chat.querySelectorAll('[data-chat-live-retry]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
+    const archiveAction = chat.querySelector('[data-chat-archive]');
+    const restoreAction = chat.querySelector('[data-chat-restore]');
+    const archivedNotice = chat.querySelector('[data-chat-archived-notice]');
+    const notify = bindChatNotice(chat);
     const activityToggle = chat.querySelector('[data-chat-activity-toggle]');
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
@@ -56,6 +61,7 @@ export function initializeChat(chat) {
     let catalogueRequest = 0;
     let catalogueFailures = 0;
     let catalogueReconnectAt = Infinity;
+    let archivedCatalogue = readStorage('onmyoji.chat.catalogue') === 'archived';
     let searchTimer;
     let renameTarget;
     let active;
@@ -130,6 +136,10 @@ export function initializeChat(chat) {
         return `/api/conversations/${encodeURIComponent(id)}`;
     }
 
+    function selectionKey(archived = archivedCatalogue) {
+        return archived ? 'onmyoji.chat.archived' : 'onmyoji.chat.active';
+    }
+
     function endpoint(thread) {
         return `${conversationEndpoint(thread.id)}/messages`;
     }
@@ -160,6 +170,8 @@ export function initializeChat(chat) {
         if (thread.record?.revision > record.revision
             || (thread.record?.revision === record.revision && thread.record.updated_at > record.updated_at)) return thread;
         const activityChanged = thread.record?.show_activity !== record.show_activity;
+        const archiveChanged = thread.record?.archived !== record.archived;
+        const lifecycleChanged = archiveChanged || thread.record?.sync_pending !== record.sync_pending;
         thread.record = record;
         if (activityChanged && record.show_activity !== true) {
             for (const message of thread.messages.values()) delete message.activity;
@@ -172,12 +184,15 @@ export function initializeChat(chat) {
         preview.hidden = !record.preview;
         const pinLabel = `${record.pinned ? 'Desafixar' : 'Fixar'} conversa: ${thread.title}`;
         thread.pin.title = pinLabel;
+        thread.pin.hidden = record.archived === true;
         thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
         setTime(thread.row.querySelector('[data-chat-thread-time]'), record.updated_at, true);
-        if (thread === active && activityChanged) {
+        if (thread === active && (activityChanged || lifecycleChanged)) {
+            if (lifecycleChanged && feedbackSource === 'lifecycle') setFeedback();
             syncControls();
-            renderHistory(thread, 'preserve');
+            if (activityChanged || archiveChanged) renderHistory(thread, 'preserve');
+            if (archiveChanged) renderCatalogue();
         }
         return thread;
     }
@@ -198,17 +213,20 @@ export function initializeChat(chat) {
     function renderCatalogue() {
         const focus = catalogue.contains(document.activeElement) ? document.activeElement : null;
         const top = catalogue.scrollTop;
-        const ordered = [...catalogueIds].map((id) => conversations.get(id)).sort((left, right) =>
+        const ordered = [...catalogueIds].map((id) => conversations.get(id))
+            .filter((thread) => thread && Boolean(thread.record.archived) === archivedCatalogue).sort((left, right) =>
             right.record.updated_at - left.record.updated_at || (left.id < right.id ? 1 : -1));
-        const pinned = ordered.filter((thread) => thread.record.pinned);
-        const recent = ordered.filter((thread) => !thread.record.pinned);
+        const pinned = archivedCatalogue ? [] : ordered.filter((thread) => thread.record.pinned);
+        const recent = archivedCatalogue ? ordered : ordered.filter((thread) => !thread.record.pinned);
+        recentTitle.hidden = archivedCatalogue;
         for (const [kind, items] of Object.entries({ pinned, recent })) {
             placeChildren(lists[kind], items.map((thread) => thread.row));
             lists[kind].parentElement.hidden = items.length === 0;
         }
         if (loadedList) {
             listEmpty.hidden = ordered.length > 0;
-            listEmpty.textContent = catalogueQuery ? 'Nenhuma conversa encontrada.' : 'Nenhuma conversa ainda.';
+            listEmpty.textContent = catalogueQuery ? 'Nenhuma conversa encontrada.'
+                : archivedCatalogue ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.';
         }
         more.hidden = !catalogueCursor;
         if (focus?.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
@@ -216,18 +234,27 @@ export function initializeChat(chat) {
     }
 
     function syncControls() {
+        const isArchived = active?.record.archived === true;
+        const waitingSync = active?.record.sync_pending === true;
+        form.hidden = isArchived || (archivedCatalogue && !active);
+        archivedNotice.hidden = !isArchived && !waitingSync;
+        archivedNotice.textContent = isArchived ? 'Conversa arquivada. Restaure para enviar mensagens.'
+            : 'Sincronizando a conversa com o Codex…';
         resizeComposer();
+        create.hidden = archivedCatalogue;
         create.disabled = !connected || loadingList || creating;
         more.disabled = loadingList;
-        conversationMenu.disabled = !active || Boolean(active.mutating);
+        conversationMenu.disabled = !active || Boolean(active.mutating || active.sending);
+        archiveAction.hidden = isArchived;
+        restoreAction.hidden = !isArchived;
         activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
         historyActions.hidden = active?.previousCursor == null;
         older.disabled = Boolean(active?.loadingOlder || active?.loadingLatest);
         latest.hidden = !active?.readingOlder;
         latest.disabled = Boolean(active?.loading || active?.loadingOlder);
-        input.disabled = !active;
+        input.disabled = !active || isArchived;
         input.readOnly = Boolean(active?.sending);
-        send.disabled = !active?.loaded || active.sending || !input.value.trim();
+        send.disabled = isArchived || waitingSync || !active?.loaded || active.sending || !input.value.trim();
     }
 
     function showPanel(panel, focus = true) {
@@ -293,7 +320,9 @@ export function initializeChat(chat) {
             if (!entry) {
                 const node = clone(`[data-chat-message-template='${role}']`);
                 node.dataset.chatSequence = item.sequence;
-                entry = { node };
+                const recover = node.querySelector('[data-chat-message-retry]');
+                if (recover) recover.dataset.chatMessageRetry = item.id;
+                entry = { node, recover };
                 thread.messageNodes.set(item.id, entry);
             }
             if (entry.previousTime !== previousTime || entry.item?.created_at !== item.created_at) {
@@ -312,13 +341,10 @@ export function initializeChat(chat) {
                 label.dataset.state = item.state;
                 const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
                 label.textContent = notSent ? 'Não enviada' : (states[item.state] ?? '');
-                const retryMessage = entry.node.querySelector('[data-chat-message-retry]');
-                if (retryMessage) {
-                    retryMessage.hidden = !notSent;
-                    retryMessage.dataset.chatMessageRetry = item.id;
-                }
+                entry.canRecoverDraft = notSent;
                 entry.item = item;
             }
+            if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
             const activity = publicActivity(thread, item);
             if (entry.activity !== activity) {
                 const panel = entry.node.querySelector('[data-chat-message-activity]');
@@ -336,9 +362,13 @@ export function initializeChat(chat) {
         if (!rendered.length) {
             const empty = document.createElement('p');
             empty.className = 'chat-empty';
-            empty.textContent = thread
-                ? (thread.loaded ? 'Escreva uma mensagem para começar.' : 'Carregando mensagens…')
-                : (loadedList ? 'Crie uma conversa para começar.' : 'Carregando conversas…');
+            if (thread) {
+                const prompt = thread.record.archived ? 'Nenhuma mensagem.' : 'Escreva uma mensagem para começar.';
+                empty.textContent = thread.loaded ? prompt : 'Carregando mensagens…';
+            } else {
+                const prompt = archivedCatalogue ? 'Selecione uma conversa arquivada.' : 'Crie uma conversa para começar.';
+                empty.textContent = loadedList ? prompt : 'Carregando conversas…';
+            }
             rendered.push(empty);
         }
         placeChildren(history, rendered);
@@ -351,7 +381,7 @@ export function initializeChat(chat) {
         closeConversationMenu();
         if (active && active !== thread) saveAnchor();
         active = thread;
-        writeStorage('onmyoji.chat.active', thread.id);
+        writeStorage(selectionKey(Boolean(thread.record.archived)), thread.id);
         for (const option of conversations.values()) {
             if (option === active) option.control.setAttribute('aria-current', 'true');
             else option.control.removeAttribute('aria-current');
@@ -412,12 +442,14 @@ export function initializeChat(chat) {
         const pending = unsettled[index];
         try {
             const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(pending.id)}`);
-            if (mergeMessage(thread, message) && thread === active) renderHistory(thread);
+            if (!thread.deleted && mergeMessage(thread, message) && thread === active) renderHistory(thread);
         } catch { /* A próxima consulta pode confirmar o estado individual. */ }
     }
 
     async function refreshHistory(thread) {
-        if (!thread || thread.loading || thread.sending || thread.readingOlder) return;
+        if (!thread || thread.deleted || thread.loading || thread.sending || thread.mutating) return;
+        const metadataOnly = thread.readingOlder;
+        if (metadataOnly && !thread.record.sync_pending && !thread.recheckLifecycle) return;
         thread.loading = true;
         const opening = !thread.loaded;
         let changed = opening;
@@ -425,6 +457,13 @@ export function initializeChat(chat) {
             const after = opening ? '' : `?after=${thread.nextCursor}`;
             let page = thread.prefetched ?? await request(`${endpoint(thread)}${after}`);
             thread.prefetched = null;
+            if (metadataOnly) {
+                if (!thread.deleted && page.conversation?.id === thread.id) register(page.conversation);
+                thread.recheckLifecycle = false;
+                thread.failures = 0;
+                thread.pollAfter = Date.now() + 1900;
+                return;
+            }
             const anchor = opening ? savedAnchor(thread) : null;
             if (anchor && !page.messages.some((message) => message.sequence === anchor.sequence)) {
                 const olderPage = await request(`${endpoint(thread)}?before=${anchor.sequence + 6}`);
@@ -433,6 +472,8 @@ export function initializeChat(chat) {
                     thread.readingOlder = true;
                 }
             }
+            if (thread.deleted) return;
+            thread.recheckLifecycle = false;
             changed = applyHistoryPage(thread, page, opening ? 'initial' : 'newer') || changed;
             thread.loaded = true;
             reconcileAttempt(thread);
@@ -448,8 +489,12 @@ export function initializeChat(chat) {
             }
             if (!opening && !thread.readingOlder && thread === active) await pollTrackedMessage(thread);
             thread.failures = 0;
-            thread.pollAfter = Date.now() + (unsettledMessages(thread).length ? 1900 : 6000);
+            thread.pollAfter = Date.now() + (thread.record.sync_pending || unsettledMessages(thread).length ? 1900 : 6000);
         } catch (error) {
+            if (error.status === 404 && thread === active && !thread.mutating) {
+                finishLifecycle({ action: 'delete', thread }, 'missing');
+                return;
+            }
             thread.failures = (thread.failures ?? 0) + 1;
             thread.pollAfter = Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, thread.failures)));
             if (thread === active && feedbackSource !== 'send') {
@@ -478,6 +523,7 @@ export function initializeChat(chat) {
         syncControls();
         try {
             const page = await request(endpoint(thread));
+            if (thread.deleted) return;
             clearHistoryWindow(thread);
             applyHistoryPage(thread, page, 'initial');
             if (thread === active) {
@@ -501,7 +547,7 @@ export function initializeChat(chat) {
         syncControls();
         try {
             const page = await request(`${endpoint(thread)}?before=${thread.previousCursor}`);
-            if (windowVersion !== thread.windowVersion) return;
+            if (thread.deleted || windowVersion !== thread.windowVersion) return;
             applyHistoryPage(thread, page, 'older');
             if (thread === active) renderHistory(thread, 'preserve');
         } catch (error) {
@@ -520,7 +566,8 @@ export function initializeChat(chat) {
     }
 
     async function restoreThread(requestNumber) {
-        const selectedId = readStorage('onmyoji.chat.active');
+        const key = selectionKey();
+        const selectedId = readStorage(key);
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
             try {
@@ -534,15 +581,52 @@ export function initializeChat(chat) {
                     toggleRetry(true);
                     return;
                 }
+                writeStorage(key, null);
             }
         }
         if (active || requestNumber !== catalogueRequest) return;
+        if (selected && Boolean(selected.record.archived) !== archivedCatalogue) {
+            writeStorage(key, null);
+            selected = undefined;
+        }
         selected ??= conversations.get(catalogueIds.values().next().value);
         if (selected) rememberThread(selected, false);
         else {
             renderHistory();
             showPanel('threads', false);
         }
+    }
+
+    function clearSelection() {
+        saveAnchor();
+        active = undefined;
+        for (const thread of conversations.values()) thread.control.removeAttribute('aria-current');
+        title.textContent = 'Conversas';
+        input.value = '';
+        setFeedback();
+        syncControls();
+        renderHistory();
+    }
+
+    function changeCatalogue(archived) {
+        if (archivedCatalogue === archived) return;
+        archivedCatalogue = archived;
+        writeStorage('onmyoji.chat.catalogue', archived ? 'archived' : null);
+        clearTimeout(searchTimer);
+        catalogueIds = new Set();
+        catalogueCursor = null;
+        catalogueQuery = '';
+        loadedList = false;
+        search.value = '';
+        catalogueNotice();
+        listEmpty.hidden = false;
+        listEmpty.textContent = 'Carregando conversas…';
+        clearSelection();
+        showPanel('threads', false);
+        syncCatalogueMode(archived, true);
+        renderCatalogue();
+        catalogue.scrollTop = 0;
+        void loadConversations();
     }
 
     async function loadConversations({ append = false, preserve = false } = {}) {
@@ -558,6 +642,7 @@ export function initializeChat(chat) {
         try {
             do {
                 const params = new URLSearchParams({ limit: String(Math.min(wanted - choices.length, 100)) });
+                if (archivedCatalogue) params.set('archived', 'true');
                 if (query) params.set('q', query);
                 if (cursor) params.set('cursor', cursor);
                 const page = await request(`/api/conversations?${params}`);
@@ -605,12 +690,13 @@ export function initializeChat(chat) {
     }
 
     async function createConversation() {
-        if (!connected || creating) return;
+        if (!connected || archivedCatalogue || creating) return;
         creating = true;
         syncControls();
         try {
             const { conversation } = await request('/api/conversations', {});
             const thread = register(conversation);
+            if (archivedCatalogue) return;
             search.value = '';
             if (catalogueQuery) catalogueIds = new Set();
             catalogueIds.add(thread.id);
@@ -648,7 +734,7 @@ export function initializeChat(chat) {
     }
 
     async function togglePin(thread) {
-        if (!thread || thread.mutating) return;
+        if (!thread || thread.mutating || thread.record.archived) return;
         const restoreFocus = document.activeElement === thread.pin;
         try {
             await updateConversation(thread, { pinned: !thread.record.pinned });
@@ -714,7 +800,7 @@ export function initializeChat(chat) {
         const visible = thread.record.show_activity !== true;
         try {
             await updateConversation(thread, { show_activity: visible });
-            if (thread === active) setFeedback(visible ? 'Atividade do agente visível.' : 'Atividade do agente oculta.', 'preferences');
+            if (thread === active) notify(visible ? 'Atividade do agente visível.' : 'Atividade do agente oculta.');
         } catch (error) {
             if (thread === active) setFeedback(error.code === 'revision_conflict'
                 ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error), 'preferences', true);
@@ -724,6 +810,66 @@ export function initializeChat(chat) {
                 void refreshHistory(thread);
             }
         }
+    }
+
+    async function applyLifecycle({ action, thread, revision }) {
+        if (action !== 'delete') {
+            try {
+                await updateConversation(thread, { archived: action === 'archive' }, revision);
+                return 'confirmed';
+            } catch (error) {
+                if (error.status === 404) return 'missing';
+                throw error;
+            }
+        }
+        thread.mutating = true;
+        thread.pin.disabled = true;
+        syncControls();
+        try {
+            const result = await request(conversationEndpoint(thread.id), { revision }, 'DELETE');
+            if (result.deleted !== true) throw new RequestError(0);
+            return 'confirmed';
+        } catch (error) {
+            if (error.status === 404) return 'missing';
+            if (error.code === 'revision_conflict' && error.conversation?.id === thread.id) register(error.conversation);
+            throw error;
+        } finally {
+            thread.mutating = false;
+            thread.pin.disabled = false;
+            syncControls();
+        }
+    }
+
+    function finishLifecycle({ action, thread }, outcome) {
+        if (thread.deleted) return;
+        if (active === thread) {
+            clearSelection();
+            showPanel('threads');
+            search.focus({ preventScroll: true });
+        }
+        for (const key of [selectionKey(false), selectionKey(true)]) {
+            if (readStorage(key) === thread.id) writeStorage(key, null);
+        }
+        if (action === 'delete' || outcome === 'missing') {
+            thread.deleted = true;
+            thread.draft = '';
+            forgetAttempt(thread);
+            clearHistoryWindow(thread);
+            conversations.delete(thread.id);
+            thread.row.remove();
+        }
+        catalogueIds.delete(thread.id);
+        catalogueCursor = null;
+        renderCatalogue();
+        const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
+        notify(outcome === 'missing' ? 'A conversa não está mais disponível.' : messages[action]);
+        void loadConversations({ preserve: true });
+    }
+
+    function lifecycleFailure(error) {
+        if (error.code === 'conversation_busy') return 'Há um turno em andamento. Aguarde antes de excluir.';
+        if (error.code === 'revision_conflict') return 'A conversa foi alterada. Confira antes de confirmar novamente.';
+        return connectionMessage(error);
     }
 
     function attemptKey(thread) {
@@ -779,7 +925,7 @@ export function initializeChat(chat) {
         event.preventDefault();
         const thread = active;
         const text = input.value.trim();
-        if (!thread || !text || thread.sending) return;
+        if (!thread || !text || thread.sending || thread.record.archived || thread.record.sync_pending) return;
         thread.sending = true;
         syncControls();
         setFeedback('Enviando…', 'send');
@@ -807,6 +953,12 @@ export function initializeChat(chat) {
                     failure = 'Revise o modelo e o esforço em Opções da conversa.';
                 } else if (error.code === 'execution_options_unavailable') {
                     failure = 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
+                } else if (error.code === 'conversation_sync_pending') {
+                    thread.recheckLifecycle = true;
+                    failure = 'A sincronização com o Codex está em andamento. O rascunho foi preservado.';
+                } else if (error.code === 'conversation_archived') {
+                    thread.recheckLifecycle = true;
+                    failure = 'Conversa arquivada. Restaure para enviar mensagens.';
                 } else if (error.status === 400 || error.status === 413) {
                     failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
                 } else if (error.status === 429) {
@@ -816,7 +968,8 @@ export function initializeChat(chat) {
                 } else if (error.status === 401 || error.status === 403) {
                     failure = connectionMessage(error);
                 }
-                setFeedback(failure, 'send', true);
+                const lifecycleError = error.code === 'conversation_sync_pending' || error.code === 'conversation_archived';
+                setFeedback(failure, lifecycleError ? 'lifecycle' : 'send', true);
             }
         } finally {
             thread.sending = false;
@@ -841,7 +994,7 @@ export function initializeChat(chat) {
     history.addEventListener('click', (event) => {
         const retryMessage = event.target.closest('[data-chat-message-retry]');
         const message = retryMessage && active?.messages.get(retryMessage.dataset.chatMessageRetry);
-        if (!message || active.sending) return;
+        if (!message || active.sending || active.record.archived) return;
         if (input.value.trim()) {
             setFeedback('Conclua o rascunho atual antes de recuperar a mensagem.', 'send', true);
         } else {
@@ -875,13 +1028,24 @@ export function initializeChat(chat) {
         },
         connectionMessage,
     });
+    const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
+    const openLifecycle = bindConversationLifecycle(chat, { apply: applyLifecycle, completed: finishLifecycle, failure: lifecycleFailure });
+    function chooseLifecycle(action) {
+        if (!active || active.mutating || active.sending) return;
+        openLifecycle(action, active, active.title, active.record.revision);
+    }
     const closeConversationMenu = bindConversationMenu(chat, {
         rename: openRename,
         model: () => { if (active && !active.mutating) openModel(active); },
         activity: toggleActivity,
+        archive: () => chooseLifecycle('archive'),
+        restore: () => chooseLifecycle('restore'),
+        delete: () => chooseLifecycle('delete'),
     });
     renameCancel.addEventListener('click', () => renameDialog.close());
-    renameDialog.addEventListener('close', () => { renameTarget = undefined; });
+    renameDialog.addEventListener('close', () => {
+        if (!renameDialog.open) renameTarget = undefined;
+    });
     renameDialog.addEventListener('cancel', (event) => {
         if (renameSave.disabled) event.preventDefault();
     });
@@ -911,6 +1075,7 @@ export function initializeChat(chat) {
     document.addEventListener('portal:section', refreshVisibleHistory);
     window.addEventListener('online', refreshVisibleHistory);
     setInterval(refreshVisibleHistory, 2200);
+    syncCatalogueMode(archivedCatalogue);
     showPanel(chat.dataset.chatPanel, false);
     void loadConversations();
 }

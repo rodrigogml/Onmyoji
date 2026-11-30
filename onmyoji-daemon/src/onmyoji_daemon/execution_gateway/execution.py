@@ -25,6 +25,7 @@ from ..telegram_delivery import DeliveryOwner, DeliverySuppressed, DeliveryUncer
 from ..telegram_formatting import plain_text
 from ..telegram_persistence import GatewayPersistenceError
 from ..telegram_process import ProcessRecoveryError, record_process, recover_process, mark_stopped
+from ..telegram_thread_lifecycle import TelegramThreadLifecycleError
 from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
 from .recovery import ExecutionRecovery
 
@@ -1361,7 +1362,7 @@ class ExecutionGateway(ExecutionRecovery):
         with self.database_lock:
             return bool(self.database.execute("SELECT 1 FROM execution_turns WHERE state IN ('uncertain','reconciling') LIMIT 1").fetchone())
 
-    def _new_conversation(self, chat_id: Any) -> bool:
+    def _new_conversation(self, chat_id: Any, *, lifecycle_delete_thread: str | None = None) -> bool:
         """Reinicia a geração e informa se havia uma thread Codex vinculada.
 
         A referência anterior é consultada no mesmo bloqueio que a descarta.
@@ -1372,6 +1373,13 @@ class ExecutionGateway(ExecutionRecovery):
         with self.database_lock:
             row = self.database.execute("SELECT generation,codex_thread_id FROM conversations WHERE chat_id=?", (conversation,)).fetchone()
             generation, had_thread = int(row[0]), bool(row[1])
+            if lifecycle_delete_thread is None:
+                if blocked := self._telegram_thread_block(conversation):
+                    raise TelegramThreadLifecycleError(blocked)
+            elif (row[1] != lifecycle_delete_thread or not self.database.execute("""SELECT 1 FROM telegram_thread_lifecycle
+                    WHERE conversation_id=? AND generation=? AND thread_id=? AND operation='delete'""",
+                    (conversation, generation, lifecycle_delete_thread)).fetchone()):
+                raise TelegramThreadLifecycleError("O contexto da exclusão mudou durante a operação.")
             with self.app_server_lock:
                 old = [active for active in self.app_turns.values() if active.conversation_id == conversation and active.generation == generation]
             for active in old:
@@ -1379,7 +1387,10 @@ class ExecutionGateway(ExecutionRecovery):
                 active.suppressed = True
             with self.database:
                 self.store.reset(conversation, generation, getattr(self._input_local, "source", None))
-                self.database.execute("DELETE FROM telegram_external_messages WHERE conversation_id=?", (conversation,))
+                if lifecycle_delete_thread is not None:
+                    self._redact_deleted_telegram_thread(conversation, generation)
+                else:
+                    self.database.execute("DELETE FROM telegram_external_messages WHERE conversation_id=?", (conversation,))
                 self.database.execute("UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,instruction_baseline_hash=NULL,owner_model=NULL,owner_effort=NULL,context_compaction_message_count=0,share_thoughts=?,delete_thoughts=?,updated_at=? WHERE chat_id=?", (self.settings.default_share_thoughts, self.settings.default_delete_thoughts, time.time(), conversation))
         if old or conversation in self._slots:
             self._generation_cleanup.add((conversation, generation))
@@ -1414,7 +1425,7 @@ class ExecutionGateway(ExecutionRecovery):
         for active in old:
             self._invalidate_menus(active)
             self._interrupt(active)
-        self._diagnostic("thread.reset", generation=generation + 1, reason="new_command")
+        self._diagnostic("thread.reset", generation=generation + 1, reason="delete_command" if lifecycle_delete_thread is not None else "new_command")
         with self.workers_changed:
             self.workers_changed.notify_all()
         if self.store.next_input(conversation, self._generation(conversation)):

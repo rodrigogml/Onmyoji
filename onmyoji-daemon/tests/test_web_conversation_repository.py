@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.client import HTTPConnection
 import json
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from onmyoji_daemon.telegram_persistence import GatewayStore, SCHEMA_VERSION
+from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.web_conversations import repository
 from onmyoji_daemon.web_conversations.repository import (
     DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
 )
+from onmyoji_daemon.web_conversations.service import _LocalServer, _ThreadLifecycleWorker
 
 
 OWNER = "a" * 64
@@ -23,8 +28,9 @@ CLIENT_ID = "d" * 24
 
 def create_store(db):
     with db:
-        db.execute("CREATE TABLE conversations(chat_id TEXT PRIMARY KEY,generation INTEGER NOT NULL DEFAULT 0,updated_at REAL NOT NULL)")
-        db.execute("INSERT INTO conversations VALUES ('9',0,0)")
+        db.execute("""CREATE TABLE conversations(chat_id TEXT PRIMARY KEY,generation INTEGER NOT NULL DEFAULT 0,
+            updated_at REAL NOT NULL,codex_thread_id TEXT,instruction_baseline_hash TEXT)""")
+        db.execute("INSERT INTO conversations(chat_id,generation,updated_at) VALUES ('9',0,0)")
         db.execute("CREATE TABLE inbox_items(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL,generation INTEGER NOT NULL,text TEXT NOT NULL,attachment_ids TEXT NOT NULL,turn_context TEXT NOT NULL DEFAULT '{}',state TEXT NOT NULL,created_at REAL NOT NULL)")
     return GatewayStore(db, threading.RLock())
 
@@ -46,6 +52,7 @@ def reserve_message(store, conversation):
 
 
 def remove_v9_schema(db):
+    remove_v10_schema(db)
     db.execute("DROP TRIGGER clear_web_activity_after_execution")
     db.execute("DROP TABLE web_activity")
     for name in ("model", "reasoning_effort", "show_activity"):
@@ -53,11 +60,21 @@ def remove_v9_schema(db):
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=9")
 
 
+def remove_v10_schema(db):
+    db.execute("DROP TABLE web_thread_operations")
+    db.execute("DROP TABLE telegram_thread_lifecycle")
+    db.execute("DROP INDEX execution_turns_conversation_history")
+    db.execute("DROP INDEX web_conversations_catalog")
+    db.execute("ALTER TABLE web_conversations DROP COLUMN archived")
+    db.execute("CREATE INDEX web_conversations_catalog ON web_conversations(owner,pinned DESC,updated_at DESC,id DESC)")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=10")
+
+
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     conversation = store.web_create(OWNER, "Revisão")
     identifier = conversation["id"]
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
-                                 "model", "reasoning_effort", "show_activity"}
+                                 "model", "reasoning_effort", "show_activity", "archived", "sync_pending"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
@@ -631,3 +648,232 @@ def test_recovery_preserves_receipt_and_never_requeues_an_unconfirmed_send(tmp_p
         assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (1,)
     finally:
         db.close()
+
+
+def test_v10_migration_preserves_pending_messages_and_thread_binding(tmp_path):
+    path = tmp_path / "gateway.sqlite3"
+    db = sqlite3.connect(path)
+    try:
+        store = create_store(db)
+        original = store.web_create(OWNER, "Conversa anterior")
+        identifier = original["id"]
+        received = store.web_submit(OWNER, identifier, CLIENT_ID, "Mensagem na fila")
+        with db:
+            db.execute("UPDATE conversations SET codex_thread_id='previous-thread' WHERE chat_id=?", ("web:" + identifier,))
+            remove_v10_schema(db)
+    finally:
+        db.close()
+
+    db = sqlite3.connect(path)
+    try:
+        store = GatewayStore(db, threading.RLock())
+        current = store.web_history(OWNER, identifier)
+        assert current["messages"] == [received]
+        assert not current["conversation"]["archived"] and not current["conversation"]["sync_pending"]
+        assert db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", ("web:" + identifier,)).fetchone() == (
+            "previous-thread",
+        )
+        assert db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)
+    finally:
+        db.close()
+    assert path.with_name("gateway-before-delegation-v9.sqlite3").is_file()
+
+
+def test_web_archive_drains_accepted_input_and_restore_waits_for_remote(store):
+    identifier = store.web_create(OWNER, "Relatório")["id"]
+    received = store.web_submit(OWNER, identifier, CLIENT_ID, "Enviada antes de arquivar")
+    archived = store.web_update_preferences(OWNER, identifier, revision=1, archived=True, pinned=True)
+    assert archived["archived"] and archived["sync_pending"] and archived["pinned"]
+    assert store.web_catalog(OWNER)["conversations"] == []
+    assert store.web_catalog(OWNER, archived=True, q="relatorio")["conversations"] == [archived]
+    assert store.web_catalog(OTHER, archived=True)["conversations"] == []
+    assert store.web_history(OWNER, identifier)["messages"] == [received]
+    assert store.web_submit(OWNER, identifier, CLIENT_ID, received["text"]) == received
+    assert store.web.next_thread_operation() is None
+    with pytest.raises(WebConversationError) as blocked:
+        store.web_submit(OWNER, identifier, "f" * 24, "Nova mensagem")
+    assert blocked.value.code == "conversation_archived"
+
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='native-thread' WHERE chat_id=?", ("web:" + identifier,))
+    inbox, execution = reserve_message(store, identifier)
+    store.bind(execution, "epoch", "native-thread", "turn")
+    call = store.operation(inbox, execution, "turn/start", None)
+    store.operation_result(call, "accepted")
+    store.save_terminal_output(execution, "completed", "A fila foi concluída", "item", "text", False)
+    archive_job = store.web.next_thread_operation()
+    assert archive_job[2:] == ("archive", "native-thread", False)
+
+    restored = store.web_update_preferences(OWNER, identifier, revision=archived["revision"], archived=False)
+    assert not restored["archived"] and restored["sync_pending"] and restored["pinned"]
+    store.web.finish_thread_operation(archive_job[0])
+    restore_job = store.web.next_thread_operation()
+    assert restore_job[2:] == ("unarchive", "native-thread", False)
+    with pytest.raises(WebConversationError) as syncing:
+        store.web_submit(OWNER, identifier, "f" * 24, "Nova mensagem")
+    assert syncing.value.code == "conversation_sync_pending"
+    store.web.finish_thread_operation(restore_job[0])
+    assert store.web_history(OWNER, identifier)["conversation"]["sync_pending"] is False
+    assert [message["text"] for message in store.web_history(OWNER, identifier)["messages"]] == [
+        received["text"], "A fila foi concluída",
+    ]
+    assert store.web_submit(OWNER, identifier, "f" * 24, "Nova mensagem")["state"] == "pending"
+
+
+def test_web_delete_checks_owner_revision_and_busy_before_removing_payload(store):
+    identifier = store.web_create(OWNER, "Título privado")["id"]
+    message = store.web_submit(OWNER, identifier, CLIENT_ID, "Corpo privado")
+    other = store.web_create(OTHER, "Outra conversa")
+    with pytest.raises(WebConversationError) as wrong_owner:
+        store.web_delete(OTHER, identifier, revision=1)
+    assert wrong_owner.value.code == "not_found"
+    with pytest.raises(WebConversationError) as wrong_revision:
+        store.web_delete(OWNER, identifier, revision=50)
+    assert wrong_revision.value.code == "revision_conflict"
+    assert wrong_revision.value.current["id"] == identifier
+    with pytest.raises(WebConversationError) as queued:
+        store.web_delete(OWNER, identifier, revision=1)
+    assert queued.value.code == "conversation_busy"
+    inbox, execution = reserve_message(store, identifier)
+    store.bind(execution, "epoch", "exclusive-thread", "turn")
+    operation = store.operation(inbox, execution, "turn/start", None)
+    store.record_operation_rpc(operation, "epoch", 7)
+    store.operation_result(operation, "uncertain")
+    with pytest.raises(WebConversationError) as uncertain:
+        store.web_delete(OWNER, identifier, revision=1)
+    assert uncertain.value.code == "conversation_busy"
+
+    store.resolve("web:" + identifier, discard=True)
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='exclusive-thread' WHERE chat_id=?", ("web:" + identifier,))
+    store.web_delete(OWNER, identifier, revision=1)
+    for table in ("web_messages", "inbox_items", "execution_turns", "input_operations", "input_operation_rpcs"):
+        assert store.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
+    assert store.db.execute("SELECT generation,codex_thread_id FROM conversations WHERE chat_id=?", ("web:" + identifier,)).fetchone() == (1, None)
+    assert store.web.next_thread_operation()[2:] == ("delete", "exclusive-thread", False)
+    assert store.web_catalog(OTHER)["conversations"] == [other]
+    with pytest.raises(WebConversationError) as missing:
+        store.web_message(OWNER, identifier, message["id"])
+    assert missing.value.code == "not_found"
+    assert store.db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_deleting_conversation_with_shared_thread_preserves_other_owner_link(store):
+    identifier = store.web_create(OWNER)["id"]
+    other = store.web_create(OTHER)["id"]
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='shared-thread' WHERE chat_id LIKE 'web:%'")
+    store.web_delete(OWNER, identifier, revision=1)
+    assert store.web.next_thread_operation() is None
+    assert store.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", ("web:" + other,)).fetchone() == ("shared-thread",)
+    assert store.web_catalog(OTHER)["conversations"][0]["id"] == other
+
+
+def test_catalog_cursor_is_scoped_to_active_or_archived_list(store):
+    for suffix in ("A", "B"):
+        store.web_create(OWNER, f"Ativa {suffix}")
+        inactive = store.web_create(OWNER, f"Arquivada {suffix}")
+        store.web_update_preferences(OWNER, inactive["id"], revision=1, archived=True)
+    active = store.web_catalog(OWNER, limit=1)
+    archived = store.web_catalog(OWNER, archived=True, limit=1)
+    assert active["next_cursor"] and archived["next_cursor"]
+    with pytest.raises(WebConversationError) as stale_scope:
+        store.web_catalog(OWNER, archived=True, limit=1, cursor=active["next_cursor"])
+    assert stale_scope.value.code == "invalid_request"
+    remaining = store.web_catalog(OWNER, archived=True, limit=1, cursor=archived["next_cursor"])
+    assert remaining["conversations"][0]["id"] != archived["conversations"][0]["id"]
+    assert remaining["next_cursor"] is None
+
+
+def test_web_delete_and_concurrent_submission_cannot_leave_orphaned_input(store):
+    identifier = store.web_create(OWNER, "Concorrente")["id"]
+
+    def attempt(call):
+        try:
+            call()
+            return "ok"
+        except WebConversationError as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        delete = pool.submit(attempt, lambda: store.web_delete(OWNER, identifier, revision=1))
+        submit = pool.submit(attempt, lambda: store.web_submit(OWNER, identifier, CLIENT_ID, "Na corrida"))
+        outcome = delete.result(), submit.result()
+    assert outcome in (("ok", "not_found"), ("conversation_busy", "ok"))
+    assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (int(outcome[1] == "ok"),)
+    assert store.db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_web_thread_delete_reconciles_lost_ack_after_restart(tmp_path):
+    path = tmp_path / "gateway.sqlite3"
+    db = sqlite3.connect(path)
+    try:
+        store = create_store(db)
+        identifier = store.web_create(OWNER)["id"]
+        with db:
+            db.execute("UPDATE conversations SET codex_thread_id='thread-id' WHERE chat_id=?", ("web:" + identifier,))
+        store.web_delete(OWNER, identifier, revision=1)
+    finally:
+        db.close()
+
+    db = sqlite3.connect(path)
+    try:
+        store = GatewayStore(db, threading.RLock())
+        calls = []
+        sessions = tmp_path / "sessions"
+        sessions.mkdir()
+        rollout = sessions / "synthetic.jsonl"
+        rollout.write_text("", encoding="utf-8")
+
+        def request(method, fields, *, timeout):
+            calls.append((method, fields["threadId"]))
+            if len(calls) == 1:
+                return {"thread": {"id": "thread-id", "path": str(rollout), "status": {"type": "idle"}}}
+            if method == "thread/delete":
+                raise CodexProtocolError("A confirmação da exclusão não chegou.", kind="uncertain")
+            raise CodexProtocolError("thread not loaded: thread-id", kind="rejected", rpc_code=-32600)
+
+        gateway = SimpleNamespace(store=store, stop_event=threading.Event(), settings=SimpleNamespace(root=tmp_path),
+                                  _app_client=lambda: SimpleNamespace(request=request))
+        assert _ThreadLifecycleWorker(gateway)._sync_one()
+        assert calls == [("thread/read", "thread-id"), ("thread/delete", "thread-id"), ("thread/read", "thread-id")]
+        assert not store.web.thread_operations_pending()
+    finally:
+        db.close()
+
+
+def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store):
+    gateway = SimpleNamespace(store=store, stop_event=threading.Event(), settings=SimpleNamespace(model="fixture", effort="medium"))
+    with _LocalServer(gateway) as server:
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+
+        def request(method, path, fields=None, owner=OWNER):
+            with closing(HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as connection:
+                connection.request(method, path, body=None if fields is None else json.dumps(fields), headers={
+                    "Authorization": "Bearer " + server.token, "X-Onmyoji-Principal": owner, "Content-Type": "application/json",
+                })
+                with connection.getresponse() as response:
+                    return response.status, json.load(response)
+
+        try:
+            status, created = request("POST", "/api/conversations", {"title": "Relatório arquivado"})
+            assert status == 201
+            conversation = created["conversation"]
+            identifier = conversation["id"]
+            path = "/api/conversations/" + identifier
+            status, state = request("PATCH", path, {"revision": 1, "archived": True})
+            assert status == 200 and state["conversation"]["archived"] is True
+            assert request("GET", "/api/conversations?archived=true&q=relatorio&limit=10")[1]["conversations"] == [state["conversation"]]
+            assert request("GET", "/api/conversations?archived=true", owner=OTHER)[1]["conversations"] == []
+            assert request("GET", "/api/conversations?archived=1")[0] == 400
+            assert request("DELETE", path, {"revision": 1}, owner=OTHER)[0] == 404
+            assert request("DELETE", path, {"revision": 1}) == (409, {
+                "error": {"code": "revision_conflict"}, "conversation": state["conversation"],
+            })
+            assert request("DELETE", path, {"revision": 2, "extra": True})[0] == 400
+            assert request("DELETE", path, {"revision": 2}) == (200, {"deleted": True})
+            assert request("GET", path + "/messages")[0] == 404
+        finally:
+            server.shutdown()
+            serving.join(timeout=5)

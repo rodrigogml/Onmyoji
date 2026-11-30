@@ -18,14 +18,15 @@ import tomllib
 from typing import Any
 
 from .config_publication import write_instance_bytes, write_instance_text
+from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
-    migrate_web_execution_preferences,
+    migrate_web_execution_preferences, migrate_web_lifecycle,
 )
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -114,8 +115,12 @@ class GatewayStore:
             if version <= 7:
                 migrate_web_catalog(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (8,?)", (time.time(),))
-            migrate_web_execution_preferences(self.db)
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (9,?)", (time.time(),))
+            if version <= 8:
+                migrate_web_execution_preferences(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (9,?)", (time.time(),))
+            migrate_web_lifecycle(self.db)
+            migrate_telegram_thread_lifecycle(self.db)
+            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (10,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -343,11 +348,14 @@ class GatewayStore:
                 raise GatewayPersistenceError("Recepção temporariamente saturada; o update não foi confirmado.")
             if len(json.dumps(update, ensure_ascii=False).encode("utf-8")) > 512 * 1024:
                 raise GatewayPersistenceError("Update excede o limite de recepção.")
-            cursor = self.db.execute("INSERT OR IGNORE INTO ingress_updates VALUES (?,?,?,?,?,?, 'received',?,?)", (source, scope, update_id if stable else None, conversation, generation, json.dumps(update, ensure_ascii=False), now, now))
+            deleted = bool(self.db.execute("SELECT 1 FROM telegram_thread_deletions WHERE conversation_id=? AND generation=?",
+                                           (conversation, generation)).fetchone())
+            payload, state = ("{}", "cancelled") if deleted else (json.dumps(update, ensure_ascii=False), "received")
+            cursor = self.db.execute("INSERT OR IGNORE INTO ingress_updates VALUES (?,?,?,?,?,?,?,?,?)", (source, scope, update_id if stable else None, conversation, generation, payload, state, now, now))
             if stable:
                 value = max(self.checkpoint(scope), update_id + 1)
                 self.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES (?,?)", ("offset:" + scope, str(value)))
-        return source, bool(cursor.rowcount)
+        return source, bool(cursor.rowcount) and not deleted
 
     def ingress_state(self, source: str, state: str) -> None:
         with self.lock, self.db:
@@ -372,6 +380,10 @@ class GatewayStore:
         """Admite a entrada sob o mutex e na transação aberta pelo chamador."""
         if source and self.db.execute("SELECT 1 FROM inbox_items WHERE source_key=?", (source,)).fetchone():
             return None
+        if origin != "web" and self.db.execute("""SELECT 1 FROM telegram_thread_lifecycle WHERE conversation_id=? AND generation=?
+                UNION ALL SELECT 1 FROM telegram_thread_deletions WHERE conversation_id=? AND generation=?""",
+                (conversation, generation, conversation, generation)).fetchone():
+            raise GatewayPersistenceError("A conversa Telegram está arquivada ou com uma operação de contexto pendente.")
         count = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE chat_id=? AND generation=? AND state IN ('pending','running','accepted','uncertain','uncertain_legacy')", (conversation, generation)).fetchone()[0]
         if count >= limit:
             raise GatewayPersistenceError("A fila desta conversa atingiu o limite configurado.")
@@ -398,16 +410,20 @@ class GatewayStore:
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
         return self.web_catalog(owner, limit=limit)["conversations"]
 
-    def web_catalog(self, owner: str, *, q: str = "", cursor: str | None = None, limit: int = 50) -> dict[str, Any]:
-        return self.web.catalog(owner, q=q, cursor=cursor, limit=limit)
+    def web_catalog(self, owner: str, *, q: str = "", cursor: str | None = None, limit: int = 50,
+                    archived: bool = False) -> dict[str, Any]:
+        return self.web.catalog(owner, q=q, cursor=cursor, limit=limit, archived=archived)
 
     def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
                                title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
                                reasoning_effort: object = OMITTED, show_activity: object = OMITTED,
-                               resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
+                               archived: object = OMITTED, resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
         return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned, model=model,
-                                           reasoning_effort=reasoning_effort, show_activity=show_activity,
+                                           reasoning_effort=reasoning_effort, show_activity=show_activity, archived=archived,
                                            resolve_options=resolve_options)
+
+    def web_delete(self, owner: str, conversation: str, *, revision: int) -> None:
+        self.web.delete(owner, conversation, revision=revision)
 
     def web_history(self, owner: str, conversation: str, *, after: int | None = None, before: int | None = None,
                     limit: int = 50) -> dict[str, Any]:

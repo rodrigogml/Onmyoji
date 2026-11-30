@@ -119,9 +119,26 @@ def migrate_web_execution_preferences(database: sqlite3.Connection) -> None:
         END""")
 
 
-_CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort", "show_activity", "preview")
+def migrate_web_lifecycle(database: sqlite3.Connection) -> None:
+    """Preserva conversas instaladas e registra a sincronização com o App Server."""
+    columns = {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}
+    if "archived" not in columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))")
+    database.execute("DROP INDEX IF EXISTS web_conversations_catalog")
+    database.execute("""CREATE INDEX web_conversations_catalog
+        ON web_conversations(owner,archived,pinned DESC,updated_at DESC,id DESC)""")
+    database.execute("CREATE INDEX IF NOT EXISTS execution_turns_conversation_history ON execution_turns(conversation_id)")
+    database.execute("""CREATE TABLE IF NOT EXISTS web_thread_operations(
+        gateway_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, thread_id TEXT,
+        action TEXT NOT NULL CHECK(action IN ('archive','unarchive','delete')), attempt_after REAL NOT NULL DEFAULT 0
+    )""")
+
+
+_CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
+                   "show_activity", "preview", "archived", "sync_pending")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
-    (SELECT web_preview(m.text) FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1)"""
+    (SELECT web_preview(m.text) FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1),
+    w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
     a.kind,a.text,a.updated_at"""
@@ -254,8 +271,8 @@ class WebConversationRepository:
     @staticmethod
     def _conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         result = dict(zip(_CATALOG_FIELDS, row))
-        result["pinned"] = bool(result["pinned"])
-        result["show_activity"] = bool(result["show_activity"])
+        for flag in ("pinned", "show_activity", "archived", "sync_pending"):
+            result[flag] = bool(result[flag])
         return result
 
     def _owned(self, owner: str, identifier: str) -> tuple[Any, ...]:
@@ -271,6 +288,102 @@ class WebConversationRepository:
     def _sequence(self, conversation: str) -> int:
         return self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM web_messages WHERE conversation_id=?", (conversation,)).fetchone()[0]
 
+    def _thread(self, gateway_id: str) -> str | None:
+        row = self.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", (gateway_id,)).fetchone()
+        return row[0] if row else None
+
+    def _shared_thread(self, gateway_id: str, thread: str) -> bool:
+        return self.db.execute("""WITH RECURSIVE linked(thread_id) AS (
+                SELECT ? UNION SELECT w.child_thread_id FROM related_work w JOIN linked l ON l.thread_id=w.parent_thread_id
+            ) SELECT 1 FROM conversations c JOIN linked l ON l.thread_id=c.codex_thread_id WHERE c.chat_id!=? LIMIT 1""",
+            (thread, gateway_id)).fetchone() is not None
+
+    def _busy(self, gateway_id: str) -> bool:
+        return bool(self.db.execute("""SELECT
+            EXISTS (SELECT 1 FROM inbox_items WHERE chat_id=:chat AND
+                (origin!='web' OR state NOT IN ('done','failed','cancelled')))
+            OR EXISTS (SELECT 1 FROM execution_turns e WHERE e.conversation_id=:chat AND
+                (e.state!='terminal' OR e.delivery_state IN ('pending','sending','sent')
+                OR EXISTS (SELECT 1 FROM related_work w WHERE w.execution_id=e.execution_id
+                    AND w.state IN ('pendingInit','running','unknown'))
+                OR EXISTS (SELECT 1 FROM resource_references r WHERE r.consumer=e.execution_id AND r.state='retained')))
+            OR EXISTS (SELECT 1 FROM gateway_deliveries WHERE conversation_id=:chat
+                AND (state IN ('planned','retryable','sending','uncertain') OR cleanup_state='pending'))""",
+            {"chat": gateway_id}).fetchone()[0])
+
+    def _queue_thread_operation(self, gateway_id: str, action: str, thread: str | None) -> None:
+        self.db.execute("""INSERT INTO web_thread_operations(gateway_id,operation_id,thread_id,action) VALUES (?,?,?,?)
+            ON CONFLICT(gateway_id) DO UPDATE SET operation_id=excluded.operation_id,thread_id=excluded.thread_id,
+                action=excluded.action,attempt_after=0""", (gateway_id, secrets.token_urlsafe(18), thread, action))
+
+    def next_thread_operation(self) -> tuple[str, str, str, str | None, bool] | None:
+        """Escolhe a operação vigente sem manter o mutex durante a RPC."""
+        with self.store.lock:
+            rows = self.db.execute("""SELECT operation_id,gateway_id,action,thread_id FROM web_thread_operations
+                WHERE attempt_after<=? ORDER BY attempt_after,rowid""", (time.time(),)).fetchall()
+            for operation, gateway_id, action, thread in rows:
+                if action != "delete":
+                    if self._busy(gateway_id):
+                        continue
+                    thread = self._thread(gateway_id)
+                shared = thread is not None and self._shared_thread(gateway_id, thread)
+                return operation, gateway_id, action, thread, shared
+        return None
+
+    def thread_operations_pending(self) -> bool:
+        with self.store.lock:
+            return bool(self.db.execute("SELECT 1 FROM web_thread_operations LIMIT 1").fetchone())
+
+    def finish_thread_operation(self, operation: str, *, missing_thread: str | None = None, retry: bool = False) -> None:
+        """Confirma apenas a operação tentada, preservando uma preferência mais nova."""
+        with self._write():
+            if retry:
+                self.db.execute("UPDATE web_thread_operations SET attempt_after=? WHERE operation_id=?", (time.time() + 10, operation))
+                return
+            if missing_thread is not None:
+                self.db.execute("""UPDATE conversations SET codex_thread_id=NULL,instruction_baseline_hash=NULL
+                    WHERE codex_thread_id=? AND chat_id=(SELECT gateway_id FROM web_thread_operations WHERE operation_id=?)""",
+                    (missing_thread, operation))
+            self.db.execute("DELETE FROM web_thread_operations WHERE operation_id=?", (operation,))
+
+    def delete(self, owner: str, conversation: str, *, revision: int) -> None:
+        """Remove a projeção e os dados de execução Web após confirmar a ociosidade."""
+        if type(revision) is not int or not 1 <= revision <= MAX_CURSOR:
+            raise WebConversationError("invalid_request", "Revisão da conversa inválida.")
+        with self._write():
+            owned = self._owned(owner, conversation)
+            current = self._conversation(owned)
+            if current["revision"] != revision:
+                raise WebConversationError("revision_conflict", "As preferências da conversa mudaram.", current=current)
+            gateway_id = owned[-2]
+            if self._busy(gateway_id):
+                raise WebConversationError("conversation_busy", "A conversa possui trabalho pendente ou em execução.")
+            thread = self._thread(gateway_id)
+            if thread and not self._shared_thread(gateway_id, thread):
+                self._queue_thread_operation(gateway_id, "delete", thread)
+            else:
+                self.db.execute("DELETE FROM web_thread_operations WHERE gateway_id=?", (gateway_id,))
+
+            execution = "SELECT execution_id FROM execution_turns WHERE conversation_id=?"
+            work = f"SELECT work_id FROM related_work WHERE execution_id IN ({execution})"
+            self.db.execute(f"""DELETE FROM input_operation_rpcs WHERE operation_id IN (
+                SELECT operation_id FROM input_operations WHERE execution_id IN ({execution})
+            )""", (gateway_id,))
+            self.db.execute(f"DELETE FROM input_operations WHERE execution_id IN ({execution})", (gateway_id,))
+            self.db.execute(f"DELETE FROM related_work_monitor WHERE work_id IN ({work})", (gateway_id,))
+            self.db.execute(f"DELETE FROM related_work_continuations WHERE work_id IN ({work})", (gateway_id,))
+            self.db.execute(f"DELETE FROM related_work WHERE execution_id IN ({execution})", (gateway_id,))
+            self.db.execute(f"DELETE FROM resource_references WHERE consumer IN ({execution})", (gateway_id,))
+            self.db.execute("DELETE FROM gateway_deliveries WHERE conversation_id=?", (gateway_id,))
+            self.db.execute("DELETE FROM web_activity WHERE inbox_id IN (SELECT id FROM inbox_items WHERE chat_id=?)", (gateway_id,))
+            self.db.execute("DELETE FROM web_messages WHERE conversation_id=?", (conversation,))
+            self.db.execute("DELETE FROM inbox_items WHERE chat_id=? AND origin='web'", (gateway_id,))
+            self.db.execute("DELETE FROM execution_turns WHERE conversation_id=?", (gateway_id,))
+            self.db.execute("DELETE FROM web_conversations WHERE id=?", (conversation,))
+            # Fences a finalizer that has already been scheduled with the old generation.
+            self.db.execute("""UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,
+                instruction_baseline_hash=NULL WHERE chat_id=?""", (gateway_id,))
+
     def create(self, owner: str, title: str | None) -> dict[str, Any]:
         _validate_owner(owner)
         auto_title = title is None
@@ -285,19 +398,20 @@ class WebConversationRepository:
             self.db.execute("INSERT INTO conversations(chat_id,generation,updated_at) VALUES (?,0,?)", (gateway_id, now))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,auto_title)
                 VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title))
-        return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None))
+        return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None, False, False))
 
-    def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int) -> dict[str, Any]:
+    def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)
-        if not isinstance(q, str) or len(q) > MAX_SEARCH:
+        if not isinstance(q, str) or len(q) > MAX_SEARCH or type(archived) is not bool:
             raise WebConversationError("invalid_request", "Busca do catálogo inválida.")
         trimmed = q.strip()
         if trimmed:
             _validate_text(q, MAX_SEARCH, "Busca")
         search = _search_key(trimmed)
-        query_key = hashlib.sha256(search.encode("utf-8")).hexdigest()[:16]
-        clauses, values = ["w.owner=?"], [owner]
+        cursor_scope = "\0" + search if archived else search
+        query_key = hashlib.sha256(cursor_scope.encode("utf-8")).hexdigest()[:16]
+        clauses, values = ["w.owner=?", "w.archived=?"], [owner, archived]
         if cursor is not None:
             clauses.append("(w.pinned,w.updated_at,w.id)<(?,?,?)")
             values.extend(_catalog_boundary(cursor, query_key))
@@ -312,12 +426,12 @@ class WebConversationRepository:
                 "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
 
     def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,
-                           model: object, reasoning_effort: object, show_activity: object,
+                           model: object, reasoning_effort: object, show_activity: object, archived: object,
                            resolve_options: ExecutionOptions | None) -> dict[str, Any]:
         if (type(revision) is not int or not 1 <= revision <= MAX_CURSOR
                 or (pinned is not None and type(pinned) is not bool)
-                or (show_activity is not OMITTED and type(show_activity) is not bool)
-                or (title is None and pinned is None and model is OMITTED and reasoning_effort is OMITTED and show_activity is OMITTED)):
+                or any(value is not OMITTED and type(value) is not bool for value in (show_activity, archived))
+                or (title is None and pinned is None and all(value is OMITTED for value in (model, reasoning_effort, show_activity, archived)))):
             raise WebConversationError("invalid_request", "Preferências ou revisão inválidas.")
         _validate_option(model, "Modelo")
         _validate_option(reasoning_effort, "Esforço de raciocínio")
@@ -336,6 +450,7 @@ class WebConversationRepository:
                 "model": current["model"] if model is OMITTED else model,
                 "reasoning_effort": current["reasoning_effort"] if reasoning_effort is OMITTED else reasoning_effort,
                 "show_activity": current["show_activity"] if show_activity is OMITTED else show_activity,
+                "archived": current["archived"] if archived is OMITTED else archived,
             }
             if ((values["model"], values["reasoning_effort"]) != (current["model"], current["reasoning_effort"])
                     and (values["model"] is not None or values["reasoning_effort"] is not None)):
@@ -345,13 +460,19 @@ class WebConversationRepository:
             auto_title = previous_auto_title and title is None
             if auto_title != previous_auto_title or any(value != current[key] for key, value in values.items()):
                 self.db.execute("""UPDATE web_conversations SET title=:title,title_search=:title_search,pinned=:pinned,
-                    auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,show_activity=:show_activity,
+                    auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,show_activity=:show_activity,archived=:archived,
                     revision=revision+1 WHERE id=:id""", {**values, "title_search": _search_key(values["title"]),
                     "auto_title": auto_title, "id": conversation})
                 if current["show_activity"] and not values["show_activity"]:
                     self.db.execute("""DELETE FROM web_activity WHERE EXISTS (
                         SELECT 1 FROM web_messages m WHERE m.inbox_id=web_activity.inbox_id AND m.conversation_id=? AND m.role='user'
                     )""", (conversation,))
+                if values["archived"] != current["archived"]:
+                    gateway_id = owned[-2]
+                    thread = self._thread(gateway_id)
+                    if thread or current["sync_pending"] or self._busy(gateway_id):
+                        self._queue_thread_operation(gateway_id, "archive" if values["archived"] else "unarchive", thread)
+                        current["sync_pending"] = True
                 current.update(values, revision=revision + 1)
         return current
 
@@ -415,6 +536,10 @@ class WebConversationRepository:
                     raise WebConversationError("idempotency_conflict", "A solicitação já foi usada para outro conteúdo.")
                 return self._message(conversation, prior[0])
             preferences = self._conversation(owned)
+            if preferences["archived"]:
+                raise WebConversationError("conversation_archived", "Restaure a conversa para enviar uma nova mensagem.")
+            if preferences["sync_pending"]:
+                raise WebConversationError("conversation_sync_pending", "A restauração da conversa ainda está em andamento.")
             model, effort = preferences["model"], preferences["reasoning_effort"]
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": True}
             if resolve_options is not None:
