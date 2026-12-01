@@ -32,6 +32,8 @@ MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
 _OPTIONS_WAIT = 0.9
+_OPTIONS_TTL = 30
+_OPTIONS_FAILURE_TTL = 4
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
@@ -87,8 +89,24 @@ class _ExecutionOptions:
         self.refresh = None
         self.expires = 0.0
         self.catalogue = None
+        self.epoch = None
+        self.revision = 0
 
-    def _load(self, done):
+    def invalidate(self):
+        """Descarta catálogos de uma autenticação anterior, inclusive consultas em curso."""
+        with self.lock:
+            self.revision += 1
+            self.expires = 0.0
+            self.catalogue = None
+
+    def _process_epoch(self):
+        client = self.gateway.app_server
+        return client.process_epoch if client is not None and client.running() else None
+
+    def _current(self):
+        return self.refresh is None and time.monotonic() < self.expires and self._process_epoch() == self.epoch
+
+    def _load(self, done, revision, initial_epoch):
         catalogue = None
         try:
             if not self.gateway.stop_event.is_set():
@@ -97,30 +115,37 @@ class _ExecutionOptions:
             pass  # A resposta pública informa indisponibilidade com código estável.
         finally:
             with self.lock:
-                self.catalogue = catalogue
-                self.expires = time.monotonic() + (60 if catalogue is not None else 4)
+                epoch = self._process_epoch()
+                if revision == self.revision and initial_epoch in (None, epoch):
+                    self.catalogue = catalogue if epoch is not None or self.gateway.app_server is None else None
+                    self.epoch = epoch
+                    self.expires = time.monotonic() + (_OPTIONS_TTL if self.catalogue is not None else _OPTIONS_FAILURE_TTL)
                 self.refresh = None
                 done.set()
 
-    def _get(self, *, fetch):
+    def _get(self, *, fetch, force=False):
         with self.lock:
-            if time.monotonic() < self.expires:
+            if not force and self._current():
                 return self.catalogue
             if not fetch or self.gateway.stop_event.is_set():
                 return None
             if self.refresh is None:
+                self.catalogue = None
+                self.expires = 0.0
                 self.refresh = threading.Event()
-                threading.Thread(target=self._load, args=(self.refresh,), daemon=True, name="web-execution-options").start()
+                args = (self.refresh, self.revision, self._process_epoch())
+                threading.Thread(target=self._load, args=args, daemon=True, name="web-execution-options").start()
             done = self.refresh
         done.wait(_OPTIONS_WAIT)  # Uma inicialização a frio pode continuar após responder ao PHP.
         with self.lock:
-            return self.catalogue if done.is_set() else None
+            return self.catalogue if self._current() else None
 
-    def public(self):
-        self._get(fetch=True)
+    def public(self, *, refresh=False):
+        self._get(fetch=True, force=refresh)
         with self.lock:
-            catalogue = self.catalogue if time.monotonic() < self.expires else None
-            loading = catalogue is None and self.refresh is not None
+            current = self._current()
+            catalogue = self.catalogue if current else None
+            loading = not current and not self.gateway.stop_event.is_set()
         settings = self.gateway.settings
         result = {
             "editable": True, "available": catalogue is not None,
@@ -138,7 +163,9 @@ class _ExecutionOptions:
         def resolve(model, reasoning_effort):
             if model is None and reasoning_effort is None:
                 return settings.model, settings.effort
-            if catalogue is None:
+            with self.lock:
+                current = catalogue is not None and catalogue is self.catalogue and self._current()
+            if not current:
                 if may_fetch:
                     raise _CatalogueRequired
                 raise WebConversationError("execution_options_unavailable", "O catálogo de execução está indisponível.")
@@ -359,9 +386,9 @@ class _Handler(BaseHTTPRequestHandler):
         if attachment:
             return self._attachment(owner, *attachment.groups(), query)
         if path == OPTIONS_PATH:
-            if query:
+            if query and query != {"refresh": "1"}:
                 raise ValueError
-            return 200, self.server.options.public()
+            return 200, self.server.options.public(refresh=bool(query))
         if path == "/api/conversations":
             if self.command == "GET":
                 archived = query.get("archived", "false")
@@ -585,6 +612,10 @@ class WebConversationsServer:
             "max_attachment_bytes": self.server.gateway.settings.max_attachment_bytes}))
         self.server.lifecycle.start()
         self.voice_replies.thread.start()
+
+    def invalidate_options(self):
+        """Invalida preferências descobertas quando o Codex muda de conta."""
+        self.server.options.invalidate()
 
     def close(self):
         with self.lock:

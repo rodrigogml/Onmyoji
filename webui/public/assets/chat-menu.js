@@ -143,6 +143,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     const form = dialog.querySelector('[data-chat-model-form]');
     const modelSelect = dialog.querySelector('[data-chat-model-select]');
     const effortSelect = dialog.querySelector('[data-chat-effort-select]');
+    const loadingStatus = dialog.querySelector('[data-chat-model-loading]');
     const retry = dialog.querySelector('[data-chat-model-retry]');
     const cancel = dialog.querySelector('[data-chat-model-cancel]');
     const submit = dialog.querySelector('[data-chat-model-save]');
@@ -182,7 +183,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         if (resetEffort && !efforts.includes(target.effort)) target.effort = '';
         setChoices(modelSelect, [['', inherited(defaults?.model)], ...models.map(({ id }) => [id, id])], model);
         const instanceEffort = defaults?.reasoning_effort;
-        const defaultEffort = model && !efforts.includes(instanceEffort) ? selectedModel?.default_reasoning_effort : instanceEffort;
+        const defaultEffort = selectedModel && !efforts.includes(instanceEffort) ? selectedModel.default_reasoning_effort : instanceEffort;
         setChoices(effortSelect, [['', inherited(effortLabel(defaultEffort))], ...efforts.map((id) => [id, effortLabel(id)])], target.effort);
         const editable = catalog?.editable === true;
         const canReset = Boolean(target.thread.record.model || target.thread.record.reasoning_effort);
@@ -193,17 +194,19 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         submit.disabled = loading || saving || !valid;
         cancel.disabled = saving;
         retry.hidden = loading || saving || !target.retry;
+        loadingStatus.hidden = !loading;
     }
 
     async function loadCatalog() {
         const request = target;
         if (!request || request.loading || request.saving) return;
         request.loading = true;
-        notice('Consultando modelos…', 'pending');
+        request.catalog = null;
+        notice();
         render();
         try {
             const deadline = Date.now() + 15000;
-            let payload = await load();
+            let payload = await load({ refresh: true });
             while (target === request && payload.loading && Date.now() < deadline) {
                 await new Promise(resolve => setTimeout(resolve, 650));
                 if (target !== request) return;

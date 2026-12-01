@@ -1334,7 +1334,7 @@ export function initializeChat(chat) {
         if (control) rememberThread(conversations.get(control.dataset.chatThread), true);
     });
     const openModel = bindModelPreferences(chat, {
-        load: () => request('/api/conversations/options'),
+        load: ({ refresh = false } = {}) => request(refresh ? '/api/conversations/options?refresh=1' : '/api/conversations/options'),
         save: updateConversation,
         connectionMessage,
     });

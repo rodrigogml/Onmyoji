@@ -44,6 +44,7 @@ from .telegram_login import TelegramLogin
 from .instructions import InstructionComposer, TelegramTurnContext
 from .instance import identity, telegram_configuration_path
 from .codex_execution import CodexExecutionError, CodexLaunch
+from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model
 from .mcp.credentials import CredentialError, KeePassCredentialResolver
 from .mcp.eccovox import EccoVoxError, EccoVoxService
 from .mcp.reconciliation import mcp_reconciliation_pending
@@ -2012,39 +2013,16 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
     def _execution_model_catalog(self, *, timeout: float = 25) -> dict[str, tuple[tuple[str, ...], str]]:
         """Obtém todos os modelos visíveis e os esforços anunciados pelo App Server atual."""
         client = self._app_client()
-        deadline = time.monotonic() + timeout
-        params = {"limit": 100, "includeHidden": False}
-        cursors = set()
-        catalogue: dict[str, tuple[tuple[str, ...], str]] = {}
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise CodexProtocolError("O catálogo de modelos não pôde ser concluído no prazo.")
-            response = client.request("model/list", dict(params), timeout=remaining)
-            data = response.get("data")
-            if not isinstance(data, list):
-                raise CodexProtocolError("O Codex não retornou uma lista de modelos válida.")
-            for entry in data:
-                if not isinstance(entry, dict) or entry.get("hidden") is True:
-                    continue
-                identifier = entry.get("model", entry.get("id", ""))
-                if not isinstance(identifier, str) or not identifier.strip():
-                    continue
-                raw_efforts = entry.get("supportedReasoningEfforts", [])
-                if not isinstance(raw_efforts, list):
-                    continue
-                efforts = tuple(dict.fromkeys(item["reasoningEffort"].strip() for item in raw_efforts
-                                if isinstance(item, dict) and isinstance(item.get("reasoningEffort"), str)
-                                and item["reasoningEffort"].strip()))
-                default = entry.get("defaultReasoningEffort")
-                catalogue[identifier.strip()] = (efforts, default if default in efforts else (efforts[0] if efforts else ""))
-            cursor = response.get("nextCursor")
-            if cursor is None or cursor == "":
-                return catalogue
-            if not isinstance(cursor, str) or cursor in cursors:
-                raise CodexProtocolError("O Codex não retornou um cursor de catálogo válido.")
-            cursors.add(cursor)
-            params["cursor"] = cursor
+        epoch = getattr(client, "process_epoch", None)
+
+        def request(method, params, *, timeout):
+            response = client.request(method, params, timeout=timeout)
+            if getattr(client, "process_epoch", None) != epoch:
+                raise CodexProtocolError("O Codex foi reiniciado durante a consulta de modelos.")
+            return response
+
+        return {model_identifier(model): (tuple(reasoning_efforts_for_model(model)), preferred_reasoning_effort(model))
+                for model in fetch_models(request, timeout=timeout)}
 
     def _refresh_config_model_catalog(self, session: dict[str, Any]) -> None:
         """Publica os modelos confirmados para a sessão do menu Telegram."""

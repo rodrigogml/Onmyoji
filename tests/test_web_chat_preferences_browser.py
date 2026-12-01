@@ -49,24 +49,38 @@ PREFERENCES_CHECK = r"""
     })()`)) throw Error('A primeira ação ou a posição do menu móvel está incorreta.');
     await key('Escape', 'Escape');
     await waitFor("document.activeElement.matches('[data-chat-conversation-menu]') && document.querySelector('[data-chat-conversation-menu]').getAttribute('aria-expanded') === 'false'", 'Escape deve fechar o menu e devolver o foco.');
-    await evaluate(`window.catalogRequests = 0;
+    await evaluate(`window.catalogRequests = [];
         const fetchPanel = window.fetch.bind(window);
         window.fetch = (url, options) => {
-            if (String(url).endsWith('/conversations/options') && ++window.catalogRequests === 1) {
-                return Promise.resolve(Response.json({available:false, loading:true, editable:true, models:[]}));
+            const path = new URL(url, location.href);
+            if (path.pathname === '/api/conversations/options') {
+                window.catalogRequests.push(path.searchParams.get('refresh'));
+                if (window.catalogRequests.length === 1) {
+                    return Promise.resolve(Response.json({available:false, loading:true, editable:true, models:[]}));
+                }
             }
             return fetchPanel(url, options);
         };`);
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-model-settings]');
+    await waitFor("document.querySelector('[data-chat-model-loading]:not([hidden])') && document.querySelector('[data-chat-model-select]').disabled", 'A consulta precisa aparecer dentro do diálogo.');
     await waitFor("document.querySelector('[data-chat-model-dialog]').open && [...document.querySelector('[data-chat-model-select]').options].some(o => o.value === 'rapido')", 'O diálogo não carregou o catálogo.');
-    if (!await evaluate("window.catalogRequests >= 2")) throw Error('O catálogo em carregamento não foi retomado automaticamente.');
+    if (!await evaluate(`window.catalogRequests.length >= 2 && catalogRequests[0] === '1'
+        && catalogRequests.slice(1).every(value => value === null)
+        && JSON.stringify([...document.querySelector('[data-chat-model-select]').options].map(option => option.value))
+            === JSON.stringify(['', 'fixture', 'rapido', 'sem-esforco'])`)) throw Error('A abertura deve renovar o catálogo, consultar todas as páginas e manter os modelos visíveis em ordem.');
+    await choose('[data-chat-model-select]', 'sem-esforco');
+    if (!await evaluate("document.querySelector('[data-chat-effort-select]').options.length === 1")) throw Error('Um modelo sem esforços anunciados deve usar o padrão.');
     await choose('[data-chat-model-select]', 'rapido');
     if (!await evaluate(`[...document.querySelector('[data-chat-effort-select]').options].some(o => o.value === 'low')
         && ![...document.querySelector('[data-chat-effort-select]').options].some(o => o.value === 'high')`)) throw Error('O esforço não acompanhou a escolha do modelo.');
     await choose('[data-chat-effort-select]', 'low');
     await click('[data-chat-model-save]');
     await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'As escolhas não foram salvas.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-model-settings]');
+    await waitFor("window.catalogRequests.at(-1) === '1' && document.querySelector('[data-chat-model-save]:enabled')", 'Reabrir o diálogo deve consultar o catálogo novamente.');
+    await click('[data-chat-model-cancel]');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
     await waitFor("document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'true'", 'O acompanhamento de atividade não foi habilitado.');

@@ -32,7 +32,7 @@ from .web_attachments import remove_web_execution_staging, stage_web_attachment,
 
 
 _APP_NOTIFICATION_METHODS = frozenset({
-    "account/login/completed", "turn/started", "turn/completed", "item/completed",
+    "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed",
 })
 
 
@@ -971,6 +971,14 @@ class ExecutionGateway(ExecutionRecovery):
         return active
 
     def _app_event(self, method: str, params: dict[str, Any], event: dict[str, Any] | None) -> None:
+        if method == "account/updated" or (method == "account/login/completed" and params.get("success") is True):
+            epoch = (event or {}).get("process_epoch")
+            web = getattr(self, "_web_conversations", None)
+            invalidate = getattr(web, "invalidate_options", None)
+            if callable(invalidate) and (epoch is None or epoch == getattr(self.app_server, "process_epoch", None)):
+                invalidate()
+            if method == "account/updated":
+                return
         if method == "account/login/completed":
             self._login_event(method, params, event)
             return

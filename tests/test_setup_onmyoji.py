@@ -738,23 +738,62 @@ class SystemSetupTests(unittest.TestCase):
             with patch.dict(MODULE.os.environ, {"PATH": str(binary_directory)}, clear=False), patch.object(MODULE.shutil, "which", return_value=None):
                 self.assertEqual(MODULE.discover_codex_executables(), [str(executable.resolve())])
 
-    def test_codex_model_catalog_uses_the_app_server_response(self) -> None:
+    def test_codex_model_catalog_lists_every_page_of_the_app_server(self) -> None:
         model = {"id": "gpt-current", "displayName": "Modelo atual", "defaultReasoningEffort": "high", "supportedReasoningEfforts": [{"reasoningEffort": "medium"}, {"reasoningEffort": "high"}]}
+        newer = {"model": "gpt-new", "id": "gpt-new-catalog-entry",
+                 "supportedReasoningEfforts": [{"reasoningEffort": "future-effort"}]}
+        hidden = {**newer, "model": "gpt-hidden", "hidden": True}
+        no_effort = {"model": "gpt-no-effort", "supportedReasoningEfforts": []}
         process = MagicMock()
-        process.stdout = iter([json.dumps({"id": 0, "result": {}}) + "\n", json.dumps({"id": 1, "result": {"data": [model]}}) + "\n"])
+        replies = [
+            {"id": 0, "result": {}},
+            {"id": 1, "result": {"data": [model, hidden], "nextCursor": "page-2"}},
+            {"id": 2, "result": {"data": [model, newer, no_effort], "nextCursor": None}},
+        ]
+        process.stdout = iter(json.dumps(reply) + "\n" for reply in replies)
         process.poll.return_value = 0
         with tempfile.TemporaryDirectory() as temporary, patch.object(MODULE.subprocess, "Popen", return_value=process) as popen:
             catalog, detail = MODULE.fetch_codex_model_catalog(Path(temporary), "codex")
-        self.assertEqual(catalog, [model])
-        self.assertIn("1 modelo", detail)
+        self.assertEqual(catalog, [model, newer])
+        self.assertIn("2 modelo", detail)
         self.assertEqual(popen.call_args.args[0], ["codex", "app-server"])
         self.assertEqual(popen.call_args.kwargs["cwd"], str(Path(temporary) / "tmp" / "codex-cli"))
-        self.assertEqual(process.stdin.write.call_count, 3)
+        messages = [json.loads(call.args[0]) for call in process.stdin.write.call_args_list]
+        self.assertEqual(messages[2:], [
+            {"id": 1, "method": "model/list", "params": {"limit": 100, "includeHidden": False}},
+            {"id": 2, "method": "model/list", "params": {"limit": 100, "includeHidden": False, "cursor": "page-2"}},
+        ])
+        self.assertEqual(MODULE.catalog_model(catalog, "gpt-new"), newer)
+
+    def test_codex_model_catalog_rejects_an_incomplete_pagination(self) -> None:
+        model = {"id": "gpt-current", "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}
+        bad_pages = [
+            ({"data": [], "nextCursor": "page-2"}, "cursor"),
+            ({"data": [], "nextCursor": 200}, "cursor"),
+            ({"data": None, "nextCursor": None}, "lista"),
+        ]
+        for invalid_page, detail_expected in bad_pages:
+            with self.subTest(page=invalid_page):
+                process = MagicMock()
+                replies = [
+                    {"id": 0, "result": {}},
+                    {"id": 1, "result": {"data": [model], "nextCursor": "page-2"}},
+                    {"id": 2, "result": invalid_page},
+                ]
+                process.stdout = iter(json.dumps(reply) + "\n" for reply in replies)
+                process.poll.return_value = 0
+                with tempfile.TemporaryDirectory() as temporary, patch.object(MODULE.subprocess, "Popen", return_value=process):
+                    catalog, detail = MODULE.fetch_codex_model_catalog(Path(temporary), "codex")
+                self.assertIsNone(catalog)
+                self.assertIn(detail_expected, detail)
 
     def test_reasoning_effort_is_selected_from_the_catalog_compatible_options(self) -> None:
-        model = {"id": "gpt-current", "defaultReasoningEffort": "high", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}
-        self.assertEqual(MODULE.reasoning_efforts_for_model(model), ["low", "high"])
-        self.assertEqual(MODULE.preferred_reasoning_effort(model), "high")
+        model = {"model": "", "id": "gpt-current", "defaultReasoningEffort": "future",
+                 "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "future"},
+                                               {"reasoningEffort": "low"}, {"reasoningEffort": ""}]}
+        self.assertEqual(MODULE.model_identifier(model), "gpt-current")
+        self.assertEqual(MODULE.reasoning_efforts_for_model(model), ["low", "future"])
+        self.assertEqual(MODULE.preferred_reasoning_effort(model), "future")
 
     def test_wizard_normalizes_name_and_creates_shikigami_resources(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, patch("builtins.input", side_effect=["  Exemplo   da   Silva ", "1", ""]), patch.object(MODULE, "validate_setup_python", return_value=(True, "ok", False)), patch.object(MODULE, "configure_initial_codex", side_effect=lambda _root, data: data | {"executable": sys.executable}), patch.object(MODULE, "choose_project_directory", side_effect=lambda root, _current: str(root)), patch.object(MODULE, "choose_sandbox", return_value="workspace-write"), patch.object(MODULE, "choose_approval_policy", return_value="on-request"):

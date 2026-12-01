@@ -167,10 +167,11 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             csrf = csrf_from(sign_in(browser, url, server=process))
             catalog = "/api/conversations"
             options = f"{catalog}/options"
-            assert request(guest, url, options)[0] == 401
+            assert request(guest, url, options + "?refresh=1")[0] == 401
             assert request(browser, url, options, {}, csrf=csrf) == (405, {"error": {"code": "method_not_allowed"}})
             assert request(browser, url, options + "?limit=1")[0] == 400
-            status, execution_options = request(browser, url, options)
+            assert request(browser, url, options + "?refresh=1&refresh=1")[0] == 400
+            status, execution_options = request(browser, url, options + "?refresh=1")
             assert status == 200
             assert execution_options == {
                 "editable": True, "available": True,
@@ -181,6 +182,7 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
                     {"id": "sem-esforco", "reasoning_efforts": [], "default_reasoning_effort": ""},
                 ],
             }
+            assert request(browser, url, options) == (200, execution_options)
             first = request(browser, url, catalog, {"title": "Plano de execução"}, csrf=csrf)[1]["conversation"]
             second = request(browser, url, catalog, {"title": "Outra conversa"}, csrf=csrf)[1]["conversation"]
             resource = f"{catalog}/{first['id']}"

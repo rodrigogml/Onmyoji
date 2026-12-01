@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 import wave
 
 import pytest
@@ -249,6 +250,95 @@ def test_web_catalogue_signals_loading_until_a_shared_refresh_finishes(web_gatew
     ready = service.public()
     assert ready["available"] is True and "loading" not in ready
     assert ready["models"] == [{"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium"}]
+
+
+def test_web_catalogue_refresh_reloads_and_validates_efforts_from_the_current_process(web_gateway, monkeypatch):
+    gateway, _ = web_gateway
+    client = SimpleNamespace(process_epoch="first", running=lambda: True)
+    monkeypatch.setattr(gateway, "app_server", client)
+    reads = []
+    catalogue = {
+        "previous": (("low",), "low"),
+    }
+
+    def models(**_kwargs):
+        reads.append(client.process_epoch)
+        return dict(catalogue)
+
+    monkeypatch.setattr(gateway, "_execution_model_catalog", models)
+    service = _ExecutionOptions(gateway)
+
+    assert [item["id"] for item in service.public()["models"]] == ["previous"]
+    catalogue.clear()
+    catalogue["current"] = (("none", "medium", "xhigh", "max"), "medium")
+    assert [item["id"] for item in service.public()["models"]] == ["previous"]
+    assert service.public(refresh=True)["models"] == [
+        {"id": "current", "reasoning_efforts": ("none", "medium", "xhigh", "max"), "default_reasoning_effort": "medium"},
+    ]
+    assert service.resolve_for(lambda resolve: resolve("current", "max")) == ("current", "max")
+
+    client.process_epoch = "second"
+    catalogue.clear()
+    catalogue["another"] = (("high",), "high")
+    with pytest.raises(WebConversationError) as old_selection:
+        service.resolve_for(lambda resolve: resolve("current", "max"))
+    assert old_selection.value.code == "invalid_execution_preferences"
+    assert service.resolve_for(lambda resolve: resolve("another", "high")) == ("another", "high")
+    assert reads == ["first", "first", "second"]
+
+
+def test_web_catalogue_discards_an_inflight_snapshot_on_account_change(web_gateway, monkeypatch):
+    gateway, _ = web_gateway
+    service = _ExecutionOptions(gateway)
+    release, started = threading.Event(), threading.Event()
+    reads = []
+
+    def models(**_kwargs):
+        reads.append(True)
+        if len(reads) == 1:
+            started.set()
+            assert release.wait(5)
+            return {"old-account-model": (("medium",), "medium")}
+        return {"new-account-model": (("high",), "high")}
+
+    monkeypatch.setattr(gateway, "_execution_model_catalog", models)
+    monkeypatch.setattr(gateway, "_web_conversations", SimpleNamespace(invalidate_options=service.invalidate), raising=False)
+    monkeypatch.setattr("onmyoji_daemon.web_conversations.service._OPTIONS_WAIT", 0)
+    try:
+        assert service.public(refresh=True)["loading"] is True
+        assert started.wait(2)
+        first_refresh = service.refresh
+        gateway._app_event("account/updated", {"authMode": "chatgpt"}, None)
+    finally:
+        release.set()
+    assert first_refresh.wait(2)
+    assert service.catalogue is None
+    monkeypatch.setattr("onmyoji_daemon.web_conversations.service._OPTIONS_WAIT", 2)
+    assert [item["id"] for item in service.public()["models"]] == ["new-account-model"]
+
+
+@pytest.mark.parametrize("failure", ["invalid_page", "changed_process"])
+def test_web_catalogue_does_not_publish_partial_pages_after_refresh_failure(web_gateway, failure):
+    gateway, app = web_gateway
+    service = _ExecutionOptions(gateway)
+    assert service.public()["available"] is True
+    request = app.request
+
+    def failing_second_page(method, params, **kwargs):
+        if params.get("cursor") == "next-page":
+            if failure == "invalid_page":
+                return {"data": None}
+            app.process_epoch = "restarted"
+        return request(method, params, **kwargs)
+
+    app.request = failing_second_page
+    result = service.public(refresh=True)
+    assert result["available"] is False
+    assert result["models"] == []
+    assert result == service.public()
+    with pytest.raises(WebConversationError) as unavailable:
+        service.resolve_for(lambda resolve: resolve("probe", "medium"))
+    assert unavailable.value.code == "execution_options_unavailable"
 
 
 def test_web_uses_admitted_preferences_on_start_and_resume(web_gateway):

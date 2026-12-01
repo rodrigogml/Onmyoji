@@ -190,6 +190,7 @@ if ($chatLive ?? false) : ?>
             <select id="chat-model-select" data-chat-model-select disabled><option value="">Herdar padrão</option></select>
             <label for="chat-effort-select">Esforço de raciocínio</label>
             <select id="chat-effort-select" data-chat-effort-select disabled><option value="">Herdar padrão</option></select>
+            <p class="chat-model-status" data-chat-model-loading role="status" hidden>Consultando modelos…</p>
             <div class="chat-rename-actions">
                 <button type="button" class="chat-icon-button" data-chat-model-retry hidden>Tentar novamente</button>
                 <button type="button" class="chat-icon-button" data-chat-model-cancel autofocus>Cancelar</button>

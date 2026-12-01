@@ -14,10 +14,12 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from .codex_app_server import CodexProtocolError
+from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model
 from .config_publication import write_instance_text
 from .linux_service import execution_profile_path, load_execution_profile, save_execution_profile
 from .mcp.reconciliation import McpReconciliation, McpReconciliationError
@@ -126,27 +128,6 @@ def discover_codex_executables() -> list[str]:
     return candidates
 
 
-def model_identifier(model: dict[str, object]) -> str:
-    """Retorna o identificador configurável de uma entrada recebida do App Server."""
-    value = model.get("model", model.get("id", ""))
-    return value.strip() if isinstance(value, str) else ""
-
-
-def reasoning_efforts_for_model(model: dict[str, object]) -> list[str]:
-    """Extrai somente os esforços que o catálogo atual declara como compatíveis."""
-    values = model.get("supportedReasoningEfforts", [])
-    if not isinstance(values, list):
-        return []
-    return [entry["reasoningEffort"] for entry in values if isinstance(entry, dict) and isinstance(entry.get("reasoningEffort"), str)]
-
-
-def preferred_reasoning_effort(model: dict[str, object]) -> str:
-    """Retorna a sugestão do catálogo, quando ela também é uma opção compatível."""
-    effort = model.get("defaultReasoningEffort")
-    values = reasoning_efforts_for_model(model)
-    return effort if isinstance(effort, str) and effort in values else (values[0] if values else "")
-
-
 def catalog_model(catalog: list[dict[str, object]], identifier: str) -> dict[str, object] | None:
     """Localiza um modelo pelo identificador persistido na configuração."""
     return next((model for model in catalog if model_identifier(model) == identifier), None)
@@ -198,18 +179,19 @@ def validate_codex_login(root: Path, data: dict[str, object]) -> tuple[bool, str
 
 
 def fetch_codex_model_catalog(root: Path, executable: str) -> tuple[list[dict[str, object]] | None, str]:
-    """Consulta o catálogo visível da conta pelo protocolo JSON-RPC do App Server."""
+    """Consulta o catálogo completo da conta para selecionar o padrão da instância."""
     environment = dict(os.environ); environment["CODEX_HOME"] = str(root)
     try:
-        process = subprocess.Popen([executable, "app-server"], cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        process = subprocess.Popen([executable, "app-server"], cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
     except OSError as error:
         return None, f"Não foi possível iniciar o App Server do Codex: {error}"
     assert process.stdin and process.stdout
-    messages: queue.Queue[str] = queue.Queue()
+    messages: queue.Queue[str | None] = queue.Queue()
 
     def read_output() -> None:
         for line in process.stdout:
             messages.put(line)
+        messages.put(None)
 
     reader = threading.Thread(target=read_output, daemon=True)
     reader.start()
@@ -218,11 +200,13 @@ def fetch_codex_model_catalog(root: Path, executable: str) -> tuple[list[dict[st
         process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
         process.stdin.flush()
 
-    def receive(identifier: int) -> dict[str, object] | None:
-        deadline = time.monotonic() + 30
+    def receive(identifier: int, timeout: float) -> dict[str, object] | None:
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
-                line = messages.get(timeout=max(0.1, deadline - time.monotonic()))
+                line = messages.get(timeout=max(0, deadline - time.monotonic()))
+                if line is None:
+                    return None
                 message = json.loads(line)
             except (queue.Empty, json.JSONDecodeError):
                 continue
@@ -230,34 +214,41 @@ def fetch_codex_model_catalog(root: Path, executable: str) -> tuple[list[dict[st
                 return message
         return None
 
-    response: dict[str, object] | None = None
+    next_id = 1
+
+    def request(method: str, params: dict[str, object], *, timeout: float) -> dict[str, object]:
+        nonlocal next_id
+        identifier = next_id
+        next_id += 1
+        send({"method": method, "id": identifier, "params": params})
+        response = receive(identifier, timeout)
+        if response is None or not isinstance(result := response.get("result"), dict):
+            raise CodexProtocolError("O App Server não retornou o catálogo de modelos.")
+        return result
+
     try:
         send({"method": "initialize", "id": 0, "params": {"clientInfo": {"name": "onmyoji_setup", "title": "Onmyōji Setup", "version": "1"}}})
-        if receive(0) is None:
-            return None, "O App Server não confirmou a inicialização em 30 segundos."
+        initialization = receive(0, 30)
+        if initialization is None or not isinstance(initialization.get("result"), dict):
+            return None, "O App Server do Codex não confirmou a inicialização."
         send({"method": "initialized", "params": {}})
-        send({"method": "model/list", "id": 1, "params": {"limit": 100, "includeHidden": False}})
-        response = receive(1)
+        models = fetch_models(request, timeout=30)
+    except CodexProtocolError as error:
+        return None, str(error)
+    except OSError:
+        return None, "A comunicação com o App Server do Codex foi interrompida."
     finally:
-        process.stdin.close()
+        with suppress(OSError):
+            process.stdin.close()
         if process.poll() is None:
             process.terminate()
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             process.kill()
-    if not response or not isinstance(response.get("result"), dict):
-        return None, "O App Server não retornou o catálogo de modelos. Atualize o Codex-CLI e tente novamente."
-    data = response["result"].get("data")
-    if not isinstance(data, list):
-        return None, "O App Server retornou um catálogo de modelos inválido."
-    catalog: list[dict[str, object]] = []
-    for entry in data:
-        if not isinstance(entry, dict) or entry.get("hidden") is True:
-            continue
-        model = dict(entry)
-        if model_identifier(model) and reasoning_efforts_for_model(model):
-            catalog.append(model)
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=5)
+    catalog = [model for model in models if reasoning_efforts_for_model(model)]
     if not catalog:
         return None, "A conta não possui modelos configuráveis visíveis no catálogo do Codex."
     return catalog, f"{len(catalog)} modelo(s) disponível(is) para a conta atual."
