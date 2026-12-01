@@ -287,7 +287,8 @@ def test_connectors_start_after_activation_keep_independent_state_and_mark_binar
     binary = ["first-cloudflared"]
     for module in ("service", "connectors"):
         monkeypatch.setattr(f"onmyoji_daemon.cloudflare_tunnel.management.{module}.executable_status",
-                            lambda _catalog: {"cloudflared_executable": binary[0], "cloudflared_available": True, "managed_version": ""})
+                            lambda _catalog: {"cloudflared_executable": "cloudflared", "cloudflared_resolved": binary[0],
+                                              "cloudflared_available": True, "managed_version": ""})
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.TunnelProcess", FakeProcess)
     _save(service.catalog, "tunnel", alias="outro", account="empresa", name="akuma-outro")
     operation(service, "start-connector", tunnel="painel", confirm=True)
