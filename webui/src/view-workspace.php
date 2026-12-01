@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 ?>
 <div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '"' : '' ?>>
+<?php
+if ($message !== null) {
+    $refresh = ($message['retry'] ?? false) === true;
+    renderPortalMessage(
+        $message['kind'], $message['text'], $refresh ? 'update:refresh' : '',
+        retry: $refresh ? 'form-update:refresh-controls' : ''
+    );
+}
+?>
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
@@ -15,18 +24,17 @@ declare(strict_types=1);
     <?php endif; ?>
 </div>
 
-<?php if ($message !== null) : ?>
-    <?php if ($section === 'cloudflare') : ?>
-        <span hidden data-portal-message="<?= $escape($message['kind']) ?>"><?= $escape($message['text']) ?></span>
-    <?php else : ?>
-        <?php $renderNotice($message, true); ?>
-    <?php endif; ?>
-<?php endif; ?>
 <?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
 <?php if ($hasSettingsPanel) : ?>
     <div id="portal-settings-panel" data-portal-fragment="portal-settings-panel">
     <?php if ($updateNotice !== null) : ?>
-        <?php $renderNotice($updateNotice, false); ?>
+        <?php
+        $refresh = ($updateNotice['retry'] ?? false) === true;
+        renderPortalMessage(
+            $updateNotice['kind'], $updateNotice['text'], $refresh ? 'update:refresh' : 'update:status',
+            retry: $refresh ? 'form-update:refresh-controls' : ''
+        );
+        ?>
     <?php endif; ?>
 <?php endif; ?>
 

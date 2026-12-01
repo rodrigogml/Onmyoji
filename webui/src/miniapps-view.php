@@ -14,7 +14,12 @@ $miniAppsChecks = $cloudflareResults['diagnose']['checks'] ?? [];
 $miniAppsRevision = $cloudflareState['revision'] ?? '';
 $miniAppsUrl = $sectionUrl('mini-apps');
 $miniAppsCloudflareUrl = $sectionUrl('cloudflare');
-$miniAppsError = $cloudflareState['error'] ?? $cloudflareState['configuration_issue']['message'] ?? $cloudflareState['catalog_issue']['message'] ?? '';
+$miniAppsErrors = array_unique([
+    'status' => $cloudflareState['error'] ?? '',
+    'configuration' => $cloudflareState['configuration_issue']['message'] ?? '',
+    'catalog' => $cloudflareState['catalog_issue']['message'] ?? '',
+    'tunnel' => $miniAppsTunnel['last_error'] ?? '',
+]);
 $miniAppsIsProvisioned = ($miniAppsTunnel['provisioned'] ?? false) === true;
 $miniAppsCanInspect = $miniAppsRevision !== '' && ($cloudflareState['daemon_running'] ?? false)
     && ($miniAppsTunnel['configured'] ?? false) && ($miniAppsTunnel['cloudflared_available'] ?? false);
@@ -60,11 +65,9 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
         <?= $icon('activity') ?>
         <h2 id="miniapps-status-title">Publicação das Mini Apps</h2>
     </header>
-    <?php if ($miniAppsError !== '') : ?>
-        <div class="cloudflare-block">
-            <p class="cloudflare-help" role="alert"><?= $escape($miniAppsError) ?></p>
-        </div>
-    <?php endif; ?>
+    <?php foreach ($miniAppsErrors as $source => $error) : ?>
+        <?php renderPortalMessage('error', $error, 'mini-apps:' . $source); ?>
+    <?php endforeach; ?>
     <?php $miniAppsRows([
         'Hostname público' => ($miniAppsSettings['hostname'] ?? '') ?: 'A configurar',
         'Gateway HTTPS' => ($miniAppsGateway['ready'] ?? false) ? 'Pronto' : 'Aguardando',
@@ -81,9 +84,6 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
         },
         'Origem' => ($miniAppsTunnel['ingress_ready'] ?? false) ? 'Confirmada' : 'Aguardando confirmação',
     ]); ?>
-    <?php if (!empty($miniAppsTunnel['last_error'])) : ?>
-        <div class="cloudflare-block"><p class="cloudflare-help" role="status"><?= $escape($miniAppsTunnel['last_error']) ?></p></div>
-    <?php endif; ?>
 </section>
 
 <section class="panel cloudflare-panel" id="miniapps-bind" data-portal-fragment="miniapps-bind" aria-labelledby="miniapps-bind-title">
@@ -200,7 +200,7 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
         $miniAppsIsExisting = ($miniAppsPreview['status'] ?? '') === 'existing';
         $miniAppsPreviewId = $miniAppsIsExisting ? ($miniAppsPreview['preview_id'] ?? '') : ($miniAppsPublicationOp['operation_id'] ?? '');
         ?>
-        <div class="cloudflare-block" role="status">
+        <div class="cloudflare-block">
             <h3><?= $miniAppsIsExisting ? 'Publicação existente' : 'Nova publicação' ?></h3>
             <?php $miniAppsRows(array_merge([
                 'Hostname público' => $miniAppsPreview['hostname'] ?? '',
@@ -260,16 +260,10 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
     <?php foreach (array_reverse($miniAppsOperations, true) as $action => $operation) : ?>
         <div class="cloudflare-block">
             <h3><?= $escape($miniAppsOperationLabels[$action]) ?></h3>
-            <p class="cloudflare-help" role="<?= !empty($operation['error']) ? 'alert' : 'status' ?>">
-                <?= $escape($miniAppsStateLabel($operation['state'])) ?>
-                <?php if (!empty($operation['error'])) : ?>
-                    · <?= $escape($operation['error']) ?>
-                <?php elseif (!empty($operation['progress']) && $operation['state'] !== 'succeeded') : ?>
-                    · <?= $escape($operation['progress']) ?>
-                <?php endif; ?>
-            </p>
+            <p class="cloudflare-help"><?= $escape($miniAppsStateLabel($operation['state'])) ?></p>
             <?php if (in_array($operation['state'], ['queued', 'running'], true)) : ?>
-                <form method="post" action="<?= $escape($miniAppsUrl) ?>" data-portal-form data-portal-poll>
+                <form method="post" action="<?= $escape($miniAppsUrl) ?>" data-portal-form data-portal-poll
+                      data-portal-notification-key="mini-apps:<?= $escape($action) ?>">
                     <?php $miniAppsForm('operation_status'); ?>
                     <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
                     <button class="primary-button cloudflare-secondary-button" type="submit">Atualizar estado</button>

@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 
+from tests.web_chromium import run_browser_check
 from tests.web_admin_http import ADMIN, PASSWORD, create_admin, csrf_from, new_browser, open_panel, sign_in, wait_for_panel
 
 
@@ -49,6 +50,13 @@ def test_panel_requires_installer_provisioning_and_protects_requests(panel):
         assert status == 503
         assert "Crie a conta de administrador" in page
         assert open_panel(browser, url, "/?auth=entrar", {"username": ADMIN, "password": PASSWORD})[0] == 503
+        account = root / "configs/web-ui/admin-auth.json"
+        account.parent.mkdir(parents=True, exist_ok=True)
+        account.write_text("inválido", encoding="utf-8")
+        status, _, unavailable = open_panel(browser, url, "/?auth=entrar")
+        assert status == 503 and 'data-portal-message="error"' in unavailable
+        assert 'href="/?auth=entrar">Verificar novamente' in unavailable
+        account.unlink()
         create_admin(php, root)
         status, headers, page = open_panel(browser, url, "/?section=git")
         assert status == 401
@@ -56,13 +64,73 @@ def test_panel_requires_installer_provisioning_and_protects_requests(panel):
         assert "Atualização do sistema" not in page
         assert headers.get("WWW-Authenticate") is None
         token = csrf_from(page)
-        assert open_panel(browser, url, "/?auth=entrar", {"csrf": "invalid", "username": ADMIN, "password": PASSWORD})[0] == 403
+        status, _, expired = open_panel(browser, url, "/?auth=entrar", {"csrf": "invalid", "username": ADMIN, "password": PASSWORD})
+        assert status == 403 and 'data-portal-message="error"' in expired
+        assert "Sessão inválida" in expired and "Manter conectado neste dispositivo" in expired
         status, _, page = open_panel(browser, url, "/?auth=entrar", {"csrf": token, "username": ADMIN, "password": "incorrect"})
         assert status == 401
         assert "Usuário ou senha inválidos" in page
+        assert 'data-portal-message="error"' in page and 'data-portal-standalone' in page
+        assert "admin-login-error" not in page
         headers = {"Accept": "application/json"}
         status, response_headers, body = open_panel(browser, url, "/?section=git", {"action": "update:apply"}, headers=headers)
         assert status == 401 and "application/json" in response_headers["Content-Type"] and '"ok":false' in body
+
+
+def test_authenticated_form_rejections_keep_the_page_and_error_status(panel):
+    php, root, url, start = panel
+    create_admin(php, root)
+    browser, _ = new_browser()
+    with start() as server:
+        csrf = csrf_from(sign_in(browser, url, server=server))
+        for fields, expected_status in [
+            ({"csrf": "invalido", "action": "update:apply"}, 403),
+            ({"csrf": csrf}, 400),
+            ({"csrf": csrf, "revision": "", "action": "inexistente"}, 400),
+        ]:
+            status, _, page = open_panel(browser, url, "/?section=git", fields)
+            assert status == expected_status
+            assert 'data-portal-message="error"' in page and 'data-portal-view="git"' in page
+            assert 'id="form-update:refresh-controls"' in page
+
+
+def test_standalone_login_error_can_be_dismissed_without_moving_the_form(panel):
+    php, root, url, start = panel
+    create_admin(php, root)
+    browser, cookies = new_browser()
+    with start() as server:
+        wait_for_panel(browser, url, server)
+        run_browser_check(root, url, cookies, r"""
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: true});
+    await command('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+    await command('Page.navigate', {url: base + '/?auth=entrar'});
+    await waitFor("document.querySelector('#admin-username')", 'O login não abriu.');
+    await evaluate("document.querySelector('.admin-login form').requestSubmit()");
+    await waitFor("document.querySelector('[role=alert]')?.textContent.includes('Preencha') && document.activeElement.id === 'admin-username'",
+        'O campo obrigatório não recebeu foco e notificação.');
+    const accessible = await evaluate(`(() => {
+        const item = document.querySelector('#portal-notifications [data-portal-notification]');
+        item.querySelector('button[data-portal-notification-close]').focus();
+        const box = item.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && getComputedStyle(item).animationName === 'none';
+    })()`);
+    if (!accessible) throw new Error('A notificação não respeitou a largura móvel ou a preferência de movimento.');
+    await command('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r'});
+    await command('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13});
+    await waitFor("!document.querySelector('#portal-notifications [role=alert]') && document.activeElement.id === 'admin-username'",
+        'O fechamento pelo teclado não devolveu o foco ao campo obrigatório.');
+    await evaluate(`document.querySelector('#admin-username').value='teste';
+        document.querySelector('#admin-password').value='incorreta';
+        document.querySelector('.admin-login form').requestSubmit();`);
+    await waitFor("document.querySelector('#portal-notifications [role=alert]')", 'A falha de login não abriu a notificação.');
+    const stable = await evaluate(`(() => {
+        const form = document.querySelector('.admin-login form');
+        const y = form.getBoundingClientRect().y;
+        document.querySelector('#portal-notifications [role=alert] p').click();
+        return !document.querySelector('#portal-notifications [role=alert]') && form.getBoundingClientRect().y === y;
+    })()`);
+    if (!stable) throw new Error('Dispensar a notificação alterou o formulário de login.');
+""")
 
 
 def test_remembered_logins_survive_restart_independently_and_logout_revokes_only_one(panel):

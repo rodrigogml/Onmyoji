@@ -188,14 +188,14 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
     <?php
     $inspectionAction = 'cloudflare:inspect_binary';
     if ($binaryInspection !== null && $selectable === []) {
-        $cloudflareNotify('warning', 'Nenhum executável disponível para seleção.', 'cloudflare-binary-none', $inspectionAction);
+        renderPortalMessage('warning', 'Nenhum executável disponível para seleção.', 'cloudflare-binary-none', $inspectionAction);
     }
     foreach ($binaryInspection['errors'] ?? [] as $error) {
         $message = $error['executable'] . ' · ' . $error['message'];
-        $cloudflareNotify('warning', $message, 'cloudflare-binary-' . hash('sha256', $message), $inspectionAction);
+        renderPortalMessage('warning', $message, 'cloudflare-binary-' . hash('sha256', $message), $inspectionAction);
     }
     if (!empty($binaryInspection['latest_error'])) {
-        $cloudflareNotify('warning', $binaryInspection['latest_error'], 'cloudflare-binary-release', $inspectionAction);
+        renderPortalMessage('warning', $binaryInspection['latest_error'], 'cloudflare-binary-release', $inspectionAction);
     }
     $renderBinaryConfirmation(
         'cloudflare-use-binary-confirmation', 'cloudflare-select-binary',

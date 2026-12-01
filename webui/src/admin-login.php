@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/notifications.php';
+
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
 <!doctype html>
@@ -12,9 +14,11 @@ $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOT
     <meta name="theme-color" content="#0b101c">
     <title>Acesso administrativo · Onmyōji</title>
     <link rel="stylesheet" href="/assets/app.css">
+    <link rel="stylesheet" href="/assets/portal-notifications.css">
+    <script type="module" src="/assets/portal-notifications.js"></script>
 </head>
 <body>
-<main class="admin-login">
+<main id="main-content" class="admin-login" tabindex="-1">
     <section class="panel admin-login-panel" aria-labelledby="admin-login-title">
         <div class="brand">
             <img src="/?asset=logo" alt="" width="48" height="48">
@@ -22,14 +26,13 @@ $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOT
         </div>
         <h1 id="admin-login-title">Acesso administrativo</h1>
         <?php if ($unavailable) : ?>
-            <p role="alert">A autenticação administrativa está indisponível. Verifique a configuração local da instância.</p>
+            <?php renderPortalMessage('error', 'A autenticação administrativa está indisponível. Verifique a configuração local da instância.', 'admin:login'); ?>
+            <a class="primary-button" href="/?auth=entrar">Verificar novamente</a>
         <?php elseif (!$configured) : ?>
             <p>Crie a conta de administrador no assistente web, na máquina do Shikigami.</p>
             <p>Na raiz da instância, execute <code>python -B webui/start_setup.py</code>.</p>
         <?php else : ?>
-            <?php if ($loginError !== '') : ?>
-                <p class="admin-login-error" role="alert"><?= $escape($loginError) ?></p>
-            <?php endif; ?>
+            <?php renderPortalMessage('error', $loginError, 'admin:login'); ?>
             <form method="post" action="/?auth=entrar">
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <label for="admin-username">Usuário</label>
@@ -45,5 +48,6 @@ $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOT
         <?php endif; ?>
     </section>
 </main>
+<?php renderPortalNotificationStack(true); ?>
 </body>
 </html>

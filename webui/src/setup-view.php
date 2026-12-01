@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/notifications.php';
+
 $escape = static fn (mixed $value): string => htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $labels = initialSetupLabels();
 $label = static fn (string $value): string => $labels[$value] ?? $value;
@@ -56,18 +58,19 @@ $options = static function (array $values, string $selected) use ($escape, $labe
     <link rel="icon" type="image/png" href="/setup.php?logo=1">
     <link rel="stylesheet" href="/assets/app.css">
     <link rel="stylesheet" href="/assets/setup.css">
-    <script src="/assets/setup.js" defer></script>
+    <link rel="stylesheet" href="/assets/portal-notifications.css">
+    <script type="module" src="/assets/setup.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
-<header class="app-header setup-header">
+<header class="topbar setup-header">
     <div class="brand">
         <img src="/setup.php?logo=1" width="40" height="40" alt="">
         <span>Onmyōji</span>
     </div>
     <span class="header-version">Configuração inicial</span>
 </header>
-<main id="main-content" class="setup-main">
+<main id="main-content" class="setup-main" tabindex="-1">
     <h1><?= $escape($title) ?></h1>
     <?php if (!$accountRequired && in_array($status, ['pending', 'installed'], true) && $outcome === '') : ?>
         <dl class="setup-instance">
@@ -84,10 +87,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
             <?php endforeach; ?>
         </ol>
     <?php endif; ?>
-    <?php if ($message !== '') : ?>
-        <p class="setup-notice setup-notice-error" role="alert"><?= $escape($message) ?></p>
-    <?php endif; ?>
-    <p class="setup-notice setup-busy" data-setup-progress role="status" hidden></p>
+    <?php renderPortalMessage('error', $message, 'setup:form'); ?>
     <section class="setup-card" aria-labelledby="step-title">
         <?php if ($outcome !== '') : ?>
             <?php if ($outcome === 'installed') : ?>
@@ -102,8 +102,9 @@ $options = static function (array $values, string $selected) use ($escape, $labe
             <?php endif; ?>
         <?php elseif ($accountRequired) : ?>
             <?php if ($accountUnavailable) : ?>
-                <h2 id="step-title">Conta administrativa indisponível</h2>
-                <p>O assistente não conseguiu confirmar o estado da conta. Revise as permissões e a configuração local antes de continuar.</p>
+                <h2 id="step-title">Configuração da conta</h2>
+                <?php renderPortalMessage('error', 'Conta administrativa indisponível. Revise as permissões e a configuração local antes de continuar.', 'setup:account'); ?>
+                <a class="setup-button" href="/setup.php">Verificar novamente</a>
             <?php else : ?>
                 <h2 id="step-title">Crie a conta do painel</h2>
                 <p>Use estas credenciais para entrar no painel da instância depois do setup.</p>
@@ -140,7 +141,9 @@ $options = static function (array $values, string $selected) use ($escape, $labe
             </form>
         <?php elseif ($status === 'terminal_required' || $status === '') : ?>
             <h2 id="step-title">Estado da instância</h2>
-            <p><?= $escape($inspect['message'] ?? 'O assistente não conseguiu confirmar se a instância está pronta para configuração.') ?></p>
+            <?php if ($message === '') : ?>
+                <?php renderPortalMessage($status === 'terminal_required' ? 'warning' : 'error', $inspect['message'] ?? 'O assistente não conseguiu confirmar se a instância está pronta para configuração.', 'setup:inspect'); ?>
+            <?php endif; ?>
             <form method="post" action="/setup.php" class="setup-actions">
                 <?php $hidden(); ?>
                 <button class="setup-button" type="submit" name="action" value="refresh">Verificar novamente</button>
@@ -148,11 +151,20 @@ $options = static function (array $values, string $selected) use ($escape, $labe
         <?php elseif ($step === 'environment') : ?>
             <h2 id="step-title">Ambiente de execução</h2>
             <p>Este assistente usa a conta que abriu o bootstrap. Para escolher uma conta Linux dedicada, continue no console.</p>
-            <?php if ($job !== null) : ?>
-                <section class="setup-job<?= $jobStatus === 'succeeded' ? ' setup-job-success' : '' ?>" aria-labelledby="job-title"
-                    <?= $activeJob ? 'data-setup-job' : '' ?>>
+            <?php
+            if ($job !== null && $announceJob) {
+                $jobKind = match ($jobStatus) {
+                    'succeeded' => 'success',
+                    'cancelled' => 'info',
+                    'failed', 'expired' => 'error',
+                    default => 'pending',
+                };
+                renderPortalMessage($jobKind, $job['message'], 'setup:job');
+            }
+            ?>
+            <?php if ($activeJob) : ?>
+                <section class="setup-job" aria-labelledby="job-title" data-setup-job>
                     <h3 id="job-title"><?= $job['kind'] === 'install' ? 'Instalação do Codex CLI' : 'Login no Codex' ?></h3>
-                    <p data-job-message role="status"><?= $escape($job['message']) ?></p>
                     <div class="setup-device" data-device<?= $awaitingAuthorization ? '' : ' hidden' ?>>
                         <p>Abra a página da OpenAI e informe o código temporário abaixo.</p>
                         <p class="setup-device-actions">
@@ -162,14 +174,11 @@ $options = static function (array $values, string $selected) use ($escape, $labe
                                 target="_blank" rel="noopener noreferrer">Abrir autorização da OpenAI</a>
                         </p>
                     </div>
-                    <?php if ($activeJob) : ?>
-                        <p data-job-poll-error class="setup-hint" hidden>A atualização automática está indisponível. Use Verificar status.</p>
-                        <form method="post" action="/setup.php" class="setup-actions">
-                            <?php $hidden(); ?>
-                            <button class="setup-button" type="submit" name="action" value="job_check">Verificar status</button>
-                            <button class="setup-button" type="submit" name="action" value="job_cancel">Cancelar operação</button>
-                        </form>
-                    <?php endif; ?>
+                    <form method="post" action="/setup.php" class="setup-actions">
+                        <?php $hidden(); ?>
+                        <button class="setup-button" type="submit" name="action" value="job_check">Verificar status</button>
+                        <button class="setup-button" type="submit" name="action" value="job_cancel">Cancelar operação</button>
+                    </form>
                 </section>
             <?php endif; ?>
             <?php if (!$activeJob) : ?>
@@ -299,5 +308,6 @@ $options = static function (array $values, string $selected) use ($escape, $labe
         </form>
     <?php endif; ?>
 </main>
+<?php renderPortalNotificationStack(true); ?>
 </body>
 </html>

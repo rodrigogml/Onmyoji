@@ -2,16 +2,12 @@
 
 declare(strict_types=1);
 
-$management = $cloudflareState['management'] ?? [];
-$catalogRevision = isset($management['revision']) ? (string) $management['revision'] : '';
-$daemonRunning = ($cloudflareState['daemon_running'] ?? false) === true;
 $accounts = $management['accounts'] ?? [];
 $zones = $management['zones'] ?? [];
 $hostnames = $management['hostnames'] ?? [];
 $routesByHostname = array_column($management['routes'] ?? [], null, 'hostname');
 $zonesByAlias = array_column($zones, null, 'alias');
 $gatewayHostname = $management['gateway']['hostname'] ?? $cloudflareState['settings']['hostname'] ?? '';
-$vaultProfiles = $cloudflareState['vault_profiles'] ?? [];
 $accountsUrl = $cloudflareUrl('contas');
 $accessChecks = $cloudflareResults['diagnose_access']['result']['checks'] ?? [];
 $canIncludeAccount = $catalogRevision !== '' && $vaultProfiles !== [];
@@ -100,15 +96,6 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
         <?= $icon('vault') ?>
         <h2 id="cloudflare-accounts-title">Contas</h2>
     </header>
-    <?php
-    if (!empty($management['error']) || $catalogRevision === '') {
-        $cloudflareContext('Catálogo indisponível', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.');
-    } elseif ($vaultProfiles === []) {
-        $cloudflareContext('Perfil KeePass necessário', 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.');
-    } elseif (!$daemonRunning) {
-        $cloudflareContext('Daemon parado', 'Inicie o daemon para executar operações Cloudflare.');
-    }
-    ?>
     <div class="cloudflare-block">
         <p class="cloudflare-help">
             <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"
@@ -191,7 +178,6 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
         <section class="cloudflare-block cloudflare-account-override" data-cloudflare-account-override hidden
                  aria-labelledby="cloudflare-account-override-title">
             <h3 id="cloudflare-account-override-title">Salvar sem validar o acesso?</h3>
-            <p class="cloudflare-help" id="cloudflare-account-override-reason" data-cloudflare-account-override-reason></p>
         </section>
     </div>
     <footer class="form-footer" data-cloudflare-account-actions>
@@ -204,8 +190,7 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
                 name="action" value="cloudflare:save_account" data-portal-pending="Salvando conta Cloudflare…">Salvar conta</button>
     </footer>
     <footer class="form-footer" data-cloudflare-account-override-actions hidden>
-        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-override-cancel
-                aria-describedby="cloudflare-account-override-reason">Cancelar</button>
+        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-override-cancel>Cancelar</button>
         <button class="primary-button" type="button" data-cloudflare-account-override-submit>Salvar mesmo assim</button>
     </footer>
 </dialog>

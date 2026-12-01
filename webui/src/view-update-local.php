@@ -22,7 +22,7 @@ $updateChangeLabel = static fn (string $flag): string => match ($flag) {
         <h2 id="update-local-title"><?= $escape($form['title']) ?></h2>
     </header>
     <?php if (!$updateReadOnly) : ?>
-        <div class="form-fields">Há alterações locais para revisar antes de atualizar.</div>
+        <div class="form-fields">Arquivos com alterações locais: <?= count($update['localChanges']) ?></div>
     <?php endif; ?>
     <footer class="form-footer">
         <button class="primary-button" id="update-local-review-trigger" type="button" data-portal-show-dialog="update-local-review"

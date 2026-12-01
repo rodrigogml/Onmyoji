@@ -33,10 +33,12 @@ import { showPortalNotification } from './portal-notifications.js';
         actions.hidden = Boolean(confirmation);
         pane.hidden = !confirmation;
         overrideActions.hidden = !confirmation;
-        pane.querySelector('[data-cloudflare-account-override-reason]').textContent = confirmation?.reason ?? '';
         if (dialog.open) {
             const focus = confirmation ? overrideActions.querySelector('[data-cloudflare-account-override-cancel]') : save;
             focus.focus({ preventScroll: true });
+            showPortalNotification(confirmation ? { kind: 'warning', text: confirmation.reason } : null, {
+                dialog, key: 'cloudflare-credential-confirmation', toFocus: focus,
+            });
         }
         return save;
     }

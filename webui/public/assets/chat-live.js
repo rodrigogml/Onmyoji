@@ -2,7 +2,8 @@ import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-for
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
-import { bindCatalogueMode, bindChatNotice, bindConversationLifecycle, bindConversationMenu, bindModelPreferences } from './chat-menu.js';
+import { notifyChat } from './chat-notifications.js';
+import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -10,7 +11,6 @@ export function initializeChat(chat) {
     bindCodeCopy(chat);
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const catalogue = chat.querySelector('[data-chat-live-catalogue]');
-    const catalogueFeedback = chat.querySelector('[data-chat-live-catalogue-feedback]');
     const recentTitle = chat.querySelector('[data-chat-live-recent-title]');
     const lists = {
         pinned: chat.querySelector('[data-chat-live-list="pinned"]'),
@@ -26,7 +26,6 @@ export function initializeChat(chat) {
     const historyActions = chat.querySelector('[data-chat-live-history-actions]');
     const older = chat.querySelector('[data-chat-live-older]');
     const latest = chat.querySelector('[data-chat-live-latest]');
-    const feedback = chat.querySelector('[data-chat-live-feedback]');
     const form = chat.querySelector('[data-chat-composer]');
     const input = form.querySelector('[data-chat-input]');
     const resizeComposer = bindComposerSize(input);
@@ -39,14 +38,12 @@ export function initializeChat(chat) {
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
-    const archivedNotice = chat.querySelector('[data-chat-archived-notice]');
-    const notify = bindChatNotice(chat);
+    const restoreArchived = chat.querySelector('[data-chat-restore-archived]');
     const activityToggle = chat.querySelector('[data-chat-activity-toggle]');
     const voiceReplies = chat.querySelector('[data-chat-voice-replies]');
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
     const renameInput = chat.querySelector('[data-chat-rename-input]');
-    const renameFeedback = chat.querySelector('[data-chat-rename-feedback]');
     const renameSave = chat.querySelector('[data-chat-rename-save]');
     const renameCancel = chat.querySelector('[data-chat-rename-cancel]');
     const media = matchMedia('(max-width: 820px)');
@@ -118,16 +115,15 @@ export function initializeChat(chat) {
         return 'Gateway Web indisponível.';
     }
 
-    function setFeedback(text = '', source = '', error = false) {
+    function setFeedback(text = '', source = '', kind = 'info') {
+        const passive = (source === 'list' || source === 'history') && (feedbackSource === 'list' || feedbackSource === 'history');
         feedbackSource = source;
-        feedback.dataset.kind = error ? 'error' : 'status';
-        feedback.hidden = !text;
-        feedback.textContent = text;
+        notifyChat(source === 'list' ? search : input, { kind, text }, { key: 'chat-feedback', passive });
     }
 
-    function setSendFeedback(thread, text = '', source = 'send', error = false) {
-        thread.sendFeedback = text ? { text, source, error } : null;
-        if (thread === active) setFeedback(text, text ? source : '', error);
+    function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
+        thread.sendFeedback = text ? { text, source, kind, shown: thread === active } : null;
+        if (thread === active) setFeedback(text, text ? source : '', kind);
     }
 
     function toggleRetry(enabled) {
@@ -257,9 +253,13 @@ export function initializeChat(chat) {
         const isArchived = active?.record.archived === true;
         const waitingSync = active?.record.sync_pending === true;
         form.hidden = isArchived || (archivedCatalogue && !active);
-        archivedNotice.hidden = !isArchived && !waitingSync;
-        archivedNotice.textContent = isArchived ? 'Conversa arquivada. Restaure para enviar mensagens.'
-            : 'Sincronizando a conversa com o Codex…';
+        restoreArchived.hidden = !isArchived;
+        restoreArchived.disabled = Boolean(active?.mutating);
+        const placeholder = waitingSync ? 'Sincronizando a conversa com o Codex…' : 'Mensagem…';
+        if (input.placeholder !== placeholder) {
+            input.placeholder = placeholder;
+            notifyChat(input, waitingSync ? { kind: 'info', text: placeholder } : null, { key: 'chat-sync' });
+        }
         resizeComposer();
         create.hidden = archivedCatalogue;
         create.disabled = !connected || loadingList || creating;
@@ -443,7 +443,10 @@ export function initializeChat(chat) {
 
     function rememberThread(thread, navigate) {
         closeConversationMenu();
-        if (active && active !== thread) saveAnchor();
+        if (active !== thread) {
+            if (active) saveAnchor();
+            setFeedback();
+        }
         active = thread;
         void attachments.primeCapabilities(thread).catch(() => {});
         writeStorage(selectionKey(Boolean(thread.record.archived)), thread.id);
@@ -456,7 +459,10 @@ export function initializeChat(chat) {
         attachments.renderDraft(thread);
         syncControls();
         const notice = thread.sendFeedback;
-        setFeedback(notice?.text, notice?.source, notice?.error);
+        if (notice && (!notice.shown || notice.kind === 'pending')) {
+            setFeedback(notice.text, notice.source, notice.kind);
+            notice.shown = true;
+        }
         if (navigate) showPanel('messages');
         renderHistory(thread, thread.scroll === undefined ? 'end' : 'preserve');
         if (thread.scroll !== undefined) timeline.scrollTop = thread.scroll;
@@ -573,7 +579,7 @@ export function initializeChat(chat) {
             thread.failures = (thread.failures ?? 0) + 1;
             thread.pollAfter = Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, thread.failures)));
             if (thread === active && feedbackSource !== 'send') {
-                setFeedback(connectionMessage(error), 'history', true);
+                setFeedback(connectionMessage(error), 'history', 'error');
                 toggleRetry(true);
             }
         } finally {
@@ -631,7 +637,7 @@ export function initializeChat(chat) {
                 renderHistory(thread, 'end');
             }
         } catch (error) {
-            if (thread === active) setFeedback(connectionMessage(error), 'history', true);
+            if (thread === active) setFeedback(connectionMessage(error), 'history', 'error');
         } finally {
             thread.loading = thread.loadingLatest = false;
             syncControls();
@@ -650,18 +656,12 @@ export function initializeChat(chat) {
             applyHistoryPage(thread, page, 'older');
             if (thread === active) renderHistory(thread, 'preserve');
         } catch (error) {
-            if (thread === active) setFeedback(connectionMessage(error), 'history', true);
+            if (thread === active) setFeedback(connectionMessage(error), 'history', 'error');
         } finally {
             thread.loadingOlder = false;
             syncControls();
             if (historyActions.hidden && document.activeElement === older) timeline.focus({ preventScroll: true });
         }
-    }
-
-    function catalogueNotice(text = '', isError = false) {
-        catalogueFeedback.textContent = text;
-        catalogueFeedback.hidden = !text;
-        catalogueFeedback.dataset.kind = isError ? 'error' : 'status';
     }
 
     async function restoreThread(requestNumber) {
@@ -676,7 +676,7 @@ export function initializeChat(chat) {
                 selected.prefetched = page;
             } catch (error) {
                 if (error.status !== 404) {
-                    setFeedback(connectionMessage(error), 'history', true);
+                    setFeedback(connectionMessage(error), 'history', 'error');
                     toggleRetry(true);
                     return;
                 }
@@ -718,7 +718,6 @@ export function initializeChat(chat) {
         catalogueQuery = '';
         loadedList = false;
         search.value = '';
-        catalogueNotice();
         listEmpty.hidden = false;
         listEmpty.textContent = 'Carregando conversas…';
         clearSelection();
@@ -760,7 +759,6 @@ export function initializeChat(chat) {
             catalogueFailures = 0;
             catalogueReconnectAt = Infinity;
             loadedList = true;
-            catalogueNotice();
             if (feedbackSource === 'list') setFeedback();
             if (feedbackSource !== 'history') toggleRetry(false);
             renderCatalogue();
@@ -777,8 +775,7 @@ export function initializeChat(chat) {
                 listEmpty.hidden = true;
                 showPanel('threads', false);
             }
-            catalogueNotice(connectionMessage(error), true);
-            setFeedback(connectionMessage(error), 'list', true);
+            setFeedback(connectionMessage(error), 'list', 'error');
             toggleRetry(true);
         } finally {
             if (requestNumber === catalogueRequest) {
@@ -806,8 +803,7 @@ export function initializeChat(chat) {
             void loadConversations({ preserve: true });
         } catch (error) {
             const message = 'Criação sem confirmação. Atualize a lista de conversas.';
-            catalogueNotice(message, true);
-            setFeedback(message, 'list', true);
+            setFeedback(message, 'list', 'error');
             toggleRetry(true);
         } finally {
             creating = false;
@@ -843,15 +839,15 @@ export function initializeChat(chat) {
             const message = error.code === 'revision_conflict'
                 ? 'A conversa foi alterada. Confira e tente fixar ou desafixar novamente.'
                 : connectionMessage(error);
-            catalogueNotice(message, true);
+            notifyChat(thread.pin, { kind: error.code === 'revision_conflict' ? 'warning' : 'error', text: message },
+                { key: 'chat-pin' });
         } finally {
             if (restoreFocus && thread.pin.isConnected) thread.pin.focus({ preventScroll: true });
         }
     }
 
-    function renameNotice(text = '') {
-        renameFeedback.textContent = text;
-        renameFeedback.hidden = !text;
+    function renameNotice(text = '', kind = 'error') {
+        notifyChat(renameInput, { kind, text }, { key: 'chat-rename', dialog: renameDialog });
     }
 
     async function saveTitle(event) {
@@ -859,6 +855,8 @@ export function initializeChat(chat) {
         if (!renameTarget || renameSave.disabled) return;
         const name = renameInput.value.trim();
         if (!name || [...name].length > 100) {
+            renameInput.setAttribute('aria-invalid', 'true');
+            renameInput.focus();
             renameNotice('Use de 1 a 100 caracteres para o título.');
             return;
         }
@@ -875,7 +873,7 @@ export function initializeChat(chat) {
             if (renameTarget?.thread === thread) {
                 if (error.code === 'revision_conflict') {
                     renameTarget.revision = thread.record.revision;
-                    renameNotice(`Título atual: ${thread.title}. Confira antes de salvar de novo.`);
+                    renameNotice(`Título atual: ${thread.title}. Confira antes de salvar de novo.`, 'warning');
                 } else renameNotice(connectionMessage(error));
             }
         } finally {
@@ -889,7 +887,7 @@ export function initializeChat(chat) {
         if (!active || active.mutating) return;
         renameTarget = { thread: active, revision: active.record.revision };
         renameInput.value = active.title;
-        renameNotice();
+        renameInput.removeAttribute('aria-invalid');
         renameDialog.showModal();
         renameInput.select();
     }
@@ -900,10 +898,12 @@ export function initializeChat(chat) {
         const visible = thread.record.show_activity !== true;
         try {
             await updateConversation(thread, { show_activity: visible });
-            if (thread === active) notify(visible ? 'Comentários do agente visíveis.' : 'Comentários do agente ocultos.');
+            if (thread === active) notifyChat(conversationMenu,
+                { kind: 'info', text: visible ? 'Comentários do agente visíveis.' : 'Comentários do agente ocultos.' },
+                { key: 'chat-activity' });
         } catch (error) {
             if (thread === active) setFeedback(error.code === 'revision_conflict'
-                ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error), 'preferences', true);
+                ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error), 'preferences', error.code === 'revision_conflict' ? 'warning' : 'error');
         } finally {
             if (thread === active) {
                 renderHistory(thread, 'preserve');
@@ -964,7 +964,9 @@ export function initializeChat(chat) {
         catalogueCursor = null;
         renderCatalogue();
         const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
-        notify(outcome === 'missing' ? 'A conversa não está mais disponível.' : messages[action]);
+        notifyChat(search, { kind: outcome === 'missing' ? 'warning' : 'success',
+            text: outcome === 'missing' ? 'A conversa não está mais disponível.' : messages[action] },
+            { key: 'chat-lifecycle' });
         void loadConversations({ preserve: true });
     }
 
@@ -1037,7 +1039,7 @@ export function initializeChat(chat) {
             thread.recheckLifecycle = true;
             const waiting = error.code === 'conversation_sync_pending';
             setSendFeedback(thread, waiting ? 'A sincronização com o Codex está em andamento. O rascunho foi preservado.'
-                : 'Conversa arquivada. Restaure para enviar mensagens.', 'lifecycle', true);
+                : 'Conversa arquivada. Restaure para enviar mensagens.', 'lifecycle', 'warning');
             return;
         }
         if (error.code === 'invalid_attachments') {
@@ -1045,7 +1047,7 @@ export function initializeChat(chat) {
             attachments.resetUploads(thread);
             forgetAttempt(thread);
             setSendFeedback(thread, expired ? 'Os arquivos preparados não estão mais disponíveis. Envie novamente para prepará-los.'
-                : 'Os anexos foram recusados. Revise os arquivos e tente novamente.', 'send', true);
+                : 'Os anexos foram recusados. Revise os arquivos e tente novamente.', 'send', 'error');
             return;
         }
         let failure = 'Envio sem confirmação. Para tentar o mesmo envio, mantenha o rascunho.';
@@ -1060,7 +1062,7 @@ export function initializeChat(chat) {
         else if (error.status === 429) failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
         else if (error.status === 503) failure = 'Gateway Web indisponível. Tente enviar novamente sem editar o rascunho.';
         else if (error.status === 401 || error.status === 403) failure = connectionMessage(error);
-        setSendFeedback(thread, failure, 'send', true);
+        setSendFeedback(thread, failure, 'send', 'error');
     }
 
     async function submitMessage(event) {
@@ -1074,11 +1076,11 @@ export function initializeChat(chat) {
         syncControls();
         try {
             const { attachmentIds, voiceNoteIds } = thread.uploadController
-                ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress), thread.uploadController.signal)
+                ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress, 'send', 'pending'), thread.uploadController.signal)
                 : { attachmentIds: [], voiceNoteIds: [] };
             thread.uploadController = null;
             syncControls();
-            setSendFeedback(thread, 'Enviando mensagem…');
+            setSendFeedback(thread, 'Enviando mensagem…', 'send', 'pending');
             const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode), text };
             if (replyMode === 'audio') payload.reply_mode = replyMode;
             if (attachmentIds.length) payload.attachment_ids = attachmentIds;
@@ -1113,23 +1115,23 @@ export function initializeChat(chat) {
 
     async function recoverDraft(thread, message) {
         if (thread.draft.trim() || thread.attachmentDraft.length) {
-            setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', true);
+            setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', 'warning');
             input.focus({ preventScroll: true });
             return;
         }
         thread.recoveringDraft = true;
         syncControls();
         try {
-            if (message.attachments?.length) setSendFeedback(thread, 'Recuperando os anexos da mensagem…');
+            if (message.attachments?.length) setSendFeedback(thread, 'Recuperando os anexos da mensagem…', 'send', 'pending');
             const { files, voiceNotes } = await attachments.recoverFiles(thread, message.attachments, message.voice_note_ids);
             if (thread.deleted || thread.record.archived) return;
             thread.draft = message.text;
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
-            setSendFeedback(thread, 'Mensagem recuperada no rascunho.');
+            setSendFeedback(thread, 'Mensagem recuperada no rascunho.', 'send', 'success');
             attachments.addFiles(thread, files, voiceNotes);
         } catch {
-            setSendFeedback(thread, 'Não foi possível recuperar os anexos. Tente novamente.', 'send', true);
+            setSendFeedback(thread, 'Não foi possível recuperar os anexos. Tente novamente.', 'send', 'error');
         } finally {
             thread.recoveringDraft = false;
             if (thread === active) {
@@ -1159,6 +1161,7 @@ export function initializeChat(chat) {
         if (message && !thread.sending && !thread.recoveringDraft && !thread.record.archived) void recoverDraft(thread, message);
     });
     for (const button of retry) button.addEventListener('click', () => {
+        setFeedback();
         void loadConversations({ preserve: true });
         void refreshHistory(active);
     });
@@ -1187,10 +1190,7 @@ export function initializeChat(chat) {
     });
     const openModel = bindModelPreferences(chat, {
         load: () => request('/api/conversations/options'),
-        save: async (thread, fields, revision) => {
-            await updateConversation(thread, fields, revision);
-            if (thread === active) setFeedback('Preferências de execução salvas.', 'preferences');
-        },
+        save: updateConversation,
         connectionMessage,
     });
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
@@ -1204,7 +1204,7 @@ export function initializeChat(chat) {
             if (thread.sendFeedback?.source === 'attachments') setSendFeedback(thread);
             if (thread === active) syncControls();
         },
-        draftFeedback: (thread, message) => setSendFeedback(thread, message, 'attachments', true),
+        draftFeedback: (thread, message, kind = 'error') => setSendFeedback(thread, message, 'attachments', kind),
     });
     const openLifecycle = bindConversationLifecycle(chat, { apply: applyLifecycle, completed: finishLifecycle, failure: lifecycleFailure });
     function chooseLifecycle(action) {
@@ -1220,12 +1220,17 @@ export function initializeChat(chat) {
             if (!active?.voiceAvailable || active.sending || active.record.archived) return;
             active.voiceRequested = !active.voiceRequested;
             writeStorage(`onmyoji.chat.voice.${active.id}`, active.voiceRequested ? 'audio' : null);
-            notify(active.voiceRequested ? 'Respostas em áudio ativadas.' : 'Respostas em áudio desativadas.');
+            notifyChat(conversationMenu, { kind: 'info', text: active.voiceRequested ? 'Respostas em áudio ativadas.' : 'Respostas em áudio desativadas.' },
+                { key: 'chat-voice' });
             syncControls();
         },
         archive: () => chooseLifecycle('archive'),
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),
+    });
+    restoreArchived.addEventListener('click', () => chooseLifecycle('restore'));
+    renameInput.addEventListener('input', () => {
+        if (renameInput.hasAttribute('aria-invalid')) notifyChat(renameInput, null, { key: 'chat-rename', dialog: renameDialog });
     });
     renameCancel.addEventListener('click', () => renameDialog.close());
     renameDialog.addEventListener('close', () => {

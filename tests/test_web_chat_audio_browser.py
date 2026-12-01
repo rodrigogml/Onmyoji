@@ -79,7 +79,7 @@ AUDIO_CHECK = r"""
     if (await evaluate('micCalls') !== 0) throw Error('A página pediu microfone sem ação do operador.');
     await select('Voz principal');
     await click(mic);
-    await waitFor(q('[data-chat-live-feedback]') + '.textContent.includes("microfone")', 'A recusa de permissão não foi informada.');
+    await waitFor(q('#portal-notifications') + '.textContent.includes("microfone")', 'A recusa de permissão não foi informada.');
     await evaluate("window.micMode = 'waiting'");
     await click(mic);
     await select('Outra conversa');

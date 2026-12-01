@@ -9,7 +9,7 @@ $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
 
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
-header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
@@ -118,12 +118,11 @@ if ($method === 'GET' && ($_GET['job'] ?? '') === '1') {
     exit;
 }
 
-if ($method === 'POST') {
-    $submittedCsrf = $_POST['csrf'] ?? null;
-    if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
-        http_response_code(403);
-        exit('Sessão inválida. Recarregue a página.');
-    }
+$submittedCsrf = $_POST['csrf'] ?? null;
+if ($method === 'POST' && (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf))) {
+    http_response_code(403);
+    $requestError = 'Sessão inválida. Recarregue a página.';
+} elseif ($method === 'POST') {
     if (!is_string($_POST['turn'] ?? null) || !hash_equals($turn, $_POST['turn'])) {
         $wizard['message'] = 'Esta página já mudou. Revise a etapa atual antes de tentar novamente.';
         initialSetupRedirect();
@@ -214,7 +213,7 @@ if ($method === 'POST') {
                 $wizard['step'] = 'model';
             } else {
                 $job = initialSetupJob($root, $directory, $action, $input);
-                unset($wizard['job_status']);
+                unset($wizard['job_status'], $wizard['announced_job']);
                 initialSetupSyncJob($wizard, $job);
             }
         } elseif ($action === 'model' && $step === 'model') {
@@ -282,7 +281,7 @@ if ($stopRequested !== null && @file_put_contents($directory . '/stop', $stopReq
     unset($wizard['outcome']);
     $wizard['message'] = 'O servidor local ainda está aberto. Tente novamente ou encerre pelo terminal com Ctrl+C.';
 }
-$message = $wizard['message'] ?? '';
+$message = $requestError ?? $wizard['message'] ?? '';
 unset($wizard['message']);
 $inspect = $wizard['inspect'] ?? [];
 $choices = $wizard['choices'];
@@ -290,6 +289,10 @@ $catalog = $wizard['catalog'] ?? [];
 $step = $wizard['step'];
 $status = $inspect['status'] ?? '';
 $outcome = $wizard['outcome'] ?? '';
+$announceJob = $job !== null && ($wizard['announced_job'] ?? null) !== $job;
+if ($announceJob && !initialSetupJobActive($job['status'])) {
+    $wizard['announced_job'] = $job;
+}
 session_write_close();
 
 require __DIR__ . '/../src/setup-view.php';

@@ -1,4 +1,5 @@
-const progress = document.querySelector('[data-setup-progress]');
+import { showPortalNotification } from './portal-notifications.js';
+
 const card = document.querySelector('.setup-card');
 const submitButtons = document.querySelectorAll('.setup-main button[type="submit"]');
 const operationProgress = {
@@ -21,8 +22,7 @@ document.addEventListener('submit', (event) => {
     }
 
     busy = true;
-    progress.textContent = message;
-    progress.hidden = false;
+    showPortalNotification({ kind: 'pending', text: message }, { key: 'setup:submit', toFocus: event.submitter });
     card.setAttribute('aria-busy', 'true');
     setTimeout(() => {
         submitButtons.forEach((button) => { button.disabled = true; });
@@ -31,18 +31,17 @@ document.addEventListener('submit', (event) => {
 
 window.addEventListener('pageshow', () => {
     busy = false;
-    progress.hidden = true;
+    showPortalNotification(null, { key: 'setup:submit' });
     card.removeAttribute('aria-busy');
     submitButtons.forEach((button) => { button.disabled = false; });
 });
 
 const jobPanel = document.querySelector('[data-setup-job]');
 if (jobPanel) {
-    const jobMessage = jobPanel.querySelector('[data-job-message]');
+    let pollFailed = false;
     const device = jobPanel.querySelector('[data-device]');
     const deviceCode = device.querySelector('[data-device-code]');
     const deviceLink = device.querySelector('[data-device-link]');
-    const pollError = jobPanel.querySelector('[data-job-poll-error]');
 
     async function pollJob() {
         if (busy) {
@@ -69,10 +68,11 @@ if (jobPanel) {
                 }
                 return;
             }
-            pollError.hidden = true;
-            if (jobMessage.textContent !== result.job.message) {
-                jobMessage.textContent = result.job.message;
+            if (pollFailed) {
+                showPortalNotification(null, { key: 'setup:poll' });
+                pollFailed = false;
             }
+            showPortalNotification({ kind: 'pending', text: result.job.message }, { key: 'setup:job', passive: true });
             if (result.job.status === 'awaiting_authorization') {
                 deviceCode.textContent = result.job.code;
                 deviceLink.href = result.job.url;
@@ -83,7 +83,12 @@ if (jobPanel) {
                 deviceLink.removeAttribute('href');
             }
         } catch {
-            pollError.hidden = false;
+            if (!pollFailed) {
+                pollFailed = true;
+                showPortalNotification({
+                    kind: 'error', text: 'A atualização automática está indisponível. Use Verificar status.',
+                }, { key: 'setup:poll' });
+            }
         } finally {
             clearTimeout(deadline);
         }

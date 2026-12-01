@@ -53,7 +53,7 @@ BROWSER_CHECK = r"""
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
     const active = "document.querySelector('[data-chat-title]').textContent === 'Com anexos'";
     const send = '!document.querySelector("[data-chat-send]").disabled';
-    const feedback = 'document.querySelector("[data-chat-live-feedback]").textContent';
+    const feedback = 'document.querySelector("#portal-notifications").textContent';
     await resize(320, 568);
     await command('Page.navigate', {url:base + '/?section=conversas'});
     await waitFor(active + ' && !document.querySelector("[data-chat-attach]").disabled', 'O compositor real não abriu no celular.');

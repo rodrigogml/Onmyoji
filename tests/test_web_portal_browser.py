@@ -38,6 +38,9 @@ paths = {version: str(directory / version / 'cloudflared.exe') for version in ('
 if action == 'status':
     management = {'revision': 3 + len(accounts), 'gateway': {'hostname': hostname, 'reserved': True},
                   'accounts': accounts}
+    if accounts:
+        management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
+                                  'last_error': 'O conector perdeu a conexão de teste.'}]
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local', 'equipe'],
               'account_entry_path_template': account_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
@@ -195,13 +198,16 @@ PORTAL_CHECK = r"""
     }
     await waitFor("[...document.querySelectorAll('#cloudflare-select-binary option')].some(option => option.label.includes('Versão anterior'))", 'A lista de executáveis não incluiu a versão anterior.');
     await waitFor(hasNotification('warning', 'A release oficial não pôde ser consultada no teste'), 'O aviso da release indisponível não apareceu nas notificações.');
-    const closeWarning = await evaluate(`(() => {
+    const closeWarning = await evaluate(`(async () => {
         window.warningNotice = [...document.querySelectorAll('#portal-notifications [data-portal-notification=warning]')]
             .find(notice => notice.textContent.includes('A release oficial não pôde ser consultada no teste'));
         const button = warningNotice.querySelector('button[data-portal-notification-close]');
         if (!button?.getAttribute('aria-label')) throw new Error('O botão de fechar precisa de um nome acessível.');
+        await Promise.all(warningNotice.getAnimations().map(animation => animation.finished));
         const {left, top, width, height} = button.getBoundingClientRect();
-        return {x:left + width / 2, y:top + height / 2};
+        const point = {x:left + width / 2, y:top + height / 2};
+        if (!button.contains(document.elementFromPoint(point.x, point.y))) throw new Error('O botão de fechar está encoberto.');
+        return point;
     })()`);
     await command('Input.dispatchMouseEvent', {type:'mousePressed', ...closeWarning, button:'left', clickCount:1});
     await command('Input.dispatchMouseEvent', {type:'mouseReleased', ...closeWarning, button:'left', clickCount:1});
@@ -265,12 +271,12 @@ PORTAL_CHECK = r"""
     await waitFor("location.search === '?section=skills' && document.querySelector('input[value=\"skill:fixture\"]')", 'A navegação não abriu a página de Skills.');
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('A navegação recriou o portal.');
     await evaluate("const skill = document.querySelector('input[value=\"skill:fixture\"]').form; window.oldSkillRevision = skill.elements.revision.value; skill.elements.enabled.click(); skill.requestSubmit()");
-    await waitFor("document.body.textContent.includes('Estado de publicação da skill salvo')", 'O salvamento de Skills não retornou confirmação.');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success]')?.textContent.includes('Estado de publicação da skill salvo')", 'O salvamento de Skills não retornou confirmação.');
     if (!await evaluate("window.testPageInstance === 'portal' && document.querySelector('input[value=\"skill:fixture\"]').form.elements.enabled.checked")) {
         throw new Error('O salvamento recarregou a página ou não refletiu a configuração da Skill.');
     }
     await evaluate("const staleSkill = document.querySelector('input[value=\"skill:fixture\"]').form; staleSkill.elements.revision.value = window.oldSkillRevision; staleSkill.elements.enabled.click(); staleSkill.requestSubmit()");
-    await waitFor("document.querySelector('[data-portal-messages] [role=alert]') && document.querySelector('input[value=\"skill:fixture\"]').form.elements.revision.value !== window.oldSkillRevision", 'Uma revisão antiga de Skills não recebeu a configuração atual.');
+    await waitFor("document.querySelector('#portal-notifications [role=alert]') && document.querySelector('input[value=\"skill:fixture\"]').form.elements.revision.value !== window.oldSkillRevision", 'Uma revisão antiga de Skills não recebeu a configuração atual.');
     const invalidCsrf = await evaluate("(async () => { const r = await fetch('?section=skills', {method:'POST', headers:{Accept:'application/json'}, body:new URLSearchParams({action:'skill:fixture', revision:window.oldSkillRevision, csrf:'invalid'})}); return {status:r.status, markup:(await r.json()).markup}; })()");
     if (invalidCsrf.status !== 403 || invalidCsrf.markup) throw new Error('A operação JSON aceitou um token CSRF inválido.');
 
@@ -278,7 +284,25 @@ PORTAL_CHECK = r"""
     await waitFor("location.search === '?section=git' && document.getElementById('form-update:refresh-controls')", 'A navegação não abriu o Git.');
     await waitFor("!document.querySelector('#portal-settings-panel').textContent.includes('Aguardando consulta')", 'A entrada no Git não carregou o estado da atualização.');
     await evaluate("document.getElementById('form-update:refresh-controls').requestSubmit()");
-    await waitFor("document.querySelector('[data-portal-messages] [role=alert]')", 'A falha de consulta ao upstream não foi apresentada.');
+    await waitFor("document.querySelector('#portal-notifications [role=alert]')", 'A falha de consulta ao upstream não foi apresentada.');
+    const retryUpdate = '#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])';
+    await waitFor('document.querySelector(' + JSON.stringify(retryUpdate) + ')', 'O erro de upstream precisa permitir nova consulta.');
+    await evaluate(`document.querySelector(${JSON.stringify(retryUpdate)}).click()`);
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=error]') && !document.querySelector('form[aria-busy]')", 'A consulta não pôde ser repetida pela notificação.');
+    const gitNotice = await evaluate(`(() => {
+        const notes = document.querySelectorAll('#portal-notifications [data-portal-notification=error]');
+        const state = document.getElementById('portal-settings-panel');
+        const before = state.getBoundingClientRect().top;
+        const note = notes[0], copy = note.querySelector('p');
+        const result = { count: notes.length, inPanel: state.innerText.includes(copy.innerText),
+            position: getComputedStyle(note.parentElement).position, animation: getComputedStyle(note).animationName };
+        copy.click();
+        return {...result, dismissed: !note.isConnected, shift: state.getBoundingClientRect().top - before};
+    })()`);
+    if (gitNotice.count !== 1 || gitNotice.inPanel || gitNotice.position !== 'fixed' || !gitNotice.dismissed
+        || gitNotice.shift !== 0 || gitNotice.animation !== 'portal-notification-enter') {
+        throw new Error('A falha de upstream deve deslizar no topo, uma única vez, e sair ao clicar no texto sem mover a tela.');
+    }
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('A consulta Git recarregou o portal.');
 
     await evaluate("history.back()");
@@ -363,12 +387,16 @@ PORTAL_CHECK = r"""
     await click(dialogNotices + ' [data-portal-notification=error] [data-portal-notification-close]');
     await click(saveAccount);
     const showsCredentialError = `document.querySelector('${override}').checkVisibility()
-        && document.querySelector('[data-cloudflare-account-override-reason]').textContent.includes('${credentialError}')`;
+        && !document.querySelector('${override}').textContent.includes('${credentialError}')
+        && ${hasNotification('warning', credentialError, dialogNotices)}`;
     await waitFor(showsCredentialError, 'O salvamento não ofereceu confirmação explícita com o motivo da falha.');
     if (accountSaves.join(',') !== 'false' || await evaluate(`document.querySelector('${unverifiedAccount}')`)
         || await evaluate(hasNotification('error', credentialError, dialogNotices))) {
         throw new Error('O pré-teste gravou a conta, enviou confirmação ou duplicou a mensagem.');
     }
+    await click(dialogNotices + ' [data-portal-notification=warning] p');
+    await waitFor(`!${hasNotification('warning', credentialError, dialogNotices)} && document.querySelector('${override}').checkVisibility()`,
+        'Dispensar o aviso da credencial deve manter a decisão no diálogo.');
     await click(registrationDialog + ' [data-cloudflare-account-override-cancel]');
     await waitFor(`!document.querySelector('${override}').checkVisibility() && (${draftIntact})`,
         'Cancelar deve voltar ao rascunho do cadastro.');
@@ -381,6 +409,15 @@ PORTAL_CHECK = r"""
     await waitFor(`!document.querySelector('${registrationDialog}[open]') && document.querySelector('${unverifiedAccount}')`,
         'Salvar mesmo assim não fechou o diálogo e atualizou a lista.');
     await waitFor(hasNotification('warning', 'Conta Cloudflare salva sem acesso validado.'), 'O resultado da confirmação explícita não distinguiu o acesso sem validação.');
+
+    const tunnelError = hasNotification('error', 'O conector perdeu a conexão de teste.');
+    if (await evaluate(tunnelError)) throw new Error('Uma aba oculta apresentou o erro de túnel.');
+    await click('#cloudflare-tab-tuneis');
+    await waitFor(tunnelError, 'A aba de túneis não apresentou seu aviso ao abrir.');
+    await evaluate(`[...document.querySelectorAll('#portal-notifications [data-portal-notification=error] p')]
+        .find(text => text.textContent.includes('O conector perdeu a conexão de teste.')).click()`);
+    await waitFor('!' + tunnelError, 'O clique no texto do aviso do túnel não o dispensou.');
+    await click('#cloudflare-tab-contas');
 
     await click('#cloudflare-include-account');
     await waitFor(`document.querySelector('${registrationDialog}[open]')`, 'O diálogo de inclusão não reabriu.');
@@ -400,6 +437,8 @@ PORTAL_CHECK = r"""
         && !document.documentElement.outerHTML.includes('${rejectedToken}')`)) {
         throw new Error('A sequência de salvamento ficou incorreta, houve uma recarga ou um token apareceu no HTML.');
     }
+    await click('#cloudflare-tab-tuneis');
+    if (await evaluate(tunnelError)) throw new Error('A atualização dos fragmentos reapresentou o aviso de túnel dispensado.');
 
     await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
         args[0] === 'field-sizing' ? false : supports(...args);

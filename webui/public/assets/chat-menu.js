@@ -1,3 +1,5 @@
+import { notifyChat } from './chat-notifications.js';
+
 export function bindConversationMenu(chat, actions) {
     const toggle = chat.querySelector('[data-chat-conversation-menu]');
     const menu = chat.querySelector('[data-chat-menu]');
@@ -62,19 +64,6 @@ export function bindConversationMenu(chat, actions) {
     return close;
 }
 
-export function bindChatNotice(chat) {
-    const region = chat.querySelector('[data-chat-top-notice]');
-    let timer;
-    return (message) => {
-        clearTimeout(timer);
-        const item = document.createElement('p');
-        item.className = 'notice portal-message';
-        item.textContent = message;
-        region.replaceChildren(item);
-        timer = setTimeout(() => region.replaceChildren(), 4200);
-    };
-}
-
 export function bindCatalogueMode(chat, onMode) {
     const showArchived = chat.querySelector('[data-chat-show-archived]');
     const showActive = chat.querySelector('[data-chat-show-active]');
@@ -97,7 +86,6 @@ export function bindConversationLifecycle(chat, { apply, completed, failure }) {
     const form = dialog.querySelector('[data-chat-lifecycle-form]');
     const title = dialog.querySelector('[data-chat-lifecycle-title]');
     const effect = dialog.querySelector('[data-chat-lifecycle-effect]');
-    const feedback = dialog.querySelector('[data-chat-lifecycle-feedback]');
     const cancel = dialog.querySelector('[data-chat-lifecycle-cancel]');
     const submit = dialog.querySelector('[data-chat-lifecycle-confirm]');
     const labels = { archive: 'Arquivar', restore: 'Restaurar', delete: 'Excluir' };
@@ -126,7 +114,7 @@ export function bindConversationLifecycle(chat, { apply, completed, failure }) {
         const operation = target;
         if (!operation || submit.disabled) return;
         submit.disabled = cancel.disabled = true;
-        feedback.hidden = true;
+        notifyChat(submit, null, { key: 'chat-lifecycle', dialog });
         try {
             const outcome = await apply(operation);
             dialog.close();
@@ -137,8 +125,8 @@ export function bindConversationLifecycle(chat, { apply, completed, failure }) {
                 operation.title = error.conversation.title;
                 describe();
             }
-            feedback.textContent = failure(error);
-            feedback.hidden = false;
+            const kind = ['revision_conflict', 'conversation_busy'].includes(error.code) ? 'warning' : 'error';
+            notifyChat(submit, { kind, text: failure(error) }, { key: 'chat-lifecycle', dialog });
         } finally {
             submit.disabled = cancel.disabled = false;
         }
@@ -146,7 +134,6 @@ export function bindConversationLifecycle(chat, { apply, completed, failure }) {
     return (action, thread, name, revision) => {
         target = { action, thread, title: name, revision };
         describe();
-        feedback.hidden = true;
         dialog.showModal();
     };
 }
@@ -156,7 +143,6 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     const form = dialog.querySelector('[data-chat-model-form]');
     const modelSelect = dialog.querySelector('[data-chat-model-select]');
     const effortSelect = dialog.querySelector('[data-chat-effort-select]');
-    const feedback = dialog.querySelector('[data-chat-model-feedback]');
     const retry = dialog.querySelector('[data-chat-model-retry]');
     const cancel = dialog.querySelector('[data-chat-model-cancel]');
     const submit = dialog.querySelector('[data-chat-model-save]');
@@ -167,10 +153,8 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         return Object.hasOwn(effortLabels, id) ? effortLabels[id] : id;
     }
 
-    function notice(text = '', error = false) {
-        feedback.textContent = text;
-        feedback.dataset.kind = error ? 'error' : 'status';
-        feedback.hidden = !text;
+    function notice(text = '', kind = 'error') {
+        notifyChat(modelSelect, { kind, text }, { key: 'chat-model', dialog });
     }
 
     function setChoices(select, choices, value) {
@@ -215,7 +199,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         const request = target;
         if (!request || request.loading || request.saving) return;
         request.loading = true;
-        notice('Consultando modelos…');
+        notice('Consultando modelos…', 'pending');
         render();
         try {
             const deadline = Date.now() + 15000;
@@ -229,14 +213,14 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
             if (!Array.isArray(payload.models)) throw new Error('invalid_catalog');
             request.catalog = payload;
             request.retry = !payload.available && payload.editable;
-            if (!payload.editable) notice('Preferências de execução indisponíveis.', true);
-            else if (!payload.available) notice('Catálogo indisponível. Você pode voltar ao padrão.', true);
+            if (!payload.editable) notice('Preferências de execução indisponíveis.', 'warning');
+            else if (!payload.available) notice('Catálogo indisponível. Você pode voltar ao padrão.', 'warning');
             else notice();
         } catch (error) {
             if (target !== request) return;
             request.catalog = null;
             request.retry = true;
-            notice(connectionMessage(error), true);
+            notice(connectionMessage(error));
         } finally {
             request.loading = false;
             if (target === request) render();
@@ -268,20 +252,23 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         render();
         try {
             await save(request.thread, { model: request.model || null, reasoning_effort: request.effort || null }, request.revision);
-            if (target === request) dialog.close();
+            if (target === request) {
+                dialog.close();
+                notifyChat(chat.querySelector('[data-chat-conversation-menu]'), { kind: 'success', text: 'Preferências de execução salvas.' }, { key: 'chat-model' });
+            }
         } catch (error) {
             if (target !== request) return;
             if (error.code === 'revision_conflict' && error.conversation?.id === request.thread.id) {
                 const { revision, model, reasoning_effort: effort } = request.thread.record;
                 request.revision = revision;
-                notice(`Preferências atuais: ${model || 'modelo padrão'}, ${effortLabel(effort) || 'esforço padrão'}. Confira antes de salvar outra vez.`, true);
+                notice(`Preferências atuais: ${model || 'modelo padrão'}, ${effortLabel(effort) || 'esforço padrão'}. Confira antes de salvar outra vez.`, 'warning');
             } else if (error.code === 'execution_options_unavailable') {
                 request.retry = true;
-                notice('Catálogo indisponível. Tente novamente ou volte ao padrão.', true);
+                notice('Catálogo indisponível. Tente novamente ou volte ao padrão.', 'warning');
             } else if (error.status === 400 || error.status === 409) {
                 request.retry = true;
-                notice('A combinação não foi aceita. Consulte o catálogo e revise os valores.', true);
-            } else notice(connectionMessage(error), true);
+                notice('A combinação não foi aceita. Consulte o catálogo e revise os valores.', 'warning');
+            } else notice(connectionMessage(error));
         } finally {
             request.saving = false;
             if (target === request) render();

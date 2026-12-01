@@ -15,22 +15,10 @@ $cloudflareFragments = isset($portalResponse) && !($portalResponse['navigation']
 $cloudflareRevision = $cloudflareState['revision'] ?? '';
 $cloudflareError = $cloudflareState['error'] ?? $cloudflareState['configuration_issue']['message'] ?? '';
 $cloudflareUrl = static fn (string $tab): string => $sectionUrl('cloudflare') . '&tab=' . rawurlencode($tab);
-
-$cloudflareNotify = static function (string $kind, string $text, string $key = '', string $action = '') use ($escape): void {
-    if ($text === '') {
-        return;
-    }
-    ?>
-    <span data-portal-message="<?= $escape($kind) ?>"<?= $key !== '' ? ' data-portal-notification-key="' . $escape($key) . '"' : '' ?>
-          <?= $action !== '' ? 'data-portal-notification-action="' . $escape($action) . '" ' : '' ?>hidden><?= $escape($text) ?></span>
-<?php };
-
-$cloudflareContext = static function (string $label, string $description) use ($escape): void { ?>
-    <details class="cloudflare-record">
-        <summary><?= $escape($label) ?></summary>
-        <div class="cloudflare-block"><p class="cloudflare-help"><?= $escape($description) ?></p></div>
-    </details>
-<?php };
+$management = $cloudflareState['management'] ?? [];
+$catalogRevision = isset($management['revision']) ? (string) $management['revision'] : '';
+$daemonRunning = ($cloudflareState['daemon_running'] ?? false) === true;
+$vaultProfiles = $cloudflareState['vault_profiles'] ?? [];
 
 $cloudflareForm = static function (string $action, string $revision) use ($csrf, $escape): void { ?>
     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
@@ -109,16 +97,28 @@ $cloudflareOperations = static function (string $tab, array $actions) use (
             </a>
         <?php endforeach; ?>
     </div>
-    <div id="cloudflare-notice" data-portal-fragment="cloudflare-notice"<?= $cloudflareError === '' ? ' hidden' : ' class="panel cloudflare-panel"' ?>>
-        <?php if ($cloudflareError !== '') { $cloudflareContext('Detalhes da configuração Cloudflare', $cloudflareError); } ?>
+    <div id="cloudflare-notice" data-portal-fragment="cloudflare-notice" hidden>
+        <?php renderPortalMessage('error', $cloudflareError, 'cloudflare-configuration'); ?>
     </div>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
         <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)
                   && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))) { continue; } ?>
+        <?php $isCurrentTab = $cloudflareTab === $tab; ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
-             data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $cloudflareTab === $tab ? '' : ' hidden' ?>>
+             data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $isCurrentTab ? '' : ' hidden' ?>>
             <div class="cloudflare-tab-content" id="cloudflare-<?= $escape($tab) ?>" data-portal-fragment="cloudflare-<?= $escape($tab) ?>">
-                <?php require __DIR__ . '/' . $definition['view']; ?>
+                <?php
+                if ($tab === 'contas' || $tab === 'tuneis') {
+                    if (!empty($management['error']) || $catalogRevision === '') {
+                        renderPortalMessage('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog', fallback: $isCurrentTab);
+                    } elseif ($tab === 'contas' && $vaultProfiles === []) {
+                        renderPortalMessage('warning', 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.', 'cloudflare-vault-required', fallback: $isCurrentTab);
+                    } elseif (!$daemonRunning) {
+                        renderPortalMessage('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon', fallback: $isCurrentTab);
+                    }
+                }
+                require __DIR__ . '/' . $definition['view'];
+                ?>
             </div>
         </div>
     <?php endforeach; ?>

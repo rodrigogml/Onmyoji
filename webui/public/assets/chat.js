@@ -1,6 +1,7 @@
 import { bindCodeCopy, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
-import { bindCatalogueMode, bindChatNotice, bindConversationLifecycle, bindConversationMenu } from './chat-menu.js';
+import { notifyChat } from './chat-notifications.js';
+import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -22,14 +23,12 @@ export function initializeChat(chat) {
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
-    const archivedNotice = chat.querySelector('[data-chat-archived-notice]');
+    const restoreArchived = chat.querySelector('[data-chat-restore-archived]');
     const demoEmpty = chat.querySelector('[data-chat-demo-empty]');
     const create = chat.querySelector('[data-chat-new]');
-    const notify = bindChatNotice(chat);
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
     const renameInput = chat.querySelector('[data-chat-rename-input]');
-    const renameFeedback = chat.querySelector('[data-chat-rename-feedback]');
     if (!search || !searchEmpty || !title || !timeline || !composer || !input || !picker || !attach
         || !draftFiles || !voice || !voicePreview || !dropOverlay || !send || !status) return;
 
@@ -233,7 +232,7 @@ export function initializeChat(chat) {
         demoEmpty.hidden = Boolean(thread);
         demoEmpty.textContent = archivedCatalogue ? 'Selecione uma conversa arquivada.' : 'Crie uma conversa para começar.';
         composer.hidden = !thread || Boolean(thread.archived);
-        archivedNotice.hidden = !thread?.archived;
+        restoreArchived.hidden = !thread?.archived;
         conversationMenu.disabled = !thread;
         archiveAction.hidden = Boolean(thread?.archived);
         restoreAction.hidden = !thread?.archived;
@@ -423,7 +422,7 @@ export function initializeChat(chat) {
             showPanel('threads');
             search.focus({ preventScroll: true });
             const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
-            notify(messages[action]);
+            notifyChat(search, { kind: 'success', text: messages[action] }, { key: 'chat-lifecycle' });
         },
         failure: () => 'Não foi possível alterar a conversa de demonstração.',
     });
@@ -432,13 +431,14 @@ export function initializeChat(chat) {
         if (active) openLifecycle(action, active, threadTitle(active));
     }
 
+    restoreArchived.addEventListener('click', () => chooseLifecycle('restore'));
     const closeConversationMenu = bindConversationMenu(chat, {
         files: () => { setFilesOpen(true); focusFiles(); },
         rename: () => {
             if (!active) return;
             renameThread = active;
             renameInput.value = threadTitle(active);
-            renameFeedback.hidden = true;
+            renameInput.removeAttribute('aria-invalid');
             renameDialog.showModal();
             renameInput.select();
         },
@@ -446,13 +446,18 @@ export function initializeChat(chat) {
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),
     });
+    renameInput.addEventListener('input', () => {
+        if (renameInput.hasAttribute('aria-invalid')) notifyChat(renameInput, null, { key: 'chat-rename', dialog: renameDialog });
+    });
     renameForm.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!renameThread) return;
         const name = renameInput.value.trim();
         if (!name || [...name].length > 100) {
-            renameFeedback.textContent = 'Use de 1 a 100 caracteres para o título.';
-            renameFeedback.hidden = false;
+            renameInput.setAttribute('aria-invalid', 'true');
+            renameInput.focus();
+            notifyChat(renameInput, { kind: 'error', text: 'Use de 1 a 100 caracteres para o título.' },
+                { key: 'chat-rename', dialog: renameDialog });
             return;
         }
         putText(renameThread.control, '[data-chat-thread-title]', name);

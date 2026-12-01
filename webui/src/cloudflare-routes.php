@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-$management = $cloudflareState['management'] ?? [];
-$catalogRevision = isset($management['revision']) ? (string) $management['revision'] : '';
-$daemonRunning = ($cloudflareState['daemon_running'] ?? false) === true;
 $accounts = $management['accounts'] ?? [];
 $zonesByAlias = array_column($management['zones'] ?? [], null, 'alias');
 $hostnames = $management['hostnames'] ?? [];
@@ -121,13 +118,6 @@ $connectorAction = static function (string $action, string $alias, string $label
         <?= $icon('server') ?>
         <h2 id="cloudflare-tunnels-title">Túneis e conectores</h2>
     </header>
-    <?php
-    if (!empty($management['error']) || $catalogRevision === '') {
-        $cloudflareContext('Catálogo indisponível', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.');
-    } elseif (!$daemonRunning) {
-        $cloudflareContext('Daemon parado', 'Inicie o daemon para executar operações Cloudflare.');
-    }
-    ?>
     <?php if ($accounts === []) : ?>
         <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta Cloudflare para adicionar túneis.</p></div>
     <?php else : ?>
@@ -142,15 +132,11 @@ $connectorAction = static function (string $action, string $alias, string $label
             : (!empty($tunnel['running']) ? 'Conectando' : (empty($tunnel['tunnel_id']) ? 'A criar' : 'Parado')); ?>
         <details class="cloudflare-record" id="cloudflare-tunnel-record-<?= $escape(rawurlencode($tunnel['alias'])) ?>">
             <summary><?= $escape($tunnel['name']) ?> <small><?= $escape($tunnel['account']) ?> · <?= $escape($status) ?><?= !empty($tunnel['restart_pending']) ? ' · Reinício pendente' : '' ?></small></summary>
-            <?php if (!empty($tunnel['restart_pending']) || !empty($tunnel['last_error'])) : ?>
-                <div class="cloudflare-block">
-                    <?php if (!empty($tunnel['restart_pending'])) : ?>
-                        <p class="cloudflare-help">Reinicie o conector para usar a seleção atual de cloudflared.</p>
-                    <?php endif; ?>
-                    <?php if (!empty($tunnel['last_error'])) : ?>
-                        <p class="cloudflare-help"><?= $escape($tunnel['last_error']) ?></p>
-                    <?php endif; ?>
-                </div>
+            <?php if (!empty($tunnel['restart_pending'])) : ?>
+                <?php renderPortalMessage('warning', 'Reinicie o conector ' . $tunnel['name'] . ' para usar a seleção atual de cloudflared.', 'cloudflare-restart-' . $tunnel['alias'], fallback: $isCurrentTab); ?>
+            <?php endif; ?>
+            <?php if (!empty($tunnel['last_error'])) : ?>
+                <?php renderPortalMessage('error', $tunnel['name'] . ' · ' . $tunnel['last_error'], 'cloudflare-tunnel-error-' . $tunnel['alias'], fallback: $isCurrentTab); ?>
             <?php endif; ?>
             <?php $renderTunnelForm($tunnel); ?>
             <div class="form-footer">
@@ -194,7 +180,7 @@ $connectorAction = static function (string $action, string $alias, string $label
             </footer>
         </form>
         <?php if ($remoteTunnels !== null && empty($remoteTunnels['tunnels'])) : ?>
-            <?php $cloudflareNotify('info', 'Nenhum túnel encontrado na conta ' . ($remoteTunnels['account'] ?? 'consultada') . '.',
+            <?php renderPortalMessage('info', 'Nenhum túnel encontrado na conta ' . ($remoteTunnels['account'] ?? 'consultada') . '.',
                                    'cloudflare-remote-tunnels-empty', 'cloudflare:list_tunnels'); ?>
         <?php elseif ($remoteTunnels !== null) : ?>
             <div class="cloudflare-block">

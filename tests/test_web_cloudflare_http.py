@@ -42,6 +42,9 @@ if action in {'status', 'miniapps_status'}:
               'management': {'revision': 3 + len(accounts), 'accounts': accounts},
               'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
               'tunnel': {'configured': True, 'cloudflared_available': True}, 'daemon_running': True}
+    state_path = request_path.with_name('miniapps-status.json' if action == 'miniapps_status' else 'status.json')
+    if state_path.exists():
+        result.update(json.loads(state_path.read_text(encoding='utf-8')))
 else:
     request = dict(data)
     if 'api_token' in request:
@@ -92,6 +95,30 @@ class CsrfField(HTMLParser):
         fields = dict(attributes)
         if tag == "input" and fields.get("name") == "csrf":
             self.token = fields["value"] or ""
+
+
+class PortalMessages(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.kind: str | None = None
+        self.notifications: list[tuple[str, str]] = []
+        self.content: list[str] = []
+
+    def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
+        fields = dict(attributes)
+        if tag == "span" and "data-portal-message" in fields:
+            assert "hidden" in fields
+            self.kind = fields["data-portal-message"]
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "span":
+            self.kind = None
+
+    def handle_data(self, text: str) -> None:
+        if self.kind:
+            self.notifications.append((self.kind, text))
+        else:
+            self.content.append(text)
 
 
 def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(tmp_path: Path) -> None:
@@ -226,5 +253,49 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
 
             assert 'value="mini-apps:provision"' in result["markup"]
             assert 'name="preview_id" value="' + "b" * 32 + '"' in result["markup"]
+
+            mini_error = "O conector de teste está indisponível."
+            mini_catalog_error = "O catálogo de teste das Mini Apps está indisponível."
+            request_path.with_name("miniapps-status.json").write_text(json.dumps({
+                "configuration_issue": {"message": mini_error}, "tunnel": {"last_error": mini_error},
+                "catalog_issue": {"message": mini_catalog_error},
+            }), encoding="utf-8")
+            with browser.open(mini_apps, timeout=5) as response:
+                markup = response.read().decode("utf-8").split("</main>", 1)[0]
+            mini_notices = PortalMessages()
+            mini_notices.feed(markup)
+            assert mini_notices.notifications.count(("error", mini_error)) == 1
+            assert ("error", mini_catalog_error) in mini_notices.notifications
+            assert all(error not in "".join(mini_notices.content) for error in (mini_error, mini_catalog_error))
+            assert "Operações recentes" in markup and 'value="mini-apps:provision"' in markup
+
+            config_error = "Configuração de teste indisponível."
+            catalog_error = "Catálogo de teste indisponível."
+            tunnel_error = "Conexão de teste interrompida."
+            tunnel_name = "Túnel de teste"
+            request_path.with_name("status.json").write_text(json.dumps({
+                "configuration_issue": {"message": config_error},
+                "management": {"error": catalog_error, "tunnels": [
+                    {"alias": "teste", "account": "principal", "name": tunnel_name,
+                     "last_error": tunnel_error, "restart_pending": True},
+                ]},
+            }), encoding="utf-8")
+            with browser.open(url + "&tab=tuneis", timeout=5) as response:
+                workspace = response.read().decode("utf-8").split("</main>", 1)[0]
+            notices = PortalMessages()
+            notices.feed(workspace)
+            for kind, message in [
+                ("error", config_error), ("error", catalog_error), ("error", f"{tunnel_name} · {tunnel_error}"),
+                ("warning", f"Reinicie o conector {tunnel_name} para usar a seleção atual de cloudflared."),
+            ]:
+                assert (kind, message) in notices.notifications
+                assert message not in "".join(notices.content)
+
+            for tab, tunnel_visible in [("executavel", False), ("tuneis", True)]:
+                with browser.open(url + "&tab=" + tab, timeout=5) as response:
+                    fallback = response.read().decode("utf-8").split("</main>", 1)[1]
+                assert config_error in fallback
+                assert (tunnel_error in fallback) == tunnel_visible
+                assert (catalog_error in fallback) == tunnel_visible
         finally:
             server.terminate()

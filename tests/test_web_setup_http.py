@@ -246,6 +246,8 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
         body = None if fields is None else urllib.parse.urlencode(fields).encode("ascii")
         req = urllib.request.Request(base_url + path, data=body, headers=headers)
         with client.open(req, timeout=timeout) as response:
+            if path == "/setup.php":
+                assert "connect-src 'self'" in response.headers["Content-Security-Policy"]
             return response.read().decode("utf-8")
 
     def step(html, action, **fields):
@@ -298,6 +300,7 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
                 account_file.write_text("configuração incompleta", encoding="utf-8")
                 unavailable = request()
                 assert "Conta administrativa indisponível" in unavailable
+                assert 'href="/setup.php">Verificar novamente' in unavailable
                 assert "Configuração concluída" not in unavailable
                 step(unavailable, "create_account", username="admin-teste", password="senha-nao-publicada")
                 assert account_file.read_text(encoding="utf-8") == "configuração incompleta"
@@ -305,11 +308,15 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
 
             account_form = request()
             assert "Crie a conta do painel" in account_form
+            assert "data-portal-standalone" in account_form
+            assert ".portal-notification" in request("/assets/portal-notifications.css")
+            assert "showPortalNotification" in request("/assets/portal-notifications.js")
             assert "Ambiente de execução" not in account_form
             assert workspace.name not in account_form
             with pytest.raises(urllib.error.HTTPError) as csrf:
                 request(fields={"csrf": "invalido", "action": "create_account"})
             assert csrf.value.code == 403
+            assert 'data-portal-message="error"' in csrf.value.read().decode("utf-8")
             with pytest.raises(urllib.error.HTTPError) as job_without_account:
                 request("/setup.php?job=1")
             assert job_without_account.value.code == 403
@@ -325,6 +332,8 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
                 password_confirmation="outra-senha-administrativa-123",
             )
             assert "A confirmação deve ser igual à senha." in mismatch
+            assert 'data-portal-message="error"' in mismatch
+            assert "setup-notice" not in mismatch
             assert account_password not in mismatch
             assert not account_file.exists()
 
@@ -366,7 +375,11 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
                 challenge = wait_for_job("awaiting_authorization")
                 assert challenge["code"] == "TEST-LOGIN"
                 assert challenge["url"] == "https://auth.openai.com/codex/device"
-                step(request(), "job_cancel")
+                job_page = request()
+                assert 'data-portal-message="pending"' in job_page
+                assert "data-job-message" not in job_page
+                assert 'value="job_check"' in job_page
+                step(job_page, "job_cancel")
                 assert wait_for_job("cancelled")["kind"] == "login"
                 assert "TEST-LOGIN" not in request()
 
@@ -375,8 +388,11 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
                 authorization.touch()
                 final_job = wait_for_job("succeeded")
                 assert final_job["kind"] == "login" and "code" not in final_job and "url" not in final_job
-                assert "TEST-LOGIN" not in request()
+                final_page = request()
+                assert "TEST-LOGIN" not in final_page
+                assert 'data-portal-message="success"' in final_page
                 first = request()
+                assert 'data-portal-message="success"' not in first
             second = step(first, "catalog", python_mode="isolated", codex_id=codex_id)
             assert "Modelo de teste" in second
             third = step(second, "model", model="fixture-model")

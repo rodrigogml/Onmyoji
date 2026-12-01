@@ -46,7 +46,10 @@ function requireWebAdministrator(string $root, bool $secure, string $method, boo
                 $submittedCsrf = $_POST['csrf'] ?? null;
                 if (!is_string($submittedCsrf) || !hash_equals($_SESSION['csrf'], $submittedCsrf)) {
                     http_response_code(403);
-                    exit('Sessão inválida. Recarregue a página.');
+                    $csrf = $_SESSION['csrf'];
+                    $loginError = 'Sessão inválida. Recarregue a página.';
+                    require __DIR__ . '/admin-login.php';
+                    exit;
                 }
                 if ($action === 'sair') {
                     logoutWebAccount($root, $secure);

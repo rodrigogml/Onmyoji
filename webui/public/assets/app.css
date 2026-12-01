@@ -14,9 +14,23 @@
     --text: #f1f4fc;
     --muted: #a7b2c9;
     --gold: #f5cf74;
-    --gold-deep: #322a1f;
+    --gold-deep: color-mix(in srgb, var(--gold) 14%, var(--background));
     --red: #ff6976;
+    --info: #a8caff;
     --mint: #80d6b5;
+    --primary-ink: #17130c;
+    --primary-hover: color-mix(in srgb, var(--gold) 68%, white);
+    --primary-weight: 700;
+    --button-radius: 0.55rem;
+    --selection-border: color-mix(in srgb, var(--gold) 32%, var(--surface));
+    --selection-background: linear-gradient(100deg, var(--gold-deep), var(--surface));
+    --focus-ring: 2px solid var(--gold);
+    --dialog-backdrop: rgb(0 0 0 / 70%);
+    --danger-text: color-mix(in srgb, var(--red) 70%, var(--text));
+    --danger-subtle: color-mix(in srgb, var(--red) 13%, var(--surface));
+    --danger-border: color-mix(in srgb, var(--red) 65%, var(--surface));
+    --danger-background: color-mix(in srgb, var(--red) 38%, var(--background));
+    --danger-hover: color-mix(in srgb, var(--red) 46%, var(--background));
     --header-height: 4.25rem;
     --sidebar-width: clamp(13.875rem, 17vw, 17.25rem);
     --content-padding: clamp(1.125rem, 2.75vw, 4.75rem);
@@ -37,13 +51,25 @@ a {
     text-decoration: none;
 }
 
-button, input {
+button, input, select, textarea {
     font: inherit;
 }
 
-a:focus-visible, button:focus-visible, input:focus-visible {
-    outline: 2px solid var(--gold);
+:is(a, button, input, select, textarea):focus-visible {
+    outline: var(--focus-ring);
     outline-offset: 3px;
+}
+
+dialog {
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.85rem;
+    background: var(--surface);
+    color: var(--text);
+}
+
+dialog::backdrop {
+    background: var(--dialog-backdrop);
 }
 
 svg {
@@ -175,7 +201,7 @@ svg {
 }
 
 .updates-link--available {
-    border-color: #564631;
+    border-color: var(--selection-border);
     background: var(--gold-deep);
     color: var(--gold);
 }
@@ -307,8 +333,8 @@ svg {
 }
 
 .section-link[aria-current] {
-    border-color: #554731;
-    background: linear-gradient(90deg, #30291e, #27231f);
+    border-color: var(--selection-border);
+    background: var(--selection-background);
     color: var(--gold);
     font-weight: 690;
 }
@@ -345,8 +371,8 @@ svg {
     display: grid;
     flex-shrink: 0;
     place-items: center;
-    border: 1px solid #564631;
-    background: #29251f;
+    border: 1px solid var(--selection-border);
+    background: var(--gold-deep);
     color: var(--gold);
 }
 
@@ -377,53 +403,6 @@ svg {
 .planned-status svg {
     width: 1rem;
     height: 1rem;
-}
-
-.notice {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 1.25rem;
-    padding: 0.8rem 1rem;
-    border: 1px solid;
-    border-radius: 0.75rem;
-    font-weight: 570;
-    overflow-wrap: anywhere;
-}
-
-.notice svg {
-    width: 1.25rem;
-    height: 1.25rem;
-}
-
-.notice:has(.notice-retry) {
-    flex-wrap: wrap;
-}
-
-.notice-text {
-    flex: 1 1 12rem;
-    min-width: 0;
-}
-
-.notice-retry {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-inline-start: auto;
-}
-
-.notice-success {
-    border-color: #32604f;
-    background: #142a28;
-    color: var(--mint);
-}
-
-.notice-error {
-    border-color: #743944;
-    background: #2c1823;
-    color: #ff9ba4;
 }
 
 .summary-grid, .workspace-panels {
@@ -674,30 +653,17 @@ svg {
     min-height: 2.75rem;
     padding: 0.45rem 1.2rem;
     border: 1px solid var(--gold);
-    border-radius: 0.55rem;
+    border-radius: var(--button-radius);
     background: var(--gold);
-    color: #17130c;
+    color: var(--primary-ink);
     font-size: 0.925rem;
-    font-weight: 720;
+    font-weight: var(--primary-weight);
     cursor: pointer;
 }
 
 .primary-button:not(:disabled):not([aria-disabled="true"]):hover {
-    border-color: #ffe194;
-    background: #ffe194;
-}
-
-.notice-retry .primary-button {
-    min-height: 2.375rem;
-    padding: 0.35rem 0.7rem;
-    border-color: currentColor;
-    background: transparent;
-    color: inherit;
-}
-
-.notice-retry .primary-button:not(:disabled):not([aria-disabled="true"]):hover {
-    border-color: currentColor;
-    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-color: var(--primary-hover);
+    background: var(--primary-hover);
 }
 
 [data-update-form] .primary-button[aria-disabled="true"] {
@@ -880,10 +846,6 @@ svg {
 
 .admin-remember input {
     accent-color: var(--gold);
-}
-
-.admin-login-error {
-    color: var(--red);
 }
 
 .admin-logout {

@@ -11,7 +11,7 @@ if ($path === '/setup.php') {
     require __DIR__ . '/public/setup.php';
     return true;
 }
-if (in_array($path, ['/assets/app.css', '/assets/setup.css', '/assets/setup.js'], true)) {
+if (in_array($path, ['/assets/app.css', '/assets/setup.css', '/assets/setup.js', '/assets/portal-notifications.css', '/assets/portal-notifications.js'], true)) {
     return false;
 }
 

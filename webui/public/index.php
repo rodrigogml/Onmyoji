@@ -98,29 +98,28 @@ if ($isPortalRequest && $method === 'GET') {
 }
 
 $csrf = $_SESSION['csrf'];
+$requestError = null;
 if ($method === 'POST') {
+    $submittedCsrf = $_POST['csrf'] ?? null;
+    $action = $_POST['action'] ?? null;
+    $revision = $_POST['revision'] ?? null;
+    if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
+        http_response_code(403);
+        $requestError = ['kind' => 'error', 'text' => 'Sessão inválida. Recarregue a página.'];
+    } elseif (!is_string($action) || !is_string($revision)) {
+        http_response_code(400);
+        $requestError = ['kind' => 'error', 'text' => 'Operação inválida.'];
+    }
+    if ($requestError !== null && $isPortalRequest) {
+        portalJson(['ok' => false, 'message' => $requestError], http_response_code());
+    }
+}
+if ($method === 'POST' && $requestError === null) {
     $operation = '';
     $revisionConflict = false;
     $accountConfirmation = null;
     $updateResult = null;
     $settingsAction = false;
-    $submittedCsrf = $_POST['csrf'] ?? null;
-    $action = $_POST['action'] ?? null;
-    $revision = $_POST['revision'] ?? null;
-    if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
-        if ($isPortalRequest) {
-            portalJson(['ok' => false, 'message' => ['kind' => 'error', 'text' => 'Sessão inválida. Abra a página novamente.']], 403);
-        }
-        http_response_code(403);
-        exit('Sessão inválida. Recarregue a página.');
-    }
-    if (!is_string($action) || !is_string($revision)) {
-        if ($isPortalRequest) {
-            portalJson(['ok' => false, 'message' => ['kind' => 'error', 'text' => 'Operação inválida.']], 400);
-        }
-        http_response_code(400);
-        exit('Operação inválida.');
-    }
     try {
         if ($section === 'git' && $action === 'update:refresh') {
             $settingsAction = true;
@@ -150,17 +149,18 @@ if ($method === 'POST') {
             $settingsAction = true;
             updateSkill($root, substr($action, 6), ($_POST['enabled'] ?? '0') === '1', $revision);
             $success = 'Estado de publicação da skill salvo para o próximo lançamento.';
-        } elseif ($isPortalRequest) {
-            throw new RuntimeException('Operação inválida.');
         } else {
-            http_response_code(400);
-            exit('Operação inválida.');
+            throw new RuntimeException('Operação inválida.', 400);
         }
         $submittedMessage = ['kind' => $outcome['kind'] ?? 'success', 'text' => $success];
     } catch (UpdateCancelled $error) {
         $submittedMessage = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
         $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
+        if (!$isPortalRequest && $error->getCode() === 400) {
+            http_response_code(400);
+            $requestError = $submittedMessage;
+        }
         $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
             && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
         if ($isPortalRequest && $operation === 'save_account' && $error instanceof CloudflareWebException && $error->confirmationTicket !== null) {
@@ -186,19 +186,17 @@ if ($method === 'POST') {
         if ($settingsAction) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
         }
-    } else {
+    } elseif ($requestError === null) {
         $_SESSION['message'] = $submittedMessage;
         if ($updateResult !== null) {
             $_SESSION['update_result'] = $updateResult;
         }
-    }
-    if ($portalResponse === null) {
         header('Location: ' . $returnToSection, true, 303);
         exit;
     }
 }
 
-$message = $backgroundUpdate || $isPortalRequest ? null : ($_SESSION['message'] ?? null);
+$message = $requestError ?? ($backgroundUpdate || $isPortalRequest ? null : ($_SESSION['message'] ?? null));
 $updateResult ??= $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
 if (!$backgroundUpdate && !$isPortalRequest) {
     unset($_SESSION['message'], $_SESSION['update_result']);
@@ -256,7 +254,7 @@ switch ($section) {
             ['label' => 'Runtime Python', 'value' => $instance['pythonMode'] ?: 'Não configurado'],
         ];
         if (isset($instance['error'])) {
-            $message = ['kind' => 'error', 'text' => $instance['error']];
+            $message ??= ['kind' => 'error', 'text' => $instance['error']];
         }
         break;
     case 'codex':
@@ -272,7 +270,7 @@ switch ($section) {
             $details[] = ['label' => 'Diretório adicional de escrita', 'value' => $directory];
         }
         if (isset($instance['error'])) {
-            $message = ['kind' => 'error', 'text' => $instance['error']];
+            $message ??= ['kind' => 'error', 'text' => $instance['error']];
         }
         break;
     case 'skills':
@@ -336,7 +334,7 @@ switch ($section) {
         }
         if (!empty($update['localChanges']) && ($update['status'] !== 'available' || isset($update['blocked']) || $recovery !== null)) {
             $forms[] = ['id' => 'update:review-local', 'title' => 'Alterações locais', 'submit' => 'Revisar alterações',
-                        'description' => $update['blocked'] ?? null];
+                        'description' => null];
         }
         if ($recovery !== null) {
             $recoveryMessage = $recovery['message'];

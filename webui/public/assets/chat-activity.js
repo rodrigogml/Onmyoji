@@ -1,3 +1,4 @@
+import { notifyChat } from './chat-notifications.js';
 import { renderMessageText } from './chat-format.js';
 
 function publicComments(message) {
@@ -55,11 +56,14 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
         const before = Number(more.dataset.before);
         more.disabled = true;
         more.textContent = 'Carregando…';
+        notifyChat(more, null, { key: more });
         try {
             await loadPrevious(before);
             if (pageRow.hidden && node.isConnected) node.querySelector('summary').focus({ preventScroll: true });
         } catch {
             more.textContent = 'Tentar carregar os comentários anteriores';
+            notifyChat(more, { kind: 'error', text: 'Não foi possível carregar os comentários anteriores.' },
+                { key: more });
         } finally {
             more.disabled = false;
             if (more.textContent === 'Carregando…') more.textContent = 'Ver comentários anteriores';

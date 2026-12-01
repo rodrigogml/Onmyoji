@@ -88,10 +88,6 @@
     background: var(--field);
 }
 
-.setup-job-success {
-    border-color: var(--mint);
-}
-
 .setup-job h3 {
     margin: 0;
     font-size: 1rem;
@@ -143,12 +139,6 @@
     font: inherit;
 }
 
-.setup-main select:focus-visible,
-.setup-main input:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 3px;
-}
-
 .setup-hint {
     margin-top: 0.35rem;
     color: var(--muted);
@@ -177,26 +167,27 @@
     min-height: 2.65rem;
     padding: 0.45rem 0.9rem;
     border: 1px solid var(--border-strong);
-    border-radius: 0.5rem;
+    border-radius: var(--button-radius);
     background: var(--surface);
     color: var(--text);
     cursor: pointer;
     font-weight: 620;
 }
 
-.setup-button:hover {
+.setup-button:not(:disabled):hover {
     background: var(--surface-hover);
 }
 
 .setup-primary {
     border-color: var(--gold);
     background: var(--gold);
-    color: var(--background);
+    color: var(--primary-ink);
+    font-weight: var(--primary-weight);
 }
 
-.setup-primary:hover {
-    border-color: #ffe2a1;
-    background: #ffe2a1;
+.setup-primary:not(:disabled):hover {
+    border-color: var(--primary-hover);
+    background: var(--primary-hover);
 }
 
 .setup-subtle {
@@ -222,40 +213,6 @@
     border: 1px solid var(--border);
     border-radius: 0.4rem;
     background: var(--field);
-}
-
-.setup-notice {
-    margin: 0 0 1rem;
-    padding: 0.7rem 0.85rem;
-    border: 1px solid currentColor;
-    border-radius: 0.5rem;
-    color: var(--gold);
-}
-
-.setup-notice-error {
-    color: var(--red);
-}
-
-.setup-busy:not([hidden])::before {
-    display: inline-block;
-    width: 0.8em;
-    height: 0.8em;
-    margin-inline-end: 0.55em;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    content: '';
-    animation: setup-spin 0.9s linear infinite;
-}
-
-@keyframes setup-spin {
-    to { transform: rotate(1turn); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .setup-busy:not([hidden])::before {
-        animation: none;
-    }
 }
 
 @media (max-width: 34rem) {

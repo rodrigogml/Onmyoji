@@ -47,7 +47,7 @@ CHAT_CHECK = r"""
     await resize(3840, 2160);
     await evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.fixtureClipboard = text; }}})");
     await click('[data-chat-live-history] [data-chat-copy]');
-    await waitFor("document.querySelector('[data-chat-live-history] [data-chat-copy]').textContent.includes('Copiado')", 'O bloco de código não confirmou a cópia.');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success] p')?.textContent === 'Código copiado.'", 'O bloco de código não confirmou a cópia.');
     if (!await evaluate("window.fixtureClipboard === '<b>texto</b>\\n'")) throw Error('O conteúdo copiado difere do bloco.');
     await click('[data-chat-live-older]');
     await waitFor("document.querySelectorAll('.chat-message').length === 28 && document.querySelector('[data-chat-live-history]').textContent.includes('Etapa inicial 1.')", 'Faltam mensagens anteriores.');
@@ -80,7 +80,7 @@ CHAT_CHECK = r"""
     })()`);
     if (concurrent !== 200) throw Error('A edição concorrente da segunda aba falhou.');
     await click('[data-chat-rename-save]');
-    await waitFor("document.querySelector('dialog[open] [data-chat-rename-feedback]:not([hidden])') && document.querySelector('[data-chat-rename-input]').value === 'Revisão no celular'", 'O conflito descartou o texto digitado.');
+    await waitFor("document.querySelector('dialog[open] [data-portal-notification=warning]') && document.querySelector('[data-chat-rename-input]').value === 'Revisão no celular'", 'O conflito descartou o texto digitado.');
     await click('[data-chat-rename-save]');
     await waitFor("!document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-title]').textContent === 'Revisão no celular'", 'Não foi possível confirmar a renomeação.');
     await resize(320, 568);
@@ -93,13 +93,22 @@ CHAT_CHECK = r"""
     await waitFor("document.querySelector('[data-chat-live]').dataset.chatPanel === 'messages' && document.querySelector('[data-chat-live-history]').textContent.includes('projeção')", 'A conversa não voltou à tela no celular.');
     if (!await evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-chat-region=threads]').inert")) throw Error('O chat móvel ultrapassou a tela ou reteve foco no menu.');
     await click('[data-chat-show=threads]');
-    await evaluate(`window.fixtureFetch = window.fetch; window.fetch = (path, options) =>
-        String(path).startsWith('/api/conversations?')
-            ? Promise.resolve(new Response('{}', {status: 503})) : window.fixtureFetch(path, options)`);
+    await evaluate(`window.fixtureFetch = window.fetch; window.catalogueFailures = 0;
+        window.fetch = (path, options) => {
+            if (!String(path).startsWith('/api/conversations?')) return window.fixtureFetch(path, options);
+            window.catalogueFailures++;
+            return Promise.resolve(new Response('{}', {status: 503}));
+        }`);
     await type('[data-chat-search]', 'projecao');
-    await waitFor("!document.querySelector('[data-chat-live-catalogue-feedback]').hidden && document.querySelector('[data-chat-new]').disabled", 'A falha temporária do catálogo não foi exibida.');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=error]')?.textContent.includes('Gateway Web indisponível') && document.querySelector('[data-chat-new]').disabled", 'A falha temporária do catálogo não foi exibida.');
+    await click('#portal-notifications [data-portal-notification=error] p');
+    await evaluate("window.previousFailures = window.catalogueFailures; window.dispatchEvent(new Event('online'))");
+    await waitFor("window.catalogueFailures > window.previousFailures && !document.querySelector('[data-chat-live-catalogue]').hasAttribute('aria-busy')", 'A sondagem não consultou o Gateway novamente.');
+    if (!await evaluate("!document.querySelector('#portal-notifications [data-portal-notification=error]') && !document.querySelector('[data-chat-live-retry]').hidden")) throw Error('A sondagem deve respeitar o descarte e manter o controle de nova tentativa.');
+    await click('[data-chat-live-retry]');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=error]')", 'Uma falha da nova tentativa explícita deve ser informada.');
     await evaluate("window.fetch = window.fixtureFetch; window.dispatchEvent(new Event('online'))");
-    await waitFor("document.querySelector('[data-chat-live-catalogue-feedback]').hidden && !document.querySelector('[data-chat-new]').disabled", 'O catálogo não se recuperou ao reconectar o celular.');
+    await waitFor("!document.querySelector('#portal-notifications [data-portal-notification=error]') && !document.querySelector('[data-chat-new]').disabled", 'O catálogo não se recuperou ao reconectar o celular.');
     await click('[data-chat-new]');
     await waitFor("document.querySelector('[data-chat-title]').textContent === 'Nova conversa' && !document.querySelector('[data-chat-input]').disabled", 'A nova conversa não abriu.');
     await type('[data-chat-input]', 'Conferir agenda');

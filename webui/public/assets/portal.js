@@ -1,4 +1,4 @@
-import { clearPortalNotifications, showPortalNotification, showRenderedNotifications } from './portal-notifications.js';
+import { clearPortalNotifications, showPortalNotification as notify, showRenderedNotifications } from './portal-notifications.js';
 
 (() => {
     if (typeof fetch !== 'function') return;
@@ -7,7 +7,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
     const pollFailures = new Map();
-    const cloudflareActions = new Set();
+    const reportedActions = new Set();
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
@@ -16,23 +16,6 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
     let running = false;
     let pollTimer;
     let updateCheck;
-
-    function notify(message, { floating = currentSection() === 'cloudflare', dialog, key, toFocus, retry } = {}) {
-        if (floating) {
-            showPortalNotification(message, { dialog, key, toFocus, retry });
-            return;
-        }
-        const region = document.querySelector('[data-portal-messages]');
-        if (!region) return;
-        region.replaceChildren();
-        if (!message?.text) return;
-        const item = document.createElement('p');
-        item.className = 'notice portal-message';
-        if (message.kind === 'error' || message.kind === 'success') item.classList.add(`notice-${message.kind}`);
-        item.setAttribute('role', message.kind === 'error' ? 'alert' : 'status');
-        item.textContent = message.text;
-        region.append(item);
-    }
 
     function fetchPortal(url, options = {}) {
         return fetch(url, { ...options, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
@@ -77,7 +60,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         }
     }
 
-    function applyFragments(reply, form, action) {
+    function applyFragments(reply, form, action, passive = false) {
         if (!reply.markup || !Array.isArray(reply.fragments)) return;
         const next = new DOMParser().parseFromString(reply.markup, 'text/html');
         for (const name of reply.fragments) {
@@ -90,10 +73,15 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                     else replacement.querySelector('[data-update-indicator]')?.removeAttribute('aria-current');
                 }
                 if (name === 'portal-settings-panel' && next.querySelector('[data-portal-view]')?.dataset.portalView !== currentSection()) continue;
+                if (name === 'portal-settings-panel' && currentSection() === 'git' && !action) {
+                    for (const key of ['update:refresh', 'update:status']) {
+                        if (!replacement.querySelector(`[data-portal-notification-key="${key}"]`)) notify(null, { key });
+                    }
+                }
                 replacePart(current, replacement, form);
             }
         }
-        syncTabs(action);
+        syncTabs(action, passive);
     }
 
     function currentSection() {
@@ -116,16 +104,16 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
     async function navigate(url, push) {
         navigation?.abort();
         const previousSection = currentSection();
-        const navigationFeedback = { key: 'navigation', floating: previousSection === 'cloudflare' || url.searchParams.get('section') === 'cloudflare' };
-        showPortalNotification(null, navigationFeedback);
-        notify(null, { floating: false });
+        const navigationFeedback = { key: 'navigation', retry: () => navigate(url, push) };
+        notify(null, navigationFeedback);
         const controller = new AbortController();
         navigation = controller;
         main.setAttribute('aria-busy', 'true');
         clearTimeout(pollTimer);
-        if (!navigationFeedback.floating) notify({ kind: 'pending', text: 'Carregando seção…' }, navigationFeedback);
+        const loading = setTimeout(() => notify({ kind: 'pending', text: 'Carregando seção…' }, { key: 'navigation' }), 180);
         try {
             const reply = await fetchPortal(url, { signal: controller.signal });
+            clearTimeout(loading);
             if (navigation !== controller) return;
             if (!reply.ok || !reply.navigation || !reply.markup) {
                 notify(reply.message ?? { kind: 'error', text: 'Não foi possível carregar esta seção.' }, navigationFeedback);
@@ -147,9 +135,12 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                 if (new URL(link.href).searchParams.get('section') === reply.section) link.setAttribute('aria-current', 'page');
                 else link.removeAttribute('aria-current');
             }
-            document.dispatchEvent(new Event('portal:section'));
             notify(null, navigationFeedback);
-            if (previousSection === 'cloudflare' && reply.section !== 'cloudflare') clearPortalNotifications();
+            if (previousSection !== reply.section) {
+                clearPortalNotifications();
+                reportedActions.clear();
+            }
+            document.dispatchEvent(new Event('portal:section'));
             syncTabs();
             initializeChat(next);
             main.focus({ preventScroll: true });
@@ -160,6 +151,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                 notify({ kind: 'error', text: 'Não foi possível carregar esta seção. Tente novamente.' }, navigationFeedback);
             }
         } finally {
+            clearTimeout(loading);
             if (navigation === controller) {
                 navigation = null;
                 main.removeAttribute('aria-busy');
@@ -176,19 +168,27 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         indicator.setAttribute('data-update-loading', '');
         try {
             const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
-            if (reply.ok && updateCheck === controller) {
+            if (!reply.ok) throw new Error();
+            if (updateCheck === controller) {
                 if (main.querySelector('#update-local-review[open]')) reply.fragments = ['portal-update'];
                 applyFragments(reply, null);
             }
         } catch {
-            // A consulta manual continua disponível após falha de rede.
+            if (updateCheck === controller && currentSection() === 'git') {
+                notify({ kind: 'error', text: 'Não foi possível consultar o upstream.' },
+                    { key: 'update:refresh', retry: retryUpdateCheck, passive: true });
+            }
         } finally {
             if (updateCheck === controller) updateCheck = null;
             indicator.removeAttribute('data-update-loading');
         }
     }
 
-    function syncTabs(action) {
+    function retryUpdateCheck() {
+        document.getElementById('form-update:refresh-controls')?.requestSubmit();
+    }
+
+    function syncTabs(action, passive = false) {
         for (const group of document.querySelectorAll('[data-portal-tabs]')) {
             const tabs = [...group.querySelectorAll('[data-portal-tab]')];
             if (tabs.length === 0) continue;
@@ -202,7 +202,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                 panel.hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
             }
         }
-        if (currentSection() === 'cloudflare') showRenderedNotifications(main, action);
+        showRenderedNotifications(main, action, passive);
     }
 
     function pollIdentifier(form) {
@@ -253,17 +253,17 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         const accountSave = dialog && action === 'cloudflare:save_account' && form.hasAttribute('data-cloudflare-account-form');
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const feedback = {
-            floating: url.searchParams.get('section') === 'cloudflare' || Boolean(worktreeUpdate), dialog, toFocus: submitter,
+            dialog, toFocus: submitter, passive: automatic,
             key: form.dataset.portalNotificationKey || action,
         };
-        if (feedback.floating && !automatic) cloudflareActions.add(feedback.key);
+        if (!automatic) reportedActions.add(feedback.key);
         // Consultas retomadas ao abrir a página atualizam os dados silenciosamente.
-        const report = !feedback.floating || cloudflareActions.has(feedback.key);
+        const report = reportedActions.has(feedback.key);
         form.setAttribute('aria-busy', 'true');
         submitter?.setAttribute('aria-disabled', 'true');
         if (!automatic) notify({ kind: 'pending', text: submitter?.dataset.portalPending || form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
         const identifier = pollIdentifier(form);
-        const retry = feedback.floating && identifier ? () => retryPoll(identifier) : null;
+        const retry = identifier ? () => retryPoll(identifier) : action === 'update:refresh' ? retryUpdateCheck : null;
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
@@ -271,7 +271,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
             if (accountSave && dialog.open && staysInSection && reply.accountConfirmation) {
                 notify(null, feedback);
                 form.dispatchEvent(new CustomEvent('cloudflare:account-pretest-failed', { detail: reply.accountConfirmation }));
-                cloudflareActions.delete(feedback.key);
+                reportedActions.delete(feedback.key);
                 return;
             }
             const accountSaved = accountSave && reply.ok;
@@ -287,23 +287,23 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                     const revision = next?.elements?.namedItem('revision')?.value;
                     if (revision) form.elements.namedItem('revision').value = revision;
                 } else {
-                    applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined);
+                    applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined, automatic);
                 }
             }
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (report && staysInSection && (!dialog || dialog.open || closeReview) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
-                notify(reply.message, { ...feedback, dialog: closeReview ? null : dialog, retry: !reply.ok && !reply.markup ? retry : null });
+            if (report && staysInSection && (!dialog || dialog.open || closeReview)) {
+                notify(reply.message, { ...feedback, dialog: closeReview ? null : dialog, retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
             }
-            if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) cloudflareActions.delete(feedback.key);
+            if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             if (report && currentSection() === section && (!dialog || dialog.open)) {
                 notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, { ...feedback, retry });
             }
-            if (!identifier) cloudflareActions.delete(feedback.key);
+            if (!identifier) reportedActions.delete(feedback.key);
         } finally {
             form.removeAttribute('aria-busy');
             submitter?.removeAttribute('aria-disabled');

@@ -1,3 +1,4 @@
+import { notifyChat } from './chat-notifications.js';
 import { marked } from './marked.js';
 import purify from './purify.js';
 
@@ -100,16 +101,14 @@ export function renderMessageText(container, text, codeTemplate) {
 }
 
 export function bindCodeCopy(chat) {
-    const timers = new WeakMap();
     chat.addEventListener('click', async (event) => {
         const button = event.target.closest('[data-chat-copy]');
         const code = button?.closest('.chat-code')?.querySelector('pre > code');
         if (!code) return;
-        const label = button.querySelector('span');
-        let result;
+        let message;
         try {
             await navigator.clipboard.writeText(code.textContent);
-            result = 'Copiado';
+            message = { kind: 'success', text: 'Código copiado.' };
         } catch {
             const selection = window.getSelection();
             if (selection) {
@@ -118,12 +117,8 @@ export function bindCodeCopy(chat) {
                 selection.removeAllRanges();
                 selection.addRange(range);
             }
-            result = selection ? 'Selecionado para copiar' : 'Selecione o código';
+            message = { kind: 'warning', text: selection ? 'Código selecionado para copiar.' : 'Selecione o código para copiar.' };
         }
-        label.textContent = result;
-        const status = chat.querySelector('[data-chat-status]');
-        if (status) status.textContent = result;
-        clearTimeout(timers.get(button));
-        timers.set(button, setTimeout(() => { label.textContent = 'Copiar'; }, 2400));
+        notifyChat(button, message, { key: 'chat-copy' });
     });
 }

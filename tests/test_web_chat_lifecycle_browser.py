@@ -30,6 +30,18 @@ BROWSER_ACTIONS = r"""
         await click(`[data-chat-${type}]`);
         await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open", 'A ação deve pedir confirmação.');
     };
+    const checkTitle = async () => {
+        await click('[data-chat-conversation-menu]');
+        await click('[data-chat-rename]');
+        for (const invalid of ['', '   ']) {
+            await evaluate(`window.field = document.querySelector('[data-chat-rename-input]'); field.value = ${JSON.stringify(invalid)};`);
+            await click('[data-chat-rename-save]');
+            await waitFor("field.getAttribute('aria-invalid') === 'true' && document.activeElement === field && document.querySelector('[data-chat-rename-dialog] [data-portal-notification=error]')", 'A validação do título deve notificar no diálogo e focar o campo.');
+            await evaluate("field.value = 'Título válido'; field.dispatchEvent(new Event('input', {bubbles: true}));");
+            await waitFor("!field.hasAttribute('aria-invalid') && !document.querySelector('[data-chat-rename-dialog] [data-portal-notification]')", 'Corrigir o título deve limpar o erro.');
+        }
+        await click('[data-chat-rename-cancel]');
+    };
     const confirm = () => click('[data-chat-lifecycle-confirm]');
     const closed = "!document.querySelector('[data-chat-lifecycle-dialog]').open";
     const typeDraft = value => evaluate(`(() => {
@@ -44,12 +56,14 @@ BROWSER_ACTIONS = r"""
 LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Primeira' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'O chat ativo não abriu.');
     if (!await evaluate("!document.querySelector('.chat-thread-subtitle') && document.documentElement.scrollWidth <= innerWidth")) throw Error('O título manteve subtítulo ou o chat móvel excedeu a largura.');
+    await checkTitle();
     await typeDraft('Rascunho preservado');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
-    await waitFor("document.querySelector('[data-chat-top-notice]').textContent.includes('Comentários do agente visíveis')", 'Os comentários não mostraram confirmação no topo.');
-    if (!await evaluate("document.querySelector('[data-chat-live-feedback]').hidden")) throw Error('A informação ficou no compositor.');
-    await waitFor("!document.querySelector('[data-chat-top-notice]').textContent", 'A informação do topo deve desaparecer.');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=info] p')?.textContent.includes('Comentários do agente visíveis')", 'Os comentários não mostraram confirmação no topo.');
+    if (!await evaluate("!document.querySelector('[data-chat-composer] [data-portal-notification], [data-chat-live-feedback]')")) throw Error('A informação ficou no compositor.');
+    await click('#portal-notifications [data-portal-notification=info] p');
+    await waitFor("!document.querySelector('#portal-notifications [data-portal-notification=info]')", 'Tocar na informação do topo deve descartá-la.');
 
     await action('archive');
     if (!await evaluate("document.activeElement.matches('[data-chat-lifecycle-cancel]')")) throw Error('O foco inicial da confirmação deve ficar em Cancelar.');
@@ -70,13 +84,13 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor(closed + " && document.querySelector('[data-chat]').dataset.chatPanel === 'threads' && !(" + row('Primeira') + ')', 'A conversa arquivada ficou no catálogo ativo.');
     await click('[data-chat-show-archived]');
     await pick('Primeira');
-    if (!await evaluate("document.querySelector('[data-chat-composer]').hidden && !document.querySelector('[data-chat-archived-notice]').hidden && document.querySelector('[data-chat-live-history]').textContent.includes('Resposta preservada')")) throw Error('A conversa arquivada precisa manter histórico legível e compositor recolhido.');
+    if (!await evaluate("document.querySelector('[data-chat-composer]').hidden && !document.querySelector('[data-chat-restore-archived]').hidden && document.querySelector('[data-chat-live-history]').textContent.includes('Resposta preservada')")) throw Error('A conversa arquivada precisa manter histórico legível e compositor recolhido.');
     await action('restore');
     await confirm();
     await waitFor(closed + ' && !(' + row('Primeira') + ')', 'A conversa restaurada ficou no histórico arquivado.');
     await click('[data-chat-show-active]');
     await pick('Primeira');
-    await waitFor("document.querySelector('[data-chat-send]').disabled && !document.querySelector('[data-chat-archived-notice]').hidden && document.querySelector('[data-chat-archived-notice]').textContent.includes('Sincronizando')", 'A sincronização deve impedir o envio enquanto estiver pendente.');
+    await waitFor("document.querySelector('[data-chat-send]').disabled && document.querySelector('[data-chat-input]').placeholder.includes('Sincronizando')", 'A sincronização deve impedir o envio enquanto estiver pendente.');
     await waitFor("document.querySelector('[data-chat-input]').value === 'Rascunho preservado' && !document.querySelector('[data-chat-send]').disabled", 'A restauração não liberou o envio ou perdeu o rascunho.');
 
     await evaluate(`window.removedId = document.querySelector('[data-chat-thread][aria-current=true]').dataset.chatThread;
@@ -93,7 +107,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     })()`);
     if (!edited) throw Error('A outra sessão não conseguiu alterar a revisão.');
     await confirm();
-    await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open && document.querySelector('[data-chat-lifecycle-effect]').textContent.includes('Primeira revisada') && document.querySelector('[data-chat-lifecycle-feedback]').textContent.includes('alterada')", 'A revisão concorrente deve pedir nova confirmação.');
+    await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open && document.querySelector('[data-chat-lifecycle-effect]').textContent.includes('Primeira revisada') && document.querySelector('[data-chat-lifecycle-dialog] [data-portal-notification=warning] p')?.textContent.includes('alterada')", 'A revisão concorrente deve pedir nova confirmação.');
     await confirm();
     await waitFor(closed + ' && !(' + row('Primeira revisada') + ')', 'A excluída voltou ao catálogo.');
     if (!await evaluate("sessionStorage.getItem('onmyoji.chat.pending.' + removedId) === null && sessionStorage.getItem('onmyoji.chat.anchor.' + removedId) === null")) throw Error('A exclusão manteve rascunho pendente ou posição de leitura.');
@@ -101,7 +115,9 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await pick('Em fila');
     await action('delete');
     await confirm();
-    await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open && document.querySelector('[data-chat-lifecycle-feedback]').textContent.includes('andamento')", 'A exclusão de conversa ocupada deve manter o diálogo e explicar o bloqueio.');
+    await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open && document.querySelector('[data-chat-lifecycle-dialog] [data-portal-notification=warning] p')?.textContent.includes('andamento')", 'A exclusão de conversa ocupada deve manter o diálogo e explicar o bloqueio.');
+    await click('[data-chat-lifecycle-dialog] [data-portal-notification=warning] p');
+    await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open && !document.querySelector('[data-chat-lifecycle-dialog] [data-portal-notification]')", 'Descartar o aviso deve preservar a confirmação.');
     await click('[data-chat-lifecycle-cancel]');
     await command('Page.reload');
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Em fila' && !(" + row('Primeira revisada') + ')', 'A recarga restabeleceu a conversa excluída ou perdeu a seleção.');
@@ -109,6 +125,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
 
 DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Prévia do portal' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'A prévia não abriu.');
+    await checkTitle();
     await typeDraft('Rascunho local');
     await action('archive');
     await confirm();

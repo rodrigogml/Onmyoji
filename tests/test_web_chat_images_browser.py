@@ -76,6 +76,12 @@ IMAGE_CHECK = r"""
     await waitFor(`document.querySelector('${dialog} img')?.naturalWidth === 900`, 'A imagem não abriu pelo painel.');
     await click('[data-chat-image-close]');
     await waitFor(`!document.querySelector('${dialog}').open && document.activeElement.matches('${panelImage}')`, 'Fechar não devolveu o foco ao painel de arquivos.');
+    await evaluate(`document.querySelector('${panelImage}').dataset.chatImageOpen = '/api/conversations/missing-image'`);
+    await click(panelImage);
+    await waitFor(`document.querySelector('${dialog} [data-portal-notification=error] p')?.textContent.includes('exibir a imagem')
+        && document.querySelector('[data-chat-image-status]').hidden`, 'Uma falha da prévia deve aparecer em uma notificação do diálogo.');
+    await click(dialog + ' [data-portal-notification=error] p');
+    await waitFor(`document.querySelector('${dialog}').open && !document.querySelector('${dialog} [data-portal-notification]')`, 'Dispensar a falha de imagem deve preservar o diálogo.');
 """
 
 

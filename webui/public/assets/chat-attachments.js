@@ -1,3 +1,4 @@
+import { notifyChat } from './chat-notifications.js';
 import { bindChatRecorder } from './chat-recorder.js';
 
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
@@ -181,7 +182,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             draftChanged(thread);
             if (thread === getThread()) status.textContent = added === 1 ? 'Arquivo anexado ao rascunho.' : `${added} arquivos anexados ao rascunho.`;
         }
-        if (warning) draftFeedback(thread, warning);
+        if (warning) draftFeedback(thread, warning, 'warning');
     }
 
     function discardUpload(thread, entry) {
@@ -290,7 +291,10 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             imageStatus.hidden = true;
         }, { once: true });
         image.addEventListener('error', () => {
-            if (image.parentNode === original) imageStatus.textContent = 'Não foi possível exibir a imagem.';
+            if (image.parentNode !== original || !viewer.open) return;
+            imageStatus.hidden = true;
+            notifyChat(download, { kind: 'error', text: 'Não foi possível exibir a imagem.' },
+                { key: 'chat-image', dialog: viewer });
         }, { once: true });
         original.replaceChildren(image);
         imageTrigger = button;
@@ -340,7 +344,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         panelRetry.hidden = !state?.error;
         panelMore.hidden = !state?.cursor;
         panelMore.disabled = Boolean(state?.loading);
-        const message = state?.error ? 'Não foi possível carregar os arquivos.'
+        const message = state?.error ? ''
             : state?.files ? (state.files.length ? '' : 'Nenhum arquivo nesta conversa.') : 'Carregando arquivos…';
         panelStatus.hidden = !message;
         panelStatus.textContent = message;
@@ -355,7 +359,10 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         state.loading = true;
         state.stale = false;
         state.error = false;
-        if (thread === viewedThread) renderDirectory(thread);
+        if (thread === viewedThread) {
+            notifyChat(panelRetry, null, { key: 'chat-files' });
+            renderDirectory(thread);
+        }
         try {
             const query = append ? `?${new URLSearchParams({ cursor: state.cursor })}` : '';
             const page = await request(`${attachmentPath(thread)}${query}`);
@@ -373,6 +380,8 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             state.loading = false;
             if (thread === viewedThread) {
                 renderDirectory(thread, !state.error);
+                if (state.error) notifyChat(panelRetry, { kind: 'error', text: 'Não foi possível carregar os arquivos.' },
+                    { key: 'chat-files' });
                 if (pagingWithFocus && [panelMore, document.body].includes(document.activeElement)) {
                     const next = state.error ? panelRetry : panelList.children[previousCount]?.firstElementChild ?? panelMore;
                     next.focus({ preventScroll: true });
@@ -384,6 +393,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
 
     function showDirectory(thread) {
         if (thread === viewedThread) return;
+        notifyChat(panelRetry, null, { key: 'chat-files' });
         viewedThread = thread;
         if (!thread) return;
         renderDirectory(thread, true);

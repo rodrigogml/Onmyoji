@@ -51,7 +51,6 @@ $renderRenameDialog = static function (): void { ?>
             <h2 id="chat-rename-title">Renomear conversa</h2>
             <label for="chat-rename-input">Título</label>
             <input id="chat-rename-input" type="text" maxlength="200" autocomplete="off" data-chat-rename-input required autofocus>
-            <p class="chat-rename-feedback" data-chat-rename-feedback role="status" hidden></p>
             <div class="chat-rename-actions">
                 <button type="button" class="chat-icon-button" data-chat-rename-cancel>Cancelar</button>
                 <button type="submit" class="chat-new-button" data-chat-rename-save>Salvar</button>
@@ -76,7 +75,6 @@ $renderLifecycleDialog = static function (): void { ?>
         <form data-chat-lifecycle-form>
             <h2 id="chat-lifecycle-title" data-chat-lifecycle-title></h2>
             <p id="chat-lifecycle-effect" data-chat-lifecycle-effect></p>
-            <p class="chat-rename-feedback" data-chat-lifecycle-feedback role="status" hidden></p>
             <div class="chat-rename-actions">
                 <button type="button" class="chat-icon-button" data-chat-lifecycle-cancel autofocus>Cancelar</button>
                 <button type="submit" class="chat-danger-button" data-chat-lifecycle-confirm></button>
@@ -93,7 +91,6 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
 
 if ($chatLive ?? false) : ?>
 <div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
-    <div class="chat-top-notice" data-chat-top-notice aria-live="polite"></div>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
@@ -104,7 +101,6 @@ if ($chatLive ?? false) : ?>
         </div>
         <?php $renderCatalogueTools(); ?>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
-            <p class="chat-live-feedback" data-chat-live-catalogue-feedback role="status" hidden></p>
             <div class="chat-thread-group" data-chat-live-group="pinned" hidden><p class="chat-group-label">Fixadas</p><ul data-chat-live-list="pinned"></ul></div>
             <div class="chat-thread-group" data-chat-live-group="recent" hidden><p class="chat-group-label" data-chat-live-recent-title>Recentes</p><ul data-chat-live-list="recent"></ul></div>
             <p class="chat-empty" data-chat-live-list-empty>Carregando conversas…</p>
@@ -132,10 +128,9 @@ if ($chatLive ?? false) : ?>
         </div>
         <div class="chat-composer-area">
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
-            <p class="chat-live-feedback" data-chat-live-feedback role="status" hidden></p>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-cancel-upload hidden>Cancelar envio dos arquivos</button>
-            <p class="chat-live-feedback" data-chat-archived-notice hidden>Conversa arquivada. Restaure para enviar mensagens.</p>
+            <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-draft-files" data-chat-draft-files aria-label="Anexos do rascunho" role="group" hidden></div>
                 <div class="chat-recording" data-chat-recording hidden>
@@ -193,7 +188,6 @@ if ($chatLive ?? false) : ?>
             <select id="chat-model-select" data-chat-model-select disabled><option value="">Herdar padrão</option></select>
             <label for="chat-effort-select">Esforço de raciocínio</label>
             <select id="chat-effort-select" data-chat-effort-select disabled><option value="">Herdar padrão</option></select>
-            <p class="chat-model-feedback" data-chat-model-feedback role="status" hidden></p>
             <div class="chat-rename-actions">
                 <button type="button" class="chat-icon-button" data-chat-model-retry hidden>Tentar novamente</button>
                 <button type="button" class="chat-icon-button" data-chat-model-cancel autofocus>Cancelar</button>
@@ -343,7 +337,6 @@ $renderFileCard = static function (array $file, bool $disclosure = false) use ($
 $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" width="34" height="34"><?php };
 ?>
 <div class="chat-app" data-chat data-chat-panel="messages">
-    <div class="chat-top-notice" data-chat-top-notice aria-live="polite"></div>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
@@ -421,7 +414,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         </div>
 
         <div class="chat-composer-area">
-            <p class="chat-live-feedback" data-chat-archived-notice hidden>Conversa arquivada. Restaure para enviar mensagens.</p>
+            <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-draft-files" data-chat-draft-files hidden></div>
                 <div class="chat-voice-preview" data-chat-voice-preview hidden>

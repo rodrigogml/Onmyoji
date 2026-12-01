@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/notifications.php';
+
 $escape = static fn (mixed $value): string => htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $sectionUrl = static fn (string $id): string => '?section=' . rawurlencode($id);
 
@@ -67,34 +69,6 @@ $renderNavigation = static function () use ($navigationGroups, $section, $escape
     <?php endforeach;
 };
 
-$renderNotice = static function (array $notice, bool $isFlash) use ($escape, $sectionUrl, $icon, $csrf, $revision): void {
-    $isError = $notice['kind'] === 'error';
-    $style = match ($notice['kind']) {
-        'error' => ' notice-error',
-        'success' => ' notice-success',
-        default => '',
-    };
-    $noticeIcon = match ($notice['kind']) {
-        'error' => 'alert',
-        'success' => 'check',
-        default => 'clock',
-    };
-    $canRetry = ($notice['retry'] ?? false) === true;
-    $marker = $isFlash ? ($canRetry ? ' data-update-flash-retry' : '') : ' data-update-status-notice';
-    ?>
-    <div class="notice<?= $style ?>" role="<?= $isError ? 'alert' : 'status' ?>"<?= $marker ?>>
-        <?= $icon($noticeIcon) ?>
-        <span class="notice-text"><?= $escape($notice['text']) ?></span>
-        <?php if ($canRetry) : ?>
-            <form class="notice-retry" method="post" action="<?= $escape($sectionUrl('git')) ?>" data-portal-form data-portal-pending="Consultando upstream…">
-                <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
-                <input type="hidden" name="action" value="update:refresh">
-                <button class="primary-button" type="submit">Tentar novamente</button>
-            </form>
-        <?php endif; ?>
-    </div>
-<?php };
 if ($portalResponse !== null) {
     $fragments = $portalResponse['fragments'];
     if ($fragments !== []) {
@@ -132,6 +106,7 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="assets/cloudflare.css">
     <link rel="stylesheet" href="assets/portal.css">
+    <link rel="stylesheet" href="assets/portal-notifications.css">
     <script src="assets/portal.js" type="module"></script>
     <script src="assets/cloudflare.js" type="module"></script>
 </head>
@@ -169,11 +144,10 @@ if ($portalResponse !== null) {
         <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 
         <main class="content<?= $isChat ? ' chat-content' : '' ?>" id="main-content" tabindex="-1">
-            <div data-portal-messages aria-live="polite"></div>
             <?php require __DIR__ . '/view-workspace.php'; ?>
         </main>
     </div>
 </div>
-<div id="portal-notifications" data-portal-notifications></div>
+<?php renderPortalNotificationStack(); ?>
 </body>
 </html>

@@ -6,6 +6,7 @@ const notificationTypes = {
 };
 
 const stacks = new WeakMap();
+const dismissed = new WeakMap();
 
 function stackFor(dialog = null) {
     if (!dialog?.open) return document.getElementById('portal-notifications');
@@ -30,6 +31,7 @@ function createNotification(stack, items, key, toFocus) {
     symbol.setAttribute('aria-hidden', 'true');
     const copy = document.createElement('div');
     const announcement = document.createElement('div');
+    announcement.setAttribute('aria-atomic', 'true');
     const title = document.createElement('strong');
     const text = document.createElement('p');
     const close = document.createElement('button');
@@ -48,9 +50,14 @@ function createNotification(stack, items, key, toFocus) {
     element.append(symbol, copy, close);
     let timer, duration, currentKind, currentText;
 
-    function dismiss(restoreFocus = false) {
+    function dismiss(restoreFocus = false, remember = false) {
         clearTimeout(timer);
         if (!element.isConnected) return;
+        if (remember && typeof key === 'string') {
+            const history = dismissed.get(stack);
+            history.set(key, [currentKind, currentText]);
+            if (history.size > 100) history.delete(history.keys().next().value);
+        }
         const focused = restoreFocus && element.contains(document.activeElement);
         items.delete(key);
         element.remove();
@@ -58,13 +65,13 @@ function createNotification(stack, items, key, toFocus) {
         if (focused) {
             const next = stack.querySelector('[data-portal-notification-close]');
             const fallback = toFocus?.isConnected ? toFocus : stack.closest('dialog')?.querySelector('[data-portal-close-dialog]');
-            (next ?? fallback ?? document.getElementById('main-content'))?.focus({ preventScroll: true });
+            (next ?? fallback ?? document.getElementById('main-content') ?? document.querySelector('form input:not([type=hidden])'))?.focus({ preventScroll: true });
         }
     }
 
     function startTimer() {
         clearTimeout(timer);
-        if (duration && element.isConnected && !element.matches(':hover, :focus-within')) timer = setTimeout(dismiss, duration);
+        if (duration && element.isConnected && !element.matches(':hover, :focus-within')) timer = setTimeout(() => dismiss(false, true), duration);
     }
 
     function update(kind, message, retryOperation) {
@@ -85,7 +92,9 @@ function createNotification(stack, items, key, toFocus) {
         startTimer();
     }
 
-    close.addEventListener('click', () => dismiss(true));
+    element.addEventListener('click', (event) => {
+        if (!retry.contains(event.target)) dismiss(true, true);
+    });
     for (const event of ['mouseenter', 'focusin']) element.addEventListener(event, () => clearTimeout(timer));
     for (const event of ['mouseleave', 'focusout']) element.addEventListener(event, () => requestAnimationFrame(startTimer));
     stack.prepend(element);
@@ -93,23 +102,28 @@ function createNotification(stack, items, key, toFocus) {
 }
 
 /** Exibe ou atualiza uma notificação sem reservar espaço no documento. */
-export function showPortalNotification(message, { dialog = null, key = Symbol(), toFocus = null, retry = null } = {}) {
+export function showPortalNotification(message, { dialog = null, key = Symbol(), toFocus = null, retry = null, passive = false } = {}) {
     const stack = stackFor(dialog);
     if (!stack) return;
     let items = stacks.get(stack);
     if (!items) {
         items = new Map();
         stacks.set(stack, items);
+        dismissed.set(stack, new Map());
     }
     const existing = items.get(key);
     if (!message?.text) {
         existing?.dismiss(true);
+        dismissed.get(stack).delete(key);
         return;
     }
     const kind = Object.hasOwn(notificationTypes, message.kind) || message.kind === 'pending' ? message.kind : 'info';
+    const history = dismissed.get(stack);
+    const previous = history.get(key);
+    if (passive && previous?.[0] === kind && previous[1] === message.text) return;
+    history.delete(key);
     const item = existing ?? createNotification(stack, items, key, toFocus);
     items.set(key, item);
-    if (items.size > 4) items.values().next().value.dismiss();
     if (stack.hasAttribute('popover') && !stack.matches(':popover-open')) stack.showPopover();
     item.update(kind, message.text, retry);
 }
@@ -117,16 +131,46 @@ export function showPortalNotification(message, { dialog = null, key = Symbol(),
 export function clearPortalNotifications() {
     const stack = document.getElementById('portal-notifications');
     for (const item of stacks.get(stack)?.values() ?? []) item.dismiss();
+    dismissed.get(stack)?.clear();
 }
 
 /** Consome os avisos produzidos pelo PHP para a ação que atualizou o fragmento. */
-export function showRenderedNotifications(root, action) {
+export function showRenderedNotifications(root, action, passive = false) {
     for (const marker of root.querySelectorAll('[data-portal-message]')) {
         if (marker.closest('[data-portal-panel][hidden]')) continue;
-        const { portalMessage: kind, portalNotificationKey: key, portalNotificationAction } = marker.dataset;
+        const { portalMessage: kind, portalNotificationKey: key, portalNotificationAction, portalNotificationRetry } = marker.dataset;
         const text = marker.textContent.trim();
         marker.remove();
         if (portalNotificationAction && portalNotificationAction !== action) continue;
-        showPortalNotification({ kind, text }, { key });
+        const retry = portalNotificationRetry ? () => document.getElementById(portalNotificationRetry)?.requestSubmit() : null;
+        showPortalNotification({ kind, text }, { key: key || text, retry, passive: passive || !action || portalNotificationAction !== action });
     }
 }
+
+// O navegador ainda aplica as restrições do formulário. A primeira falha usa a
+// mesma apresentação e foco, tanto em uma página inteira quanto em um diálogo.
+let firstInvalid = null;
+document.addEventListener('invalid', (event) => {
+    const field = event.target;
+    if (!field.form || !field.validity || !document.getElementById('portal-notifications')) return;
+    event.preventDefault();
+    if (firstInvalid) return;
+    firstInvalid = field;
+    queueMicrotask(() => {
+        firstInvalid = null;
+        if (!field.isConnected || field.validity.valid) return;
+        const label = field.labels?.[0]?.textContent.trim() || field.getAttribute('aria-label');
+        const reason = field.validity.valueMissing && !field.validity.customError ? 'Preencha este campo.' : field.validationMessage;
+        field.setAttribute('aria-invalid', 'true');
+        field.focus();
+        showPortalNotification({ kind: 'error', text: label ? `${label} — ${reason}` : reason },
+            { dialog: field.closest('dialog'), key: 'validation', toFocus: field });
+    });
+}, true);
+for (const type of ['input', 'change']) document.addEventListener(type, ({ target }) => {
+    if (target.getAttribute('aria-invalid') !== 'true' || !target.validity?.valid) return;
+    target.removeAttribute('aria-invalid');
+    showPortalNotification(null, { dialog: target.closest('dialog'), key: 'validation' });
+});
+
+if (document.querySelector('[data-portal-standalone]')) showRenderedNotifications(document);
