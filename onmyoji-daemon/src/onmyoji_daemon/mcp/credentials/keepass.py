@@ -163,8 +163,10 @@ class KeePassCredentialResolver:
         finally:
             del password
 
-    def save_password(self, profile_name: str, entry_path: str, password_value: str) -> bool:
+    def save_password(self, profile_name: str, entry_path: str, password_value: str, *, replace: bool = True) -> bool:
         """Cria ou substitui a senha protegida de uma entrada permitida.
+
+        Com ``replace=False``, uma senha já gravada lança ``secret_already_exists``.
 
         Returns:
             ``True`` quando a entrada foi criada; ``False`` quando uma entrada
@@ -173,9 +175,9 @@ class KeePassCredentialResolver:
         Raises:
             CredentialError: Quando não for possível ler ou gravar o cofre.
         """
-        return self.save_field(profile_name, entry_path, "password", password_value)
+        return self.save_field(profile_name, entry_path, "password", password_value, replace=replace)
 
-    def save_field(self, profile_name: str, entry_path: str, field: str, value: str) -> bool:
+    def save_field(self, profile_name: str, entry_path: str, field: str, value: str, *, replace: bool = True) -> bool:
         """Cria ou substitui um campo padrão de uma entrada permitida."""
         profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
         requested_entry = _require_string(entry_path, "invalid_entry", "Entrada de credencial inválida.")
@@ -188,6 +190,14 @@ class KeePassCredentialResolver:
         try:
             exists = self._entry_exists(vault, defaults, requested_entry, password)
             if exists:
+                if not replace:
+                    try:
+                        self._read_secret(vault, defaults, requested_entry, field, password)
+                    except CredentialError as error:
+                        if error.code != "secret_not_found":
+                            raise
+                    else:
+                        raise CredentialError("secret_already_exists", "A entrada KeePass já contém uma credencial.")
                 self._edit_field(vault, defaults, requested_entry, password, field, secret)
             else:
                 self._ensure_parent_groups(vault, defaults, requested_entry, password)

@@ -57,7 +57,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         for (const previous of current.querySelectorAll(controls)) {
             const key = fieldKey(previous);
             const replacement = previous.id ? [...next.querySelectorAll('[id]')].find((field) => field.id === previous.id) : fields.get(key);
-            if (replacement && previous.form !== submittedForm && dirty.has(previous)) {
+            if (replacement && previous.type !== 'password' && previous.form !== submittedForm && dirty.has(previous)) {
                 if (['radio', 'checkbox'].includes(previous.type)) replacement.checked = previous.checked;
                 else if (!(replacement instanceof HTMLSelectElement) || [...replacement.options].some((option) => option.value === previous.value)) {
                     replacement.value = previous.value;
@@ -212,16 +212,20 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         if (pending) void submit(pending, null);
     }
 
+    function accountRegistrationOpen() {
+        return main.querySelector('dialog[data-cloudflare-account-dialog][open]') !== null;
+    }
+
     function schedulePoll() {
         clearTimeout(pollTimer);
-        if (document.hidden || running || navigation) return;
+        if (document.hidden || running || navigation || accountRegistrationOpen()) return;
         const form = [...document.querySelectorAll(`${formSelector}[data-portal-poll]`)]
             .find((candidate) => !candidate.parentElement.closest('[hidden]') && (pollFailures.get(pollIdentifier(candidate)) ?? 0) < 3);
         if (form) pollTimer = setTimeout(() => submit(form, null, true), 1600);
     }
 
     async function submit(form, submitter, automatic = false) {
-        if (!form.isConnected) return;
+        if (!form.isConnected || (automatic && accountRegistrationOpen())) return;
         if (running) {
             if (!automatic) notify({ kind: 'info', text: 'Aguarde a consulta em andamento.' }, { dialog: form.closest('dialog'), key: 'busy' });
             return;
@@ -243,6 +247,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
+        const accountSave = dialog && action === 'cloudflare:save_account' && form.hasAttribute('data-cloudflare-account-form');
         const feedback = {
             floating: url.searchParams.get('section') === 'cloudflare', dialog, toFocus: submitter,
             key: form.dataset.portalNotificationKey || action,
@@ -252,19 +257,34 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         const report = !feedback.floating || cloudflareActions.has(feedback.key);
         form.setAttribute('aria-busy', 'true');
         submitter?.setAttribute('aria-disabled', 'true');
-        if (!automatic) notify({ kind: 'pending', text: form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
+        if (!automatic) notify({ kind: 'pending', text: submitter?.dataset.portalPending || form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
         const identifier = pollIdentifier(form);
         const retry = feedback.floating && identifier ? () => retryPoll(identifier) : null;
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
-            if (reply.markup && staysInSection) applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined);
+            if (automatic && accountRegistrationOpen() && reply.fragments?.includes('cloudflare-contas')) return;
+            const accountSaved = accountSave && reply.ok;
+            if (accountSaved && dialog.open) {
+                notify(null, feedback);
+                dialog.close();
+            }
+            if (reply.markup && staysInSection) {
+                if (accountSave && !reply.ok && dialog.open) {
+                    // Renova a revisão sem remontar o formulário aberto nem perder o rascunho.
+                    const next = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById(form.id);
+                    const revision = next?.elements?.namedItem('revision')?.value;
+                    if (revision) form.elements.namedItem('revision').value = revision;
+                } else {
+                    applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined);
+                }
+            }
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (report && staysInSection && (!dialog || dialog.open) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
-                notify(reply.message, { ...feedback, retry: !reply.ok && !reply.markup ? retry : null });
+            if (report && staysInSection && (!dialog || dialog.open || accountSaved) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
+                notify(reply.message, { ...feedback, dialog: accountSaved ? null : dialog, retry: !reply.ok && !reply.markup ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) cloudflareActions.delete(feedback.key);
         } catch {
@@ -334,6 +354,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
     document.addEventListener('close', (event) => {
         const trigger = dialogTriggers.get(event.target);
         if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        if (event.target.hasAttribute('data-cloudflare-account-dialog')) schedulePoll();
     }, true);
     window.addEventListener('popstate', () => {
         const url = new URL(location.href);

@@ -28,7 +28,11 @@ Em **Configurações > Integrações > Cloudflare > Executável**, use **Localiz
 
 As três abas usam notificações para responder às ações. A seleção e a instalação de executáveis mostram o impacto nos conectores na confirmação, antes de qualquer alteração. Se a consulta de andamento falhar, **Consultar novamente** consulta a operação já iniciada.
 
-**Contas, zonas e hostnames** administra as referências KeePass e permite importar a configuração integrada existente após verificar a zona na Cloudflare. O link **Localizar Account ID e Zone ID** abre a documentação oficial em outra aba. A importação atualiza o catálogo local e mantém o vínculo do Gateway. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo cadastro.
+Em **Contas e Zonas > Incluir conta**, informe um alias, o Account ID e o perfil do KeePass. A entrada sugerida segue o padrão `<Shikigami>/Serviço/Cloudflare:Conta:<alias>:TunnelApiToken` e pode ser personalizada. Informe o API Token para gravá-lo no campo Password do KeePass ou escolha uma entrada que já tenha a credencial. O catálogo conserva apenas o perfil e o caminho da entrada.
+
+**Testar acesso** consulta a listagem de túneis da conta com a credencial informada. O teste usa a permissão de leitura de Cloudflare Tunnel e funciona também para contas com uma lista vazia. **Salvar conta** valida o acesso novamente antes de criar o cadastro. A administração de túneis exige as permissões de escrita correspondentes. [Listar túneis na API da Cloudflare](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/list/)
+
+O link **Localizar Account ID e Zone ID** abre a documentação oficial em outra aba. **Importar publicação atual** lê a zona da publicação integrada e cadastra localmente a conta, a zona e o hostname reservado para Mini Apps. Mantém o vínculo do Gateway e reaproveita as referências do KeePass. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo cadastro.
 
 Se a importação indicar que `cloudflare-management` não está registrado, o daemon em execução ainda não oferece o serviço de gestão. Reinicie o daemon para carregar a versão instalada e tente importar novamente. [Controle do daemon](daemon-lifecycle.md)
 

@@ -21,6 +21,10 @@ function portalPublicationFragments(string $section, string $action): array
         };
     }
 
+    if ($action === 'test_account_credentials') {
+        return [];
+    }
+
     return ['cloudflare-notice', ...match ($action) {
         'diagnose_executable' => ['cloudflare-executable-diagnostic'],
         'inspect_binary', 'use_binary', 'install_binary', 'rollback_binary' => [

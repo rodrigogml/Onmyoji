@@ -14,6 +14,10 @@ $gatewayHostname = $management['gateway']['hostname'] ?? $cloudflareState['setti
 $vaultProfiles = $cloudflareState['vault_profiles'] ?? [];
 $accountsUrl = $cloudflareUrl('contas');
 $accessChecks = $cloudflareResults['diagnose_access']['result']['checks'] ?? [];
+$canIncludeAccount = $catalogRevision !== '' && $vaultProfiles !== [];
+$legacyEntry = $cloudflareState['default_entry_path'] ?? '';
+$identity = str_contains($legacyEntry, '/Serviço/') ? explode('/Serviço/', $legacyEntry, 2)[0] : ($instance['name'] ?? 'Shikigami');
+$accountEntryTemplate = $cloudflareState['account_entry_path_template'] ?? $identity . '/Serviço/Cloudflare:Conta:{alias}:TunnelApiToken';
 $renderVaultReference = static function (array $record, string $purpose) use ($vaultProfiles, $escape): void {
     $selected = $record['credential_profile'] ?? (count($vaultProfiles) === 1 ? $vaultProfiles[0] : '');
     ?>
@@ -129,10 +133,6 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             </footer>
         </form>
     <?php endif; ?>
-    <details class="cloudflare-record" id="cloudflare-account-add"<?= $accounts === [] ? ' open' : '' ?>>
-        <summary>Nova conta</summary>
-        <?php $renderProfile('account'); ?>
-    </details>
     <?php foreach ($accounts as $account) : ?>
         <details class="cloudflare-record" id="cloudflare-account-record-<?= $escape(rawurlencode($account['alias'])) ?>">
             <summary><?= $escape($account['alias']) ?></summary>
@@ -140,7 +140,81 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             <?php $testAccess('account', $account['alias']); ?>
         </details>
     <?php endforeach; ?>
+    <footer class="form-footer cloudflare-account-add">
+        <h3>Nova conta</h3>
+        <button class="primary-button" id="cloudflare-include-account" type="button" aria-haspopup="dialog"
+                aria-controls="cloudflare-include-account-dialog"
+                data-cloudflare-open-dialog="cloudflare-include-account-dialog"<?= $canIncludeAccount ? '' : ' disabled' ?>>Incluir conta</button>
+    </footer>
 </section>
+
+<dialog class="cloudflare-dialog" id="cloudflare-include-account-dialog" data-portal-dialog data-cloudflare-account-dialog
+        aria-labelledby="cloudflare-include-account-title">
+    <header class="panel-header">
+        <?= $icon('vault') ?>
+        <h2 id="cloudflare-include-account-title">Incluir conta</h2>
+    </header>
+    <div class="portal-dialog-body">
+        <form class="form-fields cloudflare-fields" id="cloudflare-account-registration" method="post" action="<?= $escape($accountsUrl) ?>"
+              data-portal-form data-portal-pending="Validando a credencial Cloudflare…"
+              data-cloudflare-account-form data-cloudflare-entry-path-template="<?= $escape($accountEntryTemplate) ?>">
+            <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+            <input type="hidden" name="revision" value="<?= $escape($catalogRevision) ?>">
+            <input type="hidden" name="confirm" value="1">
+            <label class="cloudflare-field">
+                <span>Alias</span>
+                <input name="alias" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off" spellcheck="false" autofocus>
+            </label>
+            <label class="cloudflare-field">
+                <span>Account ID</span>
+                <input name="account_id" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="cloudflare-field cloudflare-field-wide">
+                <span>Perfil KeePass</span>
+                <select name="credential_profile" required>
+                    <?php if (count($vaultProfiles) !== 1) : ?>
+                        <option value="" selected disabled>Selecione um perfil</option>
+                    <?php endif; ?>
+                    <?php foreach ($vaultProfiles as $profile) : ?>
+                        <option value="<?= $escape($profile) ?>"><?= $escape($profile) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <fieldset class="cloudflare-account-options cloudflare-field-wide">
+                <legend>Entrada KeePass</legend>
+                <label><input type="radio" name="credential_path_mode" value="standard" checked> Usar caminho padrão</label>
+                <label><input type="radio" name="credential_path_mode" value="custom"> Informar outro caminho</label>
+            </fieldset>
+            <label class="cloudflare-field cloudflare-field-wide" data-cloudflare-standard-account-path>
+                <span>Caminho padrão</span>
+                <input id="cloudflare-account-standard-path" value="<?= $escape($accountEntryTemplate) ?>" readonly>
+            </label>
+            <label class="cloudflare-field cloudflare-field-wide" data-cloudflare-custom-account-path hidden>
+                <span>Caminho da entrada</span>
+                <input name="credential_entry_path" maxlength="512" autocomplete="off" spellcheck="false" disabled>
+            </label>
+            <fieldset class="cloudflare-account-options cloudflare-field-wide">
+                <legend>API Token</legend>
+                <label><input type="radio" name="credential_mode" value="provided" checked> Informar API Token</label>
+                <label><input type="radio" name="credential_mode" value="existing"> Usar entrada existente</label>
+            </fieldset>
+            <label class="cloudflare-field cloudflare-field-wide" data-cloudflare-account-token>
+                <span>API Token da conta</span>
+                <input name="api_token" type="password" required maxlength="512" autocomplete="new-password" spellcheck="false">
+            </label>
+            <p class="cloudflare-help">Use um token com permissão de Cloudflare Tunnel nesta conta. Ao salvar uma conta com um token informado aqui, o Onmyōji grava o token no KeePass.</p>
+        </form>
+    </div>
+    <footer class="form-footer">
+        <form method="dialog">
+            <button class="primary-button cloudflare-secondary-button" type="submit" data-portal-close-dialog>Cancelar</button>
+        </form>
+        <button class="primary-button cloudflare-secondary-button" type="submit" form="cloudflare-account-registration"
+                name="action" value="cloudflare:test_account_credentials" data-portal-pending="Testando acesso à conta…">Testar acesso</button>
+        <button class="primary-button" type="submit" form="cloudflare-account-registration"
+                name="action" value="cloudflare:save_account" data-portal-pending="Salvando conta Cloudflare…">Salvar conta</button>
+    </footer>
+</dialog>
 
 <section class="panel cloudflare-panel" aria-labelledby="cloudflare-zones-title">
     <header class="panel-header">

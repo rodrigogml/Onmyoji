@@ -105,6 +105,9 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
         $response = is_string($raw) && strlen($raw) <= 262144 ? json_decode($raw, true, 16) : null;
         if (($response['ok'] ?? null) === false) {
             $error = $response['error']['message'] ?? null;
+            if (is_string($error) && !empty($input['api_token'])) {
+                $error = str_replace($input['api_token'], '[redigido]', $error);
+            }
             if (is_string($error) && $error !== '' && strlen($error) <= 1000 && !preg_match('/[\x00-\x1f\x7f]/', $error)) {
                 $code = $response['error']['code'] ?? '';
                 $reason = is_string($code) && preg_match('/\A[a-z0-9_]{1,80}\z/', $code) ? $code : 'operation_failed';
@@ -131,7 +134,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
 function submitCloudflare(string $root, string $section, string $action, array $form, ?array &$results): array
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
-    $catalog = ['save_account', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
+    $catalog = ['save_account', 'test_account_credentials', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
         'rollback_publication'];
@@ -139,13 +142,15 @@ function submitCloudflare(string $root, string $section, string $action, array $
     if ($action !== 'operation_status' && !in_array($action, $allowed, true)) {
         throw new RuntimeException('Operação indisponível nesta seção.');
     }
+    $accountFields = ['alias', 'account_id', 'credential_profile', 'credential_entry_path', 'credential_mode', 'credential_path_mode', 'api_token'];
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
         'inspect_binary', 'use_binary' => ['path', 'version'],
         'adopt_publication', 'provision', 'rollback_publication', 'apply_route', 'rollback_route' => ['preview_id'],
         'operation_status' => ['operation_id'],
-        'save_account' => ['revision', 'alias', 'account_id', 'credential_profile', 'credential_entry_path'],
+        'save_account' => ['revision', ...$accountFields],
+        'test_account_credentials' => $accountFields,
         'save_zone' => ['revision', 'alias', 'account', 'zone_id', 'domain', 'credential_profile', 'credential_entry_path'],
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
@@ -164,16 +169,19 @@ function submitCloudflare(string $root, string $section, string $action, array $
         if (!is_string($value) || strlen($value) > 4096 || preg_match('/[\x00-\x1f\x7f]/', $value)) {
             throw new RuntimeException('Dados Cloudflare inválidos.');
         }
+        if ($name === 'api_token' && $value !== '' && ($form['credential_mode'] ?? null) !== 'provided') {
+            throw new RuntimeException('Selecione a opção de informar um API Token para enviar a credencial.');
+        }
         if ($name === 'revision' && in_array($action, $catalog, true)) {
             if (!preg_match('/\A[0-9]{1,14}\z/', $value)) {
                 throw new RuntimeException('Atualize a aba antes de salvar a configuração.');
             }
             $input[$name] = (int) $value;
-        } elseif ($value !== '' || $name !== 'version') {
+        } elseif ($value !== '' || !in_array($name, ['version', 'credential_mode', 'credential_path_mode', 'api_token'], true)) {
             $input[$name] = trim($value);
         }
     }
-    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'preview_route', 'operation_status'], true)) {
+    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'preview_route', 'operation_status', 'test_account_credentials'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
         }
@@ -196,6 +204,18 @@ function submitCloudflare(string $root, string $section, string $action, array $
         }
     }
     $response = cloudflareCall($root, readInstance($root), $backendAction, $input);
+    if ($action === 'test_account_credentials') {
+        if (($response['authenticated'] ?? false) !== true) {
+            throw new RuntimeException('A Cloudflare não confirmou o acesso aos túneis desta conta.');
+        }
+        return ['action' => $action, 'kind' => 'success', 'text' => 'O API Token tem acesso de leitura aos túneis desta conta.'];
+    }
+    if ($action === 'save_account' && isset($input['credential_mode'])) {
+        if (($response['saved'] ?? false) !== true) {
+            throw new RuntimeException('O catálogo Cloudflare não confirmou o cadastro da conta.');
+        }
+        return ['action' => $action, ...cloudflareCompletion($action, [])];
+    }
     if ($action === 'apply_route') {
         $response['requested_preview_id'] = $input['preview_id'];
     } elseif ($action === 'operation_status' && isset($results[$resultKey]['requested_preview_id'])) {
@@ -248,7 +268,8 @@ function cloudflareCompletion(string $action, array $result): array
         'use_binary' => $binary . ' selecionado.',
         'inspect_publication' => 'Consulta da publicação concluída.',
         'import_gateway' => 'Publicação atual importada para o catálogo Cloudflare.',
-        'save_account', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel' => 'Configuração salva.',
+        'save_account' => 'Conta Cloudflare salva.',
+        'save_zone', 'save_hostname', 'save_origin', 'save_tunnel' => 'Configuração salva.',
         default => 'Operação concluída.',
     };
     return ['kind' => 'success', 'text' => $text];

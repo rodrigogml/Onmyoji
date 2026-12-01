@@ -253,6 +253,13 @@ class CloudflareManagementCatalog:
             state[GROUPS[kind]][key] = entry
         return self.status()
 
+    def prepare_new_account(self, state: dict[str, Any], params: dict[str, Any]) -> tuple[str, dict[str, str]]:
+        """Valida a inclusão antes de verificar ou gravar a credencial no cofre."""
+        key = alias(params, "alias")
+        if key in state["accounts"]:
+            raise TunnelError("duplicate_account_alias", "Já existe uma conta Cloudflare com esse alias.")
+        return self._save_account(state, params)
+
     def _save_account(self, state, params):
         key = alias(params, "alias")
         account_id = field(params, "account_id", 32).lower()

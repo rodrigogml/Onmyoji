@@ -30,9 +30,14 @@ active_file = directory / 'active-version'
 import_attempted = directory / 'import-attempted'
 import_enqueued = directory / 'import-enqueued'
 catalog_imported = directory / 'catalog-imported'
+account_saved = directory / 'account-saved'
 active = active_file.read_text(encoding='utf-8') if active_file.exists() else '2026.10.0'
 hostname = 'apps.exemplo.test'
 reference = {'credential_profile': 'local', 'credential_entry_path': 'Shikigami/Serviço/CloudflareTunnel:APIToken'}
+account_entry_path = 'Shikigami/Serviço/Cloudflare:Conta:{alias}:TunnelApiToken'
+new_account = {'alias': 'equipe-nova', 'account_id': '3' * 32, 'credential_profile': 'equipe',
+               'credential_entry_path': 'Equipe/Operações/Cloudflare:TokenDeTúneis'}
+fixture_api_token = 'browser-fixture-cloudflare-0123456789abcdef'
 paths = {version: str(directory / version / 'cloudflared.exe') for version in ('2026.9.1', '2026.10.0', '2026.11.0')}
 if action == 'status':
     management = {'revision': 3, 'gateway': {'hostname': hostname, 'reserved': True}}
@@ -44,7 +49,11 @@ if action == 'status':
                     'domain': 'exemplo.test', 'gateway_only': True, **reference}],
             hostnames=[{'hostname': hostname, 'zone': 'gateway-zone', 'reserved': True}],
         )
-    result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local'],
+    if account_saved.exists():
+        management['revision'] = 5
+        management.setdefault('accounts', []).append(new_account)
+    result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local', 'equipe'],
+              'account_entry_path_template': account_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
               'active_binary_available': True, 'active_binary_source': 'managed', 'management': management,
               'tunnel': {'cloudflared_available': True, 'running': True, 'connected': True}, 'daemon_running': True}
@@ -68,6 +77,26 @@ elif action == 'install_binary':
     assert data['confirm'] is True
     time.sleep(1)
     result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
+elif action in {'test_account_credentials', 'save_account'}:
+    assert data['alias'] == new_account['alias'] and data['account_id'] == new_account['account_id']
+    if data['credential_mode'] == 'existing':
+        assert data['credential_path_mode'] == 'standard' and data['credential_profile'] == 'local'
+        assert 'api_token' not in data
+    else:
+        assert data['credential_mode'] == 'provided' and data['credential_path_mode'] == 'custom'
+        assert data['credential_profile'] == new_account['credential_profile']
+        assert data['credential_entry_path'] == new_account['credential_entry_path']
+        if data['api_token'] != fixture_api_token:
+            print(json.dumps({'ok': False, 'error': {'code': 'cloudflare_api_error',
+                  'message': 'O API Token de teste não tem acesso à conta.'}}))
+            raise SystemExit
+    if action == 'test_account_credentials':
+        assert 'confirm' not in data and 'revision' not in data
+        result = {'alias': data['alias'], 'account_id': data['account_id'], 'authenticated': True, 'token_status': 'active'}
+    else:
+        assert data['confirm'] is True and data['revision'] == 4 and data['api_token'] == fixture_api_token
+        account_saved.touch()
+        result = {'alias': data['alias'], 'saved': True}
 elif action == 'import_gateway':
     assert data == {'confirm': True}
     time.sleep(0.65)
@@ -287,6 +316,80 @@ PORTAL_CHECK = r"""
         throw new Error('A importação não atualizou os registros de Contas ou recarregou a página.');
     }
     if (await evaluate(hasInlineImport)) throw new Error('O sucesso da importação também apareceu inline.');
+
+    const registrationDialog = '#cloudflare-include-account-dialog';
+    const dialogNotices = registrationDialog + '[open] [data-portal-notifications]';
+    const registrationForm = '#cloudflare-account-registration';
+    const testAccess = registrationDialog + ' button[value="cloudflare:test_account_credentials"]';
+    const saveAccount = registrationDialog + ' button[value="cloudflare:save_account"]';
+    const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    if (!await evaluate(`document.querySelector('#cloudflare-tab-contas').textContent.trim() === 'Contas e Zonas'
+        && !document.querySelector('${registrationForm}').checkVisibility()
+        && document.querySelector('${registrationForm}').closest('${registrationDialog}')`)) {
+        throw new Error('Contas e Zonas deve iniciar sem formulário de inclusão visível no painel.');
+    }
+    await click('#cloudflare-include-account');
+    await waitFor(`document.querySelector('${registrationDialog}[open]')`, 'Incluir conta não abriu um diálogo.');
+    await evaluate(`(() => {
+        window.registrationForm = document.querySelector('${registrationForm}');
+        window.fillAccountField = (name, value) => {
+            const field = registrationForm.elements.namedItem(name);
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+            field.dispatchEvent(new Event('change', {bubbles: true}));
+        };
+        fillAccountField('alias', 'equipe-nova');
+        fillAccountField('account_id', '3'.repeat(32));
+        fillAccountField('credential_profile', 'local');
+    })()`);
+    if (!await evaluate(`registrationForm.elements.credential_mode.value === 'provided'
+        && registrationForm.elements.api_token.required && registrationForm.elements.api_token.checkVisibility()
+        && registrationForm.elements.credential_path_mode.value === 'standard'
+        && document.querySelector('#cloudflare-account-standard-path').value === 'Shikigami/Serviço/Cloudflare:Conta:equipe-nova:TunnelApiToken'`)) {
+        throw new Error('A conta não sugeriu a entrada padrão do KeePass para o alias ou não permitiu informar o token de início.');
+    }
+    await click(registrationForm + ' [name=credential_mode][value=existing]');
+    if (!await evaluate("registrationForm.elements.api_token.disabled && !registrationForm.elements.api_token.checkVisibility()")) {
+        throw new Error('Escolher um token salvo não desabilitou e escondeu o campo de senha.');
+    }
+    const accessSuccess = 'O API Token tem acesso de leitura aos túneis desta conta.';
+    await click(testAccess);
+    await waitFor(hasNotification('success', accessSuccess, dialogNotices), 'Testar o acesso da entrada KeePass existente não manteve o resultado no diálogo.');
+    if (!await evaluate(`registrationForm.isConnected && registrationForm.closest('dialog').open
+        && !document.querySelector('#cloudflare-account-record-equipe-nova')`)) {
+        throw new Error('O teste de acesso da conta existente fechou o diálogo ou gravou uma conta.');
+    }
+
+    await click(registrationForm + ' [name=credential_path_mode][value=custom]');
+    await click(registrationForm + ' [name=credential_mode][value=provided]');
+    await evaluate(`fillAccountField('credential_entry_path', 'Equipe/Operações/Cloudflare:TokenDeTúneis');
+        fillAccountField('credential_profile', 'equipe');
+        fillAccountField('api_token', 'rejected-browser-fixture-0123456789abcdef')`);
+    if (!await evaluate(`!registrationForm.elements.credential_entry_path.disabled
+        && !registrationForm.elements.api_token.disabled && registrationForm.elements.api_token.type === 'password'`)) {
+        throw new Error('O caminho personalizado e o campo protegido de API Token não foram habilitados.');
+    }
+    await click(testAccess);
+    await waitFor(hasNotification('error', 'O API Token de teste não tem acesso à conta.', dialogNotices), 'O erro ao testar o novo API Token não apareceu no diálogo.');
+    if (!await evaluate(`registrationForm.isConnected && registrationForm.closest('dialog').open
+        && registrationForm.elements.alias.value === 'equipe-nova'
+        && registrationForm.elements.account_id.value === '3'.repeat(32)
+        && registrationForm.elements.credential_profile.value === 'equipe'
+        && registrationForm.elements.credential_entry_path.value === 'Equipe/Operações/Cloudflare:TokenDeTúneis'
+        && !document.documentElement.outerHTML.includes('rejected-browser-fixture-0123456789abcdef')`)) {
+        throw new Error('A falha de acesso perdeu o rascunho do diálogo ou expôs o API Token no HTML.');
+    }
+    await evaluate("fillAccountField('api_token', 'browser-fixture-cloudflare-0123456789abcdef')");
+    await click(testAccess);
+    await waitFor(hasNotification('success', accessSuccess, dialogNotices), 'O teste do novo API Token não confirmou o acesso antes do salvamento.');
+    await click(saveAccount);
+    await waitFor(`!document.querySelector('${registrationDialog}[open]') && document.querySelector('#cloudflare-account-record-equipe-nova')`,
+        'Salvar a conta validada não fechou o diálogo e atualizou a lista.');
+    await waitFor(hasNotification('success', 'Conta Cloudflare salva.'), 'Salvar a conta não confirmou o sucesso.');
+    if (!await evaluate(`window.testPageInstance === 'portal'
+        && !document.documentElement.outerHTML.includes('browser-fixture-cloudflare-0123456789abcdef')`)) {
+        throw new Error('Salvar a conta recarregou o portal ou expôs o API Token no HTML.');
+    }
 
     await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
         args[0] === 'field-sizing' ? false : supports(...args);

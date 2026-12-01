@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 $cloudflareTabs = [
     'executavel' => ['label' => 'Executável', 'icon' => 'terminal', 'view' => 'cloudflare-executable.php'],
-    'contas' => ['label' => 'Contas, zonas e hostnames', 'icon' => 'vault', 'view' => 'cloudflare-accounts.php'],
+    'contas' => ['label' => 'Contas e Zonas', 'icon' => 'vault', 'view' => 'cloudflare-accounts.php'],
     'tuneis' => ['label' => 'Túneis e rotas', 'icon' => 'globe', 'view' => 'cloudflare-routes.php'],
 ];
 $cloudflareTab ??= 'executavel';

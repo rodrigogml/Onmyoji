@@ -1,12 +1,45 @@
 import { showPortalNotification } from './portal-notifications.js';
 
 (() => {
-    const binaryConfirmationTriggers = new WeakMap();
-    document.addEventListener('click', (event) => {
-        const trigger = event.target instanceof Element ? event.target.closest('[data-cloudflare-binary-confirmation-open]') : null;
-        if (!(trigger instanceof HTMLButtonElement) || !trigger.form?.reportValidity()) return;
+    const dialogTriggers = new WeakMap();
+    const registrationSelector = 'form[data-cloudflare-account-form]';
 
-        const dialog = document.getElementById(trigger.dataset.cloudflareBinaryConfirmationOpen);
+    function updateRegistration(form) {
+        const alias = form.elements.namedItem('alias').value.trim().toLowerCase();
+        const useCustomPath = form.elements.namedItem('credential_path_mode').value === 'custom';
+        const provideToken = form.elements.namedItem('credential_mode').value === 'provided';
+        const standardPath = form.querySelector('[data-cloudflare-standard-account-path]');
+        const customPath = form.elements.namedItem('credential_entry_path');
+        const token = form.elements.namedItem('api_token');
+
+        standardPath.querySelector('input').value = form.dataset.cloudflareEntryPathTemplate.replace('{alias}', () => alias || '{alias}');
+        standardPath.hidden = useCustomPath;
+        customPath.closest('label').hidden = !useCustomPath;
+        customPath.disabled = !useCustomPath;
+        customPath.required = useCustomPath;
+        token.closest('label').hidden = !provideToken;
+        token.disabled = !provideToken;
+        token.required = provideToken;
+        if (!provideToken) token.value = '';
+    }
+
+    function updateRegistrationFromEvent(event) {
+        const form = event.target instanceof Element ? event.target.closest(registrationSelector) : null;
+        if (form) updateRegistration(form);
+    }
+
+    document.addEventListener('input', updateRegistrationFromEvent);
+    document.addEventListener('change', updateRegistrationFromEvent);
+
+    document.addEventListener('click', (event) => {
+        const trigger = event.target instanceof Element
+            ? event.target.closest('[data-cloudflare-binary-confirmation-open], [data-cloudflare-open-dialog]')
+            : null;
+        if (!(trigger instanceof HTMLButtonElement)) return;
+
+        const binaryConfirmation = trigger.dataset.cloudflareBinaryConfirmationOpen;
+        if (binaryConfirmation && !trigger.form?.reportValidity()) return;
+        const dialog = document.getElementById(binaryConfirmation || trigger.dataset.cloudflareOpenDialog);
         if (!(dialog instanceof HTMLDialogElement) || dialog.open) return;
 
         const candidate = dialog.querySelector('[data-cloudflare-binary-candidate]');
@@ -17,7 +50,10 @@ import { showPortalNotification } from './portal-notifications.js';
             const impacts = dialog.querySelector('[data-cloudflare-binary-impacts]');
             if (impacts) impacts.hidden = option?.hasAttribute('data-cloudflare-binary-active') ?? false;
         }
-        binaryConfirmationTriggers.set(dialog, trigger);
+        const registration = dialog.querySelector(registrationSelector);
+        if (registration) updateRegistration(registration);
+        dialogTriggers.set(dialog, trigger);
+        trigger.focus({ preventScroll: true });
         dialog.showModal();
     });
 
@@ -37,9 +73,16 @@ import { showPortalNotification } from './portal-notifications.js';
     }, true);
 
     document.addEventListener('close', (event) => {
-        const trigger = binaryConfirmationTriggers.get(event.target);
+        const trigger = dialogTriggers.get(event.target);
         if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-        binaryConfirmationTriggers.delete(event.target);
+        dialogTriggers.delete(event.target);
+        if (event.target instanceof HTMLDialogElement) {
+            const registration = event.target.querySelector(registrationSelector);
+            if (registration) {
+                registration.reset();
+                updateRegistration(registration);
+            }
+        }
     }, true);
 
     document.addEventListener('change', (event) => {

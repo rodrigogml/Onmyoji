@@ -31,6 +31,12 @@ def credential_client(credentials: KeePassCredentialResolver, reference: dict[st
 class ManagementCloudflareClient(CloudflareClient):
     """Amplia as operações do cliente compartilhado para vários recursos."""
 
+    def check_tunnel_access(self, account_id: str) -> None:
+        """Confirma a leitura no escopo da conta, mesmo quando ela ainda não tem túneis."""
+        result = self._call("GET", f"/accounts/{account_id}/cfd_tunnel?per_page=1")
+        if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
+            raise TunnelError("invalid_response", "A Cloudflare não confirmou a consulta de túneis da conta.")
+
     def tunnels(self, account_id: str, *, name: str | None = None) -> list[dict[str, str]]:
         query: dict[str, Any] = {"is_deleted": "false", "per_page": 100}
         if name is not None:
