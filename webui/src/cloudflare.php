@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 final class CloudflareWebException extends RuntimeException
 {
-    public function __construct(public readonly string $reason, string $message)
+    public function __construct(public readonly string $reason, string $message, public readonly ?string $confirmationTicket = null)
     {
         parent::__construct($message);
     }
+}
+
+function isCloudflareAccountConfirmationTicket(mixed $ticket): bool
+{
+    return is_string($ticket) && preg_match('/\A[0-9]{1,12}\.[a-f0-9]{64}\z/', $ticket) === 1;
 }
 
 /** Seleciona o Python configurado na instância ou o Python-base disponível para diagnóstico. */
@@ -111,7 +116,10 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
             if (is_string($error) && $error !== '' && strlen($error) <= 1000 && !preg_match('/[\x00-\x1f\x7f]/', $error)) {
                 $code = $response['error']['code'] ?? '';
                 $reason = is_string($code) && preg_match('/\A[a-z0-9_]{1,80}\z/', $code) ? $code : 'operation_failed';
-                throw new CloudflareWebException($reason, $error);
+                $ticket = $response['error']['details']['confirmation_ticket'] ?? null;
+                $confirmation = $action === 'save_account' && $reason === 'confirmation_required' && isCloudflareAccountConfirmationTicket($ticket)
+                    ? $ticket : null;
+                throw new CloudflareWebException($reason, $error, $confirmation);
             }
         }
         if (($response['ok'] ?? null) !== true || !is_array($response['data'] ?? null) || $processStatus['exitcode'] !== 0) {
@@ -192,6 +200,17 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
 
     $results ??= [];
+    if ($action === 'save_account' && isset($input['credential_mode'])) {
+        $ticket = $form['confirmation_ticket'] ?? '';
+        if ($ticket !== '' && !isCloudflareAccountConfirmationTicket($ticket)) {
+            throw new CloudflareWebException('confirmation_invalid', 'A confirmação é inválida. Clique em Salvar conta para testar novamente.');
+        }
+        $results['_account_confirmation_key'] ??= bin2hex(random_bytes(32));
+        $input['confirmation_key'] = $results['_account_confirmation_key'];
+        if ($ticket !== '') {
+            $input['confirmation_ticket'] = $ticket;
+        }
+    }
     $resultKey = $action;
     $backendAction = $action;
     if ($action === 'operation_status') {
@@ -206,13 +225,16 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $response = cloudflareCall($root, readInstance($root), $backendAction, $input);
     if ($action === 'test_account_credentials') {
         if (($response['authenticated'] ?? false) !== true) {
-            throw new RuntimeException('A Cloudflare não confirmou o acesso aos túneis desta conta.');
+            throw new RuntimeException('A Cloudflare não confirmou o acesso a esta conta.');
         }
-        return ['action' => $action, 'kind' => 'success', 'text' => 'O API Token tem acesso de leitura aos túneis desta conta.'];
+        return ['action' => $action, 'kind' => 'success', 'text' => 'A Cloudflare confirmou o acesso a esta conta.'];
     }
     if ($action === 'save_account' && isset($input['credential_mode'])) {
         if (($response['saved'] ?? false) !== true) {
             throw new RuntimeException('O catálogo Cloudflare não confirmou o cadastro da conta.');
+        }
+        if (($response['verified'] ?? null) === false) {
+            return ['action' => $action, 'kind' => 'warning', 'text' => 'Conta Cloudflare salva sem acesso validado.'];
         }
         return ['action' => $action, ...cloudflareCompletion($action, [])];
     }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 from itertools import islice
 import json
 import os
@@ -39,6 +40,8 @@ CATALOG_FIELDS = {
     "save_tunnel": ("alias", "account", "name", "tunnel_id"),
 }
 ACCOUNT_CREDENTIAL_FIELDS = ("credential_mode", "credential_path_mode", "api_token")
+ACCOUNT_CONFIRMATION_TTL = 300
+ACCOUNT_REMOTE_ERRORS = {"cloudflare_http_error", "cloudflare_rejected", "cloudflare_unavailable", "cloudflare_token_inactive", "invalid_response"}
 MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
     "list_tunnels": ("list-tunnels", ("account",)),
@@ -69,7 +72,7 @@ ACTIONS = {
     "miniapps_status": (),
     "miniapps_bind": ("revision", "zone_alias", "hostname", "confirm", "register_hostname"),
     **{action: (*fields, "revision", "confirm") for action, fields in CATALOG_FIELDS.items()},
-    "save_account": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirm"),
+    "save_account": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirm", "confirmation_key", "confirmation_ticket"),
     "test_account_credentials": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision"),
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
@@ -82,6 +85,18 @@ LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 PUBLICATION_STATES = {"applied", "applying", "failed", "rolling_back"}
 OPERATION_STATES = {"queued", "running", "succeeded", "failed", "interrupted", "cancelled"}
 TOKEN_TEXT = re.compile(r"(?i)\b(?:Bearer\s+\S+|(?:token|secret|password)\s*[=:]\s*\S+|cf[uat]t?_[a-z0-9_-]{12,}|eyJ[a-z0-9_=-]{40,})")
+
+
+class AccountRemoteError(TunnelError):
+    """Falha sanitizada de uma verificação da conta na API remota."""
+
+
+class AccountConfirmationRequired(TunnelError):
+    """Oferece nova confirmação para um cadastro cuja verificação remota falhou."""
+
+    def __init__(self, error: AccountRemoteError, ticket: str):
+        super().__init__("confirmation_required", str(error) + " Confirme se deseja cadastrar a conta sem acesso verificado.")
+        self.ticket = ticket
 
 
 def _text(value: Any, maximum: int = 1024) -> str:
@@ -343,7 +358,7 @@ class CloudflareWebSetup:
         return _text(f"{identity or 'Shikigami'}/Serviço/CloudflareTunnel:APIToken")
 
     def _account_entry_path(self, account_alias: str) -> str:
-        return f"{identity(self.root)}/Serviço/Cloudflare:Conta:{account_alias}:TunnelApiToken"
+        return f"{identity(self.root)}/Serviço/Cloudflare:Conta:{account_alias}"
 
     def _install_directory(self) -> Path:
         return self.configuration.path.parent / "bin"
@@ -716,7 +731,7 @@ class CloudflareWebSetup:
         elif path_mode != "custom":
             raise TunnelError("invalid_credential_path", "Escolha a entrada padrão ou informe uma entrada personalizada do KeePass.")
         entry = _field(values, "credential_entry_path", 512).replace("\\", "/").strip("/")
-        if not entry or any(part in {"", ".", ".."} or part.startswith("-") for part in entry.split("/")):
+        if not entry or entry == "__DATABASE__" or any(part in {"", ".", ".."} or part.startswith("-") for part in entry.split("/")):
             raise TunnelError("invalid_credential_path", "Informe um caminho válido para uma entrada KeePass.")
         values["credential_entry_path"] = entry
         token = _field(payload, "api_token", 512)
@@ -731,7 +746,9 @@ class CloudflareWebSetup:
     @staticmethod
     def _account_vault_error(error: CredentialError) -> TunnelError:
         if error.code == "secret_already_exists":
-            return TunnelError("credential_already_exists", "A entrada KeePass já contém um token. Use a credencial existente ou indique outra entrada.")
+            return TunnelError("credential_already_exists", "A entrada KeePass já contém um token diferente. Indique outra entrada.")
+        if error.code == "username_conflict":
+            return TunnelError("credential_username_conflict", "O usuário da entrada KeePass é diferente do Account ID informado. Use outra entrada.")
         if error.code == "entry_denied":
             return TunnelError("credential_entry_denied", "A entrada KeePass não está nas raízes autorizadas para este perfil.")
         messages = {
@@ -741,54 +758,93 @@ class CloudflareWebSetup:
             "auth_unavailable": "Não foi possível obter a senha mestra no provedor configurado para o KeePass.",
             "cli_not_found": "O keepassxc-cli não foi encontrado. Confira a configuração do KeePass da instância.",
             "timeout": "O KeePass excedeu o tempo limite ao acessar o cofre.",
+            "vault_busy": "Outra integração está atualizando o cofre KeePass. Tente novamente.",
+            "vault_write_failed": "Não foi possível gravar a credencial no cofre KeePass.",
         }
         if error.code in messages:
             return TunnelError(error.code, messages[error.code])
         return TunnelError("credential_unavailable", "Não foi possível acessar a entrada KeePass. Confira o perfil e o caminho da credencial.")
 
-    def _verify_account(self, entry: dict[str, str], mode: str, token: str) -> str:
+    def _account_token(self, entry: dict[str, str], mode: str, token: str) -> str:
         credentials = self.configuration.credentials
         reference = (entry["credential_profile"], entry["credential_entry_path"])
         try:
             if mode == "existing":
                 token = credentials.resolve(*reference, "password")
-            elif credentials.entry_exists(*reference) and credentials.password_exists(*reference):
-                raise CredentialError("secret_already_exists", "")
+            else:
+                credentials.check_password_destination(*reference, entry["account_id"], token)
         except CredentialError as error:
             raise self._account_vault_error(error) from None
+        if not isinstance(token, str) or not token or not token.isascii() or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in token):
+            raise TunnelError("invalid_api_token", "O API Token precisa conter uma chave Cloudflare sem espaços.")
+        return token
+
+    @staticmethod
+    def _verify_account(entry: dict[str, str], token: str) -> str:
         try:
             client = ManagementCloudflareClient(token, timeout=8)
-            token_status = client.verify_token(entry["account_id"])
-            client.check_tunnel_access(entry["account_id"])
+            return client.verify_account_access(entry["account_id"])
         except TunnelError as error:
-            message = str(error).replace(token, "[redigido]") if token else str(error)
-            code = error.code if isinstance(error.code, str) and (not token or token not in error.code) else "cloudflare_access_failed"
-            raise TunnelError(code, _text(message, 700)) from None
+            message = _text(str(error).replace(token, "[redigido]"), 620)
+            code = error.code if isinstance(error.code, str) and token not in error.code else "cloudflare_access_failed"
+            error_type = AccountRemoteError if error.code in ACCOUNT_REMOTE_ERRORS else TunnelError
+            raise error_type(code, message) from None
         except (OSError, RuntimeError, TypeError, ValueError):
             raise TunnelError("cloudflare_access_failed", "Não foi possível confirmar o acesso à conta Cloudflare.") from None
-        if token_status not in ("active", "unverified"):
-            raise TunnelError("invalid_response", "A Cloudflare não confirmou o estado do API Token.")
-        return token_status
+
+    def _account_confirmation(self, payload: dict[str, Any], entry: dict[str, str], mode: str, token: str, revision: int) -> tuple[bool, str]:
+        key = _field(payload, "confirmation_key", 64)
+        ticket = _field(payload, "confirmation_ticket", 80)
+        if (key and not re.fullmatch(r"[a-f0-9]{64}", key)) or (ticket and not key):
+            raise TunnelError("confirmation_invalid", "A confirmação perdeu a validade. Clique em Salvar para verificar a conta novamente.")
+        if not key:
+            return False, ""
+        now = int(time.time())
+
+        def sign(expires: int) -> str:
+            context = ["onmyoji-cloudflare-account-v1", str(self.root.resolve()), revision, mode,
+                       payload["credential_path_mode"], entry, token, expires]
+            message = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            return f"{expires}.{hmac.digest(bytes.fromhex(key), message, 'sha256').hex()}"
+
+        if ticket:
+            match = re.fullmatch(r"(\d{1,12})\.[a-f0-9]{64}", ticket)
+            expires = int(match[1]) if match else 0
+            if not now <= expires <= now + ACCOUNT_CONFIRMATION_TTL or not hmac.compare_digest(ticket, sign(expires)):
+                raise TunnelError("confirmation_invalid", "Os dados ou a validade da confirmação mudaram. Clique em Salvar para verificar a conta novamente.")
+            return True, ""
+        return False, sign(now + ACCOUNT_CONFIRMATION_TTL)
 
     def _test_account(self, payload: dict[str, Any]) -> dict[str, Any]:
         values, mode, token = self._account_request(payload)
         catalog = CloudflareManagementCatalog(self.root)
         _key, entry = catalog.prepare_new_account(catalog.read(), values)
-        token_status = self._verify_account(entry, mode, token)
+        token = self._account_token(entry, mode, token)
+        token_status = self._verify_account(entry, token)
         return {"alias": entry["alias"], "account_id": entry["account_id"], "authenticated": True, "token_status": token_status}
 
     def _save_new_account(self, payload: dict[str, Any], revision: int) -> dict[str, Any]:
         values, mode, token = self._account_request(payload)
         catalog = CloudflareManagementCatalog(self.root)
         credential_saved = False
+        verified = True
         try:
             with catalog.transaction(revision) as state:
                 key, entry = catalog.prepare_new_account(state, values)
-                self._verify_account(entry, mode, token)
+                token = self._account_token(entry, mode, token)
+                confirmed, ticket = self._account_confirmation(payload, entry, mode, token, revision)
+                try:
+                    self._verify_account(entry, token)
+                except AccountRemoteError as error:
+                    if not confirmed:
+                        if ticket:
+                            raise AccountConfirmationRequired(error, ticket) from None
+                        raise
+                    verified = False
                 if mode == "provided":
                     try:
-                        self.configuration.credentials.save_password(
-                            entry["credential_profile"], entry["credential_entry_path"], token, replace=False,
+                        self.configuration.credentials.save_password_with_username(
+                            entry["credential_profile"], entry["credential_entry_path"], entry["account_id"], token,
                         )
                     except CredentialError as error:
                         raise self._account_vault_error(error) from None
@@ -797,10 +853,10 @@ class CloudflareWebSetup:
         except TunnelError as error:
             if credential_saved and error.code == "catalog_write_failed":
                 raise TunnelError("credential_saved_account_pending",
-                                  "O token foi salvo no KeePass, mas a conta não pôde ser cadastrada. "
-                                  "Se a configuração estiver disponível, tente novamente usando a credencial existente.") from None
+                                  "A credencial está salva no KeePass, mas a conta não pôde ser cadastrada. "
+                                  "Tente novamente com os mesmos dados e a mesma entrada.") from None
             raise
-        return {"alias": key, "account_id": entry["account_id"], "saved": True}
+        return {"alias": key, "account_id": entry["account_id"], "saved": True, "verified": verified}
 
     def _prepare_publication(self) -> dict[str, Any]:
         settings = self.configuration.settings()
@@ -929,6 +985,8 @@ def main(argv: list[str] | None = None) -> int:
         code = error.code if isinstance(error.code, str) and re.fullmatch(r"[a-z0-9_-]{1,80}", error.code) else "operation_failed"
         message = str(error) if not isinstance(error, RpcError) or error.code else "O Daemon não pôde concluir a ação solicitada."
         response = {"ok": False, "error": {"code": code, "message": _text(message, 700)}}
+        if isinstance(error, AccountConfirmationRequired):
+            response["error"]["details"] = {"confirmation_ticket": error.ticket}
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         response = {"ok": False, "error": {"code": "operation_failed", "message": "A solicitação Cloudflare não pôde ser concluída. Confira a configuração local e o diagnóstico."}}
     sys.stdout.buffer.write((json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8"))

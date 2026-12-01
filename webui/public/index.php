@@ -101,6 +101,7 @@ $csrf = $_SESSION['csrf'];
 if ($method === 'POST') {
     $operation = '';
     $revisionConflict = false;
+    $accountConfirmation = null;
     $updateResult = null;
     $settingsAction = false;
     $submittedCsrf = $_POST['csrf'] ?? null;
@@ -154,6 +155,9 @@ if ($method === 'POST') {
         $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
         $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
             && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
+        if ($isPortalRequest && $operation === 'save_account' && $error instanceof CloudflareWebException && $error->confirmationTicket !== null) {
+            $accountConfirmation = ['ticket' => $error->confirmationTicket, 'reason' => $error->getMessage()];
+        }
     }
     if ($section === 'git' && $settingsAction) {
         $updateResult = readUpdate($root);
@@ -166,8 +170,11 @@ if ($method === 'POST') {
             'ok' => $submittedMessage['kind'] !== 'error',
             'message' => $submittedMessage,
             'fragments' => isset($outcome) || $revisionConflict ? portalPublicationFragments($section, $outcome['action'] ?? $operation) : [],
-            'conflict' => $revisionConflict,
+            'conflict' => $revisionConflict || $accountConfirmation !== null,
         ];
+        if ($accountConfirmation !== null) {
+            $portalResponse['accountConfirmation'] = $accountConfirmation;
+        }
         if ($settingsAction) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
         }

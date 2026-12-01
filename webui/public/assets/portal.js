@@ -264,6 +264,12 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
             if (automatic && accountRegistrationOpen() && reply.fragments?.includes('cloudflare-contas')) return;
+            if (accountSave && dialog.open && staysInSection && reply.accountConfirmation) {
+                notify(null, feedback);
+                form.dispatchEvent(new CustomEvent('cloudflare:account-pretest-failed', { detail: reply.accountConfirmation }));
+                cloudflareActions.delete(feedback.key);
+                return;
+            }
             const accountSaved = accountSave && reply.ok;
             if (accountSaved && dialog.open) {
                 notify(null, feedback);

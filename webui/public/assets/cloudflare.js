@@ -2,25 +2,43 @@ import { showPortalNotification } from './portal-notifications.js';
 
 (() => {
     const dialogTriggers = new WeakMap();
+    const accountConfirmations = new WeakMap();
+    const customAccountPaths = new WeakMap();
     const registrationSelector = 'form[data-cloudflare-account-form]';
 
     function updateRegistration(form) {
         const alias = form.elements.namedItem('alias').value.trim().toLowerCase();
-        const useCustomPath = form.elements.namedItem('credential_path_mode').value === 'custom';
-        const provideToken = form.elements.namedItem('credential_mode').value === 'provided';
-        const standardPath = form.querySelector('[data-cloudflare-standard-account-path]');
-        const customPath = form.elements.namedItem('credential_entry_path');
-        const token = form.elements.namedItem('api_token');
+        const useCustomPath = form.querySelector('[data-cloudflare-account-customize]').checked;
+        const path = form.elements.namedItem('credential_entry_path');
+        if (!useCustomPath) {
+            if (!path.readOnly) customAccountPaths.set(form, path.value);
+            path.value = form.dataset.cloudflareEntryPathTemplate.replace('{alias}', () => alias || '{alias}');
+        } else if (path.readOnly) {
+            path.value = customAccountPaths.get(form) ?? path.value;
+        }
+        path.readOnly = !useCustomPath;
+        form.elements.namedItem('credential_path_mode').value = useCustomPath ? 'custom' : 'standard';
+    }
 
-        standardPath.querySelector('input').value = form.dataset.cloudflareEntryPathTemplate.replace('{alias}', () => alias || '{alias}');
-        standardPath.hidden = useCustomPath;
-        customPath.closest('label').hidden = !useCustomPath;
-        customPath.disabled = !useCustomPath;
-        customPath.required = useCustomPath;
-        token.closest('label').hidden = !provideToken;
-        token.disabled = !provideToken;
-        token.required = provideToken;
-        if (!provideToken) token.value = '';
+    function setAccountConfirmation(form, confirmation = null) {
+        const dialog = form.closest('[data-cloudflare-account-dialog]');
+        const pane = dialog.querySelector('[data-cloudflare-account-override]');
+        const actions = dialog.querySelector('[data-cloudflare-account-actions]');
+        const overrideActions = dialog.querySelector('[data-cloudflare-account-override-actions]');
+        const save = actions.querySelector('button[value="cloudflare:save_account"]');
+        if (confirmation) accountConfirmations.set(form, confirmation.ticket);
+        else accountConfirmations.delete(form);
+
+        form.hidden = Boolean(confirmation);
+        actions.hidden = Boolean(confirmation);
+        pane.hidden = !confirmation;
+        overrideActions.hidden = !confirmation;
+        pane.querySelector('[data-cloudflare-account-override-reason]').textContent = confirmation?.reason ?? '';
+        if (dialog.open) {
+            const focus = confirmation ? overrideActions.querySelector('[data-cloudflare-account-override-cancel]') : save;
+            focus.focus({ preventScroll: true });
+        }
+        return save;
     }
 
     function updateRegistrationFromEvent(event) {
@@ -30,6 +48,47 @@ import { showPortalNotification } from './portal-notifications.js';
 
     document.addEventListener('input', updateRegistrationFromEvent);
     document.addEventListener('change', updateRegistrationFromEvent);
+
+    document.addEventListener('cloudflare:account-pretest-failed', (event) => {
+        const form = event.target;
+        const confirmation = event.detail;
+        if (form instanceof HTMLFormElement && form.matches(registrationSelector) && form.closest('dialog')?.open &&
+            typeof confirmation?.reason === 'string' && typeof confirmation.ticket === 'string' && confirmation.ticket) {
+            setAccountConfirmation(form, confirmation);
+        }
+    }, true);
+
+    document.addEventListener('click', (event) => {
+        const button = event.target instanceof Element
+            ? event.target.closest('[data-cloudflare-account-override-cancel], [data-cloudflare-account-override-submit]')
+            : null;
+        if (!button) return;
+
+        const form = button.closest('[data-cloudflare-account-dialog]').querySelector(registrationSelector);
+        if (form.getAttribute('aria-busy') === 'true') return;
+
+        const ticket = accountConfirmations.get(form);
+        const save = setAccountConfirmation(form);
+        if (!ticket || !button.hasAttribute('data-cloudflare-account-override-submit')) return;
+
+        const field = form.elements.namedItem('confirmation_ticket');
+        field.value = ticket;
+        field.disabled = false;
+        try {
+            form.requestSubmit(save);
+        } finally {
+            field.disabled = true;
+            field.value = '';
+        }
+    });
+
+    document.addEventListener('cancel', (event) => {
+        const form = event.target instanceof HTMLDialogElement ? event.target.querySelector(registrationSelector) : null;
+        if (form && accountConfirmations.has(form)) {
+            event.preventDefault();
+            setAccountConfirmation(form);
+        }
+    }, true);
 
     document.addEventListener('click', (event) => {
         const trigger = event.target instanceof Element
@@ -80,7 +139,10 @@ import { showPortalNotification } from './portal-notifications.js';
             const registration = event.target.querySelector(registrationSelector);
             if (registration) {
                 registration.reset();
+                registration.elements.namedItem('credential_entry_path').readOnly = true;
+                customAccountPaths.delete(registration);
                 updateRegistration(registration);
+                setAccountConfirmation(registration);
             }
         }
     }, true);

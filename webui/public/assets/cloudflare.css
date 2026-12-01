@@ -196,10 +196,6 @@
     min-width: 0;
 }
 
-.cloudflare-field[hidden] {
-    display: none;
-}
-
 .cloudflare-field span {
     font-size: 0.925rem;
     font-weight: 620;
@@ -238,33 +234,16 @@
     font-weight: 620;
 }
 
-.cloudflare-account-options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.2rem;
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
+[data-cloudflare-account-dialog] :is(.form-fields, .form-footer)[hidden] {
+    display: none;
 }
 
-.cloudflare-account-options legend {
-    margin-bottom: 0.4rem;
-    padding: 0;
-    font-size: 0.925rem;
-    font-weight: 620;
+.cloudflare-account-override > h3 {
+    color: var(--gold);
 }
 
-.cloudflare-account-options label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.9rem;
-}
-
-.cloudflare-account-options input {
-    margin: 0;
-    accent-color: var(--gold);
+[data-cloudflare-account-form] input[readonly] {
+    color: var(--muted);
 }
 
 .cloudflare-help {

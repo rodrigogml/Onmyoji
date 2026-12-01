@@ -9,6 +9,7 @@ notes diretamente no KDBX criptografado, sem tokens na linha de comando.
 from __future__ import annotations
 
 import ctypes
+import hmac
 import importlib.util
 import json
 import os
@@ -176,6 +177,74 @@ class KeePassCredentialResolver:
             CredentialError: Quando não for possível ler ou gravar o cofre.
         """
         return self.save_field(profile_name, entry_path, "password", password_value, replace=replace)
+
+    def check_password_destination(self, profile_name: str, entry_path: str, username: str, token: str) -> None:
+        """Confirma que a entrada aceita uma senha nova e o usuário informado."""
+        profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
+        requested_entry = _require_string(entry_path, "invalid_entry", "Entrada de credencial inválida.")
+        defaults, profile, vault = self._settings(profile_id)
+        self._require_allowed_entry(profile, requested_entry)
+        password = self._master_password(profile)
+        try:
+            self._password_destination(vault, defaults, requested_entry, password, username, token)
+        finally:
+            del password
+
+    def save_password_with_username(self, profile_name: str, entry_path: str, username: str, token: str) -> None:
+        """Grava usuário e senha juntos, preservando credenciais ou usuários ocupados.
+
+        Revalida o destino antes de gravar. Um par já salvo e idêntico admite
+        nova tentativa sem escrita. Outra senha lança ``secret_already_exists``
+        e um usuário diferente lança ``username_conflict``.
+        """
+        from .encrypted import database_lock
+
+        profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
+        requested_entry = _require_string(entry_path, "invalid_entry", "Entrada de credencial inválida.")
+        user = _require_string(username, "invalid_username", "O usuário da credencial é obrigatório.")
+        secret = _require_string(token, "invalid_secret", "A chave de autenticação é obrigatória.")
+        defaults, profile, vault = self._settings(profile_id)
+        self._require_allowed_entry(profile, requested_entry)
+        _, database, _ = self._command_settings(vault, defaults)
+        password = self._master_password(profile)
+        try:
+            with database_lock(Path(database).resolve()):
+                exists, unchanged = self._password_destination(vault, defaults, requested_entry, password, user, secret)
+                if unchanged:
+                    return
+                if not exists:
+                    self._ensure_parent_groups(vault, defaults, requested_entry, password)
+                action = "edit" if exists else "add"
+                self._run_write_command(vault, defaults, [action, "-q", "__DATABASE__", requested_entry, "--username", user, "--password-prompt"],
+                                        password, secret + "\n", modified_database=True)
+        except OSError as error:
+            raise CredentialError("vault_write_failed", "Não foi possível bloquear o cofre para gravar a credencial.") from error
+        finally:
+            del password
+            del secret
+
+    def _password_destination(self, vault: dict[str, Any], defaults: dict[str, Any], entry_path: str,
+                              password: str, username: str, token: str) -> tuple[bool, bool]:
+        if not self._entry_exists(vault, defaults, entry_path, password):
+            return False, False
+
+        def optional_field(field: str) -> str:
+            try:
+                return self._read_secret(vault, defaults, entry_path, field, password)
+            except CredentialError as error:
+                if error.code != "secret_not_found":
+                    raise
+                return ""
+
+        current_username = optional_field("username")
+        if current_username and current_username.casefold() != username.casefold():
+            raise CredentialError("username_conflict", "A entrada KeePass tem um usuário diferente do informado.")
+        current_token = optional_field("password")
+        if current_token:
+            if current_username == username and hmac.compare_digest(current_token.encode("utf-8"), token.encode("utf-8")):
+                return True, True
+            raise CredentialError("secret_already_exists", "A entrada KeePass já contém uma credencial.")
+        return True, False
 
     def save_field(self, profile_name: str, entry_path: str, field: str, value: str, *, replace: bool = True) -> bool:
         """Cria ou substitui um campo padrão de uma entrada permitida."""

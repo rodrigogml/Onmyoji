@@ -20,28 +20,54 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 
 ROOT = Path(__file__).resolve().parents[1]
 API_TOKEN = "fixture-cloudflare-token-0123456789abcdef"
+UNVERIFIED_TOKEN = "fixture-cloudflare-denied-0123456789abcdef"
 PYTHON_BRIDGE = """
+import hmac
 import json
 from pathlib import Path
 import sys
 
 assert sys.argv[1] == '--home'
 request_path = Path(sys.argv[2]) / 'tmp' / 'request.json'
+accounts_path = request_path.with_name('accounts.json')
+accounts = json.loads(accounts_path.read_text(encoding='utf-8')) if accounts_path.exists() else []
 action = sys.argv[3]
 data = json.load(sys.stdin)
 if action in {'status', 'miniapps_status'}:
     result = {'settings': {'hostname': 'apps.exemplo.test'}, 'revision': 'a' * 64,
               'vault_profiles': ['local'], 'install_directory': str(request_path.parent),
-              'account_entry_path_template': 'Shikigami/Serviço/Cloudflare:Conta:{alias}:TunnelApiToken',
-              'management': {'revision': 3}, 'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
+              'account_entry_path_template': 'Shikigami/Serviço/Cloudflare:Conta:{alias}',
+              'management': {'revision': 3 + len(accounts), 'accounts': accounts},
+              'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
               'tunnel': {'configured': True, 'cloudflared_available': True}, 'daemon_running': True}
 else:
     request = dict(data)
     if 'api_token' in request:
         request['received_fixture_token'] = request.pop('api_token') == 'fixture-cloudflare-token-0123456789abcdef'
+    if 'confirmation_key' in request:
+        key = request.pop('confirmation_key')
+        request['received_session_key'] = len(bytes.fromhex(key)) == 32 and key != 'f' * 64
     request_path.write_text(json.dumps({'action': action, 'data': request}), encoding='utf-8')
     if action == 'test_account_credentials':
         result = {'alias': data['alias'], 'account_id': data['account_id'], 'authenticated': True, 'token_status': 'active'}
+    elif action == 'save_account' and data.get('credential_mode') == 'provided':
+        assert data['confirm'] is True and data['revision'] == 3 + len(accounts)
+        key = bytes.fromhex(data.pop('confirmation_key'))
+        submitted_ticket = data.pop('confirmation_ticket', '')
+        verified = data['api_token'] == 'fixture-cloudflare-token-0123456789abcdef'
+        if not verified:
+            digest = hmac.digest(key, json.dumps(data, sort_keys=True).encode(), 'sha256').hex()
+            ticket = '1893456000.' + digest
+            if submitted_ticket != ticket:
+                error = {'code': 'confirmation_required', 'message': 'A Cloudflare recusou o API Token de teste.',
+                         'details': {'confirmation_ticket': ticket}}
+                if submitted_ticket:
+                    error = {'code': 'confirmation_invalid', 'message': 'Solicite uma nova confirmação para os dados atuais.'}
+                print(json.dumps({'ok': False, 'error': error}))
+                raise SystemExit
+        accounts.append({key: data[key] for key in ('alias', 'account_id', 'credential_profile', 'credential_entry_path')})
+        accounts_path.write_text(json.dumps(accounts), encoding='utf-8')
+        result = {'alias': data['alias'], 'account_id': data['account_id'], 'saved': True, 'verified': verified}
     elif action == 'save_account':
         result = {'alias': data['alias'], 'revision': 4, 'saved': True}
     elif action == 'inspect_publication':
@@ -96,6 +122,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert page.index('href="?section=keepass"') < page.index('href="?section=cloudflare"') < page.index('href="?section=mcp"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
+            assert 'Importar publicação atual' not in page and 'value="cloudflare:import_gateway"' not in page
             parser = CsrfField()
             parser.feed(page)
             assert parser.token
@@ -130,37 +157,56 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             account_url = url + "&tab=contas"
             account = {key: fields[key] for key in ("alias", "account_id", "credential_profile", "credential_entry_path")}
             account["credential_path_mode"] = "custom"
+            account["credential_mode"] = "provided"
             validate_account = "test_account_credentials"
-            before_rejection = request_path.read_text(encoding="utf-8")
-            rejected = post_json(account_url, {"action": "cloudflare:" + validate_account, "revision": "3",
-                                               **account, "credential_mode": "existing", "api_token": API_TOKEN}, expected_status=422)
-            assert not rejected["ok"] and rejected["message"]["kind"] == "error"
-            assert API_TOKEN not in json.dumps(rejected)
-            assert request_path.read_text(encoding="utf-8") == before_rejection
-
-            for mode in ("existing", "provided"):
-                credential = {"api_token": API_TOKEN} if mode == "provided" else {}
-                checked = post_json(account_url, {"action": "cloudflare:" + validate_account, "revision": "3",
-                                                  **account, "credential_mode": mode, **credential})
-                assert checked["ok"] and checked["fragments"] == [] and not checked.get("markup")
-                assert checked["message"] == {"kind": "success", "text": "O API Token tem acesso de leitura aos túneis desta conta."}
-                assert API_TOKEN not in json.dumps(checked)
-                received = {**account, "credential_mode": mode}
-                if mode == "provided":
-                    received["received_fixture_token"] = True
-                assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": validate_account, "data": received}
+            checked = post_json(account_url, {"action": "cloudflare:" + validate_account, "revision": "3",
+                                              **account, "api_token": API_TOKEN})
+            assert checked["ok"] and checked["fragments"] == [] and not checked.get("markup")
+            assert checked["message"] == {"kind": "success", "text": "A Cloudflare confirmou o acesso a esta conta."}
+            assert API_TOKEN not in json.dumps(checked)
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": validate_account, "data": {**account, "received_fixture_token": True},
+            }
 
             saved = post_json(account_url, {"action": "cloudflare:save_account", **account, "revision": "3",
-                                            "confirm": "1", "credential_mode": "provided", "api_token": API_TOKEN})
+                                            "confirm": "1", "api_token": API_TOKEN, "confirmation_key": "f" * 64})
             assert saved["ok"] and "cloudflare-contas" in saved["fragments"]
             assert saved["message"] == {"kind": "success", "text": "Conta Cloudflare salva."}
             assert API_TOKEN not in json.dumps(saved)
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "save_account",
-                "data": {**account, "revision": 3, "confirm": True, "credential_mode": "provided", "received_fixture_token": True},
+                "data": {**account, "revision": 3, "confirm": True, "received_fixture_token": True, "received_session_key": True},
             }
+            accounts_path = request_path.with_name("accounts.json")
+            original_accounts = accounts_path.read_text(encoding="utf-8")
+            rejected_fields = {"action": "cloudflare:save_account", **account, "revision": "4", "confirm": "1",
+                               "alias": "segunda-conta", "account_id": "2" * 32, "api_token": UNVERIFIED_TOKEN}
+            blocked = post_json(account_url, rejected_fields, expected_status=409)
+            assert not blocked["ok"] and blocked["fragments"] == [] and not blocked.get("markup")
+            challenge = blocked["accountConfirmation"]
+            assert challenge["reason"] == "A Cloudflare recusou o API Token de teste."
+            retry = {**rejected_fields, "confirmation_ticket": challenge["ticket"]}
+            assert accounts_path.read_text(encoding="utf-8") == original_accounts
+
+            for change in ({"alias": "outro-alias"}, {"api_token": UNVERIFIED_TOKEN + "-different"}):
+                invalid = post_json(account_url, {**retry, **change}, expected_status=422)
+                assert not invalid["ok"] and invalid["message"]["kind"] == "error"
+                assert invalid["message"]["text"] == "Solicite uma nova confirmação para os dados atuais."
+                assert not invalid.get("accountConfirmation")
+                assert accounts_path.read_text(encoding="utf-8") == original_accounts
+                assert UNVERIFIED_TOKEN not in json.dumps(invalid)
+
+            forced = post_json(account_url, retry)
+            assert forced["ok"] and "cloudflare-contas" in forced["fragments"]
+            assert forced["message"] == {"kind": "warning", "text": "Conta Cloudflare salva sem acesso validado."}
+            assert [account["alias"] for account in json.loads(accounts_path.read_text(encoding="utf-8"))] == ["principal", "segunda-conta"]
+            for reply in (saved, blocked, forced):
+                serialized = json.dumps(reply)
+                assert "confirmation_key" not in serialized and "f" * 64 not in serialized
+                assert API_TOKEN not in serialized and UNVERIFIED_TOKEN not in serialized
             with browser.open(account_url, timeout=5) as response:
-                assert API_TOKEN not in response.read().decode("utf-8")
+                markup = response.read().decode("utf-8")
+                assert API_TOKEN not in markup and UNVERIFIED_TOKEN not in markup
 
             diagnostic = post_json(url, {"action": "cloudflare:diagnose_executable", "revision": ""})
             assert diagnostic["fragments"] == ["cloudflare-notice", "cloudflare-executable-diagnostic"]

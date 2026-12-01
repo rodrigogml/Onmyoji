@@ -17,7 +17,7 @@ $accessChecks = $cloudflareResults['diagnose_access']['result']['checks'] ?? [];
 $canIncludeAccount = $catalogRevision !== '' && $vaultProfiles !== [];
 $legacyEntry = $cloudflareState['default_entry_path'] ?? '';
 $identity = str_contains($legacyEntry, '/Serviço/') ? explode('/Serviço/', $legacyEntry, 2)[0] : ($instance['name'] ?? 'Shikigami');
-$accountEntryTemplate = $cloudflareState['account_entry_path_template'] ?? $identity . '/Serviço/Cloudflare:Conta:{alias}:TunnelApiToken';
+$accountEntryTemplate = $cloudflareState['account_entry_path_template'] ?? $identity . '/Serviço/Cloudflare:Conta:{alias}';
 $renderVaultReference = static function (array $record, string $purpose) use ($vaultProfiles, $escape): void {
     $selected = $record['credential_profile'] ?? (count($vaultProfiles) === 1 ? $vaultProfiles[0] : '');
     ?>
@@ -123,16 +123,6 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             </a>
         </p>
     </div>
-    <?php if ($gatewayHostname !== '' && !in_array($gatewayHostname, array_column($hostnames, 'hostname'), true)) : ?>
-        <form class="cloudflare-action-form" id="cloudflare-import-gateway" method="post" action="<?= $escape($accountsUrl) ?>"
-              data-portal-form data-portal-pending="Importando a publicação de <?= $escape($gatewayHostname) ?>…">
-            <?php $cloudflareForm('import_gateway', $catalogRevision); ?>
-            <input type="hidden" name="confirm" value="1">
-            <footer class="form-footer">
-                <button class="primary-button cloudflare-secondary-button" type="submit"<?= $daemonRunning ? '' : ' disabled' ?>>Importar publicação atual</button>
-            </footer>
-        </form>
-    <?php endif; ?>
     <?php foreach ($accounts as $account) : ?>
         <details class="cloudflare-record" id="cloudflare-account-record-<?= $escape(rawurlencode($account['alias'])) ?>">
             <summary><?= $escape($account['alias']) ?></summary>
@@ -161,6 +151,9 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
             <input type="hidden" name="revision" value="<?= $escape($catalogRevision) ?>">
             <input type="hidden" name="confirm" value="1">
+            <input type="hidden" name="credential_mode" value="provided">
+            <input type="hidden" name="credential_path_mode" value="standard">
+            <input type="hidden" name="confirmation_ticket" disabled>
             <label class="cloudflare-field">
                 <span>Alias</span>
                 <input name="alias" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off" spellcheck="false" autofocus>
@@ -168,6 +161,10 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             <label class="cloudflare-field">
                 <span>Account ID</span>
                 <input name="account_id" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="cloudflare-field cloudflare-field-wide">
+                <span>API Token</span>
+                <input name="api_token" type="password" required maxlength="512" autocomplete="new-password" spellcheck="false">
             </label>
             <label class="cloudflare-field cloudflare-field-wide">
                 <span>Perfil KeePass</span>
@@ -180,32 +177,24 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
                     <?php endforeach; ?>
                 </select>
             </label>
-            <fieldset class="cloudflare-account-options cloudflare-field-wide">
-                <legend>Entrada KeePass</legend>
-                <label><input type="radio" name="credential_path_mode" value="standard" checked> Usar caminho padrão</label>
-                <label><input type="radio" name="credential_path_mode" value="custom"> Informar outro caminho</label>
-            </fieldset>
-            <label class="cloudflare-field cloudflare-field-wide" data-cloudflare-standard-account-path>
-                <span>Caminho padrão</span>
-                <input id="cloudflare-account-standard-path" value="<?= $escape($accountEntryTemplate) ?>" readonly>
+            <label class="cloudflare-confirmation cloudflare-field-wide">
+                <input type="checkbox" id="cloudflare-customize-account-path" data-cloudflare-account-customize
+                       aria-controls="cloudflare-account-entry-path">
+                <span>Personalizar entrada</span>
             </label>
-            <label class="cloudflare-field cloudflare-field-wide" data-cloudflare-custom-account-path hidden>
-                <span>Caminho da entrada</span>
-                <input name="credential_entry_path" maxlength="512" autocomplete="off" spellcheck="false" disabled>
+            <label class="cloudflare-field cloudflare-field-wide">
+                <span>Entrada KeePass</span>
+                <input id="cloudflare-account-entry-path" name="credential_entry_path" value="<?= $escape($accountEntryTemplate) ?>"
+                       required readonly maxlength="512" autocomplete="off" spellcheck="false">
             </label>
-            <fieldset class="cloudflare-account-options cloudflare-field-wide">
-                <legend>API Token</legend>
-                <label><input type="radio" name="credential_mode" value="provided" checked> Informar API Token</label>
-                <label><input type="radio" name="credential_mode" value="existing"> Usar entrada existente</label>
-            </fieldset>
-            <label class="cloudflare-field cloudflare-field-wide" data-cloudflare-account-token>
-                <span>API Token da conta</span>
-                <input name="api_token" type="password" required maxlength="512" autocomplete="new-password" spellcheck="false">
-            </label>
-            <p class="cloudflare-help">Use um token com permissão de Cloudflare Tunnel nesta conta. Ao salvar uma conta com um token informado aqui, o Onmyōji grava o token no KeePass.</p>
         </form>
+        <section class="cloudflare-block cloudflare-account-override" data-cloudflare-account-override hidden
+                 aria-labelledby="cloudflare-account-override-title">
+            <h3 id="cloudflare-account-override-title">Salvar sem validar o acesso?</h3>
+            <p class="cloudflare-help" id="cloudflare-account-override-reason" data-cloudflare-account-override-reason></p>
+        </section>
     </div>
-    <footer class="form-footer">
+    <footer class="form-footer" data-cloudflare-account-actions>
         <form method="dialog">
             <button class="primary-button cloudflare-secondary-button" type="submit" data-portal-close-dialog>Cancelar</button>
         </form>
@@ -213,6 +202,11 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
                 name="action" value="cloudflare:test_account_credentials" data-portal-pending="Testando acesso à conta…">Testar acesso</button>
         <button class="primary-button" type="submit" form="cloudflare-account-registration"
                 name="action" value="cloudflare:save_account" data-portal-pending="Salvando conta Cloudflare…">Salvar conta</button>
+    </footer>
+    <footer class="form-footer" data-cloudflare-account-override-actions hidden>
+        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-override-cancel
+                aria-describedby="cloudflare-account-override-reason">Cancelar</button>
+        <button class="primary-button" type="button" data-cloudflare-account-override-submit>Salvar mesmo assim</button>
     </footer>
 </dialog>
 
@@ -299,4 +293,4 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
     </section>
 <?php endif; ?>
 
-<?php $cloudflareOperations('contas', ['diagnose_access', 'import_gateway']); ?>
+<?php $cloudflareOperations('contas', ['diagnose_access']); ?>

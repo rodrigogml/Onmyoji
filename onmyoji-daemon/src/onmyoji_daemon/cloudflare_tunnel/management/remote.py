@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from ...mcp.credentials import CredentialError, KeePassCredentialResolver
-from ..client import CloudflareClient, validated_ingress
+from ..client import CloudflareClient, CloudflareHTTPError, validated_ingress
 from ..configuration import TunnelDefinition
 from ..exception import TunnelError
 from ..recovery import _normalized_config, _remote_matches
@@ -31,11 +31,24 @@ def credential_client(credentials: KeePassCredentialResolver, reference: dict[st
 class ManagementCloudflareClient(CloudflareClient):
     """Amplia as operações do cliente compartilhado para vários recursos."""
 
-    def check_tunnel_access(self, account_id: str) -> None:
-        """Confirma a leitura no escopo da conta, mesmo quando ela ainda não tem túneis."""
-        result = self._call("GET", f"/accounts/{account_id}/cfd_tunnel?per_page=1")
-        if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
-            raise TunnelError("invalid_response", "A Cloudflare não confirmou a consulta de túneis da conta.")
+    def verify_account_access(self, account_id: str) -> str:
+        """Verifica o token da conta ou comprova leitura do Account ID declarado."""
+        try:
+            result = self._call("GET", f"/accounts/{account_id}/tokens/verify")
+        except CloudflareHTTPError as error:
+            if error.http_status not in {401, 403, 404}:
+                raise
+        else:
+            status = result.get("status") if isinstance(result, dict) else None
+            if status == "active":
+                return status
+            if status in ("disabled", "expired"):
+                raise TunnelError("cloudflare_token_inactive", "O API Token da conta está desativado ou expirado.")
+            raise TunnelError("invalid_response", "A Cloudflare não confirmou o estado do API Token da conta.")
+        result = self._call("GET", f"/accounts/{account_id}")
+        if not isinstance(result, dict) or result.get("id") != account_id:
+            raise TunnelError("invalid_response", "A Cloudflare não confirmou a identidade da conta informada.")
+        return "unverified"
 
     def tunnels(self, account_id: str, *, name: str | None = None) -> list[dict[str, str]]:
         query: dict[str, Any] = {"is_deleted": "false", "per_page": 100}
