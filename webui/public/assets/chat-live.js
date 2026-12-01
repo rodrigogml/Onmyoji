@@ -52,7 +52,7 @@ export function initializeChat(chat) {
     const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
     const states = {
         accepted: 'Na fila', queued: 'Na fila', pending: 'Na fila',
-        running: 'Contexto em execução', active: 'Contexto em execução',
+        running: 'Executando…', active: 'Executando…',
         failed: 'Falhou', interrupted: 'Interrompida', cancelled: 'Cancelada',
         uncertain: 'Resultado incerto · aguarde a verificação antes de reenviar',
     };

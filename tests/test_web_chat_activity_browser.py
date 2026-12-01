@@ -45,8 +45,9 @@ ACTIVITY_CHECK = r"""
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(`${entries}.length === 2 && document.querySelector('[data-chat-message-files] a')`,
         'Os dois comentários mais recentes não abriram com os anexos.');
-    await waitFor(`document.querySelector('.chat-activity')?.open && (${animated})`,
-        'O turno ativo deve abrir os comentários e animar o indicador de execução.');
+    await waitFor(`document.querySelector('.chat-activity')?.open && (${animated})
+        && ${active}?.textContent === 'Executando…' && Number(getComputedStyle(${active}).fontWeight) >= 700`,
+        'O turno ativo deve mostrar Executando… em negrito com brilho animado.');
     await motion('reduce');
     await waitFor(`${active} && !(${animated}) && matchMedia('(prefers-reduced-motion: reduce)').matches`,
         'O indicador de execução deve continuar presente e respeitar o movimento reduzido.');
