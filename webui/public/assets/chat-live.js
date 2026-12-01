@@ -52,7 +52,7 @@ export function initializeChat(chat) {
     const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
     const states = {
         accepted: 'Na fila', queued: 'Na fila', pending: 'Na fila',
-        running: 'Em execução', active: 'Em execução',
+        running: 'Contexto em execução', active: 'Contexto em execução',
         failed: 'Falhou', interrupted: 'Interrompida', cancelled: 'Cancelada',
         uncertain: 'Resultado incerto · aguarde a verificação antes de reenviar',
     };
@@ -381,6 +381,8 @@ export function initializeChat(chat) {
         const anchorTop = anchor?.getBoundingClientRect().top;
         const rendered = [];
         const items = thread ? [...thread.messages.values()].sort((left, right) => left.sequence - right.sequence) : [];
+        const finalReplies = new Set(items.filter((item) => item.role === 'assistant' && item.state === 'completed' && item.in_reply_to)
+            .map((item) => item.in_reply_to));
         let previousTime = null;
         for (const item of items) {
             const role = item.role === 'assistant' ? 'assistant' : 'user';
@@ -402,7 +404,9 @@ export function initializeChat(chat) {
                 entry.day = messageDaySeparator(item.created_at, previousTime);
                 entry.previousTime = previousTime;
             }
-            if (entry.item !== item) {
+            const hasFinalReply = finalReplies.has(item.id);
+            const completed = role === 'user' && (item.state === 'completed' || hasFinalReply || entry.completed === true);
+            if (entry.item !== item || entry.completed !== completed) {
                 setTime(entry.node.querySelector('[data-chat-message-time]'), item.created_at);
                 if (entry.item?.text !== item.text) {
                     const body = entry.node.querySelector('[data-chat-message-text]');
@@ -414,23 +418,29 @@ export function initializeChat(chat) {
                     attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments, item.voice_note_ids);
                 }
                 const label = entry.node.querySelector('[data-chat-message-state]');
-                label.dataset.state = item.state;
-                const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
+                const labelText = label.querySelector('[data-chat-state-label]');
+                const state = completed ? 'completed' : item.state;
+                label.dataset.state = state;
+                const notSent = role === 'user' && state === 'failed' && item.failure_code === 'input_not_sent';
+                const userStatus = notSent ? 'Não enviada' : (states[state] ?? '');
                 const voiceStatus = item.voice_state === 'pending' ? 'Preparando áudio…'
                     : item.voice_state === 'unavailable' ? 'Áudio indisponível' : '';
-                label.textContent = role === 'assistant' ? voiceStatus : (notSent ? 'Não enviada' : (states[item.state] ?? ''));
-                label.hidden = !label.textContent;
+                labelText.textContent = role === 'assistant' ? voiceStatus : userStatus;
+                labelText.toggleAttribute('data-chat-context-active',
+                    role === 'user' && (state === 'running' || state === 'active'));
+                label.hidden = !labelText.textContent;
                 entry.canRecoverDraft = notSent;
+                entry.completed = completed;
                 entry.item = item;
             }
             if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
             if (thread.record.show_activity && item.activity?.length) {
                 if (!entry.comments) {
                     entry.comments = createCommentPanel(clone('[data-chat-activity-template]'), codeTemplate, placeChildren,
-                        (before) => loadEarlierComments(thread, item.id, before));
+                        (before) => loadEarlierComments(thread, item.id, before), completed);
                     entry.turn.append(entry.comments.node);
                 }
-                entry.comments.update(item);
+                entry.comments.update(item, hasFinalReply);
             } else if (entry.comments) {
                 entry.comments.node.remove();
                 delete entry.comments;

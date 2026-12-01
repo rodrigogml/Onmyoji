@@ -84,7 +84,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor(closed + " && document.querySelector('[data-chat]').dataset.chatPanel === 'threads' && !(" + row('Primeira') + ')', 'A conversa arquivada ficou no catálogo ativo.');
     await click('[data-chat-show-archived]');
     await pick('Primeira');
-    if (!await evaluate("document.querySelector('[data-chat-composer]').hidden && !document.querySelector('[data-chat-restore-archived]').hidden && document.querySelector('[data-chat-live-history]').textContent.includes('Resposta preservada')")) throw Error('A conversa arquivada precisa manter histórico legível e compositor recolhido.');
+    await waitFor("document.querySelector('[data-chat-composer]').hidden && !document.querySelector('[data-chat-restore-archived]').hidden && document.querySelector('[data-chat-live-history]').textContent.includes('Resposta preservada')", 'A conversa arquivada precisa manter histórico legível e compositor recolhido.');
     await action('restore');
     await confirm();
     await waitFor(closed + ' && !(' + row('Primeira') + ')', 'A conversa restaurada ficou no histórico arquivado.');

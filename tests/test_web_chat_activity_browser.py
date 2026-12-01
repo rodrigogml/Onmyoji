@@ -19,8 +19,12 @@ from tests.web_chromium import run_browser_check
 ACTIVITY_CHECK = r"""
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride',
         {width, height, deviceScaleFactor: 1, mobile: false});
+    const motion = value => command('Emulation.setEmulatedMedia',
+        {features: [{name: 'prefers-reduced-motion', value}]});
     const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
     const entries = 'document.querySelectorAll("[data-chat-comment]")';
+    const active = 'document.querySelector("[data-chat-context-active]")';
+    const animated = `${active}?.getAnimations().some(animation => animation.animationName === 'chat-context-active')`;
     const measure = () => evaluate(`(() => {
         const attachment = document.querySelector('.chat-message-user [data-chat-message-files] a').getBoundingClientRect();
         return [attachment.width, attachment.height];
@@ -37,9 +41,16 @@ ACTIVITY_CHECK = r"""
             && timeline.scrollWidth <= timeline.clientWidth && document.documentElement.scrollWidth <= innerWidth;
     })()`);
     await resize(1440, 900);
+    await motion('no-preference');
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(`${entries}.length === 2 && document.querySelector('[data-chat-message-files] a')`,
         'Os dois comentários mais recentes não abriram com os anexos.');
+    await waitFor(`document.querySelector('.chat-activity')?.open && (${animated})`,
+        'O turno ativo deve abrir os comentários e animar o indicador de execução.');
+    await motion('reduce');
+    await waitFor(`${active} && !(${animated}) && matchMedia('(prefers-reduced-motion: reduce)').matches`,
+        'O indicador de execução deve continuar presente e respeitar o movimento reduzido.');
+    await motion('no-preference');
     const desktop = await measure();
     if (!await fits()) throw Error('Os comentários devem ficar no lado do assistente.');
     await resize(320, 568);
@@ -52,15 +63,21 @@ ACTIVITY_CHECK = r"""
     await evaluate("window.dispatchEvent(new Event('online'))");
     await waitFor(`${entries}.length === 5 && document.querySelector('[data-chat-live-history] > .chat-message-assistant')?.textContent.includes('Resposta final')`,
         'A conclusão perdeu o último comentário ou substituiu a página carregada.');
+    if (!await evaluate(`!document.querySelector('.chat-activity').open && !${active}`)) {
+        throw Error('A resposta final deve recolher os comentários e encerrar a animação.');
+    }
     if (!await evaluate(`previousEntry === ${entries}[1] && ${entries}[4].querySelector('strong')?.textContent === 'Checagem final'
         && ${entries}[4].querySelector('table tbody td')?.textContent === 'Documento'
         && ${entries}[4].querySelector('.chat-code code')?.textContent.includes('confirmar')
         && ${entries}[2].nextElementSibling.querySelector('[data-chat-activity-more]')`)) {
         throw Error('A atualização perdeu um comentário anterior ou não renderizou o Markdown.');
     }
+    await click('.chat-activity > summary');
+    if (!await evaluate("document.querySelector('.chat-activity').open")) throw Error('O operador não conseguiu reabrir os comentários.');
     await click('[data-chat-activity-more]');
-    await waitFor(`${entries}.length === 7 && ${entries}[3].textContent.includes('Intervalo 4') && ${entries}[4].textContent.includes('Intervalo 5')`,
-        'Os comentários do intervalo não foram recuperados em ordem.');
+    await waitFor(`${entries}.length === 7 && ${entries}[3].textContent.includes('Intervalo 4') && ${entries}[4].textContent.includes('Intervalo 5')
+        && document.querySelector('.chat-activity').open`,
+        'A leitura do intervalo deve preservar a ordem e manter os comentários reabertos.');
     if (!await fits() || String(await measure()) !== String(mobile)) throw Error('O comentário longo alterou o anexo no celular.');
     await resize(1440, 900);
     if (!await fits() || String(await measure()) !== String(desktop)) throw Error('O comentário longo alterou o anexo no desktop.');
@@ -74,6 +91,8 @@ ACTIVITY_CHECK = r"""
     await waitFor(`${entries}.length === 2 && ${entries}[1].querySelector('strong')`, 'Reativar não recuperou os comentários do turno encerrado.');
     await command('Page.reload');
     await waitFor(`${entries}.length === 2 && ${entries}[1].querySelector('strong')`, 'Recarregar perdeu o histórico de comentários.');
+    if (await evaluate("document.querySelector('.chat-activity').open")) throw Error('Os comentários do turno encerrado devem iniciar recolhidos no histórico.');
+    await click('.chat-activity > summary');
     for (const count of [4, 6, 7]) {
         await click('[data-chat-activity-more]');
         await waitFor(`${entries}.length === ${count}`, 'A página anterior não persistiu.');

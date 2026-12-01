@@ -46,11 +46,15 @@ export function prependCommentPage(current, page, before) {
     return { ...current, activity, activity_before: missingBefore(activity) };
 }
 
-export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevious) {
+export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevious, completed) {
+    const details = node.querySelector('details');
+    const summary = details.querySelector('summary');
     const list = node.querySelector('[data-chat-activity-list]');
     const more = node.querySelector('[data-chat-activity-more]');
     const pageRow = more.closest('li');
     const entries = new Map();
+    let handledReply = completed;
+    details.open = !completed;
     let lastComments;
     more.addEventListener('click', async () => {
         const before = Number(more.dataset.before);
@@ -59,7 +63,7 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
         notifyChat(more, null, { key: more });
         try {
             await loadPrevious(before);
-            if (pageRow.hidden && node.isConnected) node.querySelector('summary').focus({ preventScroll: true });
+            if (pageRow.hidden && node.isConnected) summary.focus({ preventScroll: true });
         } catch {
             more.textContent = 'Tentar carregar os comentários anteriores';
             notifyChat(more, { kind: 'error', text: 'Não foi possível carregar os comentários anteriores.' },
@@ -71,7 +75,12 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
     });
     return {
         node,
-        update(message) {
+        update(message, hasFinalReply) {
+            if (hasFinalReply && !handledReply) {
+                handledReply = true;
+                if (details.open && list.contains(document.activeElement)) summary.focus({ preventScroll: true });
+                details.open = false;
+            }
             pageRow.hidden = !message.activity_before;
             more.dataset.before = message.activity_before ?? '';
             if (lastComments === message.activity) return;

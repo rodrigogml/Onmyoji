@@ -214,7 +214,7 @@ if ($chatLive ?? false) : ?>
             <article class="chat-message chat-message-<?= $role ?>">
                 <span class="chat-message-avatar" aria-hidden="true"><?php if ($role === 'assistant') : ?><img src="?asset=logo" alt="" width="34" height="34"><?php else : ?>V<?php endif; ?></span>
                 <div class="chat-message-content">
-                    <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
+                    <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden><span data-chat-state-label></span></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
                     <div class="chat-message-body" data-chat-message-text></div>
                     <div class="chat-message-files" data-chat-message-files aria-label="Anexos da mensagem" role="group" hidden></div>
                 </div>
