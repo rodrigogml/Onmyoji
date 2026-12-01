@@ -27,12 +27,25 @@ action = sys.argv[3]
 data = json.load(sys.stdin)
 directory = root / 'tmp'
 active_file = directory / 'active-version'
+import_attempted = directory / 'import-attempted'
+catalog_imported = directory / 'catalog-imported'
 active = active_file.read_text(encoding='utf-8') if active_file.exists() else '2026.10.0'
+hostname = 'apps.exemplo.test'
+reference = {'credential_profile': 'local', 'credential_entry_path': 'Shikigami/Serviço/CloudflareTunnel:APIToken'}
 paths = {version: str(directory / version / 'cloudflared.exe') for version in ('2026.9.1', '2026.10.0', '2026.11.0')}
 if action == 'status':
+    management = {'revision': 3, 'gateway': {'hostname': hostname, 'reserved': True}}
+    if catalog_imported.exists():
+        management.update(
+            revision=4,
+            accounts=[{'alias': 'gateway-account', 'account_id': '1' * 32, 'gateway_only': True, **reference}],
+            zones=[{'alias': 'gateway-zone', 'account': 'gateway-account', 'zone_id': '2' * 32,
+                    'domain': 'exemplo.test', 'gateway_only': True, **reference}],
+            hostnames=[{'hostname': hostname, 'zone': 'gateway-zone', 'reserved': True}],
+        )
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local'],
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
-              'active_binary_available': True, 'active_binary_source': 'managed', 'management': {'revision': 3},
+              'active_binary_available': True, 'active_binary_source': 'managed', 'management': management,
               'tunnel': {'cloudflared_available': True}, 'daemon_running': True}
 elif action == 'diagnose_executable':
     time.sleep(0.65)
@@ -54,6 +67,21 @@ elif action == 'install_binary':
     assert data['confirm'] is True
     time.sleep(1)
     result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
+elif action == 'import_gateway':
+    assert data == {'confirm': True}
+    identifier = ('e' if import_attempted.exists() else 'd') * 32
+    import_attempted.touch()
+    time.sleep(0.65)
+    result = {'operation_id': identifier, 'state': 'queued', 'progress': 'Consultando a zona da publicação de teste'}
+elif action == 'management_operation_status':
+    identifier = data['operation_id']
+    assert identifier in {'d' * 32, 'e' * 32}
+    if identifier == 'd' * 32:
+        result = {'operation_id': identifier, 'state': 'failed', 'error': 'A zona da publicação de teste não pôde ser consultada.'}
+    else:
+        catalog_imported.touch()
+        result = {'operation_id': identifier, 'state': 'succeeded',
+                  'result': {'hostname': hostname, 'account': 'gateway-account', 'zone': 'gateway-zone', 'imported': True}}
 elif action == 'operation_status':
     identifier = data['operation_id']
     assert identifier in {'b' * 32, 'c' * 32}
@@ -185,6 +213,32 @@ PORTAL_CHECK = r"""
     await evaluate("history.back()");
     await waitFor("location.search === '?section=cloudflare&tab=executavel' && document.querySelector('#cloudflare-executable-dialog')", 'O histórico não restaurou o Executável.');
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('Voltar no histórico recarregou o portal.');
+
+    await evaluate("document.querySelector('#cloudflare-tab-contas').click()");
+    const importButton = "document.querySelector('input[value=\"cloudflare:import_gateway\"]')?.form?.querySelector('button[type=submit]:not([disabled])')";
+    await waitFor(importButton + "?.checkVisibility()", 'A publicação atual não pôde ser importada na aba Contas.');
+    if (!await evaluate(`(() => {
+        const link = document.querySelector('#cloudflare-contas a[href^="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"]');
+        return link?.target === '_blank' && link.relList.contains('noopener') && link.relList.contains('noreferrer')
+            && !!link.querySelector('[data-external-link-icon]');
+    })()`)) throw new Error('O link externo da Cloudflare perdeu a abertura isolada ou o ícone.');
+    if (await evaluate("document.querySelector('#cloudflare-contas').textContent.includes('Consulte a zona de')")) {
+        throw new Error('A instrução redundante da importação permaneceu no painel Contas.');
+    }
+    const hasInlineImport = `[...document.querySelectorAll('#cloudflare-contas [role=alert], #cloudflare-contas [role=status], #cloudflare-contas .notice, [data-portal-messages]')]
+        .some(item => item.getClientRects().length > 0 && /importando|publicação de teste|importada para o catálogo/i.test(item.textContent))`;
+    await evaluate(importButton + ".click()");
+    await waitFor(hasNotification('info', 'Importando a publicação de apps.exemplo.test'), 'A importação não anunciou o início nas notificações.');
+    if (await evaluate(hasInlineImport)) throw new Error('O progresso da importação também apareceu inline.');
+    await waitFor(hasNotification('info', 'Consultando a zona da publicação de teste'), 'A importação não mostrou o andamento do daemon.');
+    await waitFor(hasNotification('error', 'A zona da publicação de teste não pôde ser consultada.'), 'A falha da importação não foi informada nas notificações.');
+    if (await evaluate(hasInlineImport)) throw new Error('O erro da importação também apareceu inline.');
+    await evaluate(importButton + ".click()");
+    await waitFor(hasNotification('success', 'Publicação atual importada para o catálogo Cloudflare.'), 'A importação não confirmou o sucesso nas notificações.');
+    if (!await evaluate("window.testPageInstance === 'portal' && document.querySelector('#cloudflare-account-record-gateway-account') && document.querySelector('#cloudflare-zone-record-gateway-zone') && !document.querySelector('input[value=\"cloudflare:import_gateway\"]')")) {
+        throw new Error('A importação não atualizou os registros de Contas ou recarregou a página.');
+    }
+    if (await evaluate(hasInlineImport)) throw new Error('O sucesso da importação também apareceu inline.');
 
     await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
         args[0] === 'field-sizing' ? false : supports(...args);

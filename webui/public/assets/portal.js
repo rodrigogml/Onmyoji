@@ -244,7 +244,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
         const feedback = {
-            floating: section === 'cloudflare', dialog, toFocus: submitter,
+            floating: url.searchParams.get('section') === 'cloudflare', dialog, toFocus: submitter,
             key: form.dataset.portalNotificationKey || action,
         };
         form.setAttribute('aria-busy', 'true');

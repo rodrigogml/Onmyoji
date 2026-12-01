@@ -28,7 +28,7 @@ Em **Configurações > Integrações > Cloudflare > Executável**, use **Localiz
 
 As três abas usam notificações para andamento, confirmações, avisos e erros. Se a consulta de andamento falhar, **Consultar novamente** consulta a operação já iniciada.
 
-**Contas, zonas e hostnames** administra as referências KeePass e permite importar a configuração integrada existente após verificar a zona na Cloudflare. A importação atualiza o catálogo local e mantém o vínculo do Gateway. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo cadastro.
+**Contas, zonas e hostnames** administra as referências KeePass e permite importar a configuração integrada existente após verificar a zona na Cloudflare. O link **Localizar Account ID e Zone ID** abre a documentação oficial em outra aba. A importação atualiza o catálogo local e mantém o vínculo do Gateway. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo cadastro.
 
 Em **Túneis e rotas**, cadastre uma origem HTTP(S) alcançável pelo conector, escolha ou crie um túnel na conta da zona e vincule um hostname. A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
 

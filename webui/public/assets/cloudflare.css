@@ -230,6 +230,11 @@
     text-underline-offset: 0.15em;
 }
 
+.cloudflare-help [data-external-link-icon] {
+    margin-inline-start: 0.15em;
+    vertical-align: -0.12em;
+}
+
 .cloudflare-block {
     padding: 0.95rem clamp(0.95rem, 1.65vw, 1.65rem);
 }

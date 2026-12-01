@@ -107,15 +107,24 @@ if (!empty($management['error']) || $catalogRevision === '') {
         <h2 id="cloudflare-accounts-title">Contas</h2>
     </header>
     <div class="cloudflare-block">
-        <p class="cloudflare-help"><a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/">Localizar Account ID e Zone ID no painel da Cloudflare</a></p>
+        <p class="cloudflare-help">
+            <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"
+               target="_blank" rel="noopener noreferrer"
+               aria-label="Localizar Account ID e Zone ID no painel da Cloudflare (abre em nova aba)">
+                Localizar Account ID e Zone ID no painel da Cloudflare
+                <svg data-external-link-icon width="14" height="14" viewBox="0 0 24 24" fill="none"
+                     stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                     aria-hidden="true" focusable="false">
+                    <path d="M13 5h6v6m0-6-9 9m0-9H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/>
+                </svg>
+            </a>
+        </p>
     </div>
     <?php if ($gatewayHostname !== '' && !in_array($gatewayHostname, array_column($hostnames, 'hostname'), true)) : ?>
-        <form class="cloudflare-action-form" method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
+        <form class="cloudflare-action-form" id="cloudflare-import-gateway" method="post" action="<?= $escape($accountsUrl) ?>"
+              data-portal-form data-portal-pending="Importando a publicação de <?= $escape($gatewayHostname) ?>…">
             <?php $cloudflareForm('import_gateway', $catalogRevision); ?>
             <input type="hidden" name="confirm" value="1">
-            <div class="cloudflare-block">
-                <p class="cloudflare-help">Consulte a zona de <?= $escape($gatewayHostname) ?> e cadastre o vínculo já em uso.</p>
-            </div>
             <footer class="form-footer">
                 <button class="primary-button cloudflare-secondary-button" type="submit"<?= $daemonRunning ? '' : ' disabled' ?>>Importar publicação atual</button>
             </footer>

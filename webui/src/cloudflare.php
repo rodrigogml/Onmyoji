@@ -212,12 +212,12 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
     if ($action === 'operation_status') {
         $state = $response['state'] ?? '';
-        $active = in_array($state, ['queued', 'running'], true);
-        $failed = in_array($state, ['failed', 'interrupted', 'cancelled'], true);
-        return ['action' => $resultKey, 'kind' => $failed ? 'error' : ($active ? 'pending' : 'success'),
-            'text' => $failed ? ($response['error'] ?? 'Operação interrompida.')
-                : ($active ? ($response['progress'] ?? 'Operação em andamento.')
-                    : cloudflareSuccess($resultKey, $response['result'] ?? []))];
+        $message = match ($state) {
+            'queued', 'running' => ['kind' => 'pending', 'text' => $response['progress'] ?? 'Operação em andamento.'],
+            'failed', 'interrupted', 'cancelled' => ['kind' => 'error', 'text' => $response['error'] ?? 'Operação interrompida.'],
+            default => cloudflareCompletion($resultKey, $response['result'] ?? []),
+        };
+        return ['action' => $resultKey, ...$message];
     }
     if (in_array($action, ['configure', 'miniapps_bind', 'provision', 'adopt_publication', 'rollback_publication'], true)) {
         unset($results['inspect_publication'], $results['diagnose']);
@@ -225,15 +225,21 @@ function submitCloudflare(string $root, string $section, string $action, array $
     if (in_array($action, ['apply_route', 'rollback_route'], true)) {
         unset($results['preview_route']);
     }
-    return ['action' => $resultKey, 'kind' => $identifier === null ? 'success' : 'pending',
-        'text' => $identifier === null ? cloudflareSuccess($action, $response) : ($response['progress'] ?? 'Operação em andamento.')];
+    $message = $identifier === null
+        ? cloudflareCompletion($resultKey, $response)
+        : ['kind' => 'pending', 'text' => $response['progress'] ?? 'Operação em andamento.'];
+    return ['action' => $resultKey, ...$message];
 }
 
-function cloudflareSuccess(string $action, array $result): string
+/** Descreve a conclusão da ação com o tipo de notificação correspondente ao resultado. */
+function cloudflareCompletion(string $action, array $result): array
 {
+    if ($action === 'import_gateway' && ($result['imported'] ?? true) === false) {
+        return ['kind' => 'info', 'text' => 'A publicação atual já está cadastrada no catálogo Cloudflare.'];
+    }
     $version = $result['version'] ?? '';
     $binary = is_string($version) && $version !== '' ? 'cloudflared ' . $version : 'cloudflared';
-    return match ($action) {
+    $text = match ($action) {
         'configure', 'miniapps_bind' => 'Configuração da publicação salva.',
         'inspect_binary' => 'Verificação do executável concluída.',
         'diagnose_executable' => '',
@@ -241,7 +247,9 @@ function cloudflareSuccess(string $action, array $result): string
         'install_binary' => $binary . ' instalado e selecionado.',
         'use_binary' => $binary . ' selecionado.',
         'inspect_publication' => 'Consulta da publicação concluída.',
+        'import_gateway' => 'Publicação atual importada para o catálogo Cloudflare.',
         'save_account', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel' => 'Configuração salva.',
         default => 'Operação concluída.',
     };
+    return ['kind' => 'success', 'text' => $text];
 }
