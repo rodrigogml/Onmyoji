@@ -112,9 +112,76 @@ CHAT_CHECK = r"""
     await click('[data-chat-new]');
     await waitFor("document.querySelector('[data-chat-title]').textContent === 'Nova conversa' && !document.querySelector('[data-chat-input]').disabled", 'A nova conversa não abriu.');
     await type('[data-chat-input]', 'Conferir agenda');
-    await waitFor("!document.querySelector('[data-chat-send]').disabled", 'O compositor não habilitou o envio.');
+    await waitFor("document.querySelector('[data-chat-live-history]').textContent.includes('Escreva uma mensagem para começar.')", 'O histórico inicial da nova conversa não carregou.');
     await click('[data-chat-send]');
     await waitFor("document.querySelector('[data-chat-title]').textContent === 'Conferir agenda' && document.querySelector('.chat-message-user [data-chat-message-text]')?.textContent === 'Conferir agenda'", 'O primeiro envio não gerou o título da conversa.');
+"""
+
+
+SEND_CHECK = r"""
+    const intercept = function () {
+        const transport = window.fetch.bind(window);
+        window.failHistory = true;
+        window.sendRequests = [];
+        window.fetch = (resource, options) => {
+            if (new URL(resource, location.href).pathname.endsWith('/messages')) {
+                if (options?.method === 'GET' && failHistory) return Promise.resolve(new Response('{}', {status:503}));
+                if (options?.method === 'POST') {
+                    sendRequests.push(JSON.parse(options.body));
+                    if (sendRequests.length === 1) return new Promise(resolve => {
+                        window.failSend = () => resolve(new Response('{}', {status:503}));
+                    });
+                    if (sendRequests.length === 2) return new Promise((_, reject) => {
+                        options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true});
+                    });
+                }
+            }
+            return transport(resource, options);
+        };
+    };
+    const select = selector => `document.querySelector(${JSON.stringify(selector)})`;
+    const click = selector => evaluate(`${select(selector)}.click()`);
+    const send = '[data-chat-send]';
+    const input = select('[data-chat-input]');
+    const editable = `!${input}.readOnly`;
+    const enabled = select(`${send}:enabled`);
+    const draft = '  Rascunho não enviado.\n\n  Segunda linha.  ';
+    const type = value => evaluate(`${input}.value = ${JSON.stringify(value)};
+        ${input}.dispatchEvent(new Event('input', {bubbles:true}));`);
+    const preserved = `${input}.value === ${JSON.stringify(draft)}`;
+    const notice = (kind, text) => `${select(`#portal-notifications [data-portal-notification=${kind}]`)}?.textContent.includes(${JSON.stringify(text)})`;
+    const gatewayError = notice('error', 'Gateway Web indisponível');
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source:`(${intercept})()`});
+    await command('Page.navigate', {url:base + '/?section=conversas'});
+    await waitFor(`${select('[data-chat-title]')}?.textContent === 'Teste de envio' && ${gatewayError}`, 'A falha inicial do histórico não foi exibida.');
+    await click('#portal-notifications [data-portal-notification=error] p');
+    await waitFor(`!(${gatewayError}) && ${enabled}`, 'O aviso não foi descartado ou o botão ficou desabilitado após a falha do histórico.');
+    await type(draft);
+    await click(send);
+    await waitFor(`${gatewayError} && ${preserved} && sendRequests.length === 0`, 'O clique deve explicar a indisponibilidade do histórico sem enviar nem limpar o texto.');
+    await evaluate("window.failHistory = false; window.dispatchEvent(new Event('online'))");
+    await waitFor(`${select('[data-chat-live-history]')}.textContent.includes('Escreva uma mensagem para começar.')`, 'O histórico não se recuperou.');
+
+    await type('  ');
+    await click(send);
+    await waitFor(`${notice('warning', 'Digite uma mensagem ou anexe um arquivo.')} && sendRequests.length === 0`, 'A tentativa vazia não explicou o que falta para enviar.');
+    await type(draft);
+    await click(send);
+    await waitFor(`window.failSend && ${enabled} && ${input}.readOnly`, 'O botão deixou de responder enquanto a primeira tentativa aguardava confirmação.');
+    await click(send);
+    await waitFor(`${notice('warning', 'Já existe um envio em andamento.')} && ${preserved} && sendRequests.length === 1`, 'A segunda ativação deve explicar o envio em curso sem disparar outro POST.');
+    await evaluate('window.failSend()');
+    await waitFor(`${notice('error', 'Tente enviar novamente sem editar o rascunho.')} && ${editable} && ${preserved} && ${enabled}`, 'A resposta de indisponibilidade não manteve o texto integral e o botão.');
+
+    await click(send);
+    await waitFor(`${notice('error', 'Envio sem confirmação.')} && sendRequests.length === 2 && ${editable} && ${preserved} && ${enabled}`, 'O tempo limite não informou a falha ou perdeu o rascunho.');
+    await click(send);
+    await waitFor(`${select('.chat-message-user [data-chat-message-text]')}?.textContent.includes('Segunda linha.') && ${input}.value === ''`, 'A confirmação do Gateway não registrou a mensagem e limpou o rascunho.');
+    if (!await evaluate(`sendRequests.length === 3 && sendRequests.every(request =>
+        request.text === ${JSON.stringify(draft.trim())} && request.client_message_id === sendRequests[0].client_message_id)`)) {
+        throw Error('As tentativas mudaram o conteúdo ou a chave idempotente do envio.');
+    }
 """
 
 
@@ -281,6 +348,24 @@ HISTORY_WINDOW_CHECK = r"""
         throw Error('A consulta antiga sobrescreveu a abertura explícita nas mensagens recentes.');
     }
 """
+
+
+def test_submit_explains_failures_and_preserves_draft_until_gateway_confirms(tmp_path: Path, monkeypatch) -> None:
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        gateway.store.web_create(owner, "Teste de envio")
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, SEND_CHECK)
 
 
 @pytest.mark.parametrize("windowed", [pytest.param(False, id="main-flows"), pytest.param(True, id="bidirectional-history")])

@@ -57,6 +57,7 @@ BROWSER_CHECK = r"""
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
     const active = "document.querySelector('[data-chat-title]').textContent === 'Com anexos'";
     const send = '!document.querySelector("[data-chat-send]").disabled';
+    const historyReady = "document.querySelector('[data-chat-live-history]').textContent.includes('Escreva uma mensagem para começar.')";
     const feedback = 'document.querySelector("#portal-notifications").textContent';
     await resize(320, 568);
     await command('Page.navigate', {url:base + '/?section=conversas'});
@@ -73,7 +74,7 @@ BROWSER_CHECK = r"""
     await click('[data-chat-remove-file][aria-label="Remover remover.txt"]');
     await waitFor(`${chips}.length === 1`, 'O anexo removido permaneceu no rascunho.');
     await select('Outra conversa');
-    if (!await evaluate(`${chips}.length === 0 && !(${send})`)) throw Error('O rascunho passou para outra conversa.');
+    if (!await evaluate(`${chips}.length === 0 && (${send})`)) throw Error('A outra conversa recebeu os anexos ou ocultou a validação do envio vazio.');
     await select('Com anexos');
     if (!await evaluate(`${chips}[0]?.textContent === 'árvore de teste.txt' && fixtureUploads.length === 0`)) throw Error('A alternância perdeu o anexo ou iniciou um upload antes do envio.');
 
@@ -92,17 +93,18 @@ BROWSER_CHECK = r"""
         return shown && drop.defaultPrevented && document.querySelector('[data-chat-drop-overlay]').hidden;
     })()`);
     if (!didShowDrop) throw Error('O arraste no histórico não destacou a área de soltura ou não bloqueou a navegação.');
-    await waitFor(`${chips}.length === 2 && fixtureUploads.length === 0 && (${send})`, 'O arraste deve entrar no rascunho sem upload, com envio disponível após abrir o histórico.');
+    await waitFor(`${chips}.length === 2 && fixtureUploads.length === 0 && (${send}) && ${historyReady}`, 'O arraste deve entrar no rascunho sem upload, com envio disponível após abrir o histórico.');
 
     await click('[data-chat-send]');
     await waitFor(`fixtureUploads.length === 1 && !document.querySelector('[data-chat-cancel-upload]').hidden`, 'Não foi possível cancelar a transferência em andamento.');
     await click('[data-chat-cancel-upload]');
     await waitFor(`${feedback}.includes('Envio cancelado') && (${send}) && ${chips}.length === 2`, 'Cancelar perdeu o rascunho ou deixou o envio bloqueado.');
     await click('[data-chat-send]');
-    await waitFor(`fixtureUploads.length === 2 && ${feedback}.includes('indisponível') && (${send})`, 'A falha após preparar arquivo não preservou o rascunho.');
+    await waitFor(`fixtureUploads.length === 2 && ${feedback}.includes('indisponível') && (${send}) && !document.querySelector('[data-chat-input]').readOnly`, 'A falha após preparar arquivo não preservou o rascunho.');
     if (!await evaluate(`${chips}.length === 2 && fixtureMessages.length === 0`)) throw Error('O preparo com falha perdeu o rascunho ou enviou uma mensagem parcial.');
     await click('[data-chat-send]');
-    await waitFor(`fixtureUploads.length === 4 && fixtureMessages.length === 1 && ${feedback}.includes('indisponível') && (${send})`, 'A falha ao admitir mensagem não deixou o envio disponível para nova tentativa.');
+    await waitFor(`fixtureUploads.length === 4 && fixtureMessages.length === 1 && ${feedback}.includes('indisponível') && (${send}) && !document.querySelector('[data-chat-input]').readOnly`, 'A falha ao admitir mensagem não deixou o envio disponível para nova tentativa.');
+    if (!await evaluate(`${chips}.length === 2`)) throw Error('A falha ao enviar a mensagem removeu os anexos do rascunho.');
     if (!await evaluate("fixtureUploads.slice(0, 3).every(({id}) => id === fixtureUploads[0].id) && fixtureUploads.every(({name}) => name !== 'remover.txt')")) throw Error('A tentativa alterou o ID de preparação ou enviou arquivo removido.');
     await click('[data-chat-send]');
     await waitFor(`${links}.length === 2 && ${chips}.length === 0`, 'A mensagem só com anexos não chegou ao histórico ou o rascunho não foi limpo.');
@@ -139,7 +141,7 @@ BROWSER_CHECK = r"""
         input.value = 'Segue um arquivo vazio.';
         input.dispatchEvent(new Event('input', {bubbles:true}));
     })()`);
-    await waitFor(`${chips}.length === 1 && (${send})`, 'O rascunho não aceitou texto e arquivo vazio juntos.');
+    await waitFor(`${chips}.length === 1 && (${send}) && ${historyReady}`, 'O rascunho não aceitou texto e arquivo vazio juntos.');
     await click('[data-chat-send]');
     await waitFor(`fixtureMessages.length === 3 && ${links}.length === 1 && ${chips}.length === 0 && document.querySelector('[data-chat-live-history]').textContent.includes('Segue um arquivo vazio.')`, 'O histórico não reconciliou a mensagem aceita cuja confirmação se perdeu.');
     const emptyDownload = await evaluate(`(async () => {

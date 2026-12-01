@@ -10,11 +10,48 @@ final class UpdateLocalRestoreConflict extends RuntimeException
 {
 }
 
+/** Exclui artefatos do Codex em instâncias cujo .gitignore ainda permite esses caminhos. */
+function updateLocalRuntimeExclusions(string $root, array $location = []): array
+{
+    $runtime = ['.sandbox', '.sqlite-maintenance.lock'];
+    $windows = PHP_OS_FAMILY === 'Windows';
+    $match = $windows ? ':(top,literal,icase)' : ':(top,literal)';
+    // Inclui o HEAD para manter remoções preparadas na revisão de alterações locais.
+    $tracked = updateGit($root, [...$location, 'ls-files', '--with-tree=HEAD', '-z', '--',
+        ...array_map(static fn (string $path): string => $match . $path, $runtime)]);
+    if ($tracked['code'] !== 0) {
+        throw new RuntimeException('Não foi possível conferir os arquivos operacionais do Codex no Git.');
+    }
+
+    // O stash rejeita pathspecs explícitos que apontam para arquivos já ignorados.
+    $ignored = updateGit($root, [...$location, 'check-ignore', '--', ...$runtime]);
+    if (!in_array($ignored['code'], [0, 1], true)) {
+        throw new RuntimeException('Não foi possível conferir as exclusões do Git para os arquivos operacionais do Codex.');
+    }
+    $ignoredPaths = preg_split('/\r?\n/', $ignored['stdout']);
+
+    $trackedPaths = explode("\0", $windows ? strtolower($tracked['stdout']) : $tracked['stdout']);
+    $exclude = $windows ? ':(top,literal,icase,exclude)' : ':(top,literal,exclude)';
+    $pathspec = [];
+    foreach ($runtime as $path) {
+        if (in_array($path, $ignoredPaths, true)) {
+            continue;
+        }
+        foreach ($trackedPaths as $file) {
+            if ($file === $path || str_starts_with($file, $path . '/')) {
+                continue 2;
+            }
+        }
+        $pathspec[] = $exclude . $path;
+    }
+    return $pathspec;
+}
+
 function updateLocalSnapshot(string $root, ?string $worktree = null): array
 {
     $location = $worktree === null ? [] : ['-C', $worktree];
     $result = updateGit($root, [...$location, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none', '--renames',
-        '--', '.', ':(exclude)' . WEBUI_UPDATE_DIRECTORY], 15);
+        '--', '.', ':(exclude)' . WEBUI_UPDATE_DIRECTORY, ...updateLocalRuntimeExclusions($root, $location)], 15);
     if ($result['code'] !== 0) {
         throw new RuntimeException('Não foi possível conferir as alterações locais do Git.');
     }
@@ -88,7 +125,7 @@ function updateLocalFingerprint(string $root, string $relative): string
             return 'file:' . ($mode & 0111) . ':' . $digest;
         }
     }
-    throw new RuntimeException('Um arquivo com alterações locais não pôde ser lido. Recarregue a página e confira o arquivo.');
+    throw new RuntimeException('Não foi possível ler o arquivo local ' . updateLocalDisplayPath($relative) . '. Confira o arquivo antes de atualizar.');
 }
 
 function updateReadLocalJournal(string $root): ?array
@@ -199,7 +236,11 @@ function updateSaveLocalBackup(string $root, string $branch, string $head, strin
     $marker = 'onmyoji-web-update-' . $state['id'];
     $failed = false;
     try {
-        $failed = updateGit($root, [...$identity, 'stash', 'push', '--include-untracked', '--message', $marker], 30)['code'] !== 0;
+        // O Git já ignora a área temporária, conforme verificado antes de iniciar o backup.
+        $exclusions = updateLocalRuntimeExclusions($root);
+        $paths = $exclusions === [] ? [] : ['--', '.', ...$exclusions];
+        $failed = updateGit($root, [...$identity, 'stash', 'push', '--include-untracked', '--message', $marker,
+            ...$paths], 30)['code'] !== 0;
     } catch (RuntimeException) {
         $failed = true;
     }

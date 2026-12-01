@@ -38,6 +38,8 @@ O ícone do cabeçalho mostra um indicador circular durante a consulta automáti
 
 Em **Atualização do sistema**, **Atualizar Shikigami** integra `upstream/main` à branch atual. Quando houver alterações locais, o botão abre a revisão dos arquivos preparados, modificados e não rastreados. Escolha **Stash temporário** para reaplicar as alterações incluindo a área de preparação ou **Commit local de backup** para guardá-las no histórico. O commit fica na instância, inclusive quando ela tem apenas o remoto `upstream`. O painel verifica conflitos antes do merge, protege os arquivos ignorados e pede nova confirmação se a revisão ou as alterações locais mudarem. [Git merge-tree](https://git-scm.com/docs/git-merge-tree)
 
+A consulta ao upstream continua disponível quando um arquivo local impede a aplicação da atualização. O lock SQLite e os logs da sandbox gerados pelo Codex ficam fora da revisão e do backup se esses caminhos são locais ao runtime. A atualização recusa sobrescrever arquivos locais quando o upstream inclui o mesmo destino.
+
 Quando a atualização afeta o runtime ou o layout, a Web UI para o daemon, integra a revisão, migra o estado e reaplica o stash antes de retomar o daemon. A retomada automática ocorre quando o daemon estava ativo. No Windows, abra a Web UI pelo **localhost** para autorizar a operação de serviço pelo UAC. No Linux, a conta que hospeda o painel precisa ter autorização para controlar o serviço. A interface, o Git e a migração usam a identidade do processo que abriu o painel.
 
 **Retomar atualização** continua uma migração ou partida pendente. Se a simulação de reaplicação do stash encontrar um conflito, a Web UI conserva o backup e permite tentar novamente ou mantê-lo no Git para encerrar a recuperação. [Setup](../setup.md)

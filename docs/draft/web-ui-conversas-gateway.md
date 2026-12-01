@@ -106,6 +106,8 @@ A busca localiza títulos e trechos de mensagens mesmo com diferenças de acentu
 
 **Conversas arquivadas** abre um catálogo pesquisável. A conversa arquivada conserva seu histórico e o Gateway termina o trabalho já aceito. **Restaurar** devolve a conversa à lista ativa. Se houver uma thread Codex vinculada, o compositor aguarda a confirmação da restauração antes de aceitar novos envios.
 
+O botão **Enviar mensagem** fica disponível sempre que o compositor é exibido. Se um envio estiver bloqueado ou falhar, o portal informa o motivo em uma notificação e preserva o texto e os anexos do rascunho.
+
 **Excluir** remove o histórico do painel e as cópias de mensagens do canal no Gateway. A exclusão exige que o trabalho pendente tenha terminado. O Gateway registra em SQLite a operação para a thread exclusiva do Codex e a retoma após uma interrupção. Uma thread compartilhada com outro destino é preservada.
 
 Ao selecionar uma conversa, o painel busca até 20 mensagens recentes e abre no fim. Ao rolar perto de uma extremidade, o painel consulta a página vizinha no Gateway e conserva a posição da mensagem em leitura. A janela mantém até 60 mensagens renderizadas. Quando uma página entra, o excedente sai pelo lado oposto e pode ser consultado novamente ao voltar. Os botões **Ver mensagens anteriores** e **Ver mensagens seguintes** também carregam páginas sob demanda. **Ir para mensagens recentes** volta diretamente ao fim. Recarregar a aba durante a leitura restaura a conversa e a posição salva. O histórico apresenta as mensagens em ordem de envio, com separadores de data e cópia de código a partir da projeção pública do turno.

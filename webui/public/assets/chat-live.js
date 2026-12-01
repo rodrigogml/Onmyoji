@@ -123,8 +123,9 @@ export function initializeChat(chat) {
         return 'Gateway Web indisponível.';
     }
 
-    function setFeedback(text = '', source = '', kind = 'info') {
-        const passive = (source === 'list' || source === 'history') && (feedbackSource === 'list' || feedbackSource === 'history');
+    function setFeedback(text = '', source = '', kind = 'info', { explicit = false } = {}) {
+        const passive = !explicit && (source === 'list' || source === 'history')
+            && (feedbackSource === 'list' || feedbackSource === 'history');
         feedbackSource = source;
         notifyChat(source === 'list' ? search : input, { kind, text }, { key: 'chat-feedback', passive });
     }
@@ -266,11 +267,7 @@ export function initializeChat(chat) {
         form.hidden = isArchived || (archivedCatalogue && !active);
         restoreArchived.hidden = !isArchived;
         restoreArchived.disabled = Boolean(active?.mutating);
-        const placeholder = waitingSync ? 'Sincronizando a conversa com o Codex…' : 'Mensagem…';
-        if (input.placeholder !== placeholder) {
-            input.placeholder = placeholder;
-            notifyChat(input, waitingSync ? { kind: 'info', text: placeholder } : null, { key: 'chat-sync' });
-        }
+        input.placeholder = waitingSync ? 'Sincronizando a conversa com o Codex…' : 'Mensagem…';
         resizeComposer();
         create.hidden = archivedCatalogue;
         create.disabled = !connected || loadingList || creating;
@@ -286,9 +283,6 @@ export function initializeChat(chat) {
         input.readOnly = Boolean(active?.sending || active?.recoveringDraft);
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
-        send.disabled = isArchived || waitingSync || !active?.loaded || active.sending || active.recoveringDraft
-            || attachments.recorder.active(active)
-            || (!input.value.trim() && !active.attachmentDraft.length);
         attachments.syncDraftControls();
         syncRegions();
     }
@@ -499,6 +493,7 @@ export function initializeChat(chat) {
                 clearHistoryWindow(active);
             }
             setFeedback();
+            notifyChat(send, null, { key: 'chat-send-blocked' });
         }
         active = thread;
         void attachments.primeCapabilities(thread).catch(() => {});
@@ -676,6 +671,7 @@ export function initializeChat(chat) {
             if (!opening && current() && thread === active) await pollTrackedMessage(thread, current);
             if (!current()) return;
             thread.failures = 0;
+            thread.historyFailure = '';
             thread.pollAfter = Date.now() + (thread.record.sync_pending || unsettledMessages(thread).length ? 1900 : 6000);
         } catch (error) {
             if (!current()) return;
@@ -684,9 +680,10 @@ export function initializeChat(chat) {
                 return;
             }
             thread.failures = (thread.failures ?? 0) + 1;
+            thread.historyFailure = connectionMessage(error);
             thread.pollAfter = Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, thread.failures)));
             if (thread === active && feedbackSource !== 'send') {
-                setFeedback(connectionMessage(error), 'history', 'error');
+                setFeedback(thread.historyFailure, 'history', 'error');
                 toggleRetry(true);
             }
         } finally {
@@ -865,6 +862,7 @@ export function initializeChat(chat) {
         input.value = '';
         attachments.renderDraft();
         setFeedback();
+        notifyChat(send, null, { key: 'chat-send-blocked' });
         syncControls();
         renderHistory();
     }
@@ -1230,11 +1228,33 @@ export function initializeChat(chat) {
         setSendFeedback(thread, failure, 'send', 'error');
     }
 
+    function sendBlockReason(thread, text) {
+        if (!thread || thread.deleted) return 'Selecione uma conversa para enviar uma mensagem.';
+        if (thread.record.archived) return 'Conversa arquivada. Restaure para enviar mensagens.';
+        if (thread.record.sync_pending) return 'A conversa ainda está sincronizando com o Codex. Tente novamente em instantes.';
+        if (thread.sending) return 'Já existe um envio em andamento. Aguarde a conclusão.';
+        if (thread.recoveringDraft) return 'Aguarde a recuperação dos anexos do rascunho.';
+        if (attachments.recorder.active(thread)) return 'Conclua ou descarte a gravação antes de enviar.';
+        if (!thread.loaded) return thread.historyFailure || 'Aguarde o carregamento do histórico da conversa.';
+        if (!text && !thread.attachmentDraft.length) return 'Digite uma mensagem ou anexe um arquivo.';
+        return '';
+    }
+
     async function submitMessage(event) {
         event.preventDefault();
         const thread = active;
         const text = input.value.trim();
-        if (!thread || send.disabled) return;
+        const blocked = sendBlockReason(thread, text);
+        if (blocked) {
+            if (!thread?.loaded && blocked === thread?.historyFailure) {
+                setFeedback(blocked, 'history', 'error', { explicit: true });
+                void refreshHistory(thread);
+            } else {
+                notifyChat(send, { kind: 'warning', text: blocked }, { key: 'chat-send-blocked' });
+            }
+            return;
+        }
+        notifyChat(send, null, { key: 'chat-send-blocked' });
         const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
         let sent = false;
         thread.sending = true;
@@ -1278,7 +1298,7 @@ export function initializeChat(chat) {
             thread.uploadController = null;
             thread.sending = false;
             syncControls();
-            if (restoreFocus && !send.disabled) send.focus({ preventScroll: true });
+            if (restoreFocus && !form.hidden) send.focus({ preventScroll: true });
             if (thread === active) void refreshHistory(thread, { latest: sent });
         }
     }
@@ -1435,7 +1455,7 @@ export function initializeChat(chat) {
         syncControls();
     });
     input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !send.disabled) {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
             event.preventDefault();
             form.requestSubmit(send);
         }

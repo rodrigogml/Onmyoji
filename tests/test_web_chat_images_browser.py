@@ -35,7 +35,7 @@ IMAGE_CHECK = r"""
         const target = document.querySelector('[data-chat-timeline]');
         target.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer}));
     })()`);
-    await waitFor("!document.querySelector('[data-chat-send]').disabled", 'Não foi possível enviar os anexos.');
+    await waitFor("document.querySelector('[data-chat-live-history]').textContent.includes('Escreva uma mensagem para começar.') && document.querySelectorAll('[data-chat-draft-files] [data-chat-draft-name]').length === 2", 'O histórico ou o rascunho de imagens não carregou.');
     await click('[data-chat-send]');
     const realThumbnail = selector => `(() => {
         const img = document.querySelector(${JSON.stringify(selector + ' img')});

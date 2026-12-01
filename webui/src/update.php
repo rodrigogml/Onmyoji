@@ -13,6 +13,11 @@ const WEBUI_UPDATE_DIRECTORY = 'tmp/web-ui/update';
 
 function readUpdate(string $root): array
 {
+    return updateReadLocalState($root, updateReadReferences($root));
+}
+
+function updateReadReferences(string $root): array
+{
     $state = ['status' => 'unavailable', 'head' => '', 'version' => '', 'available' => '', 'missing' => 0, 'revision' => '',
         'localChanges' => [], 'localChangesCount' => 0, 'defaultCommitMessage' => WEBUI_UPDATE_LOCAL_COMMIT];
 
@@ -29,19 +34,6 @@ function readUpdate(string $root): array
         }
         $state['head'] = $head;
         $state['version'] = updateVersion($root, $head);
-        $recovery = updateWindowsReadRecovery($root);
-        if ($recovery !== null) {
-            $state['recovery'] = updateWindowsDescribeRecovery($root, $recovery);
-            $state['blocked'] = 'Conclua a recuperação da atualização anterior antes de aplicar outra atualização.';
-        }
-        $localRecovery = updateReadLocalJournal($root);
-        if ($localRecovery !== null) {
-            $state['localRecovery'] = updateDescribeLocalRecovery($root, $localRecovery, $recovery !== null);
-            $state['blocked'] ??= 'Conclua a recuperação das alterações locais antes de aplicar outra atualização.';
-        }
-        $snapshot = updateLocalSnapshot($root);
-        $state['localChanges'] = $snapshot['changes'];
-        $state['localChangesCount'] = count($snapshot['changes']);
         if (!updateHasUpstream($root)) {
             $state['error'] = 'O remoto upstream não está configurado nesta instância.';
             return $state;
@@ -60,21 +52,55 @@ function readUpdate(string $root): array
         }
         $state['missing'] = (int) trim($count['stdout']);
         $state['status'] = $state['missing'] === 0 ? 'current' : 'available';
+        $state['target'] = $target;
+    } catch (RuntimeException $error) {
+        $state['status'] = 'unavailable';
+        $state['error'] = $error->getMessage();
+    }
 
-        if ($state['missing'] > 0) {
+    return $state;
+}
+
+function updateReadLocalState(string $root, array $state): array
+{
+    $target = $state['target'] ?? null;
+    unset($state['target']);
+    if ($state['head'] === '') {
+        return $state;
+    }
+
+    try {
+        $recovery = updateWindowsReadRecovery($root);
+        if ($recovery !== null) {
+            $state['blocked'] = 'Conclua a recuperação da atualização anterior antes de aplicar outra atualização.';
+            $state['recovery'] = updateWindowsDescribeRecovery($root, $recovery);
+        }
+        $localRecovery = updateReadLocalJournal($root);
+        if ($localRecovery !== null) {
+            $state['blocked'] ??= 'Conclua a recuperação das alterações locais antes de aplicar outra atualização.';
+            $state['localRecovery'] = updateDescribeLocalRecovery($root, $localRecovery, $recovery !== null);
+        }
+    } catch (RuntimeException $error) {
+        $state['blocked'] = $error->getMessage();
+    }
+
+    try {
+        $snapshot = updateLocalSnapshot($root);
+        $state['localChanges'] = $snapshot['changes'];
+        $state['localChangesCount'] = count($snapshot['changes']);
+        if ($state['status'] === 'available' && !isset($state['blocked'])) {
             $branch = updateBranch($root);
-            $state['revision'] = updateRevision($branch, $head, $target, $snapshot);
-            if (!isset($state['blocked'])) {
-                $reason = updateWorktreeStructuralBlocker($root, $branch) ?? $snapshot['blocked'];
-                if ($reason !== null) {
-                    $state['blocked'] = $reason;
-                }
+            $reason = updateWorktreeStructuralBlocker($root, $branch) ?? $snapshot['blocked'];
+            if ($reason === null) {
+                $state['revision'] = updateRevision($branch, $state['head'], $target, $snapshot);
+            } else {
+                $state['blocked'] = $reason;
             }
         }
     } catch (RuntimeException $error) {
-        $state['status'] = 'unavailable';
-        $state['revision'] = '';
-        $state['error'] = $error->getMessage();
+        if ($state['status'] === 'available') {
+            $state['blocked'] ??= $error->getMessage();
+        }
     }
 
     return $state;
@@ -82,9 +108,9 @@ function readUpdate(string $root): array
 
 function checkUpdate(string $root): array
 {
-    $state = readUpdate($root);
+    $state = updateReadReferences($root);
     if ($state['status'] === 'unavailable') {
-        return $state;
+        return updateReadLocalState($root, $state);
     }
 
     try {
@@ -95,17 +121,17 @@ function checkUpdate(string $root): array
                     updateFetch($root);
                 }
             });
-            $state = readUpdate($root);
+            $state = updateReadReferences($root);
             $cache = updateReadCache($root);
         }
         if (($cache['ok'] ?? null) === false) {
-            return updateUnknown($state, 'Não foi possível consultar o upstream. Tente consultar novamente.');
+            $state = updateUnknown($state, 'Não foi possível consultar o upstream. Tente consultar novamente.');
         }
-
-        return $state;
     } catch (RuntimeException $error) {
-        return updateUnknown($state, $error->getMessage());
+        $state = updateUnknown($state, $error->getMessage());
     }
+
+    return updateReadLocalState($root, $state);
 }
 
 function refreshUpdate(string $root): void
@@ -365,7 +391,7 @@ function updateWorktreeBlocker(string $root, string $branch): ?string
         return $reason;
     }
     $status = updateGit($root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none',
-        '--', '.', ':(exclude)' . WEBUI_UPDATE_DIRECTORY]);
+        '--', '.', ':(exclude)' . WEBUI_UPDATE_DIRECTORY, ...updateLocalRuntimeExclusions($root)]);
     if ($status['code'] !== 0) {
         return 'Não foi possível confirmar o estado do repositório.';
     }

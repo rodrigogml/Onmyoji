@@ -165,7 +165,7 @@ if ($chatLive ?? false) : ?>
                         <button class="chat-icon-button" type="button" data-chat-record aria-label="Gravar áudio" title="Gravar áudio" disabled><?= $chatIcon('microphone') ?></button>
                     </div>
                     <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…" disabled></textarea>
-                    <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
+                    <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                 </div>
             </form>
         </div>
@@ -450,7 +450,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                         <button class="chat-icon-button" type="button" data-chat-voice aria-label="Microfone" title="Prévia de mensagem de áudio"><?= $chatIcon('microphone') ?></button>
                     </div>
                     <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…"></textarea>
-                    <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
+                    <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                 </div>
                 <div class="chat-drop-overlay" data-chat-drop-overlay hidden><?= $chatIcon('upload') ?><span>Solte para anexar</span></div>
             </form>

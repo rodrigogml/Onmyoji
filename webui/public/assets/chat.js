@@ -187,18 +187,13 @@ export function initializeChat(chat) {
         if (empty) empty.hidden = count !== 0;
     }
 
-    function syncSend() {
-        resizeComposer();
-        send.disabled = !active || active.archived || active.draft.voice || (!input.value.trim() && active.draft.files.length === 0);
-    }
-
     function renderDraft() {
         if (!active) {
             input.value = '';
             voicePreview.hidden = true;
             draftFiles.replaceChildren();
             draftFiles.hidden = true;
-            syncSend();
+            resizeComposer();
             return;
         }
         input.value = active.draft.text;
@@ -218,7 +213,7 @@ export function initializeChat(chat) {
         }
         draftFiles.replaceChildren(chips);
         draftFiles.hidden = active.draft.files.length === 0;
-        syncSend();
+        resizeComposer();
     }
 
     function syncThreadSelection() {
@@ -343,7 +338,16 @@ export function initializeChat(chat) {
     }
 
     function sendMessage() {
-        if (send.disabled) return;
+        let blocked = '';
+        if (!active) blocked = 'Selecione uma conversa para enviar uma mensagem.';
+        else if (active.archived) blocked = 'Conversa arquivada. Restaure para enviar mensagens.';
+        else if (active.draft.voice) blocked = 'Conclua ou descarte a gravação antes de enviar.';
+        else if (!input.value.trim() && !active.draft.files.length) blocked = 'Digite uma mensagem ou anexe um arquivo.';
+        if (blocked) {
+            notifyChat(send, { kind: 'warning', text: blocked }, { key: 'chat-send-blocked' });
+            return;
+        }
+        notifyChat(send, null, { key: 'chat-send-blocked' });
         const message = clone('message');
         const textNode = message?.querySelector('[data-chat-message-text]');
         const messageFiles = message?.querySelector('[data-chat-message-files]');
@@ -580,7 +584,7 @@ export function initializeChat(chat) {
     input.addEventListener('input', () => {
         if (!active) return;
         active.draft.text = input.value;
-        syncSend();
+        resizeComposer();
     });
     input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {

@@ -430,6 +430,102 @@ def test_web_update_rejects_review_if_content_changes_without_new_git_status(loc
     assert not git(root, "stash", "list")
 
 
+@pytest.mark.skipif(os.name != "nt", reason="O lock do Codex usa bloqueio de byte no Windows.")
+@pytest.mark.parametrize("ignored", [False, True], ids=["legacy-ignore", "already-ignored"])
+def test_web_update_preserves_the_live_codex_lock_and_sandbox_logs(local_preview, ignored):
+    import msvcrt
+
+    root, _, target, web, fields, _, _, _ = local_preview
+    if ignored:
+        with (root / ".gitignore").open("a", encoding="utf-8") as handle:
+            handle.write("/.sandbox/\n/.sqlite-maintenance.lock\n")
+        git(root, "commit", "-qam", "Ignora arquivos do runtime")
+    lock = root / ".sqlite-maintenance.lock"
+    log = root / ".sandbox/sandbox.log"
+    log.parent.mkdir()
+    log.write_text("atividade do Codex\n", encoding="utf-8")
+    draft = root / "rascunho.txt"
+    draft.write_text("alteração a preservar\n", encoding="utf-8")
+
+    with lock.open("w+b") as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            page = web(check=True)
+            assert UpdateChanges(page).rows == {"rascunho.txt": ["—", "Não rastreado"]}
+            version = fields(page, "update:apply")
+            status, reply = web(version | {"preservation": "stash"}, ajax=True)
+            assert status == 200 and reply["ok"], reply
+            assert lock.is_file() and os.path.samestat(lock.stat(), os.fstat(handle.fileno()))
+        finally:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert log.read_text(encoding="utf-8") == "atividade do Codex\n"
+    assert draft.read_text(encoding="utf-8") == "alteração a preservar\n"
+    assert not git(root, "ls-files", "--", ".sqlite-maintenance.lock", ".sandbox")
+    assert not git(root, "stash", "list")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="O Windows impede a leitura do byte bloqueado por outro processo.")
+def test_web_update_checks_upstream_even_with_an_unreadable_local_file(local_preview):
+    import msvcrt
+
+    root, initial, target, web, fields, first, _, _ = local_preview
+    git(root, "update-ref", "refs/remotes/upstream/main", git(root, "rev-parse", f"{target}^"))
+    (root / "tmp/web-ui/update/check.json").unlink()
+
+    with (root / "arquivo-local.txt").open("w+b") as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            page = web(check=True)
+            assert 'updates-link--available' in page
+            assert "2026.11.29.9" in page
+            assert "Não foi possível ler o arquivo local arquivo-local.txt." in page
+            assert "update:apply" not in UpdateForms(page).forms
+            assert git(root, "rev-parse", "refs/remotes/upstream/main") == target
+
+            status, reply = web(fields(first, "update:refresh"), ajax=True)
+            assert status == 200 and reply["ok"], reply
+            assert reply["message"]["text"] == "Consulta ao upstream concluída."
+        finally:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    assert git(root, "rev-parse", "HEAD") == initial
+
+
+def test_web_update_blocks_overwriting_an_untracked_runtime_file(local_preview):
+    root, initial, _, web, fields, first, _, _ = local_preview
+    lock_name = ".sqlite-maintenance.lock"
+    (root / lock_name).write_bytes(b"runtime state")
+    upstream = root.parent / "upstream"
+    (upstream / lock_name).write_bytes(b"incoming file")
+    git(upstream, "add", lock_name)
+    git(upstream, "commit", "-qm", "Arquivos no upstream")
+
+    page = web(fields(first, "update:refresh"))
+    status, reply = web(fields(page, "update:apply"), ajax=True)
+
+    assert status in (409, 422) and not reply["ok"]
+    assert "A atualização substituiria um arquivo local em .sqlite-maintenance.lock." in reply["message"]["text"]
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert (root / lock_name).read_bytes() == b"runtime state"
+
+
+def test_web_update_keeps_staged_removal_of_a_tracked_runtime_path_in_review(local_preview):
+    root, _, _, web, fields, _, _, _ = local_preview
+    path = ".sandbox/arquivo-versionado.txt"
+    (root / ".sandbox").mkdir()
+    (root / path).write_text("arquivo versionado\n", encoding="utf-8")
+    git(root, "add", path)
+    git(root, "commit", "-qm", "Arquivo deliberadamente versionado")
+    git(root, "rm", path)
+
+    page = web(check=True)
+
+    assert UpdateChanges(page).rows == {path: ["Excluído", "—"]}
+    assert fields(page, "update:apply")["revision"]
+
+
 @pytest.mark.parametrize("preview_fixture", ["local_preview", "windows_preview"])
 def test_web_update_keeps_stash_available_if_apply_conflicts(request, preview_fixture):
     root, _, _, web, fields, first, _, read_state = request.getfixturevalue(preview_fixture)

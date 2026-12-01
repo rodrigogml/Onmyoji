@@ -192,8 +192,11 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor(closed + ' && !(' + row('Primeira') + ')', 'A conversa restaurada ficou no histórico arquivado.');
     await click('[data-chat-show-active]');
     await pick('Primeira');
-    await waitFor("document.querySelector('[data-chat-send]').disabled && document.querySelector('[data-chat-input]').placeholder.includes('Sincronizando')", 'A sincronização deve impedir o envio enquanto estiver pendente.');
-    await waitFor("document.querySelector('[data-chat-input]').value === 'Rascunho preservado' && !document.querySelector('[data-chat-send]').disabled", 'A restauração não liberou o envio ou perdeu o rascunho.');
+    await waitFor("document.querySelector('[data-chat-send]:enabled') && document.querySelector('[data-chat-input]').placeholder.includes('Sincronizando')", 'O botão deve permitir consultar o motivo do bloqueio durante a sincronização.');
+    await click('[data-chat-send]');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent.includes('sincronizando com o Codex') && document.querySelector('[data-chat-input]').value === 'Rascunho preservado'", 'O envio durante a sincronização deve explicar o bloqueio e manter o rascunho.');
+    if (!await evaluate("fetch('/api/conversations/' + sessionStorage.getItem('onmyoji.chat.active') + '/messages?limit=1').then(response => response.ok)")) throw Error('A consulta que libera a restauração falhou.');
+    await waitFor("document.querySelector('[data-chat-input]').value === 'Rascunho preservado' && !document.querySelector('[data-chat-input]').placeholder.includes('Sincronizando')", 'A restauração não terminou ou perdeu o rascunho.');
 
     await evaluate(`window.removedId = sessionStorage.getItem('onmyoji.chat.active');
         sessionStorage.setItem('onmyoji.chat.pending.' + removedId, 'fixture');
@@ -227,6 +230,9 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
 
 DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Prévia do portal' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'A prévia não abriu.');
+    if (!await evaluate("document.querySelector('[data-chat-send]:enabled')")) throw Error('A prévia desabilitou o envio vazio.');
+    await click('[data-chat-send]');
+    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent.includes('Digite uma mensagem ou anexe um arquivo.')", 'A prévia não explicou o que falta para enviar.');
     if (!await evaluate(`document.querySelectorAll('.chat-header-actions [aria-controls="chat-details"]').length === 1
         && document.querySelector('[data-chat-menu] [data-chat-menu-action="files"]') !== null`)) {
         throw Error('Os arquivos da prévia devem ter uma única entrada no menu.');
@@ -331,7 +337,7 @@ def test_conversation_lifecycle_on_mobile(tmp_path, monkeypatch, live):
         def history(*args, **kwargs):
             result = web_history(*args, **kwargs)
             record = result["conversation"]
-            if record["id"] == initial["id"] and record.get("sync_pending") and not record.get("archived"):
+            if kwargs.get("limit") == 1 and record["id"] == initial["id"] and record.get("sync_pending") and not record.get("archived"):
                 let_restore_finish.set()
             return result
 

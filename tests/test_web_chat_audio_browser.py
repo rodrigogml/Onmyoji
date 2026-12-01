@@ -101,7 +101,9 @@ AUDIO_CHECK = r"""
     await waitFor('!' + q(replies) + '.hidden', 'A opção de resposta falada não apareceu com o perfil configurado.');
     await click(replies);
     await startRecording();
-    if (!await evaluate(q(send) + '.disabled')) throw Error('O envio foi liberado com o microfone aberto.');
+    if (await evaluate(q(send) + '.disabled')) throw Error('O botão deve permitir consultar o que falta para enviar com o microfone aberto.');
+    await click(send);
+    await waitFor("/gravação/i.test(document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent) && sentPayloads.length === 0 && !document.querySelector('[data-chat-recording-time]').hidden", 'Tentar enviar durante a gravação deve explicar o bloqueio, sem interrompê-la.');
     await click(finish);
     await waitFor(q(preview) + ' && !' + q(send) + '.disabled', 'O áudio concluído não entrou no rascunho.');
     await listen(preview);
@@ -110,7 +112,7 @@ AUDIO_CHECK = r"""
         + "document.querySelector('[data-chat-timeline]').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));})()");
     await waitFor("document.querySelectorAll('[data-chat-draft-files] audio').length === 2", 'O áudio importado não entrou como anexo.');
     await click(send);
-    await waitFor('sentPayloads.length === 1 && !' + q(send) + '.disabled', 'O rascunho não ficou disponível após falha de transporte.');
+    await waitFor("sentPayloads.length === 1 && document.querySelector('#portal-notifications [data-portal-notification=error]')?.textContent.includes('indisponível') && !document.querySelector('[data-chat-input]').readOnly", 'O rascunho não ficou disponível após falha de transporte.');
     await click(send);
     await waitFor(q(operator) + '?.src.endsWith("?view=audio")', 'A mensagem de voz não apareceu no histórico.');
     if (!await evaluate("JSON.stringify(sentPayloads[0]) === JSON.stringify(sentPayloads[1]) && sentPayloads[1].reply_mode === 'audio'"
