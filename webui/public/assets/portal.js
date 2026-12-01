@@ -16,6 +16,14 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     let running = false;
     let pollTimer;
     let updateCheck;
+    let busyButtonId = null;
+
+    function setButtonBusy(button, busy) {
+        button.disabled = busy;
+        button.toggleAttribute('data-portal-busy', busy);
+        if (busy) button.form.setAttribute('aria-busy', 'true');
+        else button.form.removeAttribute('aria-busy');
+    }
 
     function fetchPortal(url, options = {}) {
         return fetch(url, { ...options, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
@@ -126,6 +134,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             if (!next || next.dataset.portalView !== reply.section) throw new Error('invalid_portal_view');
             if (view.dataset.portalChat) chatView = view;
             if (next !== view) view.replaceWith(next);
+            const busyButton = busyButtonId && document.getElementById(busyButtonId);
+            if (busyButton) setButtonBusy(busyButton, true);
             if (next.dataset.portalChat) chatView = next;
             if (push && location.href !== url.href) history.pushState(null, '', url);
             document.title = reply.title;
@@ -162,7 +172,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
 
     async function checkForUpdates(refreshPanel = false) {
         const indicator = document.querySelector('[data-update-indicator]');
-        if (updateCheck || !indicator || (!refreshPanel && indicator.hasAttribute('data-update-checked'))) return;
+        if (updateCheck || busyButtonId || !indicator || (!refreshPanel && indicator.hasAttribute('data-update-checked'))) return;
         const controller = new AbortController();
         updateCheck = controller;
         indicator.setAttribute('data-update-loading', '');
@@ -228,7 +238,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     }
 
     async function submit(form, submitter, automatic = false) {
-        if (!form.isConnected || (automatic && accountRegistrationOpen())) return;
+        if (!form.isConnected || form.getAttribute('aria-busy') === 'true' || (automatic && accountRegistrationOpen())) return;
         if (running) {
             if (!automatic) notify({ kind: 'info', text: 'Aguarde a consulta em andamento.' }, { dialog: form.closest('dialog'), key: 'busy' });
             return;
@@ -250,18 +260,29 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
+        const trigger = submitter ?? form.querySelector('[data-portal-busy-button]');
+        const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
+        const submittedView = form.closest('[data-portal-view]');
         const accountSave = dialog && action === 'cloudflare:save_account' && form.hasAttribute('data-cloudflare-account-form');
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const feedback = {
-            dialog, toFocus: submitter, passive: automatic,
+            dialog, toFocus: trigger, passive: automatic,
             key: form.dataset.portalNotificationKey || action,
         };
         if (!automatic) reportedActions.add(feedback.key);
         // Consultas retomadas ao abrir a página atualizam os dados silenciosamente.
         const report = reportedActions.has(feedback.key);
-        form.setAttribute('aria-busy', 'true');
-        submitter?.setAttribute('aria-disabled', 'true');
-        if (!automatic) notify({ kind: 'pending', text: submitter?.dataset.portalPending || form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
+        let restoreButtonFocus = false;
+        if (busyButton) {
+            notify(null, feedback);
+            restoreButtonFocus = document.activeElement === busyButton;
+            busyButtonId = busyButton.id;
+            setButtonBusy(busyButton, true);
+        } else {
+            form.setAttribute('aria-busy', 'true');
+            submitter?.setAttribute('aria-disabled', 'true');
+            if (!automatic) notify({ kind: 'pending', text: submitter?.dataset.portalPending || form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
+        }
         const identifier = pollIdentifier(form);
         const retry = identifier ? () => retryPoll(identifier) : action === 'update:refresh' ? retryUpdateCheck : null;
         try {
@@ -305,6 +326,14 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             }
             if (!identifier) reportedActions.delete(feedback.key);
         } finally {
+            if (busyButton) {
+                const currentButton = document.getElementById(busyButtonId);
+                setButtonBusy(currentButton ?? busyButton, false);
+                busyButtonId = null;
+                if (restoreButtonFocus && submittedView?.isConnected && document.activeElement === document.body) {
+                    currentButton?.focus({ preventScroll: true });
+                }
+            }
             form.removeAttribute('aria-busy');
             submitter?.removeAttribute('aria-disabled');
             running = false;

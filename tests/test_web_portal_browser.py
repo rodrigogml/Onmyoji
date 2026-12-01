@@ -282,13 +282,66 @@ PORTAL_CHECK = r"""
 
     await evaluate("document.querySelector('#settings-drawer a[href=\"?section=git\"]').click()");
     await waitFor("location.search === '?section=git' && document.getElementById('form-update:refresh-controls')", 'A navegação não abriu o Git.');
-    await waitFor("!document.querySelector('#portal-settings-panel').textContent.includes('Aguardando consulta')", 'A entrada no Git não carregou o estado da atualização.');
-    await evaluate("document.getElementById('form-update:refresh-controls').requestSubmit()");
-    await waitFor("document.querySelector('#portal-notifications [role=alert]')", 'A falha de consulta ao upstream não foi apresentada.');
+    await waitFor("!document.querySelector('#portal-settings-panel').textContent.includes('Aguardando consulta') && !document.querySelector('[data-update-loading]')", 'A entrada no Git não carregou o estado da atualização.');
+    await evaluate(`(() => {
+        for (const notice of document.querySelectorAll('#portal-notifications [data-portal-notification-close]')) notice.click();
+        const originalFetch = window.fetch.bind(window);
+        window.upstreamRequests = [];
+        window.fetch = (url, options) => {
+            if (options?.body?.get?.('action') !== 'update:refresh') return originalFetch(url, options);
+            return new Promise(resolve => window.upstreamRequests.push((reply) =>
+                resolve(reply ? Response.json(reply) : originalFetch(url, options))));
+        };
+    })()`);
+    const refreshButton = '#update-refresh-button';
+    const refreshIdle = `document.querySelector('${refreshButton}')?.matches(':enabled:not([data-portal-busy])')`;
+    await waitFor(refreshIdle, 'A consulta ao upstream não mostrou um botão habilitado.');
+    await command('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'no-preference'}]});
+    const buttonSize = `(() => {
+        const {width, height} = document.querySelector('${refreshButton}').getBoundingClientRect();
+        return [width, height];
+    })()`;
+    const idleSize = await evaluate(buttonSize);
+    const checkUpstreamLoading = async (requests) => {
+        await waitFor(`window.upstreamRequests.length === ${requests}
+            && document.querySelector('${refreshButton}')?.matches(':disabled[data-portal-busy]')`,
+            'A consulta ao upstream não desabilitou o próprio botão.');
+        const loading = await evaluate(`(() => {
+            const button = document.querySelector('${refreshButton}');
+            const {width, height} = button.getBoundingClientRect();
+            return {size: [width, height], label: button.innerText.trim(), spinner: button.getAnimations({subtree: true}).length > 0,
+                pendingNotice: !!document.querySelector('#portal-notifications [data-portal-notification-pending]')};
+        })()`);
+        if (loading.label !== 'Consultando upstream…' || !loading.spinner || loading.pendingNotice
+            || loading.size.some((value, index) => Math.abs(value - idleSize[index]) > 1)) {
+            throw new Error('O carregamento deve aparecer apenas no botão, sem alterar seu tamanho.');
+        }
+    };
+    await evaluate(`(() => {
+        const button = document.querySelector('${refreshButton}');
+        button.focus();
+        button.click();
+    })()`);
+    await checkUpstreamLoading(1);
+    await evaluate(`(() => {
+        const button = document.querySelector('${refreshButton}');
+        button.click();
+        button.form.requestSubmit();
+    })()`);
+    if (!await evaluate("window.upstreamRequests.length === 1 && !document.querySelector('#portal-notifications [data-portal-notification]')")) {
+        throw new Error('Repetir o envio durante a consulta deve manter um único pedido e a pilha de notificações vazia.');
+    }
+    await evaluate('window.upstreamRequests[0]()');
+    await waitFor(`${refreshIdle} && document.querySelector('#portal-notifications [role=alert]')`, 'A falha de consulta ao upstream não restaurou o botão e apresentou o erro.');
+    if (!await evaluate(`document.activeElement.matches('${refreshButton}')`)) {
+        throw new Error('A atualização dos fragmentos deve devolver o foco ao botão da consulta.');
+    }
     const retryUpdate = '#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])';
     await waitFor('document.querySelector(' + JSON.stringify(retryUpdate) + ')', 'O erro de upstream precisa permitir nova consulta.');
     await evaluate(`document.querySelector(${JSON.stringify(retryUpdate)}).click()`);
-    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=error]') && !document.querySelector('form[aria-busy]')", 'A consulta não pôde ser repetida pela notificação.');
+    await checkUpstreamLoading(2);
+    await evaluate('window.upstreamRequests[1]()');
+    await waitFor(`${refreshIdle} && document.querySelector('#portal-notifications [data-portal-notification=error]')`, 'A consulta não pôde ser repetida pela notificação.');
     const gitNotice = await evaluate(`(() => {
         const notes = document.querySelectorAll('#portal-notifications [data-portal-notification=error]');
         const state = document.getElementById('portal-settings-panel');
@@ -302,6 +355,15 @@ PORTAL_CHECK = r"""
     if (gitNotice.count !== 1 || gitNotice.inPanel || gitNotice.position !== 'fixed' || !gitNotice.dismissed
         || gitNotice.shift !== 0 || gitNotice.animation !== 'portal-notification-enter') {
         throw new Error('A falha de upstream deve deslizar no topo, uma única vez, e sair ao clicar no texto sem mover a tela.');
+    }
+    await evaluate(`document.querySelector('${refreshButton}').click()`);
+    await checkUpstreamLoading(3);
+    await evaluate("window.upstreamRequests[2]({ok: true, message: {kind: 'success', text: 'Consulta ao upstream concluída.'}})");
+    await waitFor(`${refreshIdle} && ${hasNotification('success', 'Consulta ao upstream concluída.')}`,
+        'Concluir a consulta deve restaurar o botão e notificar o sucesso.');
+    if (!await evaluate(`document.querySelector('${refreshButton}').innerText.trim() === 'Consultar upstream'
+        && document.querySelectorAll('#portal-notifications [data-portal-notification]').length === 1`)) {
+        throw new Error('O estado ocioso deve conservar apenas o resultado da consulta.');
     }
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('A consulta Git recarregou o portal.');
 

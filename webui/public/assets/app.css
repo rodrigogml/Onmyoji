@@ -666,11 +666,6 @@ svg {
     background: var(--primary-hover);
 }
 
-[data-update-form] .primary-button[aria-disabled="true"] {
-    opacity: 0.72;
-    cursor: wait;
-}
-
 @media (min-width: 1500px) {
     .panel:only-child .detail-list {
         display: grid;

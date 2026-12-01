@@ -90,6 +90,7 @@ if ($message !== null) {
             $formId = 'form-' . $form['id'];
             $fields = $form['fields'] ?? [];
             $description = $form['description'] ?? null;
+            $isUpdateRefresh = $form['id'] === 'update:refresh';
             $updateProgress = match ($form['id']) {
                 'update:refresh' => 'Consultando upstream…',
                 'update:apply' => 'Atualizando Shikigami…',
@@ -122,7 +123,14 @@ if ($message !== null) {
                     </div>
                 <?php endif; ?>
                 <footer class="form-footer">
-                    <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
+                    <?php if ($isUpdateRefresh) : ?>
+                        <button class="primary-button" type="submit" id="update-refresh-button" data-portal-busy-button>
+                            <span><?= $escape($form['submit']) ?></span>
+                            <span data-portal-busy-label><?= $escape($updateProgress) ?></span>
+                        </button>
+                    <?php else : ?>
+                        <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
+                    <?php endif; ?>
                 </footer>
             </form>
         <?php endforeach; ?>
