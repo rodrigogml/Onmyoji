@@ -21,7 +21,7 @@ function portalPublicationFragments(string $section, string $action): array
         };
     }
 
-    return match ($action) {
+    return ['cloudflare-notice', ...match ($action) {
         'diagnose_executable' => ['cloudflare-executable-diagnostic'],
         'inspect_binary', 'use_binary', 'install_binary', 'rollback_binary' => [
             'cloudflare-executable-current', 'cloudflare-executable-selection', 'cloudflare-executable-install',
@@ -29,5 +29,5 @@ function portalPublicationFragments(string $section, string $action): array
         'save_account', 'save_zone', 'save_hostname', 'import_gateway' => ['cloudflare-contas', 'cloudflare-tuneis'],
         'diagnose_access' => ['cloudflare-contas'],
         default => ['cloudflare-tuneis'],
-    };
+    }];
 }

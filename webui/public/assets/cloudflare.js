@@ -1,3 +1,5 @@
+import { showPortalNotification } from './portal-notifications.js';
+
 (() => {
     document.addEventListener('change', (event) => {
         const hostname = event.target;
@@ -18,6 +20,7 @@
             if (matches) eligible += 1;
         }
         if (tunnel.selectedOptions[0]?.disabled) tunnel.selectedIndex = 0;
-        form.querySelector('[data-cloudflare-route-hint]').hidden = eligible !== 0;
+        const warning = eligible === 0 ? { kind: 'warning', text: 'A conta desse hostname ainda não tem um túnel cadastrado.' } : null;
+        showPortalNotification(warning, { key: 'cloudflare-route-no-tunnel', toFocus: hostname });
     });
 })();

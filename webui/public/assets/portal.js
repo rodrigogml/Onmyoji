@@ -1,3 +1,5 @@
+import { clearPortalNotifications, showPortalNotification, showRenderedNotifications } from './portal-notifications.js';
+
 (() => {
     if (typeof fetch !== 'function') return;
 
@@ -5,6 +7,7 @@
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
     const pollFailures = new Map();
+    const seenNotifications = new Map();
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
@@ -14,22 +17,12 @@
     let pollTimer;
     let updateCheck;
 
-    function notify(message, dialog = null, feedback = '') {
-        const local = feedback && document.getElementById(feedback);
-        if (local && (!dialog || dialog.open)) {
-            if (message?.kind === 'pending' && local.nextElementSibling?.querySelector('progress')) return;
-            local.textContent = message?.text ?? '';
-            local.dataset.portalKind = message?.kind ?? '';
+    function notify(message, { floating = currentSection() === 'cloudflare', dialog, key, toFocus, retry } = {}) {
+        if (floating) {
+            showPortalNotification(message, { dialog, key, toFocus, retry });
             return;
         }
-        let region = dialog?.querySelector('[data-portal-dialog-messages]');
-        if (dialog?.open && !region) {
-            region = document.createElement('div');
-            region.dataset.portalDialogMessages = '';
-            region.setAttribute('aria-live', 'polite');
-            dialog.prepend(region);
-        }
-        if (!dialog?.open) region = document.querySelector('[data-portal-messages]');
+        const region = document.querySelector('[data-portal-messages]');
         if (!region) return;
         region.replaceChildren();
         if (!message?.text) return;
@@ -84,7 +77,7 @@
         }
     }
 
-    function applyFragments(reply, form) {
+    function applyFragments(reply, form, action) {
         if (!reply.markup || !Array.isArray(reply.fragments)) return;
         const next = new DOMParser().parseFromString(reply.markup, 'text/html');
         for (const name of reply.fragments) {
@@ -100,7 +93,7 @@
                 replacePart(current, replacement, form);
             }
         }
-        syncTabs();
+        syncTabs(action);
     }
 
     function currentSection() {
@@ -122,16 +115,20 @@
 
     async function navigate(url, push) {
         navigation?.abort();
+        const previousSection = currentSection();
+        const navigationFeedback = { key: 'navigation', floating: previousSection === 'cloudflare' || url.searchParams.get('section') === 'cloudflare' };
+        showPortalNotification(null, navigationFeedback);
+        notify(null, { floating: false });
         const controller = new AbortController();
         navigation = controller;
         main.setAttribute('aria-busy', 'true');
         clearTimeout(pollTimer);
-        notify({ kind: 'pending', text: 'Carregando seção…' });
+        notify({ kind: 'pending', text: 'Carregando seção…' }, navigationFeedback);
         try {
             const reply = await fetchPortal(url, { signal: controller.signal });
             if (navigation !== controller) return;
             if (!reply.ok || !reply.navigation || !reply.markup) {
-                notify(reply.message ?? { kind: 'error', text: 'Não foi possível carregar esta seção.' });
+                notify(reply.message ?? { kind: 'error', text: 'Não foi possível carregar esta seção.' }, navigationFeedback);
                 return;
             }
             const parsed = new DOMParser().parseFromString(reply.markup, 'text/html');
@@ -151,7 +148,8 @@
                 else link.removeAttribute('aria-current');
             }
             document.dispatchEvent(new Event('portal:section'));
-            notify(null);
+            notify(null, navigationFeedback);
+            if (previousSection === 'cloudflare' && reply.section !== 'cloudflare') clearPortalNotifications();
             syncTabs();
             initializeChat(next);
             main.focus({ preventScroll: true });
@@ -159,7 +157,7 @@
             if (reply.section === 'git') checkForUpdates(true);
         } catch (error) {
             if (error.name !== 'AbortError' && navigation === controller) {
-                notify({ kind: 'error', text: 'Não foi possível carregar esta seção. Tente novamente.' });
+                notify({ kind: 'error', text: 'Não foi possível carregar esta seção. Tente novamente.' }, navigationFeedback);
             }
         } finally {
             if (navigation === controller) {
@@ -187,7 +185,7 @@
         }
     }
 
-    function syncTabs() {
+    function syncTabs(action) {
         for (const group of document.querySelectorAll('[data-portal-tabs]')) {
             const tabs = [...group.querySelectorAll('[data-portal-tab]')];
             if (tabs.length === 0) continue;
@@ -201,30 +199,36 @@
                 panel.hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
             }
         }
+        if (currentSection() === 'cloudflare') showRenderedNotifications(main, seenNotifications, action);
     }
 
     function pollIdentifier(form) {
         return form.elements.namedItem('operation_id')?.value ?? '';
     }
 
+    function retryPoll(identifier) {
+        const pending = [...main.querySelectorAll('form[data-portal-poll]')]
+            .find((form) => pollIdentifier(form) === identifier);
+        if (pending) void submit(pending, null);
+    }
+
     function schedulePoll() {
         clearTimeout(pollTimer);
         if (document.hidden || running || navigation) return;
         const form = [...document.querySelectorAll(`${formSelector}[data-portal-poll]`)]
-            .find((candidate) => !candidate.closest('[hidden]') && (pollFailures.get(pollIdentifier(candidate)) ?? 0) < 3);
+            .find((candidate) => !candidate.parentElement.closest('[hidden]') && (pollFailures.get(pollIdentifier(candidate)) ?? 0) < 3);
         if (form) pollTimer = setTimeout(() => submit(form, null, true), 1600);
     }
 
     async function submit(form, submitter, automatic = false) {
         if (!form.isConnected) return;
         if (running) {
-            if (!automatic) notify({ kind: 'pending', text: 'Aguarde a consulta em andamento.' }, form.closest('dialog'), form.dataset.portalFeedback);
+            if (!automatic) notify({ kind: 'info', text: 'Aguarde a consulta em andamento.' }, { dialog: form.closest('dialog'), key: 'busy' });
             return;
         }
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
         const section = currentSection();
-        const feedback = form.dataset.portalFeedback;
         if (url.searchParams.get('section') === 'git') {
             updateCheck?.abort();
             updateCheck = null;
@@ -238,25 +242,31 @@
             dialog.showModal();
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
+        const action = body.get('action');
+        const feedback = {
+            floating: section === 'cloudflare', dialog, toFocus: submitter,
+            key: form.dataset.portalNotificationKey || action,
+        };
         form.setAttribute('aria-busy', 'true');
         submitter?.setAttribute('aria-disabled', 'true');
-        if (!automatic) notify({ kind: 'pending', text: form.dataset.portalPending || 'Consultando o servidor…' }, dialog, feedback);
+        if (!automatic) notify({ kind: 'pending', text: form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
         const identifier = pollIdentifier(form);
+        const retry = feedback.floating && identifier ? () => retryPoll(identifier) : null;
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
-            if (reply.markup && staysInSection) applyFragments(reply, automatic || !reply.ok ? null : form);
+            if (reply.markup && staysInSection) applyFragments(reply, automatic || !reply.ok ? null : form, automatic ? null : action);
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (staysInSection && (!dialog || dialog.open) && (!automatic || feedback || reply.message?.kind !== 'pending')) {
-                notify(reply.message, dialog, feedback);
+            if (staysInSection && (!dialog || dialog.open) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
+                notify(reply.message, { ...feedback, retry: !reply.ok && !reply.markup ? retry : null });
             }
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             if (currentSection() === section && (!dialog || dialog.open)) {
-                notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, dialog, feedback);
+                notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, { ...feedback, retry });
             }
         } finally {
             form.removeAttribute('aria-busy');

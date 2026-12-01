@@ -24,7 +24,9 @@ O `zone_id` informado na chamada tem precedência sobre o padrão do perfil. Nen
 
 ## Catálogo e túneis externos
 
-Em **Configurações > Integrações > Cloudflare > Executável**, use **Localizar automaticamente** para buscar o `cloudflared` no ambiente do daemon e na pasta gerenciada da instância. O seletor reúne instalações disponíveis, incluindo a versão gerenciada anterior quando presente. Para indicar outra instalação, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. A instalação gerenciada mostra seu andamento no próprio bloco. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
+Em **Configurações > Integrações > Cloudflare > Executável**, use **Localizar automaticamente** para buscar o `cloudflared` no ambiente do daemon e na pasta gerenciada da instância. O seletor reúne instalações disponíveis, incluindo a versão gerenciada anterior quando presente. Para indicar outra instalação, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
+
+As três abas usam notificações para andamento, confirmações, avisos e erros. Se a consulta de andamento falhar, **Consultar novamente** consulta a operação já iniciada.
 
 **Contas, zonas e hostnames** administra as referências KeePass e permite importar a configuração integrada existente após verificar a zona na Cloudflare. A importação atualiza o catálogo local e mantém o vínculo do Gateway. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo cadastro.
 

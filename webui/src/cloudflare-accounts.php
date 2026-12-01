@@ -91,15 +91,15 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
     </form>
 <?php }; ?>
 
-<?php if (!empty($management['error']) || $catalogRevision === '' || $vaultProfiles === [] || !$daemonRunning) : ?>
-    <p class="cloudflare-help cloudflare-tab-note">
-        <?= $escape($management['error'] ?? match (true) {
-            $catalogRevision === '' => 'O catálogo Cloudflare está indisponível.',
-            $vaultProfiles === [] => 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.',
-            default => 'Inicie o daemon para testar o acesso das credenciais.',
-        }) ?>
-    </p>
-<?php endif; ?>
+<?php
+if (!empty($management['error']) || $catalogRevision === '') {
+    $cloudflareNotify('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog-unavailable');
+} elseif ($vaultProfiles === []) {
+    $cloudflareNotify('warning', 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.', 'cloudflare-vault-required');
+} elseif (!$daemonRunning) {
+    $cloudflareNotify('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon-offline');
+}
+?>
 
 <section class="panel cloudflare-panel" aria-labelledby="cloudflare-accounts-title">
     <header class="panel-header">

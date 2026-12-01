@@ -132,8 +132,8 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="assets/cloudflare.css">
     <link rel="stylesheet" href="assets/portal.css">
-    <script src="assets/portal.js" defer></script>
-    <script src="assets/cloudflare.js" defer></script>
+    <script src="assets/portal.js" type="module"></script>
+    <script src="assets/cloudflare.js" type="module"></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
@@ -174,5 +174,6 @@ if ($portalResponse !== null) {
         </main>
     </div>
 </div>
+<div id="portal-notifications" data-portal-notifications></div>
 </body>
 </html>

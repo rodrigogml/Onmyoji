@@ -16,6 +16,15 @@ $cloudflareRevision = $cloudflareState['revision'] ?? '';
 $cloudflareError = $cloudflareState['error'] ?? $cloudflareState['configuration_issue']['message'] ?? '';
 $cloudflareUrl = static fn (string $tab): string => $sectionUrl('cloudflare') . '&tab=' . rawurlencode($tab);
 
+$cloudflareNotify = static function (string $kind, string $text, string $key = '', string $action = '') use ($escape): void {
+    if ($text === '') {
+        return;
+    }
+    ?>
+    <span data-portal-message="<?= $escape($kind) ?>"<?= $key !== '' ? ' data-portal-notification-key="' . $escape($key) . '"' : '' ?>
+          <?= $action !== '' ? 'data-portal-notification-action="' . $escape($action) . '" ' : '' ?>hidden><?= $escape($text) ?></span>
+<?php };
+
 $cloudflareForm = static function (string $action, string $revision) use ($csrf, $escape): void { ?>
     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
     <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
@@ -66,42 +75,31 @@ $cloudflareStateLabel = static fn (string $state): string => match ($state) {
 };
 
 $cloudflareOperations = static function (string $tab, array $titles) use (
-    $cloudflareResults, $cloudflareRevision, $cloudflareForm, $cloudflareStateLabel, $cloudflareUrl, $escape, $icon
+    $cloudflareResults, $cloudflareRevision, $cloudflareForm, $cloudflareUrl, $cloudflareNotify, $cloudflareFragments, $escape
 ): void {
     $operations = array_filter(
         array_intersect_key($cloudflareResults, $titles),
         static fn (array $result): bool => isset($result['operation_id'], $result['state']),
     );
-    if ($operations === []) {
-        return;
+    $pending = array_filter($operations, static fn (array $result): bool => in_array($result['state'], ['queued', 'running'], true));
+    if ($cloudflareFragments === null) {
+        foreach ($operations as $action => $operation) {
+            $key = 'cloudflare:' . $action;
+            if (!empty($operation['error'])) {
+                $cloudflareNotify('error', $operation['error'], $key);
+            } elseif (isset($pending[$action])) {
+                $cloudflareNotify('pending', $operation['progress'] ?? $titles[$action] . ' em andamento.', $key);
+            }
+        }
     }
     ?>
-    <section class="panel cloudflare-panel" aria-labelledby="cloudflare-<?= $escape($tab) ?>-operations-title">
-        <header class="panel-header">
-            <?= $icon('clock') ?>
-            <h2 id="cloudflare-<?= $escape($tab) ?>-operations-title">Operações recentes</h2>
-        </header>
-        <?php foreach (array_reverse($operations, true) as $action => $operation) : ?>
-            <div class="cloudflare-block">
-                <h3><?= $escape($titles[$action]) ?></h3>
-                <p class="cloudflare-help" role="<?= !empty($operation['error']) ? 'alert' : 'status' ?>">
-                    <?= $escape($cloudflareStateLabel($operation['state'])) ?>
-                    <?php if (!empty($operation['error'])) : ?>
-                        · <?= $escape($operation['error']) ?>
-                    <?php elseif (!empty($operation['progress']) && $operation['state'] !== 'succeeded') : ?>
-                        · <?= $escape($operation['progress']) ?>
-                    <?php endif; ?>
-                </p>
-                <?php if (in_array($operation['state'], ['queued', 'running'], true)) : ?>
-                    <form method="post" action="<?= $escape($cloudflareUrl($tab)) ?>" data-portal-form data-portal-poll>
-                        <?php $cloudflareForm('operation_status', $cloudflareRevision); ?>
-                        <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
-                        <button class="primary-button cloudflare-secondary-button" type="submit" aria-label="Atualizar estado de <?= $escape($titles[$action]) ?>">Atualizar estado</button>
-                    </form>
-                <?php endif; ?>
-            </div>
-        <?php endforeach; ?>
-    </section>
+    <?php foreach (array_reverse($pending, true) as $action => $operation) : ?>
+        <form method="post" action="<?= $escape($cloudflareUrl($tab)) ?>" hidden data-portal-form data-portal-poll
+              data-portal-notification-key="cloudflare:<?= $escape($action) ?>" data-portal-pending="Consultando andamento…">
+            <?php $cloudflareForm('operation_status', $cloudflareRevision); ?>
+            <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
+        </form>
+    <?php endforeach; ?>
 <?php }; ?>
 
 <div class="cloudflare-tabs" data-portal-tabs>
@@ -115,13 +113,8 @@ $cloudflareOperations = static function (string $tab, array $titles) use (
             </a>
         <?php endforeach; ?>
     </div>
-    <div id="cloudflare-notice" data-portal-fragment="cloudflare-notice">
-        <?php if ($cloudflareError !== '') : ?>
-            <div class="notice notice-error cloudflare-notice" role="alert">
-                <?= $icon('alert') ?>
-                <span class="notice-text"><?= $escape($cloudflareError) ?></span>
-            </div>
-        <?php endif; ?>
+    <div id="cloudflare-notice" data-portal-fragment="cloudflare-notice" hidden>
+        <?php $cloudflareNotify('error', $cloudflareError, 'cloudflare-state-' . hash('sha256', $cloudflareError)); ?>
     </div>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
         <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)

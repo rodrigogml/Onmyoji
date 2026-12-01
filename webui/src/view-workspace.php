@@ -16,7 +16,11 @@ declare(strict_types=1);
 </div>
 
 <?php if ($message !== null) : ?>
-    <?php $renderNotice($message, true); ?>
+    <?php if ($section === 'cloudflare') : ?>
+        <span hidden data-portal-message="<?= $escape($message['kind']) ?>"><?= $escape($message['text']) ?></span>
+    <?php else : ?>
+        <?php $renderNotice($message, true); ?>
+    <?php endif; ?>
 <?php endif; ?>
 <?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
 <?php if ($hasSettingsPanel) : ?>

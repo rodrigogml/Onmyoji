@@ -108,13 +108,13 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                     return json.load(response)
 
             reply = post_json(url + "&tab=contas", {**fields, "token": "extra"})
-            assert reply["ok"] and reply["fragments"] == ["cloudflare-contas", "cloudflare-tuneis"]
+            assert reply["ok"] and reply["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
             assert "<!doctype html>" not in reply["markup"]
             expected = {key: value for key, value in fields.items() if key != "action"} | {"confirm": True, "revision": 3}
             assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "save_account", "data": expected}
 
             diagnostic = post_json(url, {"action": "cloudflare:diagnose_executable", "revision": ""})
-            assert diagnostic["fragments"] == ["cloudflare-executable-diagnostic"]
+            assert diagnostic["fragments"] == ["cloudflare-notice", "cloudflare-executable-diagnostic"]
             assert "cloudflared fixture" in diagnostic["markup"]
 
             with browser.open(url + "&tab=contas", urllib.parse.urlencode({**fields, "csrf": parser.token}).encode(), timeout=5) as response:
