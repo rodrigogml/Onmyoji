@@ -57,7 +57,7 @@ Eventos do processo podem ser apresentados como mudanças de estado do turno. Ev
 
 1. No computador, arraste os arquivos para a conversa ou use o clipe. No celular, o clipe abre o seletor do sistema. Revise a lista e remova arquivos antes de enviar. A seleção fica no rascunho daquela conversa enquanto a página estiver aberta. É possível enviar somente anexos.
 2. Ao enviar, a Web UI prepara cada arquivo com um ID de upload estável. O Gateway aceita o conjunto inteiro em uma única mensagem e preserva a ordem dos arquivos. A mensagem admite até dez anexos e respeita as cotas de arquivo, lote e retenção configuradas para o Gateway. Os padrões são 20 MiB por arquivo e 50 MiB por mensagem. Preparações sem envio expiram após 24 horas.
-3. No menu de três pontos ao lado do título, selecione **Arquivos da conversa**. O painel reúne os anexos enviados e recebidos, inclusive em conversas arquivadas. O Gateway verifica a conta, a conversa e os IDs, guarda os arquivos fora do diretório público e materializa cópias no workspace para o turno do agente. A exclusão da conversa agenda a remoção dos arquivos retidos pelo canal.
+3. Selecione **Arquivos da conversa** no menu de três pontos da lista ou no menu ao lado do título. O painel reúne os anexos enviados e recebidos, inclusive em conversas arquivadas. Se você abrir os arquivos pela lista no celular, fechar o painel retorna à lista. O Gateway verifica a conta, a conversa e os IDs, guarda os arquivos fora do diretório público e materializa cópias no workspace para o turno do agente. A exclusão da conversa agenda a remoção dos arquivos retidos pelo canal.
 
 O agente recebe imagens PNG, JPEG, GIF e WebP reconhecidas pelo conteúdo como entradas visuais. Para documentos e outros formatos, recebe o nome original e o caminho da cópia de trabalho. O Gateway verifica a integridade dessa cópia e a mantém enquanto houver dúvida sobre a conclusão do turno.
 
@@ -95,6 +95,8 @@ O arquivo ausente ou com `enabled = false` mantém a interface em demonstração
 ### Catálogo e histórico do operador
 
 Em **Conversas**, a primeira mensagem dá nome à nova thread. O menu de três pontos ao lado do título permite renomear a conversa, ajustar modelo e atividade, arquivar ou excluir. Arquivamento e exclusão exigem confirmação. O campo de escrita começa com uma linha e cresce até 35% da altura do chat. A partir daí, o texto rola dentro do campo.
+
+Na lista, o menu de três pontos de cada linha permite renomear, consultar arquivos, arquivar ou restaurar e excluir a conversa daquela linha. Também pode ser aberto pelo clique direito ou por Shift+F10. Ao voltar para a lista no celular, as linhas aparecem sem destaque de seleção.
 
 As conversas herdam o modelo e o esforço definidos na instância. Ao abrir **Modelo e raciocínio**, o Gateway renova o catálogo com `model/list` no App Server do executável configurado para a instância. O seletor percorre todas as páginas de modelos visíveis para a conta e segue a ordem dos esforços anunciados para cada modelo. O conjunto depende da versão do Codex CLI e da conta em uso. É possível voltar ao padrão da instância. Cada mensagem leva para a fila as preferências vigentes no envio, inclusive quando o operador altera a conversa antes de o turno começar.
 

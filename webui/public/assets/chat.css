@@ -80,6 +80,26 @@
     overflow-wrap: anywhere;
 }
 
+.chat-details .chat-pane-header {
+    flex-wrap: nowrap;
+}
+
+#chat-files-title {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+[data-chat-files-title] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#chat-files-title .chat-file-count {
+    flex: none;
+}
+
 .chat-section-heading {
     display: flex;
     align-items: center;
@@ -234,7 +254,12 @@
 }
 
 .chat-thread-row {
+    --chat-thread-menu-size: 2.75rem;
     position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--chat-thread-menu-size);
+    align-items: center;
+    gap: 0.2rem;
     min-width: 0;
 }
 
@@ -262,10 +287,12 @@
     background: var(--surface-hover);
 }
 
-.chat-thread-button[aria-current]:not([aria-current='false']) {
-    border-color: var(--selection-border);
-    background: var(--selection-background);
-    box-shadow: inset 2px 0 var(--gold);
+@media (width > 820px) {
+    .chat-thread-button[aria-current]:not([aria-current='false']) {
+        border-color: var(--selection-border);
+        background: var(--selection-background);
+        box-shadow: inset 2px 0 var(--gold);
+    }
 }
 
 .chat-thread-avatar, .chat-message-avatar, .chat-file-icon {
@@ -340,7 +367,8 @@
 
 .chat-pin-button {
     position: absolute;
-    inset: auto 0.28rem 0.22rem auto;
+    inset-block-end: 0.22rem;
+    inset-inline-end: calc(var(--chat-thread-menu-size) + 0.48rem);
     display: grid;
     place-items: center;
     width: 1.85rem;
@@ -418,6 +446,16 @@
     box-shadow: 0 0.65rem 1.85rem #03070eb3;
 }
 
+.chat-thread-context-menu {
+    position: fixed;
+    inset: auto;
+    top: var(--chat-thread-menu-top, 0.5rem);
+    left: var(--chat-thread-menu-left, 0.5rem);
+    z-index: 5;
+    margin: 0;
+    max-height: calc(100dvh - 1rem);
+}
+
 .chat-conversation-actions button {
     display: flex;
     align-items: center;
@@ -433,7 +471,12 @@
     cursor: pointer;
 }
 
-.chat-conversation-actions button:hover,
+.chat-conversation-actions button:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+.chat-conversation-actions button:not(:disabled):hover,
 .chat-conversation-actions button:focus-visible {
     background: var(--surface-hover);
     color: var(--gold);
@@ -507,6 +550,17 @@
 .chat-icon-button svg {
     width: 1.125rem;
     height: 1.125rem;
+}
+
+.chat-icon-button.chat-thread-menu-toggle {
+    width: var(--chat-thread-menu-size);
+    min-height: var(--chat-thread-menu-size);
+    border-color: transparent;
+    background: transparent;
+}
+
+.chat-thread-menu-toggle:is(:hover, [aria-expanded='true'], :focus-visible) {
+    color: var(--gold);
 }
 
 .chat-mobile-back {

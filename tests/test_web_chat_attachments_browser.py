@@ -109,7 +109,7 @@ BROWSER_CHECK = r"""
     if (!await evaluate('fixtureUploads.length === 4 && fixtureMessages.length === 2 && fixtureMessages[0].text === "" && JSON.stringify(fixtureMessages[0]) === JSON.stringify(fixtureMessages[1])')) throw Error('O retry mudou a mensagem ou refez uploads já confirmados.');
 
     await resize(320, 568);
-    if (!await evaluate(`document.querySelectorAll('[aria-controls="chat-details"]').length === 1
+    if (!await evaluate(`document.querySelectorAll('.chat-header-actions [aria-controls="chat-details"]').length === 1
         && document.querySelector('[data-chat-menu] [data-chat-menu-action="files"]') !== null`)) {
         throw Error('Os arquivos da conversa devem ter uma única entrada no menu.');
     }

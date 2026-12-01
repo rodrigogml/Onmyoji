@@ -1,7 +1,7 @@
 import { bindCodeCopy, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
 import { notifyChat } from './chat-notifications.js';
-import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu } from './chat-menu.js';
+import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindThreadContextMenu } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -21,6 +21,7 @@ export function initializeChat(chat) {
     const send = composer?.querySelector('[data-chat-send]');
     const status = chat.querySelector('[data-chat-status]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
+    const filesTitle = chat.querySelector('[data-chat-files-title]');
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
     const restoreArchived = chat.querySelector('[data-chat-restore-archived]');
@@ -51,6 +52,7 @@ export function initializeChat(chat) {
     let dragDepth = 0;
     let desktopFilesPreference = null;
     let desktopFilesOverlay = false;
+    let filesFromList;
     let renameThread;
     let archivedCatalogue = false;
     const selections = new Map();
@@ -76,6 +78,7 @@ export function initializeChat(chat) {
             draft: { text: '', files: [], voice: false },
             scroll: 0,
         };
+        row.querySelector('[data-chat-thread-menu-toggle]').setAttribute('aria-label', `Opções de ${threadTitle(thread)}`);
         threads.set(control.dataset.chatThread, thread);
         return thread;
     }
@@ -93,6 +96,7 @@ export function initializeChat(chat) {
     }
 
     function filterThreads() {
+        closeThreadContextMenu(true);
         const query = normalize(search.value.trim());
         let matches = 0;
         for (const thread of threads.values()) {
@@ -125,7 +129,8 @@ export function initializeChat(chat) {
 
     function syncRegions() {
         const selected = chat.dataset.chatPanel;
-        const desktopFilesOpen = Boolean(active) && !media.matches && (desktopFilesPreference ?? chat.clientWidth > 1060);
+        const filesThread = filesFromList?.thread ?? active;
+        const desktopFilesOpen = Boolean(filesThread) && !media.matches && (desktopFilesPreference ?? chat.clientWidth > 1060);
         chat.toggleAttribute('data-chat-files-open', desktopFilesOpen);
         const filesVisible = media.matches ? selected === 'files' : desktopFilesOpen;
         const wasOverlay = desktopFilesOverlay;
@@ -136,26 +141,36 @@ export function initializeChat(chat) {
             region.inert = media.matches ? name !== selected
                 : (name === 'files' && !filesVisible) || (name === 'messages' && desktopFilesOverlay);
         }
+        for (const thread of threads.values()) {
+            thread.files.hidden = thread.files.inert = thread !== filesThread;
+        }
+        const heading = filesFromList ? `Arquivos de ${threadTitle(filesFromList.thread)}` : 'Arquivos';
+        if (filesTitle.textContent !== heading) filesTitle.textContent = heading;
+        syncFileCount();
         if (desktopFilesOverlay && !wasOverlay && messageHadFocus) focusFiles();
     }
 
     function showPanel(panel, focus = true) {
         if (!regions.has(panel)) return;
         closeConversationMenu();
+        closeThreadContextMenu();
         chat.dataset.chatPanel = panel;
         syncRegions();
         if (media.matches && focus) regions.get(panel).focus({ preventScroll: true });
     }
 
-    function setFilesOpen(open) {
-        if (open && !active) return;
+    function setFilesOpen(open, thread = active, trigger = null) {
+        if (open && !thread) return;
+        const previousTrigger = filesFromList?.trigger;
+        filesFromList = open && trigger ? { thread, trigger } : undefined;
         if (media.matches) {
-            showPanel(open ? 'files' : 'messages', false);
+            showPanel(open ? 'files' : previousTrigger ? 'threads' : 'messages', false);
         } else {
             desktopFilesPreference = open;
             syncRegions();
         }
         if (open) focusFiles();
+        else if (previousTrigger) (previousTrigger.getClientRects().length ? previousTrigger : search).focus({ preventScroll: true });
         else (conversationMenu.disabled ? regions.get('messages') : conversationMenu)?.focus({ preventScroll: true });
     }
 
@@ -164,10 +179,11 @@ export function initializeChat(chat) {
     }
 
     function syncFileCount() {
-        const list = active?.files.querySelector('.chat-files-list');
+        const filesThread = filesFromList?.thread ?? active;
+        const list = filesThread?.files.querySelector('.chat-files-list');
         const count = list?.children.length ?? 0;
         for (const node of chat.querySelectorAll('[data-chat-file-count]')) node.textContent = String(count);
-        const empty = active?.files.querySelector('[data-chat-files-empty]');
+        const empty = filesThread?.files.querySelector('[data-chat-files-empty]');
         if (empty) empty.hidden = count !== 0;
     }
 
@@ -205,22 +221,27 @@ export function initializeChat(chat) {
         syncSend();
     }
 
+    function syncThreadSelection() {
+        for (const thread of threads.values()) {
+            if (!media.matches && thread === active) thread.control.setAttribute('aria-current', 'true');
+            else thread.control.removeAttribute('aria-current');
+        }
+    }
+
     function activate(thread, navigate = true) {
         closeConversationMenu();
+        if (navigate) filesFromList = undefined;
         if (active && active !== thread) {
             active.draft.text = input.value;
             active.scroll = timeline.scrollTop;
         }
         active = thread;
+        syncThreadSelection();
         if (thread) selections.set(Boolean(thread.archived), thread);
         for (const choice of threads.values()) {
             const selected = choice === thread;
-            if (selected) choice.control.setAttribute('aria-current', 'true');
-            else choice.control.removeAttribute('aria-current');
             choice.history.hidden = !selected;
             choice.history.inert = !selected;
-            choice.files.hidden = !selected;
-            choice.files.inert = !selected;
         }
         title.textContent = thread ? threadTitle(thread) : 'Conversas';
         demoEmpty.hidden = Boolean(thread);
@@ -230,7 +251,7 @@ export function initializeChat(chat) {
         conversationMenu.disabled = !thread;
         archiveAction.hidden = Boolean(thread?.archived);
         restoreAction.hidden = !thread?.archived;
-        syncFileCount();
+        syncRegions();
         renderDraft();
         if (navigate && thread) {
             showPanel('messages');
@@ -410,9 +431,10 @@ export function initializeChat(chat) {
             const destination = thread.archived ? 'archived' : thread.row.hasAttribute('data-chat-pinned') ? 'pinned' : 'recent';
             groupList(destination).prepend(thread.row);
         },
-        completed({ action }) {
+        completed({ action, thread }) {
+            if (filesFromList?.thread === thread) setFilesOpen(false);
             filterThreads();
-            activate(preferredThread(), false);
+            if (!active || active === thread) activate(preferredThread(), false);
             showPanel('threads');
             search.focus({ preventScroll: true });
             const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
@@ -421,24 +443,37 @@ export function initializeChat(chat) {
         failure: () => 'Não foi possível alterar a conversa de demonstração.',
     });
 
-    function chooseLifecycle(action) {
-        if (active) openLifecycle(action, active, threadTitle(active));
+    function chooseLifecycle(action, thread = active) {
+        if (thread) openLifecycle(action, thread, threadTitle(thread));
+    }
+
+    function openRename(thread = active) {
+        if (!thread) return;
+        renameThread = thread;
+        renameInput.value = threadTitle(thread);
+        renameInput.removeAttribute('aria-invalid');
+        renameDialog.showModal();
+        renameInput.select();
     }
 
     restoreArchived.addEventListener('click', () => chooseLifecycle('restore'));
     const closeConversationMenu = bindConversationMenu(chat, {
         files: () => setFilesOpen(true),
-        rename: () => {
-            if (!active) return;
-            renameThread = active;
-            renameInput.value = threadTitle(active);
-            renameInput.removeAttribute('aria-invalid');
-            renameDialog.showModal();
-            renameInput.select();
-        },
+        rename: openRename,
         archive: () => chooseLifecycle('archive'),
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),
+    });
+    const closeThreadContextMenu = bindThreadContextMenu(chat, {
+        findThread: (id) => threads.get(id),
+        isArchived: (thread) => thread.archived,
+        actions: {
+            rename: openRename,
+            files: (thread, button) => setFilesOpen(true, thread, button),
+            archive: (thread) => chooseLifecycle('archive', thread),
+            restore: (thread) => chooseLifecycle('restore', thread),
+            delete: (thread) => chooseLifecycle('delete', thread),
+        },
     });
     renameInput.addEventListener('input', () => {
         if (renameInput.hasAttribute('aria-invalid')) notifyChat(renameInput, null, { key: 'chat-rename', dialog: renameDialog });
@@ -455,11 +490,13 @@ export function initializeChat(chat) {
             return;
         }
         putText(renameThread.control, '[data-chat-thread-title]', name);
+        renameThread.row.querySelector('[data-chat-thread-menu-toggle]').setAttribute('aria-label', `Opções de ${name}`);
         renameThread.isNew = false;
         const pin = renameThread.row.querySelector('[data-chat-pin]');
         pin?.setAttribute('aria-label', `Fixar conversa: ${name}`);
         if (pin) pin.title = `${renameThread.row.hasAttribute('data-chat-pinned') ? 'Desafixar' : 'Fixar'} conversa: ${name}`;
         if (active === renameThread) title.textContent = name;
+        if (filesFromList?.thread === renameThread) filesTitle.textContent = `Arquivos de ${name}`;
         filterThreads();
         renameDialog.close();
         announce('Conversa de demonstração renomeada.');
@@ -495,12 +532,13 @@ export function initializeChat(chat) {
         button.addEventListener('click', () => setFilesOpen(false));
     }
     regions.get('files')?.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && desktopFilesOverlay && !event.defaultPrevented) {
+        if (event.key === 'Escape' && (desktopFilesOverlay || media.matches) && !event.defaultPrevented) {
             event.preventDefault();
             setFilesOpen(false);
         }
     });
     media.addEventListener('change', () => {
+        syncThreadSelection();
         dragDepth = 0;
         setDragging(false);
         syncRegions();

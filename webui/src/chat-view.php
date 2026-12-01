@@ -45,6 +45,22 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
     </div>
 <?php };
 
+$renderCatalogueMenuToggle = static function (string $title = '') use ($chatIcon, $escape): void { ?>
+    <button class="chat-icon-button chat-thread-menu-toggle" type="button" data-chat-thread-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="chat-thread-context-menu"
+        aria-label="<?= $escape($title === '' ? 'Opções da conversa' : 'Opções da conversa: ' . $title) ?>" title="Opções da conversa"><?= $chatIcon('more') ?></button>
+<?php };
+
+$renderCatalogueMenu = static function () use ($chatIcon): void { ?>
+    <div class="chat-conversation-actions chat-thread-context-menu" id="chat-thread-context-menu" data-chat-thread-menu role="menu" aria-label="Opções da conversa" popover="manual" hidden>
+        <button type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="rename" aria-haspopup="dialog"><?= $chatIcon('edit') ?><span>Renomear</span></button>
+        <button type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="files" aria-controls="chat-details"><?= $chatIcon('files') ?><span>Arquivos da conversa</span></button>
+        <div class="chat-menu-divider" role="separator"></div>
+        <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="archive" aria-haspopup="dialog"><?= $chatIcon('archive') ?><span>Arquivar</span></button>
+        <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="restore" aria-haspopup="dialog" hidden><?= $chatIcon('restore') ?><span>Restaurar</span></button>
+        <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="delete" aria-haspopup="dialog"><?= $chatIcon('delete') ?><span>Excluir</span></button>
+    </div>
+<?php };
+
 $renderRenameDialog = static function (): void { ?>
     <dialog class="chat-rename-dialog" data-chat-rename-dialog aria-labelledby="chat-rename-title">
         <form data-chat-rename-form>
@@ -158,7 +174,7 @@ if ($chatLive ?? false) : ?>
 
     <section class="chat-details" id="chat-details" aria-labelledby="chat-files-title" data-chat-region="files" tabindex="-1">
         <div class="chat-pane-header">
-            <h2 id="chat-files-title">Arquivos <span class="chat-file-count" data-chat-file-count hidden></span></h2>
+            <h2 id="chat-files-title"><span data-chat-files-title>Arquivos</span> <span class="chat-file-count" data-chat-file-count hidden></span></h2>
             <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
         </div>
         <div class="chat-details-scroll">
@@ -170,6 +186,7 @@ if ($chatLive ?? false) : ?>
     </section>
 
     <p class="chat-visually-hidden" data-chat-status role="status"></p>
+    <?php $renderCatalogueMenu(); ?>
     <?php $renderRenameDialog(); ?>
     <?php $renderLifecycleDialog(); ?>
     <dialog class="chat-image-dialog" id="chat-image-viewer" data-chat-image-dialog aria-labelledby="chat-image-title">
@@ -207,6 +224,7 @@ if ($chatLive ?? false) : ?>
                 <time class="chat-thread-time" data-chat-thread-time></time>
             </button>
             <button class="chat-pin-button" type="button" data-chat-live-pin aria-label="Fixar conversa" title="Fixar conversa" aria-pressed="false"><?= $chatIcon('pin') ?></button>
+            <?php $renderCatalogueMenuToggle(); ?>
         </li>
     </template>
     <?php foreach (['user' => 'Você', 'assistant' => $brandName] as $role => $name) : ?>
@@ -312,7 +330,7 @@ $threads = [
 ];
 $initialThread = 'portal';
 
-$renderThread = static function (string $id, array $thread, bool $active) use ($escape, $chatIcon): void { ?>
+$renderThread = static function (string $id, array $thread, bool $active) use ($escape, $chatIcon, $renderCatalogueMenuToggle): void { ?>
     <li class="chat-thread-row" data-chat-item<?= $thread['pinned'] ? ' data-chat-pinned' : '' ?>>
         <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
             <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone']) ?>"><?= $chatIcon($thread['icon']) ?></span>
@@ -325,6 +343,7 @@ $renderThread = static function (string $id, array $thread, bool $active) use ($
         <button class="chat-pin-button" type="button" data-chat-pin aria-label="<?= $escape('Fixar conversa: ' . $thread['title']) ?>" aria-pressed="<?= $thread['pinned'] ? 'true' : 'false' ?>" title="<?= $thread['pinned'] ? 'Desafixar conversa' : 'Fixar conversa' ?>">
             <?= $chatIcon('pin') ?>
         </button>
+        <?php $renderCatalogueMenuToggle($thread['title']); ?>
     </li>
 <?php };
 
@@ -440,7 +459,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
 
     <section class="chat-details" id="chat-details" aria-labelledby="chat-files-title" data-chat-region="files" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
-            <h2 id="chat-files-title">Arquivos <span class="chat-file-count" data-chat-file-count><?= count($threads[$initialThread]['files']) ?></span></h2>
+            <h2 id="chat-files-title"><span data-chat-files-title>Arquivos</span> <span class="chat-file-count" data-chat-file-count><?= count($threads[$initialThread]['files']) ?></span></h2>
             <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
         </div>
         <div class="chat-details-scroll">
@@ -465,6 +484,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
     </section>
 
     <p class="chat-visually-hidden" data-chat-status role="status" aria-live="polite"></p>
+    <?php $renderCatalogueMenu(); ?>
     <?php $renderRenameDialog(); ?>
     <?php $renderLifecycleDialog(); ?>
 

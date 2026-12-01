@@ -85,7 +85,7 @@ CHAT_CHECK = r"""
     await waitFor("!document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-title]').textContent === 'Revisão no celular'", 'Não foi possível confirmar a renomeação.');
     await resize(320, 568);
     await command('Page.reload');
-    await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Revisão no celular' && document.querySelector('[data-chat-live-list=pinned] [aria-current=true]')", 'A seleção e a fixação não sobreviveram à recarga.');
+    await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Revisão no celular' && document.querySelector('[data-chat-live-list=pinned] [data-chat-thread-title]')?.textContent === 'Revisão no celular'", 'A conversa aberta e a fixação não sobreviveram à recarga.');
     await click('[data-chat-show=threads]');
     await waitFor("document.querySelector('[data-chat-live]').dataset.chatPanel === 'threads'", 'O menu de conversas não abriu no celular.');
     if (!await evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-chat-region=messages]').inert")) throw Error('A lista móvel ultrapassou a tela ou reteve foco no painel fechado.');
@@ -188,6 +188,9 @@ HISTORY_WINDOW_CHECK = r"""
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor('Array.isArray(window.historyReads)', 'O navegador não registrou as consultas do histórico.');
     await waitForTail(120);
+    const selectedId = await evaluate("sessionStorage.getItem('onmyoji.chat.active')");
+    if (!selectedId) throw Error('A conversa ativa não foi persistida.');
+    const selectedRow = '[data-chat-thread=' + JSON.stringify(selectedId) + ']';
     const initial = await checkWindow();
     if (initial.length !== 20 || initial[0] !== 101 || !await evaluate("window.historyReads.length === 1"
         + " && window.historyReads[0].direction === 'tail' && window.historyReads[0].limit === 20")) {
@@ -229,7 +232,7 @@ HISTORY_WINDOW_CHECK = r"""
     await checkWindow();
 
     const status = await evaluate(`(async () => {
-        const id = document.querySelector('[data-chat-thread][aria-current=true]').dataset.chatThread;
+        const id = ${JSON.stringify(selectedId)};
         return (await fetch('/api/conversations/' + id + '/messages', {
             method:'POST', headers:{'Content-Type':'application/json',
                 'X-CSRF-Token':document.querySelector('[data-chat-live]').dataset.chatCsrf},
@@ -255,7 +258,7 @@ HISTORY_WINDOW_CHECK = r"""
     await wheel(-30000);
     await waitFor(`${first} < ${recent[0]}`, 'A leitura não alcançou o histórico a partir da nova cauda.');
     await click('[data-chat-show=threads]');
-    await click('[data-chat-thread][aria-current=true]');
+    await click(selectedRow);
     await waitForTail(121);
     if ((await checkWindow()).length !== 20) throw Error('Selecionar novamente a conversa precisa abrir a página recente.');
 
@@ -267,10 +270,10 @@ HISTORY_WINDOW_CHECK = r"""
         sessionStorage.setItem('fixture.delayedHistoryPage', JSON.stringify({direction:'after', cursor}));
     })()`);
     await command('Page.reload');
-    await waitFor("window.releasePage && document.querySelector('[data-chat-thread][aria-current=true]')",
+    await waitFor(`window.releasePage && document.querySelector(${JSON.stringify(selectedRow)})`,
         'A consulta de restauração não ficou em andamento.');
     await click('[data-chat-show=threads]');
-    await click('[data-chat-thread][aria-current=true]');
+    await click(selectedRow);
     await waitForTail(121);
     await evaluate('window.releasePage()');
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');

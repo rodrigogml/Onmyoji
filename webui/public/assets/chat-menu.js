@@ -1,13 +1,33 @@
 import { notifyChat } from './chat-notifications.js';
 
+function bindMenuKeyboard(menu, close) {
+    const items = () => [...menu.querySelectorAll('[role^="menuitem"]:not(:disabled):not([hidden])')];
+    menu.addEventListener('keydown', (event) => {
+        const choices = items();
+        const index = choices.indexOf(document.activeElement);
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            close(true);
+        } else if (event.key === 'Tab') {
+            close(true);
+        } else if (choices.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            const offset = event.key === 'ArrowDown' ? 1 : -1;
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
+                : (index + offset + choices.length) % choices.length;
+            choices[next].focus({ preventScroll: true });
+        }
+    });
+    return items;
+}
+
 export function bindConversationMenu(chat, actions) {
     const toggle = chat.querySelector('[data-chat-conversation-menu]');
     const menu = chat.querySelector('[data-chat-menu]');
     if (!toggle || !menu) return;
 
-    function items() {
-        return [...menu.querySelectorAll('[data-chat-menu-action]:not(:disabled):not([hidden])')];
-    }
+    const items = bindMenuKeyboard(menu, close);
 
     function close(focus = false) {
         if (menu.hidden) return;
@@ -32,23 +52,6 @@ export function bindConversationMenu(chat, actions) {
         event.preventDefault();
         open(event.key === 'ArrowUp');
     });
-    menu.addEventListener('keydown', (event) => {
-        const choices = items();
-        const index = choices.indexOf(document.activeElement);
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            close(true);
-        } else if (event.key === 'Tab') {
-            close(true);
-        } else if (choices.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-            event.preventDefault();
-            const offset = event.key === 'ArrowDown' ? 1 : -1;
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
-                : (index + offset + choices.length) % choices.length;
-            choices[next].focus({ preventScroll: true });
-        }
-    });
     menu.addEventListener('click', (event) => {
         const target = event.target.closest('[data-chat-menu-action]');
         if (!target || target.disabled) return;
@@ -60,6 +63,104 @@ export function bindConversationMenu(chat, actions) {
     });
     chat.addEventListener('pointerdown', (event) => {
         if (!menu.parentElement.contains(event.target)) close();
+    });
+    return close;
+}
+
+export function bindThreadContextMenu(chat, { findThread, isArchived, isBusy = () => false, actions }) {
+    const catalogue = chat.querySelector('[data-chat-region="threads"]');
+    const menu = chat.querySelector('[data-chat-thread-menu]');
+    const archive = menu.querySelector('[data-chat-thread-menu-action="archive"]');
+    const restore = menu.querySelector('[data-chat-thread-menu-action="restore"]');
+    const edits = menu.querySelectorAll('[data-chat-thread-menu-action]:not([data-chat-thread-menu-action="files"])');
+    const supportsPopover = typeof menu.showPopover === 'function';
+    const toggleSelector = '[data-chat-thread-menu-toggle]';
+    const items = bindMenuKeyboard(menu, close);
+    let trigger;
+    let listeners;
+
+    function close(focus = false) {
+        if (!trigger) return;
+        const previous = trigger;
+        trigger = null;
+        listeners?.abort();
+        if (supportsPopover && menu.matches(':popover-open')) menu.hidePopover();
+        menu.hidden = true;
+        previous.setAttribute('aria-expanded', 'false');
+        if (focus && previous.getClientRects().length) previous.focus({ preventScroll: true });
+    }
+
+    function targetThread(button) {
+        const id = button?.closest('[data-chat-item]')?.querySelector('[data-chat-thread]')?.dataset.chatThread;
+        return id ? findThread(id) : undefined;
+    }
+
+    function open(button, last = false) {
+        if (!button || button.disabled) return;
+        const thread = targetThread(button);
+        if (!thread) return;
+        close();
+        trigger = button;
+        archive.hidden = isArchived(thread);
+        restore.hidden = !archive.hidden;
+        const busy = isBusy(thread);
+        for (const item of edits) item.disabled = busy;
+        menu.setAttribute('aria-label', button.getAttribute('aria-label'));
+        menu.hidden = false;
+        if (supportsPopover) menu.showPopover();
+        const anchor = button.getBoundingClientRect();
+        const viewport = document.documentElement;
+        const margin = 8;
+        const below = anchor.bottom + 6;
+        const left = Math.max(margin, Math.min(anchor.right - menu.offsetWidth, viewport.clientWidth - menu.offsetWidth - margin));
+        const top = below + menu.offsetHeight <= viewport.clientHeight - margin ? below : anchor.top - menu.offsetHeight - 6;
+        const origin = supportsPopover ? { left: 0, top: 0 } : chat.getBoundingClientRect();
+        menu.style.setProperty('--chat-thread-menu-left', `${left - origin.left}px`);
+        menu.style.setProperty('--chat-thread-menu-top', `${Math.max(margin, top) - origin.top}px`);
+        button.setAttribute('aria-expanded', 'true');
+        items().at(last ? -1 : 0)?.focus({ preventScroll: true });
+
+        listeners = new AbortController();
+        const options = { signal: listeners.signal };
+        document.addEventListener('pointerdown', (event) => {
+            if (!menu.contains(event.target) && !trigger?.contains(event.target)) close();
+        }, options);
+        catalogue.addEventListener('scroll', () => close(menu.contains(document.activeElement)), { ...options, capture: true });
+        window.addEventListener('resize', () => close(menu.contains(document.activeElement)), options);
+        document.addEventListener('portal:section', () => close(), options);
+    }
+
+    catalogue.addEventListener('click', (event) => {
+        const button = event.target.closest(toggleSelector);
+        if (!button) return;
+        if (button === trigger) close(true);
+        else open(button);
+    });
+    catalogue.addEventListener('contextmenu', (event) => {
+        const button = event.target.closest('[data-chat-item]')?.querySelector(toggleSelector);
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        open(button);
+    });
+    catalogue.addEventListener('keydown', (event) => {
+        const keyboardMenu = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+        const arrowMenu = ['ArrowDown', 'ArrowUp'].includes(event.key) && event.target.matches(toggleSelector);
+        if (!keyboardMenu && !arrowMenu) return;
+        const button = event.target.closest('[data-chat-item]')?.querySelector(toggleSelector);
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        open(button, event.key === 'ArrowUp');
+    });
+    menu.addEventListener('focusout', (event) => {
+        if (!menu.contains(event.relatedTarget) && event.relatedTarget !== trigger) close();
+    });
+    menu.addEventListener('click', (event) => {
+        const item = event.target.closest('[data-chat-thread-menu-action]');
+        const thread = targetThread(trigger);
+        if (!item || item.disabled || !thread) return;
+        const button = trigger;
+        close(true);
+        actions[item.dataset.chatThreadMenuAction]?.(thread, button);
     });
     return close;
 }

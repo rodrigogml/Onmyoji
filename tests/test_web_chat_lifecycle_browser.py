@@ -49,6 +49,91 @@ BROWSER_ACTIONS = r"""
         draft.value = ${JSON.stringify(value)};
         draft.dispatchEvent(new Event('input', {bubbles:true}));
     })()`);
+    const resize = (width, height) => command('Emulation.setDeviceMetricsOverride',
+        {width, height, deviceScaleFactor: 1, mobile: false});
+    const catalogue = "document.querySelector('[data-chat]').dataset.chatPanel === 'threads'";
+    const rowToggle = name => `${row(name)}?.closest('[data-chat-item]').querySelector('[data-chat-thread-menu-toggle]')`;
+    const rowMenu = async name => {
+        await waitFor(`${rowToggle(name)}?.matches(':enabled')`, 'A conversa não tem menu disponível na lista.');
+        await evaluate(`${rowToggle(name)}.click()`);
+        await waitFor("document.querySelector('[data-chat-thread-menu]')?.getClientRects().length", 'O menu da linha não abriu.');
+    };
+    const rowAction = async (name, type) => {
+        await rowMenu(name);
+        await click(`[data-chat-thread-menu-action="${type}"]`);
+    };
+    const checkCatalogueMenu = async (current, target, draft, verifyFiles) => {
+        await resize(1366, 768);
+        await waitFor(`${row(current)}?.getAttribute('aria-current') === 'true'`, 'O desktop perdeu o destaque da conversa aberta.');
+        await waitFor(row(target), 'A segunda conversa não apareceu na lista do desktop.');
+        const usedContextMenu = await evaluate(`!${row(target)}.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2}))`);
+        if (!usedContextMenu) throw Error('O clique direito não abriu o menu da conversa.');
+        await click(`[data-chat-thread-menu-action="rename"]`);
+        await waitFor(`document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-rename-input]').value === ${JSON.stringify(target)}`,
+            'O menu de desktop apontou para a conversa aberta em vez da linha.');
+        await click('[data-chat-rename-cancel]');
+        await resize(320, 568);
+        await click('[data-chat-show="threads"]');
+        await waitFor(`${catalogue} && !document.querySelector('[data-chat-thread][aria-current]')`,
+            'A lista móvel deve abrir sem destacar uma conversa como selecionada.');
+
+        await rowMenu(target);
+        const correctMenu = await evaluate(`(() => {
+            const toggle = ${rowToggle(target)};
+            const row = toggle.closest('[data-chat-item]').getBoundingClientRect();
+            const {left, right} = toggle.getBoundingClientRect();
+            const dots = [...toggle.querySelectorAll('svg circle')];
+            const menu = document.querySelector('[data-chat-thread-menu]');
+            const actions = Array.from(menu.querySelectorAll('[data-chat-thread-menu-action]:not([hidden])'))
+                .filter(item => item.getClientRects().length).map(item => item.dataset.chatThreadMenuAction);
+            const bounds = menu.getBoundingClientRect();
+            return toggle.getAttribute('aria-expanded') === 'true' && left > row.left + row.width / 2 && right <= row.right + 1
+                && dots.length === 3 && new Set(dots.map(dot => dot.getAttribute('cx'))).size === 1
+                && new Set(dots.map(dot => dot.getAttribute('cy'))).size === 3
+                && ['rename', 'files', 'archive', 'delete'].every(action => actions.includes(action))
+                && !actions.some(action => ['restore', 'model', 'activity', 'voice'].includes(action))
+                && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+        })()`);
+        if (!correctMenu) throw Error('O botão vertical ou as opções do menu móvel estão incorretos.');
+        await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+        await waitFor(`${rowToggle(target)} === document.activeElement && ${rowToggle(target)}.getAttribute('aria-expanded') === 'false'`,
+            'Escape deve devolver o foco à linha que abriu o menu.');
+
+        const renamed = 'Conversa renomeada na lista';
+        await rowAction(target, 'rename');
+        await waitFor(`document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-rename-input]').value === ${JSON.stringify(target)}`,
+            'O diálogo de renomeação não recebeu a conversa da linha.');
+        await evaluate(`document.querySelector('[data-chat-rename-input]').value = ${JSON.stringify(renamed)}`);
+        await click('[data-chat-rename-save]');
+        await waitFor(`${catalogue} && ${row(renamed)} && document.querySelector('[data-chat-title]').textContent === ${JSON.stringify(current)}`,
+            'Renomear pela lista selecionou outra conversa ou alterou o título errado.');
+
+        await verifyFiles(renamed);
+        await click('[data-chat-close-files]');
+        await waitFor(`${catalogue} && !document.querySelector('[data-chat-thread][aria-current]')
+            && document.activeElement === ${rowToggle(renamed)}`,
+            'Fechar os arquivos da linha deve voltar à lista móvel sem seleção e devolver o foco ao menu.');
+        await pick(current);
+        if (!await evaluate(`document.querySelector('[data-chat-input]').value === ${JSON.stringify(draft)}`)) throw Error('Consultar arquivos de outra conversa perdeu o rascunho atual.');
+        await click('[data-chat-show="threads"]');
+
+        const confirmRow = async type => {
+            await rowAction(renamed, type);
+            await waitFor(`!(${closed}) && document.querySelector('[data-chat-lifecycle-effect]').textContent.includes(${JSON.stringify(renamed)})`,
+                'A confirmação não identificou a conversa da linha.');
+            await confirm();
+        };
+        await confirmRow('archive');
+        await waitFor(`${closed} && ${catalogue} && !(${row(renamed)})`, 'Arquivar pela lista não removeu a conversa ativa.');
+        await click('[data-chat-show-archived]');
+        await confirmRow('restore');
+        await waitFor(`${closed} && ${catalogue} && !(${row(renamed)})`, 'Restaurar pela lista não removeu a conversa arquivada.');
+        await click('[data-chat-show-active]');
+        await confirmRow('delete');
+        await waitFor(`${closed} && ${catalogue} && !(${row(renamed)})`, 'Excluir pela lista não removeu a conversa confirmada.');
+        await pick(current);
+        if (!await evaluate(`document.querySelector('[data-chat-input]').value === ${JSON.stringify(draft)}`)) throw Error('As ações da lista perderam o rascunho da outra conversa.');
+    };
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile:false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
 """
@@ -58,6 +143,23 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     if (!await evaluate("!document.querySelector('.chat-thread-subtitle') && document.documentElement.scrollWidth <= innerWidth")) throw Error('O título manteve subtítulo ou o chat móvel excedeu a largura.');
     await checkTitle();
     await typeDraft('Rascunho preservado');
+    await checkCatalogueMenu('Primeira', 'Conversa secundária', 'Rascunho preservado', async name => {
+        const id = await evaluate(`${row(name)}.dataset.chatThread`);
+        await evaluate(`(() => {
+            const original = window.fetch.bind(window);
+            window.previewedFiles = [];
+            window.fetch = (resource, options) => {
+                const path = new URL(resource, location.href).pathname;
+                if (path.endsWith('/attachments')) window.previewedFiles.push(path);
+                return original(resource, options);
+            };
+        })()`);
+        await rowAction(name, 'files');
+        await waitFor(`document.querySelector('[data-chat]').dataset.chatPanel === 'files'
+            && document.querySelector('#chat-files-title').textContent.includes(${JSON.stringify(name)})
+            && window.previewedFiles.includes(${JSON.stringify('/api/conversations/' + id + '/attachments')})`,
+            'Arquivos pela lista não consultaram a conversa da linha.');
+    });
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=info] p')?.textContent.includes('Comentários do agente visíveis')", 'Os comentários não mostraram confirmação no topo.');
@@ -93,7 +195,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-send]').disabled && document.querySelector('[data-chat-input]').placeholder.includes('Sincronizando')", 'A sincronização deve impedir o envio enquanto estiver pendente.');
     await waitFor("document.querySelector('[data-chat-input]').value === 'Rascunho preservado' && !document.querySelector('[data-chat-send]').disabled", 'A restauração não liberou o envio ou perdeu o rascunho.');
 
-    await evaluate(`window.removedId = document.querySelector('[data-chat-thread][aria-current=true]').dataset.chatThread;
+    await evaluate(`window.removedId = sessionStorage.getItem('onmyoji.chat.active');
         sessionStorage.setItem('onmyoji.chat.pending.' + removedId, 'fixture');
         sessionStorage.setItem('onmyoji.chat.anchor.' + removedId, 'fixture');`);
     await action('delete');
@@ -125,7 +227,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
 
 DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Prévia do portal' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'A prévia não abriu.');
-    if (!await evaluate(`document.querySelectorAll('[aria-controls="chat-details"]').length === 1
+    if (!await evaluate(`document.querySelectorAll('.chat-header-actions [aria-controls="chat-details"]').length === 1
         && document.querySelector('[data-chat-menu] [data-chat-menu-action="files"]') !== null`)) {
         throw Error('Os arquivos da prévia devem ter uma única entrada no menu.');
     }
@@ -136,6 +238,13 @@ DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.activeElement.matches('[data-chat-conversation-menu]')", 'Fechar os arquivos da prévia não devolveu o foco ao botão de menu.');
     await checkTitle();
     await typeDraft('Rascunho local');
+    await checkCatalogueMenu('Prévia do portal', 'Gateway e integrações', 'Rascunho local', async name => {
+        await rowAction(name, 'files');
+        await waitFor(`document.querySelector('[data-chat]').dataset.chatPanel === 'files'
+            && [...document.querySelectorAll('[data-chat-region="files"] [data-chat-files]')]
+                .some(panel => panel.getClientRects().length && panel.textContent.includes('verificacao-integracoes.txt'))`,
+            'Arquivos pela lista mostraram outra conversa na prévia.');
+    });
     await action('archive');
     await confirm();
     await waitFor(closed + ' && !(' + row('Prévia do portal') + ')', 'A prévia arquivada ficou no catálogo ativo.');
@@ -204,6 +313,7 @@ def test_conversation_lifecycle_on_mobile(tmp_path, monkeypatch, live):
     with closing(gateway.database):
         busy = store.web_create(owner, "Em fila")
         store.web_submit(owner, busy["id"], uuid4().hex, "Aguardando execução")
+        store.web_create(owner, "Conversa secundária")
         initial = store.web_create(owner, "Primeira")
         store.web_update_preferences(owner, initial["id"], revision=initial["revision"], pinned=True)
         store.web_submit(owner, initial["id"], uuid4().hex, "Mensagem preservada")
