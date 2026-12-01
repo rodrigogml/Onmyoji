@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 const WEBUI_WINDOWS_UPDATE_STATE = 'state/web-ui/windows-update.json';
+const WEBUI_LINUX_UPDATE_STATE = 'state/web-ui/linux-update.json';
 
 final class UpdateCancelled extends RuntimeException
 {
@@ -12,26 +13,36 @@ function updateWindowsPython(string $root): string
 {
     $instance = readInstance($root);
     $base = realpath($root);
-    $venv = $base . '\\venv\\Scripts\\python.exe';
+    if ($base === false) {
+        throw new RuntimeException('A pasta da instância não está disponível.');
+    }
+    $windows = PHP_OS_FAMILY === 'Windows';
+    $venv = $base . ($windows ? '\\venv\\Scripts\\python.exe' : '/venv/bin/python');
     $candidates = $instance['pythonMode'] === 'global'
         ? [$instance['pythonExecutable']]
         : [$venv, $instance['pythonBase']];
     $candidates[] = updateExecutable('python', $root);
     $candidates[] = updateExecutable('python3', $root);
     foreach ($candidates as $candidate) {
-        if (!is_string($candidate) || !preg_match('~\A[A-Za-z]:[/\\\\]~', $candidate)) {
+        if (!is_string($candidate) || ($windows ? !preg_match('~\A[A-Za-z]:[/\\\\]~', $candidate) : !str_starts_with($candidate, '/'))) {
             continue;
         }
         $path = realpath($candidate);
-        if ($path === false || !is_file($path) || !preg_match('/\Apython(?:3(?:\.\d+)?)?\.exe\z/i', basename($path))) {
+        $pythonName = $windows ? '/\Apython(?:3(?:\.\d+)?)?\.exe\z/i' : '/\Apython(?:3(?:\.\d+)?)?\z/';
+        if ($path === false || !is_file($path) || !is_executable($path) || !preg_match($pythonName, basename($path))) {
             continue;
         }
-        if (!onmyojiPathWithin($path, $base)
-            || (updateSamePath($path, $venv) && is_file($base . '\\venv\\pyvenv.cfg'))) {
+        $venvConfig = dirname(dirname($venv)) . DIRECTORY_SEPARATOR . 'pyvenv.cfg';
+        $venvBin = realpath(dirname($venv));
+        if (updateSamePath($candidate, $venv) && is_file($venvConfig) && !is_link($venvConfig)
+            && $venvBin !== false && updateSamePath($venvBin, dirname($venv))) {
+            return $candidate;
+        }
+        if (!onmyojiPathWithin($path, $base)) {
             return $path;
         }
     }
-    throw new RuntimeException('Python da instância indisponível. Verifique Python e bibliotecas no setup antes de atualizar.');
+    throw new RuntimeException('Python da instância indisponível. Verifique o runtime e as bibliotecas desta instância antes de atualizar.');
 }
 
 /** O helper recebe a ação fixa e deriva a raiz de seu próprio caminho. */
@@ -42,11 +53,11 @@ function updateWindowsCall(string $root, string $python, string $action): string
         'stop', 'start' => 180,
         'migrate' => 60,
     };
-    $relative = 'webui/windows_update.py';
+    $relative = PHP_OS_FAMILY === 'Windows' ? 'webui/windows_update.py' : 'webui/linux_update.py';
     $helper = resolveOnmyojiPath($root, $relative);
     $expected = realpath($root) . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
     if ($helper === null || !is_file($helper) || !updateSamePath($helper, $expected)) {
-        throw new RuntimeException('O componente local da atualização Windows está indisponível. Use Atualizar Onmyōji no setup de terminal.');
+        throw new RuntimeException('O componente local de atualização do daemon está indisponível nesta versão da Web UI.');
     }
     $result = updateProcess($root, [$python, '-B', '-I', '-X', 'utf8', $helper, $action], $timeout);
     $response = json_decode($result['stdout'], true, 8);
@@ -64,10 +75,15 @@ function updateWindowsCall(string $root, string $python, string $action): string
             throw new RuntimeException($error);
         }
     }
-    throw new RuntimeException('Não foi possível confirmar a etapa Windows da atualização. Verifique o estado antes de tentar novamente.');
+    throw new RuntimeException('Não foi possível confirmar a etapa de atualização do daemon. Verifique o estado antes de tentar novamente.');
 }
 
-function updateWindowsRecoveryPath(string $root, bool $create = false): ?string
+function updateRuntimeRecoveryFile(): string
+{
+    return PHP_OS_FAMILY === 'Windows' ? WEBUI_WINDOWS_UPDATE_STATE : WEBUI_LINUX_UPDATE_STATE;
+}
+
+function updateWindowsRecoveryPath(string $root, bool $create = false, ?string $relative = null): ?string
 {
     $base = realpath($root);
     if ($base === false || !is_dir($base)) {
@@ -88,7 +104,7 @@ function updateWindowsRecoveryPath(string $root, bool $create = false): ?string
             throw new RuntimeException('A pasta de recuperação da atualização está indisponível.');
         }
     }
-    $path = $directory . DIRECTORY_SEPARATOR . basename(WEBUI_WINDOWS_UPDATE_STATE);
+    $path = $directory . DIRECTORY_SEPARATOR . basename($relative ?? updateRuntimeRecoveryFile());
     clearstatcache(true, $path);
     if (is_link($path)) {
         throw new RuntimeException('O registro de recuperação da atualização está indisponível.');
@@ -124,7 +140,7 @@ function updateWindowsReadRecovery(string $root): ?array
 
 function updateWindowsWriteRecovery(string $root, array $state): void
 {
-    if (updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_WINDOWS_UPDATE_STATE])['code'] !== 0) {
+    if (updateGit($root, ['check-ignore', '--quiet', '--', updateRuntimeRecoveryFile()])['code'] !== 0) {
         throw new RuntimeException('O registro de recuperação precisa estar em uma pasta local ignorada pelo Git.');
     }
     $path = updateWindowsRecoveryPath($root, true);
@@ -156,11 +172,21 @@ function updateWindowsClearRecovery(string $root): void
 /** Confere o commit produzido pelo plano, incluindo pais, árvore e arquivos locais. */
 function updateWindowsRecoveryPhase(string $root, array $state): array
 {
-    if ($state === [] || updateBranch($root) !== $state['branch']
-        || updateWorktreeBlocker($root, $state['branch']) !== null) {
+    if ($state === [] || updateBranch($root) !== $state['branch']) {
         return ['manual', ''];
     }
     $head = updateCommit($root, 'HEAD');
+    $beforeMerge = $state['phase'] === 'prepare' && $head === $state['before'];
+    $local = $beforeMerge || $state['phase'] === 'start' ? updateReadLocalJournal($root) : null;
+    if (in_array($local['phase'] ?? '', ['restoring', 'applied'], true)) {
+        $pendingRestore = $local['phase'] === 'restoring' && $head !== null && updateLocalRestoreHead($root, $local) === $head;
+        if ($local['before'] !== $state['before'] || $local['target'] !== $state['target']
+            || (!$pendingRestore && !updateLocalRestorationMatches($root, $local, $head))) {
+            return ['manual', ''];
+        }
+    } elseif (updateWorktreeBlocker($root, $state['branch']) !== null) {
+        return ['manual', ''];
+    }
     if ($state['phase'] === 'prepare' && $head === $state['before']) {
         return ['original', $head];
     }
@@ -195,7 +221,7 @@ function updateWindowsDescribeRecovery(string $root, array $state): array
         'original' => 'A atualização anterior não foi aplicada. Retome para restaurar o estado anterior do daemon.',
         'migrate' => 'A atualização foi integrada. Retome para concluir a migração do estado.',
         'start' => 'O estado foi migrado. Retome para confirmar a partida do daemon.',
-        default => 'A recuperação exige conferir a branch e os arquivos locais no Git antes de continuar.',
+        default => 'A branch ou os arquivos locais mudaram desde a atualização. A recuperação foi preservada para conferência nesta tela.',
     };
     return ['revision' => updateWindowsRecoveryRevision($state), 'phase' => $phase === 'original' ? 'start' : $phase, 'message' => $message];
 }
@@ -205,20 +231,36 @@ function updateWindowsRestoreOriginal(string $root, string $python, array $state
     if ($state['restart']) {
         $status = updateWindowsCall($root, $python, 'inspect');
         if ($status !== 'running') {
-            if (updateWindowsRecoveryPhase($root, $state)[0] !== 'original') {
-                throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
-            }
-            updateWindowsCall($root, $python, 'start');
+            updateWindowsStartAfterLocalRestore($root, $python, $state, 'original');
         }
     }
     updateWindowsClearRecovery($root);
+}
+
+function updateWindowsStartAfterLocalRestore(string $root, string $python, array $state, string $phase): void
+{
+    if (updateWindowsRecoveryPhase($root, $state)[0] !== $phase) {
+        throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
+    }
+    try {
+        updateFinishLocalPreservation($root, '', deferCleanup: true);
+    } catch (UpdateLocalRestoreConflict $conflict) {
+        if (updateWorktreeBlocker($root, $state['branch']) !== null) {
+            throw $conflict;
+        }
+        // Um conflito simulado deixa o daemon retomar sobre a árvore limpa.
+    }
+    if (updateWindowsRecoveryPhase($root, $state)[0] !== $phase) {
+        throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
+    }
+    updateWindowsCall($root, $python, 'start');
 }
 
 function updateWindowsFinish(string $root, string $python, array $state): string
 {
     [$phase, $head] = updateWindowsRecoveryPhase($root, $state);
     if ($phase === 'manual') {
-        throw new RuntimeException('A recuperação exige conferir a branch e os arquivos locais no Git antes de continuar.');
+        throw new RuntimeException('A branch ou os arquivos locais mudaram desde a atualização. A recuperação foi preservada para conferência nesta tela.');
     }
     if ($phase === 'original') {
         updateWindowsRestoreOriginal($root, $python, $state);
@@ -233,10 +275,7 @@ function updateWindowsFinish(string $root, string $python, array $state): string
     if ($state['restart']) {
         $state['phase'] = 'start';
         updateWindowsWriteRecovery($root, $state);
-        if (updateWindowsRecoveryPhase($root, $state)[0] !== 'start') {
-            throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
-        }
-        updateWindowsCall($root, $python, 'start');
+        updateWindowsStartAfterLocalRestore($root, $python, $state, 'start');
     } elseif (updateWindowsRecoveryPhase($root, $state)[0] !== 'migrate') {
         throw new RuntimeException('O repositório mudou durante a migração. Confira o estado antes de continuar.');
     }
@@ -287,7 +326,7 @@ function updateWindowsRecoverMergeFailure(string $root, string $python, array $s
 
 function resumeUpdate(string $root, string $revision, bool $local): string
 {
-    if (PHP_OS_FAMILY !== 'Windows' || !$local) {
+    if (PHP_OS_FAMILY === 'Windows' && !$local) {
         throw new RuntimeException('Abra a Web UI diretamente no computador Windows para retomar a atualização.');
     }
     return updateWithLock($root, static function () use ($root, $revision): string {
@@ -295,6 +334,7 @@ function resumeUpdate(string $root, string $revision, bool $local): string
         if ($state === null || !hash_equals(updateWindowsRecoveryRevision($state), $revision)) {
             throw new RuntimeException('A recuperação exibida mudou. Recarregue a página antes de continuar.');
         }
-        return updateWindowsFinish($root, updateWindowsPython($root), $state);
+        $message = updateWindowsFinish($root, updateWindowsPython($root), $state);
+        return updateFinishLocalPreservation($root, $message);
     });
 }

@@ -32,6 +32,11 @@ state = json.loads(state_path.read_text(encoding='utf-8'))
 layout = root / 'onmyoji-daemon' / 'src' / 'onmyoji_daemon' / 'state_layout.py'
 version = layout.read_text(encoding='utf-8').splitlines()[0]
 state['calls'].append([action, version])
+if action == 'start':
+    state.setdefault('settings_at_start', []).append({
+        'prepared': (root / 'prepared.txt').read_text(encoding='utf-8'),
+        'draft': (root / 'novo rascunho.txt').is_file(),
+    })
 result = {'ok': True}
 if action == 'inspect':
     result['status'] = state['service']
@@ -78,16 +83,41 @@ class UpdateForms(HTMLParser):
             self.fields = None
 
 
+class UpdateChanges(HTMLParser):
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.rows: dict[str, list[str]] = {}
+        self.row: list[str] | None = None
+        self.cell: list[str] | None = None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes) -> None:
+        if tag == "tr" and "data-update-local-path" in dict(attributes):
+            self.row = []
+        if tag in ("th", "td") and self.row is not None:
+            self.cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag) -> None:
+        if tag in ("th", "td") and self.cell is not None and self.row is not None:
+            self.row.append(" ".join("".join(self.cell).split()))
+            self.cell = None
+        if tag == "tr" and self.row is not None:
+            path, *states = self.row
+            self.rows[path] = states
+            self.row = None
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=root, check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout.strip()
 
 
-@pytest.fixture
-def windows_preview(tmp_path):
-    if os.name != "nt":
-        pytest.skip("O ciclo de vida da Web UI em teste é específico do Windows.")
+def update_preview(tmp_path, *, windows_layout):
     php = shutil.which("php")
     if php is None:
         pytest.skip("PHP CLI não disponível.")
@@ -98,6 +128,8 @@ def windows_preview(tmp_path):
     (upstream / "webui/windows_update.py").write_text(BACKEND, encoding="utf-8")
     (upstream / ".gitignore").write_text("/configs/\n/state/\n/tmp/\n", encoding="utf-8")
     (upstream / "identity.txt").write_text("identidade original", encoding="utf-8")
+    (upstream / "prepared.txt").write_text("base preparada\n", encoding="utf-8")
+    (upstream / "observação & revisão.txt").write_text("base em revisão\n", encoding="utf-8")
     layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
     layout.parent.mkdir(parents=True)
     layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.8"\n', encoding="utf-8")
@@ -121,8 +153,9 @@ def windows_preview(tmp_path):
     create_admin(php, instance)
     state_path = instance / "tmp/fixture-service.json"
     state_path.write_text(json.dumps({"service": "running", "fail": None, "calls": []}), encoding="utf-8")
-    layout.write_text('LAYOUT_VERSION = 3\nSETUP_VERSION = "2026.11.29.9"\n', encoding="utf-8")
-    git(upstream, "commit", "-qam", "Muda layout do estado")
+    version = 3 if windows_layout else 2
+    layout.write_text(f'LAYOUT_VERSION = {version}\nSETUP_VERSION = "2026.11.29.9"\n', encoding="utf-8")
+    git(upstream, "commit", "-qam", "Atualiza a base")
     target = git(upstream, "rev-parse", "HEAD")
     initial = git(instance, "rev-parse", "HEAD")
 
@@ -134,12 +167,23 @@ def windows_preview(tmp_path):
     environment.pop("PHP_CLI_SERVER_WORKERS", None)
     browser, _ = new_browser()
 
-    def request(fields=None, *, check=False, host=None):
+    def request(fields=None, *, check=False, host=None, ajax=False):
         url = f"http://{address}/?section=git" + ("&check-update=1" if check else "")
         headers = {"Host": host} if host else {}
+        if ajax:
+            headers["Accept"] = "application/json"
         data = urllib.parse.urlencode(fields).encode() if fields is not None else None
-        with browser.open(urllib.request.Request(url, data=data, headers=headers), timeout=30) as response:
-            return response.read().decode("utf-8")
+        web_request = urllib.request.Request(url, data=data, headers=headers)
+        if not ajax:
+            with browser.open(web_request, timeout=30) as response:
+                return response.read().decode("utf-8")
+        try:
+            response = browser.open(web_request, timeout=30)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            assert response.headers.get_content_type() == "application/json"
+            return response.code, json.load(response)
 
     def page_fields(page, action):
         return UpdateForms(page).forms[action]
@@ -162,6 +206,18 @@ def windows_preview(tmp_path):
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+@pytest.fixture
+def windows_preview(tmp_path):
+    if os.name != "nt":
+        pytest.skip("O ciclo de vida da Web UI em teste é específico do Windows.")
+    yield from update_preview(tmp_path, windows_layout=True)
+
+
+@pytest.fixture
+def local_preview(tmp_path):
+    yield from update_preview(tmp_path, windows_layout=False)
 
 
 def operations(state):
@@ -270,3 +326,218 @@ def test_windows_update_restarts_previous_service_after_safe_merge_abort(windows
     assert operations(read_state()) == ["stop", "start"]
     assert all(version == "LAYOUT_VERSION = 2" for action, version in read_state()["calls"] if action in {"stop", "start"})
     assert read_state()["service"] == "running"
+
+
+def make_local_changes(root: Path) -> None:
+    (root / "prepared.txt").write_text("conteúdo no índice\n", encoding="utf-8")
+    git(root, "add", "prepared.txt")
+    (root / "prepared.txt").write_text("conteúdo no índice\ncomplemento na cópia de trabalho\n", encoding="utf-8")
+    (root / "observação & revisão.txt").write_text("observação local\n", encoding="utf-8")
+    (root / "novo rascunho.txt").write_text("conteúdo não rastreado\n", encoding="utf-8")
+    (root / "configs/arquivo-local.txt").write_text("conteúdo ignorado\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("preview_fixture", ["local_preview", "windows_preview"])
+def test_web_update_lists_and_restores_local_work_without_changing_remotes(request, preview_fixture):
+    root, initial, target, web, fields, _, _, read_state = request.getfixturevalue(preview_fixture)
+    (root / "rascunho anterior.txt").write_text("outra cópia de segurança\n", encoding="utf-8")
+    git(root, "stash", "push", "--include-untracked", "-m", "Trabalho guardado em outra ocasião")
+    existing_stash = git(root, "rev-parse", "refs/stash")
+    make_local_changes(root)
+
+    origin = root.parent / "origin.git"
+    git(root.parent, "init", "--bare", "-b", "main", str(origin))
+    git(origin, "fetch", str(root), "refs/heads/main:refs/heads/main")
+    git(root, "remote", "add", "origin", str(origin))
+    before = git(root, "status", "--porcelain=v1", "-z")
+
+    page = web(check=True)
+    assert 'id="update-local-review"' in page and "data-update-local-changes" in page
+    assert "observação &amp; revisão.txt" in page
+    assert UpdateChanges(page).rows == {
+        "prepared.txt": ["Modificado", "Modificado"],
+        "observação & revisão.txt": ["—", "Modificado"],
+        "novo rascunho.txt": ["—", "Não rastreado"],
+    }
+    apply = fields(page, "update:apply")
+    status, reply = web(apply, ajax=True)
+    assert status in (409, 422) and not reply["ok"]
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert git(root, "stash", "list", "--format=%H") == existing_stash
+    assert not operations(read_state())
+
+    status, reply = web(apply | {"preservation": "stash"}, ajax=True)
+
+    assert status == 200 and reply["ok"] and "portal-update" in reply["fragments"]
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert git(root, "show", ":prepared.txt") == "conteúdo no índice"
+    assert (root / "prepared.txt").read_text(encoding="utf-8") == "conteúdo no índice\ncomplemento na cópia de trabalho\n"
+    assert (root / "observação & revisão.txt").read_text(encoding="utf-8") == "observação local\n"
+    assert (root / "novo rascunho.txt").read_text(encoding="utf-8") == "conteúdo não rastreado\n"
+    assert (root / "configs/arquivo-local.txt").read_text(encoding="utf-8") == "conteúdo ignorado\n"
+    assert existing_stash in git(root, "stash", "list", "--format=%H").splitlines()
+    assert git(root, "show", f"{existing_stash}^3:rascunho anterior.txt") == "outra cópia de segurança"
+    assert git(origin, "rev-parse", "refs/heads/main") == initial
+    assert git(root.parent / "upstream", "rev-parse", "HEAD") == target
+    assert operations(read_state()) == (["stop", "migrate", "start"] if preview_fixture == "windows_preview" else [])
+
+
+@pytest.mark.parametrize(("message", "commit_subject"), [
+    ("Preserva o trabalho da instância", "Preserva o trabalho da instância"),
+    ("", "Configurações do Shikigami"),
+])
+def test_web_update_makes_local_commit_with_no_origin(local_preview, message, commit_subject):
+    root, initial, target, web, fields, _, _, _ = local_preview
+    make_local_changes(root)
+    assert git(root, "remote") == "upstream"
+    apply = fields(web(check=True), "update:apply")
+    options = {"preservation": "commit"}
+    if message:
+        options["commit_message"] = message
+    status, reply = web(apply | options, ajax=True)
+
+    assert status == 200 and reply["ok"]
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    local_commit = git(root, "rev-parse", "HEAD^1")
+    assert git(root, "rev-parse", f"{local_commit}^") == initial
+    assert git(root, "show", "-s", "--format=%s", local_commit) == commit_subject
+    assert git(root, "show", f"{local_commit}:prepared.txt") == "conteúdo no índice\ncomplemento na cópia de trabalho"
+    assert git(root, "show", f"{local_commit}:observação & revisão.txt") == "observação local"
+    assert git(root, "show", f"{local_commit}:novo rascunho.txt") == "conteúdo não rastreado"
+    assert not git(root, "ls-files", "--", "configs/arquivo-local.txt")
+    assert not git(root, "status", "--porcelain")
+    assert not git(root, "stash", "list")
+    assert git(root.parent / "upstream", "rev-parse", "HEAD") == target
+
+
+def test_web_update_rejects_review_if_content_changes_without_new_git_status(local_preview):
+    root, initial, _, web, fields, _, _, _ = local_preview
+    make_local_changes(root)
+    apply = fields(web(check=True), "update:apply")
+    before = git(root, "status", "--porcelain=v1", "-z")
+    (root / "novo rascunho.txt").write_text("revisão concorrente fora do Git\n", encoding="utf-8")
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+
+    status, reply = web(apply | {"preservation": "stash"}, ajax=True)
+
+    assert status in (409, 422) and not reply["ok"]
+    assert reply["message"]["kind"] == "error"
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert (root / "novo rascunho.txt").read_text(encoding="utf-8") == "revisão concorrente fora do Git\n"
+    assert not git(root, "stash", "list")
+
+
+@pytest.mark.parametrize("preview_fixture", ["local_preview", "windows_preview"])
+def test_web_update_keeps_stash_available_if_apply_conflicts(request, preview_fixture):
+    root, _, _, web, fields, first, _, read_state = request.getfixturevalue(preview_fixture)
+    upstream = root.parent / "upstream"
+    (upstream / "prepared.txt").write_text("mudança conflitante no upstream\n", encoding="utf-8")
+    git(upstream, "commit", "-qam", "Atualiza o arquivo da cópia de trabalho")
+    target = git(upstream, "rev-parse", "HEAD")
+    make_local_changes(root)
+    page = web(fields(first, "update:refresh"))
+    status, reply = web(fields(page, "update:apply") | {"preservation": "stash"}, ajax=True)
+
+    assert status in (409, 422) and not reply["ok"]
+    assert reply["message"]["kind"] == "error"
+    assert "As alterações locais continuam guardadas." in reply["message"]["text"]
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert not git(root, "status", "--porcelain")
+    assert (root / "prepared.txt").read_text(encoding="utf-8") == "mudança conflitante no upstream\n"
+    if preview_fixture == "windows_preview":
+        assert operations(read_state()) == ["stop", "migrate", "start"]
+        assert read_state()["settings_at_start"] == [{"prepared": "mudança conflitante no upstream\n", "draft": False}]
+    backup = git(root, "stash", "list", "--format=%H")
+    assert len(backup.splitlines()) == 1
+    assert git(root, "show", f"{backup}^2:prepared.txt") == "conteúdo no índice"
+    assert git(root, "show", f"{backup}:prepared.txt") == "conteúdo no índice\ncomplemento na cópia de trabalho"
+    assert git(root, "show", f"{backup}^3:novo rascunho.txt") == "conteúdo não rastreado"
+
+    recovery = UpdateForms(web(check=True)).forms
+    assert "update:apply" not in recovery
+    assert {"update:restore-local", "update:keep-backup"} <= recovery.keys()
+    status, retry = web(recovery["update:restore-local"], ajax=True)
+    assert status in (409, 422) and not retry["ok"]
+    assert git(root, "stash", "list", "--format=%H") == backup
+    assert not git(root, "status", "--porcelain")
+
+    keep = fields(web(check=True), "update:keep-backup")
+    status, retained = web(keep, ajax=True)
+    assert status == 200 and retained["ok"]
+    assert git(root, "for-each-ref", "--format=%(objectname)", "refs/onmyoji/update-backups/") == backup
+    assert "update:keep-backup" not in UpdateForms(web(check=True)).forms
+
+
+def test_web_update_restores_stash_after_windows_migration_resumes(windows_preview):
+    root, _, target, web, fields, _, edit_state, read_state = windows_preview
+    make_local_changes(root)
+    before = git(root, "status", "--porcelain=v1", "-z")
+    edit_state(fail="migrate")
+
+    apply = fields(web(check=True), "update:apply")
+    status, interrupted = web(apply | {"preservation": "stash"}, ajax=True)
+    assert status in (409, 422) and not interrupted["ok"]
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert not git(root, "status", "--porcelain")
+    assert git(root, "stash", "list")
+    assert operations(read_state()) == ["stop", "migrate"]
+    recovery = UpdateForms(web(check=True)).forms
+    assert "update:resume" in recovery and "update:restore-local" not in recovery
+
+    edit_state(fail=None)
+    status, completed = web(recovery["update:resume"], ajax=True)
+    assert status == 200 and completed["ok"]
+    assert operations(read_state()) == ["stop", "migrate", "migrate", "start"]
+    assert read_state()["settings_at_start"] == [{
+        "prepared": "conteúdo no índice\ncomplemento na cópia de trabalho\n", "draft": True,
+    }]
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert not git(root, "stash", "list")
+    assert "update:resume" not in UpdateForms(web(check=True)).forms
+
+
+@pytest.mark.parametrize("interrupted_restore", [False, True], ids=["already-restored", "apply-not-started"])
+def test_web_update_retries_start_only_with_the_restored_worktree(windows_preview, interrupted_restore):
+    root, _, target, web, fields, _, edit_state, read_state = windows_preview
+    make_local_changes(root)
+    restored = (root / "prepared.txt").read_text(encoding="utf-8")
+    before = git(root, "status", "--porcelain=v1", "-z")
+    edit_state(fail="start")
+
+    apply = fields(web(check=True), "update:apply")
+    _, interrupted = web(apply | {"preservation": "stash"}, ajax=True)
+    assert interrupted["message"]["kind"] == "cancelled"
+    assert operations(read_state()) == ["stop", "migrate", "start"]
+    assert read_state()["settings_at_start"] == [{"prepared": restored, "draft": True}]
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert git(root, "stash", "list")
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    resume = fields(web(check=True), "update:resume")
+
+    edit_state(fail=None)
+    (root / "prepared.txt").write_text("mudança concorrente com os mesmos estados no Git\n", encoding="utf-8")
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert "update:resume" not in UpdateForms(web(check=True)).forms
+    _, blocked = web(resume, ajax=True)
+    assert not blocked["ok"]
+    assert operations(read_state()) == ["stop", "migrate", "start"]
+
+    if interrupted_restore:
+        git(root, "reset", "--hard", "HEAD")
+        (root / "novo rascunho.txt").unlink()
+        assert not git(root, "status", "--porcelain")
+        journal = root / "state/web-ui/local-preservation.json"
+        state = json.loads(journal.read_text(encoding="utf-8"))
+        journal.write_text(json.dumps(state | {"phase": "restoring"}), encoding="utf-8")
+    else:
+        (root / "prepared.txt").write_text(restored, encoding="utf-8")
+    status, completed = web(fields(web(check=True), "update:resume"), ajax=True)
+    assert status == 200 and completed["ok"]
+    assert operations(read_state()) == ["stop", "migrate", "start", "start"]
+    assert read_state()["settings_at_start"] == [{"prepared": restored, "draft": True}] * 2
+    assert git(root, "status", "--porcelain=v1", "-z") == before
+    assert not git(root, "stash", "list")
+    assert "update:resume" not in UpdateForms(web(check=True)).forms

@@ -75,6 +75,10 @@ declare(strict_types=1);
     <?php if ($enabled) : ?>
         <?php foreach ($forms as $form) : ?>
             <?php
+            if (in_array($form['id'], ['update:apply', 'update:review-local'], true) && !empty($update['localChanges'])) {
+                require __DIR__ . '/view-update-local.php';
+                continue;
+            }
             $formId = 'form-' . $form['id'];
             $fields = $form['fields'] ?? [];
             $description = $form['description'] ?? null;
@@ -82,6 +86,8 @@ declare(strict_types=1);
                 'update:refresh' => 'Consultando upstream…',
                 'update:apply' => 'Atualizando Shikigami…',
                 'update:resume' => 'Retomando a atualização…',
+                'update:restore-local' => 'Reaplicando as alterações locais…',
+                'update:keep-backup' => 'Guardando o backup no Git local…',
                 default => null,
             };
             ?>

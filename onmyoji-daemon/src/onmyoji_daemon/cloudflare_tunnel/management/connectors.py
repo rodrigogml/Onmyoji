@@ -3,14 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
-from pathlib import Path
-import shutil
 import threading
 import time
 from typing import Any
 
 from ...mcp.credentials import KeePassCredentialResolver
 from ..exception import TunnelError
+from ..installer import runtime_cloudflared_path
 from ..process import TunnelProcess
 from .catalog import CloudflareManagementCatalog
 from .remote import credential_client
@@ -20,7 +19,7 @@ def executable_status(catalog: CloudflareManagementCatalog) -> dict[str, Any]:
     """Reutiliza a seleção de executável validada na publicação integrada."""
     settings = catalog.gateway_configuration.settings()
     executable = str(settings.get("cloudflared_executable") or "cloudflared")
-    found = shutil.which(executable) or (str(Path(executable).resolve()) if Path(executable).is_file() else "")
+    found = runtime_cloudflared_path(executable, root=catalog.root)
     return {"cloudflared_executable": executable, "cloudflared_resolved": found, "cloudflared_available": bool(found),
             "managed_version": str(settings.get("managed_version") or "")}
 
@@ -94,7 +93,7 @@ class Connectors:
             self._check_connector(key, entry, account, status)
 
     def _check_connector(self, key, entry, account, binary) -> None:
-        executable = binary.get("cloudflared_resolved") or binary["cloudflared_executable"]
+        executable = binary["cloudflared_resolved"]
         with self.lock:
             item = self.workers.setdefault(key, Connector())
             process = item.process

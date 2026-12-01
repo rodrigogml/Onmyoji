@@ -15,8 +15,10 @@ import tempfile
 from typing import Any, Callable
 import urllib.request
 
+from ..state_layout import cloudflared_bin_path
 from .configuration import TunnelConfiguration
 from .exception import TunnelError
+from .installation_paths import ensure_cloudflared_outside_configs, managed_cloudflared_directory, validate_managed_cloudflared_path
 
 
 RELEASE_URL = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
@@ -38,7 +40,7 @@ def windows_program_files() -> tuple[Path, ...]:
     return tuple(dict.fromkeys(roots))
 
 
-def system_cloudflared_paths() -> list[str]:
+def system_cloudflared_paths(*, root: Path | None = None) -> list[str]:
     """Localiza instalações no PATH do processo e nas pastas conhecidas, sem executar arquivos."""
     standard_name = "cloudflared.exe" if os.name == "nt" else "cloudflared"
     names = (standard_name, asset_name())
@@ -62,6 +64,8 @@ def system_cloudflared_paths() -> list[str]:
         for name in names:
             candidate = folder / name
             try:
+                if root is not None:
+                    ensure_cloudflared_outside_configs(root, candidate)
                 # /bin may be the root-owned alias for /usr/bin on usr-merged Linux.
                 if os.name != "nt" and folder == Path("/bin") and folder.is_symlink() and folder.resolve() == Path("/usr/bin"):
                     candidate = Path("/usr/bin") / name
@@ -69,12 +73,12 @@ def system_cloudflared_paths() -> list[str]:
                 if key not in paths and candidate.is_file() and not candidate.is_symlink():
                     paths.add(key)
                     result.append(str(candidate))
-            except OSError:
+            except (OSError, TunnelError):
                 continue
     return result
 
 
-def runtime_cloudflared_path(executable: str) -> str:
+def runtime_cloudflared_path(executable: str, *, root: Path | None = None) -> str:
     """Resolve a seleção no ambiente do processo e retorna só caminho absoluto."""
     found = shutil.which(executable)
     if not found and Path(executable).is_absolute() and Path(executable).is_file() and os.access(executable, os.X_OK):
@@ -82,6 +86,13 @@ def runtime_cloudflared_path(executable: str) -> str:
     if not found or not Path(found).is_absolute():
         return ""
     path = Path(found)
+    if root is not None:
+        try:
+            if path.is_relative_to(cloudflared_bin_path(root)):
+                validate_managed_cloudflared_path(root, path)
+            return str(ensure_cloudflared_outside_configs(root, path))
+        except TunnelError:
+            return ""
     if os.name != "nt" and path.parent == Path("/bin") and path.parent.is_symlink() and path.parent.resolve() == Path("/usr/bin"):
         path = Path("/usr/bin") / path.name
     return str(path)
@@ -127,8 +138,10 @@ def _local_executable(path: str | Path) -> Path:
         raise TunnelError("invalid_executable", f"Não foi possível validar o cloudflared existente ({_system_error_detail(error)}).") from error
 
 
-def probe_cloudflared(path: str | Path) -> dict[str, str]:
+def probe_cloudflared(path: str | Path, *, root: Path | None = None) -> dict[str, str]:
     """Valida um arquivo regular sem links e identifica cloudflared em até dez segundos."""
+    if root is not None:
+        ensure_cloudflared_outside_configs(root, path)
     candidate = _local_executable(path)
     try:
         checked = subprocess.run([str(candidate), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False,
@@ -144,6 +157,16 @@ def probe_cloudflared(path: str | Path) -> dict[str, str]:
 class CloudflaredInstaller:
     def __init__(self, configuration: TunnelConfiguration):
         self.configuration = configuration
+
+    def _previous_selection(self, settings: dict[str, Any]) -> dict[str, str]:
+        path = str(settings.get("cloudflared_executable") or "cloudflared")
+        if path != "cloudflared":
+            try:
+                ensure_cloudflared_outside_configs(self.configuration.root, path)
+            except TunnelError:
+                return {"previous_executable": "", "previous_version": "", "previous_digest": ""}
+        return {"previous_executable": path, "previous_version": str(settings.get("managed_version") or ""),
+                "previous_digest": str(settings.get("managed_digest") or "")}
 
     @staticmethod
     def _release(version: str | None = None) -> dict[str, Any]:
@@ -166,15 +189,13 @@ class CloudflaredInstaller:
             raise TunnelError("confirmation_required", "Instalação de cloudflared exige confirm=true.")
         report = progress or (lambda _value: None)
         settings = self.configuration.settings()
-        previous = str(settings.get("cloudflared_executable", "cloudflared"))
+        before = self._previous_selection(settings)
+        previous = before["previous_executable"]
         managed = str(settings.get("managed_version", ""))
-        if previous != "cloudflared" and not managed and not adopt:
+        if previous and previous != "cloudflared" and not managed and not adopt:
             raise TunnelError("adoption_required", "Executável externo configurado; use adopt=true para selecionar uma instalação gerenciada preservando o arquivo externo.")
-        if install_directory is not None and (not isinstance(install_directory, str) or not Path(install_directory).is_absolute()):
-            raise TunnelError("invalid_install_directory", "O diretório de instalação deve ser absoluto.")
-        base = Path(install_directory or settings.get("install_directory") or self.configuration.path.parent / "bin").resolve()
-        if base.is_relative_to(self.configuration.root) and not base.is_relative_to(self.configuration.path.parent.resolve()):
-            raise TunnelError("invalid_install_directory", "A instalação dentro da instância deve permanecer no diretório do serviço.")
+        base = managed_cloudflared_directory(self.configuration.root, install_directory)
+        validate_managed_cloudflared_path(self.configuration.root, base / "versions")
         report("consultando versão oficial")
         selected_version = version
         release = self._release(selected_version)
@@ -198,6 +219,7 @@ class CloudflaredInstaller:
         if url != expected_url:
             raise TunnelError("invalid_release", "Origem de download diferente do repositório oficial.")
         destination = base / "versions" / version / ("cloudflared.exe" if name.endswith(".exe") else "cloudflared")
+        validate_managed_cloudflared_path(self.configuration.root, destination)
         size = asset.get("size")
         if type(size) is not int or not 0 < size <= 256 * 1024 * 1024:
             raise TunnelError("invalid_release", "O tamanho declarado do binário oficial é inválido.")
@@ -210,6 +232,7 @@ class CloudflaredInstaller:
         except OSError as error:
             raise TunnelError("install_permission_denied", f"Não foi possível criar ou acessar o diretório de instalação ({_system_error_detail(error)}).") from error
         temporary_root = self.configuration.root / "tmp"
+        validate_managed_cloudflared_path(self.configuration.root, temporary_root)
         temporary_root.mkdir(parents=True, exist_ok=True)
         created = False
         try:
@@ -234,6 +257,7 @@ class CloudflaredInstaller:
                     raise TunnelError("invalid_executable", f"Não foi possível validar o executável baixado ({_system_error_detail(error)}).") from error
                 if checked.returncode or version.lstrip("v") not in checked.stdout:
                     raise TunnelError("invalid_executable", "O executável baixado não confirmou a versão esperada.")
+                validate_managed_cloudflared_path(self.configuration.root, destination)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 if destination.exists():
                     if hashlib.sha256(destination.read_bytes()).hexdigest() != actual:
@@ -249,9 +273,8 @@ class CloudflaredInstaller:
                         os.fsync(output.fileno())
                     shutil.copystat(staged, destination)
                 report("ativando referência da versão")
-                before = {"previous_executable": previous, "previous_version": settings.get("managed_version", ""), "previous_digest": settings.get("managed_digest", "")}
                 if previous == str(destination):
-                    before = {key: settings.get(key, "") for key in before}
+                    before = {key: settings[key] for key in before if key in settings}
                 self.configuration.configure_executable({"cloudflared_executable": str(destination), "install_directory": str(base), "managed_version": version, "managed_digest": digest.lower(), **before})
         except OSError as error:
             if created:
@@ -261,7 +284,7 @@ class CloudflaredInstaller:
             if created:
                 destination.unlink(missing_ok=True)
             raise
-        return {"version": version, "digest": digest.lower(), "executable": str(destination), "previous_executable": before["previous_executable"]}
+        return {"version": version, "digest": digest.lower(), "executable": str(destination), "previous_executable": before.get("previous_executable", "")}
 
     def use_existing(self, confirm: bool, path: str | Path, *, expected_version: str | None = None,
                      expected_digest: str | None = None, managed_directory: str | None = None) -> dict[str, str]:
@@ -272,6 +295,8 @@ class CloudflaredInstaller:
         """
         if confirm is not True:
             raise TunnelError("confirmation_required", "Selecionar cloudflared existente exige confirm=true.")
+        ensure_cloudflared_outside_configs(self.configuration.root, path)
+        base = managed_cloudflared_directory(self.configuration.root, managed_directory) if managed_directory is not None else None
         if expected_digest is not None:
             if not isinstance(expected_digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", expected_digest):
                 raise TunnelError("invalid_digest", "SHA-256 inválido para selecionar o executável.")
@@ -289,8 +314,6 @@ class CloudflaredInstaller:
             raise TunnelError("invalid_digest", "O SHA-256 é necessário para confirmar a versão gerenciada selecionada.")
         if expected_version is not None and (not isinstance(expected_version, str) or not re.fullmatch(r"v?\d{4}\.\d+\.\d+", expected_version)):
             raise TunnelError("invalid_release", "Versão esperada inválida para o executável selecionado.")
-        if managed_directory is not None and (not isinstance(managed_directory, str) or not Path(managed_directory).is_absolute()):
-            raise TunnelError("invalid_install_directory", "O diretório gerenciado precisa ser um caminho absoluto.")
         selected = probe_cloudflared(path)
         if expected_version is not None and selected["version"] != expected_version.removeprefix("v"):
             raise TunnelError("invalid_executable", "O executável não confirmou a versão selecionada.")
@@ -301,18 +324,16 @@ class CloudflaredInstaller:
         except OSError:
             unchanged = False
         registration = {"managed_version": "", "managed_digest": ""}
-        if managed_directory is not None:
-            base = Path(managed_directory)
+        if base is not None:
             selected_path = Path(selected["executable"])
-            if (expected_version is None or not base.is_absolute() or selected_path.parent.parent != base / "versions"
+            if (expected_version is None or selected_path.parent.parent != base / "versions"
                     or selected_path.parent.name.removeprefix("v") != expected_version.removeprefix("v")):
                 raise TunnelError("invalid_install_directory", "O arquivo não pertence ao diretório da versão gerenciada selecionada.")
             registration = {"managed_version": expected_version, "managed_digest": expected_digest}
         if not unchanged:
             self.configuration.configure_executable({"cloudflared_executable": selected["executable"],
-                                                     "install_directory": managed_directory or settings.get("install_directory") or str(Path(selected["executable"]).parent),
-                                                     **registration, "previous_executable": previous,
-                                                     "previous_version": str(settings.get("managed_version") or ""), "previous_digest": str(settings.get("managed_digest") or "")})
+                                                     "install_directory": str(base) if base else "",
+                                                     **registration, **self._previous_selection(settings)})
         elif managed_directory is not None:
             self.configuration.configure_executable({"install_directory": managed_directory, **registration})
         elif settings.get("managed_version") or settings.get("managed_digest"):
@@ -332,8 +353,8 @@ class CloudflaredInstaller:
             raise TunnelError("confirmation_required", "Rollback de cloudflared exige confirm=true.")
         settings = self.configuration.settings()
         previous = str(settings.get("previous_executable", ""))
-        executable = shutil.which(previous) or previous
-        if not previous or not Path(executable).is_file():
+        executable = runtime_cloudflared_path(previous, root=self.configuration.root) if previous else ""
+        if not executable:
             raise TunnelError("rollback_unavailable", "O executável anterior não está disponível para rollback.")
         digest = str(settings.get("previous_digest", ""))
         try:
@@ -351,12 +372,12 @@ class CloudflaredInstaller:
         if version and version.lstrip("v") not in checked.stdout:
             raise TunnelError("invalid_executable", "O executável anterior não confirmou a versão registrada.")
         self.configuration.configure_executable({"cloudflared_executable": executable, "managed_version": version, "managed_digest": digest,
-                                      "previous_executable": settings["cloudflared_executable"], "previous_version": settings.get("managed_version", ""),
-                                      "previous_digest": settings.get("managed_digest", "")})
+                                                 **self._previous_selection(settings)})
         return {"executable": executable, "version": version}
 
 
-def inspect_cloudflared_directory(destination: str | Path, configured_executable: str = "", progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+def inspect_cloudflared_directory(destination: str | Path, configured_executable: str = "", progress: Callable[[str], None] | None = None,
+                                *, root: Path | None = None) -> dict[str, Any]:
     """Localiza binários locais e compara suas versões à release oficial, sem escrita.
 
     Uma falha de rede ou de versão em um candidato não apaga os demais resultados.
@@ -365,6 +386,8 @@ def inspect_cloudflared_directory(destination: str | Path, configured_executable
     if not isinstance(destination, (str, Path)) or not Path(destination).is_absolute():
         raise TunnelError("invalid_install_directory", "Informe um diretório ou executável absoluto do cloudflared.")
     directory = Path(destination)
+    if root is not None:
+        ensure_cloudflared_outside_configs(root, directory)
     paths: list[Path] = []
     if directory.is_file() or directory.is_symlink():
         paths.append(directory)
@@ -387,7 +410,7 @@ def inspect_cloudflared_directory(destination: str | Path, configured_executable
         seen.add(key)
         report(f"validando executável local: {path}")
         try:
-            candidates.append(probe_cloudflared(path))
+            candidates.append(probe_cloudflared(path, root=root))
         except TunnelError as error:
             errors.append({"executable": str(path), "code": error.code, "message": str(error)})
     report("consultando versão oficial mais recente do cloudflared")

@@ -101,7 +101,7 @@ def test_binary_inventory_combines_daemon_paths_and_managed_versions(tmp_path, m
     })
     monkeypatch.setattr(setup, "_call", lambda method, **_: {"resolved": str(active), "paths": [str(system)]}
                         if method.endswith("executable-inventory") else {})
-    monkeypatch.setattr(web, "system_cloudflared_paths", lambda: [])
+    monkeypatch.setattr(web, "system_cloudflared_paths", lambda *, root: [])
     monkeypatch.setattr(web, "_trusted_system_binary", lambda path: path == system)
     monkeypatch.setattr(web, "probe_cloudflared", lambda path: {"version": "2026.10.1", "executable": str(path)}
                         if path == system else pytest.fail("O inventário não deve executar versões com digest registrado ou desconhecidas."))

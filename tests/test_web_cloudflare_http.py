@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -35,7 +36,8 @@ action = sys.argv[3]
 data = json.load(sys.stdin)
 if action in {'status', 'miniapps_status'}:
     result = {'settings': {'hostname': 'apps.exemplo.test'}, 'revision': 'a' * 64,
-              'vault_profiles': ['local'], 'install_directory': str(request_path.parent),
+              'vault_profiles': ['local'],
+              'install_directory': str(Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin'),
               'account_entry_path_template': 'Shikigami/Serviço/Cloudflare:Conta:{alias}',
               'management': {'revision': 3 + len(accounts), 'accounts': accounts},
               'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
@@ -122,6 +124,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert page.index('href="?section=keepass"') < page.index('href="?section=cloudflare"') < page.index('href="?section=mcp"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
+            assert escape(str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin")) in page
             assert 'Importar publicação atual' not in page and 'value="cloudflare:import_gateway"' not in page
             parser = CsrfField()
             parser.feed(page)

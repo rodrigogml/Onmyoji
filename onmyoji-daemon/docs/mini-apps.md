@@ -11,7 +11,8 @@ os arquivos da aplicação.
 | Código e assets publicados | Um subdiretório do workspace configurado do Shikigami (`codex.project_directory`) |
 | Registro de aplicações, sessões, TLS e eventos | `configs/daemon/services/mini-apps/` |
 | Registro compartilhado de listeners e TLS do proxy público | `configs/daemon/services/gateway/` |
-| Configuração e executável Cloudflare Tunnel | `configs/daemon/services/cloudflare-tunnel/` |
+| Configuração do Cloudflare Tunnel | `configs/daemon/services/cloudflare-tunnel/tunnel.toml` |
+| Executáveis gerenciados do Cloudflare Tunnel | `state/daemon/services/cloudflare-tunnel/bin/versions/` |
 | Perfis de vault | `configs/mcp/credentials.toml` |
 
 O Gateway rejeita uma raiz fora do workspace, inclusive caminhos que escapem

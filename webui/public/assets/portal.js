@@ -176,7 +176,10 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         indicator.setAttribute('data-update-loading', '');
         try {
             const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
-            if (reply.ok && updateCheck === controller) applyFragments(reply, null);
+            if (reply.ok && updateCheck === controller) {
+                if (main.querySelector('#update-local-review[open]')) reply.fragments = ['portal-update'];
+                applyFragments(reply, null);
+            }
         } catch {
             // A consulta manual continua disponível após falha de rede.
         } finally {
@@ -248,8 +251,9 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
         const accountSave = dialog && action === 'cloudflare:save_account' && form.hasAttribute('data-cloudflare-account-form');
+        const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const feedback = {
-            floating: url.searchParams.get('section') === 'cloudflare', dialog, toFocus: submitter,
+            floating: url.searchParams.get('section') === 'cloudflare' || Boolean(worktreeUpdate), dialog, toFocus: submitter,
             key: form.dataset.portalNotificationKey || action,
         };
         if (feedback.floating && !automatic) cloudflareActions.add(feedback.key);
@@ -271,7 +275,8 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                 return;
             }
             const accountSaved = accountSave && reply.ok;
-            if (accountSaved && dialog.open) {
+            const closeReview = accountSaved || (worktreeUpdate && reply.markup);
+            if (closeReview && dialog.open) {
                 notify(null, feedback);
                 dialog.close();
             }
@@ -289,8 +294,8 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (report && staysInSection && (!dialog || dialog.open || accountSaved) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
-                notify(reply.message, { ...feedback, dialog: accountSaved ? null : dialog, retry: !reply.ok && !reply.markup ? retry : null });
+            if (report && staysInSection && (!dialog || dialog.open || closeReview) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
+                notify(reply.message, { ...feedback, dialog: closeReview ? null : dialog, retry: !reply.ok && !reply.markup ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) cloudflareActions.delete(feedback.key);
         } catch {
@@ -316,6 +321,15 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         submit(event.target, event.submitter);
     });
     document.addEventListener('click', (event) => {
+        const dialogButton = event.target.closest('[data-portal-show-dialog]');
+        if (dialogButton) {
+            const dialog = document.getElementById(dialogButton.dataset.portalShowDialog);
+            if (dialog instanceof HTMLDialogElement && !dialog.open) {
+                dialogTriggers.set(dialog, dialogButton);
+                dialog.showModal();
+            }
+            return;
+        }
         const closer = event.target.closest('[data-portal-close-dialog]');
         if (closer) {
             event.preventDefault();

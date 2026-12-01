@@ -102,7 +102,7 @@ e as [permissões do API Token para Tunnel e DNS](https://developers.cloudflare.
 | Certificados privados do Gateway | `configs/daemon/services/gateway/tls/` |
 | Identidade, origem e referências KeePass do Tunnel | `configs/daemon/services/cloudflare-tunnel/tunnel.toml` |
 | Histórico e resultados das operações do Tunnel | `state/daemon/services/cloudflare-tunnel/operations.json` |
-| Versões gerenciadas do executável | `configs/daemon/services/cloudflare-tunnel/bin/versions/`, salvo diretório personalizado |
+| Versões gerenciadas do executável | `state/daemon/services/cloudflare-tunnel/bin/versions/` |
 | Checkpoints da migração | `configs/daemon/services/cloudflare-tunnel/migration.json` |
 | Prévias e backups de recuperação remota | `configs/daemon/services/cloudflare-tunnel/publication-recovery/<preview_id>.json` |
 
@@ -118,17 +118,21 @@ execução pelo ambiente, sem argumento de linha de comando. O setup não renome
 entradas KeePass já configuradas.
 
 O primeiro provisionamento valida o executável e oferece instalação quando ele
-está ausente ou inválido. O assistente detecta a plataforma e mostra um diretório
-gerenciado sugerido, permitindo outro caminho absoluto. O download usa a release
-oficial, seu SHA-256 e uma execução `--version`; todo staging permanece em `tmp/`.
+está ausente ou inválido. O download gerenciado usa a pasta da instância em
+`state/`, a release oficial, seu SHA-256 e uma execução `--version`. Os arquivos
+temporários do download ficam em `tmp/`. Caminhos absolutos fora de `configs/`
+podem ser usados para localizar e selecionar uma instalação existente.
+Ao atualizar uma instância com a instalação gerenciada antiga, a migração do
+estado move suas versões para `state/` com o daemon parado. O daemon reconhece
+referências ao antigo diretório gerenciado e resolve o novo caminho.
 O serviço reporta separadamente falhas de plataforma, rede, integridade,
 permissão e execução. Não há elevação silenciosa de privilégios.
 
 **3. Instalar ou atualizar cloudflared** funciona antes de informar conta,
 domínio ou credencial. Somente metadados do binário são gravados nesse caso;
 isso não marca o Tunnel como configurado nem inicia uma conexão externa.
-O diretório informado é inspecionado antes de qualquer confirmação de download:
-o setup procura executáveis conhecidos, testa `--version` e compara com a
+O diretório de busca é inspecionado antes de qualquer confirmação de download.
+O setup procura executáveis conhecidos, testa `--version` e compara com a
 release estável oficial. Se encontrar mais de um executável válido, pede a
 seleção pelo caminho e versão. Também é possível informar o caminho completo
 do arquivo.

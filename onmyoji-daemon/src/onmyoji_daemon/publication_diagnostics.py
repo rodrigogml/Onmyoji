@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-import shutil
 import ssl
 import subprocess
 import tomllib
 from typing import Any, Callable
 
+from .cloudflare_tunnel.installation_paths import relocated_cloudflared_path
+from .cloudflare_tunnel.installer import runtime_cloudflared_path
 from .mcp.credentials import CredentialError, KeePassCredentialResolver
 from .rpc import call
 from .runtime import python as runtime_python
@@ -198,9 +199,9 @@ def diagnose(root: Path, progress: Callable[[str], None] | None = None) -> list[
             add("error", "Credencial Cloudflare no KeePass", reasons.get(error.code, "Não foi possível acessar a entrada KeePass.") + f" Código: {error.code}.", "Confira o perfil em K. KeePass no menu principal, desbloqueio e permissões da entrada; depois execute o wizard.")
 
     step("Verificando o executável cloudflared, sem instalar ou conectar.")
-    configured_binary = str(settings.get("cloudflared_executable") or "cloudflared")
-    binary = shutil.which(configured_binary) or (configured_binary if Path(configured_binary).is_file() else None)
-    if binary is None:
+    configured_binary = relocated_cloudflared_path(root, str(settings.get("cloudflared_executable") or "cloudflared"))
+    binary = runtime_cloudflared_path(configured_binary, root=root)
+    if not binary:
         add("pending", "Executável cloudflared", "Executável ainda não encontrado.", "Use 3. Instalar ou atualizar cloudflared; a instalação não exige IDs ou token Cloudflare.")
     else:
         try:

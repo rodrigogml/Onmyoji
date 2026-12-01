@@ -339,8 +339,8 @@ class Supervisor:
             from .cloudflare_tunnel.installer import runtime_cloudflared_path, system_cloudflared_paths
 
             settings = TunnelConfiguration(self.onmyoji_root).settings()
-            resolved = runtime_cloudflared_path(str(settings.get("cloudflared_executable") or "cloudflared"))
-            return {"paths": system_cloudflared_paths(), "resolved": resolved}
+            resolved = runtime_cloudflared_path(str(settings.get("cloudflared_executable") or "cloudflared"), root=self.onmyoji_root)
+            return {"paths": system_cloudflared_paths(root=self.onmyoji_root), "resolved": resolved}
         if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:

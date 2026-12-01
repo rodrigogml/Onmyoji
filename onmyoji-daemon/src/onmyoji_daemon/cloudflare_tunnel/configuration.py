@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from ..config_publication import publish_instance_file
 from ..mcp.credentials import CredentialError, KeePassCredentialResolver
 from .exception import TunnelError
+from .installation_paths import ensure_cloudflared_outside_configs, managed_cloudflared_directory, relocated_cloudflared_path
 
 
 @dataclass(frozen=True)
@@ -102,7 +103,17 @@ class TunnelConfiguration:
             raise TunnelError("invalid_config", "Não foi possível ler a configuração do Tunnel.") from error
         if type(values.get("schema_version")) is not int or values["schema_version"] != 1:
             raise TunnelError("unsupported_config", "Versão de configuração do Tunnel não suportada.")
+        for key in ("cloudflared_executable", "previous_executable", "install_directory"):
+            if isinstance(values.get(key), str):
+                values[key] = relocated_cloudflared_path(self.root, values[key])
         return values
+
+    def _validate_executable_paths(self, supplied: dict[str, Any], settings: dict[str, Any]) -> None:
+        for key in ("cloudflared_executable", "previous_executable"):
+            if key in supplied and settings.get(key) and settings[key] != "cloudflared":
+                ensure_cloudflared_outside_configs(self.root, settings[key])
+        if "install_directory" in supplied and settings.get("install_directory"):
+            managed_cloudflared_directory(self.root, settings["install_directory"])
 
     @classmethod
     def is_configured(cls, values: dict[str, Any]) -> bool:
@@ -143,8 +154,7 @@ class TunnelConfiguration:
                     merged[key] = merged[key].strip()
             if not merged["cloudflared_executable"]:
                 raise TunnelError("invalid_executable", "Executável cloudflared obrigatório.")
-            if merged.get("install_directory") and not Path(merged["install_directory"]).is_absolute():
-                raise TunnelError("invalid_install_directory", "O diretório de instalação deve ser absoluto.")
+            self._validate_executable_paths(values, merged)
             for key in ("managed_version", "previous_version"):
                 if merged.get(key) and not re.fullmatch(r"v?\d{4}\.\d+\.\d+", merged[key]):
                     raise TunnelError("invalid_release", "Identificador da versão oficial inválido.")
@@ -213,6 +223,7 @@ class TunnelConfiguration:
                 raise TunnelError("invalid_timeout", "Timeout Cloudflare deve ficar entre 1 e 120 segundos.")
             if not merged["cloudflared_executable"]:
                 raise TunnelError("invalid_executable", "Executável cloudflared obrigatório.")
+            self._validate_executable_paths(values, merged)
             validate_origin(merged["gateway_url"], merged["ca_file"], require_ca=False)
             if validate_credentials:
                 try:

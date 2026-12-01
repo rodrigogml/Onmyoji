@@ -38,10 +38,13 @@ from onmyoji_daemon.telegram_stickers import MAX_CONTEXT_LENGTH, STATIC_STICKER_
 from onmyoji_daemon import management as daemon_management
 from onmyoji_daemon.linux_service import DEDICATED_SETUP_ENVIRONMENT, ServiceLimits, account_command, account_name as linux_account_name, limits_json, limits_summary, linux_tool, load_execution_profile, provision_account, recommended_limits, save_execution_profile, validate_account
 from onmyoji_daemon.publication_diagnostics import diagnose as diagnose_publication
-from onmyoji_daemon.cloudflare_tunnel.installer import inspect_cloudflared_directory
+from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
+from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
+from onmyoji_daemon.cloudflare_tunnel.installation_paths import ensure_cloudflared_outside_configs
+from onmyoji_daemon.cloudflare_tunnel.installer import inspect_cloudflared_directory, runtime_cloudflared_path
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime, mcp_runtime_python, mcp_runtime_ready
 from onmyoji_daemon.mcp.ocr.runtime import DocumentError, install_runtime as install_document_runtime
-from onmyoji_daemon.state_layout import SETUP_VERSION
+from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path
 from onmyoji_daemon.telegram_commands import command_sync_is_current
 from onmyoji_daemon.setup_initial import (
     APPROVALS, SANDBOXES, InitialSetupError, Skill, catalog_model, codex_model_catalog,
@@ -3736,9 +3739,10 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         return command([sys.executable, "-m", "onmyoji_daemon.cli", "--onmyoji-root", str(root), *arguments], quiet=quiet, capture_stdout=read_result)
 
     def tunnel_settings() -> dict[str, object]:
-        path = root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "tunnel.toml"
-        try: return tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError): return {}
+        try:
+            return TunnelConfiguration(root).settings()
+        except TunnelError:
+            return {}
 
     def show_publication_diagnosis() -> bool:
         flow_heading("Diagnóstico da publicação externa", "Daemon, KeePass, Gateway HTTPS, cloudflared e conexão do Tunnel")
@@ -3825,11 +3829,16 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                     pass
 
     def cloudflared_installed(executable: str) -> bool:
-        selected = shutil.which(executable) or (executable if Path(executable).is_file() else None)
-        if not selected: return False
+        selected = runtime_cloudflared_path(executable, root=root)
+        if not selected:
+            return False
         try:
-            checked = subprocess.run([selected, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
-        except (OSError, subprocess.SubprocessError): return False
+            checked = subprocess.run(
+                [selected, "--version"], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
         return checked.returncode == 0 and "cloudflared" in checked.stdout.lower()
 
     def start_publication_service(service: str) -> bool:
@@ -3850,19 +3859,18 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
     def install_publication_binary(update: bool = False) -> bool:
         flow_heading("Verificar ou atualizar cloudflared" if update else "Localizar ou instalar cloudflared", "Detecta instalação existente e consulta a versão oficial antes de decidir")
         current = tunnel_settings()
-        note("Informe a pasta onde o cloudflared já está instalado ou o destino de uma nova instalação.")
+        managed_directory = cloudflared_bin_path(root)
+        note("Informe um caminho fora de configs/ para procurar um executável existente.")
         note("A verificação não exige conta, domínio ou token. Um executável existente pode ser reutilizado sem download.")
         configured = str(current.get("cloudflared_executable") or "cloudflared")
-        existing_parent = Path(configured).parent if Path(configured).is_absolute() else None
-        suggested = str(current.get("install_directory") or existing_parent or root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "bin")
-        destination = prompt(f"Diretório de instalação [{suggested}]: ").strip() or suggested
-        if destination.casefold() in {"x", "\x1b"}: return False
-        if not Path(destination).is_absolute():
-            result(False, "Informe um diretório absoluto acessível ao usuário do daemon.")
+        search_path = prompt(f"Caminho ou pasta do executável [{managed_directory}]: ").strip() or str(managed_directory)
+        if search_path.casefold() in {"x", "\x1b"}: return False
+        if not Path(search_path).is_absolute():
+            result(False, "Informe um caminho absoluto acessível ao usuário do daemon.")
             return False
-        from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
         try:
-            inspected = inspect_cloudflared_directory(destination, configured, progress=note)
+            ensure_cloudflared_outside_configs(root, search_path)
+            inspected = inspect_cloudflared_directory(search_path, configured, progress=note, root=root)
         except (TunnelError, OSError) as error:
             result(False, f"Não foi possível verificar o diretório: {error}"); return False
         candidates = inspected["candidates"]
@@ -3899,15 +3907,14 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                 return completed.returncode == 0
         else:
             note("Nenhum executável cloudflared válido foi encontrado no diretório informado.")
-        base = str(Path(destination).parent) if Path(destination).is_file() else destination
-        note("Uma instalação gerenciada grava a nova versão em uma subpasta versions/ e preserva os executáveis existentes.")
-        arguments = ["cloudflare-tunnel", "update-cloudflared" if update else "install-cloudflared", "--install-directory", base, "--confirm", "--wait"]
+        note(f"A instalação gerenciada grava cada versão em {managed_directory / 'versions'}.")
+        arguments = ["cloudflare-tunnel", "update-cloudflared" if update else "install-cloudflared", "--install-directory", str(managed_directory), "--confirm", "--wait"]
         if latest: arguments.extend(["--version", str(latest)])
         external = configured not in {"", "cloudflared"} and not current.get("managed_version")
         if external:
             note("Ao confirmar, a instância passará a usar a cópia gerenciada; o executável externo será preservado.")
             arguments.append("--adopt")
-        if prompt("Baixar e instalar a versão oficial neste diretório? [s/N]: ").strip().casefold() not in {"s", "sim"}: return False
+        if prompt("Baixar e instalar a versão oficial na pasta gerenciada? [s/N]: ").strip().casefold() not in {"s", "sim"}: return False
         if not start_publication_service("cloudflare-tunnel"): return False
         completed = publication_command(*arguments, quiet=False)
         result(completed.returncode == 0, "cloudflared instalado e validado." if completed.returncode == 0 else "A instalação não foi concluída; consulte o resultado acima.")

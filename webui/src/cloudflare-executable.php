@@ -95,15 +95,9 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
 <?php if ($wantBinaryFragment('current')) : ?>
 <section class="panel cloudflare-panel cloudflare-binary-current" id="cloudflare-executable-current"
          data-portal-fragment="cloudflare-executable-current" aria-labelledby="cloudflare-binary-title">
-    <header class="panel-header cloudflare-binary-heading">
+    <header class="panel-header">
         <?= $icon('terminal') ?>
         <h2 id="cloudflare-binary-title">Instalação atual</h2>
-        <form method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
-              data-portal-pending="Executando diagnóstico…">
-            <?php $cloudflareForm('diagnose_executable', $cloudflareRevision); ?>
-            <button class="primary-button cloudflare-secondary-button" id="cloudflare-run-executable-diagnostic" type="submit"
-                    data-portal-open-dialog="cloudflare-executable-dialog">Executar diagnóstico</button>
-        </form>
     </header>
     <?php
     $binaryRows = ['Executável' => $binaryAvailable && $activeBinary !== ''
@@ -120,6 +114,14 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
     }
     $cloudflareDetails($binaryRows);
     ?>
+    <footer class="form-footer">
+        <form method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
+              data-portal-pending="Executando diagnóstico…">
+            <?php $cloudflareForm('diagnose_executable', $cloudflareRevision); ?>
+            <button class="primary-button cloudflare-secondary-button" id="cloudflare-run-executable-diagnostic" type="submit"
+                    data-portal-open-dialog="cloudflare-executable-dialog">Executar diagnóstico</button>
+        </form>
+    </footer>
 </section>
 <?php endif; ?>
 
@@ -130,12 +132,16 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
         <?= $icon('sliders') ?>
         <h2 id="cloudflare-binary-selection-title">Selecionar executável</h2>
     </header>
-    <div class="cloudflare-block cloudflare-binary-block">
-        <form id="cloudflare-select-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
-              data-cloudflare-binary-confirmation="cloudflare-use-binary-confirmation"
-              data-portal-pending="Selecionando cloudflared…">
-            <?php $cloudflareForm('use_binary', $cloudflareRevision); ?>
-            <input type="hidden" name="confirm" value="1">
+    <form id="cloudflare-discover-binary" method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form
+          data-portal-pending="Localizando executáveis…">
+        <?php $cloudflareForm('inspect_binary', $cloudflareRevision); ?>
+    </form>
+    <form class="cloudflare-action-form" id="cloudflare-select-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
+          data-cloudflare-binary-confirmation="cloudflare-use-binary-confirmation"
+          data-portal-pending="Selecionando cloudflared…">
+        <?php $cloudflareForm('use_binary', $cloudflareRevision); ?>
+        <input type="hidden" name="confirm" value="1">
+        <div class="form-fields">
             <label class="cloudflare-field">
                 <span>Versões disponíveis</span>
                 <select name="path" required<?= $selectable === [] ? ' disabled' : '' ?>>
@@ -154,18 +160,15 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
                     <?php endforeach; ?>
                 </select>
             </label>
-            <div class="cloudflare-binary-actions">
-                <button class="primary-button" id="cloudflare-select-binary-trigger" type="button" data-cloudflare-binary-confirmation-open="cloudflare-use-binary-confirmation"
-                        aria-haspopup="dialog" aria-controls="cloudflare-use-binary-confirmation"<?= $canChangeBinary && $selectable !== [] ? '' : ' disabled' ?>>Usar executável</button>
-            </div>
-        </form>
-        <form id="cloudflare-discover-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
-              data-portal-pending="Localizando executáveis…">
-            <?php $cloudflareForm('inspect_binary', $cloudflareRevision); ?>
-            <button class="primary-button cloudflare-secondary-button" type="submit">Localizar automaticamente</button>
-        </form>
-        <?php $renderBinaryOperation('use_binary', $selectionOperation); ?>
-    </div>
+        </div>
+        <footer class="form-footer">
+            <button class="primary-button cloudflare-secondary-button" id="cloudflare-discover-binary-trigger" type="submit"
+                    form="cloudflare-discover-binary">Localizar automaticamente</button>
+            <button class="primary-button" id="cloudflare-select-binary-trigger" type="button" data-cloudflare-binary-confirmation-open="cloudflare-use-binary-confirmation"
+                    aria-haspopup="dialog" aria-controls="cloudflare-use-binary-confirmation"<?= $canChangeBinary && $selectable !== [] ? '' : ' disabled' ?>>Usar executável</button>
+        </footer>
+    </form>
+    <?php $renderBinaryOperation('use_binary', $selectionOperation); ?>
     <details class="cloudflare-record" id="cloudflare-manual-binary"<?= empty($binaryInspection['path']) ? '' : ' open' ?>>
         <summary>Informar caminho manualmente</summary>
         <form class="cloudflare-action-form" id="cloudflare-inspect-manual-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
@@ -217,7 +220,7 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
         <div class="form-fields">
             <?php if ($installDirectory !== '') : ?>
                 <div>
-                    <p class="cloudflare-help">Pasta da instância</p>
+                    <p class="cloudflare-help">Diretório da instalação gerenciada</p>
                     <p class="cloudflare-binary-path"><?= $escape($installDirectory) ?></p>
                 </div>
             <?php endif; ?>

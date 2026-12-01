@@ -29,8 +29,8 @@ def test_supervisor_exposes_registered_services(tmp_path):
 def test_cloudflare_inventory_does_not_start_the_tunnel_service(tmp_path, monkeypatch):
     supervisor = Supervisor(tmp_path)
     executable = str(tmp_path / "cloudflared")
-    monkeypatch.setattr(installer, "system_cloudflared_paths", lambda: [executable])
-    monkeypatch.setattr(installer, "runtime_cloudflared_path", lambda selected: executable if selected == "cloudflared" else "")
+    monkeypatch.setattr(installer, "system_cloudflared_paths", lambda *, root: [executable])
+    monkeypatch.setattr(installer, "runtime_cloudflared_path", lambda selected, *, root: executable if selected == "cloudflared" else "")
 
     assert supervisor.handle("cloudflare-tunnel.executable-inventory", {}) == {"paths": [executable], "resolved": executable}
     assert supervisor.handle("status", {"service": "cloudflare-tunnel"})["state"] == "stopped"

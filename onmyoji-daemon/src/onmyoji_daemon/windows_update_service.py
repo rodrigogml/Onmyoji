@@ -69,14 +69,14 @@ def _error_status() -> WindowsUpdateServiceError:
 def _error_registration() -> WindowsUpdateServiceError:
     return WindowsUpdateServiceError(
         "service_registration_mismatch",
-        "O registro local do serviço não corresponde ao Serviço do Windows desta instância. Verifique o registro pelo setup no terminal.",
+        "O registro local do daemon não corresponde ao Serviço do Windows desta instância. Confira a instalação do serviço antes de atualizar.",
     )
 
 
 def _error_conflict() -> WindowsUpdateServiceError:
     return WindowsUpdateServiceError(
         "service_runtime_conflict",
-        "Há um supervisor em execução fora do serviço registrado. Verifique o daemon pelo setup no terminal.",
+        "Há um supervisor em execução fora do serviço registrado. Confira o processo ativo em Serviços > Daemon antes de atualizar.",
     )
 
 

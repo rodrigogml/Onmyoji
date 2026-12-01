@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("provision", "install-cloudflared", "update-cloudflared", "rollback-cloudflared"):
         operation = tunnel_sub.add_parser(action); operation.add_argument("--confirm", action="store_true"); operation.add_argument("--wait", action="store_true")
         if action in {"install-cloudflared", "update-cloudflared"}:
-            operation.add_argument("--install-directory"); operation.add_argument("--version"); operation.add_argument("--adopt", action="store_true")
+            operation.add_argument("--install-directory", help="pasta gerenciada da instância em state"); operation.add_argument("--version"); operation.add_argument("--adopt", action="store_true")
     operation = tunnel_sub.add_parser("operation-status"); operation.add_argument("operation_id")
     reuse = tunnel_sub.add_parser("use-cloudflared"); reuse.add_argument("--executable", required=True); reuse.add_argument("--confirm", action="store_true"); reuse.add_argument("--wait", action="store_true")
     migration = sub.add_parser("publication-migrate"); migration.add_argument("migration_action", choices=["inspect", "apply", "rollback"]); migration.add_argument("--confirm", action="store_true")

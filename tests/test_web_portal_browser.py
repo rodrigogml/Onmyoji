@@ -187,7 +187,7 @@ PORTAL_CHECK = r"""
     await evaluate("window.originalDialog.close()");
     const installPosition = "(() => {const {top, height} = document.querySelector('#cloudflare-executable-install').getBoundingClientRect(); return [top, height];})()";
     const installBefore = await evaluate(installPosition);
-    await evaluate("document.querySelector('#cloudflare-discover-binary').requestSubmit()");
+    await evaluate("document.querySelector('#cloudflare-discover-binary-trigger').click()");
     await waitFor(hasNotification('info', 'Localizando executáveis'), 'A busca não exibiu a notificação flutuante de progresso.');
     const installDuring = await evaluate(installPosition);
     if (installBefore.some((value, index) => Math.abs(value - installDuring[index]) > 1)) {
@@ -206,8 +206,26 @@ PORTAL_CHECK = r"""
     await command('Input.dispatchMouseEvent', {type:'mousePressed', ...closeWarning, button:'left', clickCount:1});
     await command('Input.dispatchMouseEvent', {type:'mouseReleased', ...closeWarning, button:'left', clickCount:1});
     await waitFor("!window.warningNotice.isConnected", 'O botão de fechar não dispensou o aviso.');
-    await evaluate("document.querySelector('#cloudflare-discover-binary').requestSubmit()");
+    await evaluate("document.querySelector('#cloudflare-discover-binary-trigger').click()");
     await waitFor(hasNotification('warning', 'A release oficial não pôde ser consultada no teste'), 'Uma nova verificação não voltou a informar o aviso descartado.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
+    if (!await evaluate(`(() => {
+        const panel = document.querySelector('#cloudflare-executable-selection');
+        const select = panel.querySelector('select[name=path]');
+        const discover = panel.querySelector('#cloudflare-discover-binary-trigger');
+        const use = panel.querySelector('#cloudflare-select-binary-trigger');
+        const panelBounds = panel.getBoundingClientRect();
+        const footer = use.closest('footer');
+        return footer && footer === discover.closest('footer') && document.querySelector('#cloudflare-run-executable-diagnostic').closest('footer')
+            && [select, discover, use].every(control => {
+                const bounds = control.getBoundingClientRect();
+                return bounds.width > 0 && bounds.left >= panelBounds.left - 1 && bounds.right <= panelBounds.right + 1;
+            }) && select.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 1
+            && document.documentElement.scrollWidth <= innerWidth;
+    })()`)) {
+        throw new Error('A aba Executável não acomodou os controles e os rodapés na largura compacta.');
+    }
+    await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
 
     await evaluate(`(() => {
         document.querySelector('#cloudflare-manual-binary').open = true;

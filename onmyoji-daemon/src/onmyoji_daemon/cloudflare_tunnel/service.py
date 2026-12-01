@@ -86,7 +86,7 @@ class TunnelService:
             return {"configured": False, "provisioned": False, "running": False, "connected": False, "ingress_ready": False,
                     "error_code": error.code, "last_error": str(error), "activated": self.activated}
         executable = str(settings.get("cloudflared_executable", "cloudflared"))
-        resolved = runtime_cloudflared_path(executable)
+        resolved = runtime_cloudflared_path(executable, root=self.root)
         with self.state_lock:
             process = self.process
             last_error, error_code = self.last_error, self.error_code
@@ -116,6 +116,9 @@ class TunnelService:
             with self.state_lock:
                 if self.process is not None and self.process.process is not None and self.process.process.poll() is None and self.running_identity == self._identity(settings):
                     return self.status()
+            executable = runtime_cloudflared_path(settings["cloudflared_executable"], root=self.root)
+            if not executable:
+                raise TunnelError("executable_missing", "Selecione um executável cloudflared disponível fora de configs.")
             token = self._client(settings).tunnel_token(settings["account_id"], settings["tunnel_id"])
             if self.closing.is_set():
                 return self.status()
@@ -123,7 +126,7 @@ class TunnelService:
                 previous, self.process = self.process, None
             if previous is not None:
                 previous.stop()
-            process = TunnelProcess(str(settings["cloudflared_executable"]), token)
+            process = TunnelProcess(executable, token)
             try:
                 process.start()
             except Exception:
@@ -160,14 +163,7 @@ class TunnelService:
 
         def activate(progress):
             progress("iniciando conector autorizado pelo Supervisor")
-            try:
-                return self._start_connector()
-            except TunnelError as error:
-                with self.state_lock:
-                    self.last_error, self.error_code = str(error), error.code
-                self.failed.set()
-                self.stopped.set()
-                raise
+            return self._start_with_recovery()
 
         if self.process is None or self.running_identity != self._identity(settings):
             return self.operations.start("activate", activate)
@@ -266,8 +262,9 @@ class TunnelService:
         except TunnelError as error:
             with self.state_lock:
                 self.last_error, self.error_code = str(error), error.code
-            self.failed.set()
-            self.stopped.set()
+            if error.code != "executable_missing":
+                self.failed.set()
+                self.stopped.set()
             raise
 
     def rpc(self, method: str, params: dict[str, Any]) -> Any:

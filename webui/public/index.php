@@ -126,13 +126,21 @@ if ($method === 'POST') {
             $settingsAction = true;
             refreshUpdate($root);
             $success = 'Consulta ao upstream concluída.';
-        } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume'], true)) {
+        } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume', 'update:restore-local', 'update:keep-backup'], true)) {
             $settingsAction = true;
             ignore_user_abort(true);
-            set_time_limit($localUpdate && PHP_OS_FAMILY === 'Windows' ? 600 : 90);
-            $success = $action === 'update:apply'
-                ? applyUpdate($root, $revision, $localUpdate)
-                : resumeUpdate($root, $revision, $localUpdate);
+            set_time_limit(600);
+            $preservation = $_POST['preservation'] ?? '';
+            $commitMessage = $_POST['commit_message'] ?? '';
+            if (!is_string($preservation) || !is_string($commitMessage)) {
+                throw new RuntimeException('Estratégia de preservação ou mensagem do commit inválida.');
+            }
+            $success = match ($action) {
+                'update:apply' => applyUpdate($root, $revision, $localUpdate, $preservation, $commitMessage),
+                'update:resume' => resumeUpdate($root, $revision, $localUpdate),
+                'update:restore-local' => resumeLocalUpdate($root, $revision),
+                'update:keep-backup' => keepLocalUpdateBackup($root, $revision),
+            };
         } elseif ($isPublicationSettings && str_starts_with($action, $section . ':')) {
             $operation = substr($action, strlen($section) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -304,6 +312,7 @@ switch ($section) {
     case 'git':
         $revision = $update['revision'];
         $recovery = $update['recovery'] ?? null;
+        $localRecovery = $update['localRecovery'] ?? null;
         $windowsUpdateDescription = PHP_OS_FAMILY === 'Windows'
             ? 'Se for preciso parar ou iniciar o daemon, o Windows poderá solicitar a confirmação do UAC na máquina que hospeda a interface. A elevação é usada pelo sc.exe. O Git e a migração usam a conta da Web UI.'
             : null;
@@ -325,10 +334,14 @@ switch ($section) {
                 ];
             }
         }
+        if (!empty($update['localChanges']) && ($update['status'] !== 'available' || isset($update['blocked']) || $recovery !== null)) {
+            $forms[] = ['id' => 'update:review-local', 'title' => 'Alterações locais', 'submit' => 'Revisar alterações',
+                        'description' => $update['blocked'] ?? null];
+        }
         if ($recovery !== null) {
             $recoveryMessage = $recovery['message'];
             if ($recovery['phase'] !== 'manual') {
-                if ($localUpdate) {
+                if (PHP_OS_FAMILY !== 'Windows' || $localUpdate) {
                     $forms[] = [
                         'id' => 'update:resume',
                         'title' => 'Retomada da atualização',
@@ -344,10 +357,21 @@ switch ($section) {
                 $updateNotice = ['kind' => $recovery['phase'] === 'manual' ? 'error' : 'pending', 'text' => $recoveryMessage];
             }
         }
+        if ($recovery === null && $localRecovery !== null) {
+            $updateNotice = ['kind' => $localRecovery['phase'] === 'restore' ? 'pending' : 'error', 'text' => $localRecovery['message']];
+            if (!empty($localRecovery['canRestore'])) {
+                $forms[] = ['id' => 'update:restore-local', 'title' => 'Restaurar alterações locais', 'submit' => 'Reaplicar alterações',
+                            'revision' => $localRecovery['revision']];
+            }
+            if (!empty($localRecovery['canKeep'])) {
+                $forms[] = ['id' => 'update:keep-backup', 'title' => 'Manter backup local', 'submit' => 'Guardar backup no Git',
+                            'revision' => $localRecovery['revision'], 'description' => 'Mantém as alterações guardadas numa referência Git local e encerra a recuperação desta atualização.'];
+            }
+        }
         $forms[] = ['id' => 'update:refresh', 'title' => 'Verificar atualizações', 'submit' => 'Consultar upstream'];
-        if ($recovery === null && isset($update['error']) && !($message['retry'] ?? false)) {
+        if ($recovery === null && $localRecovery === null && isset($update['error']) && !($message['retry'] ?? false)) {
             $updateNotice = ['kind' => 'error', 'text' => $update['error'], 'retry' => true];
-        } elseif ($recovery === null && isset($update['blocked'])) {
+        } elseif ($recovery === null && $localRecovery === null && isset($update['blocked'])) {
             $updateNotice = ['kind' => 'error', 'text' => $update['blocked']];
         }
         break;

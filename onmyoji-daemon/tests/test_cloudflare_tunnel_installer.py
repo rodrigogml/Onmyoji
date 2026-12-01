@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import io
+import json
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
@@ -11,7 +12,8 @@ from unittest.mock import Mock
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import TunnelConfiguration, TunnelError
-from onmyoji_daemon.cloudflare_tunnel.installer import CloudflaredInstaller, asset_name, inspect_cloudflared_directory, probe_cloudflared
+from onmyoji_daemon.cloudflare_tunnel.installer import CloudflaredInstaller, asset_name, ensure_cloudflared_outside_configs, inspect_cloudflared_directory, probe_cloudflared, runtime_cloudflared_path
+from onmyoji_daemon.state_layout import cloudflared_bin_path
 
 
 @pytest.fixture
@@ -55,7 +57,7 @@ def test_installer_uses_official_digest_tmp_staging_and_versioned_destination(in
     installer, config, release, binary = installed
     progress = []
     result = installer.install(True, progress=progress.append)
-    destination = config.path.parent / "bin" / "versions" / "2026.10.7" / "cloudflared.exe"
+    destination = cloudflared_bin_path(config.root) / "versions" / "2026.10.7" / "cloudflared.exe"
     assert Path(result["executable"]) == destination
     assert destination.read_bytes() == binary
     settings = config.settings()
@@ -120,15 +122,20 @@ def test_unwritable_directory_is_rejected_before_download(installed, monkeypatch
     assert config.settings() == before
 
 
-def test_install_directory_can_be_chosen_outside_instance(installed, tmp_path):
-    installer, config, release, binary = installed
-    nested = TunnelConfiguration(tmp_path / "instance", credentials=config.credentials)
-    nested.configure(config.settings())
-    installer.configuration = nested
-    outside = tmp_path / "tools"
-    result = installer.install(True, str(outside))
-    assert Path(result["executable"]).is_relative_to(outside)
-    assert nested.settings()["install_directory"] == str(outside)
+@pytest.mark.parametrize("relative", ["configs/daemon/services/cloudflare-tunnel/bin", "tools"])
+def test_install_rejects_other_locations_before_requesting_release(installed, tmp_path, monkeypatch, relative):
+    installer, config, _, _ = installed
+    release = Mock()
+    monkeypatch.setattr(installer, "_release", release)
+    directory = tmp_path / relative
+
+    with pytest.raises(TunnelError) as error:
+        installer.install(True, str(directory))
+
+    assert error.value.code == "invalid_install_directory"
+    assert not directory.exists()
+    assert config.settings()["cloudflared_executable"] == "cloudflared"
+    release.assert_not_called()
 
 
 def test_installer_requires_confirmation_without_network(installed, monkeypatch):
@@ -139,6 +146,47 @@ def test_installer_requires_confirmation_without_network(installed, monkeypatch)
         installer.install(False)
     assert captured.value.code == "confirmation_required"
     release.assert_not_called()
+
+
+def test_configs_binary_cannot_be_used_inspected_or_restored(tmp_path, monkeypatch):
+    config = TunnelConfiguration(tmp_path)
+    binary = config.path.parent / "custom" / "cloudflared.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"legacy")
+    binary.chmod(0o755)
+    config.path.write_text(f"schema_version = 1\nprevious_executable = {json.dumps(str(binary))}\n", encoding="utf-8")
+    installer = CloudflaredInstaller(config)
+    process = Mock(side_effect=AssertionError("O binário em configs não pode ser executado."))
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run", process)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.shutil.which", lambda _command: str(binary))
+
+    for operation in (lambda: installer.use_existing(True, binary),
+                      lambda: inspect_cloudflared_directory(binary.parent, root=tmp_path),
+                      lambda: config.configure_executable({"cloudflared_executable": str(binary)})):
+        with pytest.raises(TunnelError) as denied:
+            operation()
+        assert denied.value.code == "executable_in_configs"
+    with pytest.raises(TunnelError) as denied:
+        installer.rollback(True)
+    assert denied.value.code == "rollback_unavailable"
+    assert runtime_cloudflared_path("cloudflared", root=tmp_path) == ""
+    assert binary.read_bytes() == b"legacy"
+    process.assert_not_called()
+
+
+def test_cloudflared_alias_cannot_resolve_into_configs(tmp_path):
+    binary = tmp_path / "configs" / "cloudflared.exe"
+    binary.parent.mkdir()
+    binary.write_bytes(b"legacy")
+    alias = tmp_path / binary.name
+    try:
+        alias.symlink_to(binary)
+    except OSError:
+        pytest.skip("O ambiente não permite criar symlink.")
+
+    with pytest.raises(TunnelError) as denied:
+        ensure_cloudflared_outside_configs(tmp_path, alias)
+    assert denied.value.code == "executable_in_configs"
 
 
 def test_installer_requires_explicit_adoption_and_preserves_external_file(installed, tmp_path):
@@ -192,7 +240,7 @@ def test_execution_validation_failure_keeps_previous_reference(installed, monkey
 
 def test_installer_does_not_overwrite_existing_version(installed):
     installer, config, _, _ = installed
-    destination = config.path.parent / "bin" / "versions" / "2026.10.7" / "cloudflared.exe"
+    destination = cloudflared_bin_path(config.root) / "versions" / "2026.10.7" / "cloudflared.exe"
     destination.parent.mkdir(parents=True)
     destination.write_bytes(b"unmanaged binary")
     with pytest.raises(TunnelError) as captured:
@@ -215,7 +263,7 @@ def test_failed_config_commit_removes_only_new_version(installed, monkeypatch):
     monkeypatch.setattr(config, "configure_executable", Mock(side_effect=OSError("commit failed")))
     with pytest.raises(TunnelError):
         installer.install(True)
-    assert not (config.path.parent / "bin" / "versions" / "2026.10.7" / "cloudflared.exe").exists()
+    assert not (cloudflared_bin_path(config.root) / "versions" / "2026.10.7" / "cloudflared.exe").exists()
     assert config.path.read_bytes() == original
 
 
@@ -244,7 +292,7 @@ def test_failed_partial_final_copy_is_cleaned_without_changing_reference(install
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.shutil.copyfileobj", copy)
     with pytest.raises(TunnelError):
         installer.install(True)
-    assert not (config.path.parent / "bin" / "versions" / "2026.10.7" / "cloudflared.exe").exists()
+    assert not (cloudflared_bin_path(config.root) / "versions" / "2026.10.7" / "cloudflared.exe").exists()
     assert config.path.read_bytes() == original
 
 
@@ -377,7 +425,7 @@ def test_use_existing_from_empty_instance_changes_only_reference_without_vault_o
     settings = config.settings()
 
     assert result["executable"] == settings["cloudflared_executable"] == str(binary.resolve())
-    assert settings["install_directory"] == str(binary.parent) and settings["managed_version"] == settings["managed_digest"] == ""
+    assert settings["install_directory"] == settings["managed_version"] == settings["managed_digest"] == ""
     assert not config.is_configured(settings) and binary.read_bytes() == b"existing"
     credentials.password_exists.assert_not_called(); credentials.resolve.assert_not_called()
 

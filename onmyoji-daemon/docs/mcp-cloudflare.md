@@ -24,7 +24,7 @@ O `zone_id` informado na chamada tem precedência sobre o padrão do perfil. Nen
 
 ## Catálogo e túneis externos
 
-Em **Configurações > Integrações > Cloudflare > Executável**, use **Localizar automaticamente** para buscar o `cloudflared` no ambiente do daemon e na pasta gerenciada da instância. O seletor reúne instalações disponíveis, incluindo a versão gerenciada anterior quando presente. Para indicar outra instalação, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
+Em **Configurações > Integrações > Cloudflare > Executável**, use **Localizar automaticamente** para buscar o `cloudflared` no ambiente do daemon e na instalação gerenciada em `state/daemon/services/cloudflare-tunnel/bin/`. O seletor reúne as versões disponíveis, incluindo a versão gerenciada anterior quando presente. Para usar outra instalação fora de `configs/`, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
 
 As três abas usam notificações para responder às ações. A seleção e a instalação de executáveis mostram o impacto nos conectores na confirmação, antes de qualquer alteração. Se a consulta de andamento falhar, **Consultar novamente** consulta a operação já iniciada.
 

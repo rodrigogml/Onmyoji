@@ -25,7 +25,7 @@ def by_label(checks):
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(diagnostics, "runtime_python", lambda _root: tmp_path / "absent-python")
-    monkeypatch.setattr(diagnostics.shutil, "which", lambda _value: None)
+    monkeypatch.setattr(diagnostics, "runtime_cloudflared_path", lambda executable, *, root: executable if Path(executable).is_file() else "")
     monkeypatch.setattr(diagnostics, "endpoint", lambda _root: (_ for _ in ()).throw(FileNotFoundError()))
 
 

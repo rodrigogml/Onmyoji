@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import ssl
 import subprocess
 import time
@@ -22,6 +21,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qsl, urlsplit
 
+from .cloudflare_tunnel.installation_paths import relocated_cloudflared_path
+from .cloudflare_tunnel.installer import runtime_cloudflared_path
 from .config_publication import publish_instance_file
 from .rpc import call
 from .supervisor import endpoint
@@ -63,13 +64,13 @@ def _verify_forwarding(status: dict[str, Any]) -> None:
         raise MigrationError("Não foi possível validar HTTPS e encaminhamento do Gateway.") from error
 
 
-def _verify_cloudflared(executable: str) -> str:
+def _verify_cloudflared(executable: str, *, root: Path | None = None) -> str:
     """Confirma o executável legado antes de qualquer parada ou mudança remota.
 
     Lança ``MigrationError`` se o arquivo estiver ausente, sem permissão, não
     responder em dez segundos ou não se identificar como cloudflared.
     """
-    resolved = shutil.which(executable)
+    resolved = runtime_cloudflared_path(executable, root=root)
     if not resolved:
         raise MigrationError("Executável cloudflared ausente ou sem permissão; corrija-o antes da migração.")
     try:
@@ -98,7 +99,7 @@ class PublicationMigration:
                  token_provider: Callable[[dict[str, Any]], str] | None = None,
                  readiness_timeout: float = 45,
                  progress: Callable[[str], None] | None = None,
-                 executable_probe: Callable[[str], str] = _verify_cloudflared):
+                 executable_probe: Callable[[str], str] | None = None):
         self.root = root.resolve()
         self.source = self.root / "configs" / "daemon" / "services" / "mini-apps" / "tunnel.toml"
         self.destination = self.root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "tunnel.toml"
@@ -107,7 +108,10 @@ class PublicationMigration:
         self.client_factory, self.probe, self.process_alive = client_factory, probe, process_alive
         self.token_provider, self.readiness_timeout = token_provider, readiness_timeout
         self.progress = progress or (lambda _message: None)
-        self.executable_probe = executable_probe
+        self.executable_probe = executable_probe or self._probe_cloudflared
+
+    def _probe_cloudflared(self, executable: str) -> str:
+        return _verify_cloudflared(relocated_cloudflared_path(self.root, executable), root=self.root)
 
     def _rpc(self, method: str, params: dict[str, Any]) -> Any:
         host, port, token = endpoint(self.root)

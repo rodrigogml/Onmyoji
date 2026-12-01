@@ -9,12 +9,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
 
-LAYOUT_VERSION = 2
-SETUP_VERSION = "2026.12.01.1"
+LAYOUT_VERSION = 3
+SETUP_VERSION = "2026.12.01.2"
 
 
 class StateLayoutError(RuntimeError):
@@ -39,6 +40,14 @@ def telegram_state_path(root: Path) -> Path:
 
 def cloudflare_tunnel_state_path(root: Path) -> Path:
     return state_path(root, "daemon", "services", "cloudflare-tunnel")
+
+
+def cloudflared_bin_path(root: Path) -> Path:
+    return cloudflare_tunnel_state_path(root) / "bin"
+
+
+def legacy_cloudflared_bin_path(root: Path) -> Path:
+    return root.resolve() / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "bin"
 
 
 def _read_version(root: Path) -> dict:
@@ -94,6 +103,28 @@ def _move(source: Path, destination: Path) -> bool:
     return True
 
 
+def _move_cloudflared(root: Path) -> bool:
+    source, destination = legacy_cloudflared_bin_path(root), cloudflared_bin_path(root)
+    try:
+        if not os.path.lexists(source):
+            return False
+        for path in (source, destination, *source.parents, *destination.parents):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise StateLayoutError(f"A migração do cloudflared exige um diretório regular: {path}.")
+        for path in source.rglob("*"):
+            info = path.lstat()
+            if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise StateLayoutError(f"A instalação legada do cloudflared contém um caminho que não pode ser migrado: {path}.")
+        return _move(source, destination)
+    except OSError as error:
+        raise StateLayoutError("Não foi possível verificar os diretórios da instalação legada do cloudflared.") from error
+
+
 def migrate(root: Path) -> list[str]:
     """Aplica a versão atual do layout sem descartar estado legado.
 
@@ -123,11 +154,14 @@ def migrate(root: Path) -> list[str]:
         (root / "configs" / "mcp" / "email" / "submissions.sqlite3-wal", state_path(root, "mcp", "email", "submissions.sqlite3-wal")),
         (root / "configs" / "mcp" / "email" / "submissions.sqlite3-shm", state_path(root, "mcp", "email", "submissions.sqlite3-shm")),
     )
-    moves = (legacy_moves if version < 1 else ()) + (
+    tunnel_operations_move = (
         (root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "operations.json",
          cloudflare_tunnel_state_path(root) / "operations.json"),
     )
+    moves = (legacy_moves if version < 1 else ()) + (tunnel_operations_move if version < 2 else ())
     moved = [str(source.relative_to(root)) for source, destination in moves if _move(source, destination)]
+    if _move_cloudflared(root):
+        moved.append(str(legacy_cloudflared_bin_path(root).relative_to(root)))
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

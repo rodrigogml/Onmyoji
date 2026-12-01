@@ -89,7 +89,7 @@ def test_invalid_executable_prevents_legacy_stop_and_remote_cutover(tmp_path):
 
 
 def test_executable_probe_requires_cloudflared_version_without_echoing_output(monkeypatch):
-    monkeypatch.setattr(migration_module.shutil, "which", lambda _executable: "/tools/cloudflared")
+    monkeypatch.setattr(migration_module, "runtime_cloudflared_path", lambda _executable, *, root: "/tools/cloudflared")
     commands = []
     def run(command, **kwargs):
         commands.append((command, kwargs))
@@ -107,7 +107,7 @@ def test_executable_probe_requires_cloudflared_version_without_echoing_output(mo
 
 @pytest.mark.parametrize("failure", [PermissionError("private-token"), migration_module.subprocess.TimeoutExpired("private-token", 10)])
 def test_executable_probe_sanitizes_execution_failure(monkeypatch, failure):
-    monkeypatch.setattr(migration_module.shutil, "which", lambda _executable: "/tools/cloudflared")
+    monkeypatch.setattr(migration_module, "runtime_cloudflared_path", lambda _executable, *, root: "/tools/cloudflared")
     def run(*_args, **_kwargs):
         raise failure
     monkeypatch.setattr(migration_module.subprocess, "run", run)
@@ -117,7 +117,7 @@ def test_executable_probe_sanitizes_execution_failure(monkeypatch, failure):
 
 
 def test_executable_probe_rejects_missing_binary_before_execution(monkeypatch):
-    monkeypatch.setattr(migration_module.shutil, "which", lambda _executable: None)
+    monkeypatch.setattr(migration_module, "runtime_cloudflared_path", lambda _executable, *, root: "")
     with pytest.raises(MigrationError, match="ausente"):
         migration_module._verify_cloudflared("missing")
 

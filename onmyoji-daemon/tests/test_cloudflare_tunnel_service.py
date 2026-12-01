@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import socket
 import subprocess
@@ -15,6 +16,7 @@ import pytest
 from onmyoji_daemon.cloudflare_tunnel import TunnelError, TunnelService
 from onmyoji_daemon.mcp.credentials import CredentialError
 from onmyoji_daemon.rpc import call
+from onmyoji_daemon.state_layout import cloudflared_bin_path
 
 
 def wait_operation(service, operation):
@@ -59,8 +61,13 @@ def service(tmp_path, monkeypatch):
     ca = tmp_path / "configs" / "gateway" / "ca.pem"
     ca.parent.mkdir(parents=True)
     ca.write_text("ca", encoding="utf-8")
+    binary = tmp_path / "test-tools" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    binary.parent.mkdir()
+    binary.write_bytes(b"installed")
+    binary.chmod(0o755)
     result.configuration.configure({"account_id": "account", "zone_id": "zone", "hostname": "gateway.example.com", "tunnel_id": "existing",
-                                    "credential_profile": "vault", "credential_entry_path": "APIs/Tunnel", "gateway_url": "https://localhost:39390", "ca_file": str(ca)})
+                                    "credential_profile": "vault", "credential_entry_path": "APIs/Tunnel", "gateway_url": "https://localhost:39390",
+                                    "ca_file": str(ca), "cloudflared_executable": str(binary)})
     client = Mock()
     client.tunnel_token.return_value = "runtime-private"
     client.create_tunnel.return_value = {"id": "created"}
@@ -77,6 +84,28 @@ def confirm_existing_origin(service, ca):
 
 def activate(service, ca):
     return service.rpc("cloudflare-tunnel.activate", {"gateway_url": "https://localhost:39390", "ca_file": str(ca)})
+
+
+def test_disabled_legacy_binary_keeps_administration_available(service):
+    tunnel, _, client, ca = service
+    confirm_existing_origin(tunnel, ca)
+    legacy = tunnel.configuration.path.parent / "custom" / "cloudflared.exe"
+    legacy.parent.mkdir()
+    legacy.write_bytes(b"legacy")
+    legacy.chmod(0o755)
+    path = tunnel.configuration.path
+    original = path.read_text(encoding="utf-8")
+    lines = [line for line in original.splitlines() if not line.startswith("cloudflared_executable =")]
+    lines.append(f"cloudflared_executable = {json.dumps(str(legacy))}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    result = wait_operation(tunnel, activate(tunnel, ca))
+
+    assert result["state"] == "failed" and result["error_code"] == "executable_missing"
+    assert not tunnel.status()["cloudflared_available"]
+    assert not tunnel.failed.is_set() and not tunnel.stopped.is_set()
+    assert not FakeProcess.instances
+    client.tunnel_token.assert_not_called()
 
 
 def test_wrapper_is_administratively_ready_without_configuration(tmp_path):
@@ -131,8 +160,10 @@ def test_install_before_tunnel_configuration_is_available_and_does_not_start_con
     resolver.password_exists.side_effect = AssertionError("Instalação não requer cofre.")
     resolver.resolve.side_effect = AssertionError("Instalação não resolve token.")
     service = TunnelService(tmp_path, tmp_path / "configs" / "tunnel", resolver)
-    binary = tmp_path / "configs" / "tunnel" / "cloudflared.exe"
+    binary = cloudflared_bin_path(tmp_path) / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    binary.parent.mkdir(parents=True)
     binary.write_bytes(b"installed")
+    binary.chmod(0o755)
     ca = tmp_path / "configs" / "gateway-ca.pem"; ca.write_text("ca", encoding="utf-8")
     installer = Mock()
     def install(*_args):

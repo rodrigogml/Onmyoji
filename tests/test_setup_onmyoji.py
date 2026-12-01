@@ -109,25 +109,103 @@ class SystemSetupTests(unittest.TestCase):
         self.assertIn("Publicação externa", [call.args[0] for call in screen.call_args_list])
         self.assertIn("Próximo passo: Abra W e selecione uma entrada KeePass.", output.getvalue())
 
-    def test_publication_installer_asks_for_directory_and_uses_async_wait(self) -> None:
+    def test_publication_installer_defaults_to_managed_state_directory_and_uses_async_wait(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); project = root / "onmyoji-daemon"; project.mkdir()
             (project / "setupDaemon.py").write_text("", encoding="utf-8")
             manifest = root / "configs" / "daemon" / "daemon.toml"; manifest.parent.mkdir(parents=True); manifest.write_text("", encoding="utf-8")
-            selected = str(root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "custom-bin")
-            answers = iter(["p", "3", selected, "s", "x", "x"])
+            selected = str(root / "state" / "daemon" / "services" / "cloudflare-tunnel" / "bin")
+            answers = iter(["p", "3", "", "s", "x", "x"])
             completed = subprocess.CompletedProcess([], 0, stdout='{"state": "running"}', stderr="")
             with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)) as prompt, patch.object(MODULE, "screen"), patch.object(MODULE, "flow_choice", return_value="Instalar"), patch.object(MODULE.subprocess, "run", return_value=completed) as run, patch.object(MODULE, "configure_mcp_password_reference") as credentials, patch.object(MODULE, "inspect_cloudflared_directory", create=True, return_value={"candidates": [], "errors": [], "latest_version": None, "latest_error": "consulta indisponível", "update_available": None}):
                 MODULE.daemon_menu(root)
             credentials.assert_not_called()
             self.assertFalse((manifest.parent / "services" / "cloudflare-tunnel" / "tunnel.toml").exists())
             prompts = [call.args[0] for call in prompt.call_args_list]
-            self.assertTrue(any(label.startswith("Diretório de instalação [") for label in prompts))
+            self.assertIn(f"Caminho ou pasta do executável [{selected}]: ", prompts)
         installs = [call.args[0] for call in run.call_args_list if "install-cloudflared" in call.args[0]]
         self.assertEqual(len(installs), 1)
         self.assertIn("--wait", installs[0])
         self.assertIn("--confirm", installs[0])
         self.assertEqual(installs[0][installs[0].index("--install-directory") + 1], selected)
+
+    def test_publication_installer_never_searches_legacy_config_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = root / "onmyoji-daemon"
+            project.mkdir()
+            (project / "setupDaemon.py").touch()
+            service_config = root / "configs/daemon/services/cloudflare-tunnel"
+            service_config.mkdir(parents=True)
+            (root / "configs/daemon/daemon.toml").touch()
+            legacy = service_config / "bin"
+            legacy.mkdir()
+            executable = legacy / "cloudflared.exe"
+            executable.write_bytes(b"executavel anterior")
+            (service_config / "tunnel.toml").write_text(
+                f"schema_version = 1\ninstall_directory = {json.dumps(str(legacy))}\n"
+                f"cloudflared_executable = {json.dumps(str(executable))}\nmanaged_version = \"2026.9.1\"\n",
+                encoding="utf-8",
+            )
+            managed = root / "state/daemon/services/cloudflare-tunnel/bin"
+            answers = iter(["p", "3", "", "n", "3", str(legacy), "x", "x"])
+            inspection = {"candidates": [], "errors": [], "latest_version": "2026.10.7"}
+            completed = subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
+            with (
+                patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)),
+                patch.object(MODULE, "screen"),
+                patch.object(MODULE, "flow_choice", return_value="Instalar"),
+                patch.object(MODULE, "inspect_cloudflared_directory", return_value=inspection) as inspect,
+                patch.object(MODULE.subprocess, "run", return_value=completed) as run,
+            ):
+                MODULE.daemon_menu(root)
+            self.assertEqual(inspect.call_count, 1)
+            self.assertEqual(inspect.call_args.args[0], str(managed))
+            self.assertEqual(inspect.call_args.kwargs["root"], root)
+            self.assertEqual(executable.read_bytes(), b"executavel anterior")
+            self.assertFalse(managed.exists())
+            self.assertFalse(any(
+                any(action in call.args[0] for action in ("--version", "start", "use-cloudflared", "install-cloudflared"))
+                for call in run.call_args_list
+            ))
+
+    def test_publication_installer_reuses_managed_binary_after_state_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = root / "onmyoji-daemon"
+            project.mkdir()
+            (project / "setupDaemon.py").touch()
+            service_config = root / "configs/daemon/services/cloudflare-tunnel"
+            relative_binary = Path("versions/2026.9.1/cloudflared.exe")
+            legacy = service_config / "bin" / relative_binary
+            legacy.parent.mkdir(parents=True)
+            legacy.write_bytes(b"executavel anterior")
+            (root / "configs/daemon/daemon.toml").touch()
+            (service_config / "tunnel.toml").write_text(
+                f"schema_version = 1\ncloudflared_executable = {json.dumps(str(legacy))}\n"
+                'managed_version = "2026.9.1"\n',
+                encoding="utf-8",
+            )
+            migrated, message = MODULE.verify_state_layout(root)
+            self.assertTrue(migrated, message)
+            managed = root / "state/daemon/services/cloudflare-tunnel/bin"
+            active = managed / relative_binary
+            answers = iter(["p", "3", "", "x", "x"])
+            inspection = {"candidates": [{"executable": str(active), "version": "2026.9.1"}], "errors": []}
+            completed = subprocess.CompletedProcess([], 0, stdout='{"state": "running"}', stderr="")
+            with (
+                patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)),
+                patch.object(MODULE, "screen"),
+                patch.object(MODULE, "flow_choice", side_effect=["Instalar", "Usar o executável existente"]),
+                patch.object(MODULE, "inspect_cloudflared_directory", return_value=inspection) as inspect,
+                patch.object(MODULE.subprocess, "run", return_value=completed) as run,
+            ):
+                MODULE.daemon_menu(root)
+            self.assertEqual(inspect.call_args.args, (str(managed), str(active)))
+            self.assertEqual(active.read_bytes(), b"executavel anterior")
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertTrue(any("use-cloudflared" in command and str(active) in command for command in commands))
+            self.assertFalse(any("install-cloudflared" in command for command in commands))
 
     def test_publication_installer_reuses_existing_binary_when_current_outdated_or_latest_is_unavailable(self) -> None:
         for latest, update_available, latest_error in (("2026.9.1", False, None), ("2026.10.7", True, None), (None, None, "consulta oficial indisponível")):
@@ -195,7 +273,8 @@ class SystemSetupTests(unittest.TestCase):
             installations = [command for command in commands if "install-cloudflared" in command or "update-cloudflared" in command]
             self.assertEqual(len(installations), 1)
             self.assertEqual(installations[0][installations[0].index("--version") + 1], "2026.10.7")
-            self.assertEqual(installations[0][installations[0].index("--install-directory") + 1], str(folder))
+            managed = root / "state" / "daemon" / "services" / "cloudflare-tunnel" / "bin"
+            self.assertEqual(installations[0][installations[0].index("--install-directory") + 1], str(managed))
             self.assertFalse(any("use-cloudflared" in command for command in commands))
             self.assertEqual(executable.read_bytes(), b"existing executable")
             self.assertLess(events.index("inspect"), next(index for index, value in enumerate(events) if value.startswith("Baixar e instalar")))
@@ -288,7 +367,7 @@ class SystemSetupTests(unittest.TestCase):
             root = Path(temporary); project = root / "onmyoji-daemon"; project.mkdir()
             (project / "setupDaemon.py").write_text("", encoding="utf-8")
             manifest = root / "configs" / "daemon" / "daemon.toml"; manifest.parent.mkdir(parents=True); manifest.write_text("", encoding="utf-8")
-            selected = str(root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "bin")
+            selected = str(root / "state" / "daemon" / "services" / "cloudflare-tunnel" / "bin")
             answers = iter(["p", "3", selected, "s", "x", "x"])
             def execute(arguments, **_kwargs):
                 response = {"state": "failed", "last_error": "O runtime não possui a dependência necessária."} if arguments[-2:] == ["start", "cloudflare-tunnel"] else []
@@ -300,6 +379,38 @@ class SystemSetupTests(unittest.TestCase):
         self.assertTrue(any(command[-2:] == ["start", "cloudflare-tunnel"] for command in commands))
         self.assertFalse(any("install-cloudflared" in command for command in commands))
         self.assertIn("O runtime não possui a dependência necessária.", output.getvalue())
+
+    def test_publication_provision_refuses_to_probe_cloudflared_from_configs_on_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = root / "onmyoji-daemon"
+            project.mkdir()
+            (project / "setupDaemon.py").touch()
+            service_config = root / "configs/daemon/services/cloudflare-tunnel"
+            service_config.mkdir(parents=True)
+            (root / "configs/daemon/daemon.toml").touch()
+            (service_config / "tunnel.toml").write_text(
+                f'schema_version = 1\naccount_id = "{"a" * 32}"\nzone_id = "{"b" * 32}"\n'
+                'hostname = "tsuki.example.com"\ncredential_profile = "principal"\n'
+                'credential_entry_path = "Tsuki/Serviço/CloudflareTunnel:APIToken"\n',
+                encoding="utf-8",
+            )
+            legacy = service_config / "cloudflared"
+            legacy.write_bytes(b"executavel anterior")
+            answers = iter(["p", "4", "x", "x", "x"])
+            completed = subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
+            with (
+                patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)),
+                patch.object(MODULE, "screen"),
+                patch.object(MODULE.shutil, "which", side_effect=lambda value: str(legacy) if value == "cloudflared" else None),
+                patch.object(MODULE.subprocess, "run", return_value=completed) as run,
+            ):
+                MODULE.daemon_menu(root)
+            self.assertFalse(any(
+                any(action in call.args[0] for action in ("--version", "start", "provision"))
+                for call in run.call_args_list
+            ))
+            self.assertEqual(legacy.read_bytes(), b"executavel anterior")
 
     def test_publication_provision_waits_for_origin_confirmation_and_does_not_send_after_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -315,7 +426,7 @@ class SystemSetupTests(unittest.TestCase):
                 response = {"activated": False, "ca_file": ""} if arguments[-2:] == ["cloudflare-tunnel", "status"] else {"state": "running"}
                 return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(response), stderr="")
             output = io.StringIO()
-            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)), patch.object(MODULE, "screen"), patch.object(MODULE.shutil, "which", return_value="cloudflared"), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE.time, "monotonic", side_effect=[100, 100, 111]), patch.object(MODULE.time, "sleep"), patch.object(MODULE.sys, "stdout", output):
+            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)), patch.object(MODULE, "screen"), patch.object(MODULE, "runtime_cloudflared_path", return_value=str(root / "tools" / "cloudflared")), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE.time, "monotonic", side_effect=[100, 100, 111]), patch.object(MODULE.time, "sleep"), patch.object(MODULE.sys, "stdout", output):
                 MODULE.daemon_menu(root)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertTrue(any(command[-2:] == ["start", "gateway"] for command in commands))
@@ -362,7 +473,7 @@ class SystemSetupTests(unittest.TestCase):
                     response = {"state": "running"}
                 return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(response), stderr="")
             output = io.StringIO()
-            with patch.object(MODULE, "prompt", side_effect=ask), patch.object(MODULE, "screen"), patch.object(MODULE.shutil, "which", return_value="cloudflared"), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE.sys, "stdout", output):
+            with patch.object(MODULE, "prompt", side_effect=ask), patch.object(MODULE, "screen"), patch.object(MODULE, "runtime_cloudflared_path", return_value=str(root / "tools" / "cloudflared")), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE.sys, "stdout", output):
                 MODULE.daemon_menu(root)
             commands = [call.args[0] for call in run.call_args_list]
             adoption = [command for command in commands if "adopt-publication" in command]
@@ -397,7 +508,7 @@ class SystemSetupTests(unittest.TestCase):
                     else:
                         response = {"state": "running"}
                     return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(response), stderr="")
-                with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)), patch.object(MODULE, "screen"), patch.object(MODULE.shutil, "which", return_value="cloudflared"), patch.object(MODULE.subprocess, "run", side_effect=execute) as run:
+                with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)), patch.object(MODULE, "screen"), patch.object(MODULE, "runtime_cloudflared_path", return_value=str(root / "tools" / "cloudflared")), patch.object(MODULE.subprocess, "run", side_effect=execute) as run:
                     MODULE.daemon_menu(root)
                 commands = [call.args[0] for call in run.call_args_list]
                 self.assertTrue(any("inspect-publication" in command for command in commands))
@@ -420,7 +531,7 @@ class SystemSetupTests(unittest.TestCase):
                 response = {"activated": True, "ca_file": str(root / "gateway-ca.pem")} if arguments[-2:] == ["cloudflare-tunnel", "status"] else {"state": "running"}
                 return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(response), stderr="")
             output = io.StringIO()
-            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)) as prompts, patch.object(MODULE, "screen"), patch.object(MODULE.shutil, "which", return_value="cloudflared"), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE.sys, "stdout", output):
+            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)) as prompts, patch.object(MODULE, "screen"), patch.object(MODULE, "runtime_cloudflared_path", return_value=str(root / "tools" / "cloudflared")), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE.sys, "stdout", output):
                 MODULE.daemon_menu(root)
             commands = [call.args[0] for call in run.call_args_list]
             self.assertFalse(any(action in command for command in commands for action in ("adopt-publication", "provision")))
@@ -536,7 +647,7 @@ class SystemSetupTests(unittest.TestCase):
                 else:
                     response = {"state": "running"}
                 return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(response), stderr="")
-            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)) as prompts, patch.object(MODULE, "screen") as screens, patch.object(MODULE, "configure_mcp_password_reference", return_value=("principal", "Tsuki/Serviço/CloudflareTunnel:APIToken")), patch.object(MODULE.shutil, "which", return_value="cloudflared"), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE, "diagnose_publication", return_value=[{"state": "ok", "label": "Conexão", "detail": "Pronta"}]) as diagnose:
+            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)) as prompts, patch.object(MODULE, "screen") as screens, patch.object(MODULE, "configure_mcp_password_reference", return_value=("principal", "Tsuki/Serviço/CloudflareTunnel:APIToken")), patch.object(MODULE, "runtime_cloudflared_path", return_value=str(root / "tools" / "cloudflared")), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE, "diagnose_publication", return_value=[{"state": "ok", "label": "Conexão", "detail": "Pronta"}]) as diagnose:
                 MODULE.daemon_menu(root)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertTrue(any(command[-2:] == ["start", "gateway"] for command in commands))
@@ -577,7 +688,7 @@ class SystemSetupTests(unittest.TestCase):
                 else:
                     response = {"state": "running"}
                 return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(response), stderr="")
-            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)), patch.object(MODULE, "screen"), patch.object(MODULE, "configure_mcp_password_reference", return_value=("principal", "Tsuki/Serviço/CloudflareTunnel:APIToken")), patch.object(MODULE.shutil, "which", return_value="cloudflared"), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE, "diagnose_publication") as diagnose:
+            with patch.object(MODULE, "prompt", side_effect=lambda _label: next(answers)), patch.object(MODULE, "screen"), patch.object(MODULE, "configure_mcp_password_reference", return_value=("principal", "Tsuki/Serviço/CloudflareTunnel:APIToken")), patch.object(MODULE, "runtime_cloudflared_path", return_value=str(root / "tools" / "cloudflared")), patch.object(MODULE.subprocess, "run", side_effect=execute) as run, patch.object(MODULE, "diagnose_publication") as diagnose:
                 MODULE.daemon_menu(root)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertTrue(any("configure" in command for command in commands))

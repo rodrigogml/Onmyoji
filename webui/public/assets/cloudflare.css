@@ -94,25 +94,6 @@
     grid-column: 1 / -1;
 }
 
-.cloudflare-binary-heading {
-    flex-wrap: wrap;
-}
-
-.cloudflare-binary-heading form {
-    margin-left: auto;
-}
-
-.cloudflare-binary-block > * + * {
-    margin-top: 0.75rem;
-}
-
-#cloudflare-select-binary {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: 0.65rem;
-}
-
 .cloudflare-binary-path {
     margin: 0.25rem 0 0;
     color: var(--text);
@@ -172,16 +153,6 @@
 
 .cloudflare-diagnostic-state:is([data-check-state="failed"], [data-check-state="error"]) {
     color: var(--red);
-}
-
-@media (max-width: 540px) {
-    #cloudflare-select-binary {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .cloudflare-binary-heading form {
-        margin-left: 0;
-    }
 }
 
 .cloudflare-fields {

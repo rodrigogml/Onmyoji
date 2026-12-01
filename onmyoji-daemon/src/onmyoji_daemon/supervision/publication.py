@@ -1,12 +1,10 @@
 """Reconciliação de listeners autenticados pelos processos conhecidos do Daemon."""
 from __future__ import annotations
 
-import shutil
 import socket
 import ssl
 import threading
 import time
-import tomllib
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -16,6 +14,7 @@ from ..gateway.exception import GatewayError
 from ..gateway.repository import validate_prefix, validate_target
 from ..cloudflare_tunnel.configuration import TunnelConfiguration, TunnelDefinition
 from ..cloudflare_tunnel.exception import TunnelError
+from ..cloudflare_tunnel.installer import runtime_cloudflared_path
 
 
 class PublicationCoordinator:
@@ -52,17 +51,16 @@ class PublicationCoordinator:
             self.confirmations.pop(owner, None)
 
     def _offline_tunnel(self) -> dict[str, Any]:
-        path = self.root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "tunnel.toml"
         try:
-            settings = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            settings = TunnelConfiguration(self.root).settings()
+        except TunnelError:
             settings = {}
         executable = str(settings.get("cloudflared_executable") or "cloudflared")
         configured = type(settings.get("schema_version")) is int and settings["schema_version"] == 1 and TunnelConfiguration.is_configured(settings)
         return {"configured": configured, "provisioned": configured and bool(settings.get("tunnel_id")),
                 "hostname": settings.get("hostname"), "running": False, "connected": False,
                 "publication_scope": settings.get("publication_scope", "gateway"),
-                "cloudflared_available": bool(shutil.which(executable) or Path(executable).is_file())}
+                "cloudflared_available": bool(runtime_cloudflared_path(executable, root=self.root))}
 
     def validate_description(self, owner: str, description: dict) -> dict:
         """Restringe a declaração ao contrato HTTP autorizado no ServiceSpec.

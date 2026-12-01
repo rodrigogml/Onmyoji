@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from onmyoji_daemon import state_layout
-from onmyoji_daemon.state_layout import StateLayoutError, cloudflare_tunnel_state_path, migrate
+from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
+from onmyoji_daemon.state_layout import LAYOUT_VERSION, StateLayoutError, cloudflare_tunnel_state_path, cloudflared_bin_path, legacy_cloudflared_bin_path, migrate
 
 
 def test_migrate_moves_legacy_operational_state_without_leaving_legacy_files(tmp_path: Path):
@@ -26,7 +27,7 @@ def test_migrate_moves_legacy_operational_state_without_leaving_legacy_files(tmp
     assert not legacy.exists() and not runtime.exists() and not skills.exists()
     assert (tmp_path / "state/daemon/services/telegram/gateway.sqlite3").read_bytes() == b"sqlite"
     assert (tmp_path / "state/daemon/runtime/endpoint.json").read_text(encoding="utf-8") == "{}"
-    assert json.loads((tmp_path / "state/onmyoji-state.json").read_text(encoding="utf-8"))["layout_version"] == 2
+    assert json.loads((tmp_path / "state/onmyoji-state.json").read_text(encoding="utf-8"))["layout_version"] == LAYOUT_VERSION
     assert migrate(tmp_path) == []
 
 
@@ -80,7 +81,7 @@ def test_migrate_preserves_tunnel_operations_and_configuration(tmp_path: Path, p
     assert destination.read_bytes() == history
     assert not source.exists()
     assert configuration.read_bytes() == settings
-    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 2
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == LAYOUT_VERSION
     assert migrate(tmp_path) == []
     assert destination.read_bytes() == history
 
@@ -100,7 +101,68 @@ def test_migrate_version_one_does_not_repeat_legacy_moves(tmp_path: Path):
 
     assert legacy.read_bytes() == b"legacy"
     assert current.read_bytes() == b"current"
-    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 2
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == LAYOUT_VERSION
+
+
+@pytest.mark.parametrize("config_stashed", [False, True])
+def test_migrate_cloudflared_versions_and_restore_legacy_references(tmp_path, config_stashed):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 2}', encoding="utf-8")
+    legacy = legacy_cloudflared_bin_path(tmp_path)
+    active = legacy / "versions/2026.11.2/cloudflared.exe"
+    previous = legacy / "versions/2026.11.1/cloudflared.exe"
+    for path in (active, previous):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(path.parent.name.encode())
+    old_operations = legacy.parent / "operations.json"
+    old_operations.write_bytes(b"legacy operations")
+    current_operations = cloudflare_tunnel_state_path(tmp_path) / "operations.json"
+    current_operations.parent.mkdir(parents=True)
+    current_operations.write_bytes(b"current operations")
+    config = TunnelConfiguration(tmp_path)
+    content = {
+        "schema_version": 1, "cloudflared_executable": str(active), "previous_executable": str(previous),
+        "install_directory": str(legacy), "managed_version": "2026.11.2", "previous_version": "2026.11.1",
+    }
+    original = "\r\n".join(f"{key} = {json.dumps(value)}" for key, value in content.items()).encode()
+    if not config_stashed:
+        config.path.write_bytes(original)
+        assert config.settings()["cloudflared_executable"] == str(active)
+
+    assert migrate(tmp_path) == [str(legacy.relative_to(tmp_path))]
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 3
+    assert not legacy.exists()
+    assert old_operations.read_bytes() == b"legacy operations"
+    assert current_operations.read_bytes() == b"current operations"
+    if config_stashed:
+        assert not config.path.exists()
+        config.path.write_bytes(original)
+
+    destination = cloudflared_bin_path(tmp_path)
+    settings = config.settings()
+    for key, path in (("cloudflared_executable", active), ("previous_executable", previous)):
+        moved = destination / path.relative_to(legacy)
+        assert settings[key] == str(moved)
+        assert moved.read_bytes() == path.parent.name.encode()
+    assert settings["install_directory"] == str(destination)
+    assert settings["managed_version"] == "2026.11.2" and settings["previous_version"] == "2026.11.1"
+    assert config.path.read_bytes() == original
+    assert migrate(tmp_path) == []
+
+
+def test_migrate_preserves_cloudflared_directories_on_collision(tmp_path):
+    legacy, destination = legacy_cloudflared_bin_path(tmp_path), cloudflared_bin_path(tmp_path)
+    for directory, content in ((legacy, b"legacy"), (destination, b"current")):
+        directory.mkdir(parents=True)
+        (directory / "cloudflared.exe").write_bytes(content)
+
+    with pytest.raises(StateLayoutError, match="preservou os dois caminhos"):
+        migrate(tmp_path)
+
+    assert (legacy / "cloudflared.exe").read_bytes() == b"legacy"
+    assert (destination / "cloudflared.exe").read_bytes() == b"current"
+    assert not state_layout.version_path(tmp_path).exists()
 
 
 def test_migrate_tunnel_operations_refuses_conflicting_destination(tmp_path: Path):
