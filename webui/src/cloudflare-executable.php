@@ -33,6 +33,7 @@ $runningConnectors = array_column(array_filter(
     $cloudflareState['management']['tunnels'] ?? [],
     static fn (array $tunnel): bool => ($tunnel['running'] ?? false) === true,
 ), 'name');
+$integratedConnectorRunning = ($cloudflareState['tunnel']['running'] ?? false) === true;
 $selectionOperation = $cloudflareResults['use_binary'] ?? [];
 $installationOperation = $cloudflareResults['install_binary'] ?? [];
 $binaryBusy = in_array($selectionOperation['state'] ?? '', ['queued', 'running'], true)
@@ -41,18 +42,46 @@ $canChangeBinary = $cloudflareRevision !== '' && !$binaryBusy;
 $wantBinaryFragment = static fn (string $name): bool => ($cloudflareFragments ?? null) === null
     || in_array('cloudflare-executable-' . $name, $cloudflareFragments, true);
 
-$renderBinaryOperation = static function (string $action, array $operation, string $title) use (
-    $binaryUrl, $cloudflareRevision, $cloudflareForm, $cloudflareNotify, $cloudflareFragments, $escape
+$renderBinaryConfirmation = static function (
+    string $id, string $form, string $title, string $confirm, string $description, bool $includeCandidate = false,
+) use ($runningConnectors, $integratedConnectorRunning, $escape, $icon): void { ?>
+    <dialog class="cloudflare-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id) ?>-title">
+        <header class="panel-header">
+            <?= $icon('terminal') ?>
+            <h2 id="<?= $escape($id) ?>-title"><?= $escape($title) ?></h2>
+        </header>
+        <div class="portal-dialog-body">
+            <div class="cloudflare-block">
+                <p class="cloudflare-help"><?= $escape($description) ?></p>
+                <?php if ($includeCandidate) : ?>
+                    <p class="cloudflare-binary-path" data-cloudflare-binary-candidate></p>
+                <?php endif; ?>
+                <?php if ($runningConnectors !== [] || $integratedConnectorRunning) : ?>
+                    <div data-cloudflare-binary-impacts>
+                        <?php if ($integratedConnectorRunning) : ?>
+                            <p class="cloudflare-help">A troca do executável reinicia o conector da publicação integrada.</p>
+                        <?php endif; ?>
+                        <?php if ($runningConnectors !== []) : ?>
+                            <p class="cloudflare-help">Os conectores <?= $escape(implode(', ', $runningConnectors)) ?> adotam a nova versão ao reiniciar.</p>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <footer class="form-footer">
+            <form method="dialog">
+                <button class="primary-button cloudflare-secondary-button" type="submit" data-portal-close-dialog autofocus>Cancelar</button>
+            </form>
+            <button class="primary-button" type="submit" form="<?= $escape($form) ?>" data-cloudflare-binary-confirmation-submit><?= $escape($confirm) ?></button>
+        </footer>
+    </dialog>
+<?php };
+
+$renderBinaryOperation = static function (string $action, array $operation) use (
+    $binaryUrl, $cloudflareRevision, $cloudflareForm, $escape
 ): void {
     $active = in_array($operation['state'] ?? '', ['queued', 'running'], true);
     $key = 'cloudflare:' . $action;
-    if ($cloudflareFragments === null) {
-        if (!empty($operation['error'])) {
-            $cloudflareNotify('error', $operation['error'], $key);
-        } elseif ($active) {
-            $cloudflareNotify('pending', $operation['progress'] ?? $title . ' em andamento.', $key);
-        }
-    }
     ?>
     <?php if ($active) : ?>
         <form method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form data-portal-poll
@@ -103,6 +132,7 @@ $renderBinaryOperation = static function (string $action, array $operation, stri
     </header>
     <div class="cloudflare-block cloudflare-binary-block">
         <form id="cloudflare-select-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
+              data-cloudflare-binary-confirmation="cloudflare-use-binary-confirmation"
               data-portal-pending="Selecionando cloudflared…">
             <?php $cloudflareForm('use_binary', $cloudflareRevision); ?>
             <input type="hidden" name="confirm" value="1">
@@ -120,12 +150,13 @@ $renderBinaryOperation = static function (string $action, array $operation, stri
                             $candidate['executable'],
                         ]);
                         ?>
-                        <option value="<?= $escape($candidate['executable']) ?>"><?= $escape(implode(' · ', $description)) ?></option>
+                        <option value="<?= $escape($candidate['executable']) ?>"<?= !empty($candidate['active']) || $candidate['executable'] === $activeBinary ? ' data-cloudflare-binary-active' : '' ?>><?= $escape(implode(' · ', $description)) ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>
             <div class="cloudflare-binary-actions">
-                <button class="primary-button" type="submit"<?= $canChangeBinary && $selectable !== [] ? '' : ' disabled' ?>>Usar executável</button>
+                <button class="primary-button" id="cloudflare-select-binary-trigger" type="button" data-cloudflare-binary-confirmation-open="cloudflare-use-binary-confirmation"
+                        aria-haspopup="dialog" aria-controls="cloudflare-use-binary-confirmation"<?= $canChangeBinary && $selectable !== [] ? '' : ' disabled' ?>>Usar executável</button>
             </div>
         </form>
         <form id="cloudflare-discover-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
@@ -133,7 +164,7 @@ $renderBinaryOperation = static function (string $action, array $operation, stri
             <?php $cloudflareForm('inspect_binary', $cloudflareRevision); ?>
             <button class="primary-button cloudflare-secondary-button" type="submit">Localizar automaticamente</button>
         </form>
-        <?php $renderBinaryOperation('use_binary', $selectionOperation, 'seleção do executável'); ?>
+        <?php $renderBinaryOperation('use_binary', $selectionOperation); ?>
     </div>
     <details class="cloudflare-record" id="cloudflare-manual-binary"<?= empty($binaryInspection['path']) ? '' : ' open' ?>>
         <summary>Informar caminho manualmente</summary>
@@ -163,6 +194,10 @@ $renderBinaryOperation = static function (string $action, array $operation, stri
     if (!empty($binaryInspection['latest_error'])) {
         $cloudflareNotify('warning', $binaryInspection['latest_error'], 'cloudflare-binary-release', $inspectionAction);
     }
+    $renderBinaryConfirmation(
+        'cloudflare-use-binary-confirmation', 'cloudflare-select-binary',
+        'Selecionar executável', 'Confirmar seleção', 'Ativar o executável selecionado.', true,
+    );
     ?>
 </section>
 <?php endif; ?>
@@ -175,8 +210,10 @@ $renderBinaryOperation = static function (string $action, array $operation, stri
         <h2 id="cloudflare-binary-install-title">Instalação gerenciada</h2>
     </header>
     <form class="cloudflare-action-form" id="cloudflare-install-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
+          data-cloudflare-binary-confirmation="cloudflare-install-binary-confirmation"
           data-portal-pending="Instalando cloudflared…">
         <?php $cloudflareForm('install_binary', $cloudflareRevision); ?>
+        <input type="hidden" name="confirm" value="1">
         <div class="form-fields">
             <?php if ($installDirectory !== '') : ?>
                 <div>
@@ -187,24 +224,17 @@ $renderBinaryOperation = static function (string $action, array $operation, stri
             <?php if (!empty($binaryInspection['latest_version'])) : ?>
                 <p class="cloudflare-help">Versão oficial <?= $escape($binaryInspection['latest_version']) ?></p>
             <?php endif; ?>
-            <?php
-            if ($runningConnectors !== []) {
-                $cloudflareNotify('warning', 'Os conectores ' . implode(', ', $runningConnectors) . ' adotam a nova versão ao reiniciar.', 'cloudflare-binary-running-connectors');
-            }
-            if (($cloudflareState['tunnel']['running'] ?? false) === true) {
-                $cloudflareNotify('warning', 'A troca do executável reinicia o conector da publicação integrada.', 'cloudflare-binary-integrated-restart');
-            }
-            ?>
-            <label class="cloudflare-confirmation">
-                <input type="checkbox" name="confirm" value="1" required>
-                <span>Autorizo baixar e usar a versão estável oficial.</span>
-            </label>
         </div>
         <footer class="form-footer">
-            <button class="primary-button" type="submit"<?= $canChangeBinary ? '' : ' disabled' ?>><?= ($binaryInspection['update_available'] ?? false) ? 'Instalar atualização' : 'Instalar versão oficial' ?></button>
+            <button class="primary-button" id="cloudflare-install-binary-trigger" type="button" data-cloudflare-binary-confirmation-open="cloudflare-install-binary-confirmation"
+                    aria-haspopup="dialog" aria-controls="cloudflare-install-binary-confirmation"<?= $canChangeBinary ? '' : ' disabled' ?>><?= ($binaryInspection['update_available'] ?? false) ? 'Instalar atualização' : 'Instalar versão oficial' ?></button>
         </footer>
     </form>
-    <?php $renderBinaryOperation('install_binary', $installationOperation, 'instalação do executável'); ?>
+    <?php $renderBinaryOperation('install_binary', $installationOperation); ?>
+    <?php $renderBinaryConfirmation(
+        'cloudflare-install-binary-confirmation', 'cloudflare-install-binary',
+        'Instalar cloudflared', 'Confirmar instalação', 'Baixar e ativar a versão estável oficial.',
+    ); ?>
 </section>
 <?php endif; ?>
 

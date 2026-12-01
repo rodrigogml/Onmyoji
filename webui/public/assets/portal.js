@@ -7,7 +7,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
     const pollFailures = new Map();
-    const seenNotifications = new Map();
+    const cloudflareActions = new Set();
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
@@ -123,7 +123,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         navigation = controller;
         main.setAttribute('aria-busy', 'true');
         clearTimeout(pollTimer);
-        notify({ kind: 'pending', text: 'Carregando seção…' }, navigationFeedback);
+        if (!navigationFeedback.floating) notify({ kind: 'pending', text: 'Carregando seção…' }, navigationFeedback);
         try {
             const reply = await fetchPortal(url, { signal: controller.signal });
             if (navigation !== controller) return;
@@ -199,7 +199,7 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
                 panel.hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
             }
         }
-        if (currentSection() === 'cloudflare') showRenderedNotifications(main, seenNotifications, action);
+        if (currentSection() === 'cloudflare') showRenderedNotifications(main, action);
     }
 
     function pollIdentifier(form) {
@@ -247,6 +247,9 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
             floating: url.searchParams.get('section') === 'cloudflare', dialog, toFocus: submitter,
             key: form.dataset.portalNotificationKey || action,
         };
+        if (feedback.floating && !automatic) cloudflareActions.add(feedback.key);
+        // Consultas retomadas ao abrir a página atualizam os dados silenciosamente.
+        const report = !feedback.floating || cloudflareActions.has(feedback.key);
         form.setAttribute('aria-busy', 'true');
         submitter?.setAttribute('aria-disabled', 'true');
         if (!automatic) notify({ kind: 'pending', text: form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
@@ -255,19 +258,21 @@ import { clearPortalNotifications, showPortalNotification, showRenderedNotificat
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
-            if (reply.markup && staysInSection) applyFragments(reply, automatic || !reply.ok ? null : form, automatic ? null : action);
+            if (reply.markup && staysInSection) applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined);
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (staysInSection && (!dialog || dialog.open) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
+            if (report && staysInSection && (!dialog || dialog.open) && (feedback.floating || !automatic || reply.message?.kind !== 'pending')) {
                 notify(reply.message, { ...feedback, retry: !reply.ok && !reply.markup ? retry : null });
             }
+            if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) cloudflareActions.delete(feedback.key);
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
-            if (currentSection() === section && (!dialog || dialog.open)) {
+            if (report && currentSection() === section && (!dialog || dialog.open)) {
                 notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, { ...feedback, retry });
             }
+            if (!identifier) cloudflareActions.delete(feedback.key);
         } finally {
             form.removeAttribute('aria-busy');
             submitter?.removeAttribute('aria-disabled');

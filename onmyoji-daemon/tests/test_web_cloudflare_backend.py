@@ -9,6 +9,25 @@ import pytest
 from onmyoji_daemon.cloudflare_tunnel import web
 
 
+@pytest.mark.parametrize("rpc_error", [
+    web.RpcError("unknown registered service"),
+    web.RpcError("O serviço solicitado não está registrado no Daemon.", "service_not_registered"),
+])
+def test_import_explains_when_the_running_daemon_lacks_cloudflare_management(tmp_path, monkeypatch, rpc_error):
+    setup = web.CloudflareWebSetup(tmp_path)
+
+    def call_rpc(method, payload):
+        assert method == "status" and payload == {"service": "cloudflare-management"}
+        raise rpc_error
+
+    monkeypatch.setattr(setup, "_call", call_rpc)
+
+    with pytest.raises(web.TunnelError, match=r"cloudflare-management.+Reinicie o serviço do Daemon") as caught:
+        setup.perform("import_gateway", {"confirm": True})
+
+    assert caught.value.code == "service_not_registered"
+
+
 def test_status_is_read_only_and_shows_local_binary(tmp_path, monkeypatch):
     binary = tmp_path / ("cloudflared.exe" if web.os.name == "nt" else "cloudflared")
     binary.write_bytes(b"not executed")

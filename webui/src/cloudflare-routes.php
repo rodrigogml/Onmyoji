@@ -116,19 +116,18 @@ $connectorAction = static function (string $action, string $alias, string $label
     </form>
 <?php }; ?>
 
-<?php
-if (!empty($management['error']) || $catalogRevision === '') {
-    $cloudflareNotify('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog-unavailable');
-} elseif (!$daemonRunning) {
-    $cloudflareNotify('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon-offline');
-}
-?>
-
 <section class="panel cloudflare-panel" aria-labelledby="cloudflare-tunnels-title">
     <header class="panel-header">
         <?= $icon('server') ?>
         <h2 id="cloudflare-tunnels-title">Túneis e conectores</h2>
     </header>
+    <?php
+    if (!empty($management['error']) || $catalogRevision === '') {
+        $cloudflareContext('Catálogo indisponível', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.');
+    } elseif (!$daemonRunning) {
+        $cloudflareContext('Daemon parado', 'Inicie o daemon para executar operações Cloudflare.');
+    }
+    ?>
     <?php if ($accounts === []) : ?>
         <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta Cloudflare para adicionar túneis.</p></div>
     <?php else : ?>
@@ -143,14 +142,16 @@ if (!empty($management['error']) || $catalogRevision === '') {
             : (!empty($tunnel['running']) ? 'Conectando' : (empty($tunnel['tunnel_id']) ? 'A criar' : 'Parado')); ?>
         <details class="cloudflare-record" id="cloudflare-tunnel-record-<?= $escape(rawurlencode($tunnel['alias'])) ?>">
             <summary><?= $escape($tunnel['name']) ?> <small><?= $escape($tunnel['account']) ?> · <?= $escape($status) ?><?= !empty($tunnel['restart_pending']) ? ' · Reinício pendente' : '' ?></small></summary>
-            <?php
-            if (!empty($tunnel['restart_pending'])) {
-                $cloudflareNotify('warning', 'Reinicie o conector ' . $tunnel['name'] . ' para usar a seleção atual de cloudflared.', 'cloudflare-connector-restart-' . $tunnel['alias']);
-            }
-            if (!empty($tunnel['last_error'])) {
-                $cloudflareNotify('error', $tunnel['name'] . ' · ' . $tunnel['last_error'], 'cloudflare-connector-error-' . $tunnel['alias']);
-            }
-            ?>
+            <?php if (!empty($tunnel['restart_pending']) || !empty($tunnel['last_error'])) : ?>
+                <div class="cloudflare-block">
+                    <?php if (!empty($tunnel['restart_pending'])) : ?>
+                        <p class="cloudflare-help">Reinicie o conector para usar a seleção atual de cloudflared.</p>
+                    <?php endif; ?>
+                    <?php if (!empty($tunnel['last_error'])) : ?>
+                        <p class="cloudflare-help"><?= $escape($tunnel['last_error']) ?></p>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
             <?php $renderTunnelForm($tunnel); ?>
             <div class="form-footer">
                 <?php if (!empty($tunnel['running'])) : ?>
@@ -194,7 +195,7 @@ if (!empty($management['error']) || $catalogRevision === '') {
         </form>
         <?php if ($remoteTunnels !== null && empty($remoteTunnels['tunnels'])) : ?>
             <?php $cloudflareNotify('info', 'Nenhum túnel encontrado na conta ' . ($remoteTunnels['account'] ?? 'consultada') . '.',
-                                   'cloudflare-remote-tunnels-empty-' . ($cloudflareResults['list_tunnels']['operation_id'] ?? $remoteTunnels['account'] ?? '')); ?>
+                                   'cloudflare-remote-tunnels-empty', 'cloudflare:list_tunnels'); ?>
         <?php elseif ($remoteTunnels !== null) : ?>
             <div class="cloudflare-block">
                 <h3><?= $escape($remoteTunnels['account'] ?? '') ?></h3>
@@ -405,12 +406,6 @@ if (!empty($management['error']) || $catalogRevision === '') {
 <?php endif; ?>
 
 <?php $cloudflareOperations('tuneis', [
-    'list_tunnels' => 'Consultar túneis remotos',
-    'diagnose_route' => 'Testar rota',
-    'preview_route' => 'Preparar mudança na rota',
-    'apply_route' => 'Aplicar mudança na rota',
-    'rollback_route' => 'Restaurar rota',
-    'start_connector' => 'Iniciar conector',
-    'stop_connector' => 'Parar conector',
-    'restart_connector' => 'Reiniciar conector',
+    'list_tunnels', 'diagnose_route', 'preview_route', 'apply_route', 'rollback_route',
+    'start_connector', 'stop_connector', 'restart_connector',
 ]); ?>

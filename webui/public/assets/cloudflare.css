@@ -119,6 +119,10 @@
     overflow-wrap: anywhere;
 }
 
+[data-cloudflare-binary-impacts] > p + p {
+    margin-top: 0.5rem;
+}
+
 .cloudflare-diagnostic-checks {
     margin: 0;
 }

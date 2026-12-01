@@ -652,15 +652,30 @@ class CloudflareWebSetup:
         return self._started_operation(action, params)
 
     def _management_operation(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Preserva as falhas do serviço e reconhece respostas de Supervisores anteriores."""
         method, _ = MANAGEMENT_ACTIONS[action]
         params = {key: value for key, value in payload.items() if value != ""}
         if action == "preview_route" and "route_action" in params:
             params["action"] = params.pop("route_action")
-        if action != "management_operation_status":
-            self._service("cloudflare-management", start=True)
-        if action in {"start_connector", "restart_connector"}:
-            self._call("enable", {"service": "cloudflare-management"})
-        return self._call("cloudflare-management." + method, params)
+        try:
+            if action != "management_operation_status":
+                self._service("cloudflare-management", start=True)
+            if action in {"start_connector", "restart_connector"}:
+                self._call("enable", {"service": "cloudflare-management"})
+            return self._call("cloudflare-management." + method, params)
+        except RpcError as error:
+            # Uma atualização no disco não altera o Supervisor já carregado na memória.
+            if error.code == "service_not_registered" or (error.code is None and str(error) == "unknown registered service"):
+                retry = "tente importar novamente" if action == "import_gateway" else "tente novamente"
+                raise TunnelError("service_not_registered", "O Daemon em execução não tem o serviço de gestão Cloudflare (cloudflare-management) registrado. "
+                                  f"Reinicie o serviço do Daemon para carregar a versão instalada e {retry}.") from error
+            if error.code == "rpc_method_not_found" or (error.code is None and str(error) == "unknown method"):
+                raise TunnelError("rpc_method_not_found", "O Daemon em execução não reconhece o comando de gestão Cloudflare. "
+                                  "Reinicie o serviço do Daemon para carregar a versão instalada.") from error
+            if error.code == "service_unavailable" or (error.code is None and str(error) == "cloudflare-management is not running"):
+                raise TunnelError("service_unavailable", "O serviço de gestão Cloudflare parou antes de responder. "
+                                  "Confira o estado do serviço no Daemon antes de repetir a ação.") from error
+            raise
 
     def _save_catalog(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if type(revision := payload.get("revision")) is not int or revision < 0:

@@ -91,21 +91,20 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
     </form>
 <?php }; ?>
 
-<?php
-if (!empty($management['error']) || $catalogRevision === '') {
-    $cloudflareNotify('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog-unavailable');
-} elseif ($vaultProfiles === []) {
-    $cloudflareNotify('warning', 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.', 'cloudflare-vault-required');
-} elseif (!$daemonRunning) {
-    $cloudflareNotify('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon-offline');
-}
-?>
-
 <section class="panel cloudflare-panel" aria-labelledby="cloudflare-accounts-title">
     <header class="panel-header">
         <?= $icon('vault') ?>
         <h2 id="cloudflare-accounts-title">Contas</h2>
     </header>
+    <?php
+    if (!empty($management['error']) || $catalogRevision === '') {
+        $cloudflareContext('Catálogo indisponível', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.');
+    } elseif ($vaultProfiles === []) {
+        $cloudflareContext('Perfil KeePass necessário', 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.');
+    } elseif (!$daemonRunning) {
+        $cloudflareContext('Daemon parado', 'Inicie o daemon para executar operações Cloudflare.');
+    }
+    ?>
     <div class="cloudflare-block">
         <p class="cloudflare-help">
             <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"
@@ -226,4 +225,4 @@ if (!empty($management['error']) || $catalogRevision === '') {
     </section>
 <?php endif; ?>
 
-<?php $cloudflareOperations('contas', ['diagnose_access' => 'Testar acesso à Cloudflare', 'import_gateway' => 'Importar publicação atual']); ?>
+<?php $cloudflareOperations('contas', ['diagnose_access', 'import_gateway']); ?>

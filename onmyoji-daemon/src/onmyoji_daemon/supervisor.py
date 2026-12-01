@@ -345,7 +345,8 @@ class Supervisor:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:
             name = str(params.get("service") or "telegram")
-            if name not in self.services: raise ValueError("unknown registered service")
+            if name not in self.services:
+                raise RpcError("O serviço solicitado não está registrado no Daemon.", "service_not_registered")
             if method == "start": return self.start(name)
             if method == "stop": return self.stop(name)
             if method == "restart": self.stop(name); return self.start(name)
@@ -354,7 +355,8 @@ class Supervisor:
             return self.status(name)
         for name, service in self.services.items():
             if method.startswith(service.spec.namespaces):
-                if not service.process or service.process.poll() is not None: raise RuntimeError(f"{name} is not running")
+                if not service.process or service.process.poll() is not None:
+                    raise RpcError(f"{name} is not running", "service_unavailable")
                 if method == "notification.submit":
                     with service.lifecycle_lock:
                         address = (self.host, service.port, service.token)
@@ -371,7 +373,7 @@ class Supervisor:
                     timeout = 5
                 return self._call_service(name, method, params, timeout=timeout)
         if method == "shutdown": self.stop_event.set(); return {"state": "stopping"}
-        raise ValueError("unknown method")
+        raise RpcError("O Daemon não reconhece o método RPC solicitado.", "rpc_method_not_found")
 
     def _notification_transport_rejected(self, code):
         service = self.services.get("telegram")

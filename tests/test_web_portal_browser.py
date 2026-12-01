@@ -28,6 +28,7 @@ data = json.load(sys.stdin)
 directory = root / 'tmp'
 active_file = directory / 'active-version'
 import_attempted = directory / 'import-attempted'
+import_enqueued = directory / 'import-enqueued'
 catalog_imported = directory / 'catalog-imported'
 active = active_file.read_text(encoding='utf-8') if active_file.exists() else '2026.10.0'
 hostname = 'apps.exemplo.test'
@@ -46,7 +47,7 @@ if action == 'status':
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local'],
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
               'active_binary_available': True, 'active_binary_source': 'managed', 'management': management,
-              'tunnel': {'cloudflared_available': True}, 'daemon_running': True}
+              'tunnel': {'cloudflared_available': True, 'running': True, 'connected': True}, 'daemon_running': True}
 elif action == 'diagnose_executable':
     time.sleep(0.65)
     result = {'checks': [{'label': f'Plataforma {index}', 'state': 'ok', 'detail': 'cloudflared fixture'}
@@ -69,9 +70,15 @@ elif action == 'install_binary':
     result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
 elif action == 'import_gateway':
     assert data == {'confirm': True}
-    identifier = ('e' if import_attempted.exists() else 'd') * 32
-    import_attempted.touch()
     time.sleep(0.65)
+    if not import_attempted.exists():
+        import_attempted.touch()
+        print(json.dumps({'ok': False, 'error': {'code': 'service_not_registered',
+              'message': 'O Daemon em execução não tem o serviço de gestão Cloudflare (cloudflare-management) registrado. '
+                         'Reinicie o serviço do Daemon para carregar a versão instalada e tente importar novamente.'}}))
+        raise SystemExit
+    identifier = ('e' if import_enqueued.exists() else 'd') * 32
+    import_enqueued.touch()
     result = {'operation_id': identifier, 'state': 'queued', 'progress': 'Consultando a zona da publicação de teste'}
 elif action == 'management_operation_status':
     identifier = data['operation_id']
@@ -109,9 +116,42 @@ PORTAL_CHECK = r"""
         return '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].some(notice => notice.getClientRects().length'
             + ' && notice.querySelector(' + JSON.stringify(role) + ')?.textContent.includes(' + JSON.stringify(text) + '))';
     };
+    const binaryRequests = new Map([['cloudflare:use_binary', 0], ['cloudflare:install_binary', 0]]);
+    await command('Network.enable', {maxPostDataSize: 4096});
+    socket.addEventListener('message', event => {
+        const message = JSON.parse(event.data);
+        const request = message.params?.request;
+        if (message.method !== 'Network.requestWillBeSent' || request?.method !== 'POST') return;
+        const action = new URLSearchParams(request.postData).get('action');
+        if (binaryRequests.has(action)) binaryRequests.set(action, binaryRequests.get(action) + 1);
+    });
+    const binaryImpact = 'reinicia o conector da publicação integrada';
+    const confirmBinaryChange = async (form, dialog, action) => {
+        const trigger = JSON.stringify(form + ' button[data-cloudflare-binary-confirmation-open]');
+        const impact = JSON.stringify(dialog + '[open] [data-cloudflare-binary-impacts]');
+        const opened = JSON.stringify(dialog + '[open]');
+        const cancel = JSON.stringify(dialog + ' button[data-portal-close-dialog]');
+        const submit = JSON.stringify(dialog + ' button[data-cloudflare-binary-confirmation-submit]');
+
+        await evaluate('document.querySelector(' + trigger + ').click()');
+        await waitFor('document.querySelector(' + impact + ')?.innerText.includes(' + JSON.stringify(binaryImpact) + ')',
+            'A confirmação não informou o impacto sobre o conector em execução.');
+        if (binaryRequests.get(action) !== 0) throw new Error('Abrir a confirmação iniciou a alteração do executável.');
+        await evaluate('document.querySelector(' + cancel + ').click()');
+        await waitFor('!document.querySelector(' + opened + ')', 'Cancelar não fechou a confirmação.');
+        if (binaryRequests.get(action) !== 0) throw new Error('Cancelar enviou uma alteração do executável.');
+
+        await evaluate('document.querySelector(' + trigger + ').click()');
+        await waitFor('document.querySelector(' + opened + ')', 'A confirmação não voltou a abrir.');
+        await evaluate('document.querySelector(' + submit + ').click()');
+    };
     await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=cloudflare&tab=executavel'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-run-executable-diagnostic')", 'A aba Executável não foi aberta.');
+    if (await evaluate("document.querySelector('#portal-notifications [data-portal-notification]') !== null"
+        + " || document.querySelector('#cloudflare-executavel').innerText.includes(" + JSON.stringify(binaryImpact) + ")")) {
+        throw new Error('Abrir Cloudflare com um conector em execução apresentou um aviso de alteração do executável.');
+    }
     await evaluate("window.testPageInstance = 'portal'; window.originalDialog = document.querySelector('#cloudflare-executable-dialog'); document.querySelector('#cloudflare-run-executable-diagnostic').click()");
     await waitFor(hasNotification('info', 'Executando diagnóstico', '#cloudflare-executable-dialog[open] [data-portal-notifications]'), 'O diagnóstico não mostrou progresso no diálogo aberto.');
     await waitFor("document.querySelector('#cloudflare-executable-dialog[open]')?.textContent.includes('cloudflared fixture')", 'O resultado de diagnóstico não apareceu no diálogo.');
@@ -171,10 +211,12 @@ PORTAL_CHECK = r"""
     await evaluate(`(() => {
         const form = document.querySelector('#cloudflare-select-binary');
         form.elements.path.value = [...form.elements.path.options].find(item => item.label.includes('Versão anterior')).value;
-        form.requestSubmit();
+        form.elements.path.dispatchEvent(new Event('change', {bubbles: true}));
     })()`);
+    await confirmBinaryChange('#cloudflare-select-binary', '#cloudflare-use-binary-confirmation', 'cloudflare:use_binary');
     await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.9.1')", 'A versão anterior não foi selecionada.');
-    await evaluate("const install = document.querySelector('#cloudflare-install-binary'); install.elements.confirm.click(); install.requestSubmit()");
+    if (binaryRequests.get('cloudflare:use_binary') !== 1) throw new Error('Confirmar a seleção precisa enviar uma única alteração.');
+    await confirmBinaryChange('#cloudflare-install-binary', '#cloudflare-install-binary-confirmation', 'cloudflare:install_binary');
     await waitFor(hasNotification('info', 'Instalando cloudflared'), 'A instalação não informou progresso nas notificações.');
     await waitFor(hasNotification('error', 'Não foi possível consultar a instalação de teste.'), 'A falha de consulta não apareceu na notificação.');
     await evaluate("document.querySelector('#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])').click()");
@@ -184,6 +226,7 @@ PORTAL_CHECK = r"""
     }
     await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.11.0')", 'A instalação não atualizou a versão em uso.');
     await waitFor(hasNotification('success', '2026.11.0'), 'A conclusão da instalação não apareceu como notificação de sucesso.');
+    if (binaryRequests.get('cloudflare:install_binary') !== 1) throw new Error('Confirmar a instalação precisa enviar uma única alteração.');
     if (!await evaluate("window.testPageInstance === 'portal' && !document.querySelector('#cloudflare-executavel').textContent.includes('Operações recentes')")) {
         throw new Error('A instalação recarregou o portal ou apresentou operações fora do bloco.');
     }
@@ -226,10 +269,15 @@ PORTAL_CHECK = r"""
         throw new Error('A instrução redundante da importação permaneceu no painel Contas.');
     }
     const hasInlineImport = `[...document.querySelectorAll('#cloudflare-contas [role=alert], #cloudflare-contas [role=status], #cloudflare-contas .notice, [data-portal-messages]')]
-        .some(item => item.getClientRects().length > 0 && /importando|publicação de teste|importada para o catálogo/i.test(item.textContent))`;
+        .some(item => item.getClientRects().length > 0 && /importando|publicação de teste|importada para o catálogo|cloudflare-management\\) registrado/i.test(item.textContent))`;
     await evaluate(importButton + ".click()");
     await waitFor(hasNotification('info', 'Importando a publicação de apps.exemplo.test'), 'A importação não anunciou o início nas notificações.');
     if (await evaluate(hasInlineImport)) throw new Error('O progresso da importação também apareceu inline.');
+    await waitFor(hasNotification('error', 'Reinicie o serviço do Daemon para carregar a versão instalada e tente importar novamente.'),
+        'A indisponibilidade do serviço de gestão no daemon ativo não forneceu instruções de recuperação na notificação.');
+    if (await evaluate(hasInlineImport)) throw new Error('O erro de serviço não registrado também apareceu inline.');
+    await waitFor(importButton + "?.checkVisibility()", 'A importação não voltou a ficar disponível depois do erro.');
+    await evaluate(importButton + ".click()");
     await waitFor(hasNotification('info', 'Consultando a zona da publicação de teste'), 'A importação não mostrou o andamento do daemon.');
     await waitFor(hasNotification('error', 'A zona da publicação de teste não pôde ser consultada.'), 'A falha da importação não foi informada nas notificações.');
     if (await evaluate(hasInlineImport)) throw new Error('O erro da importação também apareceu inline.');

@@ -119,15 +119,14 @@ export function clearPortalNotifications() {
     for (const item of stacks.get(stack)?.values() ?? []) item.dismiss();
 }
 
-/** Consome avisos produzidos pelo PHP quando a seção ou um fragmento é montado. */
-export function showRenderedNotifications(root, seen, action) {
+/** Consome os avisos produzidos pelo PHP para a ação que atualizou o fragmento. */
+export function showRenderedNotifications(root, action) {
     for (const marker of root.querySelectorAll('[data-portal-message]')) {
         if (marker.closest('[data-portal-panel][hidden]')) continue;
         const { portalMessage: kind, portalNotificationKey: key, portalNotificationAction } = marker.dataset;
         const text = marker.textContent.trim();
         marker.remove();
-        if (key && seen.get(key) === text && kind !== 'pending' && (!action || action !== portalNotificationAction)) continue;
-        if (key && kind !== 'pending') seen.set(key, text);
+        if (portalNotificationAction && portalNotificationAction !== action) continue;
         showPortalNotification({ kind, text }, { key });
     }
 }
