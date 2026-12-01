@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -35,7 +36,9 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
-CONVERSATION_PATTERN = re.compile(r"/api/conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/messages(?:/[A-Za-z0-9_-]{16,64})?)?)?")
+CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
+CONVERSATION_PATTERN = re.compile(rf"/api/conversations(?:/options|/{CONVERSATION_ID}(?:/(?:messages|attachments)(?:/{CONVERSATION_ID})?)?)?")
+UPLOAD_PATTERN = re.compile(rf"/api/conversations/{CONVERSATION_ID}/attachments")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
@@ -45,6 +48,20 @@ class PanelLaunchError(RuntimeError):
 
 def _lan_ip(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return any(address in network for network in LAN_NETWORKS)
+
+
+def _gateway_file_limit() -> int:
+    endpoint = ROOT / "tmp/web-ui/conversations-endpoint.json"
+    try:
+        if endpoint.resolve() == endpoint:
+            with endpoint.open("rb") as source:
+                raw = source.read(4097)
+            limit = json.loads(raw).get("max_attachment_bytes") if len(raw) <= 4096 else None
+            if type(limit) is int and limit > 0:
+                return limit
+    except (OSError, ValueError, AttributeError):
+        pass
+    raise PanelLaunchError("Gateway de anexos indisponível.")
 
 
 class _ProxyHandler(BaseHTTPRequestHandler):
@@ -80,24 +97,37 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         headers["Connection"] = "close"
         return headers
 
-    def _request_body(self) -> bytes | None:
+    def _request_body_length(self, upload: bool) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or len(lengths) > 1:
             raise ValueError("Enquadramento HTTP inválido.")
         if lengths and not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
             raise ValueError("Tamanho HTTP inválido.")
         length = int(lengths[0]) if lengths else 0
-        if length > MAX_BODY_BYTES:
+        if length > (_gateway_file_limit() if upload else MAX_BODY_BYTES):
             raise OverflowError
         allows_body = self.command in {"POST", "PATCH", "DELETE"}
         if length and not allows_body:
             raise ValueError("Método sem corpo HTTP.")
-        if not allows_body:
-            return None
-        body = self.rfile.read(length)
-        if len(body) != length:
-            raise ValueError("Corpo HTTP incompleto.")
-        return body
+        return length if allows_body else None
+
+    def _body_chunks(self, remaining: int):
+        while remaining:
+            chunk = self.rfile.read(min(remaining, 64 * 1024))
+            if not chunk:
+                raise ValueError("Corpo HTTP incompleto.")
+            remaining -= len(chunk)
+            yield chunk
+
+    def _upload_error(self, status: int, code: str):
+        body = json.dumps({"error": {"code": code}}).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _forward(self):
         self.close_connection = True
@@ -106,11 +136,18 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not conversation_path:
             self.send_error(404)
             return
+        upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
         try:
             headers = self._request_headers()
-            body = self._request_body()
+            length = self._request_body_length(upload)
+        except PanelLaunchError:
+            self._upload_error(503, "service_unavailable")
+            return
         except OverflowError:
-            self.send_error(413)
+            if upload:
+                self._upload_error(413, "attachment_too_large")
+            else:
+                self.send_error(413)
             return
         except ValueError:
             self.send_error(400)
@@ -126,8 +163,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
         upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=510)
         try:
+            body = None
+            if length is not None:
+                headers["Content-Length"] = str(length)
+                body = self._body_chunks(length)
             upstream.request(self.command, self.path, body=body, headers=headers)
             response = upstream.getresponse()
+        except ValueError:
+            upstream.close()
+            self.send_error(400)
+            return
         except (http.client.HTTPException, OSError):
             upstream.close()
             self.send_error(502)
@@ -220,8 +265,12 @@ def _start_php(php: Path, host: str, port: int, ready: str, proxy_token: str = "
     if proxy_token:
         environment["ONMYOJI_WEBUI_PROXY_TOKEN"] = proxy_token
     environment["ONMYOJI_WEBUI_READY_TOKEN"] = ready
+    php_tmp = ROOT / "tmp/web-ui/php"
+    if php_tmp.resolve() != php_tmp:
+        raise PanelLaunchError("Diretório temporário do PHP inválido.")
+    php_tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     return subprocess.Popen(
-        [str(php), "-d", "display_errors=0", "-S", _authority(host, port), "-t",
+        [str(php), "-d", "display_errors=0", "-d", f"sys_temp_dir={php_tmp}", "-S", _authority(host, port), "-t",
          str(ROOT / "webui" / "public"), str(ROOT / "webui" / "panel_router.php")],
         cwd=ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

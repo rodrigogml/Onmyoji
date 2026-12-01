@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/messages(?:/[A-Za-z0-9_-]{16,64})?)?)?\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?)?)?\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -31,13 +31,75 @@ function webConversationsError(int $status, string $code): never
     exit;
 }
 
+/** Transfere o corpo do upload em blocos sem depender da extensão cURL. */
+function webConversationsUpload(int $port, string $resource, string $headers, int $length): array
+{
+    $socket = @stream_socket_client("tcp://127.0.0.1:$port", timeout: 2);
+    $input = fopen('php://input', 'rb');
+    if ($socket === false || $input === false) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    stream_set_timeout($socket, 60);
+    $request = "POST $resource HTTP/1.0\r\nHost: 127.0.0.1:$port\r\n" . $headers
+        . "Content-Type: application/octet-stream\r\nContent-Length: $length\r\n\r\n";
+    if (@fwrite($socket, $request) !== strlen($request)) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    $copied = @stream_copy_to_stream($input, $socket, $length);
+    fclose($input);
+    @stream_socket_shutdown($socket, STREAM_SHUT_WR);
+    $response = [];
+    $bytes = 0;
+    while (($line = fgets($socket, 4097)) !== false && $line !== "\r\n") {
+        $bytes += strlen($line);
+        if ($bytes > 16384 || !str_ends_with($line, "\r\n")) {
+            webConversationsError(503, 'service_unavailable');
+        }
+        $response[] = rtrim($line, "\r\n");
+    }
+    if ($line !== "\r\n" || ($copied !== $length && preg_match('~^HTTP/1\.[01] 2~', $response[0] ?? '') === 1)) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    return [$socket, $response];
+}
+
+/** Publica o arquivo como download com nome UTF-8, mantendo o conteúdo fora do HTML do painel. */
+function webConversationsDownload($stream, array $headers): never
+{
+    $fields = [];
+    foreach (array_slice($headers, 1) as $header) {
+        $pair = explode(':', $header, 2);
+        if (count($pair) === 2) {
+            $fields[strtolower($pair[0])] = trim($pair[1]);
+        }
+    }
+    $length = $fields['content-length'] ?? '';
+    $disposition = $fields['content-disposition'] ?? '';
+    if (($fields['content-type'] ?? '') !== 'application/octet-stream' || preg_match('/\A\d{1,16}\z/D', $length) !== 1
+        || preg_match("~^attachment;[^\r\n]*filename\\*=UTF-8''([^;\r\n]+)$~iD", $disposition, $match) !== 1) {
+        webConversationsError(503, 'service_unavailable');
+    }
+    $parts = explode('/', str_replace('\\', '/', rawurldecode($match[1])));
+    $name = end($parts);
+    header('Content-Type: application/octet-stream');
+    header("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''" . rawurlencode($name === '' ? 'download' : $name));
+    header("Content-Length: $length");
+    fpassthru($stream);
+    fclose($stream);
+    exit;
+}
+
 /** Encaminha somente operações de conversa, usando a identidade da sessão já autenticada. */
 function handleWebConversations(string $root, string $path, string $method, bool $secure): never
 {
     header('Content-Type: application/json; charset=UTF-8');
-    $collection = $path === '/api/conversations' || str_ends_with($path, '/messages');
+    $files = str_ends_with($path, '/attachments');
+    $file = str_contains($path, '/attachments/');
+    $upload = $files && $method === 'POST';
+    $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
         $collection => ['GET', 'POST'],
+        $file => ['GET', 'DELETE'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
         default => ['PATCH', 'DELETE'],
     };
@@ -53,7 +115,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
 
     $query = $_SERVER['QUERY_STRING'] ?? '';
-    if ($query !== '' && ($method !== 'GET' || !$collection || strlen($query) > 4096
+    if ($query !== '' && ((!$upload && $method !== 'GET') || !$collection || strlen($query) > 4096
         || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1
         || preg_match('/%(?![A-Fa-f0-9]{2})/', $query) === 1)) {
         webConversationsError(400, 'invalid_request');
@@ -66,15 +128,26 @@ function handleWebConversations(string $root, string $path, string $method, bool
         if ($origin !== $expectedOrigin || !is_string($csrf) || $csrf === '' || !hash_equals($csrf, $providedCsrf)) {
             webConversationsError(403, 'invalid_session');
         }
-        if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/json') {
-            webConversationsError(400, 'invalid_request');
-        }
-        $content = file_get_contents('php://input', false, null, 0, WEB_CONVERSATIONS_MAX_REQUEST + 1);
-        if ($content === false) {
-            webConversationsError(400, 'invalid_request');
-        }
-        if (strlen($content) > WEB_CONVERSATIONS_MAX_REQUEST) {
-            webConversationsError(413, 'request_too_large');
+        $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
+        if ($upload) {
+            if ($type !== 'application/octet-stream' || preg_match('/\A\d{1,10}\z/D', $_SERVER['CONTENT_LENGTH'] ?? '') !== 1) {
+                webConversationsError(400, 'invalid_request');
+            }
+        } elseif ($file && $method === 'DELETE') {
+            if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) !== 0) {
+                webConversationsError(400, 'invalid_request');
+            }
+        } else {
+            if ($type !== 'application/json') {
+                webConversationsError(400, 'invalid_request');
+            }
+            $content = file_get_contents('php://input', false, null, 0, WEB_CONVERSATIONS_MAX_REQUEST + 1);
+            if ($content === false) {
+                webConversationsError(400, 'invalid_request');
+            }
+            if (strlen($content) > WEB_CONVERSATIONS_MAX_REQUEST) {
+                webConversationsError(413, 'request_too_large');
+            }
         }
     }
 
@@ -98,7 +171,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $options = [
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
-        'timeout' => 2.0,
+        'timeout' => $file && $method === 'GET' ? 60.0 : 2.0,
         'ignore_errors' => true,
         'follow_location' => 0,
     ];
@@ -106,15 +179,32 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $options['header'] .= "Content-Type: application/json\r\n";
         $options['content'] = $content;
     }
-    $target = "http://127.0.0.1:$port$path" . ($query === '' ? '' : '?' . $query);
-    $reply = @file_get_contents($target, false, stream_context_create(['http' => $options]), 0, WEB_CONVERSATIONS_MAX_REPLY + 1);
-    $responseHeaders = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? []);
-    if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
-        || preg_match('/\AHTTP\/1\.[01] ([0-9]{3})\b/', $responseHeaders[0] ?? '', $statusMatch) !== 1) {
+    $resource = $path . ($query === '' ? '' : '?' . $query);
+    if ($upload) {
+        $length = (int) $_SERVER['CONTENT_LENGTH'];
+        $limit = $endpoint['max_attachment_bytes'] ?? null;
+        if (!is_int($limit) || $limit <= 0) {
+            webConversationsError(503, 'service_unavailable');
+        }
+        if ($length > $limit) {
+            webConversationsError(413, 'attachment_too_large');
+        }
+        [$stream, $responseHeaders] = webConversationsUpload($port, $resource, $options['header'], $length);
+    } else {
+        $stream = @fopen("http://127.0.0.1:$port$resource", 'rb', false, stream_context_create(['http' => $options]));
+        $responseHeaders = $stream === false ? [] : stream_get_meta_data($stream)['wrapper_data'];
+    }
+    if ($stream === false || preg_match('/\AHTTP\/1\.[01] ([0-9]{3})\b/', $responseHeaders[0] ?? '', $statusMatch) !== 1) {
         webConversationsError(503, 'service_unavailable');
     }
     $status = (int) $statusMatch[1];
-    if (!in_array($status, [200, 201, 202, 400, 404, 409, 413, 429, 503], true)
+    if ($file && $method === 'GET' && $status === 200) {
+        webConversationsDownload($stream, $responseHeaders);
+    }
+    $reply = stream_get_contents($stream, WEB_CONVERSATIONS_MAX_REPLY + 1);
+    fclose($stream);
+    if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
+        || !in_array($status, [200, 201, 202, 400, 404, 409, 413, 429, 503], true)
         || !is_array(json_decode($reply, true, 32))) {
         webConversationsError(503, 'service_unavailable');
     }

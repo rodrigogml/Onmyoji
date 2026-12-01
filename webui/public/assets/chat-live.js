@@ -1,5 +1,6 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { bindCatalogueMode, bindChatNotice, bindConversationLifecycle, bindConversationMenu, bindModelPreferences } from './chat-menu.js';
 
 export function initializeChat(chat) {
@@ -29,6 +30,10 @@ export function initializeChat(chat) {
     const input = form.querySelector('[data-chat-input]');
     const resizeComposer = bindComposerSize(input);
     const send = form.querySelector('[data-chat-send]');
+    const cancelUpload = chat.querySelector('[data-chat-cancel-upload]');
+    const fileToggle = chat.querySelector('[data-chat-toggle-files]');
+    const fileClose = chat.querySelector('[data-chat-close-files]');
+    const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
     const retry = chat.querySelectorAll('[data-chat-live-retry]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
     const archiveAction = chat.querySelector('[data-chat-archive]');
@@ -70,6 +75,7 @@ export function initializeChat(chat) {
     let loadedList = false;
     let creating = false;
     let feedbackSource = '';
+    let desktopFilesOpen = false;
 
     class RequestError extends Error {
         constructor(status, code = '', conversation = null) {
@@ -80,25 +86,26 @@ export function initializeChat(chat) {
         }
     }
 
-    async function request(path, body, method = 'POST') {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
-        const headers = { Accept: 'application/json' };
-        const options = { credentials: 'same-origin', cache: 'no-store', signal: controller.signal, headers };
+    async function request(path, body, method = body === undefined ? 'GET' : 'POST', { binaryResponse = false, signal } = {}) {
+        const binaryRequest = body instanceof Blob;
+        const controller = signal ? null : new AbortController();
+        const timeout = controller && setTimeout(() => controller.abort(), binaryResponse ? 300000 : 6000);
+        const headers = { Accept: binaryResponse ? 'application/octet-stream' : 'application/json' };
+        const options = { method, credentials: 'same-origin', cache: 'no-store', signal: signal ?? controller.signal, headers };
+        if (method !== 'GET') headers['X-CSRF-Token'] = chat.dataset.chatCsrf;
         if (body !== undefined) {
-            options.method = method;
-            options.body = JSON.stringify(body);
-            headers['Content-Type'] = 'application/json';
-            headers['X-CSRF-Token'] = chat.dataset.chatCsrf;
+            options.body = binaryRequest ? body : JSON.stringify(body);
+            headers['Content-Type'] = binaryRequest ? 'application/octet-stream' : 'application/json';
         }
         try {
             const response = await fetch(path, options);
+            if (response.ok && binaryResponse) return await response.blob();
             const payload = await response.json().catch(() => null);
             if (!response.ok || !payload) throw new RequestError(response.status, payload?.error?.code, payload?.conversation);
             return payload;
         } catch (error) {
             if (error instanceof RequestError) throw error;
-            throw new RequestError(0);
+            throw new RequestError(0, signal?.aborted ? 'upload_cancelled' : '');
         } finally {
             clearTimeout(timeout);
         }
@@ -115,6 +122,11 @@ export function initializeChat(chat) {
         feedback.dataset.kind = error ? 'error' : 'status';
         feedback.hidden = !text;
         feedback.textContent = text;
+    }
+
+    function setSendFeedback(thread, text = '', source = 'send', error = false) {
+        thread.sendFeedback = text ? { text, source, error } : null;
+        if (thread === active) setFeedback(text, text ? source : '', error);
     }
 
     function toggleRetry(enabled) {
@@ -164,7 +176,7 @@ export function initializeChat(chat) {
             control.dataset.chatThread = record.id;
             const pin = row.querySelector('[data-chat-live-pin]');
             pin.dataset.chatLivePin = record.id;
-            thread = { id: record.id, row, control, pin, draft: '', attempt: null, messages: new Map(), messageNodes: new Map(), nextCursor: 0 };
+            thread = { id: record.id, row, control, pin, draft: '', attachmentDraft: [], attempt: null, messages: new Map(), messageNodes: new Map(), nextCursor: 0 };
             conversations.set(thread.id, thread);
         }
         if (thread.record?.revision > record.revision
@@ -189,7 +201,7 @@ export function initializeChat(chat) {
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
         setTime(thread.row.querySelector('[data-chat-thread-time]'), record.updated_at, true);
         if (thread === active && (activityChanged || lifecycleChanged)) {
-            if (lifecycleChanged && feedbackSource === 'lifecycle') setFeedback();
+            if (lifecycleChanged && thread.sendFeedback?.source === 'lifecycle') setSendFeedback(thread);
             syncControls();
             if (activityChanged || archiveChanged) renderHistory(thread, 'preserve');
             if (archiveChanged) renderCatalogue();
@@ -244,7 +256,7 @@ export function initializeChat(chat) {
         create.hidden = archivedCatalogue;
         create.disabled = !connected || loadingList || creating;
         more.disabled = loadingList;
-        conversationMenu.disabled = !active || Boolean(active.mutating || active.sending);
+        conversationMenu.disabled = !active || Boolean(active.mutating || active.sending || active.recoveringDraft);
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
         activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
@@ -253,19 +265,47 @@ export function initializeChat(chat) {
         latest.hidden = !active?.readingOlder;
         latest.disabled = Boolean(active?.loading || active?.loadingOlder);
         input.disabled = !active || isArchived;
-        input.readOnly = Boolean(active?.sending);
-        send.disabled = isArchived || waitingSync || !active?.loaded || active.sending || !input.value.trim();
+        input.readOnly = Boolean(active?.sending || active?.recoveringDraft);
+        cancelUpload.hidden = !active?.uploadController;
+        cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
+        send.disabled = isArchived || waitingSync || !active?.loaded || active.sending || active.recoveringDraft
+            || (!input.value.trim() && !active.attachmentDraft.length);
+        attachments.syncDraftControls();
+        syncRegions();
+    }
+
+    function syncRegions() {
+        const mobilePanel = chat.dataset.chatPanel;
+        const desktopVisible = Boolean(active && !media.matches && desktopFilesOpen);
+        const visible = Boolean(active && (media.matches ? mobilePanel === 'files' : desktopVisible));
+        const overlay = desktopVisible && chat.clientWidth <= 1060;
+        chat.toggleAttribute('data-chat-files-open', desktopVisible);
+        for (const [name, region] of regions) {
+            region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
+        }
+        fileToggle.disabled = !active;
+        fileToggle.setAttribute('aria-expanded', String(visible));
+        attachments.showDirectory(visible ? active : undefined);
     }
 
     function showPanel(panel, focus = true) {
         closeConversationMenu();
         if (media.matches && chat.dataset.chatPanel === 'messages' && panel !== 'messages') saveAnchor();
         chat.dataset.chatPanel = panel;
-        for (const region of chat.querySelectorAll('[data-chat-region]')) {
-            const selected = region.dataset.chatRegion === panel;
-            region.inert = media.matches && !selected;
-            if (selected && media.matches && focus) region.focus({ preventScroll: true });
+        syncRegions();
+        if (media.matches && focus) regions.get(panel).focus({ preventScroll: true });
+    }
+
+    function setFilesOpen(open) {
+        if (open && !active) return;
+        closeConversationMenu();
+        if (media.matches) {
+            showPanel(open ? 'files' : 'messages', false);
+        } else {
+            desktopFilesOpen = open;
+            syncRegions();
         }
+        (open ? fileClose : fileToggle).focus({ preventScroll: true });
     }
 
     function visibleMessage() {
@@ -335,6 +375,10 @@ export function initializeChat(chat) {
                     const body = entry.node.querySelector('[data-chat-message-text]');
                     body.replaceChildren();
                     renderMessageText(body, item.text, codeTemplate);
+                    body.hidden = !item.text;
+                }
+                if (!sameAttachments(entry.item?.attachments, item.attachments)) {
+                    attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments);
                 }
                 const label = entry.node.querySelector('[data-chat-message-state]');
                 label.hidden = role !== 'user' || !Object.hasOwn(states, item.state);
@@ -388,8 +432,10 @@ export function initializeChat(chat) {
         }
         title.textContent = thread.title;
         input.value = thread.draft;
+        attachments.renderDraft(thread);
         syncControls();
-        setFeedback();
+        const notice = thread.sendFeedback;
+        setFeedback(notice?.text, notice?.source, notice?.error);
         if (navigate) showPanel('messages');
         renderHistory(thread, thread.scroll === undefined ? 'end' : 'preserve');
         if (thread.scroll !== undefined) timeline.scrollTop = thread.scroll;
@@ -413,11 +459,13 @@ export function initializeChat(chat) {
         if (message.activity && !publicActivity(thread, message)) delete message.activity;
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
+        const attachmentsChanged = !sameAttachments(previous?.attachments, message.attachments);
         if (previous?.state === message.state && previous?.text === message.text
-            && previous?.failure_code === message.failure_code
+            && previous?.failure_code === message.failure_code && !attachmentsChanged
             && previous?.activity?.kind === message.activity?.kind && previous?.activity?.text === message.activity?.text
             && previous?.activity?.updated_at === message.activity?.updated_at) return false;
         thread.messages.set(message.id, message);
+        if (attachmentsChanged) attachments.refreshDirectory(thread);
         return true;
     }
 
@@ -603,6 +651,7 @@ export function initializeChat(chat) {
         for (const thread of conversations.values()) thread.control.removeAttribute('aria-current');
         title.textContent = 'Conversas';
         input.value = '';
+        attachments.renderDraft();
         setFeedback();
         syncControls();
         renderHistory();
@@ -853,6 +902,7 @@ export function initializeChat(chat) {
         if (action === 'delete' || outcome === 'missing') {
             thread.deleted = true;
             thread.draft = '';
+            attachments.clearDraft(thread);
             forgetAttempt(thread);
             clearHistoryWindow(thread);
             conversations.delete(thread.id);
@@ -885,11 +935,12 @@ export function initializeChat(chat) {
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
 
-    async function messageId(thread, text) {
-        if (thread.attempt?.text === text) return thread.attempt.id;
+    async function messageId(thread, text, files) {
+        const identity = files.length ? JSON.stringify([text, files]) : text;
+        if (thread.attempt?.identity === identity) return thread.attempt.id;
         let fingerprint = '';
         if (crypto.subtle) {
-            const bytes = new TextEncoder().encode(`${chat.dataset.chatCsrf}\0${text}`);
+            const bytes = new TextEncoder().encode(`${chat.dataset.chatCsrf}\0${identity}`);
             const digest = await crypto.subtle.digest('SHA-256', bytes);
             fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
         }
@@ -898,7 +949,7 @@ export function initializeChat(chat) {
         const id = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(savedId)
             ? savedId : newMessageId();
         if (fingerprint) writeStorage(attemptKey(thread), `${fingerprint}:${id}`);
-        thread.attempt = { text, id };
+        thread.attempt = { identity, text, id };
         return id;
     }
 
@@ -913,25 +964,69 @@ export function initializeChat(chat) {
         if (!id || ![...thread.messages.values()].some((message) => message.client_message_id === id)) return;
         const confirmedDraft = thread.attempt?.text === thread.draft.trim();
         forgetAttempt(thread);
-        if (confirmedDraft) thread.draft = '';
-        if (thread === active && confirmedDraft) {
-            input.value = '';
-            setFeedback();
-            syncControls();
+        if (confirmedDraft) {
+            thread.draft = '';
+            attachments.clearDraft(thread);
+            setSendFeedback(thread);
+            if (thread === active) {
+                input.value = '';
+                syncControls();
+            }
         }
+    }
+
+    function sendFailure(thread, error) {
+        if (error.code === 'upload_cancelled' || error.name === 'AbortError') {
+            setSendFeedback(thread, 'Envio cancelado. Os arquivos continuam no rascunho.');
+            return;
+        }
+        if (error.code === 'conversation_sync_pending' || error.code === 'conversation_archived') {
+            thread.recheckLifecycle = true;
+            const waiting = error.code === 'conversation_sync_pending';
+            setSendFeedback(thread, waiting ? 'A sincronização com o Codex está em andamento. O rascunho foi preservado.'
+                : 'Conversa arquivada. Restaure para enviar mensagens.', 'lifecycle', true);
+            return;
+        }
+        if (error.code === 'invalid_attachments') {
+            const expired = Boolean(thread.attempt);
+            attachments.resetUploads(thread);
+            forgetAttempt(thread);
+            setSendFeedback(thread, expired ? 'Os arquivos preparados não estão mais disponíveis. Envie novamente para prepará-los.'
+                : 'Os anexos foram recusados. Revise os arquivos e tente novamente.', 'send', true);
+            return;
+        }
+        let failure = 'Envio sem confirmação. Para tentar o mesmo envio, mantenha o rascunho.';
+        if (error.code === 'invalid_execution_preferences') failure = 'Revise o modelo e o esforço em Opções da conversa.';
+        else if (error.code === 'execution_options_unavailable') failure = 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
+        else if (error.code === 'attachment_too_large' || (error.status === 413 && error.attachmentName)) {
+            failure = error.attachmentName ? `“${error.attachmentName}” excede o limite de tamanho.` : 'Os anexos excedem o limite de tamanho.';
+        } else if (error.code === 'attachment_quota_exceeded') failure = 'O limite de arquivos preparados foi atingido. Remova anexos ou aguarde antes de tentar novamente.';
+        else if (error.attachmentName && error.code === 'idempotency_conflict') failure = `“${error.attachmentName}” mudou desde a seleção. Remova o arquivo e anexe-o novamente.`;
+        else if (error.attachmentName && error.status === 400) failure = `Não foi possível preparar “${error.attachmentName}”. Confira o arquivo e tente novamente.`;
+        else if (error.status === 400 || error.status === 413) failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
+        else if (error.status === 429) failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
+        else if (error.status === 503) failure = 'Gateway Web indisponível. Tente enviar novamente sem editar o rascunho.';
+        else if (error.status === 401 || error.status === 403) failure = connectionMessage(error);
+        setSendFeedback(thread, failure, 'send', true);
     }
 
     async function submitMessage(event) {
         event.preventDefault();
         const thread = active;
         const text = input.value.trim();
-        if (!thread || !text || thread.sending || thread.record.archived || thread.record.sync_pending) return;
+        if (!thread || send.disabled) return;
         thread.sending = true;
+        if (thread.attachmentDraft.length) thread.uploadController = new AbortController();
         syncControls();
-        setFeedback('Enviando…', 'send');
         try {
-            const clientMessageId = await messageId(thread, text);
-            const { message } = await request(endpoint(thread), { client_message_id: clientMessageId, text });
+            const files = thread.uploadController
+                ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress), thread.uploadController.signal) : [];
+            thread.uploadController = null;
+            syncControls();
+            setSendFeedback(thread, 'Enviando mensagem…');
+            const payload = { client_message_id: await messageId(thread, text, files), text };
+            if (files.length) payload.attachment_ids = files;
+            const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
             if (thread.readingOlder) {
                 clearHistoryWindow(thread);
@@ -940,41 +1035,50 @@ export function initializeChat(chat) {
             mergeMessage(thread, message);
             forgetAttempt(thread);
             thread.draft = '';
+            attachments.clearDraft(thread);
+            setSendFeedback(thread);
             if (thread === active) {
                 input.value = '';
-                setFeedback();
                 renderHistory(thread, 'end');
             }
             void loadConversations({ preserve: true });
         } catch (error) {
-            if (thread === active) {
-                let failure = 'Envio sem confirmação. Para tentar o mesmo envio, não edite a mensagem.';
-                if (error.code === 'invalid_execution_preferences') {
-                    failure = 'Revise o modelo e o esforço em Opções da conversa.';
-                } else if (error.code === 'execution_options_unavailable') {
-                    failure = 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
-                } else if (error.code === 'conversation_sync_pending') {
-                    thread.recheckLifecycle = true;
-                    failure = 'A sincronização com o Codex está em andamento. O rascunho foi preservado.';
-                } else if (error.code === 'conversation_archived') {
-                    thread.recheckLifecycle = true;
-                    failure = 'Conversa arquivada. Restaure para enviar mensagens.';
-                } else if (error.status === 400 || error.status === 413) {
-                    failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
-                } else if (error.status === 429) {
-                    failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
-                } else if (error.status === 503) {
-                    failure = 'Gateway Web indisponível. Tente enviar novamente sem editar a mensagem.';
-                } else if (error.status === 401 || error.status === 403) {
-                    failure = connectionMessage(error);
-                }
-                const lifecycleError = error.code === 'conversation_sync_pending' || error.code === 'conversation_archived';
-                setFeedback(failure, lifecycleError ? 'lifecycle' : 'send', true);
-            }
+            sendFailure(thread, error);
         } finally {
+            const restoreFocus = document.activeElement === cancelUpload && thread === active;
+            thread.uploadController = null;
             thread.sending = false;
             syncControls();
+            if (restoreFocus && !send.disabled) send.focus({ preventScroll: true });
             if (thread === active) void refreshHistory(thread);
+        }
+    }
+
+    async function recoverDraft(thread, message) {
+        if (thread.draft.trim() || thread.attachmentDraft.length) {
+            setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', true);
+            input.focus({ preventScroll: true });
+            return;
+        }
+        thread.recoveringDraft = true;
+        syncControls();
+        try {
+            if (message.attachments?.length) setSendFeedback(thread, 'Recuperando os anexos da mensagem…');
+            const files = await attachments.recoverFiles(thread, message.attachments);
+            if (thread.deleted || thread.record.archived) return;
+            thread.draft = message.text;
+            if (thread === active) input.value = thread.draft;
+            forgetAttempt(thread);
+            setSendFeedback(thread, 'Mensagem recuperada no rascunho.');
+            attachments.addFiles(thread, files);
+        } catch {
+            setSendFeedback(thread, 'Não foi possível recuperar os anexos. Tente novamente.', 'send', true);
+        } finally {
+            thread.recoveringDraft = false;
+            if (thread === active) {
+                syncControls();
+                input.focus({ preventScroll: true });
+            }
         }
     }
 
@@ -993,16 +1097,9 @@ export function initializeChat(chat) {
     window.addEventListener('pagehide', saveAnchor);
     history.addEventListener('click', (event) => {
         const retryMessage = event.target.closest('[data-chat-message-retry]');
-        const message = retryMessage && active?.messages.get(retryMessage.dataset.chatMessageRetry);
-        if (!message || active.sending || active.record.archived) return;
-        if (input.value.trim()) {
-            setFeedback('Conclua o rascunho atual antes de recuperar a mensagem.', 'send', true);
-        } else {
-            input.value = active.draft = message.text;
-            setFeedback('Mensagem recuperada no rascunho.', 'send');
-            syncControls();
-        }
-        input.focus({ preventScroll: true });
+        const thread = active;
+        const message = retryMessage && thread?.messages.get(retryMessage.dataset.chatMessageRetry);
+        if (message && !thread.sending && !thread.recoveringDraft && !thread.record.archived) void recoverDraft(thread, message);
     });
     for (const button of retry) button.addEventListener('click', () => {
         void loadConversations({ preserve: true });
@@ -1014,6 +1111,17 @@ export function initializeChat(chat) {
             if (button.dataset.chatShow === 'messages') void refreshHistory(active);
         });
     }
+    fileToggle.addEventListener('click', () => setFilesOpen(media.matches || !desktopFilesOpen));
+    fileClose.addEventListener('click', () => setFilesOpen(false));
+    cancelUpload.addEventListener('click', () => {
+        active?.uploadController?.abort();
+    });
+    regions.get('files').addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault();
+            setFilesOpen(false);
+        }
+    });
     catalogue.addEventListener('click', (event) => {
         const pin = event.target.closest('[data-chat-live-pin]');
         if (pin) { void togglePin(conversations.get(pin.dataset.chatLivePin)); return; }
@@ -1029,9 +1137,20 @@ export function initializeChat(chat) {
         connectionMessage,
     });
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
+    const attachments = bindChatAttachments(chat, {
+        getThread: () => active,
+        request,
+        newId: newMessageId,
+        draftChanged(thread) {
+            forgetAttempt(thread);
+            if (thread.sendFeedback?.source === 'attachments') setSendFeedback(thread);
+            if (thread === active) syncControls();
+        },
+        draftFeedback: (thread, message) => setSendFeedback(thread, message, 'attachments', true),
+    });
     const openLifecycle = bindConversationLifecycle(chat, { apply: applyLifecycle, completed: finishLifecycle, failure: lifecycleFailure });
     function chooseLifecycle(action) {
-        if (!active || active.mutating || active.sending) return;
+        if (!active || active.mutating || active.sending || active.recoveringDraft) return;
         openLifecycle(action, active, active.title, active.record.revision);
     }
     const closeConversationMenu = bindConversationMenu(chat, {
@@ -1063,7 +1182,16 @@ export function initializeChat(chat) {
         }
     });
     form.addEventListener('submit', submitMessage);
-    media.addEventListener('change', () => showPanel(chat.dataset.chatPanel, false));
+    media.addEventListener('change', () => {
+        const panel = chat.dataset.chatPanel;
+        if (!media.matches && panel === 'files') {
+            desktopFilesOpen = true;
+            showPanel('messages', false);
+        } else {
+            showPanel(panel, false);
+        }
+    });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(syncRegions).observe(chat);
     const refreshVisibleHistory = (event) => {
         if (!chat.isConnected || document.hidden) return;
         if (!connected && !loadingList && Number.isFinite(catalogueReconnectAt)

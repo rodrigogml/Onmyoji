@@ -674,6 +674,27 @@
     font-size: 0.8125rem;
 }
 
+.chat-message-file[href] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.chat-message-file[href] svg, .chat-file-download-icon svg {
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+}
+
+.chat-message-file[href]:is(:hover, :focus-visible) {
+    background: var(--surface-hover);
+    color: var(--gold);
+}
+
 .chat-message-body code, .chat-file-preview {
     font-family: 'Cascadia Code', 'Consolas', ui-monospace, monospace;
 }
@@ -762,9 +783,20 @@
     text-align: start;
 }
 
-.chat-file-details summary.chat-file-card:hover {
+.chat-file-details summary.chat-file-card:hover, a.chat-file-card:is(:hover, :focus-visible) {
     border-color: var(--border-strong);
     background: var(--surface-hover);
+}
+
+a.chat-file-card {
+    text-decoration: none;
+}
+
+.chat-file-download-icon {
+    display: inline-grid;
+    place-items: center;
+    margin-inline-start: auto;
+    color: var(--gold);
 }
 
 .chat-file-icon {
@@ -915,6 +947,13 @@
     list-style: none;
 }
 
+[data-chat-live] .chat-draft-files {
+    max-height: min(7.5rem, 20dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
 .chat-draft-file, .chat-voice-preview {
     display: inline-flex;
     align-items: center;
@@ -947,6 +986,11 @@
 .chat-draft-file button:hover {
     background: var(--surface-hover);
     color: var(--text);
+}
+
+.chat-draft-file button:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .chat-draft-file svg, .chat-voice-preview svg {
@@ -995,6 +1039,16 @@
     font-weight: 680;
     pointer-events: none;
     text-align: center;
+}
+
+[data-chat-live] .chat-conversation {
+    position: relative;
+}
+
+.chat-conversation-drop-overlay {
+    z-index: 6;
+    margin: 0.5rem;
+    border-radius: 0.7rem;
 }
 
 .chat-visually-hidden {
@@ -1080,6 +1134,10 @@
 .chat-thread-scroll .chat-live-more {
     width: 100%;
     justify-content: center;
+    margin-top: 0.85rem;
+}
+
+.chat-files-list + .chat-live-more {
     margin-top: 0.85rem;
 }
 

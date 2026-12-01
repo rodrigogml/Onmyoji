@@ -1,14 +1,20 @@
 """Execução e recuperação do canal Web sobre o ledger e o escalonador comuns."""
 from __future__ import annotations
 
+import base64
+import io
 import json
+import os
+from pathlib import Path
 import threading
 
 import pytest
 
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
 from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.execution_gateway.web_attachments import stage_web_attachment, web_execution_staging
 from onmyoji_daemon.telegram import Gateway, Settings
+from onmyoji_daemon.web_conversations.attachments import WebAttachmentFiles
 from onmyoji_daemon.web_conversations.repository import WebConversationError
 from onmyoji_daemon.web_conversations.service import _ExecutionOptions
 
@@ -91,6 +97,7 @@ def web_gateway(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway, "_channel_state", reject_telegram)
     monkeypatch.setattr(gateway, "_conversation_settings", reject_telegram)
     monkeypatch.setattr(gateway, "_execution_preferences", reject_telegram)
+    monkeypatch.setattr(gateway, "_stage_attachment", reject_telegram)
     yield gateway, app
     gateway.stop_event.set()
     with gateway.workers_changed:
@@ -340,3 +347,147 @@ def test_web_activity_admits_only_correlated_public_items_while_running(web_gate
     assert len(observations[6]["text"]) == 4000 and observations[6]["text"].startswith("Resumo público.\n")
     assert "Raciocínio interno" not in observations[6]["text"]
     assert "activity" not in gateway.store.web_message(owner, identifier, pending["id"])
+
+
+def stage_upload(gateway, owner, conversation, name, contents):
+    provider = WebAttachmentFiles(gateway.settings.root, gateway.settings.project)
+    prepared = provider.prepare(io.BytesIO(contents), len(contents), name)
+    metadata = gateway.store.web.attachments.stage(owner, conversation, 0, None, prepared,
+                                                    retained_bytes=gateway.settings.max_retained_attachment_bytes)
+    return metadata["id"], prepared.path
+
+
+def test_web_attachments_only_turn_passes_raster_and_document_separately(web_gateway):
+    gateway, app = web_gateway
+    owner = "9" * 64
+    conversation = gateway.store.web_create(owner, "Documentos")["id"]
+    pdf = b"%PDF-1.7\n% fixture document\n%%EOF"
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+    document, pdf_blob = stage_upload(gateway, owner, conversation, "Relatório (1).pdf", pdf)
+    image, png_blob = stage_upload(gateway, owner, conversation, "fotografia.txt", png)
+    empty, empty_blob = stage_upload(gateway, owner, conversation, "vazio.txt", b"")
+    observed, staged_files = [], []
+
+    def capture(_context, _event):
+        inputs = app.calls[-1][1]["input"]
+        observed.extend(inputs)
+        for index, expected in ((1, pdf), (3, png), (4, b"")):
+            attachment = json.loads(inputs[index]["text"])["web_attachment"]
+            path = Path(attachment["local_path"])
+            staged_files.append((path, path.read_bytes() == expected))
+
+    app.before_completion = capture
+    receipt = gateway.store.web_submit(owner, conversation, "1" * 16, "", attachment_ids=[document, image, empty])
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"
+    assert [entry["type"] for entry in observed] == ["text", "text", "localImage", "text", "text"]
+    assert "sem mensagem textual" in observed[0]["text"]
+    for index, identifier, filename, mime in ((1, document, "Relatório (1).pdf", "application/octet-stream"),
+                                               (3, image, "fotografia.txt", "image/png"),
+                                               (4, empty, "vazio.txt", "application/octet-stream")):
+        data = json.loads(observed[index]["text"])["web_attachment"]
+        assert (data["id"], data["name"], data["mime_type"]) == (identifier, filename, mime)
+    assert observed[2]["path"] == str(staged_files[1][0])
+    assert staged_files[0][0].suffix == ".pdf" and staged_files[1][0].suffix == ".png"
+    assert all(read and not path.exists() and path.is_relative_to(gateway.settings.project / ".onmyoji" / "web" / "staging")
+               for path, read in staged_files)
+    assert [path.read_bytes() for path in (pdf_blob, png_blob, empty_blob)] == [pdf, png, b""]
+
+
+def test_web_changed_attachment_fails_whole_turn_before_dispatch(web_gateway):
+    gateway, app = web_gateway
+    owner = "8" * 64
+    conversation = gateway.store.web_create(owner, "Anexo alterado")["id"]
+    first, preserved = stage_upload(gateway, owner, conversation, "first.csv", b"name,value")
+    second, changed = stage_upload(gateway, owner, conversation, "second.pdf", b"original")
+    receipt = gateway.store.web_submit(owner, conversation, "1" * 16, "Leia ambos", attachment_ids=[first, second])
+    changed.write_bytes(b"tampered")  # Mesma extensão e contagem de bytes, SHA diferente.
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    message = gateway.store.web_message(owner, conversation, receipt["id"])
+    assert (message["state"], message["failure_code"]) == ("failed", "input_not_sent")
+    assert all(method != "turn/start" for method, _ in app.calls)
+    staging = gateway.settings.project / ".onmyoji" / "web" / "staging"
+    assert list(staging.iterdir()) == []
+    assert preserved.read_bytes() == b"name,value"
+
+
+def test_web_staging_survives_uncertain_execution_until_terminal_recovery(web_gateway):
+    gateway, app = web_gateway
+    owner = "7" * 64
+    conversation = gateway.store.web_create(owner, "Recuperação de anexo")["id"]
+    identifier, blob = stage_upload(gateway, owner, conversation, "fixture.csv", b"a,b\n1,2\n")
+    app.withhold_start = True
+    content = "Leia a tabela anexada"
+    receipt = gateway.store.web_submit(owner, conversation, "1" * 16, content, attachment_ids=[identifier])
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    turn_start = next(parameters for method, parameters in app.calls if method == "turn/start")
+    staged = Path(json.loads(turn_start["input"][1]["text"])["web_attachment"]["local_path"])
+    gateway.store.recover()
+    gateway._cleanup_web_attachment_staging()
+    assert staged.read_bytes() == blob.read_bytes()
+    retry = gateway.store.web_submit(owner, conversation, "1" * 16, content, attachment_ids=[identifier])
+    assert retry["id"] == receipt["id"] and retry["state"] == "uncertain"
+    operation, execution = gateway.database.execute("SELECT operation_id,execution_id FROM input_operations").fetchone()
+    gateway.store.bind(execution, app.process_epoch, turn_start["threadId"], "recovered-turn")
+    gateway.store.operation_result(operation, "accepted", "test_ack")
+    app.history = [{"id": "recovered-turn", "status": "completed", "items": [
+        {"type": "agentMessage", "phase": "final_answer", "id": "final", "text": "Tabela lida"},
+    ]}]
+    gateway._reconcile_conversation("web:" + conversation)
+    gateway._cleanup_web_attachment_staging()
+    assert not staged.exists() and blob.is_file()
+    assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"
+    assert sum(method == "turn/start" for method, _ in app.calls) == 1
+
+
+def test_web_attachment_blob_replaced_by_hardlink_is_refused(web_gateway):
+    gateway, app = web_gateway
+    owner = "6" * 64
+    conversation = gateway.store.web_create(owner, "Identidade do anexo")["id"]
+    identifier, blob = stage_upload(gateway, owner, conversation, "amostra.txt", "conteúdo".encode("utf-8"))
+    receipt = gateway.store.web_submit(owner, conversation, "1" * 16, "Leia o arquivo", attachment_ids=[identifier])
+    sibling = gateway.settings.project / "arquivo-existente.txt"
+    sibling.write_bytes(blob.read_bytes())
+    blob.unlink()
+    try:
+        os.link(sibling, blob)
+    except OSError:
+        pytest.skip("O sistema de arquivos não oferece hardlink no workspace de teste.")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    failed = gateway.store.web_message(owner, conversation, receipt["id"])
+    assert failed["failure_code"] == "input_not_sent"
+    assert not any(method == "turn/start" for method, _ in app.calls)
+    assert sibling.read_bytes() == blob.read_bytes()
+
+
+def test_web_pre_dispatch_restart_cleans_old_staging_and_uses_the_admitted_blob(web_gateway):
+    gateway, app = web_gateway
+    owner = "5" * 64
+    conversation = gateway.store.web_create(owner, "Preparação interrompida")["id"]
+    scope = "web:" + conversation
+    identifier, blob = stage_upload(gateway, owner, conversation, "amostra.txt", b"texto de teste")
+    receipt = gateway.store.web_submit(owner, conversation, "1" * 16, "Leia o arquivo", attachment_ids=[identifier])
+    item = gateway.store.next_input(scope, 0)
+    execution = gateway.store.reserve(scope, 0, item["id"], 3)
+    records = gateway.store.web_turn_attachments(scope, 0, item["id"], [identifier])
+    stage = web_execution_staging(gateway.settings.project, execution)
+    gateway.store.retain(str(stage), execution)
+    stale, _, _ = stage_web_attachment(gateway.settings.root, gateway.settings.project, execution, records[0])
+
+    gateway.store.recover()
+    gateway._cleanup_web_attachment_staging()
+    assert not stale.exists() and blob.read_bytes() == b"texto de teste"
+    assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "pending"
+
+    gateway._wake_worker(scope)
+    wait_idle(gateway)
+    turns = [params for method, params in app.calls if method == "turn/start"]
+    assert len(turns) == 1
+    current = Path(json.loads(turns[0]["input"][1]["text"])["web_attachment"]["local_path"])
+    assert not current.is_relative_to(stage)
+    assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"

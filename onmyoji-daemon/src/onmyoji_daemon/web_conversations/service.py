@@ -1,6 +1,7 @@
 """API privada e autenticada para o painel PHP, no processo do Gateway."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -11,10 +12,11 @@ import sqlite3
 import threading
 import time
 import tomllib
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..config_publication import write_instance_text
+from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, WebAttachmentFiles
 from .repository import WebConversationError
 
 
@@ -30,9 +32,17 @@ _OPTIONS_WAIT = 0.9
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
+ATTACHMENT_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/attachments(?:/({IDENTIFIER}))?")
 ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
+                "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
+                "attachment_quota_exceeded": 429,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
+
+
+@dataclass(frozen=True)
+class _AttachmentDownload:
+    metadata: dict
 
 
 def _integer(value: str, minimum: int, maximum: int) -> int:
@@ -146,6 +156,11 @@ class _LocalServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         super().__init__(("127.0.0.1", 0), _Handler)
 
+    @property
+    def attachment_files(self):
+        settings = self.gateway.settings
+        return WebAttachmentFiles(settings.root, settings.project)
+
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request)
@@ -204,9 +219,88 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         return value
 
+    def _upload(self, owner, conversation, query):
+        settings = self.server.gateway.settings
+        repository = self.server.gateway.store.web.attachments
+        lengths = self.headers.get_all("Content-Length", [])
+        if ("name" not in query or query.keys() - {"name", "upload_id"}
+                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,18}", lengths[0])
+                or self.headers.get("Transfer-Encoding") is not None
+                or self.headers.get_content_type() != "application/octet-stream"):
+            raise ValueError
+        size = int(lengths[0])
+        if size > settings.max_attachment_bytes:
+            raise WebConversationError("attachment_too_large", "O arquivo ultrapassa o limite de tamanho.")
+        upload_id = query.get("upload_id")
+        if upload_id is not None and re.fullmatch(IDENTIFIER, upload_id) is None:
+            raise ValueError
+        generation = repository.authorize_upload(owner, conversation)
+        files = self.server.attachment_files
+        attachment = files.prepare(self.rfile, size, query["name"])
+        retained = False
+        try:
+            record = repository.stage(owner, conversation, generation, upload_id, attachment,
+                                      retained_bytes=settings.max_retained_attachment_bytes)
+            retained = record["id"] == attachment.id
+            return 201, {"attachment": record}
+        finally:
+            if not retained:
+                files.remove(attachment.id, str(attachment.path))
+
+    def _attachment(self, owner, conversation, identifier, query):
+        gateway = self.server.gateway
+        repository = gateway.store.web.attachments
+        if self.command == "POST":
+            return self._upload(owner, conversation, query)
+        if identifier:
+            if query:
+                raise ValueError
+            if self.command == "DELETE":
+                if (self.headers.get("Transfer-Encoding") is not None
+                        or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
+                    raise ValueError
+                repository.discard(owner, conversation, identifier)
+                self.server.lifecycle.wake.set()
+                return 200, {"deleted": True}
+            return 200, _AttachmentDownload(repository.get(owner, conversation, identifier))
+        if query.keys() - {"cursor", "limit"}:
+            raise ValueError
+        limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
+        result = repository.catalog(owner, conversation, cursor=query.get("cursor"), limit=limit)
+        result["limits"] = {"max_files": MAX_MESSAGE_ATTACHMENTS, "max_file_bytes": gateway.settings.max_attachment_bytes,
+                            "max_batch_bytes": gateway.settings.max_batch_attachment_bytes}
+        return 200, result
+
+    def _send_download(self, attachment):
+        try:
+            with self.server.attachment_files.open(attachment) as stream:
+                self.close_connection = True
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(attachment["size"]))
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(attachment["name"], safe=""))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
+                try:
+                    self.end_headers()
+                    remaining = attachment["size"]
+                    while remaining:
+                        chunk = stream.read(min(IO_CHUNK, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except OSError:
+                    return
+        except OSError as error:
+            raise WebConversationError("not_found", "Anexo não encontrado.") from error
+
     def _dispatch(self, owner, path, query):
         gateway = self.server.gateway
         store = gateway.store
+        attachment = ATTACHMENT_PATH.fullmatch(path)
+        if attachment:
+            return self._attachment(owner, *attachment.groups(), query)
         if path == OPTIONS_PATH:
             if query:
                 raise ValueError
@@ -267,11 +361,16 @@ class _Handler(BaseHTTPRequestHandler):
         if query:
             raise ValueError
         fields = self._json()
-        if fields.keys() != {"client_message_id", "text"}:
+        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids"}:
             raise ValueError
+        identifiers = fields.get("attachment_ids", [])
+        if not isinstance(identifiers, list):
+            raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
         receipt = self.server.options.resolve_for(
-            lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], fields["text"],
-                                             limit=gateway.settings.max_pending_items, resolve_options=resolve)
+            lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], fields.get("text", ""),
+                                             limit=gateway.settings.max_pending_items, resolve_options=resolve,
+                                             attachment_ids=identifiers,
+                                             attachment_batch_limit=gateway.settings.max_batch_attachment_bytes)
         )
         gateway._wake_worker("web:" + conversation)
         return 202, {"message": receipt}
@@ -293,7 +392,10 @@ class _Handler(BaseHTTPRequestHandler):
                     or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
             allowed = None
-            if target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            attachment = ATTACHMENT_PATH.fullmatch(target.path)
+            if attachment:
+                allowed = "GET, DELETE" if attachment[2] else "GET, POST"
+            elif target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"
@@ -309,6 +411,9 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             query = {field: values[0] for field, values in params.items()}
             status, result = self._dispatch(principals[0], target.path, query)
+            if isinstance(result, _AttachmentDownload):
+                self._send_download(result.metadata)
+                return
         except WebConversationError as error:
             status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
             if error.code == "revision_conflict":
@@ -336,6 +441,7 @@ class _ThreadLifecycleWorker:
         self.wake = threading.Event()
         self.closed = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True, name="web-thread-lifecycle")
+        self.next_cleanup = self.next_sweep = 0.0
 
     def start(self):
         self.thread.start()
@@ -353,9 +459,17 @@ class _ThreadLifecycleWorker:
         while not self._stopping():
             self.wake.clear()
             try:
-                if self._sync_one():
+                now = time.monotonic()
+                if now >= self.next_cleanup:
+                    self.next_cleanup = now + 5
+                    sweep = now >= self.next_sweep
+                    if sweep:
+                        self.next_sweep = now + 300
+                    settings = self.gateway.settings
+                    self.repository.attachments.cleanup(WebAttachmentFiles(settings.root, settings.project), sweep_orphans=sweep)
+                if self.gateway.settings.app_server_enabled and self._sync_one():
                     continue
-            except (RuntimeError, sqlite3.Error):
+            except (OSError, RuntimeError, sqlite3.Error):
                 pass  # Uma falha na sessão mantém as operações no journal.
             self.wake.wait(1)
 
@@ -395,7 +509,8 @@ class WebConversationsServer:
     def start(self):
         host, port = self.server.server_address
         self.thread.start()
-        write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token}))
+        write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token,
+            "max_attachment_bytes": self.server.gateway.settings.max_attachment_bytes}))
         self.server.lifecycle.start()
 
     def close(self):
@@ -433,15 +548,15 @@ def start_web_conversations(gateway):
             settings = {"enabled": False}
         if settings not in ({"enabled": True}, {"enabled": False}) or type(settings["enabled"]) is not bool:
             raise ValueError
-        if not settings["enabled"]:
-            if not gateway.settings.app_server_enabled or not gateway.store.web.thread_operations_pending():
+        if not settings["enabled"] or not gateway.settings.app_server_enabled:
+            if settings["enabled"]:
+                gateway._diagnostic("web.unavailable", reason="app_server_disabled")
+            if (not gateway.store.web.attachments.maintenance_pending() and
+                    not (gateway.settings.app_server_enabled and gateway.store.web.thread_operations_pending())):
                 return None
             worker = _ThreadLifecycleWorker(gateway)
             worker.start()
             return worker
-        if not gateway.settings.app_server_enabled:
-            gateway._diagnostic("web.unavailable", reason="app_server_disabled")
-            return None
         server = WebConversationsServer(gateway)
         server.start()
         return server

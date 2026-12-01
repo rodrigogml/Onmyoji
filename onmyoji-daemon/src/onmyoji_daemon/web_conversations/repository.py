@@ -137,7 +137,9 @@ def migrate_web_lifecycle(database: sqlite3.Connection) -> None:
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
-    (SELECT web_preview(m.text) FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1),
+    (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
+        WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
+        FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
@@ -258,7 +260,10 @@ class WebConversationRepository:
     """
 
     def __init__(self, store: GatewayStore):
+        from .attachments import WebAttachmentRepository
+
         self.store, self.db = store, store.db
+        self.attachments = WebAttachmentRepository(self)
         self.db.create_function("web_preview", 1, lambda value: _short_text(value, MAX_PREVIEW), deterministic=True)
 
     @contextmanager
@@ -284,6 +289,13 @@ class WebConversationRepository:
         if row is None:
             raise WebConversationError("not_found", "Conversa não encontrada.")
         return row
+
+    @staticmethod
+    def _check_writable(conversation: dict[str, Any]) -> None:
+        if conversation["archived"]:
+            raise WebConversationError("conversation_archived", "Restaure a conversa para enviar uma nova mensagem.")
+        if conversation["sync_pending"]:
+            raise WebConversationError("conversation_sync_pending", "A restauração da conversa ainda está em andamento.")
 
     def _sequence(self, conversation: str) -> int:
         return self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM web_messages WHERE conversation_id=?", (conversation,)).fetchone()[0]
@@ -376,6 +388,7 @@ class WebConversationRepository:
             self.db.execute(f"DELETE FROM resource_references WHERE consumer IN ({execution})", (gateway_id,))
             self.db.execute("DELETE FROM gateway_deliveries WHERE conversation_id=?", (gateway_id,))
             self.db.execute("DELETE FROM web_activity WHERE inbox_id IN (SELECT id FROM inbox_items WHERE chat_id=?)", (gateway_id,))
+            self.attachments.drop_conversation(conversation)
             self.db.execute("DELETE FROM web_messages WHERE conversation_id=?", (conversation,))
             self.db.execute("DELETE FROM inbox_items WHERE chat_id=? AND origin='web'", (gateway_id,))
             self.db.execute("DELETE FROM execution_turns WHERE conversation_id=?", (gateway_id,))
@@ -480,7 +493,15 @@ class WebConversationRepository:
         row = self.db.execute(f"SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
         if row is None:
             raise WebConversationError("not_found", "Mensagem não encontrada.")
-        return _public_message(row)
+        return self._project_message(row)
+
+    def _project_message(self, row: tuple[Any, ...]) -> dict[str, Any]:
+        message = _public_message(row)
+        if message["role"] == "user":
+            attachments = self.attachments.for_message(message["id"])
+            if attachments:
+                message["attachments"] = attachments
+        return message
 
     def message(self, owner: str, conversation: str, message: str) -> dict[str, Any]:
         _validate_id(message)
@@ -506,7 +527,7 @@ class WebConversationRepository:
                 {boundary} ORDER BY m.sequence {order} LIMIT ?""", (conversation, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
             for row in cursor:
-                message = _public_message(row)
+                message = self._project_message(row)
                 remaining -= len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + 1
                 if messages and remaining < 0:
                     break
@@ -522,11 +543,26 @@ class WebConversationRepository:
                 "previous_cursor": previous}
 
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
-               global_limit: int, resolve_options: ExecutionOptions | None) -> dict[str, Any]:
+               global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
+               attachment_batch_limit: int) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
+        from .attachments import MAX_MESSAGE_ATTACHMENTS
 
         _validate_id(client_message_id)
-        fingerprint = hashlib.sha256(_validate_text(text, MAX_TEXT, "Mensagem")).hexdigest()
+        if not isinstance(text, str):
+            raise WebConversationError("invalid_request", "Mensagem inválida.")
+        identifiers = [] if attachment_ids is None else attachment_ids
+        if (not isinstance(identifiers, list) or len(identifiers) > MAX_MESSAGE_ATTACHMENTS or
+                any(not isinstance(value, str) or PUBLIC_ID.fullmatch(value) is None for value in identifiers) or
+                len(set(identifiers)) != len(identifiers)):
+            raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
+        if identifiers and len(text) <= MAX_TEXT and not text.strip():
+            text = ""
+        encoded_text = _validate_text(text, MAX_TEXT, "Mensagem") if text or not identifiers else b""
+        # A chave de texto das mensagens antigas permanece válida e não colide com lotes de anexos.
+        payload = (b"\0" + json.dumps([text, identifiers], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                   if identifiers else encoded_text)
+        fingerprint = hashlib.sha256(payload).hexdigest()
         with self._write():
             owned = self._owned(owner, conversation)
             auto_title, gateway_id, generation = owned[-3:]
@@ -536,12 +572,10 @@ class WebConversationRepository:
                     raise WebConversationError("idempotency_conflict", "A solicitação já foi usada para outro conteúdo.")
                 return self._message(conversation, prior[0])
             preferences = self._conversation(owned)
-            if preferences["archived"]:
-                raise WebConversationError("conversation_archived", "Restaure a conversa para enviar uma nova mensagem.")
-            if preferences["sync_pending"]:
-                raise WebConversationError("conversation_sync_pending", "A restauração da conversa ainda está em andamento.")
+            self._check_writable(preferences)
+            self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit)
             model, effort = preferences["model"], preferences["reasoning_effort"]
-            context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": True}
+            context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}
             if resolve_options is not None:
                 actual_model, actual_effort = resolve_options(model, effort)
                 context["web_execution"] = {"model": actual_model, "reasoning_effort": actual_effort,
@@ -549,7 +583,7 @@ class WebConversationRepository:
             elif model is not None or effort is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
             try:
-                inbox = self.store._enqueue(gateway_id, generation, text, [], context,
+                inbox = self.store._enqueue(gateway_id, generation, text, identifiers, context,
                                             source=f"{gateway_id}:{client_message_id}", route="queue", limit=limit,
                                             origin="web", global_limit=global_limit)
             except GatewayPersistenceError as error:
@@ -559,8 +593,9 @@ class WebConversationRepository:
             identifier, now = secrets.token_urlsafe(18), time.time()
             self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at)
                 VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now))
+            self.attachments.attach(identifier, identifiers)
             if auto_title:
-                first_line = next(line for line in text.splitlines() if line.strip())
+                first_line = next(line for line in text.splitlines() if line.strip()) if text else self.attachments.for_message(identifier)[0]["name"]
                 title = _short_text(first_line, MAX_AUTO_TITLE)
                 self.db.execute("""UPDATE web_conversations SET title=?,title_search=?,updated_at=?,auto_title=0,revision=revision+1
                     WHERE id=?""", (title, _search_key(title), now, conversation))

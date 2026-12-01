@@ -28,6 +28,7 @@ from ..telegram_process import ProcessRecoveryError, record_process, recover_pro
 from ..telegram_thread_lifecycle import TelegramThreadLifecycleError
 from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
 from .recovery import ExecutionRecovery
+from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
 
 
 _APP_NOTIFICATION_METHODS = frozenset({
@@ -50,6 +51,7 @@ class ExecutionGateway(ExecutionRecovery):
     def _start_execution_state(self) -> None:
         self.store.acquire_lease(self.settings.state_dir / "gateway-writer.lock")
         self.store.recover()
+        self._cleanup_web_attachment_staging()
         self.offset = self.store.checkpoint(str(self.bot_id or "unknown"))
         self.capabilities = CapabilitySet.from_instance(self.settings.root, self.settings.executable, self.settings.project)
         self.related_work.recover()
@@ -155,6 +157,7 @@ class ExecutionGateway(ExecutionRecovery):
     def _work_watch(self) -> None:
         while not self.stop_event.wait(1):
             self.related_work.tick(enabled=self.settings.post_turn_results)
+            self._cleanup_web_attachment_staging()
             with self.database_lock:
                 conversations = [row[0] for row in self.database.execute("SELECT DISTINCT e.conversation_id FROM execution_turns e LEFT JOIN input_operations o ON o.execution_id=e.execution_id WHERE e.state IN ('uncertain','reconciling') OR o.state='uncertain' LIMIT 16")]
             for conversation in conversations:
@@ -376,18 +379,21 @@ class ExecutionGateway(ExecutionRecovery):
     def _load_input(self, conversation: str, item: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         wanted = json.loads(item["attachment_ids"])
         if item.get("origin") == "web":
-            if wanted != []:
-                raise GatewayPersistenceError("O canal Web aceita somente texto nesta fase.")
+            if not isinstance(wanted, list) or any(not isinstance(identifier, str) for identifier in wanted):
+                raise GatewayPersistenceError("As referências dos anexos Web são inválidas.")
+            slot = getattr(self._execution_local, "slot", None)
+            generation = slot.generation if slot else self._generation(conversation)
             context = json.loads(item["turn_context"])
             if not isinstance(context, dict):
                 raise GatewayPersistenceError("O contexto Web persistido é inválido.")
+            attachments = self.store.web_turn_attachments(conversation, generation, item["id"], wanted) if wanted else []
             if "web_execution" not in context:
-                return [], {}  # Entradas já admitidas antes da preferência por conversa.
+                return attachments, {}  # Entradas já admitidas antes da preferência por conversa.
             options = context["web_execution"]
             if (not isinstance(options, dict) or not isinstance(options.get("model"), str)
                     or not isinstance(options.get("reasoning_effort"), str) or type(options.get("show_activity")) is not bool):
                 raise GatewayPersistenceError("As preferências de execução Web persistidas são inválidas.")
-            return [], {"web_execution": options}
+            return attachments, {"web_execution": options}
         available = {entry["id"]: entry for entry in self._attachment_rows(conversation, 50)}
         if not isinstance(wanted, list) or any(identifier not in available for identifier in wanted):
             raise RuntimeError("Um anexo desta solicitação não está mais disponível; não é seguro omiti-lo.")
@@ -400,6 +406,7 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _execute_inbox(self, slot: Any) -> None:
         self._execution_local.slot = slot
+        web = slot.inbox.get("origin") == "web"
         try:
             attachments, context = self._load_input(slot.conversation_id, slot.inbox)
             if slot.inbox.get("notification"):
@@ -408,9 +415,9 @@ class ExecutionGateway(ExecutionRecovery):
                 self.store.fail_input(slot.inbox["id"], "generation_reset")
                 self.store.terminal(slot.identifier, "cancelled")
                 return
-            if slot.inbox.get("origin") == "web":
+            if web:
                 if json.loads(slot.inbox.get("structured_content") or "{}") != {}:
-                    raise GatewayPersistenceError("O canal Web aceita somente texto nesta fase.")
+                    raise GatewayPersistenceError("A entrada estruturada Web persistida é inválida.")
                 structured = {}
             else:
                 structured = self._load_structured_input(slot.inbox)
@@ -421,9 +428,9 @@ class ExecutionGateway(ExecutionRecovery):
         except Exception as error:
             reason = error.code if slot.inbox.get("notification") and isinstance(error, RpcError) else "preparation_failed"
             self.store.fail_input(slot.inbox["id"], reason)
-            self.store.terminal(slot.identifier, "not_started" if slot.inbox.get("notification") else "failed")
+            self.store.terminal(slot.identifier, "not_started" if web or slot.inbox.get("notification") else "failed")
             self._record_error("Não foi possível preparar a solicitação.")
-            if self.api and slot.inbox.get("origin") != "web" and not slot.inbox.get("notification") and slot.generation == self._generation(slot.conversation_id):
+            if self.api and not web and not slot.inbox.get("notification") and slot.generation == self._generation(slot.conversation_id):
                 self._ephemeral(slot.conversation_id, "Não foi possível preparar a solicitação ou seus anexos. Envie novamente após conferir os arquivos.")
         finally:
             if getattr(slot, "budget_reserved", False):
@@ -705,21 +712,35 @@ class ExecutionGateway(ExecutionRecovery):
             content = text
         structured = self._structured_location_content(structured_content or {})
         envelope = {"telegram_turn": {"provenance": {"conversation_kind": context.conversation_kind, "source_trust": context.source_trust, "contains_untrusted_context": context.contains_untrusted_context}, "content": content if content or structured else "O usuário enviou anexos sem mensagem textual.", **structured}}
-        inputs = [{"type": "text", "text": json.dumps(envelope, ensure_ascii=False, allow_nan=False)}]
+        return [{"type": "text", "text": json.dumps(envelope, ensure_ascii=False, allow_nan=False)},
+                *self._serialize_attachments(active, attachments)]
+
+    def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        web = getattr(active, "channel_type", "telegram") == "web"
+        label = "web_attachment" if web else "telegram_attachment"
+        inputs: list[dict[str, Any]] = []
+        if web and attachments:
+            directory = web_execution_staging(self.settings.project, active.execution_id)
+            self.store.retain(str(directory), active.execution_id)
         for attachment in attachments:
             if active.generation != self._generation(active.conversation_id):
                 raise DeliverySuppressed("Geração do anexo encerrada.")
-            path = self._stage_attachment(active.conversation_id, attachment, active)
-            self.store.retain(str(path), active.execution_id)
-            data = {"id": attachment["id"], "kind": attachment["kind"], "name": attachment["name"], "mime_type": attachment.get("mime_type"), "local_path": str(path)}
-            if attachment["kind"] == "voice":
+            if web:
+                path, mime, image = stage_web_attachment(self.settings.root, self.settings.project, active.execution_id, attachment)
+                kind = "photo" if image else "document"
+            else:
+                path = self._stage_attachment(active.conversation_id, attachment, active)
+                self.store.retain(str(path), active.execution_id)
+                kind, mime = attachment["kind"], attachment.get("mime_type")
+            data = {"id": attachment["id"], "kind": kind, "name": attachment["name"], "mime_type": mime, "local_path": str(path)}
+            if kind == "voice":
                 transcription = attachment.get("transcription")
                 if not isinstance(transcription, dict):
                     transcription = self._voice_transcription(path, active.conversation_id)
                 data["transcription"] = transcription
-            if attachment["kind"] == "photo":
+            if kind == "photo":
                 inputs.append({"type": "localImage", "path": str(path)})
-            inputs.append({"type": "text", "text": json.dumps({"telegram_attachment": data}, ensure_ascii=False)})
+            inputs.append({"type": "text", "text": json.dumps({label: data}, ensure_ascii=False)})
         return inputs
 
     def _app_turn(self, chat_id: Any, text: str, attachments: list[dict[str, Any]] | None = None, turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None) -> tuple[str | None, str]:
@@ -768,7 +789,8 @@ class ExecutionGateway(ExecutionRecovery):
             external, external_ids = ("", []) if system_result or email or web else self._pending_external(conversation)
             inputs = []
             if web:
-                inputs = [{"type": "text", "text": text}]
+                inputs = [{"type": "text", "text": text or "O operador enviou anexos sem mensagem textual."},
+                          *self._serialize_attachments(active, attachments or [])]
             elif not system_result:
                 turn_attachments = [*(attachments or []), *self._external_attachment_rows(conversation, external_ids)]
                 inputs = [{"type": "text", "text": text}] if email else self._serialize_input(active, text, turn_attachments, turn_context, structured_content) if structured_content else self._serialize_input(active, text, turn_attachments, turn_context)
@@ -1191,6 +1213,18 @@ class ExecutionGateway(ExecutionRecovery):
                 if not pending:
                     self.database.execute("UPDATE execution_turns SET delivery_state='done' WHERE execution_id=? AND delivery_state='sent'", (active.execution_id,))
 
+    def _cleanup_web_attachment_staging(self, execution: str | None = None) -> None:
+        with self.database_lock:
+            rows = self.database.execute("""SELECT r.consumer,r.resource FROM resource_references r
+                JOIN execution_turns e ON e.execution_id=r.consumer
+                WHERE r.state='retained' AND e.state='terminal' AND e.conversation_id LIKE 'web:%'
+                  AND (? IS NULL OR e.execution_id=?) LIMIT 32""", (execution, execution)).fetchall()
+        for consumer, resource in rows:
+            if remove_web_execution_staging(self.settings.project, consumer, resource):
+                with self.database_lock, self.database:
+                    self.database.execute("UPDATE resource_references SET state='released' WHERE consumer=? AND resource=?",
+                                          (consumer, resource))
+
     def _turn_serial(self, chat_id: Any, text: str, attachments: list[dict[str, Any]], turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None) -> None:
         conversation = str(chat_id)
         slot = getattr(self._execution_local, "slot", None)
@@ -1271,9 +1305,12 @@ class ExecutionGateway(ExecutionRecovery):
                         active.delivery_failed = True
         finally:
             active = active or getattr(self._execution_local, "active", None)
-            if active and not web:
-                self._settle_visible(active)
-                self._finish_resources(active)
+            if active:
+                if web:
+                    self._cleanup_web_attachment_staging(active.execution_id)
+                else:
+                    self._settle_visible(active)
+                    self._finish_resources(active)
             self._execution_local.active = None
             self._execution_local.failure_stage = "preparation"
             if thread:

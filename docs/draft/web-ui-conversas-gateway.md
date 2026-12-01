@@ -30,7 +30,7 @@ flowchart LR
 
 ## Contrato do canal Web
 
-- **Transporte e identidade.** O navegador acessa rotas JSON ou multipart do PHP na mesma origem. O PHP autentica o operador, valida sessão, origem e CSRF nas mutações, e chama uma API HTTP privada no Gateway de execução, restrita ao loopback e com credencial dedicada ao canal Web. Restringir leitura dessa credencial aos processos autorizados. O PHP encaminha a identidade autenticada e seu escopo por esse vínculo. O Gateway verifica a autorização em toda leitura ou mutação. O navegador recebe apenas identificadores públicos opacos. A prévia com senha HTTP Basic compartilhada serve ao protótipo. O piloto funcional usa operador autenticado em loopback. Acesso remoto requer HTTPS e sessão individual revogável.
+- **Transporte e identidade.** O navegador acessa rotas JSON e de transferência binária do PHP na mesma origem. O PHP autentica o operador, valida sessão, origem e CSRF nas mutações, e chama uma API HTTP privada no Gateway de execução, restrita ao loopback e com credencial dedicada ao canal Web. Restringir leitura dessa credencial aos processos autorizados. O PHP encaminha a identidade autenticada e seu escopo por esse vínculo. O Gateway verifica a autorização em toda leitura ou mutação. O navegador recebe apenas identificadores públicos opacos. A prévia com senha HTTP Basic compartilhada serve ao protótipo. O piloto funcional usa operador autenticado em loopback. Acesso remoto requer HTTPS e sessão individual revogável.
 - **Conversas e threads.** O Gateway cria um identificador Web opaco e registra o operador autorizado, a geração e o vínculo interno com a thread do App Server. Criar uma conversa e enviar o primeiro turno são operações distintas. As mensagens seguintes retomam o mesmo vínculo. Distinguir thread comprovadamente ausente de indisponibilidade transitória, com as regras de recuperação existentes. O cliente nunca escolhe o `threadId`, `cwd`, o processo ou o sandbox do App Server. Um eventual vínculo multicanal exige uma única reserva para a thread compartilhada e regra explícita sobre o canal de entrega de cada turno.
 - **Preferências.** Título e fixação pertencem ao catálogo Web do operador. O Gateway valida o modelo e o esforço da conversa com o catálogo do Codex. O aceite de cada mensagem registra a configuração efetiva para o turno. Configuração administrativa do Shikigami permanece nas operações próprias da instância. Composição de instruções e ferramentas considera o canal e a autoridade do operador. Ferramentas de entrega Telegram continuam no contrato Telegram.
 - **Aceite e reenvio.** Ao enviar, o cliente informa `client_message_id`, texto e IDs dos anexos preparados. O Gateway persiste a admissão e a chave de idempotência junto à mensagem antes de responder `202`, com o ID público e o estado. Repetir a chave com o mesmo conteúdo devolve o recibo original. Alterar o conteúdo sob a mesma chave retorna conflito. Fila cheia retorna `429` antes do aceite. Após perda de conexão, a Web UI consulta o recibo ou repete a mesma chave. Isso preserva a distinção entre operação comprovadamente pendente e execução incerta.
@@ -43,7 +43,7 @@ flowchart LR
 | Listar e abrir conversas | `GET /api/conversations` lista e busca conversas autorizadas. `POST /api/conversations` cria uma conversa. `GET /api/conversations/{id}/messages` consulta o histórico paginado por cursor. |
 | Enviar e acompanhar | `POST /api/conversations/{id}/messages` aceita a mensagem. `GET /api/conversations/{id}/messages/{message_id}` consulta o estado. A leitura incremental do histórico retorna mudanças após o último cursor confirmado. |
 | Atualizar preferências | `PATCH /api/conversations/{id}` altera campos permitidos usando revisão. Se a revisão divergir, devolver conflito com os dados atuais para revisão do operador. |
-| Anexar e consultar arquivos | `POST /api/conversations/{id}/uploads` prepara os arquivos. Confirmar o uso no envio da mensagem. `GET /api/conversations/{id}/attachments` lista os metadados e uma rota por ID entrega a prévia ou o download autorizado. |
+| Anexar e consultar arquivos | `POST /api/conversations/{id}/attachments` prepara um arquivo. `GET` na coleção lista os arquivos enviados e `GET` no recurso individual inicia o download autenticado. |
 
 ## Histórico e saídas
 
@@ -55,10 +55,13 @@ Eventos do processo podem ser apresentados como mudanças de estado do turno. Ev
 
 ## Anexos e voz
 
-1. O navegador usa o mesmo seletor múltiplo e o arrastar e soltar do protótipo. O PHP recebe o multipart, aplica limites e encaminha os bytes em fluxo à API privada de upload. O Gateway gera os IDs e mantém o estágio temporário fora do diretório público, com expiração, quotas e propriedade por operador, conversa e geração. Um anexo removido do rascunho pode ser descartado ou expirar sem iniciar turno.
-2. A confirmação referencia os IDs preparados. O Gateway verifica todos, publica os metadados necessários e os vincula à admissão da mensagem. A admissão é integral. Arquivo ausente, expirado, fora do escopo ou acima do limite recusa a mensagem antes de enfileirar. Uma falha entre gravação de bytes e confirmação deve permitir recuperação e limpeza de órfãos.
-3. Reutilizar a política de armazenamento controlado, validação do escopo, materialização para o App Server e referências de recursos em uso. Usar nomes internos gerados, limites por arquivo/lote/conversa e tipos aceitos inspecionados no servidor. Apresentar o nome original apenas como metadado, sempre escapado. O Gateway resolve downloads e prévias por ID, revalida dono e geração, e entrega texto/código sem interpretar HTML. Arquivos enviados são conteúdo não confiável. [Coleta Telegram](../../onmyoji-daemon/src/onmyoji_daemon/telegram.py) · [Materialização no turno](../../onmyoji-daemon/src/onmyoji_daemon/execution_gateway/execution.py)
-4. Acrescentar gravação real em contexto seguro com consentimento do dispositivo, pré-conferência e cancelamento. A gravação confirmada segue o mesmo upload. Quando a transcrição estiver habilitada, o Gateway verifica formato e duração, usa o serviço EccoVox configurado e registra o resultado para o turno. O seletor de áudio permanece disponível onde a captura não estiver disponível. [Captura de mídia](https://w3c.github.io/mediacapture-main/) · [Serviço EccoVox](../../onmyoji-daemon/src/onmyoji_daemon/mcp/eccovox/service.py)
+1. No computador, arraste os arquivos para a conversa ou use o clipe. No celular, o clipe abre o seletor do sistema. Revise a lista e remova arquivos antes de enviar. A seleção fica no rascunho daquela conversa enquanto a página estiver aberta. É possível enviar somente anexos.
+2. Ao enviar, a Web UI prepara cada arquivo com um ID de upload estável. O Gateway aceita o conjunto inteiro em uma única mensagem e preserva a ordem dos arquivos. A mensagem admite até dez anexos e respeita as cotas de arquivo, lote e retenção configuradas para o Gateway. Os padrões são 20 MiB por arquivo e 50 MiB por mensagem. Preparações sem envio expiram após 24 horas.
+3. Abra **Arquivos** para consultar e baixar os documentos já enviados, inclusive em conversas arquivadas. O Gateway verifica a conta, a conversa e os IDs, guarda os arquivos fora do diretório público e materializa cópias no workspace para o turno do agente. Os nomes apresentados ao operador permanecem independentes dos nomes internos de armazenamento. A exclusão da conversa agenda a remoção das cópias retidas pelo canal.
+
+O agente recebe imagens PNG, JPEG, GIF e WebP reconhecidas pelo conteúdo como entradas visuais. Para documentos e outros formatos, recebe o nome original e o caminho da cópia de trabalho. O Gateway verifica a integridade dessa cópia e a mantém enquanto houver dúvida sobre a conclusão do turno.
+
+A gravação de voz está prevista para uma etapa futura. O operador poderá ouvir e descartar a gravação antes de confirmar o envio pelo mesmo fluxo de anexos. A transcrição, quando habilitada, usará o serviço EccoVox configurado. [Captura de mídia](https://w3c.github.io/mediacapture-main/) · [Serviço EccoVox](../../onmyoji-daemon/src/onmyoji_daemon/mcp/eccovox/service.py)
 
 ## Etapas de entrega e aceite
 
@@ -71,7 +74,9 @@ Eventos do processo podem ser apresentados como mudanças de estado do turno. Ev
 
 Começar com App Server simulado nos testes de fila e transporte. Cobrir autorização de uploads e leitura, limite de concorrência, confirmação perdida, reinício antes e depois de `turn/start`, retomada de thread e falha de entrega. Depois validar ponta a ponta no Akuma em loopback, incluindo navegador desktop e celular. Ativar o canal por configuração após validar as migrações aditivas do store e a possibilidade de desabilitar o ingresso sem perder turnos já aceitos.
 
-## Piloto de mensagens de texto
+<a id="piloto-de-mensagens-de-texto"></a>
+
+## Canal Web de conversas
 
 Crie o arquivo local `configs/web-ui/conversations.toml` da instância com o conteúdo abaixo. Reinicie o serviço do Gateway de execução que o supervisor registra como `telegram` e reabra o painel pelo lançador `webui/start.py`, que encaminha a API também no HTTPS da rede local. O piloto usa a conta administrativa já criada no assistente e o App Server configurado na instância. [Painel administrativo](../setup.md#painel-administrativo)
 
@@ -81,7 +86,7 @@ enabled = true
 
 O processo do Gateway anuncia seu endpoint autenticado em loopback por um arquivo transitório sob `tmp/web-ui/`. O PHP chama a API com a identidade da conta em sessão e verifica CSRF nas operações de escrita. O Gateway usa a fila e o SQLite existentes. A Web UI apresenta a resposta final da mesma thread e acompanha o estado por consultas curtas. As ferramentas dinâmicas de entrega do Telegram se restringem ao canal Telegram. O App Server continua aplicando as políticas e integrações MCP configuradas na instância.
 
-O arquivo ausente ou com `enabled = false` mantém a interface em demonstração. Se o piloto está habilitado e o Gateway fica indisponível, a tela indica a indisponibilidade e preserva o rascunho. Desabilitar o ingresso interrompe novos envios Web. Mensagens aceitas permanecem na fila e no histórico. Anexos, gravação e saídas de eventos seguem as etapas 3 e 4.
+O arquivo ausente ou com `enabled = false` mantém a interface em demonstração. Se o canal está habilitado e o Gateway fica indisponível, a tela indica a indisponibilidade e preserva o rascunho na página. Desabilitar o ingresso interrompe novos envios Web. Mensagens aceitas permanecem na fila e no histórico. A gravação de voz e as saídas de eventos seguem o plano das etapas 3 e 4.
 
 ### Catálogo e histórico do operador
 
@@ -110,3 +115,7 @@ A distribuição inclui os módulos Marked 18.4.0 e DOMPurify 3.5.0 para funcion
 | `PATCH /api/conversations/{id}` | Envie a revisão apresentada e os campos a alterar entre `title`, `pinned`, `archived`, `model`, `reasoning_effort` e `show_activity`. Envie os dois campos de execução como `null` para restaurar o padrão. O conflito de revisão HTTP 409 traz o registro atual em `conversation`. |
 | `DELETE /api/conversations/{id}` | Envie `{"revision": N}`. A exclusão confirmada retorna `{"deleted": true}`. Uma conversa com trabalho pendente retorna HTTP 409 com `conversation_busy`. |
 | `GET /api/conversations/{id}/messages` | Sem cursor, entrega até 20 mensagens recentes. Use `before=previous_cursor` para ler as anteriores e `after=next_cursor` para acompanhar novas mensagens. Os recibos individuais permitem consultar mudanças de estado de mensagens já entregues. |
+| `POST /api/conversations/{id}/attachments?name=...&upload_id=...` | Envie os bytes de um arquivo com `Content-Type: application/octet-stream`. Reuse o `upload_id` da preparação em caso de falha de conexão. A resposta contém `attachment.id`. |
+| `POST /api/conversations/{id}/messages` | Envie `client_message_id`, `text` opcional e `attachment_ids` na ordem escolhida. A mensagem precisa de texto ou de ao menos um anexo. |
+| `GET /api/conversations/{id}/attachments` | Lista os arquivos enviados. `next_cursor` dá acesso à próxima página usando `cursor`. O campo `limits` informa os limites efetivos de envio. |
+| `GET` e `DELETE /api/conversations/{id}/attachments/{file_id}` | A leitura transfere o arquivo enviado como download. A exclusão individual descarta um arquivo em preparação. |

@@ -19,6 +19,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+        'download' => '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
         default => null,
     };
     return $path === null ? $icon($name) : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
@@ -81,6 +82,12 @@ $renderLifecycleDialog = static function (): void { ?>
     </dialog>
 <?php };
 
+$renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
+    <template data-chat-draft-template>
+        <div class="chat-draft-file"><?= $chatIcon('paperclip') ?><span data-chat-draft-name></span><button class="chat-icon-button" type="button" data-chat-remove-file aria-label="Remover anexo"><?= $chatIcon('close') ?></button></div>
+    </template>
+<?php };
+
 if ($chatLive ?? false) : ?>
 <div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
     <div class="chat-top-notice" data-chat-top-notice aria-live="polite"></div>
@@ -111,6 +118,7 @@ if ($chatLive ?? false) : ?>
             </div>
             <div class="chat-header-actions">
                 <?php $renderConversationMenu(true); ?>
+                <button class="chat-icon-button chat-files-toggle" type="button" data-chat-toggle-files aria-controls="chat-details" aria-expanded="false" aria-label="Arquivos da conversa" title="Arquivos da conversa" disabled><?= $chatIcon('files') ?></button>
             </div>
         </header>
         <div class="chat-timeline" data-chat-timeline tabindex="0" aria-label="Histórico de mensagens">
@@ -123,17 +131,34 @@ if ($chatLive ?? false) : ?>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
             <p class="chat-live-feedback" data-chat-live-feedback role="status" hidden></p>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
+            <button class="chat-icon-button chat-live-retry" type="button" data-chat-cancel-upload hidden>Cancelar envio dos arquivos</button>
             <p class="chat-live-feedback" data-chat-archived-notice hidden>Conversa arquivada. Restaure para enviar mensagens.</p>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
+                <div class="chat-draft-files" data-chat-draft-files aria-label="Anexos do rascunho" role="group" hidden></div>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
-                        <button class="chat-icon-button" type="button" aria-label="Anexos indisponíveis" title="Anexos indisponíveis" disabled><?= $chatIcon('paperclip') ?></button>
+                        <input type="file" data-chat-picker multiple hidden>
+                        <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos" disabled><?= $chatIcon('paperclip') ?></button>
                         <button class="chat-icon-button" type="button" aria-label="Áudio indisponível" title="Áudio indisponível" disabled><?= $chatIcon('microphone') ?></button>
                     </div>
                     <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…" disabled></textarea>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem" disabled><?= $chatIcon('send') ?></button>
                 </div>
             </form>
+        </div>
+        <div class="chat-drop-overlay chat-conversation-drop-overlay" data-chat-drop-overlay aria-hidden="true" hidden><?= $chatIcon('upload') ?><span>Solte para anexar à conversa</span></div>
+    </section>
+
+    <section class="chat-details" id="chat-details" aria-labelledby="chat-files-title" data-chat-region="files" tabindex="-1">
+        <div class="chat-pane-header">
+            <h2 id="chat-files-title">Arquivos <span class="chat-file-count" data-chat-file-count hidden></span></h2>
+            <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
+        </div>
+        <div class="chat-details-scroll">
+            <p class="chat-empty" data-chat-files-status role="status" hidden></p>
+            <button type="button" class="chat-icon-button chat-live-retry" data-chat-files-retry hidden>Tentar novamente</button>
+            <ul class="chat-files-list" data-chat-files-list aria-label="Arquivos compartilhados"></ul>
+            <button type="button" class="chat-icon-button chat-live-more" data-chat-files-more hidden>Carregar mais arquivos</button>
         </div>
     </section>
 
@@ -173,6 +198,7 @@ if ($chatLive ?? false) : ?>
                 <div class="chat-message-content">
                     <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
                     <div class="chat-message-body" data-chat-message-text></div>
+                    <div class="chat-message-files" data-chat-message-files aria-label="Anexos da mensagem" role="group" hidden></div>
                     <?php if ($role === 'user') : ?>
                         <section class="chat-message-activity" data-chat-message-activity aria-label="Atividade pública do agente" hidden>
                             <h2 data-chat-activity-kind>Atividade do agente</h2>
@@ -183,6 +209,17 @@ if ($chatLive ?? false) : ?>
             </article>
         </template>
     <?php endforeach; ?>
+    <?php $renderDraftFileTemplate(); ?>
+    <template data-chat-file-template>
+        <li><a class="chat-file-card" data-chat-file-download download>
+            <span class="chat-file-icon"><?= $chatIcon('paperclip') ?></span>
+            <span class="chat-file-copy"><span class="chat-file-name" data-chat-file-name></span><span class="chat-file-meta" data-chat-file-meta></span></span>
+            <span class="chat-file-download-icon"><?= $chatIcon('download') ?></span>
+        </a></li>
+    </template>
+    <template data-chat-message-file-template>
+        <a class="chat-message-file" download><?= $chatIcon('paperclip') ?><span></span></a>
+    </template>
     <template data-chat-code-template>
         <div class="chat-code">
             <div class="chat-code-header"><span><?= $chatIcon('code') ?> <span data-chat-code-label>Código</span></span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>
@@ -415,9 +452,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
             </div>
         </article>
     </template>
-    <template data-chat-draft-template>
-        <div class="chat-draft-file"><?= $chatIcon('paperclip') ?><span data-chat-draft-name></span><button class="chat-icon-button" type="button" data-chat-remove-file aria-label="Remover anexo"><?= $chatIcon('close') ?></button></div>
-    </template>
+    <?php $renderDraftFileTemplate(); ?>
     <template data-chat-code-template>
         <div class="chat-code">
             <div class="chat-code-header"><span><?= $chatIcon('code') ?> <span data-chat-code-label>Código</span></span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>

@@ -4,17 +4,20 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
+from io import BytesIO
 import json
 import sqlite3
 import threading
 import time
 from types import SimpleNamespace
+from urllib.parse import urlencode
 
 import pytest
 
 from onmyoji_daemon.telegram_persistence import GatewayStore, SCHEMA_VERSION
 from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.web_conversations import repository
+from onmyoji_daemon.web_conversations import attachments as attachment_storage
 from onmyoji_daemon.web_conversations.repository import (
     DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
 )
@@ -61,6 +64,7 @@ def remove_v9_schema(db):
 
 
 def remove_v10_schema(db):
+    remove_v11_schema(db)
     db.execute("DROP TABLE web_thread_operations")
     db.execute("DROP TABLE telegram_thread_lifecycle")
     db.execute("DROP INDEX execution_turns_conversation_history")
@@ -68,6 +72,13 @@ def remove_v10_schema(db):
     db.execute("ALTER TABLE web_conversations DROP COLUMN archived")
     db.execute("CREATE INDEX web_conversations_catalog ON web_conversations(owner,pinned DESC,updated_at DESC,id DESC)")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=10")
+
+
+def remove_v11_schema(db):
+    db.execute("DROP TABLE web_attachments")
+    db.execute("DROP TABLE web_attachment_cleanup")
+    db.execute("DROP INDEX resource_references_retained_consumer")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=11")
 
 
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
@@ -874,6 +885,205 @@ def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store
             assert request("DELETE", path, {"revision": 2, "extra": True})[0] == 400
             assert request("DELETE", path, {"revision": 2}) == (200, {"deleted": True})
             assert request("GET", path + "/messages")[0] == 404
+        finally:
+            server.shutdown()
+            serving.join(timeout=5)
+
+
+def stage_attachment(store, files, owner, conversation, name, content, upload_id=None):
+    generation = store.web.attachments.authorize_upload(owner, conversation)
+    saved = files.prepare(BytesIO(content), len(content), name)
+    record = store.web.attachments.stage(owner, conversation, generation, upload_id, saved, retained_bytes=2**20)
+    return record, saved.path
+
+
+@pytest.fixture
+def web_attachment_files(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    return attachment_storage.WebAttachmentFiles(tmp_path, workspace)
+
+
+def test_attachment_admission_checks_whole_batch_and_freezes_order(store, web_attachment_files):
+    identifier = store.web_create(OWNER)["id"]
+    other = store.web_create(OTHER)["id"]
+    first, first_file = stage_attachment(store, web_attachment_files, OWNER, identifier, "Relatório.txt", b"12")
+    second, _ = stage_attachment(store, web_attachment_files, OWNER, identifier, "Notas.txt", b"3")
+    foreign, _ = stage_attachment(store, web_attachment_files, OTHER, other, "Privado.txt", b"4")
+    assert store.web.attachments.catalog(OWNER, identifier, cursor=None, limit=3)["attachments"] == []
+    with pytest.raises(WebConversationError) as selection:
+        store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=[first["id"], foreign["id"]])
+    assert selection.value.code == "invalid_attachments"
+    with pytest.raises(WebConversationError) as limit:
+        store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=[first["id"], second["id"]], attachment_batch_limit=2)
+    assert limit.value.code == "attachment_too_large"
+    assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (0,)
+
+    selected = [second["id"], first["id"]]
+    received = store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=selected)
+    assert received["attachments"] == [second, first]
+    assert received["text"] == ""
+    history = store.web_history(OWNER, identifier)
+    assert history["conversation"]["title"] == "Notas.txt"
+    assert history["messages"] == [received]
+    pending = store.next_input("web:" + identifier, 0)
+    assert json.loads(pending["attachment_ids"]) == selected
+    prepared = store.web_turn_attachments("web:" + identifier, 0, pending["id"], selected)
+    assert prepared[1]["storage_path"] == str(first_file) and prepared[1]["sha256"]
+    assert not {"storage_path", "sha256"} & received["attachments"][1].keys()
+    page = store.web.attachments.catalog(OWNER, identifier, cursor=None, limit=1)
+    assert page["attachments"] == [second]
+    assert store.web.attachments.catalog(OWNER, identifier, cursor=page["next_cursor"], limit=1)["attachments"] == [first]
+
+    assert store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=selected) == received
+    with pytest.raises(WebConversationError) as reordered:
+        store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=list(reversed(selected)))
+    assert reordered.value.code == "idempotency_conflict"
+    with pytest.raises(WebConversationError) as used:
+        store.web_submit(OWNER, identifier, "f" * 24, "", attachment_ids=selected)
+    assert used.value.code == "invalid_attachments"
+    with pytest.raises(WebConversationError) as turn:
+        store.web_turn_attachments("web:" + other, 0, pending["id"], selected)
+    assert turn.value.code == "invalid_attachments"
+
+
+def test_staged_attachment_quota_and_expiry_apply_to_empty_files(store, web_attachment_files, monkeypatch):
+    monkeypatch.setattr(attachment_storage, "MAX_STAGED_ATTACHMENTS", 1)
+    identifier = store.web_create(OWNER, "Rascunho")["id"]
+    initial, path = stage_attachment(store, web_attachment_files, OWNER, identifier, "Vazio.txt", b"")
+    assert path.read_bytes() == b"" and initial["size"] == 0
+    extra = web_attachment_files.prepare(BytesIO(b""), 0, "Outro.txt")
+    with pytest.raises(WebConversationError) as quota:
+        store.web.attachments.stage(OWNER, identifier, 0, None, extra, retained_bytes=0)
+    assert quota.value.code == "attachment_quota_exceeded"
+    assert web_attachment_files.remove(extra.id, str(extra.path))
+
+    with store.db:
+        store.db.execute("UPDATE web_attachments SET expires_at=0 WHERE id=?", (initial["id"],))
+    with pytest.raises(WebConversationError) as expired:
+        store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=[initial["id"]])
+    assert expired.value.code == "invalid_attachments"
+    store.web.attachments.cleanup(web_attachment_files)
+    assert not path.exists()
+    assert not store.web.attachments.maintenance_pending()
+
+
+def test_upload_interruption_and_missing_blob_do_not_create_sendable_attachments(store, web_attachment_files):
+    with pytest.raises(WebConversationError) as truncated:
+        web_attachment_files.prepare(BytesIO(b"abc"), 10, "incompleto.txt")
+    assert truncated.value.code == "invalid_request"
+    assert not list(attachment_storage.web_attachment_root(web_attachment_files.workspace).glob("*.blob"))
+
+    identifier = store.web_create(OWNER, "Rascunho")["id"]
+    initial, path = stage_attachment(store, web_attachment_files, OWNER, identifier, "Arquivo.txt", b"Vai desaparecer")
+    path.unlink()
+    with pytest.raises(WebConversationError) as missing:
+        store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=[initial["id"]])
+    assert missing.value.code == "invalid_attachments"
+    assert store.web_history(OWNER, identifier)["messages"] == []
+
+
+def test_deletion_keeps_file_cleanup_durable_after_restart(tmp_path, web_attachment_files):
+    path = tmp_path / "gateway-file-cleanup.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        store = create_store(db)
+        conversation = store.web_create(OWNER, "Com anexos")["id"]
+        sent, sent_path = stage_attachment(store, web_attachment_files, OWNER, conversation, "Enviado.txt", b"abc")
+        _, staged_path = stage_attachment(store, web_attachment_files, OWNER, conversation, "Rascunho.txt", b"xyz")
+        untouched = web_attachment_files.workspace / "não remover.txt"
+        untouched.write_text("externo", encoding="utf-8")
+        store.web_submit(OWNER, conversation, CLIENT_ID, "", attachment_ids=[sent["id"]])
+        inbox, execution = reserve_message(store, conversation)
+        call = store.operation(inbox, execution, "turn/start", None)
+        store.operation_result(call, "accepted")
+        store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
+        store.web_delete(OWNER, conversation, revision=1)
+        assert sent_path.exists() and staged_path.exists()
+        assert db.execute("SELECT COUNT(*) FROM web_attachment_cleanup").fetchone() == (2,)
+    with closing(sqlite3.connect(path)) as db:
+        restored = GatewayStore(db, threading.RLock())
+        restored.web.attachments.cleanup(web_attachment_files)
+        assert not sent_path.exists() and not staged_path.exists()
+        assert untouched.read_text(encoding="utf-8") == "externo"
+        assert db.execute("SELECT COUNT(*) FROM web_attachment_cleanup").fetchone() == (0,)
+
+
+def test_attachment_migration_preserves_text_only_replay(tmp_path):
+    path = tmp_path / "gateway-v10.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        store = create_store(db)
+        conversation = store.web_create(OWNER, "Conversa instalada")["id"]
+        original = store.web_submit(OWNER, conversation, CLIENT_ID, "Antes dos anexos")
+        with db:
+            remove_v11_schema(db)
+    with closing(sqlite3.connect(path)) as db:
+        migrated = GatewayStore(db, threading.RLock())
+        assert migrated.web_submit(OWNER, conversation, CLIENT_ID, "Antes dos anexos") == original
+        assert not migrated.web.attachments.catalog(OWNER, conversation, cursor=None, limit=50)["attachments"]
+        assert path.with_name("gateway-before-delegation-v10.sqlite3").is_file()
+
+
+def test_private_upload_download_and_discard_are_owner_scoped(store, tmp_path, web_attachment_files):
+    settings = SimpleNamespace(root=tmp_path, project=web_attachment_files.workspace, model="fixture", effort="medium",
+                               max_attachment_bytes=32, max_batch_attachment_bytes=40, max_retained_attachment_bytes=80,
+                               max_pending_items=10)
+    gateway = SimpleNamespace(store=store, stop_event=threading.Event(), settings=settings, _wake_worker=lambda _chat: None)
+    identifier = store.web_create(OWNER, "Arquivos")["id"]
+    path = f"/api/conversations/{identifier}/attachments"
+    messages = f"/api/conversations/{identifier}/messages"
+    filename = "Café + chá.png"
+    image = b"\x89PNG\r\n\x1a\nsynthetic bytes"
+    with _LocalServer(gateway) as server:
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+
+        def request(method, target, body=None, *, owner=OWNER):
+            content_type = "application/octet-stream" if isinstance(body, bytes) else "application/json"
+            payload = body if body is None or isinstance(body, bytes) else json.dumps(body)
+            with closing(HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as connection:
+                connection.request(method, target, payload, {"Authorization": "Bearer " + server.token,
+                                                              "X-Onmyoji-Principal": owner, "Content-Type": content_type})
+                with connection.getresponse() as response:
+                    data = response.read()
+                    return response.status, response.headers, json.loads(data) if response.headers.get_content_type() == "application/json" else data
+
+        try:
+            upload = path + "?" + urlencode({"name": filename, "upload_id": CLIENT_ID})
+            assert request("POST", upload, image, owner=OTHER)[0] == 404
+            assert request("POST", upload, b"x" * 33)[0] == 413
+            assert request("POST", path + "?name=..%2Fupload.txt", b"")[0] == 400
+            status, _, staged = request("POST", upload, image)
+            assert status == 201 and staged["attachment"]["media_type"] == "image/png"
+            assert request("POST", upload, image)[2] == staged
+            assert request("POST", upload, b"mudou")[0] == 409
+            assert request("GET", path)[2]["attachments"] == []
+            sent_id = staged["attachment"]["id"]
+            item_path = path + "/" + sent_id
+            assert request("GET", item_path)[0] == 404
+
+            status, _, discarded = request("POST", path + "?name=vazio.txt", b"")
+            assert status == 201 and discarded["attachment"]["size"] == 0
+            discard_path = path + "/" + discarded["attachment"]["id"]
+            assert request("DELETE", discard_path, owner=OTHER)[0] == 404
+            assert request("DELETE", discard_path)[2] == {"deleted": True}
+            assert request("DELETE", discard_path)[0] == 404
+            status, _, body = request("POST", messages, {"client_message_id": CLIENT_ID, "attachment_ids": [sent_id]})
+            assert status == 202 and body["message"]["attachments"] == [staged["attachment"]]
+            listing = request("GET", path)[2]
+            assert listing["attachments"] == [staged["attachment"]]
+            assert listing["limits"] == {"max_files": 10, "max_file_bytes": 32, "max_batch_bytes": 40}
+            assert request("DELETE", item_path)[0] == 409
+            assert request("GET", item_path, owner=OTHER)[0] == 404
+            status, headers, content = request("GET", item_path)
+            assert status == 200 and content == image
+            assert headers["Content-Type"] == "application/octet-stream"
+            assert headers["Content-Length"] == str(len(image))
+            assert headers["Content-Disposition"] == "attachment; filename*=UTF-8''Caf%C3%A9%20%2B%20ch%C3%A1.png"
+            assert headers["X-Content-Type-Options"] == "nosniff"
+            storage = store.web.attachments.get(OWNER, identifier, sent_id)["storage_path"]
+            with open(storage, "wb") as changed:
+                changed.write(b"!" * len(image))
+            assert request("GET", item_path)[0] == 404
         finally:
             server.shutdown()
             serving.join(timeout=5)
