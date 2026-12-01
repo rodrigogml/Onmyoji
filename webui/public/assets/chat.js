@@ -36,7 +36,6 @@ export function initializeChat(chat) {
     const media = window.matchMedia('(max-width: 820px)');
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
     const groups = new Map([...chat.querySelectorAll('[data-chat-group]')].map((group) => [group.dataset.chatGroup, group]));
-    const fileButtons = chat.querySelectorAll('[data-chat-toggle-files]');
     const sampleFiles = chat.querySelector('[data-chat-files]');
     const filesContainer = sampleFiles?.parentElement ?? regions.get('files');
     const histories = new Map([...timeline.querySelectorAll('[data-chat-history]')].map((history) => [history.dataset.chatHistory, history]));
@@ -137,10 +136,6 @@ export function initializeChat(chat) {
             region.inert = media.matches ? name !== selected
                 : (name === 'files' && !filesVisible) || (name === 'messages' && desktopFilesOverlay);
         }
-        for (const button of fileButtons) {
-            button.disabled = !active;
-            button.setAttribute('aria-expanded', String(filesVisible));
-        }
         if (desktopFilesOverlay && !wasOverlay && messageHadFocus) focusFiles();
     }
 
@@ -155,14 +150,13 @@ export function initializeChat(chat) {
     function setFilesOpen(open) {
         if (open && !active) return;
         if (media.matches) {
-            showPanel(open ? 'files' : 'messages');
-            return;
+            showPanel(open ? 'files' : 'messages', false);
+        } else {
+            desktopFilesPreference = open;
+            syncRegions();
         }
-        const focusWasInFiles = regions.get('files')?.contains(document.activeElement);
-        desktopFilesPreference = open;
-        syncRegions();
-        if (desktopFilesOverlay) focusFiles();
-        else if (!open && focusWasInFiles) fileButtons[0]?.focus({ preventScroll: true });
+        if (open) focusFiles();
+        else (conversationMenu.disabled ? regions.get('messages') : conversationMenu)?.focus({ preventScroll: true });
     }
 
     function focusFiles() {
@@ -433,7 +427,7 @@ export function initializeChat(chat) {
 
     restoreArchived.addEventListener('click', () => chooseLifecycle('restore'));
     const closeConversationMenu = bindConversationMenu(chat, {
-        files: () => { setFilesOpen(true); focusFiles(); },
+        files: () => setFilesOpen(true),
         rename: () => {
             if (!active) return;
             renameThread = active;
@@ -496,9 +490,6 @@ export function initializeChat(chat) {
     create.addEventListener('click', createThread);
     for (const button of chat.querySelectorAll('[data-chat-show]')) {
         button.addEventListener('click', () => showPanel(button.dataset.chatShow));
-    }
-    for (const button of fileButtons) {
-        button.addEventListener('click', () => setFilesOpen(media.matches || !chat.hasAttribute('data-chat-files-open')));
     }
     for (const button of chat.querySelectorAll('[data-chat-close-files]')) {
         button.addEventListener('click', () => setFilesOpen(false));

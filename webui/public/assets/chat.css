@@ -1588,8 +1588,4 @@ a.chat-file-card {
     .chat-composer textarea {
         padding-inline: 0.25rem;
     }
-
-    [data-chat-live] .chat-files-toggle:disabled {
-        display: none;
-    }
 }

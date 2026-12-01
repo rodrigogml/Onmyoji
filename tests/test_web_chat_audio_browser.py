@@ -123,7 +123,8 @@ AUDIO_CHECK = r"""
     await listen(operator);
     await listen(assistant);
     if (!await evaluate("document.documentElement.scrollWidth <= innerWidth")) throw Error('O player excedeu a largura do celular.');
-    await click('[data-chat-toggle-files]');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-menu-action="files"]');
     await waitFor("document.querySelectorAll('[data-chat-files-list] audio').length === 3", 'Os áudios não apareceram nos arquivos da conversa.');
     await command('Page.reload');
     await waitFor(q(assistant) + ' && ' + q(operator), 'Recarregar perdeu um dos áudios.');

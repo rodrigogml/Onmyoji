@@ -117,7 +117,6 @@ if ($chatLive ?? false) : ?>
             </div>
             <div class="chat-header-actions">
                 <?php $renderConversationMenu(true); ?>
-                <button class="chat-icon-button chat-files-toggle" type="button" data-chat-toggle-files aria-controls="chat-details" aria-expanded="false" aria-label="Arquivos da conversa" title="Arquivos da conversa" disabled><?= $chatIcon('files') ?></button>
             </div>
         </header>
         <div class="chat-timeline" data-chat-timeline tabindex="0" aria-label="Histórico de mensagens">
@@ -371,7 +370,6 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
             </div>
             <div class="chat-header-actions">
                 <span class="chat-preview-badge">Protótipo</span>
-                <button class="chat-icon-button chat-files-toggle" type="button" data-chat-toggle-files aria-controls="chat-details" aria-expanded="false" aria-label="Arquivos da conversa" title="Arquivos da conversa"><?= $chatIcon('files') ?></button>
                 <?php $renderConversationMenu(false); ?>
             </div>
         </header>

@@ -42,6 +42,10 @@ BROWSER_CHECK = r"""
         };
     })()`;
     const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const openFiles = async () => {
+        await click('[data-chat-conversation-menu]');
+        await click('[data-chat-menu-action="files"]');
+    };
     const chips = 'document.querySelectorAll("[data-chat-draft-files] [data-chat-draft-name]")';
     const links = 'document.querySelectorAll("[data-chat-message-files] a")';
     const row = name => `Array.from(document.querySelectorAll('[data-chat-thread]')).find(e => e.querySelector('[data-chat-thread-title]').textContent === ${JSON.stringify(name)})`;
@@ -105,7 +109,11 @@ BROWSER_CHECK = r"""
     if (!await evaluate('fixtureUploads.length === 4 && fixtureMessages.length === 2 && fixtureMessages[0].text === "" && JSON.stringify(fixtureMessages[0]) === JSON.stringify(fixtureMessages[1])')) throw Error('O retry mudou a mensagem ou refez uploads já confirmados.');
 
     await resize(320, 568);
-    await click('[data-chat-toggle-files]');
+    if (!await evaluate(`document.querySelectorAll('[aria-controls="chat-details"]').length === 1
+        && document.querySelector('[data-chat-menu] [data-chat-menu-action="files"]') !== null`)) {
+        throw Error('Os arquivos da conversa devem ter uma única entrada no menu.');
+    }
+    await openFiles();
     await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'files' && document.querySelectorAll('[data-chat-file-download]').length === 2", 'O painel de arquivos não abriu com os anexos enviados no celular.');
     const downloaded = await evaluate(`(async () => {
         const names = {};
@@ -120,9 +128,9 @@ BROWSER_CHECK = r"""
     if (!await evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-chat-file-count]').textContent === '2'")) throw Error('O painel móvel excedeu a largura ou exibiu contagem incorreta.');
     await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
     await command('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
-    await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.activeElement.matches('[data-chat-toggle-files]')", 'Escape não devolveu o foco à conversa.');
+    await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.activeElement.matches('[data-chat-conversation-menu]')", 'Escape não devolveu o foco ao botão de menu da conversa.');
     await select('Outra conversa');
-    await click('[data-chat-toggle-files]');
+    await openFiles();
     await waitFor("document.querySelector('[data-chat-files-status]').textContent.includes('Nenhum arquivo') && !document.querySelector('[data-chat-file-download]')", 'Arquivos da primeira conversa apareceram no catálogo da segunda.');
     await click('[data-chat-close-files]');
     await command('DOM.setFileInputFiles', {nodeId:picker.nodeId, files:[nativeFiles[2]]});

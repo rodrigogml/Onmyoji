@@ -31,7 +31,6 @@ export function initializeChat(chat) {
     const resizeComposer = bindComposerSize(input);
     const send = form.querySelector('[data-chat-send]');
     const cancelUpload = chat.querySelector('[data-chat-cancel-upload]');
-    const fileToggle = chat.querySelector('[data-chat-toggle-files]');
     const fileClose = chat.querySelector('[data-chat-close-files]');
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
     const retry = chat.querySelectorAll('[data-chat-live-retry]');
@@ -294,8 +293,6 @@ export function initializeChat(chat) {
         for (const [name, region] of regions) {
             region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
         }
-        fileToggle.disabled = !active;
-        fileToggle.setAttribute('aria-expanded', String(visible));
         attachments.showDirectory(visible ? active : undefined);
         if (regions.get('messages').inert) attachments.recorder.leave();
     }
@@ -317,7 +314,8 @@ export function initializeChat(chat) {
             desktopFilesOpen = open;
             syncRegions();
         }
-        (open ? fileClose : fileToggle).focus({ preventScroll: true });
+        const returnTarget = conversationMenu.disabled ? regions.get('messages') : conversationMenu;
+        (open ? fileClose : returnTarget).focus({ preventScroll: true });
     }
 
     function visibleMessage() {
@@ -1171,7 +1169,6 @@ export function initializeChat(chat) {
             if (button.dataset.chatShow === 'messages') void refreshHistory(active);
         });
     }
-    fileToggle.addEventListener('click', () => setFilesOpen(media.matches || !desktopFilesOpen));
     fileClose.addEventListener('click', () => setFilesOpen(false));
     cancelUpload.addEventListener('click', () => {
         active?.uploadController?.abort();

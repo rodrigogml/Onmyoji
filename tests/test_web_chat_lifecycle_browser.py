@@ -125,6 +125,15 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
 
 DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Prévia do portal' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'A prévia não abriu.');
+    if (!await evaluate(`document.querySelectorAll('[aria-controls="chat-details"]').length === 1
+        && document.querySelector('[data-chat-menu] [data-chat-menu-action="files"]') !== null`)) {
+        throw Error('Os arquivos da prévia devem ter uma única entrada no menu.');
+    }
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-menu-action="files"]');
+    await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'files'", 'O menu não abriu os arquivos da prévia.');
+    await click('[data-chat-close-files]');
+    await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.activeElement.matches('[data-chat-conversation-menu]')", 'Fechar os arquivos da prévia não devolveu o foco ao botão de menu.');
     await checkTitle();
     await typeDraft('Rascunho local');
     await action('archive');
