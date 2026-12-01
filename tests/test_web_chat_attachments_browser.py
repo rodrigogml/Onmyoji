@@ -32,6 +32,11 @@ BROWSER_CHECK = r"""
             if (options?.method === 'POST' && url.pathname.endsWith('/messages')) {
                 fixtureMessages.push(JSON.parse(options.body));
                 if (fixtureMessages.length === 1) return new Response('{}', {status:503});
+                if (fixtureMessages.length === 3) {
+                    const response = await transport(input, options);
+                    if (response.ok) return new Response('{}', {status:503});
+                    return response;
+                }
             }
             return transport(input, options);
         };
@@ -59,7 +64,7 @@ BROWSER_CHECK = r"""
     await click('[data-chat-attach]');
     const documentNode = (await command('DOM.getDocument')).root;
     const picker = await command('DOM.querySelector', {nodeId:documentNode.nodeId, selector:'[data-chat-picker]'});
-    await command('DOM.setFileInputFiles', {nodeId:picker.nodeId, files:nativeFiles});
+    await command('DOM.setFileInputFiles', {nodeId:picker.nodeId, files:nativeFiles.slice(0, 2)});
     await waitFor(`${chips}.length === 2 && (${send})`, 'A seleção nativa não adicionou dois arquivos ao rascunho sem texto.');
     await click('[data-chat-remove-file][aria-label="Remover remover.txt"]');
     await waitFor(`${chips}.length === 1`, 'O anexo removido permaneceu no rascunho.');
@@ -119,6 +124,21 @@ BROWSER_CHECK = r"""
     await select('Outra conversa');
     await click('[data-chat-toggle-files]');
     await waitFor("document.querySelector('[data-chat-files-status]').textContent.includes('Nenhum arquivo') && !document.querySelector('[data-chat-file-download]')", 'Arquivos da primeira conversa apareceram no catálogo da segunda.');
+    await click('[data-chat-close-files]');
+    await command('DOM.setFileInputFiles', {nodeId:picker.nodeId, files:[nativeFiles[2]]});
+    await evaluate(`(() => {
+        const input = document.querySelector('[data-chat-input]');
+        input.value = 'Segue um arquivo vazio.';
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    await waitFor(`${chips}.length === 1 && (${send})`, 'O rascunho não aceitou texto e arquivo vazio juntos.');
+    await click('[data-chat-send]');
+    await waitFor(`fixtureMessages.length === 3 && ${links}.length === 1 && ${chips}.length === 0 && document.querySelector('[data-chat-live-history]').textContent.includes('Segue um arquivo vazio.')`, 'O histórico não reconciliou a mensagem aceita cuja confirmação se perdeu.');
+    const emptyDownload = await evaluate(`(async () => {
+        const response = await fetch(${links}[0].href);
+        return response.ok && (await response.arrayBuffer()).byteLength === 0;
+    })()`);
+    if (!emptyDownload) throw Error('O arquivo vazio não pôde ser baixado.');
 """
 
 
@@ -130,9 +150,10 @@ def test_web_chat_attachments_use_one_draft_and_retry_ids_per_conversation(tmp_p
     create_admin(php, tmp_path)
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
-    files = [tmp_path / "árvore de teste.txt", tmp_path / "remover.txt"]
+    files = [tmp_path / "árvore de teste.txt", tmp_path / "remover.txt", tmp_path / "vazio.txt"]
     files[0].write_text("Dados locais.", encoding="utf-8")
     files[1].touch()
+    files[2].touch()
     js_files = json.dumps([str(file) for file in files])
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
