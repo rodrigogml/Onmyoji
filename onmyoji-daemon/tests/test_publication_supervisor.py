@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from onmyoji_daemon.rpc import RpcError
+from onmyoji_daemon.state_layout import cloudflared_bin_path
 from onmyoji_daemon.supervisor import Supervisor
 from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
 
@@ -184,9 +185,10 @@ def test_new_tunnel_generation_does_not_inherit_previous_connection(tmp_path):
 
 
 def test_offline_tunnel_with_only_installed_binary_is_not_configured_or_provisioned(tmp_path):
-    binary = tmp_path / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "bin" / "cloudflared.exe"
+    binary = cloudflared_bin_path(tmp_path) / "versions" / "2026.10.7" / "cloudflared.exe"
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"installed")
+    binary.chmod(0o755)
     configuration = TunnelConfiguration(tmp_path)
     configuration.configure_executable({"cloudflared_executable": str(binary), "managed_version": "2026.10.7"})
     supervisor = Supervisor(tmp_path)
