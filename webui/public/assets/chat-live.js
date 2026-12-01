@@ -25,6 +25,8 @@ export function initializeChat(chat) {
     const history = chat.querySelector('[data-chat-live-history]');
     const historyActions = chat.querySelector('[data-chat-live-history-actions]');
     const older = chat.querySelector('[data-chat-live-older]');
+    const nextActions = chat.querySelector('[data-chat-live-next-actions]');
+    const newer = chat.querySelector('[data-chat-live-newer]');
     const latest = chat.querySelector('[data-chat-live-latest]');
     const form = chat.querySelector('[data-chat-composer]');
     const input = form.querySelector('[data-chat-input]');
@@ -57,6 +59,9 @@ export function initializeChat(chat) {
     const liveStates = new Set(['accepted', 'queued', 'pending', 'running', 'active', 'uncertain']);
     const conversations = new Map();
     const cataloguePageSize = 30;
+    const historyPageSize = 20;
+    const historyWindowLimit = 60;
+    const historyEdge = 120;
     let catalogueIds = new Set();
     let catalogueCursor = null;
     let catalogueQuery = '';
@@ -73,6 +78,8 @@ export function initializeChat(chat) {
     let creating = false;
     let feedbackSource = '';
     let desktopFilesOpen = false;
+    let lastTimelineScroll = 0;
+    let anchorTimer;
 
     class RequestError extends Error {
         constructor(status, code = '', conversation = null) {
@@ -269,10 +276,7 @@ export function initializeChat(chat) {
         activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
         voiceReplies.hidden = !active?.voiceAvailable || isArchived;
         voiceReplies.setAttribute('aria-checked', String(Boolean(active?.voiceAvailable && active.voiceRequested)));
-        historyActions.hidden = active?.previousCursor == null;
-        older.disabled = Boolean(active?.loadingOlder || active?.loadingLatest);
-        latest.hidden = !active?.readingOlder;
-        latest.disabled = Boolean(active?.loading || active?.loadingOlder);
+        syncHistoryControls();
         input.disabled = !active || isArchived;
         input.readOnly = Boolean(active?.sending || active?.recoveringDraft);
         cancelUpload.hidden = !active?.uploadController;
@@ -323,6 +327,19 @@ export function initializeChat(chat) {
         return [...history.querySelectorAll('[data-chat-sequence]')].find((node) => node.getBoundingClientRect().bottom > limit);
     }
 
+    function distanceFromEnd() {
+        return timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop;
+    }
+
+    function syncHistoryControls() {
+        historyActions.hidden = active?.previousCursor == null;
+        nextActions.hidden = !active?.hasNewer;
+        const paging = Boolean(active?.historyRequest);
+        older.disabled = newer.disabled = latest.disabled = paging;
+        latest.hidden = !active?.loaded || (!active.hasNewer && distanceFromEnd() < 80);
+        history.setAttribute('aria-busy', String(paging));
+    }
+
     function anchorKey(thread) {
         return `onmyoji.chat.anchor.${thread.id}`;
     }
@@ -331,16 +348,16 @@ export function initializeChat(chat) {
         try {
             const anchor = JSON.parse(readStorage(anchorKey(thread)));
             if (Number.isSafeInteger(anchor?.sequence) && anchor.sequence > 0
-                && anchor.sequence <= 999999999999993 && Number.isFinite(anchor.offset)) return anchor;
+                && anchor.sequence <= 999999999999999 && Number.isFinite(anchor.offset)) return anchor;
         } catch { /* Posições locais inválidas são descartadas. */ }
         return null;
     }
 
     function saveAnchor() {
+        clearTimeout(anchorTimer);
         const thread = active;
         if (!thread?.loaded || !timeline.clientHeight || (media.matches && chat.dataset.chatPanel !== 'messages')) return;
-        thread.scroll = timeline.scrollTop;
-        if (!thread.readingOlder && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 80) {
+        if (!thread.hasNewer && distanceFromEnd() < 80) {
             writeStorage(anchorKey(thread), null);
             return;
         }
@@ -354,10 +371,11 @@ export function initializeChat(chat) {
         if (!anchor) return;
         const node = history.querySelector(`[data-chat-sequence="${anchor.sequence}"]`);
         if (node) timeline.scrollTop += node.getBoundingClientRect().top - timeline.getBoundingClientRect().top - anchor.offset;
+        lastTimelineScroll = timeline.scrollTop;
     }
 
     function renderHistory(thread, position = 'follow') {
-        const nearEnd = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 80;
+        const nearEnd = distanceFromEnd() < 80 && !thread?.hasNewer;
         const scroll = timeline.scrollTop;
         const anchor = visibleMessage();
         const anchorTop = anchor?.getBoundingClientRect().top;
@@ -433,16 +451,22 @@ export function initializeChat(chat) {
             }
             rendered.push(empty);
         }
+        syncHistoryControls();
         placeChildren(history, rendered);
         if (position === 'end' || (position === 'follow' && nearEnd)) timeline.scrollTop = timeline.scrollHeight;
         else if (anchor?.isConnected) timeline.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
         else timeline.scrollTop = scroll;
+        syncHistoryControls();
+        lastTimelineScroll = timeline.scrollTop;
     }
 
     function rememberThread(thread, navigate) {
         closeConversationMenu();
         if (active !== thread) {
-            if (active) saveAnchor();
+            if (active) {
+                saveAnchor();
+                clearHistoryWindow(active);
+            }
             setFeedback();
         }
         active = thread;
@@ -461,10 +485,12 @@ export function initializeChat(chat) {
             setFeedback(notice.text, notice.source, notice.kind);
             notice.shown = true;
         }
-        if (navigate) showPanel('messages');
-        renderHistory(thread, thread.scroll === undefined ? 'end' : 'preserve');
-        if (thread.scroll !== undefined) timeline.scrollTop = thread.scroll;
-        void refreshHistory(thread);
+        if (navigate) {
+            writeStorage(anchorKey(thread), null);
+            showPanel('messages');
+        }
+        renderHistory(thread, thread.loaded ? 'preserve' : 'end');
+        void refreshHistory(thread, { latest: navigate });
     }
 
     function validMessage(message) {
@@ -495,13 +521,60 @@ export function initializeChat(chat) {
         return true;
     }
 
+    function boundHistoryWindow(thread, direction) {
+        const excess = thread.messages.size - historyWindowLimit;
+        if (excess <= 0) return;
+        const ordered = [...thread.messages.values()].sort((left, right) => left.sequence - right.sequence);
+        const prepend = direction === 'older';
+        const discarded = prepend ? ordered.slice(-excess) : ordered.slice(0, excess);
+        for (const { id } of discarded) {
+            thread.messages.delete(id);
+            thread.messageNodes.delete(id);
+        }
+        if (prepend) {
+            thread.nextCursor = ordered[historyWindowLimit - 1].sequence;
+            thread.hasNewer = true;
+        } else {
+            thread.previousCursor = ordered[excess].sequence;
+        }
+    }
+
+    function preservesHistoryAnchor(thread, page, direction) {
+        if (thread.messages.size + page.messages.length <= historyWindowLimit) return true;
+        const visible = visibleMessage();
+        if (!visible) return true;
+        const sequences = [...new Set([...thread.messages.values(), ...page.messages.filter(validMessage)]
+            .map((message) => message.sequence))].sort((left, right) => left - right);
+        const index = sequences.indexOf(Number(visible.dataset.chatSequence));
+        return index < 0 || (direction === 'older' ? index < historyWindowLimit : index >= sequences.length - historyWindowLimit);
+    }
+
     function applyHistoryPage(thread, page, direction) {
         if (page.conversation?.id === thread.id) register(page.conversation);
-        let changed = false;
+        const replace = direction === 'latest' || direction === 'anchor';
+        if (replace) {
+            const incoming = new Set(page.messages.map((message) => message.id));
+            for (const id of thread.messages.keys()) {
+                if (incoming.has(id)) continue;
+                thread.messages.delete(id);
+                thread.messageNodes.delete(id);
+            }
+            thread.failedHistoryEdge = null;
+        }
+        let changed = replace;
         for (const message of page.messages) changed = mergeMessage(thread, message) || changed;
-        if (direction !== 'older') thread.nextCursor = page.next_cursor;
+        if (direction !== 'older') {
+            thread.nextCursor = page.next_cursor;
+            const legacyHasNewer = direction === 'anchor' || (!replace && thread.hasNewer && page.messages.length > 0);
+            thread.hasNewer = page.has_newer ?? legacyHasNewer;
+        }
         if (direction !== 'newer') thread.previousCursor = page.previous_cursor;
+        boundHistoryWindow(thread, direction);
         return changed;
+    }
+
+    function historyPageUrl(thread, query = '') {
+        return `${endpoint(thread)}?limit=${historyPageSize}${query}`;
     }
 
     function unsettledMessages(thread) {
@@ -509,7 +582,7 @@ export function initializeChat(chat) {
             || (message.role === 'user' && liveStates.has(message.state)));
     }
 
-    async function pollTrackedMessage(thread) {
+    async function pollTrackedMessage(thread, current) {
         const unsettled = unsettledMessages(thread);
         if (!unsettled.length) return;
         const index = (thread.statusOffset ?? 0) % unsettled.length;
@@ -517,59 +590,67 @@ export function initializeChat(chat) {
         const pending = unsettled[index];
         try {
             const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(pending.id)}`);
-            if (!thread.deleted && mergeMessage(thread, message) && thread === active) renderHistory(thread);
+            if (current() && thread.messages.has(pending.id) && mergeMessage(thread, message) && thread === active) renderHistory(thread);
         } catch { /* A próxima consulta pode confirmar o estado individual. */ }
     }
 
-    async function refreshHistory(thread) {
-        if (!thread || thread.deleted || thread.loading || thread.sending || thread.mutating) return;
-        const metadataOnly = thread.readingOlder;
-        if (metadataOnly && !thread.record.sync_pending && !thread.recheckLifecycle && !thread.reloadComments) return;
-        thread.loading = true;
-        const opening = !thread.loaded;
-        let changed = opening;
+    async function refreshHistory(thread, { latest: jumpToEnd = false } = {}) {
+        if (!thread || thread.deleted || thread.sending || thread.mutating) return;
+        if (thread.historyRequest && (!jumpToEnd || thread.historyRequest.jumpToEnd)) return;
+        const opening = jumpToEnd || !thread.loaded;
+        const awayFromEnd = () => thread.hasNewer || thread !== active || distanceFromEnd() >= 80;
+        if (!opening && awayFromEnd() && !thread.record.sync_pending && !thread.recheckLifecycle
+            && !thread.reloadComments && !unsettledMessages(thread).length) return;
+
+        const operation = { direction: opening ? 'latest' : 'poll', jumpToEnd };
+        thread.historyRequest = operation;
+        const current = () => !thread.deleted && thread.historyRequest === operation;
+        if (thread === active) syncHistoryControls();
         try {
-            if (thread.reloadComments) {
-                await reloadVisibleComments(thread);
-                if (thread.deleted) return;
+            if (thread.reloadComments && !opening) {
+                await reloadVisibleComments(thread, current);
+                if (!current()) return;
             }
-            const after = opening ? '' : `?after=${thread.nextCursor}`;
-            let page = thread.prefetched ?? await request(`${endpoint(thread)}${after}`);
+            let anchor = jumpToEnd || !opening ? null : savedAnchor(thread);
+            let page;
+            if (anchor) {
+                page = await request(historyPageUrl(thread, `&after=${anchor.sequence - 1}`));
+                if (!current()) return;
+                if (!page.messages.some((message) => message.sequence === anchor.sequence)) anchor = null;
+            }
+            if (!anchor) {
+                page = (opening ? thread.prefetched : null)
+                    ?? await request(historyPageUrl(thread, opening ? '' : `&after=${thread.nextCursor}`));
+            }
+            if (!current()) return;
             thread.prefetched = null;
-            if (metadataOnly) {
-                if (!thread.deleted && page.conversation?.id === thread.id) register(page.conversation);
-                thread.recheckLifecycle = false;
-                thread.failures = 0;
-                thread.pollAfter = Date.now() + 1900;
-                return;
-            }
-            const anchor = opening ? savedAnchor(thread) : null;
-            if (anchor && !page.messages.some((message) => message.sequence === anchor.sequence)) {
-                const olderPage = await request(`${endpoint(thread)}?before=${anchor.sequence + 6}`);
-                if (olderPage.messages.some((message) => message.sequence === anchor.sequence)) {
-                    page = olderPage;
-                    thread.readingOlder = true;
-                }
-            }
-            if (thread.deleted) return;
             thread.recheckLifecycle = false;
-            changed = applyHistoryPage(thread, page, opening ? 'initial' : 'newer') || changed;
-            thread.loaded = true;
-            reconcileAttempt(thread);
-            if (thread === active) {
-                title.textContent = thread.title;
-                if (feedbackSource === 'history') {
-                    setFeedback();
-                    toggleRetry(!connected);
+            thread.reloadComments = false;
+            if (!opening && awayFromEnd()) {
+                if (page.conversation?.id === thread.id) register(page.conversation);
+                if (page.messages.length) thread.hasNewer = true;
+            } else {
+                const direction = anchor ? 'anchor' : opening ? 'latest' : 'newer';
+                const changed = applyHistoryPage(thread, page, direction);
+                thread.loaded = true;
+                reconcileAttempt(thread);
+                if (thread === active) {
+                    title.textContent = thread.title;
+                    if (feedbackSource === 'history') {
+                        setFeedback();
+                        toggleRetry(!connected);
+                    }
+                    if (changed) renderHistory(thread, opening ? 'end' : 'follow');
+                    restoreAnchor(anchor);
+                    syncHistoryControls();
                 }
-                syncControls();
-                if (changed) renderHistory(thread, opening ? 'end' : 'follow');
-                restoreAnchor(anchor);
             }
-            if (!opening && !thread.readingOlder && thread === active) await pollTrackedMessage(thread);
+            if (!opening && current() && thread === active) await pollTrackedMessage(thread, current);
+            if (!current()) return;
             thread.failures = 0;
             thread.pollAfter = Date.now() + (thread.record.sync_pending || unsettledMessages(thread).length ? 1900 : 6000);
         } catch (error) {
+            if (!current()) return;
             if (error.status === 404 && thread === active && !thread.mutating) {
                 finishLifecycle({ action: 'delete', thread }, 'missing');
                 return;
@@ -581,13 +662,15 @@ export function initializeChat(chat) {
                 toggleRetry(true);
             }
         } finally {
-            thread.loading = false;
-            if (thread === active) syncControls();
+            if (thread.historyRequest === operation) {
+                finishHistoryRequest(thread);
+                if (thread === active) syncControls();
+            }
         }
     }
 
     // O cursor de mensagens novas não inclui turnos já concluídos quando a preferência é reativada.
-    async function reloadVisibleComments(thread) {
+    async function reloadVisibleComments(thread, current) {
         let first = Infinity;
         let last = 0;
         for (const message of thread.messages.values()) {
@@ -597,7 +680,7 @@ export function initializeChat(chat) {
         let cursor = first - 1;
         while (!thread.deleted && thread.reloadComments && cursor < last) {
             const page = await request(`${endpoint(thread)}?after=${cursor}`);
-            if (!thread.reloadComments || thread.deleted) return;
+            if (!thread.reloadComments || !current()) return;
             if (page.conversation?.id === thread.id) register(page.conversation);
             let changed = false;
             for (const message of page.messages) {
@@ -611,54 +694,105 @@ export function initializeChat(chat) {
     }
 
     function clearHistoryWindow(thread) {
-        thread.windowVersion = (thread.windowVersion ?? 0) + 1;
-        thread.readingOlder = false;
+        thread.historyRequest = null;
+        thread.prefetched = null;
+        thread.failedHistoryEdge = null;
+        thread.pendingHistoryEdge = null;
+        thread.loaded = false;
+        thread.previousCursor = null;
+        thread.nextCursor = 0;
+        thread.hasNewer = false;
         thread.messages.clear();
         thread.messageNodes.clear();
-        thread.scroll = undefined;
-        writeStorage(anchorKey(thread), null);
     }
 
     async function loadLatest() {
+        if (!active) return;
         const thread = active;
-        if (!thread?.readingOlder || thread.loading || thread.loadingOlder) return;
-        thread.loading = thread.loadingLatest = true;
-        syncControls();
-        try {
-            const page = await request(endpoint(thread));
-            if (thread.deleted) return;
-            clearHistoryWindow(thread);
-            applyHistoryPage(thread, page, 'initial');
-            if (thread === active) {
-                syncControls();
-                setFeedback();
-                renderHistory(thread, 'end');
-            }
-        } catch (error) {
-            if (thread === active) setFeedback(connectionMessage(error), 'history', 'error');
-        } finally {
-            thread.loading = thread.loadingLatest = false;
-            syncControls();
+        const focused = document.activeElement === latest;
+        writeStorage(anchorKey(thread), null);
+        await refreshHistory(thread, { latest: true });
+        if (focused && thread === active && document.activeElement === document.body) {
+            (latest.hidden ? timeline : latest).focus({ preventScroll: true });
         }
     }
 
-    async function loadOlder() {
+    async function loadAdjacent(direction, automatic = false) {
         const thread = active;
-        if (thread?.previousCursor == null || thread.loadingOlder || thread.loadingLatest) return;
-        const windowVersion = thread.windowVersion;
-        thread.loadingOlder = true;
-        syncControls();
+        if (!thread?.loaded || thread.historyRequest || thread.sending || thread.mutating
+            || (automatic && thread.failedHistoryEdge === direction)) return;
+        const before = direction === 'older';
+        const cursor = before ? thread.previousCursor : thread.hasNewer ? thread.nextCursor : null;
+        if (cursor == null) return;
+
+        const control = before ? older : newer;
+        const focused = document.activeElement === control;
+        const operation = { direction };
+        thread.historyRequest = operation;
+        syncHistoryControls();
         try {
-            const page = await request(`${endpoint(thread)}?before=${thread.previousCursor}`);
-            if (thread.deleted || windowVersion !== thread.windowVersion) return;
-            applyHistoryPage(thread, page, 'older');
-            if (thread === active) renderHistory(thread, 'preserve');
+            const page = await request(historyPageUrl(thread, before ? `&before=${cursor}` : `&after=${cursor}`));
+            if (thread.historyRequest !== operation || thread.deleted) return;
+            if (!preservesHistoryAnchor(thread, page, direction)) return;
+            applyHistoryPage(thread, page, direction);
+            thread.failedHistoryEdge = null;
+            thread.pollAfter = Date.now() + 1900;
+            if (thread === active) {
+                if (feedbackSource === 'history') setFeedback();
+                renderHistory(thread, 'preserve');
+                saveAnchor();
+            }
         } catch (error) {
-            if (thread === active) setFeedback(connectionMessage(error), 'history', 'error');
+            if (thread.historyRequest === operation && thread === active && !thread.deleted) {
+                thread.failedHistoryEdge = direction;
+                setFeedback(connectionMessage(error), 'history', 'error');
+            }
         } finally {
-            thread.loadingOlder = false;
-            syncControls();
-            if (historyActions.hidden && document.activeElement === older) timeline.focus({ preventScroll: true });
+            if (thread.historyRequest === operation) {
+                finishHistoryRequest(thread);
+                if (thread === active) {
+                    if (focused && document.activeElement === document.body) {
+                        (control.parentElement.hidden ? timeline : control).focus({ preventScroll: true });
+                    }
+                }
+            }
+        }
+    }
+
+    function finishHistoryRequest(thread) {
+        thread.historyRequest = null;
+        const direction = thread.pendingHistoryEdge;
+        thread.pendingHistoryEdge = null;
+        if (thread !== active) return;
+        syncHistoryControls();
+        if (direction) pageAtHistoryEdge(direction);
+    }
+
+    function pageAtHistoryEdge(direction) {
+        const thread = active;
+        const distance = direction === 'older' ? timeline.scrollTop : distanceFromEnd();
+        if (!thread?.loaded || distance > historyEdge) return;
+        if (thread.historyRequest) {
+            if (thread.historyRequest.direction !== direction) thread.pendingHistoryEdge = direction;
+            return;
+        }
+        void loadAdjacent(direction, true);
+    }
+
+    function onHistoryScroll() {
+        const previous = lastTimelineScroll;
+        const position = timeline.scrollTop;
+        lastTimelineScroll = position;
+        if (!chat.isConnected || !active?.loaded || position === previous || !timeline.clientHeight
+            || (media.matches && chat.dataset.chatPanel !== 'messages')) return;
+        clearTimeout(anchorTimer);
+        anchorTimer = setTimeout(saveAnchor, 120);
+        syncHistoryControls();
+        if (position < previous && position <= historyEdge) {
+            pageAtHistoryEdge('older');
+        } else if (position > previous && distanceFromEnd() <= historyEdge) {
+            if (active.hasNewer) pageAtHistoryEdge('newer');
+            else if (Date.now() >= (active.pollAfter ?? 0)) void refreshHistory(active);
         }
     }
 
@@ -668,7 +802,7 @@ export function initializeChat(chat) {
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
             try {
-                const page = await request(`${conversationEndpoint(selectedId)}/messages`);
+                const page = await request(`${conversationEndpoint(selectedId)}/messages?limit=${historyPageSize}`);
                 if (active || requestNumber !== catalogueRequest) return;
                 selected = register(page.conversation);
                 selected.prefetched = page;
@@ -696,6 +830,7 @@ export function initializeChat(chat) {
 
     function clearSelection() {
         saveAnchor();
+        if (active) clearHistoryWindow(active);
         active = undefined;
         for (const thread of conversations.values()) thread.control.removeAttribute('aria-current');
         title.textContent = 'Conversas';
@@ -955,6 +1090,7 @@ export function initializeChat(chat) {
             attachments.clearDraft(thread);
             forgetAttempt(thread);
             clearHistoryWindow(thread);
+            writeStorage(anchorKey(thread), null);
             conversations.delete(thread.id);
             thread.row.remove();
         }
@@ -1069,6 +1205,7 @@ export function initializeChat(chat) {
         const text = input.value.trim();
         if (!thread || send.disabled) return;
         const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
+        let sent = false;
         thread.sending = true;
         if (thread.attachmentDraft.length) thread.uploadController = new AbortController();
         syncControls();
@@ -1085,11 +1222,15 @@ export function initializeChat(chat) {
             if (voiceNoteIds.length) payload.voice_note_ids = voiceNoteIds;
             const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
-            if (thread.readingOlder) {
+            sent = true;
+            thread.historyRequest = null;
+            thread.pendingHistoryEdge = null;
+            writeStorage(anchorKey(thread), null);
+            if (thread.hasNewer) {
                 clearHistoryWindow(thread);
-                thread.loaded = false;
             }
             mergeMessage(thread, message);
+            boundHistoryWindow(thread, 'newer');
             forgetAttempt(thread);
             thread.draft = '';
             attachments.clearDraft(thread);
@@ -1107,7 +1248,7 @@ export function initializeChat(chat) {
             thread.sending = false;
             syncControls();
             if (restoreFocus && !send.disabled) send.focus({ preventScroll: true });
-            if (thread === active) void refreshHistory(thread);
+            if (thread === active) void refreshHistory(thread, { latest: sent });
         }
     }
 
@@ -1148,9 +1289,16 @@ export function initializeChat(chat) {
     });
     create.addEventListener('click', createConversation);
     more.addEventListener('click', () => { void loadConversations({ append: true }); });
-    older.addEventListener('click', loadOlder);
+    older.addEventListener('click', () => { void loadAdjacent('older'); });
+    newer.addEventListener('click', () => { void loadAdjacent('newer'); });
     latest.addEventListener('click', loadLatest);
-    timeline.addEventListener('scroll', saveAnchor, { passive: true });
+    timeline.addEventListener('scroll', onHistoryScroll, { passive: true });
+    timeline.addEventListener('wheel', (event) => {
+        if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        // Uma janela curta pode chegar à borda sem produzir um evento de rolagem.
+        if (event.deltaY < 0 && timeline.scrollTop < 1) pageAtHistoryEdge('older');
+        else if (event.deltaY > 0 && distanceFromEnd() < 1) pageAtHistoryEdge('newer');
+    }, { passive: true });
     window.addEventListener('pagehide', saveAnchor);
     history.addEventListener('click', (event) => {
         const retryMessage = event.target.closest('[data-chat-message-retry]');

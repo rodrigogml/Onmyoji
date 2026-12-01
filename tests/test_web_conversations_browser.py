@@ -118,7 +118,170 @@ CHAT_CHECK = r"""
 """
 
 
-def test_operator_manages_and_reads_conversations_across_screen_sizes(tmp_path: Path, monkeypatch) -> None:
+HISTORY_WINDOW_CHECK = r"""
+    const messages = "[data-chat-live-history] [data-chat-sequence]";
+    const list = "Array.from(document.querySelectorAll(" + JSON.stringify(messages) + "), item => Number(item.dataset.chatSequence))";
+    const timeline = "document.querySelector('[data-chat-timeline]')";
+    const first = list + ".at(0)";
+    const last = list + ".at(-1)";
+    const distanceToEnd = `${timeline}.scrollHeight - ${timeline}.scrollTop - ${timeline}.clientHeight`;
+    const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const waitForTail = (sequence) => waitFor(`${last} === ${sequence} && (${distanceToEnd}) < 5`,
+        'A conversa não abriu nas mensagens mais recentes.');
+    const wheel = async deltaY => {
+        const where = await evaluate(`(() => {
+            const {left, top, width, height} = ${timeline}.getBoundingClientRect();
+            return {x: Math.floor(left + width / 2), y: Math.floor(top + height / 2)};
+        })()`);
+        await command('Input.dispatchMouseEvent', {type: 'mouseWheel', ...where, deltaX: 0, deltaY});
+    };
+    const checkWindow = async () => {
+        const sequences = await evaluate(list);
+        if (!sequences.length || sequences.length > 60 || sequences.some((value, index) => index && sequences[index - 1] >= value)) {
+            throw Error('O histórico ultrapassou o limite de 60 mensagens ou exibiu mensagens repetidas ou fora de ordem.');
+        }
+        return sequences;
+    };
+    const currentAnchor = () => evaluate(`(() => {
+        const top = ${timeline}.getBoundingClientRect().top;
+        const item = [...document.querySelectorAll('${messages}')].find(node => node.getBoundingClientRect().bottom > top);
+        return {sequence: Number(item.dataset.chatSequence), offset: item.getBoundingClientRect().top - top};
+    })()`);
+    const assertAnchor = async ({sequence, offset}) => {
+        const current = await evaluate(`document.querySelector('[data-chat-sequence="${sequence}"]')?.getBoundingClientRect().top
+            - ${timeline}.getBoundingClientRect().top`);
+        if (!Number.isFinite(current) || Math.abs(current - offset) > 6) {
+            throw Error('O carregamento deslocou a mensagem ' + sequence + ' da posição de leitura.');
+        }
+    };
+
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.historyReads = [];
+        window.delayPage = JSON.parse(sessionStorage.getItem('fixture.delayedHistoryPage'));
+        sessionStorage.removeItem('fixture.delayedHistoryPage');
+        window.fetch = (resource, options) => {
+            const url = new URL(resource, location.href);
+            if (!url.pathname.match(/^\\/api\\/conversations\\/[^/]+\\/messages$/) || options?.method === 'POST') {
+                return originalFetch(resource, options);
+            }
+            const before = url.searchParams.get('before');
+            const after = url.searchParams.get('after');
+            const read = {direction: before ? 'before' : after ? 'after' : 'tail',
+                cursor: before || after, limit: Number(url.searchParams.get('limit') ?? 20)};
+            window.historyReads.push(read);
+            if (window.delayPage?.direction === read.direction && window.delayPage.cursor === read.cursor) {
+                return new Promise(resolve => {
+                    window.releasePage = async () => {
+                        window.delayPage = window.releasePage = null;
+                        const response = originalFetch(resource, options);
+                        resolve(response);
+                        try { await (await response).clone().arrayBuffer(); } catch { /* A navegação pode cancelar a consulta. */ }
+                    };
+                });
+            }
+            return originalFetch(resource, options);
+        };
+    })()`});
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 700, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor('Array.isArray(window.historyReads)', 'O navegador não registrou as consultas do histórico.');
+    await waitForTail(120);
+    const initial = await checkWindow();
+    if (initial.length !== 20 || initial[0] !== 101 || !await evaluate("window.historyReads.length === 1"
+        + " && window.historyReads[0].direction === 'tail' && window.historyReads[0].limit === 20")) {
+        throw Error('A abertura precisa solicitar somente a página das 20 mensagens finais.');
+    }
+
+    await evaluate("window.delayPage = {direction:'before', cursor:'101'}");
+    await wheel(-30000);
+    await waitFor(`window.releasePage && ${timeline}.scrollTop < 5`, 'A rolagem superior não buscou a página anterior.');
+    await wheel(60);
+    await waitFor(`${timeline}.scrollTop > 20`, 'A rolagem não saiu da borda superior.');
+    await wheel(-60);
+    await waitFor(`${timeline}.scrollTop < 5`, 'A rolagem não retornou à borda superior.');
+    const olderAnchor = await currentAnchor();
+    if (await evaluate("window.historyReads.filter(read => read.direction === 'before' && read.cursor === '101').length") !== 1) {
+        throw Error('A borda superior repetiu a mesma consulta ainda em andamento.');
+    }
+    await evaluate('window.releasePage()');
+    await waitFor(`${first} === 81`, 'A página anterior não chegou ao histórico.');
+    await assertAnchor(olderAnchor);
+    await checkWindow();
+
+    for (let expected = 61; expected >= 1; expected -= 20) {
+        await wheel(-30000);
+        await waitFor(`${first} === ${expected}`, 'A rolagem não avançou até o começo do histórico.');
+        await checkWindow();
+    }
+    const olderHistory = await checkWindow();
+    const oldTail = olderHistory.at(-1);
+    if (oldTail >= 120) throw Error('A janela de leitura manteve a cauda inteira fora de vista.');
+
+    await evaluate(`window.delayPage = {direction:'after', cursor:'${oldTail}'}`);
+    await wheel(30000);
+    await waitFor(`window.releasePage && (${distanceToEnd}) < 5`, 'A rolagem inferior não buscou a página seguinte.');
+    const newerAnchor = await currentAnchor();
+    await evaluate('window.releasePage()');
+    await waitFor(`${last} > ${oldTail}`, 'A página seguinte não chegou ao histórico.');
+    await assertAnchor(newerAnchor);
+    await checkWindow();
+
+    const status = await evaluate(`(async () => {
+        const id = document.querySelector('[data-chat-thread][aria-current=true]').dataset.chatThread;
+        return (await fetch('/api/conversations/' + id + '/messages', {
+            method:'POST', headers:{'Content-Type':'application/json',
+                'X-CSRF-Token':document.querySelector('[data-chat-live]').dataset.chatCsrf},
+            body:JSON.stringify({client_message_id:crypto.randomUUID(), text:'Mensagem de outra aba'})
+        })).status;
+    })()`);
+    if (status !== 202) throw Error('A segunda aba não registrou a mensagem de teste.');
+    await evaluate("window.dispatchEvent(new Event('online'))");
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await assertAnchor(newerAnchor);
+
+    await waitFor(`Object.entries(sessionStorage).some(([key, value]) => key.startsWith('onmyoji.chat.anchor.')
+        && JSON.parse(value).sequence === ${newerAnchor.sequence})`, 'O navegador não registrou a posição de leitura.');
+    await command('Page.reload');
+    await waitFor(`document.querySelector('[data-chat-sequence="${newerAnchor.sequence}"]')
+        && document.querySelector('[data-chat-live-latest]:not([hidden]):enabled')`, 'A recarga perdeu a janela de leitura.');
+    await assertAnchor(newerAnchor);
+    await click('[data-chat-live-latest]');
+    await waitForTail(121);
+    await checkWindow();
+
+    const recent = await checkWindow();
+    await wheel(-30000);
+    await waitFor(`${first} < ${recent[0]}`, 'A leitura não alcançou o histórico a partir da nova cauda.');
+    await click('[data-chat-show=threads]');
+    await click('[data-chat-thread][aria-current=true]');
+    await waitForTail(121);
+    if ((await checkWindow()).length !== 20) throw Error('Selecionar novamente a conversa precisa abrir a página recente.');
+
+    await wheel(-30000);
+    await waitFor(`${first} < ${recent[0]}`, 'A janela anterior não carregou para testar a recarga concorrente.');
+    await evaluate(`(() => {
+        const anchor = Object.entries(sessionStorage).find(([key]) => key.startsWith('onmyoji.chat.anchor.'));
+        const cursor = String(JSON.parse(anchor[1]).sequence - 1);
+        sessionStorage.setItem('fixture.delayedHistoryPage', JSON.stringify({direction:'after', cursor}));
+    })()`);
+    await command('Page.reload');
+    await waitFor("window.releasePage && document.querySelector('[data-chat-thread][aria-current=true]')",
+        'A consulta de restauração não ficou em andamento.');
+    await click('[data-chat-show=threads]');
+    await click('[data-chat-thread][aria-current=true]');
+    await waitForTail(121);
+    await evaluate('window.releasePage()');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    if ((await checkWindow()).at(0) !== recent[0] || !(await evaluate(`(${distanceToEnd}) < 5`))) {
+        throw Error('A consulta antiga sobrescreveu a abertura explícita nas mensagens recentes.');
+    }
+"""
+
+
+@pytest.mark.parametrize("windowed", [pytest.param(False, id="main-flows"), pytest.param(True, id="bidirectional-history")])
+def test_operator_manages_and_reads_conversations_across_screen_sizes(tmp_path: Path, monkeypatch, windowed: bool) -> None:
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -134,25 +297,27 @@ def test_operator_manages_and_reads_conversations_across_screen_sizes(tmp_path: 
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
     store = gateway.store
     with closing(gateway.database):
-        oldest = store.web_create(owner, "Primeiro tópico")["id"]
-        store.web_submit(owner, oldest, uuid4().hex, "A projeção de novembro")
-        for index in range(54):
-            store.web_create(owner, f"Conversa {index}")
+        if not windowed:
+            oldest = store.web_create(owner, "Primeiro tópico")["id"]
+            store.web_submit(owner, oldest, uuid4().hex, "A projeção de novembro")
+            for index in range(54):
+                store.web_create(owner, f"Conversa {index}")
         current = store.web_create(owner, "Sessão longa")["id"]
-        for number in range(1, 15):
+        for number in range(1, 61 if windowed else 15):
             store.web_submit(owner, current, uuid4().hex, f"Etapa inicial {number}.")
             inbox = store.next_input("web:" + current, 0)["id"]
             execution = store.reserve("web:" + current, 0, inbox, 30)
             store.bind(execution, "fixture", "thread-fixture", f"turn-{number}")
+            store.operation(inbox, execution, "turn/start", None)
             reply = ("**Exemplo**\n\n- `arquivo.txt`\n- [Guia](https://example.org/guia)\n"
                      "- [Entrada](data:text/plain,teste)\n\n~~~html\n<b>texto</b>\n~~~\n\n"
                      "## Acompanhamento\n\n> *Em revisão*\n\n~~antigo~~\n\n"
                      "| Chave | Valor |\n| --- | ---: |\n| " + "identificador" * 8 + " | 42 |\n\n"
                      '<table><tbody><tr><td rowspan="2"><b class="classe-da-mensagem" style="color:red">Concluído</b></td>'
                      '<td>Web</td></tr><tr><td>Telegram</td></tr></tbody></table>\n\n'
-                     '<img alt="Ilustração" src="https://example.org/ilustracao.png">') if number == 14 else f"Resposta {number}."
+                     '<img alt="Ilustração" src="https://example.org/ilustracao.png">') if number == 14 and not windowed else f"Resposta {number}."
             store.save_terminal_output(execution, "completed", reply, f"item-{number}", "text", False)
         browser, cookies = new_browser()
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
-            run_browser_check(tmp_path, url, cookies, CHAT_CHECK)
+            run_browser_check(tmp_path, url, cookies, HISTORY_WINDOW_CHECK if windowed else CHAT_CHECK)

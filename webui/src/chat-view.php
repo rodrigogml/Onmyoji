@@ -124,6 +124,9 @@ if ($chatLive ?? false) : ?>
                 <button class="chat-icon-button chat-live-more" type="button" data-chat-live-older aria-controls="chat-live-history">Ver mensagens anteriores</button>
             </div>
             <div class="chat-history" id="chat-live-history" data-chat-live-history><p class="chat-empty">Carregando conversas…</p></div>
+            <div class="chat-live-history-actions chat-live-history-next" data-chat-live-next-actions hidden>
+                <button class="chat-icon-button chat-live-more" type="button" data-chat-live-newer aria-controls="chat-live-history">Ver mensagens seguintes</button>
+            </div>
         </div>
         <div class="chat-composer-area">
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>

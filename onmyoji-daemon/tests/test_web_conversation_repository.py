@@ -225,6 +225,32 @@ def test_limits_validate_unicode_and_page_boundaries(store):
         assert error.value.code == "invalid_request"
 
 
+def test_history_reports_neighbors_across_a_gap_and_byte_limited_window(store, monkeypatch):
+    identifier = store.web_create(OWNER)["id"]
+    for index in range(1, 7):
+        store.web_submit(OWNER, identifier, str(index) * 24, "é" * 1000)
+    with store.db:
+        store.db.execute("DELETE FROM web_messages WHERE conversation_id=? AND sequence IN (2, 4)",
+                         (identifier,))
+    monkeypatch.setattr(repository, "MAX_HISTORY_BYTES", 3000)
+
+    tail = store.web_history(OWNER, identifier, limit=20)
+    assert [message["sequence"] for message in tail["messages"]] == [6]
+    assert (tail["previous_cursor"], tail["next_cursor"], tail["has_older"], tail["has_newer"]) == (6, 6, True, False)
+
+    middle = store.web_history(OWNER, identifier, before=4, limit=20)
+    assert [message["sequence"] for message in middle["messages"]] == [3]
+    assert (middle["previous_cursor"], middle["next_cursor"], middle["has_older"], middle["has_newer"]) == (3, 3, True, True)
+
+    first = store.web_history(OWNER, identifier, before=middle["previous_cursor"], limit=20)
+    assert [message["sequence"] for message in first["messages"]] == [1]
+    assert first["previous_cursor"] is None and first["has_older"] is False and first["has_newer"] is True
+
+    next_page = store.web_history(OWNER, identifier, after=middle["next_cursor"], limit=20)
+    assert [message["sequence"] for message in next_page["messages"]] == [5]
+    assert next_page["next_cursor"] == 5 and next_page["has_older"] is True and next_page["has_newer"] is True
+
+
 def test_additive_version_seven_migration_preserves_telegram_inbox(tmp_path):
     path = tmp_path / "gateway.sqlite3"
     with sqlite3.connect(path) as db:

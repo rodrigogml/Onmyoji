@@ -224,11 +224,21 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
                 messages.append(body["message"])
             latest = request(browser, url, f"{history}?limit=2")[1]
             assert latest["messages"] == messages[1:]
+            assert latest["previous_cursor"] == messages[1]["sequence"]
+            assert latest["has_older"] is True and latest["has_newer"] is False
             older = request(browser, url, f"{history}?before={latest['previous_cursor']}")[1]
             assert older["messages"] == messages[:1] and older["previous_cursor"] is None
-            incremental = request(browser, url, f"{history}?after={older['next_cursor']}")[1]
-            assert incremental["messages"] == messages[1:]
-            assert incremental["next_cursor"] == latest["next_cursor"]
+            assert older["has_older"] is False and older["has_newer"] is True
+            incremental = request(browser, url, f"{history}?after={older['next_cursor']}&limit=1")[1]
+            assert incremental["messages"] == messages[1:2]
+            assert incremental["previous_cursor"] == incremental["next_cursor"] == messages[1]["sequence"]
+            assert incremental["has_older"] is True and incremental["has_newer"] is True
+            last = request(browser, url, f"{history}?after={incremental['next_cursor']}")[1]
+            assert last["messages"] == messages[2:] and last["next_cursor"] == latest["next_cursor"]
+            assert last["has_older"] is True and last["has_newer"] is False
+            empty = request(browser, url, f"{history}?after={last['next_cursor']}")[1]
+            assert empty["messages"] == [] and empty["next_cursor"] == last["next_cursor"] and empty["previous_cursor"] is None
+            assert empty["has_older"] is False and empty["has_newer"] is False
             assert request(browser, url, f"{history}?after=1&before=2")[0] == 400
 
             reset = {"revision": current["revision"], "model": None, "reasoning_effort": None, "show_activity": False}

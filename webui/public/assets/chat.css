@@ -1293,6 +1293,10 @@ a.chat-file-card {
     margin: 0.9rem auto 0;
 }
 
+.chat-live-history-next {
+    margin: 0 auto 0.9rem;
+}
+
 .chat-live-latest {
     display: flex;
     width: fit-content;

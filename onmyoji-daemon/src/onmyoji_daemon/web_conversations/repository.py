@@ -550,6 +550,7 @@ class WebConversationRepository:
             return self._message(conversation, message, activity_before)
 
     def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int) -> dict[str, Any]:
+        """Entrega uma janela crescente. Os marcadores indicam mensagens fora de uma janela não vazia."""
         if before is not None and (after is not None or before == 0):
             raise WebConversationError("invalid_request", "Cursor de histórico inválido.")
         position = before if before is not None else after
@@ -575,12 +576,18 @@ class WebConversationRepository:
             if after is None:
                 messages.reverse()
             previous = None
-            if messages and self.db.execute("SELECT 1 FROM web_messages WHERE conversation_id=? AND sequence<? LIMIT 1",
-                                            (conversation, messages[0]["sequence"])).fetchone():
-                previous = messages[0]["sequence"]
+            has_newer = False
+            if messages:
+                first, last = messages[0]["sequence"], messages[-1]["sequence"]
+                if self.db.execute("SELECT 1 FROM web_messages WHERE conversation_id=? AND sequence<? LIMIT 1",
+                                   (conversation, first)).fetchone():
+                    previous = first
+                if position is not None:
+                    has_newer = self.db.execute("SELECT 1 FROM web_messages WHERE conversation_id=? AND sequence>? LIMIT 1",
+                                                (conversation, last)).fetchone() is not None
         return {"conversation": self._conversation(owned), "messages": messages,
                 "next_cursor": messages[-1]["sequence"] if messages else after or 0,
-                "previous_cursor": previous}
+                "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
 
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,

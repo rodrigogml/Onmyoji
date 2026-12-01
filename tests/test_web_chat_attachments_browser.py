@@ -92,7 +92,7 @@ BROWSER_CHECK = r"""
         return shown && drop.defaultPrevented && document.querySelector('[data-chat-drop-overlay]').hidden;
     })()`);
     if (!didShowDrop) throw Error('O arraste no histórico não destacou a área de soltura ou não bloqueou a navegação.');
-    await waitFor(`${chips}.length === 2 && fixtureUploads.length === 0`, 'O arraste deve entrar no rascunho sem upload.');
+    await waitFor(`${chips}.length === 2 && fixtureUploads.length === 0 && (${send})`, 'O arraste deve entrar no rascunho sem upload, com envio disponível após abrir o histórico.');
 
     await click('[data-chat-send]');
     await waitFor(`fixtureUploads.length === 1 && !document.querySelector('[data-chat-cancel-upload]').hidden`, 'Não foi possível cancelar a transferência em andamento.');
