@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from http.client import HTTPException
 import mimetypes
 from ipaddress import ip_address, ip_network
 from pathlib import Path
@@ -13,7 +14,7 @@ from urllib import error, parse, request
 from ..artifacts import workspace
 
 
-ALLOWED_AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".mp4", ".ogg", ".opus", ".webm", ".flac"}
+ALLOWED_AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".mp4", ".aac", ".ogg", ".opus", ".webm", ".flac"}
 ALLOWED_TTS_FORMATS = {"mp3", "wav", "opus", "flac"}
 CONTENT_TYPES = {"mp3": {"audio/mpeg", "audio/mp3"}, "wav": {"audio/wav", "audio/x-wav"}, "opus": {"audio/ogg", "audio/opus"}, "flac": {"audio/flac"}}
 PRIVATE_NETWORKS = tuple(ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
@@ -116,12 +117,24 @@ class EccoVoxService:
 
     def synthesize(self, profile_name: str, text: str, output_path: str = "", response_format: str | None = None, *, voice: str | None = None, language: str | None = None, speed: float | int | None = None, runtime_profile: str | None = None) -> dict[str, Any]:
         config = self._profile(profile_name)
-        if not isinstance(text, str) or not text.strip() or len(text) > config["max_text_characters"]:
-            raise EccoVoxError("invalid_request", "O texto deve ser preenchido e respeitar o limite configurado.")
         media_format = response_format or (Path(output_path).suffix.lower().lstrip(".") if output_path else "mp3")
         output = self._contained(output_path, config["writable_roots"], "output_path", False) if output_path else self._default_output(config, media_format)
         if media_format not in ALLOWED_TTS_FORMATS or output.suffix.lower() != f".{media_format}":
             raise EccoVoxError("invalid_request", "A extensão do arquivo deve corresponder a um formato de áudio suportado.")
+        audio, content_type = self._speech(config, text, media_format, voice, language, speed, runtime_profile)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(audio)
+        return {"output_path": str(output), "content_type": content_type, "bytes": len(audio)}
+
+    def speech_bytes(self, profile_name: str, text: str, media_format: str, *, voice: str | None,
+                     language: str | None, speed: float) -> bytes:
+        """Entrega a fala ao canal autenticado para que ele aplique a própria retenção."""
+        audio, _ = self._speech(self._profile(profile_name), text, media_format, voice, language, speed, None)
+        return audio
+
+    def _speech(self, config, text, media_format, voice, language, speed, runtime_profile):
+        if not isinstance(text, str) or not text.strip() or len(text) > config["max_text_characters"] or media_format not in ALLOWED_TTS_FORMATS:
+            raise EccoVoxError("invalid_request", "Texto ou formato de síntese inválido para o perfil.")
         payload: dict[str, Any] = {"input": text, "responseFormat": media_format}
         effective_voice, effective_language = voice if voice is not None else config["voice"], language if language is not None else config["language"]
         for key, value in (("voice", effective_voice), ("language", effective_language), ("profile", runtime_profile)):
@@ -136,9 +149,7 @@ class EccoVoxService:
         audio, content_type = self._request(config, "/v1/audio/speech", json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
         if not audio or content_type not in CONTENT_TYPES[media_format]:
             raise EccoVoxError("runtime_error", "EccoVox retornou um áudio inválido.")
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(audio)
-        return {"output_path": str(output), "content_type": content_type, "bytes": len(audio)}
+        return audio, content_type
 
     def _profile(self, name: str) -> dict[str, Any]:
         try:
@@ -219,7 +230,8 @@ class EccoVoxService:
         boundary = "----EccoVox" + secrets.token_hex(16); chunks: list[bytes] = []
         for key, value in fields.items():
             chunks.extend((f"--{boundary}\r\n".encode(), f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode(), value.encode(), b"\r\n"))
-        mime = mimetypes.guess_type(audio.name)[0] or "application/octet-stream"
+        audio_types = {".webm": "audio/webm", ".m4a": "audio/mp4", ".aac": "audio/aac"}
+        mime = audio_types.get(audio.suffix.lower()) or mimetypes.guess_type(audio.name)[0] or "application/octet-stream"
         chunks.extend((f"--{boundary}\r\n".encode(), f'Content-Disposition: form-data; name="file"; filename="{audio.name}"\r\n'.encode(), f"Content-Type: {mime}\r\n\r\n".encode(), audio.read_bytes(), b"\r\n", f"--{boundary}--\r\n".encode()))
         return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
@@ -239,6 +251,12 @@ class EccoVoxService:
         query = request.Request(config["base_url"] + endpoint, data=body, headers=headers, method="POST" if body is not None else "GET")
         try:
             with request.build_opener(_NoRedirect).open(query, timeout=config["timeout"]) as response:
+                if endpoint == "/v1/audio/speech":
+                    maximum = config["max_audio_bytes"]
+                    audio = response.read(maximum + 1)
+                    if len(audio) > maximum:
+                        raise EccoVoxError("audio_too_large", "A fala gerada excede o limite do perfil.")
+                    return audio, response.headers.get_content_type()
                 return response.read(), response.headers.get_content_type()
         except error.HTTPError as exc:
             if endpoint == "/v1/audio/transcriptions" and exc.code in {404, 405, 501}:
@@ -246,3 +264,4 @@ class EccoVoxService:
             raise EccoVoxError("runtime_error", f"EccoVox rejeitou a solicitação ({exc.code}).", http_status=exc.code) from exc
         except error.URLError as exc: raise EccoVoxError("runtime_unavailable", "EccoVox está indisponível.") from exc
         except TimeoutError as exc: raise EccoVoxError("timeout", "A solicitação ao EccoVox excedeu o tempo limite.") from exc
+        except HTTPException as exc: raise EccoVoxError("runtime_error", "O EccoVox interrompeu a resposta.") from exc

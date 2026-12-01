@@ -8,6 +8,7 @@ import shutil
 from typing import Any
 
 from ..mcp.document_processing.paths import reject_links
+from ..web_conversations.audio import AUDIO_SUFFIXES
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{16,64}")
@@ -26,7 +27,7 @@ def web_execution_staging(workspace: Path, execution: str) -> Path:
 
 def _attachment_suffix(name: str, mime: str) -> str:
     suffix = Path(name).suffix.lower()
-    return _IMAGE_SUFFIX.get(mime, suffix if re.fullmatch(r"\.[a-z0-9]{1,12}", suffix) else "")
+    return _IMAGE_SUFFIX.get(mime) or AUDIO_SUFFIXES.get(mime) or (suffix if re.fullmatch(r"\.[a-z0-9]{1,12}", suffix) else "")
 
 
 def stage_web_attachment(instance: Path, workspace: Path, execution: str, attachment: dict[str, Any]) -> tuple[Path, str, bool]:
@@ -42,17 +43,17 @@ def stage_web_attachment(instance: Path, workspace: Path, execution: str, attach
     directory = web_execution_staging(workspace, execution) / identifier
     try:
         with WebAttachmentFiles(instance, workspace).open(attachment, verify_hash=False) as raw:
-            header = raw.read(min(size, 64))
-            mime = attachment_media_type(header)
-            if mime != attachment.get("mime_type"):
+            mime = attachment_media_type(raw, size)
+            stored = attachment.get("mime_type")
+            if mime != stored and not (stored == "application/octet-stream" and mime in AUDIO_SUFFIXES):
                 raise WebAttachmentPreparationError("O formato armazenado não confere com o arquivo admitido.")
             reject_links(directory)
             directory.parent.mkdir(parents=True, exist_ok=True)
             directory.mkdir(mode=0o700)
             destination = directory / ("input" + _attachment_suffix(attachment["name"], mime))
-            digestor, remaining = hashlib.sha256(header), size - len(header)
+            raw.seek(0)
+            digestor, remaining = hashlib.sha256(), size
             with destination.open("xb") as staged:
-                staged.write(header)
                 while remaining:
                     chunk = raw.read(min(remaining, 1024 * 1024))
                     if not chunk:

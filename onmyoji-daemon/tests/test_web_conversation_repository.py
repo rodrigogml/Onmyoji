@@ -9,6 +9,7 @@ import json
 import sqlite3
 import threading
 import time
+import wave
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
@@ -83,6 +84,9 @@ def remove_v11_schema(db):
 
 
 def remove_v12_schema(db):
+    db.execute("DROP INDEX web_voice_pending")
+    db.execute("ALTER TABLE web_messages DROP COLUMN voice_state")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=13")
     db.execute("DROP TABLE web_activity")
     repository.migrate_web_execution_preferences(db)
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=12")
@@ -1033,6 +1037,28 @@ def test_attachment_admission_checks_whole_batch_and_freezes_order(store, web_at
     with pytest.raises(WebConversationError) as turn:
         store.web_turn_attachments("web:" + other, 0, pending["id"], selected)
     assert turn.value.code == "invalid_attachments"
+
+
+def test_reclassify_legacy_audio_keeps_documents_and_missing_blobs(store, web_attachment_files):
+    chat = store.web_create(OWNER)["id"]
+    stream = BytesIO()
+    with wave.open(stream, "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", ""))
+        audio.writeframes(bytes(160))
+    admitted = []
+    for i in range(18):
+        contents = stream.getvalue() if i < 2 else b"Documento."
+        row, path = stage_attachment(store, web_attachment_files, OWNER, chat, f"{i}.bin", contents)
+        admitted.append(row["id"])
+        if i == 1:
+            path.unlink()
+    with store.db:
+        store.db.execute("UPDATE web_attachments SET media_type='application/octet-stream'")
+    end = time.time() + 1
+    cursor = store.web.attachments.classify_older_audio(web_attachment_files, end, "")
+    assert cursor and store.web.attachments.classify_older_audio(web_attachment_files, end, cursor) is None
+    assert store.db.execute("SELECT id FROM web_attachments WHERE media_type='audio/wav'").fetchall() == [(admitted[0],)]
+    assert store.db.execute("SELECT COUNT(*) FROM web_attachments WHERE media_type='application/octet-stream'").fetchone()[0] == 17
 
 
 def test_staged_attachment_quota_and_expiry_apply_to_empty_files(store, web_attachment_files, monkeypatch):

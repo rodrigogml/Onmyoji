@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import wave
 
 import pytest
 
@@ -400,6 +401,58 @@ def test_web_attachments_only_turn_passes_raster_and_document_separately(web_gat
     assert all(read and not path.exists() and path.is_relative_to(gateway.settings.project / ".onmyoji" / "web" / "staging")
                for path, read in staged_files)
     assert [path.read_bytes() for path in (pdf_blob, png_blob, empty_blob)] == [pdf, png, b""]
+
+
+@pytest.mark.parametrize(("recorded", "transcribe"), [(True, True), (True, False), (False, True)])
+def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gateway, monkeypatch, recorded, transcribe):
+    gateway, app = web_gateway
+    owner = "7" * 64
+    chat = gateway.store.web_create(owner, "Voz")["id"]
+    encoded = io.BytesIO()
+    with wave.open(encoded, "wb") as writer:
+        writer.setparams((1, 2, 8000, 0, "NONE", ""))
+        writer.writeframes(bytes(320))
+    data = encoded.getvalue()
+    identifier, original = stage_upload(gateway, owner, chat, "mensagem.bin", data)
+    if transcribe:
+        def mock_transcribe(path):
+            assert path.suffix == ".wav" and path.read_bytes() == data
+            return "Texto transcrito automaticamente."
+        monkeypatch.setattr(gateway, "_transcribe_voice", mock_transcribe)
+    notes = [identifier] if recorded else []
+    receipt = gateway.store.web_submit(owner, chat, "v" * 16, "", attachment_ids=[identifier], voice_note_ids=notes)
+    assert receipt.get("voice_note_ids", []) == notes
+    assert gateway.store.web_submit(owner, chat, "v" * 16, "", attachment_ids=[identifier], voice_note_ids=notes) == receipt
+    with pytest.raises(WebConversationError) as conflict:
+        gateway.store.web_submit(owner, chat, "v" * 16, "", attachment_ids=[identifier], voice_note_ids=[] if recorded else [identifier])
+    assert conflict.value.code == "idempotency_conflict"
+    gateway._wake_worker("web:" + chat)
+    wait_idle(gateway)
+    assert gateway.store.web_message(owner, chat, receipt["id"])["state"] == "completed"
+    turn = next(params for method, params in app.calls if method == "turn/start")
+    context = json.loads(turn["input"][1]["text"])["web_voice_note" if recorded else "web_attachment"]
+    assert (context["mime_type"], context["kind"], context["name"]) == ("audio/wav", "voice" if recorded else "audio", "mensagem.bin")
+    instruction = next(params["developerInstructions"] for method, params in app.calls if method == "thread/start")
+    assert "web_voice_note representa uma mensagem falada do operador" in instruction
+    assert gateway.store.web_history(owner, chat)["messages"][0].get("voice_note_ids", []) == notes
+    if transcribe:
+        assert context["transcription"] == {"status": "available", "text": "Texto transcrito automaticamente.", "automatic": True}
+    else:
+        assert context["transcription"]["status"] == "unavailable" and context["transcription"]["reason"] == "not_configured"
+    assert original.read_bytes() == data
+    assert not Path(context["local_path"]).exists()
+
+
+def test_voice_note_ids_require_audio_within_message(web_gateway):
+    gateway, _ = web_gateway
+    owner = "5" * 64
+    chat = gateway.store.web_create(owner, "Notas")["id"]
+    doc, _ = stage_upload(gateway, owner, chat, "nota.wav", b"texto")
+    for notes in ([doc], ["X" * 16], [doc, doc], "invalid"):
+        with pytest.raises(WebConversationError) as error:
+            gateway.store.web_submit(owner, chat, "y" * 16, "", attachment_ids=[doc], voice_note_ids=notes)
+        assert error.value.code == "invalid_attachments"
+    assert gateway.store.web_history(owner, chat)["messages"] == []
 
 
 def test_web_changed_attachment_fails_whole_turn_before_dispatch(web_gateway):

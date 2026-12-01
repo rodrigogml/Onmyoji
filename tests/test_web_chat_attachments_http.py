@@ -49,8 +49,8 @@ def test_invalid_image_keeps_preview_unavailable():
     assert error.value.code == "unsupported_image"
 
 
-def transfer(browser, url, path, *, data=None, method="GET", csrf=None):
-    headers = {"Content-Type": "application/octet-stream"}
+def transfer(browser, url, path, *, data=None, method="GET", csrf=None, headers=None):
+    headers = {"Content-Type": "application/octet-stream", **(headers or {})}
     if csrf:
         headers["X-CSRF-Token"] = csrf
     req = Request(url + path, headers=headers, data=data, method=method)

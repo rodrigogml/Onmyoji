@@ -385,14 +385,22 @@ class ExecutionGateway(ExecutionRecovery):
             context = json.loads(item["turn_context"])
             if not isinstance(context, dict):
                 raise GatewayPersistenceError("O contexto Web persistido é inválido.")
+            voice = {"web_voice_reply": True} if context.get("web_voice_reply") is True else {}
             attachments = self.store.web_turn_attachments(conversation, generation, item["id"], wanted) if wanted else []
+            notes = context.get("voice_note_ids", [])
+            if (not isinstance(notes, list) or notes != [entry["id"] for entry in attachments
+                                                        if entry["mime_type"].startswith("audio/") and entry["id"] in notes]):
+                raise GatewayPersistenceError("As notas de voz do turno Web são inválidas.")
+            for entry in attachments:
+                if entry["id"] in notes:
+                    entry["voice_note"] = True
             if "web_execution" not in context:
-                return attachments, {}  # Entradas já admitidas antes da preferência por conversa.
+                return attachments, voice  # Entradas já admitidas antes da preferência por conversa.
             options = context["web_execution"]
             if (not isinstance(options, dict) or not isinstance(options.get("model"), str)
                     or not isinstance(options.get("reasoning_effort"), str) or type(options.get("show_activity")) is not bool):
                 raise GatewayPersistenceError("As preferências de execução Web persistidas são inválidas.")
-            return attachments, {"web_execution": options}
+            return attachments, {"web_execution": options, **voice}
         available = {entry["id"]: entry for entry in self._attachment_rows(conversation, 50)}
         if not isinstance(wanted, list) or any(identifier not in available for identifier in wanted):
             raise RuntimeError("Um anexo desta solicitação não está mais disponível; não é seguro omiti-lo.")
@@ -716,7 +724,6 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
         web = getattr(active, "channel_type", "telegram") == "web"
-        label = "web_attachment" if web else "telegram_attachment"
         inputs: list[dict[str, Any]] = []
         if web and attachments:
             directory = web_execution_staging(self.settings.project, active.execution_id)
@@ -726,13 +733,19 @@ class ExecutionGateway(ExecutionRecovery):
                 raise DeliverySuppressed("Geração do anexo encerrada.")
             if web:
                 path, mime, image = stage_web_attachment(self.settings.root, self.settings.project, active.execution_id, attachment)
-                kind = "photo" if image else "document"
+                note = attachment.get("voice_note") is True
+                label = "web_voice_note" if note else "web_attachment"
+                if mime.startswith("audio/"):
+                    kind = "voice" if note else "audio"
+                else:
+                    kind = "photo" if image else "document"
             else:
+                label = "telegram_attachment"
                 path = self._stage_attachment(active.conversation_id, attachment, active)
                 self.store.retain(str(path), active.execution_id)
                 kind, mime = attachment["kind"], attachment.get("mime_type")
             data = {"id": attachment["id"], "kind": kind, "name": attachment["name"], "mime_type": mime, "local_path": str(path)}
-            if kind == "voice":
+            if kind == "voice" or (web and kind == "audio"):
                 transcription = attachment.get("transcription")
                 if not isinstance(transcription, dict):
                     transcription = self._voice_transcription(path, active.conversation_id)
@@ -790,6 +803,10 @@ class ExecutionGateway(ExecutionRecovery):
             if web:
                 inputs = [{"type": "text", "text": text or "O operador enviou anexos sem mensagem textual."},
                           *self._serialize_attachments(active, attachments or [])]
+                if (turn_context or {}).get("web_voice_reply"):
+                    inputs.append({"type": "text", "text": "Selecionei a resposta em áudio. O Gateway fará a síntese "
+                                   "do texto final. Quando o pedido permitir, use frases naturais e responda em até "
+                                   f"{self.settings.voice_max_text} caracteres."})
             elif not system_result:
                 turn_attachments = [*(attachments or []), *self._external_attachment_rows(conversation, external_ids)]
                 inputs = [{"type": "text", "text": text}] if email else self._serialize_input(active, text, turn_attachments, turn_context, structured_content) if structured_content else self._serialize_input(active, text, turn_attachments, turn_context)

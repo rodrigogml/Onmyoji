@@ -1,6 +1,9 @@
+import { bindChatRecorder } from './chat-recorder.js';
+
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const attachmentId = /^[A-Za-z0-9_-]{16,64}$/;
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const audioTypes = new Set(['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/flac', 'audio/aac']);
 
 function formatSize(bytes) {
     if (bytes >= 1024 ** 3) return `${sizeFormat.format(bytes / 1024 ** 3)} GiB`;
@@ -27,10 +30,11 @@ function nameDownload(link, thread, file) {
 }
 
 export function sameAttachments(left = [], right = []) {
-    return left.length === right.length && left.every((file, index) => file.id === right[index].id);
+    return left.length === right.length && left.every((file, index) =>
+        file.id === right[index].id && file.media_type === right[index].media_type);
 }
 
-export function bindChatAttachments(chat, { getThread, request, newId, draftChanged, draftFeedback }) {
+export function bindChatAttachments(chat, { getThread, request, newId, draftChanged, draftFeedback, controlsChanged }) {
     const composer = chat.querySelector('[data-chat-composer]');
     const conversation = chat.querySelector('[data-chat-region="messages"]');
     const picker = composer.querySelector('[data-chat-picker]');
@@ -48,6 +52,8 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     const fileTemplate = chat.querySelector('[data-chat-file-template]');
     const pillTemplate = chat.querySelector('[data-chat-message-file-template]');
     const imageTemplate = chat.querySelector('[data-chat-image-template]');
+    const audioTemplate = chat.querySelector('[data-chat-audio-template]');
+    const draftRows = new Map();
     const viewer = chat.querySelector('[data-chat-image-dialog]');
     const original = viewer.querySelector('[data-chat-original]');
     const imageStatus = viewer.querySelector('[data-chat-image-status]');
@@ -64,6 +70,35 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         return Boolean(thread && !thread.deleted && !thread.record.archived && !thread.sending && !thread.recoveringDraft);
     }
 
+    function applyCapabilities(thread, page) {
+        directory(thread).limits = page.limits;
+        const available = page.voice_replies === true;
+        if (thread.voiceAvailable !== available) {
+            thread.voiceAvailable = available;
+            if (thread === getThread()) controlsChanged();
+        }
+    }
+
+    async function primeCapabilities(thread) {
+        const state = directory(thread);
+        if (!state.limits && !state.capabilitiesRequest) {
+            state.capabilitiesRequest = request(`${attachmentPath(thread)}?limit=1`)
+                .then((page) => { if (!thread.deleted) applyCapabilities(thread, page); })
+                .finally(() => { delete state.capabilitiesRequest; });
+        }
+        await state.capabilitiesRequest;
+    }
+
+    const recorder = bindChatRecorder(composer, {
+        getThread, canAttach, addFiles, report: draftFeedback, changed: controlsChanged,
+        async captureLimit(thread) {
+            await primeCapabilities(thread);
+            const { max_file_bytes, max_batch_bytes } = directory(thread).limits;
+            const used = thread.attachmentDraft.reduce((sum, entry) => sum + entry.file.size, 0);
+            return Math.min(max_file_bytes, max_batch_bytes - used);
+        },
+    });
+
     function setDragging(dragging) {
         composer.toggleAttribute('data-chat-dragging', dragging);
         overlay.hidden = !dragging;
@@ -73,6 +108,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         const enabled = canAttach(getThread());
         picker.disabled = attach.disabled = !enabled;
         for (const button of chips.querySelectorAll('[data-chat-remove-file]')) button.disabled = !enabled;
+        recorder.sync();
         if (!enabled) {
             dragDepth = 0;
             setDragging(false);
@@ -80,7 +116,17 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     }
 
     function renderDraft(thread) {
-        const rows = (thread?.attachmentDraft ?? []).map(({ uploadId, file }) => {
+        const entries = thread?.attachmentDraft ?? [];
+        const live = new Set(entries.map((entry) => entry.uploadId));
+        for (const [id, row] of draftRows) {
+            if (!live.has(id)) {
+                row.node.remove();
+                if (row.url) URL.revokeObjectURL(row.url);
+                draftRows.delete(id);
+            }
+        }
+        for (const { uploadId, file } of entries) {
+            if (draftRows.has(uploadId)) continue;
             const chip = draftTemplate.content.firstElementChild.cloneNode(true);
             const name = chip.querySelector('[data-chat-draft-name]');
             name.textContent = file.name;
@@ -88,14 +134,25 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             const remove = chip.querySelector('[data-chat-remove-file]');
             remove.dataset.chatRemoveFile = uploadId;
             remove.setAttribute('aria-label', `Remover ${file.name}`);
-            return chip;
-        });
-        chips.replaceChildren(...rows);
-        chips.hidden = rows.length === 0;
+            const row = { node: chip };
+            if (file.type.startsWith('audio/')) {
+                row.url = URL.createObjectURL(file);
+                const audio = document.createElement('audio');
+                audio.controls = true;
+                audio.preload = 'metadata';
+                audio.src = row.url;
+                audio.setAttribute('aria-label', `Ouvir ${file.name}`);
+                chip.classList.add('chat-audio-draft');
+                chip.append(audio);
+            }
+            chips.append(chip);
+            draftRows.set(uploadId, row);
+        }
+        chips.hidden = !entries.length;
         syncDraftControls();
     }
 
-    function addFiles(thread, files) {
+    function addFiles(thread, files, voiceNotes = []) {
         if (!files.length) return;
         const limits = directory(thread).limits;
         const limit = limits?.max_files ?? 10;
@@ -115,7 +172,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
                 warning ||= `Os anexos podem somar até ${formatSize(limits.max_batch_bytes)} por mensagem.`;
                 continue;
             }
-            thread.attachmentDraft.push({ file, uploadId: newId(), stored: null });
+            thread.attachmentDraft.push({ file, voiceNote: voiceNotes.includes(file), uploadId: newId(), stored: null });
             bytes += file.size;
             added++;
         }
@@ -161,7 +218,8 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
 
     async function stage(thread, progress, signal) {
         const total = thread.attachmentDraft.length;
-        const ids = [];
+        const attachmentIds = [];
+        const voiceNoteIds = [];
         for (const [index, entry] of thread.attachmentDraft.entries()) {
             signal.throwIfAborted();
             if (!entry.stored) {
@@ -176,10 +234,11 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
                     throw error;
                 }
             }
-            ids.push(entry.stored.id);
+            attachmentIds.push(entry.stored.id);
+            if (entry.voiceNote) voiceNoteIds.push(entry.stored.id);
         }
         signal.throwIfAborted();
-        return ids;
+        return { attachmentIds, voiceNoteIds };
     }
 
     function imageButton(thread, file) {
@@ -197,6 +256,18 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         }, { once: true });
         thumbnail.src = path + '?view=thumbnail';
         return button;
+    }
+
+    function audioCard(thread, file, voiceNote = false) {
+        const card = audioTemplate.content.firstElementChild.cloneNode(true);
+        const name = card.querySelector('[data-chat-audio-name]');
+        name.textContent = voiceNote ? 'Mensagem de voz' : file.name;
+        name.title = file.name;
+        const audio = card.querySelector('audio');
+        audio.setAttribute('aria-label', `Ouvir ${file.name}`);
+        audio.src = attachmentPath(thread, file) + '?view=audio';
+        nameDownload(card.querySelector('[data-chat-audio-download]'), thread, file);
+        return card;
     }
 
     function openImage(button) {
@@ -233,11 +304,12 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             const focused = panelList.contains(document.activeElement) ? document.activeElement : null;
             const previous = new Map([...panelList.children].map((row) => [row.dataset.attachmentId, row]));
             const rows = (state?.files ?? []).map((file) => {
-                if (previous.has(file.id)) return previous.get(file.id);
+                const prior = previous.get(file.id);
+                if (prior && prior.dataset.mediaType === file.media_type) return prior;
                 let row;
-                if (imageTypes.has(file.media_type)) {
+                if (imageTypes.has(file.media_type) || audioTypes.has(file.media_type)) {
                     row = document.createElement('li');
-                    row.append(imageButton(thread, file));
+                    row.append(audioTypes.has(file.media_type) ? audioCard(thread, file) : imageButton(thread, file));
                 } else {
                     row = fileTemplate.content.firstElementChild.cloneNode(true);
                     nameDownload(row.querySelector('[data-chat-file-download]'), thread, file);
@@ -245,10 +317,20 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
                     row.querySelector('[data-chat-file-meta]').textContent = formatSize(file.size);
                 }
                 row.dataset.attachmentId = file.id;
+                row.dataset.mediaType = file.media_type;
                 return row;
             });
             if (panelList.children.length !== rows.length || rows.some((row, index) => row !== panelList.children[index])) {
-                panelList.replaceChildren(...rows);
+                let next = panelList.firstElementChild;
+                for (const row of rows) {
+                    if (row === next) next = next.nextElementSibling;
+                    else panelList.insertBefore(row, next);
+                }
+                while (next) {
+                    const following = next.nextElementSibling;
+                    next.remove();
+                    next = following;
+                }
                 if (focused?.isConnected) focused.focus({ preventScroll: true });
             }
         }
@@ -283,7 +365,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             for (const file of page.attachments.filter(validAttachment)) files.set(file.id, file);
             state.files = [...files.values()];
             state.cursor = page.next_cursor ?? null;
-            state.limits = page.limits;
+            applyCapabilities(thread, page);
         } catch {
             state.error = true;
             state.stale = true;
@@ -313,9 +395,10 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         if (thread === viewedThread) void loadDirectory(thread);
     }
 
-    function renderMessageFiles(thread, container, attachments = []) {
+    function renderMessageFiles(thread, container, attachments = [], voiceNoteIds = []) {
         const links = attachments.filter(validAttachment).map((file) => {
             if (imageTypes.has(file.media_type)) return imageButton(thread, file);
+            if (audioTypes.has(file.media_type)) return audioCard(thread, file, voiceNoteIds.includes(file.id));
             const link = pillTemplate.content.firstElementChild.cloneNode(true);
             nameDownload(link, thread, file);
             link.querySelector('span').textContent = file.name;
@@ -325,13 +408,16 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         container.hidden = links.length === 0;
     }
 
-    async function recoverFiles(thread, attachments = []) {
+    async function recoverFiles(thread, attachments = [], voiceNoteIds = []) {
         const files = [];
+        const voiceNotes = [];
         for (const attachment of attachments.filter(validAttachment)) {
             const blob = await request(attachmentPath(thread, attachment), undefined, 'GET', { binaryResponse: true });
-            files.push(new File([blob], attachment.name, { type: blob.type }));
+            const file = new File([blob], attachment.name, { type: attachment.media_type || blob.type });
+            files.push(file);
+            if (voiceNoteIds.includes(attachment.id)) voiceNotes.push(file);
         }
-        return files;
+        return { files, voiceNotes };
     }
 
     const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
@@ -392,5 +478,5 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     panelMore.addEventListener('click', () => { void loadDirectory(viewedThread, true); });
     panelRetry.addEventListener('click', () => { void loadDirectory(viewedThread); });
 
-    return { addFiles, clearDraft, recoverFiles, refreshDirectory, renderDraft, renderMessageFiles, resetUploads, showDirectory, stage, syncDraftControls };
+    return { addFiles, clearDraft, primeCapabilities, recorder, recoverFiles, refreshDirectory, renderDraft, renderMessageFiles, resetUploads, showDirectory, stage, syncDraftControls };
 }

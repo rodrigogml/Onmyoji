@@ -18,7 +18,9 @@ from urllib.parse import parse_qs, quote, urlsplit
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..config_publication import write_instance_text
 from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
+from .audio import AUDIO_SUFFIXES
 from .repository import WebConversationError
+from .voice import WebVoiceReplies
 
 
 CONFIGURATION = Path("configs/web-ui/conversations.toml")
@@ -38,7 +40,7 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
-                "unsupported_image": 415,
+                "unsupported_image": 415, "unsupported_audio": 415,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 
 
@@ -55,6 +57,21 @@ def _integer(value: str, minimum: int, maximum: int) -> int:
     if not minimum <= parsed <= maximum:
         raise ValueError
     return parsed
+
+
+def _audio_range(values: list[str], size: int) -> tuple[int, int]:
+    """Resolve uma faixa HTTP inclusiva, inclusive o sufixo requisitado por tocadores móveis."""
+    match = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", values[0], re.IGNORECASE) if len(values) == 1 else None
+    if not match or size == 0 or not any(match.groups()):
+        raise ValueError
+    first, last = match.groups()
+    if not first:
+        start, end = max(0, size - int(last)), size - 1
+    else:
+        start, end = int(first), min(size - 1, int(last)) if last else size - 1
+    if start > end:
+        raise ValueError
+    return start, end
 
 
 class _CatalogueRequired(RuntimeError):
@@ -191,7 +208,7 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, _format, *_args):
         pass
 
-    def _reply(self, status, body, allow=None):
+    def _reply(self, status, body, allow=None, *, headers=None):
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.close_connection = True
         self.send_response(status)
@@ -200,6 +217,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         if allow is not None:
             self.send_header("Allow", allow)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -265,13 +284,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.lifecycle.wake.set()
                 return 200, {"deleted": True}
             view = query.get("view", "download")
-            if query and (query.keys() != {"view"} or view not in {"image", "thumbnail"}):
+            if query and (query.keys() != {"view"} or view not in {"image", "thumbnail", "audio"}):
                 raise ValueError
             return 200, _AttachmentDownload(repository.get(owner, conversation, identifier), view)
         if query.keys() - {"cursor", "limit"}:
             raise ValueError
         limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
         result = repository.catalog(owner, conversation, cursor=query.get("cursor"), limit=limit)
+        result["voice_replies"] = getattr(gateway.settings, "voice_enabled", False)
         result["limits"] = {"max_files": MAX_MESSAGE_ATTACHMENTS, "max_file_bytes": gateway.settings.max_attachment_bytes,
                             "max_batch_bytes": gateway.settings.max_batch_attachment_bytes}
         return 200, result
@@ -280,7 +300,10 @@ class _Handler(BaseHTTPRequestHandler):
         attachment = download.metadata
         inline = download.view != "download"
         media_type = attachment["mime_type"] if inline else "application/octet-stream"
-        if inline and media_type not in RASTER_FORMATS:
+        audio = download.view == "audio"
+        if audio and media_type not in AUDIO_SUFFIXES:
+            raise WebConversationError("unsupported_audio", "O anexo não é um áudio reproduzível.")
+        if download.view in {"thumbnail", "image"} and media_type not in RASTER_FORMATS:
             raise WebConversationError("unsupported_image", "O anexo não admite prévia de imagem.")
         try:
             with self.server.attachment_files.open(attachment) as stream:
@@ -291,18 +314,33 @@ class _Handler(BaseHTTPRequestHandler):
                         self._send_file(preview, len(thumbnail), "image/png", "inline")
                     return
                 disposition = "inline" if inline else "attachment; filename*=UTF-8''" + quote(attachment["name"], safe="")
-                self._send_file(stream, attachment["size"], media_type, disposition)
+                size = attachment["size"]
+                ranges = self.headers.get_all("Range", [])
+                if audio and ranges:
+                    try:
+                        start, end = _audio_range(ranges, size)
+                    except ValueError:
+                        self._reply(416, {"error": {"code": "range_not_satisfiable"}},
+                                    headers={"Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes"})
+                        return
+                    stream.seek(start)
+                    self._send_file(stream, end - start + 1, media_type, disposition, status=206,
+                                    headers={"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{size}"})
+                else:
+                    self._send_file(stream, size, media_type, disposition, headers={"Accept-Ranges": "bytes"} if audio else None)
         except OSError as error:
             raise WebConversationError("not_found", "Anexo não encontrado.") from error
 
-    def _send_file(self, stream, length, media_type, disposition):
+    def _send_file(self, stream, length, media_type, disposition, *, status=200, headers=None):
         self.close_connection = True
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", media_type)
         self.send_header("Content-Length", str(length))
         self.send_header("Content-Disposition", disposition)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         try:
             self.end_headers()
             while length:
@@ -383,15 +421,20 @@ class _Handler(BaseHTTPRequestHandler):
         if query:
             raise ValueError
         fields = self._json()
-        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids"}:
+        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode"}:
+            raise ValueError
+        reply_mode = fields.get("reply_mode", "text")
+        if reply_mode not in ("audio", "text"):
             raise ValueError
         identifiers = fields.get("attachment_ids", [])
-        if not isinstance(identifiers, list):
+        voice_notes = fields.get("voice_note_ids", [])
+        if not isinstance(identifiers, list) or not isinstance(voice_notes, list):
             raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
         receipt = self.server.options.resolve_for(
             lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], fields.get("text", ""),
                                              limit=gateway.settings.max_pending_items, resolve_options=resolve,
-                                             attachment_ids=identifiers,
+                                             attachment_ids=identifiers, voice_note_ids=voice_notes,
+                                             reply_mode=reply_mode,
                                              attachment_batch_limit=gateway.settings.max_batch_attachment_bytes)
         )
         gateway._wake_worker("web:" + conversation)
@@ -464,6 +507,8 @@ class _ThreadLifecycleWorker:
         self.closed = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True, name="web-thread-lifecycle")
         self.next_cleanup = self.next_sweep = 0.0
+        self.classify_before = time.time()
+        self.classify_after = ""
 
     def start(self):
         self.thread.start()
@@ -489,6 +534,10 @@ class _ThreadLifecycleWorker:
                         self.next_sweep = now + 300
                     settings = self.gateway.settings
                     self.repository.attachments.cleanup(WebAttachmentFiles(settings.root, settings.project), sweep_orphans=sweep)
+                if self.classify_after is not None:
+                    settings = self.gateway.settings
+                    files = WebAttachmentFiles(settings.root, settings.project)
+                    self.classify_after = self.repository.attachments.classify_older_audio(files, self.classify_before, self.classify_after)
                 if self.gateway.settings.app_server_enabled and self._sync_one():
                     continue
             except (OSError, RuntimeError, sqlite3.Error):
@@ -525,6 +574,7 @@ class WebConversationsServer:
             raise ValueError("Caminho de descoberta Web inválido.")
         self.server = _LocalServer(gateway)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="web-conversations-http")
+        self.voice_replies = WebVoiceReplies(gateway)
         self.lock = threading.Lock()
         self.closed = False
 
@@ -534,6 +584,7 @@ class WebConversationsServer:
         write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token,
             "max_attachment_bytes": self.server.gateway.settings.max_attachment_bytes}))
         self.server.lifecycle.start()
+        self.voice_replies.thread.start()
 
     def close(self):
         with self.lock:
@@ -552,6 +603,7 @@ class WebConversationsServer:
                     self.server.shutdown()
                     self.thread.join(timeout=2)
                 self.server.server_close()
+                self.voice_replies.close()
                 self.server.lifecycle.close()
 
 

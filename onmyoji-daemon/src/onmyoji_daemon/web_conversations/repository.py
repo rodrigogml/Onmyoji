@@ -160,6 +160,7 @@ _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
+    m.voice_state,i.turn_context,
     CASE WHEN m.role='user' AND w.show_activity=1 AND i.generation=(
         SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END"""
 _MESSAGE_FROM = """FROM web_messages m
@@ -505,14 +506,22 @@ class WebConversationRepository:
         return self._project_message(row, activity_before)
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
-        message = _public_message(row[:-1])
-        activity_inbox = row[-1]
+        message = _public_message(row[:-3])
+        voice_state, turn_context, activity_inbox = row[-3:]
+        if voice_state == "requested":
+            message["reply_mode"] = "audio"
+        elif voice_state:
+            message["voice_state"] = voice_state
         if activity_inbox is not None:
             self._project_activity(message, activity_inbox, activity_before)
-        if message["role"] == "user":
+        if message["role"] == "user" or voice_state == "ready":
             attachments = self.attachments.for_message(message["id"])
             if attachments:
                 message["attachments"] = attachments
+                if message["role"] == "user":
+                    notes = json.loads(turn_context).get("voice_note_ids")
+                    if notes:
+                        message["voice_note_ids"] = notes
         return message
 
     def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None) -> None:
@@ -575,24 +584,32 @@ class WebConversationRepository:
 
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
-               attachment_batch_limit: int) -> dict[str, Any]:
+               attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
 
         _validate_id(client_message_id)
-        if not isinstance(text, str):
+        if not isinstance(text, str) or reply_mode not in ("audio", "text"):
             raise WebConversationError("invalid_request", "Mensagem inválida.")
         identifiers = [] if attachment_ids is None else attachment_ids
         if (not isinstance(identifiers, list) or len(identifiers) > MAX_MESSAGE_ATTACHMENTS or
                 any(not isinstance(value, str) or PUBLIC_ID.fullmatch(value) is None for value in identifiers) or
                 len(set(identifiers)) != len(identifiers)):
             raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
+        notes = [] if voice_note_ids is None else voice_note_ids
+        if (not isinstance(notes, list) or len(notes) > len(identifiers) or any(not isinstance(value, str) for value in notes)
+                or notes != [identifier for identifier in identifiers if identifier in notes]):
+            raise WebConversationError("invalid_attachments", "As notas de voz devem pertencer à mensagem e seguir a ordem de envio.")
         if identifiers and len(text) <= MAX_TEXT and not text.strip():
             text = ""
         encoded_text = _validate_text(text, MAX_TEXT, "Mensagem") if text or not identifiers else b""
         # A chave de texto das mensagens antigas permanece válida e não colide com lotes de anexos.
         payload = (b"\0" + json.dumps([text, identifiers], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                    if identifiers else encoded_text)
+        if reply_mode == "audio":
+            payload = b"\0voice\0" + payload
+        if notes:
+            payload = b"\0voice-notes\0" + json.dumps(notes, separators=(",", ":")).encode("ascii") + b"\0" + payload
         fingerprint = hashlib.sha256(payload).hexdigest()
         with self._write():
             owned = self._owned(owner, conversation)
@@ -604,9 +621,13 @@ class WebConversationRepository:
                 return self._message(conversation, prior[0])
             preferences = self._conversation(owned)
             self._check_writable(preferences)
-            self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit)
+            self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit, voice_notes=notes)
             model, effort = preferences["model"], preferences["reasoning_effort"]
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}
+            if notes:
+                context["voice_note_ids"] = notes
+            if reply_mode == "audio":
+                context["web_voice_reply"] = True
             if resolve_options is not None:
                 actual_model, actual_effort = resolve_options(model, effort)
                 context["web_execution"] = {"model": actual_model, "reasoning_effort": actual_effort,
@@ -622,8 +643,8 @@ class WebConversationRepository:
             if inbox is None:
                 raise WebConversationError("idempotency_conflict", "A solicitação já está associada a outra mensagem.")
             identifier, now = secrets.token_urlsafe(18), time.time()
-            self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at)
-                VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now))
+            self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at,voice_state)
+                VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now, "requested" if reply_mode == "audio" else None))
             self.attachments.attach(identifier, identifiers)
             if auto_title:
                 first_line = next(line for line in text.splitlines() if line.strip()) if text else self.attachments.for_message(identifier)[0]["name"]
@@ -664,13 +685,13 @@ class WebConversationRepository:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""
         if state not in {"completed", "failed", "uncertain"}:
             raise ValueError("Estado de projeção Web inválido.")
-        row = self.db.execute("""SELECT m.conversation_id,m.inbox_id,m.state,e.state,e.user_cancelled,c.generation,i.generation
+        row = self.db.execute("""SELECT m.conversation_id,m.inbox_id,m.state,e.state,e.user_cancelled,c.generation,i.generation,m.voice_state
             FROM execution_turns e JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web'
             JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
             JOIN conversations c ON c.chat_id=e.conversation_id WHERE e.execution_id=?""", (execution,)).fetchone()
         if row is None:
             return
-        conversation, inbox, previous, ledger_state, cancelled, generation, submitted_generation = row
+        conversation, inbox, previous, ledger_state, cancelled, generation, submitted_generation, voice_state = row
         if ledger_state != ("uncertain" if state == "uncertain" else "terminal"):
             return
         if cancelled or generation != submitted_generation:
@@ -681,9 +702,10 @@ class WebConversationRepository:
             now = time.time()
             if state == "completed":
                 public_text = text if len(text) <= MAX_REPLY else text[: MAX_REPLY - 1] + "…"
-                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at)
-                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?)""",
-                    (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text, _search_key(public_text), now, now))
+                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at,voice_state)
+                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?)""",
+                    (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text,
+                     _search_key(public_text), now, now, "pending" if voice_state == "requested" else None))
             public_failure = failure_code if failure_code in PUBLIC_FAILURES else "outcome_unknown" if state == "uncertain" else "turn_failed"
             self.db.execute("UPDATE web_messages SET state=?,failure_code=?,updated_at=? WHERE inbox_id=? AND role='user'",
                             (state, None if state == "completed" else public_failure, now, inbox))

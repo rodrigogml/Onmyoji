@@ -27,7 +27,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -126,8 +126,16 @@ class GatewayStore:
             if version <= 10:
                 migrate_web_attachments(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (11,?)", (time.time(),))
-            migrate_web_activity(self.db)
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (12,?)", (time.time(),))
+            if version <= 11:
+                migrate_web_activity(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (12,?)", (time.time(),))
+            if "voice_state" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
+                self.db.execute("""ALTER TABLE web_messages ADD COLUMN voice_state TEXT CHECK(
+                    voice_state IS NULL OR (role='user' AND voice_state='requested') OR
+                    (role='assistant' AND voice_state IN ('pending','ready','unavailable')))""")
+            self.db.execute("""CREATE INDEX IF NOT EXISTS web_voice_pending ON web_messages(created_at,id)
+                WHERE voice_state='pending'""")
+            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (13,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -441,10 +449,11 @@ class GatewayStore:
 
     def web_submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int = 50,
                    global_limit: int = 1024, resolve_options: ExecutionOptions | None = None,
-                   attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH) -> dict[str, Any]:
+                   attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH,
+                   reply_mode: str = "text", voice_note_ids: list[str] | None = None) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
-                               attachment_batch_limit=attachment_batch_limit)
+                               attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:

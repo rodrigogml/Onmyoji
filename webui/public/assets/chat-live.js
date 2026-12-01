@@ -42,6 +42,7 @@ export function initializeChat(chat) {
     const archivedNotice = chat.querySelector('[data-chat-archived-notice]');
     const notify = bindChatNotice(chat);
     const activityToggle = chat.querySelector('[data-chat-activity-toggle]');
+    const voiceReplies = chat.querySelector('[data-chat-voice-replies]');
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
     const renameInput = chat.querySelector('[data-chat-rename-input]');
@@ -177,6 +178,7 @@ export function initializeChat(chat) {
             const pin = row.querySelector('[data-chat-live-pin]');
             pin.dataset.chatLivePin = record.id;
             thread = { id: record.id, row, control, pin, draft: '', attachmentDraft: [], attempt: null, messages: new Map(), messageNodes: new Map(), nextCursor: 0 };
+            thread.voiceRequested = readStorage(`onmyoji.chat.voice.${thread.id}`) === 'audio';
             conversations.set(thread.id, thread);
         }
         if (thread.record?.revision > record.revision
@@ -266,6 +268,8 @@ export function initializeChat(chat) {
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
         activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
+        voiceReplies.hidden = !active?.voiceAvailable || isArchived;
+        voiceReplies.setAttribute('aria-checked', String(Boolean(active?.voiceAvailable && active.voiceRequested)));
         historyActions.hidden = active?.previousCursor == null;
         older.disabled = Boolean(active?.loadingOlder || active?.loadingLatest);
         latest.hidden = !active?.readingOlder;
@@ -275,6 +279,7 @@ export function initializeChat(chat) {
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         send.disabled = isArchived || waitingSync || !active?.loaded || active.sending || active.recoveringDraft
+            || attachments.recorder.active(active)
             || (!input.value.trim() && !active.attachmentDraft.length);
         attachments.syncDraftControls();
         syncRegions();
@@ -292,6 +297,7 @@ export function initializeChat(chat) {
         fileToggle.disabled = !active;
         fileToggle.setAttribute('aria-expanded', String(visible));
         attachments.showDirectory(visible ? active : undefined);
+        if (regions.get('messages').inert) attachments.recorder.leave();
     }
 
     function showPanel(panel, focus = true) {
@@ -389,13 +395,15 @@ export function initializeChat(chat) {
                     body.hidden = !item.text;
                 }
                 if (!sameAttachments(entry.item?.attachments, item.attachments)) {
-                    attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments);
+                    attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments, item.voice_note_ids);
                 }
                 const label = entry.node.querySelector('[data-chat-message-state]');
-                label.hidden = role !== 'user' || !Object.hasOwn(states, item.state);
                 label.dataset.state = item.state;
                 const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
-                label.textContent = notSent ? 'Não enviada' : (states[item.state] ?? '');
+                const voiceStatus = item.voice_state === 'pending' ? 'Preparando áudio…'
+                    : item.voice_state === 'unavailable' ? 'Áudio indisponível' : '';
+                label.textContent = role === 'assistant' ? voiceStatus : (notSent ? 'Não enviada' : (states[item.state] ?? ''));
+                label.hidden = !label.textContent;
                 entry.canRecoverDraft = notSent;
                 entry.item = item;
             }
@@ -437,6 +445,7 @@ export function initializeChat(chat) {
         closeConversationMenu();
         if (active && active !== thread) saveAnchor();
         active = thread;
+        void attachments.primeCapabilities(thread).catch(() => {});
         writeStorage(selectionKey(Boolean(thread.record.archived)), thread.id);
         for (const option of conversations.values()) {
             if (option === active) option.control.setAttribute('aria-current', 'true');
@@ -475,7 +484,8 @@ export function initializeChat(chat) {
         const attachmentsChanged = !sameAttachments(previous?.attachments, message.attachments);
         const commentsChanged = mergeCommentWindow(message, previous, thread.record.show_activity);
         if (previous?.state === message.state && previous?.text === message.text
-            && previous?.failure_code === message.failure_code && !attachmentsChanged && !commentsChanged) return false;
+            && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
+            && !attachmentsChanged && !commentsChanged) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);
         return true;
@@ -491,7 +501,8 @@ export function initializeChat(chat) {
     }
 
     function unsettledMessages(thread) {
-        return [...thread.messages.values()].filter((message) => message.role === 'user' && liveStates.has(message.state));
+        return [...thread.messages.values()].filter((message) => message.voice_state === 'pending'
+            || (message.role === 'user' && liveStates.has(message.state)));
     }
 
     async function pollTrackedMessage(thread) {
@@ -941,6 +952,7 @@ export function initializeChat(chat) {
         }
         if (action === 'delete' || outcome === 'missing') {
             thread.deleted = true;
+            writeStorage(`onmyoji.chat.voice.${thread.id}`, null);
             thread.draft = '';
             attachments.clearDraft(thread);
             forgetAttempt(thread);
@@ -975,8 +987,9 @@ export function initializeChat(chat) {
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
 
-    async function messageId(thread, text, files) {
-        const identity = files.length ? JSON.stringify([text, files]) : text;
+    async function messageId(thread, text, files, voiceNoteIds, replyMode) {
+        let identity = files.length ? JSON.stringify([text, files]) : text;
+        if (replyMode === 'audio' || voiceNoteIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode]);
         if (thread.attempt?.identity === identity) return thread.attempt.id;
         let fingerprint = '';
         if (crypto.subtle) {
@@ -989,7 +1002,7 @@ export function initializeChat(chat) {
         const id = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(savedId)
             ? savedId : newMessageId();
         if (fingerprint) writeStorage(attemptKey(thread), `${fingerprint}:${id}`);
-        thread.attempt = { identity, text, id };
+        thread.attempt = { identity, text, id, replyMode };
         return id;
     }
 
@@ -1055,17 +1068,21 @@ export function initializeChat(chat) {
         const thread = active;
         const text = input.value.trim();
         if (!thread || send.disabled) return;
+        const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
         thread.sending = true;
         if (thread.attachmentDraft.length) thread.uploadController = new AbortController();
         syncControls();
         try {
-            const files = thread.uploadController
-                ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress), thread.uploadController.signal) : [];
+            const { attachmentIds, voiceNoteIds } = thread.uploadController
+                ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress), thread.uploadController.signal)
+                : { attachmentIds: [], voiceNoteIds: [] };
             thread.uploadController = null;
             syncControls();
             setSendFeedback(thread, 'Enviando mensagem…');
-            const payload = { client_message_id: await messageId(thread, text, files), text };
-            if (files.length) payload.attachment_ids = files;
+            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode), text };
+            if (replyMode === 'audio') payload.reply_mode = replyMode;
+            if (attachmentIds.length) payload.attachment_ids = attachmentIds;
+            if (voiceNoteIds.length) payload.voice_note_ids = voiceNoteIds;
             const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
             if (thread.readingOlder) {
@@ -1104,13 +1121,13 @@ export function initializeChat(chat) {
         syncControls();
         try {
             if (message.attachments?.length) setSendFeedback(thread, 'Recuperando os anexos da mensagem…');
-            const files = await attachments.recoverFiles(thread, message.attachments);
+            const { files, voiceNotes } = await attachments.recoverFiles(thread, message.attachments, message.voice_note_ids);
             if (thread.deleted || thread.record.archived) return;
             thread.draft = message.text;
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
             setSendFeedback(thread, 'Mensagem recuperada no rascunho.');
-            attachments.addFiles(thread, files);
+            attachments.addFiles(thread, files, voiceNotes);
         } catch {
             setSendFeedback(thread, 'Não foi possível recuperar os anexos. Tente novamente.', 'send', true);
         } finally {
@@ -1179,6 +1196,7 @@ export function initializeChat(chat) {
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
     const attachments = bindChatAttachments(chat, {
         getThread: () => active,
+        controlsChanged: syncControls,
         request,
         newId: newMessageId,
         draftChanged(thread) {
@@ -1195,8 +1213,16 @@ export function initializeChat(chat) {
     }
     const closeConversationMenu = bindConversationMenu(chat, {
         rename: openRename,
+        files: () => setFilesOpen(true),
         model: () => { if (active && !active.mutating) openModel(active); },
         activity: toggleActivity,
+        voice: () => {
+            if (!active?.voiceAvailable || active.sending || active.record.archived) return;
+            active.voiceRequested = !active.voiceRequested;
+            writeStorage(`onmyoji.chat.voice.${active.id}`, active.voiceRequested ? 'audio' : null);
+            notify(active.voiceRequested ? 'Respostas em áudio ativadas.' : 'Respostas em áudio desativadas.');
+            syncControls();
+        },
         archive: () => chooseLifecycle('archive'),
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),

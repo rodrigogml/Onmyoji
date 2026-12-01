@@ -31,7 +31,7 @@ BACKEND_HOST = "127.0.0.1"
 READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
-                  "Accept-Language", "If-None-Match", "If-Modified-Since", "X-CSRF-Token")
+                  "Accept-Language", "If-None-Match", "If-Modified-Since", "Range", "X-CSRF-Token")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")

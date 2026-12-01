@@ -433,6 +433,7 @@ export function initializeChat(chat) {
     }
 
     const closeConversationMenu = bindConversationMenu(chat, {
+        files: () => { setFilesOpen(true); focusFiles(); },
         rename: () => {
             if (!active) return;
             renameThread = active;

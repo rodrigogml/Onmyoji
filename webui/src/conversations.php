@@ -63,8 +63,7 @@ function webConversationsUpload(int $port, string $resource, string $headers, in
     return [$socket, $response];
 }
 
-/** Serve as representações raster autorizadas e preserva o nome UTF-8 no download do original. */
-function webConversationsDownload($stream, array $headers, string $query): never
+function webConversationsHeaderFields(array $headers): array
 {
     $fields = [];
     foreach (array_slice($headers, 1) as $header) {
@@ -73,6 +72,12 @@ function webConversationsDownload($stream, array $headers, string $query): never
             $fields[strtolower($pair[0])] = trim($pair[1]);
         }
     }
+    return $fields;
+}
+
+/** Entrega o arquivo autorizado, incluindo leituras parciais usadas para avançar o reprodutor de áudio. */
+function webConversationsDownload($stream, array $fields, string $query, int $status): never
+{
     $length = $fields['content-length'] ?? '';
     $type = $fields['content-type'] ?? '';
     $disposition = $fields['content-disposition'] ?? '';
@@ -88,12 +93,29 @@ function webConversationsDownload($stream, array $headers, string $query): never
         $name = end($parts);
         header("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''" . rawurlencode($name === '' ? 'download' : $name));
     } else {
-        $types = $query === 'view=thumbnail' ? ['image/png'] : ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+        $types = match ($query) {
+            'view=audio' => ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/flac', 'audio/aac'],
+            'view=thumbnail' => ['image/png'],
+            default => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+        };
         if ($disposition !== 'inline' || !in_array($type, $types, true)) {
             webConversationsError(503, 'service_unavailable');
         }
         header('Content-Disposition: inline');
     }
+    if ($query === 'view=audio') {
+        header('Accept-Ranges: bytes');
+        if ($status === 206) {
+            $range = $fields['content-range'] ?? '';
+            if (preg_match('/\Abytes ([0-9]{1,16})-([0-9]{1,16})\/([0-9]{1,16})\z/D', $range, $parts) !== 1
+                || (int) $parts[1] > (int) $parts[2] || (int) $parts[2] >= (int) $parts[3]
+                || (int) $length !== (int) $parts[2] - (int) $parts[1] + 1) {
+                webConversationsError(503, 'service_unavailable');
+            }
+            header("Content-Range: $range");
+        }
+    }
+    http_response_code($status);
     header("Content-Type: $type");
     header("Content-Length: $length");
     fpassthru($stream);
@@ -128,7 +150,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
 
     $query = $_SERVER['QUERY_STRING'] ?? '';
     $itemQuery = $method === 'GET' && (
-        ($file && in_array($query, ['view=image', 'view=thumbnail'], true))
+        ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio'], true))
         || (str_contains($path, '/messages/') && preg_match('/\Aactivity_before=[1-9][0-9]{0,15}\z/D', $query) === 1)
     );
     if ($query !== '' && ((!$upload && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
@@ -196,6 +218,13 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $options['content'] = $content;
     }
     $resource = $path . ($query === '' ? '' : '?' . $query);
+    if ($file && $query === 'view=audio' && isset($_SERVER['HTTP_RANGE'])) {
+        $range = $_SERVER['HTTP_RANGE'];
+        if (strlen($range) > 256 || preg_match('/\A[\x20-\x7e]+\z/D', $range) !== 1) {
+            webConversationsError(400, 'invalid_request');
+        }
+        $options['header'] .= "Range: $range\r\n";
+    }
     if ($upload) {
         $length = (int) $_SERVER['CONTENT_LENGTH'];
         $limit = $endpoint['max_attachment_bytes'] ?? null;
@@ -214,13 +243,24 @@ function handleWebConversations(string $root, string $path, string $method, bool
         webConversationsError(503, 'service_unavailable');
     }
     $status = (int) $statusMatch[1];
-    if ($file && $method === 'GET' && $status === 200) {
-        webConversationsDownload($stream, $responseHeaders, $query);
+    if ($file && $method === 'GET') {
+        $fields = webConversationsHeaderFields($responseHeaders);
+        if ($status === 200 || ($status === 206 && $query === 'view=audio')) {
+            webConversationsDownload($stream, $fields, $query, $status);
+        }
+        if ($status === 416 && $query === 'view=audio') {
+            $range = $fields['content-range'] ?? '';
+            if (preg_match('/\Abytes \*\/[0-9]{1,16}\z/D', $range) !== 1) {
+                webConversationsError(503, 'service_unavailable');
+            }
+            header('Accept-Ranges: bytes');
+            header("Content-Range: $range");
+        }
     }
     $reply = stream_get_contents($stream, WEB_CONVERSATIONS_MAX_REPLY + 1);
     fclose($stream);
     if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
-        || !in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 429, 503], true)
+        || !in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 416, 429, 503], true)
         || !is_array(json_decode($reply, true, 32))) {
         webConversationsError(503, 'service_unavailable');
     }

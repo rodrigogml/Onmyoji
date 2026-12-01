@@ -63,7 +63,14 @@ IMAGE_CHECK = r"""
     await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
     await command('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
     await waitFor(`!document.querySelector('${dialog}').open && document.activeElement.matches('${history}')`, 'Escape não devolveu o foco à miniatura.');
-    await click('[data-chat-toggle-files]');
+    const vertical = await evaluate(`(() => {
+        const dots = [...document.querySelectorAll('[data-chat-conversation-menu] svg circle')];
+        return dots.length === 3 && new Set(dots.map(dot => dot.getAttribute('cx'))).size === 1
+            && new Set(dots.map(dot => dot.getAttribute('cy'))).size === 3;
+    })()`);
+    if (!vertical) throw Error('O menu da conversa deve ter três pontos na vertical.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-menu-action="files"]');
     await waitFor(realThumbnail(panelImage), 'O painel de arquivos não mostrou a miniatura.');
     await click(panelImage);
     await waitFor(`document.querySelector('${dialog} img')?.naturalWidth === 900`, 'A imagem não abriu pelo painel.');

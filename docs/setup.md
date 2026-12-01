@@ -65,7 +65,7 @@ Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescent
 
 Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual. Operações de atualização que controlam o serviço Windows exigem o painel local, com o consentimento do UAC quando necessário.
 
-Com o canal de conversas habilitado, abra **Conversas** pelo menu do logotipo para enviar mensagens e arquivos ao Shikigami ou retomar uma thread da sua conta. O botão **Arquivos da conversa** dá acesso aos anexos já enviados. [Ativação e uso do chat](draft/web-ui-conversas-gateway.md#canal-web-de-conversas)
+Com o canal de conversas habilitado, abra **Conversas** pelo menu do logotipo para enviar mensagens, gravações e arquivos ao Shikigami. O menu de três pontos ao lado do título dá acesso a **Arquivos da conversa** e, nas instâncias com síntese de voz, a **Receber respostas em áudio**. [Ativação e uso do chat](draft/web-ui-conversas-gateway.md#canal-web-de-conversas)
 
 ## Configuração e manutenção
 

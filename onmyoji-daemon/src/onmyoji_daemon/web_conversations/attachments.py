@@ -17,6 +17,7 @@ import tempfile
 import time
 from typing import BinaryIO, TYPE_CHECKING, Any
 
+from .audio import AUDIO_SUFFIXES, audio_media_type
 from .repository import MAX_CURSOR, MAX_PAGE, PUBLIC_ID, WebConversationError, _validate_id, _validate_text
 
 if TYPE_CHECKING:
@@ -67,8 +68,10 @@ def migrate_web_attachments(database: sqlite3.Connection) -> None:
         ON resource_references(consumer) WHERE state='retained'""")
 
 
-def attachment_media_type(header: bytes) -> str:
-    """Infere somente os tipos de imagem raster aceitos no transporte do chat."""
+def attachment_media_type(stream: BinaryIO, size: int) -> str:
+    """Classifica imagens e áudio a partir de bytes; cabeçalhos de trilhas podem estar após a mídia."""
+    stream.seek(0)
+    header = stream.read(64)
     if header.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if header.startswith(b"\xff\xd8\xff"):
@@ -77,7 +80,7 @@ def attachment_media_type(header: bytes) -> str:
         return "image/gif"
     if header.startswith(b"RIFF") and header[8:16] in {b"WEBPVP8 ", b"WEBPVP8L", b"WEBPVP8X"}:
         return "image/webp"
-    return "application/octet-stream"
+    return audio_media_type(stream, size, header) or "application/octet-stream"
 
 
 def web_attachment_root(workspace: Path) -> Path:
@@ -146,7 +149,6 @@ class WebAttachmentFiles:
             raise WebConversationError("invalid_request", "Tamanho do anexo inválido.")
         spool = _directory(self.root / "tmp" / "web-ui" / "upload")
         digest = hashlib.sha256()
-        header = b""
         with tempfile.TemporaryFile(dir=spool) as staged:
             remaining = length
             while remaining:
@@ -155,11 +157,10 @@ class WebAttachmentFiles:
                     raise WebConversationError("invalid_request", "Upload incompleto.")
                 staged.write(chunk)
                 digest.update(chunk)
-                if len(header) < 16:
-                    header = (header + chunk)[:16]
                 remaining -= len(chunk)
             identifier = secrets.token_urlsafe(24)
             path = self._path(identifier)
+            media_type = attachment_media_type(staged, length)
             _directory(path.parent)
             staged.seek(0)
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
@@ -178,7 +179,7 @@ class WebAttachmentFiles:
                     output.close()
                     self.remove(identifier, str(path))
                     raise
-        return PreparedAttachment(identifier, name, path, length, attachment_media_type(header), digest.hexdigest())
+        return PreparedAttachment(identifier, name, path, length, media_type, digest.hexdigest())
 
     @contextmanager
     def open(self, attachment: dict[str, Any], *, verify_hash: bool = True) -> Iterator[BinaryIO]:
@@ -295,16 +296,18 @@ class WebAttachmentRepository:
                 raise WebConversationError("not_found", "Anexo não encontrado.")
             self._drop("id=?", (identifier,))
 
-    def validate_for_submission(self, conversation: str, generation: int, identifiers: list[str], *, batch_bytes: int) -> None:
+    def validate_for_submission(self, conversation: str, generation: int, identifiers: list[str], *, batch_bytes: int, voice_notes: list[str]) -> None:
         if not identifiers:
             return
-        by_id = self.db.execute(f"""SELECT id,size,storage_path FROM web_attachments
+        by_id = self.db.execute(f"""SELECT id,size,storage_path,media_type FROM web_attachments
             WHERE conversation_id=? AND generation=? AND message_id IS NULL AND expires_at>?
               AND id IN ({','.join('?' for _ in identifiers)})""",
             (conversation, generation, time.time(), *identifiers)).fetchall()
-        if len(by_id) != len(identifiers) or any(not _regular_file(Path(path), size) for _, size, path in by_id):
+        if len(by_id) != len(identifiers) or any(not _regular_file(Path(path), size) for _, size, path, _ in by_id):
             raise WebConversationError("invalid_attachments", "Um dos anexos selecionados é indisponível.")
-        if sum(size for _, size, _ in by_id) > batch_bytes:
+        if any(identifier in voice_notes and mime not in AUDIO_SUFFIXES for identifier, _, _, mime in by_id):
+            raise WebConversationError("invalid_attachments", "Uma nota de voz exige um anexo de áudio.")
+        if sum(size for _, size, _, _ in by_id) > batch_bytes:
             raise WebConversationError("attachment_too_large", "Os anexos ultrapassam o limite da mensagem.")
 
     def attach(self, message: str, identifiers: list[str]) -> None:
@@ -368,6 +371,31 @@ class WebAttachmentRepository:
             with self.web.store.lock:
                 tracked = {row[0] for row in self.db.execute("SELECT id FROM web_attachments UNION SELECT id FROM web_attachment_cleanup")}
             files.remove_orphans(tracked, now=now)
+
+    def classify_older_audio(self, files: WebAttachmentFiles, before: float, after: str) -> str | None:
+        """Reclassifica um lote da instalação anterior sem manter a transação durante leitura dos blobs."""
+        limit = 16
+        with self.web.store.lock:
+            rows = self.db.execute("""SELECT id,name,size,media_type,storage_path,sha256 FROM web_attachments
+                WHERE id>? AND created_at<? AND media_type='application/octet-stream' ORDER BY id LIMIT ?""",
+                (after, before, limit)).fetchall()
+        changes = []
+        for row in rows:
+            metadata = _private(row)
+            try:
+                with files.open(metadata, verify_hash=False) as stream:
+                    mime = attachment_media_type(stream, metadata["size"])
+                    if mime.startswith("audio/"):
+                        stream.seek(0)
+                        if hashlib.file_digest(stream, "sha256").hexdigest() == metadata["sha256"]:
+                            changes.append((mime, metadata["id"], metadata["sha256"]))
+            except (OSError, RuntimeError):
+                continue
+        if changes:
+            with self.web._write():
+                self.db.executemany("""UPDATE web_attachments SET media_type=?
+                    WHERE id=? AND sha256=? AND media_type='application/octet-stream'""", changes)
+        return rows[-1][0] if len(rows) == limit else None
 
     def maintenance_pending(self) -> bool:
         with self.web.store.lock:
