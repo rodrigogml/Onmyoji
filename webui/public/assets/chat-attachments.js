@@ -1,5 +1,6 @@
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const attachmentId = /^[A-Za-z0-9_-]{16,64}$/;
+const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 function formatSize(bytes) {
     if (bytes >= 1024 ** 3) return `${sizeFormat.format(bytes / 1024 ** 3)} GiB`;
@@ -46,6 +47,11 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     const draftTemplate = chat.querySelector('[data-chat-draft-template]');
     const fileTemplate = chat.querySelector('[data-chat-file-template]');
     const pillTemplate = chat.querySelector('[data-chat-message-file-template]');
+    const imageTemplate = chat.querySelector('[data-chat-image-template]');
+    const viewer = chat.querySelector('[data-chat-image-dialog]');
+    const original = viewer.querySelector('[data-chat-original]');
+    const imageStatus = viewer.querySelector('[data-chat-image-status]');
+    let imageTrigger;
     let dragDepth = 0;
     let viewedThread;
 
@@ -176,22 +182,75 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         return ids;
     }
 
+    function imageButton(thread, file) {
+        const button = imageTemplate.content.firstElementChild.cloneNode(true);
+        const path = attachmentPath(thread, file);
+        button.dataset.chatImageOpen = path;
+        button.setAttribute('aria-label', `Ampliar ${file.name}`);
+        button.title = file.name;
+        button.querySelector('[data-chat-file-name]').textContent = file.name;
+        button.querySelector('[data-chat-file-meta]').textContent = formatSize(file.size);
+        const thumbnail = button.querySelector('img');
+        thumbnail.addEventListener('error', () => {
+            thumbnail.hidden = true;
+            button.querySelector('[data-chat-thumb-fallback]').hidden = false;
+        }, { once: true });
+        thumbnail.src = path + '?view=thumbnail';
+        return button;
+    }
+
+    function openImage(button) {
+        const path = button.dataset.chatImageOpen;
+        const name = button.querySelector('[data-chat-file-name]').textContent;
+        const download = viewer.querySelector('[data-chat-image-download]');
+        download.href = path;
+        download.download = name;
+        download.setAttribute('aria-label', `Baixar ${name}`);
+        viewer.querySelector('[data-chat-image-title]').textContent = name;
+        imageStatus.textContent = 'Carregando imagem…';
+        imageStatus.hidden = false;
+        const image = new Image();
+        image.alt = name;
+        image.decoding = 'async';
+        image.hidden = true;
+        image.addEventListener('load', () => {
+            if (image.parentNode !== original) return;
+            image.hidden = false;
+            imageStatus.hidden = true;
+        }, { once: true });
+        image.addEventListener('error', () => {
+            if (image.parentNode === original) imageStatus.textContent = 'Não foi possível exibir a imagem.';
+        }, { once: true });
+        original.replaceChildren(image);
+        imageTrigger = button;
+        viewer.showModal();
+        image.src = path + '?view=image';
+    }
+
     function renderDirectory(thread, updateList = false) {
         const state = thread ? directory(thread) : null;
         if (updateList) {
-            const focused = panelList.contains(document.activeElement) ? document.activeElement.href : null;
-            let restoreFocus;
+            const focused = panelList.contains(document.activeElement) ? document.activeElement : null;
+            const previous = new Map([...panelList.children].map((row) => [row.dataset.attachmentId, row]));
             const rows = (state?.files ?? []).map((file) => {
-                const row = fileTemplate.content.firstElementChild.cloneNode(true);
-                const link = row.querySelector('[data-chat-file-download]');
-                nameDownload(link, thread, file);
-                if (link.href === focused) restoreFocus = link;
-                row.querySelector('[data-chat-file-name]').textContent = file.name;
-                row.querySelector('[data-chat-file-meta]').textContent = formatSize(file.size);
+                if (previous.has(file.id)) return previous.get(file.id);
+                let row;
+                if (imageTypes.has(file.media_type)) {
+                    row = document.createElement('li');
+                    row.append(imageButton(thread, file));
+                } else {
+                    row = fileTemplate.content.firstElementChild.cloneNode(true);
+                    nameDownload(row.querySelector('[data-chat-file-download]'), thread, file);
+                    row.querySelector('[data-chat-file-name]').textContent = file.name;
+                    row.querySelector('[data-chat-file-meta]').textContent = formatSize(file.size);
+                }
+                row.dataset.attachmentId = file.id;
                 return row;
             });
-            panelList.replaceChildren(...rows);
-            restoreFocus?.focus({ preventScroll: true });
+            if (panelList.children.length !== rows.length || rows.some((row, index) => row !== panelList.children[index])) {
+                panelList.replaceChildren(...rows);
+                if (focused?.isConnected) focused.focus({ preventScroll: true });
+            }
         }
         panelList.setAttribute('aria-busy', String(Boolean(state?.loading)));
         fileCount.hidden = !state?.files;
@@ -256,6 +315,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
 
     function renderMessageFiles(thread, container, attachments = []) {
         const links = attachments.filter(validAttachment).map((file) => {
+            if (imageTypes.has(file.media_type)) return imageButton(thread, file);
             const link = pillTemplate.content.firstElementChild.cloneNode(true);
             nameDownload(link, thread, file);
             link.querySelector('span').textContent = file.name;
@@ -275,6 +335,20 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     }
 
     const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+    chat.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-chat-image-open]');
+        if (button && !viewer.open) openImage(button);
+    });
+    viewer.querySelector('[data-chat-image-close]').addEventListener('click', () => viewer.close());
+    viewer.addEventListener('click', (event) => {
+        if (event.target === viewer) viewer.close();
+    });
+    viewer.addEventListener('close', () => {
+        if (viewer.open) return;
+        original.replaceChildren();
+        if (imageTrigger?.isConnected) imageTrigger.focus({ preventScroll: true });
+        imageTrigger = null;
+    });
     attach.addEventListener('click', () => { if (canAttach(getThread())) picker.click(); });
     picker.addEventListener('change', () => {
         const thread = getThread();

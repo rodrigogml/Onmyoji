@@ -61,6 +61,8 @@ Eventos do processo podem ser apresentados como mudanças de estado do turno. Ev
 
 O agente recebe imagens PNG, JPEG, GIF e WebP reconhecidas pelo conteúdo como entradas visuais. Para documentos e outros formatos, recebe o nome original e o caminho da cópia de trabalho. O Gateway verifica a integridade dessa cópia e a mantém enquanto houver dúvida sobre a conclusão do turno.
 
+No histórico e em **Arquivos da conversa**, toque na miniatura para abrir a imagem original. O visualizador ajusta a imagem ao espaço da tela e oferece download. O Gateway usa o primeiro quadro e a orientação da câmera para gerar uma miniatura de até 320 pixels no maior lado. Miniaturas e originais exigem a mesma sessão e o mesmo acesso à conversa.
+
 A gravação de voz está prevista para uma etapa futura. O operador poderá ouvir e descartar a gravação antes de confirmar o envio pelo mesmo fluxo de anexos. A transcrição, quando habilitada, usará o serviço EccoVox configurado. [Captura de mídia](https://w3c.github.io/mediacapture-main/) · [Serviço EccoVox](../../onmyoji-daemon/src/onmyoji_daemon/mcp/eccovox/service.py)
 
 ## Etapas de entrega e aceite
@@ -94,7 +96,7 @@ Em **Conversas**, a primeira mensagem dá nome à nova thread. O menu de três p
 
 As conversas herdam o modelo e o esforço definidos na instância. Ao abrir **Modelo e raciocínio**, o Gateway consulta o catálogo do App Server do Codex. A escolha do modelo determina os esforços disponíveis. É possível voltar ao padrão da instância. Cada mensagem leva para a fila as preferências vigentes no envio, inclusive quando o operador altera a conversa antes de o turno começar.
 
-**Mostrar atividade do agente** vem desativado. Uma notificação temporária no topo confirma a alteração. Quando habilitado, o painel pode exibir o comentário ou o resumo público mais recente que o Codex emitir durante o turno. A atividade desaparece ao desativar a opção ou ao encerrar o turno.
+**Mostrar comentários do agente** vem desativado. Ao habilitar a opção, os comentários que o agente dirigir ao operador aparecem em ordem antes da resposta, com a mesma formatação de Markdown do chat. O Gateway orienta o agente a escrever esses comentários em português. O histórico conserva os comentários recebidos após o fim do turno e ao recarregar a página. Desativar a opção oculta os comentários e suspende o registro de novos. Reativá-la também permite reler os que já estavam salvos. A migração preserva o comentário público que ainda estiver disponível na instalação.
 
 A busca localiza títulos e trechos de mensagens mesmo com diferenças de acentuação ou maiúsculas e alcança as threads fora da página atual. O alfinete mantém a conversa no grupo **Fixadas**. Em cada grupo, a atividade mais recente aparece primeiro. O Gateway armazena as preferências por conta e verifica a revisão ao salvar. Se duas abas editarem a mesma conversa, a segunda recebe o estado vigente e pode rever sua edição.
 
@@ -115,7 +117,9 @@ A distribuição inclui os módulos Marked 18.4.0 e DOMPurify 3.5.0 para funcion
 | `PATCH /api/conversations/{id}` | Envie a revisão apresentada e os campos a alterar entre `title`, `pinned`, `archived`, `model`, `reasoning_effort` e `show_activity`. Envie os dois campos de execução como `null` para restaurar o padrão. O conflito de revisão HTTP 409 traz o registro atual em `conversation`. |
 | `DELETE /api/conversations/{id}` | Envie `{"revision": N}`. A exclusão confirmada retorna `{"deleted": true}`. Uma conversa com trabalho pendente retorna HTTP 409 com `conversation_busy`. |
 | `GET /api/conversations/{id}/messages` | Sem cursor, entrega até 20 mensagens recentes. Use `before=previous_cursor` para ler as anteriores e `after=next_cursor` para acompanhar novas mensagens. Os recibos individuais permitem consultar mudanças de estado de mensagens já entregues. |
+| `GET /api/conversations/{id}/messages/{message}` | A propriedade `activity` contém os comentários públicos do turno em ordem. Quando houver `activity_before`, use `?activity_before=N` para consultar os anteriores. |
 | `POST /api/conversations/{id}/attachments?name=...&upload_id=...` | Envie os bytes de um arquivo com `Content-Type: application/octet-stream`. Reuse o `upload_id` da preparação em caso de falha de conexão. A resposta contém `attachment.id`. |
 | `POST /api/conversations/{id}/messages` | Envie `client_message_id`, `text` opcional e `attachment_ids` na ordem escolhida. A mensagem precisa de texto ou de ao menos um anexo. |
 | `GET /api/conversations/{id}/attachments` | Lista os arquivos enviados. `next_cursor` dá acesso à próxima página usando `cursor`. O campo `limits` informa os limites efetivos de envio. |
 | `GET` e `DELETE /api/conversations/{id}/attachments/{file_id}` | A leitura transfere o arquivo enviado como download. A exclusão individual descarta um arquivo em preparação. |
+| `GET /api/conversations/{id}/attachments/{file_id}?view=thumbnail` ou `?view=image` | Retorna uma miniatura PNG ou o raster original para exibição no painel. Documentos de outros formatos mantêm o download habitual. |

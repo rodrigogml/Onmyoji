@@ -20,6 +20,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
         'download' => '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+        'image' => '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m4 17 5-5 3 3 3.5-4 4.5 6"/>',
         default => null,
     };
     return $path === null ? $icon($name) : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
@@ -32,7 +33,7 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
             <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="rename" data-chat-rename aria-haspopup="dialog"><?= $chatIcon('edit') ?><span>Renomear</span></button>
             <?php if ($live) : ?>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Modelo e raciocínio</span></button>
-                <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('activity') ?><span>Mostrar atividade do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+                <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('chat') ?><span>Mostrar comentários do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
             <?php endif; ?>
             <div class="chat-menu-divider" role="separator"></div>
             <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-menu-action="archive" data-chat-archive aria-haspopup="dialog"><?= $chatIcon('archive') ?><span>Arquivar</span></button>
@@ -165,6 +166,17 @@ if ($chatLive ?? false) : ?>
     <p class="chat-visually-hidden" data-chat-status role="status"></p>
     <?php $renderRenameDialog(); ?>
     <?php $renderLifecycleDialog(); ?>
+    <dialog class="chat-image-dialog" id="chat-image-viewer" data-chat-image-dialog aria-labelledby="chat-image-title">
+        <div class="chat-image-bar">
+            <h2 id="chat-image-title" data-chat-image-title></h2>
+            <a class="chat-icon-button" data-chat-image-download title="Baixar original" download><?= $chatIcon('download') ?></a>
+            <button type="button" class="chat-icon-button" data-chat-image-close title="Fechar" aria-label="Fechar imagem" autofocus><?= $chatIcon('close') ?></button>
+        </div>
+        <div class="chat-image-stage">
+            <div data-chat-original></div>
+            <p data-chat-image-status role="status" hidden></p>
+        </div>
+    </dialog>
     <dialog class="chat-rename-dialog chat-model-dialog" data-chat-model-dialog aria-labelledby="chat-model-title">
         <form data-chat-model-form>
             <h2 id="chat-model-title">Modelo e raciocínio</h2>
@@ -199,16 +211,21 @@ if ($chatLive ?? false) : ?>
                     <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
                     <div class="chat-message-body" data-chat-message-text></div>
                     <div class="chat-message-files" data-chat-message-files aria-label="Anexos da mensagem" role="group" hidden></div>
-                    <?php if ($role === 'user') : ?>
-                        <section class="chat-message-activity" data-chat-message-activity aria-label="Atividade pública do agente" hidden>
-                            <h2 data-chat-activity-kind>Atividade do agente</h2>
-                            <p data-chat-activity-text></p>
-                        </section>
-                    <?php endif; ?>
                 </div>
             </article>
         </template>
     <?php endforeach; ?>
+    <template data-chat-activity-template>
+        <section class="chat-message chat-message-assistant chat-activity-turn" aria-label="Comentários de <?= $escape($brandName) ?>">
+            <span class="chat-message-avatar" aria-hidden="true"><img src="?asset=logo" alt="" width="34" height="34"></span>
+            <details class="chat-activity" open>
+                <summary><span>Comentários de <?= $escape($brandName) ?></span><?= $chatIcon('chevron') ?></summary>
+                <ol class="chat-activity-list" data-chat-activity-list>
+                    <li class="chat-activity-page" hidden><button type="button" class="chat-activity-more" data-chat-activity-more>Ver comentários anteriores</button></li>
+                </ol>
+            </details>
+        </section>
+    </template>
     <?php $renderDraftFileTemplate(); ?>
     <template data-chat-file-template>
         <li><a class="chat-file-card" data-chat-file-download download>
@@ -219,6 +236,15 @@ if ($chatLive ?? false) : ?>
     </template>
     <template data-chat-message-file-template>
         <a class="chat-message-file" download><?= $chatIcon('paperclip') ?><span></span></a>
+    </template>
+    <template data-chat-image-template>
+        <button type="button" class="chat-image-attachment" data-chat-image-open aria-haspopup="dialog" aria-controls="chat-image-viewer">
+            <span class="chat-image-thumb">
+                <img loading="lazy" decoding="async" width="192" height="144" alt="">
+                <span data-chat-thumb-fallback hidden><?= $chatIcon('image') ?></span>
+            </span>
+            <span class="chat-file-copy"><span class="chat-file-name" data-chat-file-name></span><span class="chat-file-meta" data-chat-file-meta></span></span>
+        </button>
     </template>
     <template data-chat-code-template>
         <div class="chat-code">

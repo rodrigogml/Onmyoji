@@ -1,7 +1,7 @@
 """Verifica o transporte binário e o vínculo dos arquivos entre HTTPS, PHP e o Gateway."""
 from contextlib import closing
-import base64
 import http.client
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -12,11 +12,41 @@ from urllib.request import HTTPSHandler, Request
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
+from onmyoji_daemon.web_conversations.attachments import image_thumbnail
+from onmyoji_daemon.web_conversations.repository import WebConversationError
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel, request
 from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in, tls_certificate
 from webui import start
+
+
+@pytest.mark.parametrize(("source_format", "mime"), [("JPEG", "image/jpeg"), ("WEBP", "image/webp"), ("GIF", "image/gif")])
+def test_thumbnail_uses_first_frame_and_camera_orientation(source_format, mime):
+    source = BytesIO()
+    with Image.new("RGB", (32, 16), "red") as first:
+        options = {}
+        if source_format == "JPEG":
+            exif = first.getexif()
+            exif[274] = 6
+            options["exif"] = exif
+        elif source_format == "GIF":
+            options.update(save_all=True, append_images=[Image.new("RGB", (32, 16), "blue")], duration=100)
+        first.save(source, format=source_format, **options)
+    source.seek(0)
+    with Image.open(BytesIO(image_thumbnail(source, mime))) as thumbnail:
+        assert thumbnail.format == "PNG" and thumbnail.n_frames == 1
+        assert thumbnail.size == ((16, 32) if source_format == "JPEG" else (32, 16))
+        red, _, blue, _ = thumbnail.getpixel((0, 0))
+        assert red > 240 and blue < 16
+        assert not thumbnail.getexif()
+
+
+def test_invalid_image_keeps_preview_unavailable():
+    with pytest.raises(WebConversationError) as error:
+        image_thumbnail(BytesIO(b"arquivo incompleto"), "image/png")
+    assert error.value.code == "unsupported_image"
 
 
 def transfer(browser, url, path, *, data=None, method="GET", csrf=None):
@@ -71,9 +101,13 @@ def test_files_round_trip_through_authenticated_tls_panel(tmp_path, monkeypatch)
         assert large["size"] == len(binary) and large["name"] == name
         assert transfer(browser, url, upload, data=binary, method="POST", csrf=csrf)[2]["attachment"]["id"] == large["id"]
         empty = transfer(browser, url, files + "?name=vazio.txt", data=b"", method="POST", csrf=csrf)[2]["attachment"]
-        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO6kAAAAASUVORK5CYII=")
+        original = BytesIO()
+        Image.new("RGBA", (1200, 600), (32, 64, 96, 128)).save(original, format="PNG")
+        png = original.getvalue()
         image = transfer(browser, url, files + "?name=amostra.png", data=png, method="POST", csrf=csrf)[2]["attachment"]
         assert image["media_type"] == "image/png"
+        picture = f"{files}/{image['id']}"
+        assert transfer(browser, url, picture + "?view=thumbnail")[0] == 404
         removed = transfer(browser, url, files + "?name=removido.txt", data=b"rascunho", method="POST", csrf=csrf)[2]["attachment"]
         assert transfer(browser, url, f"{files}/{removed['id']}", method="DELETE", csrf=csrf)[0] == 200
         assert request(browser, url, files)[1]["attachments"] == []
@@ -98,6 +132,21 @@ def test_files_round_trip_through_authenticated_tls_panel(tmp_path, monkeypatch)
         assert transfer(browser, url, f"{files}/{empty['id']}")[2] == b""
         status, headers, content = transfer(browser, url, f"{files}/{image['id']}")
         assert status == 200 and content == png and headers.get_content_type() == "application/octet-stream"
+        for view in ("thumbnail", "image"):
+            params = "?view=" + view
+            assert transfer(guest, url, picture + params)[0] == 401
+            assert transfer(browser, url, f"{other_files}/{image['id']}" + params)[0] == 404
+            assert transfer(browser, url, download + params)[0] == 415
+            status, headers, content = transfer(browser, url, picture + params)
+            assert status == 200 and headers.get_content_type() == "image/png"
+            assert headers["Content-Disposition"] == "inline" and headers["X-Content-Type-Options"] == "nosniff"
+            assert "no-store" in [value.strip() for value in headers["Cache-Control"].split(",")]
+            with Image.open(BytesIO(content)) as displayed:
+                assert displayed.size == ((320, 160) if view == "thumbnail" else (1200, 600))
+                assert displayed.getpixel((0, 0))[3] == 128
+            if view == "image":
+                assert content == png
+        assert transfer(browser, url, picture + "?view=inline")[0] == 400
 
         # O proxy recusa um corpo declarado acima da cota sem esperar os bytes.
         with closing(http.client.HTTPSConnection("127.0.0.1", urlsplit(url).port, context=trust, timeout=5)) as conn:

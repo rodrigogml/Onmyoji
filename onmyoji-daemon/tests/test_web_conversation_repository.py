@@ -75,10 +75,17 @@ def remove_v10_schema(db):
 
 
 def remove_v11_schema(db):
+    remove_v12_schema(db)
     db.execute("DROP TABLE web_attachments")
     db.execute("DROP TABLE web_attachment_cleanup")
     db.execute("DROP INDEX resource_references_retained_consumer")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=11")
+
+
+def remove_v12_schema(db):
+    db.execute("DROP TABLE web_activity")
+    repository.migrate_web_execution_preferences(db)
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=12")
 
 
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
@@ -474,12 +481,14 @@ def test_web_admission_freezes_effective_options_and_retries_do_not_reconsult(st
     assert [m["id"] for m in store.web_history(OWNER, identifier)["messages"]] == [initial["id"], later["id"]]
 
 
-def test_web_activity_requires_opt_in_and_clears_on_disable_and_terminal(store):
+def test_web_activity_accumulates_opted_in_public_comments_through_completion(store):
     identifier = store.web_create(OWNER, "Atividade durante o turno")["id"]
     message = store.web_submit(OWNER, identifier, CLIENT_ID, "Turno em curso")
-    _, execution = reserve_message(store, identifier)
+    inbox, execution = reserve_message(store, identifier)
     assert not store.web_record_activity(execution, "before-bind", kind="commentary", text="Sem identidade de turno")
     store.bind(execution, "epoch", "private-thread", "private-turn")
+    operation = store.operation(inbox, execution, "turn/start", None)
+    store.operation_result(operation, "accepted")
     assert not store.web_record_activity(execution, "not-opted", kind="commentary", text="Sem consentimento")
     enabled = store.web_update_preferences(OWNER, identifier, revision=1, show_activity=True)
     assert not store.web_record_activity(execution, "private-item", kind="reasoning", text="Conteúdo interno")
@@ -487,36 +496,41 @@ def test_web_activity_requires_opt_in_and_clears_on_disable_and_terminal(store):
     assert store.web_record_activity(execution, "commentary-item", kind="commentary", text=" Primeira atualização ")
     first = store.web_message(OWNER, identifier, message["id"])
     assert first["state"] == "running"
-    assert first["activity"]["text"] == "Primeira atualização"
-    assert set(first["activity"]) == {"kind", "text", "updated_at"}
+    assert [(entry["kind"], entry["text"]) for entry in first["activity"]] == [("commentary", "Primeira atualização")]
+    assert set(first["activity"][0]) == {"id", "kind", "text", "updated_at"}
     assert not store.web_record_activity(execution, "commentary-item", kind="commentary", text="Notificação repetida")
     assert store.web_message(OWNER, identifier, message["id"]) == first
 
-    assert store.web_record_activity(execution, "summary-item", kind="reasoning_summary", text="🙂" * (MAX_ACTIVITY + 10))
+    assert not store.web_record_activity(execution, "summary-item", kind="reasoning_summary", text="Notícia interna")
+    assert store.web_record_activity(execution, "second", kind="commentary", text="**Segunda** atualização")
     latest = store.web_history(OWNER, identifier)["messages"][0]
     assert latest["id"] == first["id"] and latest["sequence"] == first["sequence"] and latest["state"] == first["state"]
-    assert latest["activity"]["kind"] == "reasoning_summary"
-    assert latest["activity"]["text"] == "🙂" * (MAX_ACTIVITY - 1) + "…"
+    assert [(entry["id"], entry["text"]) for entry in latest["activity"]] == [(1, "Primeira atualização"), (2, "**Segunda** atualização")]
+    assert not store.web_record_activity(execution, "commentary-item", kind="commentary", text="Replay atrasado")
     with pytest.raises(WebConversationError) as not_owner:
         store.web_message(OTHER, identifier, message["id"])
     assert not_owner.value.code == "not_found"
 
     disabled = store.web_update_preferences(OWNER, identifier, revision=enabled["revision"], show_activity=False)
     assert "activity" not in store.web_message(OWNER, identifier, message["id"])
-    assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (0,)
+    assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (2,)
     assert not store.web_record_activity(execution, "skipped", kind="commentary", text="Durante opt-out")
     store.web_update_preferences(OWNER, identifier, revision=disabled["revision"], show_activity=True)
-    assert "activity" not in store.web_history(OWNER, identifier)["messages"][0]
+    assert store.web_history(OWNER, identifier)["messages"][0]["activity"] == latest["activity"]
     assert store.web_record_activity(execution, "fresh", kind="commentary", text="Nova atualização pública")
     store.save_terminal_output(execution, "completed", "Resposta final", "item", "text", False)
     assert not store.web_record_activity(execution, "late", kind="commentary", text="Depois do turno")
     finished = store.web_history(OWNER, identifier)["messages"]
     assert [entry["role"] for entry in finished] == ["user", "assistant"]
-    assert all("activity" not in entry for entry in finished)
+    assert [comment["text"] for comment in finished[0]["activity"]] == ["Primeira atualização", "**Segunda** atualização", "Nova atualização pública"]
+    assert "activity" not in finished[1]
+    restored = GatewayStore(store.db, threading.RLock())
+    assert restored.web_message(OWNER, identifier, message["id"]) == finished[0]
+    restored.web_delete(OWNER, identifier, revision=disabled["revision"] + 1)
     assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (0,)
 
 
-def test_web_activity_rejects_old_generations_and_clears_on_uncertain_turn(store):
+def test_web_activity_rejects_old_generations_and_preserves_comments_on_uncertainty(store):
     identifier = store.web_create(OWNER, "Atividade volátil")["id"]
     store.web_update_preferences(OWNER, identifier, revision=1, show_activity=True)
     message = store.web_submit(OWNER, identifier, CLIENT_ID, "Mensagem aceita")
@@ -527,8 +541,8 @@ def test_web_activity_rejects_old_generations_and_clears_on_uncertain_turn(store
     store.operation_result(operation, "uncertain")
     uncertain = store.web_message(OWNER, identifier, message["id"])
     assert uncertain["state"] == "uncertain"
-    assert "activity" not in uncertain
-    assert store.db.execute("SELECT COUNT(*) FROM web_activity").fetchone() == (0,)
+    assert [entry["text"] for entry in uncertain["activity"]] == ["Turno ativo"]
+    assert not store.web_record_activity(execution, "late", kind="commentary", text="Fora do turno confirmado")
 
     separate = store.web_create(OWNER, "Geração nova")["id"]
     store.web_update_preferences(OWNER, separate, revision=1, show_activity=True)
@@ -540,6 +554,80 @@ def test_web_activity_rejects_old_generations_and_clears_on_uncertain_turn(store
         store.db.execute("UPDATE conversations SET generation=1 WHERE chat_id=?", ("web:" + separate,))
     assert "activity" not in store.web_message(OWNER, separate, old_message["id"])
     assert not store.web_record_activity(old_execution, "old", kind="commentary", text="Geração anterior")
+
+
+def test_activity_pages_have_no_gaps_with_large_text_and_repeated_polling(store):
+    chat = store.web_create(OWNER)["id"]
+    store.web_update_preferences(OWNER, chat, revision=1, show_activity=True)
+    message = store.web_submit(OWNER, chat, CLIENT_ID, "Comentários")["id"]
+    _, execution = reserve_message(store, chat)
+    store.bind(execution, "epoch", "thread", "turn")
+    total = repository.ACTIVITY_PAGE + 5
+    for index in range(total):
+        assert store.web_record_activity(execution, str(index), kind="commentary", text="Progresso.")
+    assert store.web_record_activity(execution, "long", kind="commentary", text="🙂" * (MAX_ACTIVITY + 10))
+    tail = store.web_message(OWNER, chat, message)
+    assert len(tail["activity"]) == 1
+    assert tail["activity"][0]["text"] == "🙂" * (MAX_ACTIVITY - 1) + "…"
+    middle = store.web_message(OWNER, chat, message, activity_before=tail["activity_before"])
+    head = store.web_message(OWNER, chat, message, activity_before=middle["activity_before"])
+    assert "activity_before" not in head
+    assert [entry["id"] for part in (head, middle, tail) for entry in part["activity"]] == list(range(1, total + 2))
+    with pytest.raises(WebConversationError):
+        store.web_message(OWNER, chat, message, activity_before=0)
+    with pytest.raises(WebConversationError) as forbidden:
+        store.web_message(OTHER, chat, message, activity_before=tail["activity_before"])
+    assert forbidden.value.code == "not_found"
+
+
+def test_history_budget_includes_json_escaped_comments_and_preserves_message_cursors(store):
+    chat = store.web_create(OWNER, "Histórico de comentários")["id"]
+    store.web_update_preferences(OWNER, chat, revision=1, show_activity=True)
+    excerpt = "Nota\x01" * 12_000
+    for turn in range(10):
+        store.web_submit(OWNER, chat, f"{turn:024}", "Entrada" + "\x01" * (MAX_TEXT - 7))
+        inbox, execution = reserve_message(store, chat)
+        store.bind(execution, "epoch", "thread", str(turn))
+        call = store.operation(inbox, execution, "turn/start", None)
+        store.operation_result(call, "accepted")
+        for index in range(3):
+            assert store.web_record_activity(execution, str(index), kind="commentary", text=excerpt)
+        store.save_terminal_output(execution, "completed", "Resposta pública", "item", "text", False)
+    backward = store.web_history(OWNER, chat, limit=20)
+    found = []
+    while True:
+        assert len(json.dumps(backward, ensure_ascii=False).encode("utf-8")) < 2 * 1024 * 1024
+        found[:0] = [message["sequence"] for message in backward["messages"]]
+        for message in backward["messages"]:
+            if message["role"] == "user":
+                assert message["activity"][0]["text"] == excerpt
+                assert message["activity_before"] > 1
+        if backward["previous_cursor"] is None:
+            break
+        backward = store.web_history(OWNER, chat, before=backward["previous_cursor"], limit=20)
+    assert found == list(range(1, 21))
+    forward = store.web_history(OWNER, chat, after=0, limit=20)
+    assert forward["next_cursor"] < 20
+    assert store.web_history(OWNER, chat, after=forward["next_cursor"], limit=20)["messages"][0]["sequence"] == forward["next_cursor"] + 1
+
+
+def test_v11_migration_keeps_only_legacy_commentary(store):
+    subjects = []
+    for label in ("Primeira", "Segunda"):
+        chat = store.web_create(OWNER, label)["id"]
+        store.web_update_preferences(OWNER, chat, revision=1, show_activity=True)
+        message = store.web_submit(OWNER, chat, CLIENT_ID, "Entrada")["id"]
+        inbox, execution = reserve_message(store, chat)
+        store.bind(execution, "epoch", "thread" + label, "turn" + label)
+        subjects.append((chat, message, inbox))
+    with store.db:
+        remove_v12_schema(store.db)
+        for (_, _, inbox), kind in zip(subjects, ("commentary", "reasoning_summary")):
+            store.db.execute("INSERT INTO web_activity VALUES (?,?,?,?,?)", (inbox, "legado", kind, "Texto legado", 123))
+    migrated = GatewayStore(store.db, threading.RLock())
+    first, second = (migrated.web_message(OWNER, chat, message) for chat, message, _ in subjects)
+    assert first["activity"] == [{"id": 1, "kind": "commentary", "text": "Texto legado", "updated_at": 123}]
+    assert "activity" not in second
 
 
 def test_first_acceptance_derives_title_once_and_preserves_pinning(store):

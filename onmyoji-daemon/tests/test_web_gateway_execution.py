@@ -66,7 +66,7 @@ class AppServer:
         context = {"threadId": thread, "turnId": turn}
         if self.before_completion is not None:
             self.before_completion(context, event)
-        for phase, text in (("commentary", "Comentário privado"), ("final_answer", f"Resposta {self.turns}")):
+        for phase, text in (("commentary", "Comentário público"), ("final_answer", f"Resposta {self.turns}")):
             self.gateway._app_event("item/completed", {
                 **context, "item": {"id": phase, "type": "agentMessage", "phase": phase, "text": text},
             }, event)
@@ -131,6 +131,9 @@ def test_web_resumes_same_thread_and_commits_only_final_outputs(web_gateway):
     assert threads[0][1]["serviceName"] == "onmyoji_web"
     assert all(params["dynamicTools"] == [] and gateway.identity in params["developerInstructions"] for _, params in threads)
     assert all("[TELEGRAM — CONTRATO DE CANAL]" not in params["developerInstructions"] for _, params in threads)
+    assert all(all(fragment in params["developerInstructions"] for fragment in (
+        "comentários públicos", "justificativa breve", "descoberta útil", "português do Brasil",
+    )) for _, params in threads)
     turns = [params for method, params in app.calls if method == "turn/start"]
     assert [params["threadId"] for params in turns] == ["thread-1", "thread-1", "thread-2"]
     assert [params["input"] for params in turns] == [[{"type": "text", "text": text}] for text in ("Primeira", "Segunda", "Outra conversa")]
@@ -275,7 +278,7 @@ def test_web_uses_admitted_preferences_on_start_and_resume(web_gateway):
     assert threads == [("thread/start", "alternate"), ("thread/resume", "no-effort"), ("thread/resume", "probe")]
     turns = [params for method, params in app.calls if method == "turn/start"]
     assert [(turn["model"], turn.get("effort"), turn["summary"]) for turn in turns] == [
-        ("alternate", "low", "concise"), ("no-effort", None, "none"), ("probe", "medium", "none"),
+        ("alternate", "low", "none"), ("no-effort", None, "none"), ("probe", "medium", "none"),
     ]
     assert "effort" not in turns[1]
 
@@ -337,16 +340,20 @@ def test_web_activity_admits_only_correlated_public_items_while_running(web_gate
         emit({"type": "agentMessage", "phase": "commentary", "text": "Sem identificador"})
         emit({"id": "comment", "type": "agentMessage", "phase": "commentary", "text": "Vou verificar o índice."})
         emit({"id": "summary", "type": "reasoning", "summary": ["Resumo público.", "x" * 4000], "content": ["Raciocínio interno"]})
+        emit({"id": "second", "type": "agentMessage", "phase": "commentary", "text": "**Índice** verificado."})
+        emit({"id": "comment", "type": "agentMessage", "phase": "commentary", "text": "Duplicado atrasado."})
 
     app.before_completion = observe
     gateway._wake_worker("web:" + identifier)
     wait_idle(gateway)
     assert observations[:5] == [None] * 5
-    assert observations[5]["kind"] == "commentary" and observations[5]["text"] == "Vou verificar o índice."
-    assert observations[6]["kind"] == "reasoning_summary"
-    assert len(observations[6]["text"]) == 4000 and observations[6]["text"].startswith("Resumo público.\n")
-    assert "Raciocínio interno" not in observations[6]["text"]
-    assert "activity" not in gateway.store.web_message(owner, identifier, pending["id"])
+    assert [(entry["kind"], entry["text"]) for entry in observations[5]] == [("commentary", "Vou verificar o índice.")]
+    assert observations[6] == observations[5]
+    assert [entry["text"] for entry in observations[7]] == ["Vou verificar o índice.", "**Índice** verificado."]
+    assert observations[8] == observations[7]
+    finished = gateway.store.web_message(owner, identifier, pending["id"])
+    assert finished["state"] == "completed"
+    assert [entry["text"] for entry in finished["activity"]] == ["Vou verificar o índice.", "**Índice** verificado.", "Comentário público"]
 
 
 def stage_upload(gateway, owner, conversation, name, contents):

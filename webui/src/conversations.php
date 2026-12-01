@@ -63,8 +63,8 @@ function webConversationsUpload(int $port, string $resource, string $headers, in
     return [$socket, $response];
 }
 
-/** Publica o arquivo como download com nome UTF-8, mantendo o conteúdo fora do HTML do painel. */
-function webConversationsDownload($stream, array $headers): never
+/** Serve as representações raster autorizadas e preserva o nome UTF-8 no download do original. */
+function webConversationsDownload($stream, array $headers, string $query): never
 {
     $fields = [];
     foreach (array_slice($headers, 1) as $header) {
@@ -74,15 +74,27 @@ function webConversationsDownload($stream, array $headers): never
         }
     }
     $length = $fields['content-length'] ?? '';
+    $type = $fields['content-type'] ?? '';
     $disposition = $fields['content-disposition'] ?? '';
-    if (($fields['content-type'] ?? '') !== 'application/octet-stream' || preg_match('/\A\d{1,16}\z/D', $length) !== 1
-        || preg_match("~^attachment;[^\r\n]*filename\\*=UTF-8''([^;\r\n]+)$~iD", $disposition, $match) !== 1) {
+    if (preg_match('/\A\d{1,16}\z/D', $length) !== 1) {
         webConversationsError(503, 'service_unavailable');
     }
-    $parts = explode('/', str_replace('\\', '/', rawurldecode($match[1])));
-    $name = end($parts);
-    header('Content-Type: application/octet-stream');
-    header("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''" . rawurlencode($name === '' ? 'download' : $name));
+    if ($query === '') {
+        if ($type !== 'application/octet-stream'
+            || preg_match("~^attachment;[^\r\n]*filename\\*=UTF-8''([^;\r\n]+)$~iD", $disposition, $match) !== 1) {
+            webConversationsError(503, 'service_unavailable');
+        }
+        $parts = explode('/', str_replace('\\', '/', rawurldecode($match[1])));
+        $name = end($parts);
+        header("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''" . rawurlencode($name === '' ? 'download' : $name));
+    } else {
+        $types = $query === 'view=thumbnail' ? ['image/png'] : ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+        if ($disposition !== 'inline' || !in_array($type, $types, true)) {
+            webConversationsError(503, 'service_unavailable');
+        }
+        header('Content-Disposition: inline');
+    }
+    header("Content-Type: $type");
     header("Content-Length: $length");
     fpassthru($stream);
     fclose($stream);
@@ -115,7 +127,11 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
 
     $query = $_SERVER['QUERY_STRING'] ?? '';
-    if ($query !== '' && ((!$upload && $method !== 'GET') || !$collection || strlen($query) > 4096
+    $itemQuery = $method === 'GET' && (
+        ($file && in_array($query, ['view=image', 'view=thumbnail'], true))
+        || (str_contains($path, '/messages/') && preg_match('/\Aactivity_before=[1-9][0-9]{0,15}\z/D', $query) === 1)
+    );
+    if ($query !== '' && ((!$upload && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
         || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1
         || preg_match('/%(?![A-Fa-f0-9]{2})/', $query) === 1)) {
         webConversationsError(400, 'invalid_request');
@@ -199,12 +215,12 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
     $status = (int) $statusMatch[1];
     if ($file && $method === 'GET' && $status === 200) {
-        webConversationsDownload($stream, $responseHeaders);
+        webConversationsDownload($stream, $responseHeaders, $query);
     }
     $reply = stream_get_contents($stream, WEB_CONVERSATIONS_MAX_REPLY + 1);
     fclose($stream);
     if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
-        || !in_array($status, [200, 201, 202, 400, 404, 409, 413, 429, 503], true)
+        || !in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 429, 503], true)
         || !is_array(json_decode($reply, true, 32))) {
         webConversationsError(503, 'service_unavailable');
     }

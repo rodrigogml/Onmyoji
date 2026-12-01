@@ -34,7 +34,6 @@ from .web_attachments import remove_web_execution_staging, stage_web_attachment,
 _APP_NOTIFICATION_METHODS = frozenset({
     "account/login/completed", "turn/started", "turn/completed", "item/completed",
 })
-_WEB_ACTIVITY_LIMIT = 4000
 
 
 class ExecutionGateway(ExecutionRecovery):
@@ -801,7 +800,7 @@ class ExecutionGateway(ExecutionRecovery):
             if effort:
                 params["effort"] = effort
             if web:
-                params["summary"] = "concise" if options.get("show_activity") else "none"
+                params["summary"] = "none"
             if system_result:
                 if not self.settings.post_turn_results or not self.capabilities.supports("post_turn"):
                     raise CodexProtocolError("Continuação de resultado não está disponível.", kind="not_sent")
@@ -1083,29 +1082,10 @@ class ExecutionGateway(ExecutionRecovery):
         identifier = item.get("id")
         if not active.inbox_id or active.cancel_requested or not isinstance(identifier, str) or not 1 <= len(identifier) <= 256:
             return
-        if item.get("type") == "agentMessage" and item.get("phase") == "commentary":
-            kind = "commentary"
-            value = item.get("text")
-            fragments = [value] if isinstance(value, str) else []
-        elif item.get("type") == "reasoning" and isinstance(item.get("summary"), list):
-            kind = "reasoning_summary"
-            fragments = item["summary"]
-        else:
-            return
-
-        lines, remaining = [], _WEB_ACTIVITY_LIMIT
-        for fragment in fragments:
-            if not isinstance(fragment, str) or not fragment.strip():
-                continue
-            line = fragment.strip()[:remaining]
-            lines.append(line)
-            remaining -= len(line) + 1
-            if remaining <= 0:
-                break
-        if not lines:
+        if item.get("type") != "agentMessage" or item.get("phase") != "commentary":
             return
         try:
-            self.store.web_record_activity(active.execution_id, identifier, kind=kind, text="\n".join(lines))
+            self.store.web_record_activity(active.execution_id, identifier, kind="commentary", text=item.get("text"))
         except sqlite3.Error:
             self._diagnostic("web.activity_unavailable", execution_id=active.execution_id)
 

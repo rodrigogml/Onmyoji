@@ -73,7 +73,7 @@ PYTHON_COMPONENTS = (
     ("PyMuPDF", "Documentos", "MCP PDF e OCR"),
     ("pypdf", "Documentos", "MCP PDF"),
     ("reportlab", "Documentos", "MCP PDF"),
-    ("Pillow", "Documentos", "MCP PDF e OCR"),
+    ("Pillow", "Daemon e documentos", "Miniaturas no chat, MCP PDF e OCR"),
     ("openpyxl", "Documentos", "MCP PDF e OCR"),
     ("pyHanko", "Documentos", "MCP PDF e PDF/A"),
     ("ocrmypdf", "OCR básico", "MCP OCR e PDF pesquisável"),

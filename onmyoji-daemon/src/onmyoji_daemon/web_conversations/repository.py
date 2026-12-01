@@ -26,7 +26,9 @@ MAX_SEARCH = 200
 MAX_PREVIEW = 180
 MAX_TEXT = 16_000
 MAX_REPLY = 64_000
-MAX_ACTIVITY = 4_000
+MAX_ACTIVITY = MAX_REPLY
+ACTIVITY_PAGE = 32
+ACTIVITY_PAGE_BYTES = 128 * 1024
 MAX_PAGE = 100
 MAX_HISTORY_BYTES = 512 * 1024
 MAX_CURSOR = 2**63 - 1
@@ -34,7 +36,6 @@ PUBLIC_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 PRINCIPAL = re.compile(r"[a-f0-9]{64}")
 CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({"cancelled", "empty_result", "input_not_sent", "outcome_unknown", "turn_failed", "turn_interrupted"})
-PUBLIC_ACTIVITY_KINDS = frozenset({"commentary", "reasoning_summary"})
 OMITTED = object()
 ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]
 
@@ -134,6 +135,22 @@ def migrate_web_lifecycle(database: sqlite3.Connection) -> None:
     )""")
 
 
+def migrate_web_activity(database: sqlite3.Connection) -> None:
+    """Preserva o último comentário público ainda disponível no esquema anterior."""
+    database.execute("DROP TRIGGER IF EXISTS clear_web_activity_after_execution")
+    if "sequence" in {row[1] for row in database.execute("PRAGMA table_info(web_activity)")}:
+        return
+    database.execute("ALTER TABLE web_activity RENAME TO web_activity_v11")
+    database.execute("""CREATE TABLE web_activity(
+        inbox_id TEXT NOT NULL REFERENCES inbox_items(id), sequence INTEGER NOT NULL,
+        item_id TEXT NOT NULL, text TEXT NOT NULL, updated_at REAL NOT NULL,
+        PRIMARY KEY(inbox_id,sequence), UNIQUE(inbox_id,item_id)
+    )""")
+    database.execute("""INSERT INTO web_activity(inbox_id,sequence,item_id,text,updated_at)
+        SELECT inbox_id,1,item_id,text,updated_at FROM web_activity_v11 WHERE kind='commentary'""")
+    database.execute("DROP TABLE web_activity_v11")
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
@@ -143,15 +160,13 @@ _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
-    a.kind,a.text,a.updated_at"""
+    CASE WHEN m.role='user' AND w.show_activity=1 AND i.generation=(
+        SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END"""
 _MESSAGE_FROM = """FROM web_messages m
     JOIN web_conversations w ON w.id=m.conversation_id
     JOIN inbox_items i ON i.id=m.inbox_id
     LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-    LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
-    LEFT JOIN web_activity a ON a.inbox_id=m.inbox_id AND m.role='user' AND w.show_activity=1
-        AND e.state IN ('active','interrupting') AND e.user_cancelled=0
-        AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id)"""
+    LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'"""
 
 
 def _validate_owner(owner: str) -> None:
@@ -227,7 +242,7 @@ def _failure(result: str | None) -> str:
 
 def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
     (identifier, sequence, role, text, state, failure, client_id, created, updated, input_state,
-     execution_state, result, completed, cancelled, reply_id, activity_kind, activity_text, activity_at) = row
+     execution_state, result, completed, cancelled, reply_id) = row
     if state not in {"completed", "failed"}:
         if cancelled or input_state in {"failed", "cancelled"}:
             state, failure = "failed", "cancelled" if cancelled or input_state == "cancelled" else _failure(result)
@@ -247,8 +262,6 @@ def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
         response["failure_code"] = failure
     if reply_id is not None:
         response["in_reply_to"] = reply_id
-    if state == "running" and activity_kind in PUBLIC_ACTIVITY_KINDS:
-        response["activity"] = {"kind": activity_kind, "text": activity_text, "updated_at": activity_at}
     return response
 
 
@@ -476,10 +489,6 @@ class WebConversationRepository:
                     auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,show_activity=:show_activity,archived=:archived,
                     revision=revision+1 WHERE id=:id""", {**values, "title_search": _search_key(values["title"]),
                     "auto_title": auto_title, "id": conversation})
-                if current["show_activity"] and not values["show_activity"]:
-                    self.db.execute("""DELETE FROM web_activity WHERE EXISTS (
-                        SELECT 1 FROM web_messages m WHERE m.inbox_id=web_activity.inbox_id AND m.conversation_id=? AND m.role='user'
-                    )""", (conversation,))
                 if values["archived"] != current["archived"]:
                     gateway_id = owned[-2]
                     thread = self._thread(gateway_id)
@@ -489,25 +498,47 @@ class WebConversationRepository:
                 current.update(values, revision=revision + 1)
         return current
 
-    def _message(self, conversation: str, message: str) -> dict[str, Any]:
+    def _message(self, conversation: str, message: str, activity_before: int | None = None) -> dict[str, Any]:
         row = self.db.execute(f"SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
         if row is None:
             raise WebConversationError("not_found", "Mensagem não encontrada.")
-        return self._project_message(row)
+        return self._project_message(row, activity_before)
 
-    def _project_message(self, row: tuple[Any, ...]) -> dict[str, Any]:
-        message = _public_message(row)
+    def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
+        message = _public_message(row[:-1])
+        activity_inbox = row[-1]
+        if activity_inbox is not None:
+            self._project_activity(message, activity_inbox, activity_before)
         if message["role"] == "user":
             attachments = self.attachments.for_message(message["id"])
             if attachments:
                 message["attachments"] = attachments
         return message
 
-    def message(self, owner: str, conversation: str, message: str) -> dict[str, Any]:
+    def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None) -> None:
+        rows = self.db.execute("""SELECT sequence,text,updated_at FROM web_activity
+            WHERE inbox_id=? AND sequence<? ORDER BY sequence DESC LIMIT ?""",
+            (inbox, MAX_CURSOR if before is None else before, ACTIVITY_PAGE + 1))
+        comments = []
+        remaining = ACTIVITY_PAGE_BYTES
+        for sequence, text, at in rows:
+            entry = {"id": sequence, "kind": "commentary", "text": text, "updated_at": at}
+            remaining -= len(json.dumps(entry, ensure_ascii=False).encode("utf-8")) + 1
+            if len(comments) == ACTIVITY_PAGE or (comments and remaining < 0):
+                message["activity_before"] = comments[-1]["id"]
+                break
+            comments.append(entry)
+        if comments:
+            message["activity"] = list(reversed(comments))
+            message["updated_at"] = max(message["updated_at"], comments[0]["updated_at"])
+
+    def message(self, owner: str, conversation: str, message: str, *, activity_before: int | None = None) -> dict[str, Any]:
         _validate_id(message)
+        if activity_before is not None and (type(activity_before) is not int or not 1 <= activity_before <= MAX_CURSOR):
+            raise WebConversationError("invalid_request", "Cursor de comentários inválido.")
         with self.store.lock:
             self._owned(owner, conversation)
-            return self._message(conversation, message)
+            return self._message(conversation, message, activity_before)
 
     def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int) -> dict[str, Any]:
         if before is not None and (after is not None or before == 0):
@@ -604,9 +635,9 @@ class WebConversationRepository:
             return self._message(conversation, identifier)
 
     def record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str) -> bool:
-        """Registra exclusivamente a última atualização pública de um turno Web em andamento."""
+        """Acrescenta um comentário público ao turno uma única vez, em ordem de recebimento."""
         if (not isinstance(item_id, str) or not 1 <= len(item_id) <= 512
-                or not isinstance(kind, str) or kind not in PUBLIC_ACTIVITY_KINDS or not isinstance(text, str)):
+                or kind != "commentary" or not isinstance(text, str)):
             return False
         text = text.strip()
         if len(text) > MAX_ACTIVITY:
@@ -617,17 +648,16 @@ class WebConversationRepository:
         except WebConversationError:
             return False
         with self._write():
-            cursor = self.db.execute("""INSERT INTO web_activity(inbox_id,item_id,kind,text,updated_at)
-                SELECT i.id,?,?,?,? FROM execution_turns e
+            cursor = self.db.execute("""INSERT INTO web_activity(inbox_id,sequence,item_id,text,updated_at)
+                SELECT i.id,(SELECT COALESCE(MAX(sequence),0)+1 FROM web_activity WHERE inbox_id=i.id),?,?,? FROM execution_turns e
                 JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web' AND i.state IN ('running','accepted')
                 JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
                 JOIN web_conversations w ON w.id=m.conversation_id AND w.show_activity=1
                 JOIN conversations c ON c.chat_id=w.gateway_id AND c.chat_id=e.conversation_id
                 WHERE e.execution_id=? AND e.state IN ('active','interrupting') AND e.turn_id IS NOT NULL
                     AND e.user_cancelled=0 AND c.generation=e.generation AND i.generation=e.generation
-                ON CONFLICT(inbox_id) DO UPDATE SET item_id=excluded.item_id,kind=excluded.kind,
-                    text=excluded.text,updated_at=excluded.updated_at WHERE web_activity.item_id!=excluded.item_id""",
-                (item_id, kind, text, time.time(), execution_id))
+                ON CONFLICT(inbox_id,item_id) DO NOTHING""",
+                (item_id, text, time.time(), execution_id))
             return cursor.rowcount != 0
 
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "") -> None:

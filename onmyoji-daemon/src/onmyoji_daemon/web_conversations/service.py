@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -16,7 +17,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..config_publication import write_instance_text
-from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, WebAttachmentFiles
+from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
 from .repository import WebConversationError
 
 
@@ -37,12 +38,14 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
+                "unsupported_image": 415,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 
 
 @dataclass(frozen=True)
 class _AttachmentDownload:
     metadata: dict
+    view: str
 
 
 def _integer(value: str, minimum: int, maximum: int) -> int:
@@ -154,6 +157,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
+        self.thumbnail_lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), _Handler)
 
     @property
@@ -253,16 +257,17 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "POST":
             return self._upload(owner, conversation, query)
         if identifier:
-            if query:
-                raise ValueError
             if self.command == "DELETE":
-                if (self.headers.get("Transfer-Encoding") is not None
+                if (query or self.headers.get("Transfer-Encoding") is not None
                         or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
                     raise ValueError
                 repository.discard(owner, conversation, identifier)
                 self.server.lifecycle.wake.set()
                 return 200, {"deleted": True}
-            return 200, _AttachmentDownload(repository.get(owner, conversation, identifier))
+            view = query.get("view", "download")
+            if query and (query.keys() != {"view"} or view not in {"image", "thumbnail"}):
+                raise ValueError
+            return 200, _AttachmentDownload(repository.get(owner, conversation, identifier), view)
         if query.keys() - {"cursor", "limit"}:
             raise ValueError
         limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
@@ -271,29 +276,43 @@ class _Handler(BaseHTTPRequestHandler):
                             "max_batch_bytes": gateway.settings.max_batch_attachment_bytes}
         return 200, result
 
-    def _send_download(self, attachment):
+    def _send_download(self, download):
+        attachment = download.metadata
+        inline = download.view != "download"
+        media_type = attachment["mime_type"] if inline else "application/octet-stream"
+        if inline and media_type not in RASTER_FORMATS:
+            raise WebConversationError("unsupported_image", "O anexo não admite prévia de imagem.")
         try:
             with self.server.attachment_files.open(attachment) as stream:
-                self.close_connection = True
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(attachment["size"]))
-                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(attachment["name"], safe=""))
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Cache-Control", "no-store")
-                try:
-                    self.end_headers()
-                    remaining = attachment["size"]
-                    while remaining:
-                        chunk = stream.read(min(IO_CHUNK, remaining))
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                        remaining -= len(chunk)
-                except OSError:
+                if download.view == "thumbnail":
+                    with self.server.thumbnail_lock:
+                        thumbnail = image_thumbnail(stream, media_type)
+                    with BytesIO(thumbnail) as preview:
+                        self._send_file(preview, len(thumbnail), "image/png", "inline")
                     return
+                disposition = "inline" if inline else "attachment; filename*=UTF-8''" + quote(attachment["name"], safe="")
+                self._send_file(stream, attachment["size"], media_type, disposition)
         except OSError as error:
             raise WebConversationError("not_found", "Anexo não encontrado.") from error
+
+    def _send_file(self, stream, length, media_type, disposition):
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", media_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Content-Disposition", disposition)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        try:
+            self.end_headers()
+            while length:
+                chunk = stream.read(min(IO_CHUNK, length))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                length -= len(chunk)
+        except OSError:
+            return
 
     def _dispatch(self, owner, path, query):
         gateway = self.server.gateway
@@ -350,9 +369,12 @@ class _Handler(BaseHTTPRequestHandler):
             return 404, {"error": {"code": "not_found"}}
         conversation, message = match.groups()
         if self.command == "GET":
-            if message and not query:
-                return 200, {"message": store.web_message(owner, conversation, message)}
-            if message or query.keys() - {"after", "before", "limit"} or {"after", "before"} <= query.keys():
+            if message:
+                if query.keys() - {"activity_before"}:
+                    raise ValueError
+                before = _integer(query["activity_before"], 1, MAX_BROWSER_INTEGER) if query else None
+                return 200, {"message": store.web_message(owner, conversation, message, activity_before=before)}
+            if query.keys() - {"after", "before", "limit"} or {"after", "before"} <= query.keys():
                 raise ValueError
             limit = _integer(query.get("limit", str(MAX_HISTORY_PAGE)), 1, MAX_HISTORY_PAGE)
             after = _integer(query["after"], 0, MAX_BROWSER_INTEGER) if "after" in query else None
@@ -412,7 +434,7 @@ class _Handler(BaseHTTPRequestHandler):
             query = {field: values[0] for field, values in params.items()}
             status, result = self._dispatch(principals[0], target.path, query)
             if isinstance(result, _AttachmentDownload):
-                self._send_download(result.metadata)
+                self._send_download(result)
                 return
         except WebConversationError as error:
             status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}

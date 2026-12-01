@@ -1,0 +1,103 @@
+import { renderMessageText } from './chat-format.js';
+
+function publicComments(message) {
+    if (!Array.isArray(message?.activity) || message.role !== 'user') return [];
+    return message.activity.filter((item) => item?.kind === 'commentary'
+        && Number.isSafeInteger(item.id) && item.id > 0
+        && typeof item.text === 'string' && item.text.trim() && Number.isFinite(item.updated_at));
+}
+
+// O Gateway numera os comentários públicos de cada turno a partir de 1, sem lacunas.
+function joinCommentWindows(known, page) {
+    const byId = new Map(known.map((item) => [item.id, item]));
+    for (const item of page) byId.set(item.id, item);
+    return [...byId.values()].sort((left, right) => left.id - right.id);
+}
+
+function missingBefore(comments) {
+    let previous = 0;
+    for (const item of comments) {
+        if (item.id > previous + 1) return item.id;
+        previous = item.id;
+    }
+}
+
+export function mergeCommentWindow(message, previous, visible) {
+    const older = previous?.activity ?? [];
+    let comments = visible ? publicComments(message) : [];
+    if (comments.length && message.activity_before === comments[0].id && older.length) {
+        comments = joinCommentWindows(older, comments);
+    }
+    message.activity_before = missingBefore(comments);
+    const unchanged = comments.length === older.length
+        && comments.every((item, index) => item.id === older[index].id && item.text === older[index].text)
+        && previous?.activity_before === message.activity_before;
+    if (comments.length) message.activity = unchanged ? older : comments;
+    else delete message.activity;
+    return !unchanged;
+}
+
+export function prependCommentPage(current, page, before) {
+    if (current?.activity_before !== before || page?.id !== current.id) return null;
+    const older = publicComments(page).filter((item) => item.id < before);
+    const activity = joinCommentWindows(older, current.activity);
+    if (activity.length === current.activity.length) throw new Error('invalid_activity_page');
+    return { ...current, activity, activity_before: missingBefore(activity) };
+}
+
+export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevious) {
+    const list = node.querySelector('[data-chat-activity-list]');
+    const more = node.querySelector('[data-chat-activity-more]');
+    const pageRow = more.closest('li');
+    const entries = new Map();
+    let lastComments;
+    more.addEventListener('click', async () => {
+        const before = Number(more.dataset.before);
+        more.disabled = true;
+        more.textContent = 'Carregando…';
+        try {
+            await loadPrevious(before);
+            if (pageRow.hidden && node.isConnected) node.querySelector('summary').focus({ preventScroll: true });
+        } catch {
+            more.textContent = 'Tentar carregar os comentários anteriores';
+        } finally {
+            more.disabled = false;
+            if (more.textContent === 'Carregando…') more.textContent = 'Ver comentários anteriores';
+        }
+    });
+    return {
+        node,
+        update(message) {
+            pageRow.hidden = !message.activity_before;
+            more.dataset.before = message.activity_before ?? '';
+            if (lastComments === message.activity) return;
+            const ordered = [];
+            for (const item of message.activity) {
+                if (item.id === message.activity_before) ordered.push(pageRow);
+                let entry = entries.get(item.id);
+                if (!entry) {
+                    const row = document.createElement('li');
+                    row.dataset.chatComment = '';
+                    const body = document.createElement('div');
+                    body.className = 'chat-message-body';
+                    body.dataset.chatMessageText = '';
+                    row.append(body);
+                    entry = { row, body };
+                    entries.set(item.id, entry);
+                }
+                if (entry.text !== item.text) {
+                    entry.body.replaceChildren();
+                    renderMessageText(entry.body, item.text, codeTemplate);
+                    entry.text = item.text;
+                }
+                ordered.push(entry.row);
+            }
+            if (pageRow.hidden) ordered.push(pageRow);
+            placeChildren(list, ordered);
+            for (const [id, entry] of entries) {
+                if (entry.row.parentNode !== list) entries.delete(id);
+            }
+            lastComments = message.activity;
+        },
+    };
+}

@@ -47,7 +47,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await typeDraft('Rascunho preservado');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
-    await waitFor("document.querySelector('[data-chat-top-notice]').textContent.includes('Atividade do agente visível')", 'A atividade não mostrou confirmação no topo.');
+    await waitFor("document.querySelector('[data-chat-top-notice]').textContent.includes('Comentários do agente visíveis')", 'Os comentários não mostraram confirmação no topo.');
     if (!await evaluate("document.querySelector('[data-chat-live-feedback]').hidden")) throw Error('A informação ficou no compositor.');
     await waitFor("!document.querySelector('[data-chat-top-notice]').textContent", 'A informação do topo deve desaparecer.');
 

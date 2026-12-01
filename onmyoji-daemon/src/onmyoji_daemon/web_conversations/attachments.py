@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path
 import re
@@ -29,6 +30,9 @@ MAX_RETAINED_ATTACHMENTS = 2048
 DEFAULT_ATTACHMENT_BATCH = 50 * 1024 * 1024
 STAGED_SECONDS = 24 * 60 * 60
 IO_CHUNK = 64 * 1024
+RASTER_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP", "image/gif": "GIF"}
+THUMBNAIL_SIDE = 320
+MAX_PREVIEW_PIXELS = 64_000_000
 ORPHAN_SECONDS = 60 * 60
 _CATALOG_CURSOR = re.compile(r"([1-9][0-9]{0,18})-([0-9])")
 _METADATA = "a.id,a.name,a.size,a.created_at,a.media_type"
@@ -78,6 +82,24 @@ def attachment_media_type(header: bytes) -> str:
 
 def web_attachment_root(workspace: Path) -> Path:
     return workspace.resolve(strict=True) / ".onmyoji" / "web" / "attachments"
+
+
+def image_thumbnail(stream: BinaryIO, media_type: str) -> bytes:
+    """Gera um PNG do primeiro quadro, com orientação de câmera e sem os metadados originais."""
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(stream, formats=[RASTER_FORMATS[media_type]]) as image:
+            if image.width * image.height > MAX_PREVIEW_PIXELS:
+                raise ValueError("Dimensões excedem o limite da prévia.")
+            image.thumbnail((THUMBNAIL_SIDE, THUMBNAIL_SIDE), Image.Resampling.LANCZOS)
+            converted = ImageOps.exif_transpose(image).convert("RGBA")
+            converted.info.clear()
+            output = BytesIO()
+            converted.save(output, format="PNG")
+            return output.getvalue()
+    except (Image.DecompressionBombError, OSError, ValueError, SyntaxError, OverflowError) as error:
+        raise WebConversationError("unsupported_image", "Não foi possível gerar a miniatura.") from error
 
 
 def validate_attachment_name(name: str) -> None:

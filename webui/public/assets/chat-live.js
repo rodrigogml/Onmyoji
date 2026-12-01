@@ -1,6 +1,7 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
+import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
 import { bindCatalogueMode, bindChatNotice, bindConversationLifecycle, bindConversationMenu, bindModelPreferences } from './chat-menu.js';
 
 export function initializeChat(chat) {
@@ -57,7 +58,6 @@ export function initializeChat(chat) {
         uncertain: 'Resultado incerto · aguarde a verificação antes de reenviar',
     };
     const liveStates = new Set(['accepted', 'queued', 'pending', 'running', 'active', 'uncertain']);
-    const activityLabels = { commentary: 'Comentário do agente', reasoning_summary: 'Resumo público do raciocínio' };
     const conversations = new Map();
     const cataloguePageSize = 30;
     let catalogueIds = new Set();
@@ -185,8 +185,14 @@ export function initializeChat(chat) {
         const archiveChanged = thread.record?.archived !== record.archived;
         const lifecycleChanged = archiveChanged || thread.record?.sync_pending !== record.sync_pending;
         thread.record = record;
-        if (activityChanged && record.show_activity !== true) {
-            for (const message of thread.messages.values()) delete message.activity;
+        if (activityChanged) {
+            thread.reloadComments = record.show_activity && thread.messages.size > 0;
+            if (!record.show_activity) {
+                for (const message of thread.messages.values()) {
+                    delete message.activity;
+                    delete message.activity_before;
+                }
+            }
         }
         thread.title = record.title || 'Nova conversa';
         if (thread === active) title.textContent = thread.title;
@@ -359,10 +365,15 @@ export function initializeChat(chat) {
             let entry = thread.messageNodes.get(item.id);
             if (!entry) {
                 const node = clone(`[data-chat-message-template='${role}']`);
-                node.dataset.chatSequence = item.sequence;
+                const turn = role === 'user' ? document.createElement('div') : node;
+                if (turn !== node) {
+                    turn.className = 'chat-turn';
+                    turn.append(node);
+                }
+                turn.dataset.chatSequence = item.sequence;
                 const recover = node.querySelector('[data-chat-message-retry]');
                 if (recover) recover.dataset.chatMessageRetry = item.id;
-                entry = { node, recover };
+                entry = { node, turn, recover };
                 thread.messageNodes.set(item.id, entry);
             }
             if (entry.previousTime !== previousTime || entry.item?.created_at !== item.created_at) {
@@ -389,18 +400,19 @@ export function initializeChat(chat) {
                 entry.item = item;
             }
             if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
-            const activity = publicActivity(thread, item);
-            if (entry.activity !== activity) {
-                const panel = entry.node.querySelector('[data-chat-message-activity]');
-                if (panel) {
-                    panel.hidden = !activity;
-                    panel.querySelector('[data-chat-activity-kind]').textContent = activity ? activityLabels[activity.kind] : '';
-                    panel.querySelector('[data-chat-activity-text]').textContent = activity?.text ?? '';
+            if (thread.record.show_activity && item.activity?.length) {
+                if (!entry.comments) {
+                    entry.comments = createCommentPanel(clone('[data-chat-activity-template]'), codeTemplate, placeChildren,
+                        (before) => loadEarlierComments(thread, item.id, before));
+                    entry.turn.append(entry.comments.node);
                 }
-                entry.activity = activity;
+                entry.comments.update(item);
+            } else if (entry.comments) {
+                entry.comments.node.remove();
+                delete entry.comments;
             }
             if (entry.day) rendered.push(entry.day);
-            rendered.push(entry.node);
+            rendered.push(entry.turn);
             previousTime = item.created_at;
         }
         if (!rendered.length) {
@@ -447,23 +459,23 @@ export function initializeChat(chat) {
             && Number.isSafeInteger(message.sequence) && ['user', 'assistant'].includes(message.role);
     }
 
-    function publicActivity(thread, message) {
-        const activity = message.activity;
-        return thread.record.show_activity === true && message.role === 'user' && ['running', 'active'].includes(message.state)
-            && activity && Object.hasOwn(activityLabels, activity.kind) && typeof activity.text === 'string'
-            && activity.text.trim() && Number.isFinite(activity.updated_at) ? activity : null;
+    async function loadEarlierComments(thread, messageId, before) {
+        const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(messageId)}?activity_before=${before}`);
+        if (thread.deleted || !thread.record.show_activity) return;
+        const merged = prependCommentPage(thread.messages.get(messageId), message, before);
+        if (!merged) return;
+        thread.messages.set(messageId, merged);
+        if (thread === active) renderHistory(thread, 'preserve');
     }
 
     function mergeMessage(thread, message) {
         if (!validMessage(message)) return false;
-        if (message.activity && !publicActivity(thread, message)) delete message.activity;
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
         const attachmentsChanged = !sameAttachments(previous?.attachments, message.attachments);
+        const commentsChanged = mergeCommentWindow(message, previous, thread.record.show_activity);
         if (previous?.state === message.state && previous?.text === message.text
-            && previous?.failure_code === message.failure_code && !attachmentsChanged
-            && previous?.activity?.kind === message.activity?.kind && previous?.activity?.text === message.activity?.text
-            && previous?.activity?.updated_at === message.activity?.updated_at) return false;
+            && previous?.failure_code === message.failure_code && !attachmentsChanged && !commentsChanged) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);
         return true;
@@ -497,11 +509,15 @@ export function initializeChat(chat) {
     async function refreshHistory(thread) {
         if (!thread || thread.deleted || thread.loading || thread.sending || thread.mutating) return;
         const metadataOnly = thread.readingOlder;
-        if (metadataOnly && !thread.record.sync_pending && !thread.recheckLifecycle) return;
+        if (metadataOnly && !thread.record.sync_pending && !thread.recheckLifecycle && !thread.reloadComments) return;
         thread.loading = true;
         const opening = !thread.loaded;
         let changed = opening;
         try {
+            if (thread.reloadComments) {
+                await reloadVisibleComments(thread);
+                if (thread.deleted) return;
+            }
             const after = opening ? '' : `?after=${thread.nextCursor}`;
             let page = thread.prefetched ?? await request(`${endpoint(thread)}${after}`);
             thread.prefetched = null;
@@ -553,6 +569,30 @@ export function initializeChat(chat) {
             thread.loading = false;
             if (thread === active) syncControls();
         }
+    }
+
+    // O cursor de mensagens novas não inclui turnos já concluídos quando a preferência é reativada.
+    async function reloadVisibleComments(thread) {
+        let first = Infinity;
+        let last = 0;
+        for (const message of thread.messages.values()) {
+            first = Math.min(first, message.sequence);
+            last = Math.max(last, message.sequence);
+        }
+        let cursor = first - 1;
+        while (!thread.deleted && thread.reloadComments && cursor < last) {
+            const page = await request(`${endpoint(thread)}?after=${cursor}`);
+            if (!thread.reloadComments || thread.deleted) return;
+            if (page.conversation?.id === thread.id) register(page.conversation);
+            let changed = false;
+            for (const message of page.messages) {
+                if (thread.messages.has(message.id)) changed = mergeMessage(thread, message) || changed;
+            }
+            if (changed && thread === active) renderHistory(thread, 'preserve');
+            if (page.next_cursor <= cursor) break;
+            cursor = page.next_cursor;
+        }
+        thread.reloadComments = false;
     }
 
     function clearHistoryWindow(thread) {
@@ -849,7 +889,7 @@ export function initializeChat(chat) {
         const visible = thread.record.show_activity !== true;
         try {
             await updateConversation(thread, { show_activity: visible });
-            if (thread === active) notify(visible ? 'Atividade do agente visível.' : 'Atividade do agente oculta.');
+            if (thread === active) notify(visible ? 'Comentários do agente visíveis.' : 'Comentários do agente ocultos.');
         } catch (error) {
             if (thread === active) setFeedback(error.code === 'revision_conflict'
                 ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error), 'preferences', true);

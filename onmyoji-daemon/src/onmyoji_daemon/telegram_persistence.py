@@ -23,11 +23,11 @@ from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
-    migrate_web_execution_preferences, migrate_web_lifecycle,
+    migrate_web_activity, migrate_web_execution_preferences, migrate_web_lifecycle,
 )
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -123,8 +123,11 @@ class GatewayStore:
                 migrate_web_lifecycle(self.db)
                 migrate_telegram_thread_lifecycle(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (10,?)", (time.time(),))
-            migrate_web_attachments(self.db)
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (11,?)", (time.time(),))
+            if version <= 10:
+                migrate_web_attachments(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (11,?)", (time.time(),))
+            migrate_web_activity(self.db)
+            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (12,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -433,8 +436,8 @@ class GatewayStore:
                     limit: int = 50) -> dict[str, Any]:
         return self.web.history(owner, conversation, after=after, before=before, limit=limit)
 
-    def web_message(self, owner: str, conversation: str, message: str) -> dict[str, Any]:
-        return self.web.message(owner, conversation, message)
+    def web_message(self, owner: str, conversation: str, message: str, *, activity_before: int | None = None) -> dict[str, Any]:
+        return self.web.message(owner, conversation, message, activity_before=activity_before)
 
     def web_submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int = 50,
                    global_limit: int = 1024, resolve_options: ExecutionOptions | None = None,
