@@ -278,7 +278,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         if (!target) return;
         const { catalog, model, loading, saving } = target;
         const models = catalog?.available ? catalog.models : [];
-        const defaults = catalog?.defaults;
+        const defaults = target.thread.record.execution_defaults ?? catalog?.defaults;
         const selectedModel = models.find(({ id }) => id === (model || defaults?.model));
         const efforts = selectedModel?.reasoning_efforts ?? [];
         if (resetEffort && !efforts.includes(target.effort)) target.effort = '';

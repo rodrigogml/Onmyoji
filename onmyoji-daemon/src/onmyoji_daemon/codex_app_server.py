@@ -138,6 +138,7 @@ class CodexAppServer:
         self.event_handler = self.request_event_handler = None
         self.last_error: str | None = None
         self.process_epoch: str | None = None
+        self.launch_executable: str | None = None
         self.state = "stopped"
         self._runtime: _Runtime | None = None
         self._runtimes: dict[str, _Runtime] = {}
@@ -231,6 +232,7 @@ class CodexAppServer:
                                [queue.Queue(maxsize=size) for size in lane_sizes], queue.Queue(maxsize=self.request_limit))
             with self._lifecycle:
                 self._runtime, self.process, self.process_epoch = runtime, process, runtime.epoch
+                self.launch_executable = command[0]
                 self._runtimes[runtime.epoch] = runtime
                 while len(self._runtimes) > 8:
                     self._runtimes.pop(next(iter(self._runtimes)))

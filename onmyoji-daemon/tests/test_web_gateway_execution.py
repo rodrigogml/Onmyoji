@@ -409,6 +409,30 @@ def test_web_does_not_downgrade_saved_choices_when_catalogue_is_unavailable(web_
     assert len(app.calls) == 3
 
 
+def test_new_web_conversation_uses_saved_defaults_without_changing_existing_conversation(web_gateway):
+    gateway, app = web_gateway
+    owner = "e" * 64
+    previous = gateway.store.web_create(owner, "Antes da configuração")
+    with gateway.store.lock:
+        gateway.store.capture_conversation_defaults(gateway.settings.model, gateway.settings.effort)
+        gateway.apply_codex_defaults("no-effort", "")
+    assert (gateway.settings.model, gateway.settings.effort) == ("no-effort", "")
+    current = gateway.store.web_create(owner, "Depois da configuração", defaults=(gateway.settings.model, gateway.settings.effort))
+    assert current["model"] is None and current["reasoning_effort"] is None
+
+    options = _ExecutionOptions(gateway)
+    for index, conversation in enumerate((previous, current)):
+        identifier = conversation["id"]
+        options.resolve_for(lambda resolve: gateway.store.web_submit(
+            owner, identifier, str(index) * 16, "Executar", resolve_options=resolve,
+        ))
+        gateway._wake_worker("web:" + identifier)
+        wait_idle(gateway)
+
+    turns = [params for method, params in app.calls if method == "turn/start"]
+    assert [(turn["model"], turn.get("effort")) for turn in turns] == [("probe", "medium"), ("no-effort", None)]
+
+
 def test_web_activity_admits_only_correlated_public_items_while_running(web_gateway):
     gateway, app = web_gateway
     owner = "f" * 64

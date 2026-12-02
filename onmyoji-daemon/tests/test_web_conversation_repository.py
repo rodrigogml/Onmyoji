@@ -84,8 +84,9 @@ def remove_v11_schema(db):
 
 
 def remove_v12_schema(db):
-    db.execute("DELETE FROM gateway_schema_migrations WHERE version=15")
-    db.execute("DELETE FROM gateway_schema_migrations WHERE version=14")
+    for name in ("initial_model", "initial_effort"):
+        db.execute(f"ALTER TABLE conversations DROP COLUMN {name}")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version>=14")
     db.execute("DROP INDEX web_voice_pending")
     db.execute("ALTER TABLE web_messages DROP COLUMN voice_state")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=13")

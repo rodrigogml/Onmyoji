@@ -33,7 +33,8 @@ def dispatch(gateway) -> None:
                     # A prioridade é decidida depois da capacidade, sob o mutex
                     # do enqueue, nunca a partir de um snapshot anterior à espera.
                     with gateway.database_lock:
-                        for destination in gateway.store.candidates():
+                        candidates = () if gateway._codex_switch_pending(gateway.app_server) else gateway.store.candidates()
+                        for destination in candidates:
                             if destination in active or gateway.store.blocked(destination):
                                 continue
                             generation = gateway._generation(destination)
@@ -44,10 +45,10 @@ def dispatch(gateway) -> None:
                             identifier = gateway.store.reserve(destination, generation, item["id"], gateway.settings.turn_timeout)
                             slot = ConversationExecution(identifier, destination, generation, item)
                             slot.budget_reserved = True
+                            with gateway.app_server_lock:
+                                gateway._slots[destination] = slot
                             break
                     if slot:
-                        with gateway.app_server_lock:
-                            gateway._slots[destination] = slot
                         active[destination] = slot
                         threading.Thread(target=gateway._execute_inbox, args=(slot,), daemon=True).start()
                         admitted = True

@@ -1,5 +1,13 @@
 # Guia da interface Web
 
+## Codex CLI
+
+Em **Codex CLI**, o painel **Estado atual** mostra o workspace da instância e as políticas de execução. Com o Gateway em execução, use **Procurar** no painel de configuração do executável. No Windows, a pesquisa percorre os discos locais fixos acessíveis ao serviço. A lista inclui instalações que respondem à consulta de versão e que já são reconhecidas pela instância ou têm assinatura válida da OpenAI. Selecione uma instalação, confira o caminho e a versão e confirme a troca em **Salvar**.
+
+O painel de padrões consulta `model/list` no App Server do executável configurado. Cada modelo oferece seus próprios esforços de raciocínio. A opção **Padrão do Codex** usa a escolha anunciada pelo executável. Ao trocar de binário, o painel mantém as escolhas compatíveis e usa os padrões anunciados para as opções que deixaram de existir.
+
+Os padrões salvos valem para novas conversas. Cada conversa mantém sua própria configuração de execução e continua permitindo ajustes nos controles de conversa. Se o App Server estiver ocupado durante a troca do executável, ele adota a seleção assim que puder encerrar o processo atual com segurança.
+
 ## Componentes de tela
 
 Os componentes de `webui/src/view-components.php` estão disponíveis nas telas e nos fragmentos renderizados por `view.php`. Use os nomes do catálogo de ícones. A escala responsiva, a tipografia, o espaçamento, as bordas e o foco usam os estilos compartilhados do portal.

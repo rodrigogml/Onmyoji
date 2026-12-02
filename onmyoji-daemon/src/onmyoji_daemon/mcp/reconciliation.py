@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Iterator, Protocol
+from typing import Callable, Iterator, Protocol
 
 from ..config_publication import write_instance_text
 
@@ -72,6 +72,15 @@ class McpReconciliation:
         """Solicita que a próxima abertura segura do Codex atualize o MCP."""
         with self._lock():
             self._write(True)
+
+    @contextmanager
+    def configuration_update(self) -> Iterator[Callable[[], None]]:
+        """Protege a leitura e a publicação de config.toml contra a reconciliação.
+
+        A operação fornecida ao chamador marca a pendência sob o mesmo lock.
+        """
+        with self._lock():
+            yield lambda: self._write(True)
 
     def mark_synchronized(self) -> None:
         """Registra que uma ação explícita já deixou o registro consistente."""

@@ -219,3 +219,59 @@ def test_active_turn_and_steering_defer_all_resources_until_terminal(resource_ga
     assert sum(method == "turn/start" for method, _ in lab.client.calls) == 1
     with lab.gateway.database_lock:
         assert lab.gateway.database.execute("SELECT codex_thread_id FROM conversations WHERE chat_id='9'").fetchone() == (thread,)
+
+
+def test_saved_executable_waits_for_active_turn_before_opening_new_web_conversation(resource_gateway, monkeypatch):
+    lab = resource_gateway
+    gateway, client = lab.gateway, lab.client
+    gateway.work = threading.BoundedSemaphore(2)
+    client.launch_executable = "fixture-codex"
+    records = []
+    monkeypatch.setattr(telegram_execution, "record_process", lambda _store, _root, executable, _client: records.append(executable))
+    monkeypatch.setattr(telegram_execution, "mcp_reconciliation_pending", lambda _root: False)
+
+    start = client.start
+
+    def start_with_saved_executable():
+        if not client.running():
+            client.launch_executable = telegram_execution.CodexLaunch.from_system(gateway.settings.root).executable
+        start()
+
+    monkeypatch.setattr(client, "start", start_with_saved_executable)
+    gateway._receive_update(incoming(1, "Inicie o turno atual"))
+    first = client.wait_calls("turn/start")[0]
+    assert client.turn_ready.wait(2)
+    with gateway.app_server_lock:
+        previous = gateway._slots["9"]
+
+    pending = threading.Event()
+    switch_pending = gateway._codex_switch_pending
+
+    def observe_switch(runtime):
+        result = switch_pending(runtime)
+        if result:
+            pending.set()
+        return result
+
+    monkeypatch.setattr(gateway, "_codex_switch_pending", observe_switch)
+    config = gateway.settings.root / "configs" / "onmyoji-system.toml"
+    owner = "c" * 64
+    with gateway.store.lock:
+        config.write_text(config.read_text(encoding="utf-8").replace("fixture-codex", "new-codex"), encoding="utf-8")
+        conversation = gateway.store.web_create(owner)["id"]
+        gateway.store.web_submit(owner, conversation, "1" * 16, "Comece com o Codex selecionado")
+    gateway._wake_worker("web:" + conversation)
+    assert pending.wait(2)
+    assert gateway._app_client() is client
+    assert client.stops == 0 and records == ["fixture-codex"]
+    with gateway.app_server_lock:
+        assert "web:" + conversation not in gateway._slots
+
+    client.complete(first["threadId"])
+    assert previous.done.wait(3)
+    gateway._app_client()
+    second = client.wait_calls("turn/start", count=2)[1]
+    assert second["threadId"] == "new-thread"
+    assert client.stops == client.starts == 1
+    assert records == ["fixture-codex", "new-codex"]
+    client.complete(second["threadId"])

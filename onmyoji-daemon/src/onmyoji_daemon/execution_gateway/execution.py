@@ -1334,13 +1334,25 @@ class ExecutionGateway(ExecutionRecovery):
         if retained is not None:
             self.work.release()
 
+    def _codex_switch_pending(self, client: CodexAppServer | None) -> bool:
+        """Mantém novos turnos na fila até a troca do processo em uso."""
+        opened = getattr(client, "launch_executable", None)
+        if not opened or not client.running():
+            return False
+        try:
+            launch = CodexLaunch.from_system(self.settings.root)
+            return opened != getattr(launch, "executable", opened)
+        except CodexExecutionError:
+            return False
+
     def _app_client(self) -> CodexAppServer:
         with self._client_start_lock:
             if self.stop_event.is_set():
                 raise CodexProtocolError("O Gateway de execução está encerrando.", kind="not_sent")
             existing = self.app_server
             if not existing or not existing.running():
-                recovered = recover_process(self.store, self.settings.root, self.settings.executable)
+                executable = getattr(existing, "launch_executable", None) or self.settings.executable
+                recovered = recover_process(self.store, self.settings.root, executable)
                 if recovered.process_epoch and recovered.action in {"gone", "terminated", "identity_mismatch"}:
                     drain = getattr(existing, "wait_events", None) if existing else None
                     if callable(drain):
@@ -1359,11 +1371,13 @@ class ExecutionGateway(ExecutionRecovery):
                         changed = bool(launch.synchronize_shikigami_agents()) or changed
                 except CodexExecutionError as error:
                     raise CodexProtocolError(str(error)) from error
-                if client and client.running() and not getattr(client, "busy", False) and (changed or mcp_reconciliation_pending(self.settings.root)):
+                opened = getattr(client, "launch_executable", None)
+                executable_changed = bool(opened and opened != getattr(launch, "executable", opened))
+                if client and client.running() and not getattr(client, "busy", False) and (executable_changed or changed or mcp_reconciliation_pending(self.settings.root)):
                     client.stop()
                     self._mark_process_stopped(str(getattr(client, "process_epoch", "")))
-                    recover_process(self.store, self.settings.root, self.settings.executable)
-                    self._diagnostic("app_server.restarted", reason="resources_changed")
+                    recover_process(self.store, self.settings.root, opened or self.settings.executable)
+                    self._diagnostic("app_server.restarted", reason="executable_changed" if executable_changed else "resources_changed")
             if not client:
                 client = CodexAppServer(self.settings, notification_methods=_APP_NOTIFICATION_METHODS)
                 self.app_server = client
@@ -1376,14 +1390,15 @@ class ExecutionGateway(ExecutionRecovery):
                 client.stop()
                 raise CodexProtocolError("O Gateway de execução está encerrando.", kind="not_sent")
             epoch = str(getattr(client, "process_epoch", "legacy"))
+            executable = getattr(client, "launch_executable", None) or self.settings.executable
             if epoch != self._recorded_process_epoch:
                 try:
-                    record_process(self.store, self.settings.root, self.settings.executable, client)
+                    record_process(self.store, self.settings.root, executable, client)
                 except ProcessRecoveryError:
                     client.stop()
                     raise
                 self._recorded_process_epoch = epoch
-            self.capabilities = CapabilitySet.from_instance(self.settings.root, self.settings.executable, self.settings.project)
+            self.capabilities = CapabilitySet.from_instance(self.settings.root, executable, self.settings.project)
             self.last_app_activity = time.monotonic()
             return client
 
@@ -1395,7 +1410,7 @@ class ExecutionGateway(ExecutionRecovery):
                 with self.app_server_lock:
                     safe = not self.app_turns and not any(not slot.done.is_set() for slot in self._slots.values())
                     client = self.app_server
-                if client and client.running() and safe and not getattr(client, "busy", False) and not self._login_pending() and not self._has_uncertain_runtime() and not self.related_work.has_pending(str(getattr(client, "process_epoch", ""))) and (mcp_reconciliation_pending(self.settings.root) or time.monotonic() - self.last_app_activity >= self.settings.app_server_idle_seconds):
+                if client and client.running() and safe and not getattr(client, "busy", False) and not self._login_pending() and not self._has_uncertain_runtime() and not self.related_work.has_pending(str(getattr(client, "process_epoch", ""))) and (self._codex_switch_pending(client) or mcp_reconciliation_pending(self.settings.root) or time.monotonic() - self.last_app_activity >= self.settings.app_server_idle_seconds):
                     client.stop(); self._mark_process_stopped(str(getattr(client, "process_epoch", ""))); self.last_app_activity = time.monotonic()
             finally:
                 self._client_start_lock.release()
@@ -1433,7 +1448,11 @@ class ExecutionGateway(ExecutionRecovery):
                     self._redact_deleted_telegram_thread(conversation, generation)
                 else:
                     self.database.execute("DELETE FROM telegram_external_messages WHERE conversation_id=?", (conversation,))
-                self.database.execute("UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,instruction_baseline_hash=NULL,owner_model=NULL,owner_effort=NULL,context_compaction_message_count=0,share_thoughts=?,delete_thoughts=?,updated_at=? WHERE chat_id=?", (self.settings.default_share_thoughts, self.settings.default_delete_thoughts, time.time(), conversation))
+                self.database.execute("""UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,
+                    instruction_baseline_hash=NULL,owner_model=NULL,owner_effort=NULL,context_compaction_message_count=0,
+                    initial_model=?,initial_effort=?,share_thoughts=?,delete_thoughts=?,updated_at=? WHERE chat_id=?""",
+                    (self.settings.model, self.settings.effort, self.settings.default_share_thoughts, self.settings.default_delete_thoughts,
+                     time.time(), conversation))
         if old or conversation in self._slots:
             self._generation_cleanup.add((conversation, generation))
         else:

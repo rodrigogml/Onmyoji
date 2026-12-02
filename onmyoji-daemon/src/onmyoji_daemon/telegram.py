@@ -183,7 +183,7 @@ class Settings:
                         raise ValueError("TOTP habilitado exige senhas real e falsa existentes no vault MCP.")
             except CredentialError as error:
                 raise ValueError("Não foi possível validar as senhas TOTP no vault MCP.") from error
-        value = cls(root, data_dir, profile, entry, project, str(system.get("executable") or "codex"), str(system.get("model") or ""), str(system.get("model_reasoning_effort") or "medium"), str(system.get("sandbox_mode") or "workspace-write"), str(system.get("approval_policy") or "never"), int(telegram.get("poll_timeout_seconds") or 30), int(agent.get("turn_timeout_seconds") or 900), max(1, int(agent.get("max_parallel_conversations") or 1)), str(instructions.get("shikigami_file") or "instructions.md"), bool(instructions.get("enabled", True)), bool(app_server.get("enabled", False)), idle, per_file, batch, max(1, pending), retained, output_bytes, output_count, context_messages, context_age, context_bytes, compact_interval, enabled, voice_profile, str(voice.get("language") or ""), str(voice.get("voice") or ""), float(voice.get("speed") or 1.0), voice_format, voice_text, auto_off, bool(voice.get("fallback_to_text", True)), outbound_media, bool(totp.get("enabled", False)), bool(telegram.get("default_share_thoughts", True)), bool(telegram.get("default_delete_thoughts", True)))
+        value = cls(root, data_dir, profile, entry, project, str(system.get("executable") or "codex"), str(system.get("model") or ""), str(system.get("model_reasoning_effort", "medium") or ""), str(system.get("sandbox_mode") or "workspace-write"), str(system.get("approval_policy") or "never"), int(telegram.get("poll_timeout_seconds") or 30), int(agent.get("turn_timeout_seconds") or 900), max(1, int(agent.get("max_parallel_conversations") or 1)), str(instructions.get("shikigami_file") or "instructions.md"), bool(instructions.get("enabled", True)), bool(app_server.get("enabled", False)), idle, per_file, batch, max(1, pending), retained, output_bytes, output_count, context_messages, context_age, context_bytes, compact_interval, enabled, voice_profile, str(voice.get("language") or ""), str(voice.get("voice") or ""), float(voice.get("speed") or 1.0), voice_format, voice_text, auto_off, bool(voice.get("fallback_to_text", True)), outbound_media, bool(totp.get("enabled", False)), bool(telegram.get("default_share_thoughts", True)), bool(telegram.get("default_delete_thoughts", True)))
         user_roles_enabled = telegram.get("user_roles_enabled", False)
         if type(user_roles_enabled) is not bool:
             raise ValueError("user_roles_enabled deve ser booleano.")
@@ -1991,23 +1991,37 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._record_error(f"Não foi possível excluir a mensagem de comando: {error}")
 
 
+    def apply_codex_defaults(self, model: str, effort: str) -> None:
+        """Aplica padrões já publicados às novas conversas do Gateway residente."""
+        self.settings = replace(self.settings, model=model, effort=effort)
+
     def _conversation_settings(self, chat_id: int) -> dict[str, Any]:
         with self.database_lock:
-            self.database.execute("INSERT OR IGNORE INTO conversations(chat_id, updated_at, share_thoughts, delete_thoughts) VALUES (?, ?, ?, ?)", (str(chat_id), time.time(), self.settings.default_share_thoughts, self.settings.default_delete_thoughts)); self.database.commit()
-            row = self.database.execute("SELECT share_thoughts, delete_thoughts, reply_mode, voice_expires_at, owner_model, owner_effort FROM conversations WHERE chat_id=?", (str(chat_id),)).fetchone()
-        share, delete, mode, expires, model, effort = row or (True, True, "text", None, None, None)
+            with self.database:
+                self.database.execute("INSERT OR IGNORE INTO conversations(chat_id, updated_at, share_thoughts, delete_thoughts) VALUES (?, ?, ?, ?)", (str(chat_id), time.time(), self.settings.default_share_thoughts, self.settings.default_delete_thoughts))
+                share, delete, mode, expires, model, effort, initial_model, initial_effort = self.database.execute(
+                    """SELECT share_thoughts,delete_thoughts,reply_mode,voice_expires_at,owner_model,owner_effort,
+                       initial_model,initial_effort FROM conversations WHERE chat_id=?""", (str(chat_id),),
+                ).fetchone()
+                if initial_model is None:
+                    initial_model, initial_effort = self.settings.model, self.settings.effort
+                    self.database.execute(
+                        "UPDATE conversations SET initial_model=?,initial_effort=? WHERE chat_id=?",
+                        (initial_model, initial_effort, str(chat_id)),
+                    )
         return {"share_thoughts": bool(share), "delete_thoughts": bool(delete), "reply_mode": mode or "text",
-                "voice_expires_at": expires, "owner_model": model or "", "owner_effort": effort}
+                "voice_expires_at": expires, "owner_model": model or "", "owner_effort": effort,
+                "initial_model": initial_model, "initial_effort": initial_effort}
 
     def _execution_preferences(self, chat_id: int) -> tuple[str, str]:
         settings = self._conversation_settings(chat_id)
-        model = settings["owner_model"] or self.settings.model
-        effort = self.settings.effort if settings["owner_effort"] is None else settings["owner_effort"]
+        model = settings["owner_model"] or settings["initial_model"]
+        effort = settings["initial_effort"] if settings["owner_effort"] is None else settings["owner_effort"]
         return model, effort
 
     def _config_execution_choices(self, session: dict[str, Any], settings: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Seleciona os esforços que o Codex anunciou para o modelo vigente."""
-        model = settings["owner_model"] or self.settings.model
+        model = settings["owner_model"] or settings["initial_model"]
         return session.get("models", ()), session.get("efforts_by_model", {}).get(model, ())
 
     def _execution_model_catalog(self, *, timeout: float = 25) -> dict[str, tuple[tuple[str, ...], str]]:
@@ -2054,8 +2068,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise DeliverySuppressed("O controle pertence a uma geração encerrada.")
         models, efforts = self._config_execution_choices(session, settings)
         effective = dict(settings)
-        effective["owner_model"] = settings["owner_model"] or self.settings.model
-        effective["owner_effort"] = self.settings.effort if settings["owner_effort"] is None else settings["owner_effort"]
+        effective["owner_model"] = settings["owner_model"] or settings["initial_model"]
+        effective["owner_effort"] = settings["initial_effort"] if settings["owner_effort"] is None else settings["owner_effort"]
         if page == "efforts":
             session["effort_model"] = effective["owner_model"]
         text, keyboard = self._config_keyboard(token, effective, page, self.settings.voice_enabled, models, efforts,
@@ -2238,13 +2252,13 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                     choice = choices[index]
                     if field == "model":
                         compatible = session["efforts_by_model"][choice]
-                        effort = settings["owner_effort"] or self.settings.effort
+                        effort = settings["owner_effort"] or settings["initial_effort"]
                         if effort not in compatible:
                             effort = session["default_efforts_by_model"][choice]
                         mutate("UPDATE conversations SET owner_model=?,owner_effort=?,updated_at=? WHERE chat_id=?",
                                (choice, effort, time.time(), str(chat_id)))
                     else:
-                        model = settings["owner_model"] or self.settings.model
+                        model = settings["owner_model"] or settings["initial_model"]
                         if raw_index and model != session.get("effort_model"):
                             raise ValueError("O modelo foi alterado. Reabra a seleção de raciocínio.")
                         mutate("UPDATE conversations SET owner_effort=?,updated_at=? WHERE chat_id=? AND COALESCE(owner_model,'')=?",

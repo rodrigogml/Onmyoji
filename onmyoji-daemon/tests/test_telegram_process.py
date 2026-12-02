@@ -218,6 +218,45 @@ def test_changed_configured_executable_blocks_without_terminating(native_fixture
     assert fixture.terminated == [] and checkpoint(fixture.store)["state"] == "active"
 
 
+def test_recovery_accepts_a_published_replacement_for_the_same_native_process(native_fixture):
+    fixture = native_fixture
+    previous = fixture.root / "published.exe"
+    previous.write_bytes(b"published executable")
+    replacement = fixture.root / "replacement.exe"
+    replacement.write_bytes(b"validated replacement")
+    unrelated = fixture.root / "unrelated.exe"
+    unrelated.write_bytes(b"unrelated executable")
+    lifecycle.record_process(fixture.store, fixture.root, str(fixture.binary), fixture.client)
+
+    with lifecycle.authorize_executable_switch(fixture.store, fixture.root, str(fixture.binary), str(previous)):
+        pass
+    with lifecycle.authorize_executable_switch(fixture.store, fixture.root, str(previous), str(replacement)):
+        lifecycle.record_process(fixture.store, fixture.root, str(fixture.binary), fixture.client)
+        with pytest.raises(lifecycle.ProcessRecoveryError, match="process_executable_changed"):
+            lifecycle.recover_process(fixture.store, fixture.root, str(unrelated))
+
+    assert not fixture.terminated
+    assert lifecycle.recover_process(fixture.store, fixture.root, str(replacement)).action == "terminated"
+    assert fixture.terminated == [424242]
+
+
+def test_failed_executable_publication_restores_previous_checkpoint(native_fixture):
+    fixture = native_fixture
+    replacement = fixture.root / "failed-replacement.exe"
+    replacement.write_bytes(b"validated replacement")
+    lifecycle.record_process(fixture.store, fixture.root, str(fixture.binary), fixture.client)
+    previous = checkpoint(fixture.store)
+
+    with pytest.raises(RuntimeError, match="Falha na publicação"):
+        with lifecycle.authorize_executable_switch(fixture.store, fixture.root, str(fixture.binary), str(replacement)):
+            raise RuntimeError("Falha na publicação")
+
+    assert checkpoint(fixture.store) == previous
+    with pytest.raises(lifecycle.ProcessRecoveryError, match="process_executable_changed"):
+        lifecycle.recover_process(fixture.store, fixture.root, str(replacement))
+    assert not fixture.terminated
+
+
 def test_inaccessible_native_identity_blocks_and_retains_checkpoint(native_fixture, monkeypatch):
     fixture = native_fixture
     lifecycle.record_process(fixture.store, fixture.root, str(fixture.binary), fixture.client)

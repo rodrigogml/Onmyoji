@@ -15,10 +15,12 @@ import time
 import tomllib
 from urllib.parse import parse_qs, quote, urlsplit
 
+from ..codex_cli_configuration import CodexCliConfigurationError
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..config_publication import write_instance_text
 from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
 from .audio import AUDIO_SUFFIXES
+from .codex_configuration import WebCodexConfiguration
 from .repository import WebConversationError
 from .usage import WebCodexUsage
 from .voice import WebVoiceReplies
@@ -34,6 +36,7 @@ MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
 USAGE_PATH = "/api/codex/usage"
+CODEX_SETTINGS_PATH = "/api/codex/settings"
 _OPTIONS_WAIT = 0.9
 _OPTIONS_TTL = 30
 _OPTIONS_FAILURE_TTL = 4
@@ -162,30 +165,34 @@ class _ExecutionOptions:
             result["loading"] = True
         return result
 
-    def _resolver(self, catalogue, *, may_fetch):
-        settings = self.gateway.settings
+    def _resolver(self, catalogue, *, may_fetch, defaults=None):
+        if defaults is None:
+            settings = self.gateway.settings
+            defaults = (settings.model, settings.effort)
+        default_model, default_effort = defaults
 
         def resolve(model, reasoning_effort):
             if model is None and reasoning_effort is None:
-                return settings.model, settings.effort
+                return defaults
             with self.lock:
                 current = catalogue is not None and catalogue is self.catalogue and self._current()
             if not current:
                 if may_fetch:
                     raise _CatalogueRequired
                 raise WebConversationError("execution_options_unavailable", "O catálogo de execução está indisponível.")
-            selected = model if model is not None else settings.model
+            selected = model if model is not None else default_model
             if selected not in catalogue:
                 raise WebConversationError("invalid_execution_preferences", "O modelo selecionado não está disponível.")
             efforts, default = catalogue[selected]
             if reasoning_effort is not None and reasoning_effort not in efforts:
                 raise WebConversationError("invalid_execution_preferences", "O esforço não é compatível com o modelo selecionado.")
             if reasoning_effort is None:
-                reasoning_effort = settings.effort if settings.effort in efforts else default
+                reasoning_effort = default_effort if default_effort in efforts else default
             return selected, reasoning_effort
 
-        resolve.defaults = (settings.model, settings.effort)
+        resolve.defaults = defaults
         resolve.model_defaults = catalogue or {}
+        resolve.for_defaults = lambda model, effort: self._resolver(catalogue, may_fetch=may_fetch, defaults=(model, effort))
         return resolve
 
     def resolve_for(self, operation):
@@ -207,6 +214,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
         self.usage = WebCodexUsage(gateway)
+        self.codex_configuration = WebCodexConfiguration(gateway)
         self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
@@ -389,6 +397,19 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
     def _dispatch(self, owner, path, query):
+        if path == CODEX_SETTINGS_PATH:
+            if query:
+                raise ValueError
+            configuration = self.server.codex_configuration
+            if self.command == "GET":
+                return 200, configuration.public()
+            fields = self._json()
+            status, result = configuration.execute(fields)
+            if fields["action"] in ("save_executable", "save_defaults"):
+                self.server.options.invalidate()
+                if fields["action"] == "save_executable":
+                    self.server.usage.invalidate()
+            return status, result
         if path == USAGE_PATH:
             if query:
                 raise ValueError
@@ -415,7 +436,9 @@ class _Handler(BaseHTTPRequestHandler):
             fields = self._json()
             if fields.keys() - {"title"} or "title" in fields and not isinstance(fields["title"], str):
                 raise ValueError
-            return 201, {"conversation": store.web_create(owner, **fields)}
+            with store.lock:
+                settings = gateway.settings
+                return 201, {"conversation": store.web_create(owner, defaults=(settings.model, settings.effort), **fields)}
         fork = FORK_PATH.fullmatch(path)
         if fork:
             if query:
@@ -516,7 +539,7 @@ class _Handler(BaseHTTPRequestHandler):
             if (target.scheme or target.netloc or target.fragment or len(target.query) > MAX_QUERY
                     or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
-            if not self.server.conversations_enabled and target.path != USAGE_PATH:
+            if not self.server.conversations_enabled and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH):
                 self._error(404, "not_found")
                 return
             allowed = None
@@ -525,7 +548,7 @@ class _Handler(BaseHTTPRequestHandler):
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif FORK_PATH.fullmatch(target.path):
                 allowed = "POST"
-            elif target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path in (OPTIONS_PATH, USAGE_PATH):
                 allowed = "GET"
@@ -544,6 +567,14 @@ class _Handler(BaseHTTPRequestHandler):
             if isinstance(result, _AttachmentDownload):
                 self._send_download(result)
                 return
+        except CodexCliConfigurationError as error:
+            if error.code in {"revision_conflict", "discovery_required", "configuration_busy"}:
+                status = 409
+            elif error.code in {"invalid_executable", "invalid_execution_preferences"}:
+                status = 400
+            else:
+                status = 503
+            result = {"error": {"code": error.code, "message": str(error)}}
         except WebConversationError as error:
             status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
             if error.code == "revision_conflict":
@@ -702,10 +733,10 @@ def start_web_conversations(gateway):
             gateway._diagnostic("web.unavailable", reason="app_server_disabled")
 
         admin = root / ADMIN_CONFIGURATION
-        usage = app_server and admin.is_file() and admin.resolve() == admin
+        admin_panel = admin.is_file() and admin.resolve() == admin
         maintenance = not conversations and (gateway.store.web.attachments.maintenance_pending()
                                              or (app_server and gateway.store.web.thread_operations_pending()))
-        if conversations or usage:
+        if conversations or admin_panel:
             server = WebConversationsServer(gateway, conversations_enabled=conversations, maintenance_pending=maintenance)
             server.start()
             return server

@@ -178,11 +178,13 @@ def validate_codex_login(root: Path, data: dict[str, object]) -> tuple[bool, str
     return True, diagnostic_detail(completed) or "Login do Codex-CLI confirmado."
 
 
-def fetch_codex_model_catalog(root: Path, executable: str) -> tuple[list[dict[str, object]] | None, str]:
-    """Consulta o catálogo completo da conta para selecionar o padrão da instância."""
+def fetch_codex_model_catalog(
+    root: Path, executable: str, *, timeout: float = 30, configurable_only: bool = True,
+) -> tuple[list[dict[str, object]] | None, str]:
+    """Consulta o catálogo da conta, com opção de incluir modelos sem ajuste de esforço."""
     environment = dict(os.environ); environment["CODEX_HOME"] = str(root)
     try:
-        process = subprocess.Popen([executable, "app-server"], cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+        process = subprocess.Popen([executable, "app-server"], cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as error:
         return None, f"Não foi possível iniciar o App Server do Codex: {error}"
     assert process.stdin and process.stdout
@@ -228,11 +230,11 @@ def fetch_codex_model_catalog(root: Path, executable: str) -> tuple[list[dict[st
 
     try:
         send({"method": "initialize", "id": 0, "params": {"clientInfo": {"name": "onmyoji_setup", "title": "Onmyōji Setup", "version": "1"}}})
-        initialization = receive(0, 30)
+        initialization = receive(0, timeout)
         if initialization is None or not isinstance(initialization.get("result"), dict):
             return None, "O App Server do Codex não confirmou a inicialização."
         send({"method": "initialized", "params": {}})
-        models = fetch_models(request, timeout=30)
+        models = fetch_models(request, timeout=timeout)
     except CodexProtocolError as error:
         return None, str(error)
     except OSError:
@@ -248,7 +250,7 @@ def fetch_codex_model_catalog(root: Path, executable: str) -> tuple[list[dict[st
             process.kill()
             with suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=5)
-    catalog = [model for model in models if reasoning_efforts_for_model(model)]
+    catalog = [model for model in models if reasoning_efforts_for_model(model)] if configurable_only else models
     if not catalog:
         return None, "A conta não possui modelos configuráveis visíveis no catálogo do Codex."
     return catalog, f"{len(catalog)} modelo(s) disponível(is) para a conta atual."
@@ -259,14 +261,17 @@ def check_catalog_selection(catalog: list[dict[str, object]], data: dict[str, ob
     if model is None:
         return False, f"O modelo configurado ({data['model']}) não está disponível para a conta atual."
     effort = str(data["model_reasoning_effort"])
-    if effort not in reasoning_efforts_for_model(model):
+    efforts = reasoning_efforts_for_model(model)
+    if not effort and not efforts:
+        return True, f"Modelo {model_identifier(model)} confirmado pelo catálogo atual."
+    if effort not in efforts:
         return False, f"O esforço {effort} não é compatível com o modelo {model_identifier(model)} na conta atual."
     return True, f"Modelo {model_identifier(model)} e esforço {effort} confirmados pelo catálogo atual."
 
 
 def validate_codex_selection(root: Path, data: dict[str, object]) -> tuple[bool, str]:
     """Garante que modelo e raciocínio ainda pertencem ao catálogo autenticado atual."""
-    catalog, detail = codex_model_catalog(root, data)
+    catalog, detail = codex_model_catalog(root, data, configurable_only=bool(data["model_reasoning_effort"]))
     return (False, detail) if catalog is None else check_catalog_selection(catalog, data)
 
 
@@ -276,8 +281,10 @@ def run_codex_model_check(root: Path, data: dict[str, object]) -> tuple[bool, st
     model = str(data["model"]).strip()
     effort = str(data["model_reasoning_effort"])
     environment = {**os.environ, "CODEX_HOME": str(root)}
-    command = [executable, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-               "--model", model, "--config", f"model_reasoning_effort={json.dumps(effort)}", "Responda exatamente: OK"]
+    command = [executable, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--model", model]
+    if effort:
+        command.extend(("--config", f"model_reasoning_effort={json.dumps(effort)}"))
+    command.append("Responda exatamente: OK")
     try:
         completed = subprocess.run(
             command, cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.DEVNULL,
@@ -364,7 +371,9 @@ def render_codex_system(data: dict[str, object]) -> str:
     # O Onmyōji gerencia a atualização no prefixo local da identidade dedicada.
     # O CLI não pode tentar instalar no prefixo global do npm durante uma sessão.
     lines.append("check_for_update_on_startup = false")
-    for key in ("model", "model_reasoning_effort", "approval_policy", "sandbox_mode"): lines.append(f"{key} = {json.dumps(data[key], ensure_ascii=False)}")
+    for key in ("model", "model_reasoning_effort", "approval_policy", "sandbox_mode"):
+        if key != "model_reasoning_effort" or data[key]:
+            lines.append(f"{key} = {json.dumps(data[key], ensure_ascii=False)}")
     lines.extend(["", "[sandbox_workspace_write]", f"writable_roots = {json.dumps(data['additional_writable_directories'], ensure_ascii=False)}"])
     lines.append(SYSTEM_END)
     return "\n".join(lines)
@@ -413,7 +422,7 @@ def validate_system(data: dict[str, object], require_ready: bool = False, root: 
     if not isinstance(data.get("shikigami_installed"), bool): return False, "Estado de instalação do Shikigami inválido."
     if data["shikigami_installed"] and not str(data["shikigami_identity"]).strip(): return False, "Informe o nome do Shikigami antes de concluir a instalação."
     if not isinstance(data.get("model"), str) or not data["model"].strip(): return False, "Informe um modelo do Codex."
-    if not isinstance(data.get("model_reasoning_effort"), str) or not data["model_reasoning_effort"].strip(): return False, "Informe o esforço de raciocínio do Codex."
+    if not isinstance(data.get("model_reasoning_effort"), str) or data["model_reasoning_effort"] and not data["model_reasoning_effort"].strip(): return False, "Esforço de raciocínio do Codex inválido."
     if data["sandbox_mode"] not in SANDBOXES: return False, "Modo de sandbox inválido."
     if data["approval_policy"] not in APPROVALS: return False, "Política de aprovação inválida."
     executable = str(data["executable"])
@@ -444,26 +453,26 @@ def save_system(root: Path, data: dict[str, object], validate: bool = True) -> t
     valid, message = validate_system(data, root=root)
     if validate and not valid: return False, message
     system, codex = system_path(root), config_path(root)
-    old_codex = codex.read_text(encoding="utf-8") if codex.exists() else None
     try:
-        system_content = render_system(data)
-        codex_content = replace_block(old_codex or "", SYSTEM_BEGIN, SYSTEM_END, render_codex_system(data))
-        tomllib.loads(system_content)
-        tomllib.loads(codex_content)
+        with McpReconciliation(root).configuration_update() as mark_pending:
+            old_codex = codex.read_text(encoding="utf-8") if codex.exists() else None
+            system_content = render_system(data)
+            codex_content = replace_block(old_codex or "", SYSTEM_BEGIN, SYSTEM_END, render_codex_system(data))
+            tomllib.loads(system_content)
+            tomllib.loads(codex_content)
+            write_instance_text(root, codex, codex_content)
+            try:
+                mark_pending()
+                write_instance_text(root, system, system_content)
+            except (OSError, McpReconciliationError):
+                if old_codex is None:
+                    codex.unlink(missing_ok=True)
+                else:
+                    write_instance_text(root, codex, old_codex)
+                raise
     except ValueError as error:
         return False, f"Não foi possível validar os arquivos de configuração: {error}"
-    codex_written = False
-    try:
-        write_instance_text(root, codex, codex_content)
-        codex_written = True
-        # O arquivo de configuração do Codex também armazena a seção MCP.
-        # Qualquer regravação precisa solicitar uma reconciliação posterior.
-        McpReconciliation(root).mark_pending()
-        write_instance_text(root, system, system_content)
     except (OSError, McpReconciliationError) as error:
-        if codex_written:
-            if old_codex is None: codex.unlink(missing_ok=True)
-            else: write_instance_text(root, codex, old_codex)
         return False, f"Falha ao salvar; alteração desfeita: {error}"
     return True, message if valid else "Configuração inicial salva."
 
@@ -566,12 +575,12 @@ def ensure_skill_state(root: Path, skills: list[Skill]) -> tuple[bool, str]:
     return save_enabled(root, set(), skills)
 
 
-def codex_model_catalog(root: Path, data: dict[str, object]) -> tuple[list[dict[str, object]] | None, str]:
+def codex_model_catalog(root: Path, data: dict[str, object], *, configurable_only: bool = True) -> tuple[list[dict[str, object]] | None, str]:
     """Retorna o catálogo atual somente depois de validar executável e autenticação."""
     logged_in, login_detail = validate_codex_login(root, data)
     if not logged_in:
         return None, login_detail
-    return fetch_codex_model_catalog(root, str(data["executable"]))
+    return fetch_codex_model_catalog(root, str(data["executable"]), configurable_only=configurable_only)
 
 
 class InitialSetupError(Exception):

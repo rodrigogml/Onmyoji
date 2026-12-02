@@ -125,8 +125,10 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/keepass.css">
     <link rel="stylesheet" href="assets/portal.css">
     <link rel="stylesheet" href="assets/portal-notifications.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
     <script src="assets/codex-usage.js" type="module"></script>
+    <script src="<?= $escape($versionedAsset('codex-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('cloudflare.js')) ?>" type="module"></script>
 </head>
 <body>

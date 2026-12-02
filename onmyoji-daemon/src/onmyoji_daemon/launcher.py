@@ -135,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
             if text in {"/exit", "/quit"}: break
             if not text: continue
             completed.clear(); final["text"] = ""
-            turn = {"threadId": thread_id, "input": [{"type": "text", "text": text}], "cwd": str(settings.project), "approvalPolicy": _approval_policy(settings), "sandboxPolicy": _sandbox_policy(settings), "effort": settings.effort}
+            turn = {"threadId": thread_id, "input": [{"type": "text", "text": text}], "cwd": str(settings.project), "approvalPolicy": _approval_policy(settings), "sandboxPolicy": _sandbox_policy(settings)}
+            if settings.effort: turn["effort"] = settings.effort
             if settings.model: turn["model"] = settings.model
             try: client.request("turn/start", turn)
             except CodexProtocolError as error:

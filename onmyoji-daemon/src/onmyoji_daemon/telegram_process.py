@@ -6,6 +6,7 @@ PID sozinho nunca autoriza término; identidade inacessível bloqueia a abertura
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -21,6 +22,7 @@ from .codex_execution import APP_SERVER_ARGUMENTS
 
 
 CHECKPOINT_KEY = "app_server_process"
+_REPLACEMENT_DIGESTS = "replacement_executable_digests"
 MAX_WAIT_SECONDS = 5.0
 
 
@@ -182,6 +184,10 @@ def _read(store) -> dict | None:
         for key in ("instance_sha256", "native_executable_path_sha256", "native_executable_sha256", "expected_executable_sha256"):
             if not isinstance(value.get(key), str) or len(value[key]) != 64 or any(character not in "0123456789abcdef" for character in value[key]):
                 raise ValueError()
+        replacements = value.get(_REPLACEMENT_DIGESTS, [])
+        if (not isinstance(replacements, list) or len(replacements) > 2
+                or any(not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{64}", item) is None for item in replacements)):
+            raise ValueError()
         if value.get("launcher", "native") not in {"native", "node_script"}:
             raise ValueError()
         return value
@@ -189,14 +195,18 @@ def _read(store) -> dict | None:
         raise ProcessRecoveryError("process_checkpoint_invalid") from error
 
 
-def _finish(store, record: dict, state: str) -> None:
+def _replace_checkpoint(store, record: dict, updated: dict) -> None:
     try:
         with store.lock, store.db:
             if _read(store) != record:
                 raise ProcessRecoveryError("process_checkpoint_changed")
-            store.db.execute("UPDATE gateway_checkpoints SET value=? WHERE key=?", (json.dumps({**record, "state": state}, sort_keys=True), CHECKPOINT_KEY))
+            store.db.execute("UPDATE gateway_checkpoints SET value=? WHERE key=?", (json.dumps(updated, sort_keys=True), CHECKPOINT_KEY))
     except sqlite3.Error as error:
         raise ProcessRecoveryError("process_checkpoint_unavailable") from error
+
+
+def _finish(store, record: dict, state: str) -> None:
+    _replace_checkpoint(store, record, {**record, "state": state})
 
 
 def _matches(record: dict, identity: dict) -> bool:
@@ -205,6 +215,46 @@ def _matches(record: dict, identity: dict) -> bool:
 
 def _same_process(record: dict, identity: dict) -> bool:
     return all(record.get(key) == identity.get(key) for key in ("pid", "created"))
+
+
+def _accepted_executable_digests(record: dict) -> set[str]:
+    accepted = {record["expected_executable_sha256"]}
+    if record.get("launcher", "native") == "native":
+        accepted.update(record.get(_REPLACEMENT_DIGESTS, []))
+    return accepted
+
+
+@contextmanager
+def authorize_executable_switch(store, root: Path, previous: str, replacement: str):
+    """Preserva a prova do órfão nativo durante a troca validada do executável.
+
+    O hash da nova configuração é gravado antes da publicação para sobreviver
+    a uma interrupção após a troca. Se a publicação falhar, o checkpoint anterior
+    é restaurado. A identidade nativa continua sendo verificada na recuperação.
+    """
+    with store.lock:
+        record = _read(store)
+        if (not record or record["state"] != "active" or record.get("launcher", "native") != "native"
+                or record["instance_sha256"] != _path_hash(root)):
+            yield
+            return
+        previous_digest = executable_digest(previous)
+        if previous_digest not in _accepted_executable_digests(record):
+            yield
+            return
+        digest = executable_digest(replacement)
+        if not digest:
+            raise ProcessRecoveryError("process_executable_unverified")
+        # A parada pode ocorrer antes ou depois da publicação, inclusive
+        # quando há duas trocas enquanto o primeiro binário segue em uso.
+        replacements = {previous_digest, digest} - {record["expected_executable_sha256"]}
+        updated = {**record, _REPLACEMENT_DIGESTS: sorted(replacements)}
+        _replace_checkpoint(store, record, updated)
+        try:
+            yield
+        except BaseException:
+            _replace_checkpoint(store, updated, record)
+            raise
 
 
 def record_process(store, root: Path, executable: str, client) -> bool:
@@ -235,8 +285,11 @@ def record_process(store, root: Path, executable: str, client) -> bool:
         record = {"schema_version": 1, "process_epoch": epoch, "state": "active", "instance_sha256": _path_hash(root), "expected_executable_sha256": expected, "launcher": launcher, **identity}
         with store.lock, store.db:
             previous = _read(store)
-            if previous and previous["state"] == "active" and previous != record:
-                raise ProcessRecoveryError("process_checkpoint_active")
+            if previous and previous["state"] == "active":
+                previous.pop(_REPLACEMENT_DIGESTS, None)
+                if previous != record:
+                    raise ProcessRecoveryError("process_checkpoint_active")
+                return True
             store.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES (?,?)", (CHECKPOINT_KEY, json.dumps(record, sort_keys=True)))
         return True
     except sqlite3.Error as error:
@@ -271,7 +324,7 @@ def recover_process(store, root: Path, executable: str) -> ProcessRecoveryResult
         # desses sinais prova morte com a mesma criação; não liberar abertura.
         if not _matches(record, identity):
             raise ProcessRecoveryError("process_executable_unverified")
-        if executable_digest(executable) != record["expected_executable_sha256"]:
+        if executable_digest(executable) not in _accepted_executable_digests(record):
             raise ProcessRecoveryError("process_executable_changed")
         if record.get("launcher") == "node_script":
             verify = getattr(native, "matches_node_launcher", None)

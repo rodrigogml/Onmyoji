@@ -326,7 +326,19 @@ class WebConversationRepository:
             result["last_message_state"] = _public_message(latest[:-3])["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant'""", (result["id"],)).fetchone()[0]
+            defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort
+                FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+                WHERE w.id=?""", (result["id"],)).fetchone()
+            if defaults and defaults[0] is not None:
+                result["execution_defaults"] = dict(zip(("model", "reasoning_effort"), defaults))
         return result
+
+    @staticmethod
+    def _resolve_with_defaults(resolve, conversation):
+        defaults = conversation.get("execution_defaults")
+        if defaults and hasattr(resolve, "for_defaults"):
+            return resolve.for_defaults(defaults["model"], defaults["reasoning_effort"])
+        return resolve
 
     def _owned(self, owner: str, identifier: str) -> tuple[Any, ...]:
         _validate_owner(owner)
@@ -447,7 +459,7 @@ class WebConversationRepository:
             self.db.execute("""UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,
                 instruction_baseline_hash=NULL WHERE chat_id=?""", (gateway_id,))
 
-    def create(self, owner: str, title: str | None) -> dict[str, Any]:
+    def create(self, owner: str, title: str | None, *, defaults: tuple[str, str] | None = None) -> dict[str, Any]:
         _validate_owner(owner)
         auto_title = title is None
         if title is None:
@@ -458,7 +470,10 @@ class WebConversationRepository:
         identifier, now = secrets.token_urlsafe(18), time.time()
         gateway_id = "web:" + identifier
         with self._write():
-            self.db.execute("INSERT INTO conversations(chat_id,generation,updated_at) VALUES (?,0,?)", (gateway_id, now))
+            self.db.execute(
+                "INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort) VALUES (?,0,?,?,?)",
+                (gateway_id, now, *(defaults if defaults is not None else (None, None))),
+            )
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,auto_title)
                 VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title))
         return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None, False, False))
@@ -501,8 +516,9 @@ class WebConversationRepository:
             new_id, now = secrets.token_urlsafe(18), time.time()
             title = _short_text("Fork: " + owned[1], MAX_TITLE)
             gateway_id = "web:" + new_id
-            self.db.execute("INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id) VALUES (?,0,?,?)",
-                            (gateway_id, now, thread))
+            self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,initial_model,initial_effort)
+                SELECT ?,0,?,?,initial_model,initial_effort FROM conversations WHERE chat_id=?""",
+                (gateway_id, now, thread, source_gateway))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
                 pinned,revision,auto_title,model,reasoning_effort,show_activity,archived)
                 VALUES (?,?,?,?,?,?,?,0,1,0,?,?,?,0)""",
@@ -580,6 +596,7 @@ class WebConversationRepository:
             if revision != current["revision"]:
                 raise WebConversationError("revision_conflict", "As preferências da conversa mudaram.", current=current)
             previous_auto_title = bool(owned[-3])
+            resolve_options = self._resolve_with_defaults(resolve_options, current)
             values = {
                 "title": current["title"] if title is None else title,
                 "pinned": current["pinned"] if pinned is None else pinned,
@@ -755,6 +772,7 @@ class WebConversationRepository:
                 return self._message(conversation, prior[0])
             preferences = self._conversation(owned)
             self._check_writable(preferences)
+            resolve_options = self._resolve_with_defaults(resolve_options, preferences)
             self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit, voice_notes=notes)
             model, effort = preferences["model"], preferences["reasoning_effort"]
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}

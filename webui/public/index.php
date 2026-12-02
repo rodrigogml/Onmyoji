@@ -309,10 +309,7 @@ switch ($section) {
         break;
     case 'codex':
         $details = [
-            ['label' => 'Executável', 'value' => $instance['executable'] ?: 'Não configurado'],
             ['label' => 'Workspace', 'value' => $instance['workspace'] ?: 'Não configurado'],
-            ['label' => 'Modelo', 'value' => $instance['model'] ?: 'Não configurado'],
-            ['label' => 'Esforço de raciocínio', 'value' => $instance['reasoning'] ?: 'Não configurado'],
             ['label' => 'Sandbox', 'value' => $instance['sandbox'] ?: 'Não configurado'],
             ['label' => 'Política de aprovação', 'value' => $instance['approval'] ?: 'Não configurada'],
         ];

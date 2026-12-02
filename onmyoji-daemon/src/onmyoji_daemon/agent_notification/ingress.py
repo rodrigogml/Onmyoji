@@ -167,8 +167,9 @@ class NotificationIngress:
         previous = row[0] if row else None
         instructions = CodexLaunch.from_system(self.settings.root).developer_instructions() + "\n\nEm eventos, use onmyoji_gateway.complete_silently para concluir com sucesso sem enviar ao canal. Não produza resposta final vazia sem chamar essa ferramenta."
         params = {"cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox, "developerInstructions": instructions}
-        if self.settings.model:
-            params["model"] = self.settings.model
+        model, _effort = self._execution_preferences(conversation)
+        if model:
+            params["model"] = model
         if previous and event["thread_policy"] == "reuse":
             try:
                 client.request("thread/resume", {"threadId": previous, **params})

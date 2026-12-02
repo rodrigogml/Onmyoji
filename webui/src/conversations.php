@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/usage|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings)|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -123,11 +123,12 @@ function webConversationsDownload($stream, array $fields, string $query, int $st
     exit;
 }
 
-/** Encaminha operações de conversa e a leitura de franquia usando a identidade da sessão autenticada. */
+/** Encaminha operações de conversa e do Codex usando a identidade da sessão autenticada. */
 function handleWebConversations(string $root, string $path, string $method, bool $secure): never
 {
     header('Content-Type: application/json; charset=UTF-8');
     $usage = $path === '/api/codex/usage';
+    $codexSettings = $path === '/api/codex/settings';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
@@ -135,7 +136,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
         $usage => ['GET'],
-        $collection => ['GET', 'POST'],
+        $collection || $codexSettings => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
         $fork => ['POST'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
@@ -194,7 +195,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
     }
 
-    if (!$usage && !webConversationsConfigured($root)) {
+    if (!$usage && !$codexSettings && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {
@@ -214,7 +215,11 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $options = [
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
-        'timeout' => $file && $method === 'GET' ? 60.0 : ($fork ? 60.0 : 2.0),
+        'timeout' => match (true) {
+            $codexSettings => 85.0,
+            $file && $method === 'GET', $fork => 60.0,
+            default => 2.0,
+        },
         'ignore_errors' => true,
         'follow_location' => 0,
     ];

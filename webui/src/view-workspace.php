@@ -57,7 +57,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
     </dl>
 <?php endif; ?>
 
-<div class="workspace-panels">
+<div class="workspace-panels<?= $section === 'codex' ? ' codex-settings-panels' : '' ?>">
     <?php if ($section === 'cloudflare') : ?>
         <?php require __DIR__ . '/cloudflare-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>
@@ -92,6 +92,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
 
     <?php if ($section === 'visao-geral') : ?>
         <?php require __DIR__ . '/view-codex-usage.php'; ?>
+    <?php elseif ($section === 'codex') : ?>
+        <?php require __DIR__ . '/view-codex-settings.php'; ?>
     <?php endif; ?>
 
     <?php if ($isGit && isset($updateGuide)) : ?>

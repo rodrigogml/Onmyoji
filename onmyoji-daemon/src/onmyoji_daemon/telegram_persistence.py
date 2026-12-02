@@ -28,7 +28,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -144,6 +144,13 @@ class GatewayStore:
             if version <= 14:
                 migrate_web_model_changes(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (15,?)", (time.time(),))
+            if version <= 15:
+                columns = {row[1] for row in self.db.execute("PRAGMA table_info(conversations)")}
+                if columns:
+                    for name in ("initial_model", "initial_effort"):
+                        if name not in columns:
+                            self.db.execute(f"ALTER TABLE conversations ADD COLUMN {name} TEXT")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (16,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -427,8 +434,17 @@ class GatewayStore:
             self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **receipt}, ensure_ascii=False)))
         return identifier
 
-    def web_create(self, owner: str, title: str | None = None) -> dict[str, Any]:
-        return self.web.create(owner, title)
+    def capture_conversation_defaults(self, model: str, effort: str) -> None:
+        """Fixa os padrões das conversas anteriores antes de publicar novos valores."""
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE conversations SET initial_model=?,initial_effort=? WHERE initial_model IS NULL",
+                (model, effort),
+            )
+
+    def web_create(self, owner: str, title: str | None = None,
+                   *, defaults: tuple[str, str] | None = None) -> dict[str, Any]:
+        return self.web.create(owner, title, defaults=defaults)
 
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
         return self.web_catalog(owner, limit=limit)["conversations"]
