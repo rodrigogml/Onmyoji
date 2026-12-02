@@ -427,6 +427,68 @@ class WebConversationRepository:
                 VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title))
         return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None, False, False))
 
+    def fork_source(self, owner: str, conversation: str, message: str) -> tuple[str, str, str]:
+        """Valida um ponto concluído do histórico e devolve gateway, thread e turno Codex."""
+        _validate_id(message)
+        with self.store.lock:
+            owned = self._owned(owner, conversation)
+            gateway_id = owned[-2]
+            if self._busy(gateway_id):
+                raise WebConversationError("conversation_busy", "Aguarde a conclusão da resposta antes de ramificar.")
+            thread = self._thread(gateway_id)
+            row = self.db.execute("""SELECT e.turn_id,m.state,i.state,e.state,e.result
+                FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+                JOIN execution_turns e ON e.execution_id=i.execution_id
+                WHERE m.conversation_id=? AND m.id=? AND m.role='assistant'""", (conversation, message)).fetchone()
+            if not thread or row is None or row[1:] != ("completed", "done", "terminal", "completed") or not row[0]:
+                raise WebConversationError("fork_unavailable", "Esta resposta ainda não pode ser ramificada.")
+            return gateway_id, thread, row[0]
+
+    def create_fork(self, owner: str, source: str, message: str, thread: str) -> dict[str, Any]:
+        """Cria uma conversa Web com projeção própria das mensagens herdadas pelo fork Codex."""
+        _validate_id(message)
+        if not isinstance(thread, str) or not thread:
+            raise WebConversationError("fork_unavailable", "O Codex não retornou a nova thread.")
+        with self._write():
+            owned = self._owned(owner, source)
+            source_gateway = owned[-2]
+            if self._busy(source_gateway):
+                raise WebConversationError("conversation_busy", "A conversa recebeu atividade; tente ramificar novamente.")
+            target = self.db.execute("SELECT sequence FROM web_messages WHERE conversation_id=? AND id=? AND role='assistant' AND state='completed'",
+                                     (source, message)).fetchone()
+            if target is None:
+                raise WebConversationError("fork_unavailable", "A resposta escolhida não está mais disponível.")
+            new_id, now = secrets.token_urlsafe(18), time.time()
+            title = _short_text("Fork: " + owned[1], MAX_TITLE)
+            gateway_id = "web:" + new_id
+            self.db.execute("INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id) VALUES (?,0,?,?)",
+                            (gateway_id, now, thread))
+            self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
+                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived)
+                VALUES (?,?,?,?,?,?,?,0,1,0,?,?,?,0)""",
+                (new_id, owner, gateway_id, title, _search_key(title), now, now, owned[6], owned[7], owned[8]))
+            rows = self.db.execute("""SELECT m.id,m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
+                m.state,m.failure_code,m.created_at,m.updated_at,i.text
+                FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+                WHERE m.conversation_id=? AND m.sequence<=? ORDER BY m.sequence""", (source, target[0])).fetchall()
+            inbox_map: dict[str, str] = {}
+            for old_id, old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text in rows:
+                new_inbox = inbox_map.get(old_inbox)
+                if new_inbox is None:
+                    new_inbox = secrets.token_urlsafe(18)
+                    inbox_map[old_inbox] = new_inbox
+                    self.db.execute("""INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,
+                        structured_content,state,created_at) VALUES (?,?,0,?,'[]','{}','{}','done',?)""",
+                        (new_inbox, gateway_id, inbox_text, created))
+                new_message = secrets.token_urlsafe(18)
+                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,
+                    payload_hash,text,text_search,state,failure_code,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (new_id, self._sequence(new_id), new_message, new_inbox, role, client_id, payload_hash,
+                     text, search, state, failure, created, updated))
+        result = self._conversation((new_id, title, now, now, 0, 1, owned[6], owned[7], owned[8], None, False, False))
+        return result
+
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)

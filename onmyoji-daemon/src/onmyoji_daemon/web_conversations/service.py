@@ -40,12 +40,14 @@ _OPTIONS_FAILURE_TTL = 4
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
+FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
 ATTACHMENT_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/attachments(?:/({IDENTIFIER}))?")
 ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
                 "unsupported_image": 415, "unsupported_audio": 415,
+                "fork_unavailable": 409,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 
 
@@ -412,6 +414,26 @@ class _Handler(BaseHTTPRequestHandler):
             if fields.keys() - {"title"} or "title" in fields and not isinstance(fields["title"], str):
                 raise ValueError
             return 201, {"conversation": store.web_create(owner, **fields)}
+        fork = FORK_PATH.fullmatch(path)
+        if fork:
+            if query:
+                raise ValueError
+            fields = self._json()
+            if fields:
+                raise ValueError
+            repository = store.web
+            # Serialize admission with submissions so a new turn cannot race the fork boundary.
+            with store.lock:
+                _gateway_id, source_thread, last_turn = repository.fork_source(owner, fork[1], fork[2])
+                response = gateway._app_client().request("thread/fork", {
+                    "threadId": source_thread, "lastTurnId": last_turn,
+                })
+                forked = response.get("thread", response)
+                thread_id = forked.get("id") if isinstance(forked, dict) else None
+                if not isinstance(thread_id, str) or not thread_id:
+                    raise WebConversationError("fork_unavailable", "O Codex não retornou a thread ramificada.")
+                conversation = repository.create_fork(owner, fork[1], fork[2], thread_id)
+            return 201, {"conversation": conversation}
         resource = CONVERSATION_PATH.fullmatch(path)
         if resource:
             if query:
@@ -499,7 +521,7 @@ class _Handler(BaseHTTPRequestHandler):
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
-            elif target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path == "/api/conversations" or FORK_PATH.fullmatch(target.path) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path in (OPTIONS_PATH, USAGE_PATH):
                 allowed = "GET"

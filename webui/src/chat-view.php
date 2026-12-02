@@ -18,7 +18,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
         'speaker' => '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/>',
-        'branch' => '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 6h4a6 6 0 0 1 6 6v4M6 8v8a2 2 0 0 0 2 2h8"/>',
+        'branch' => '<path d="M6 4v11a5 5 0 0 0 5 5h7"/><path d="m14 16 4 4-4 4"/><path d="M6 4v3m0-3 3 3M6 4 3 7"/>',
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
         'download' => '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',

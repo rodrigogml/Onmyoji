@@ -186,6 +186,38 @@ def test_history_tracks_ledger_and_keeps_confirmed_answer_after_operational_expi
     assert store.web_history(OWNER, identifier)["messages"] == first["messages"] + last["messages"]
 
 
+def test_fork_copies_web_projection_through_completed_assistant_turn(store):
+    parent = store.web_create(OWNER, "Projeto")
+    identifier = parent["id"]
+    submitted = store.web_submit(OWNER, identifier, CLIENT_ID, "Pergunta")
+    inbox, execution = reserve_message(store, identifier)
+    store.bind(execution, "epoch", "parent-thread", "parent-turn")
+    operation = store.operation(inbox, execution, "turn/start", None)
+    store.operation_result(operation, "accepted")
+    store.save_terminal_output(execution, "completed", "Resposta final", "item", "text", False)
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?", ("parent-thread", "web:" + identifier))
+
+    assistant = store.web_history(OWNER, identifier)["messages"][-1]
+    assert store.web.fork_source(OWNER, identifier, assistant["id"]) == ("web:" + identifier, "parent-thread", "parent-turn")
+    child = store.web.create_fork(OWNER, identifier, assistant["id"], "forked-thread")
+    assert child["title"] == "Fork: Projeto"
+    assert store.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", ("web:" + child["id"],)).fetchone() == ("forked-thread",)
+    history = store.web_history(OWNER, child["id"])["messages"]
+    assert [(item["role"], item["text"], item["state"]) for item in history] == [
+        ("user", "Pergunta", "completed"), ("assistant", "Resposta final", "completed"),
+    ]
+    assert history[0]["id"] != submitted["id"]
+
+
+def test_fork_requires_completed_assistant_message(store):
+    conversation = store.web_create(OWNER)["id"]
+    submitted = store.web_submit(OWNER, conversation, CLIENT_ID, "Ainda executando")
+    with pytest.raises(WebConversationError) as error:
+        store.web.fork_source(OWNER, conversation, submitted["id"])
+    assert error.value.code == "conversation_busy"
+
+
 def test_rejected_and_cancelled_runs_do_not_project_assistant_output(store):
     identifier = store.web_create(OWNER)["id"]
     received = store.web_submit(OWNER, identifier, CLIENT_ID, "Envio")

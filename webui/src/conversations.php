@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/usage|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/usage|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -130,12 +130,14 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $usage = $path === '/api/codex/usage';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
+    $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
         $usage => ['GET'],
         $collection => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
+        $fork => ['POST'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
         default => ['PATCH', 'DELETE'],
     };
@@ -212,7 +214,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $options = [
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
-        'timeout' => $file && $method === 'GET' ? 60.0 : 2.0,
+        'timeout' => $file && $method === 'GET' ? 60.0 : ($fork ? 60.0 : 2.0),
         'ignore_errors' => true,
         'follow_location' => 0,
     ];

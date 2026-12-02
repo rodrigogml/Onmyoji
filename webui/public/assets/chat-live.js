@@ -92,10 +92,10 @@ export function initializeChat(chat) {
         }
     }
 
-    async function request(path, body, method = body === undefined ? 'GET' : 'POST', { binaryResponse = false, signal } = {}) {
+    async function request(path, body, method = body === undefined ? 'GET' : 'POST', { binaryResponse = false, signal, timeoutMs = 6000 } = {}) {
         const binaryRequest = body instanceof Blob;
         const controller = signal ? null : new AbortController();
-        const timeout = controller && setTimeout(() => controller.abort(), binaryResponse ? 300000 : 6000);
+        const timeout = controller && setTimeout(() => controller.abort(), binaryResponse ? 300000 : timeoutMs);
         const headers = { Accept: binaryResponse ? 'application/octet-stream' : 'application/json' };
         const options = { method, credentials: 'same-origin', cache: 'no-store', signal: signal ?? controller.signal, headers };
         if (method !== 'GET') headers['X-CSRF-Token'] = chat.dataset.chatCsrf;
@@ -120,6 +120,8 @@ export function initializeChat(chat) {
     function connectionMessage(error) {
         if (error.status === 401) return 'Sessão expirada. Entre novamente no painel.';
         if (error.status === 403) return 'Acesso recusado. Reabra a página para renovar a sessão.';
+        if (error.code === 'conversation_busy') return 'Aguarde a resposta terminar antes de ramificar a conversa.';
+        if (error.code === 'fork_unavailable') return 'Esta resposta ainda não pode ser ramificada.';
         return 'Gateway Web indisponível.';
     }
 
@@ -409,6 +411,7 @@ export function initializeChat(chat) {
                     turn.append(node);
                 }
                 turn.dataset.chatSequence = item.sequence;
+                turn.dataset.chatMessage = item.id;
                 const recover = node.querySelector('[data-chat-message-retry]');
                 if (recover) recover.dataset.chatMessageRetry = item.id;
                 entry = { node, turn, recover };
@@ -434,6 +437,8 @@ export function initializeChat(chat) {
                 const label = entry.node.querySelector('[data-chat-message-state]');
                 const labelText = label.querySelector('[data-chat-state-label]');
                 const state = completed ? 'completed' : item.state;
+                const forkAction = entry.node.querySelector('[data-chat-message-action="fork"]');
+                if (forkAction) forkAction.disabled = role !== 'assistant' || item.state !== 'completed';
                 label.dataset.state = state;
                 const notSent = role === 'user' && state === 'failed' && item.failure_code === 'input_not_sent';
                 const userStatus = notSent ? 'Não enviada' : (states[state] ?? '');
@@ -970,6 +975,30 @@ export function initializeChat(chat) {
         }
     }
 
+    async function forkMessage(button) {
+        const source = active;
+        const messageId = button.closest('[data-chat-message]')?.dataset.chatMessage;
+        const message = source?.messages.get(messageId);
+        if (!source || !message || message.role !== 'assistant' || message.state !== 'completed'
+            || source.record.archived || source.mutating || source.sending) return;
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        try {
+            const { conversation } = await request(`${conversationEndpoint(source.id)}/fork/${encodeURIComponent(message.id)}`, {}, 'POST', { timeoutMs: 60000 });
+            if (source.deleted) return;
+            const branch = register(conversation);
+            catalogueIds.add(branch.id);
+            renderCatalogue();
+            rememberThread(branch, true);
+            void loadConversations({ preserve: true });
+        } catch (error) {
+            setFeedback(connectionMessage(error), 'history', 'error', { explicit: true });
+        } finally {
+            button.removeAttribute('aria-busy');
+            button.disabled = false;
+        }
+    }
+
     async function updateConversation(thread, fields, revision = thread.record.revision) {
         thread.mutating = true;
         thread.pin.disabled = true;
@@ -1352,6 +1381,11 @@ export function initializeChat(chat) {
     }, { passive: true });
     window.addEventListener('pagehide', saveAnchor);
     history.addEventListener('click', (event) => {
+        const fork = event.target.closest('[data-chat-message-action="fork"]');
+        if (fork) {
+            void forkMessage(fork);
+            return;
+        }
         const retryMessage = event.target.closest('[data-chat-message-retry]');
         const thread = active;
         const message = retryMessage && thread?.messages.get(retryMessage.dataset.chatMessageRetry);
