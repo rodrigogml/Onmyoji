@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-function buildUpdateGuide(array $update, bool $local, ?array $job): array
+function buildUpdateGuide(array $update, ?array $job): array
 {
     $available = $update['status'] === 'available';
     $current = $update['status'] === 'current';
@@ -19,15 +19,13 @@ function buildUpdateGuide(array $update, bool $local, ?array $job): array
         'detail' => '',
         'dialogTitle' => 'Atualização do sistema',
         'dialogMessage' => '',
-        'failure' => ($job['status'] ?? null) === 'error'
-            && ($available || isset($update['recovery']) || isset($update['localRecovery'])) ? $job['message'] : '',
         'revision' => '',
         'canOpen' => $available,
         'canRun' => false,
         'canPublish' => false,
         'publishRevision' => '',
         'publishBlocked' => '',
-        'mergeMessage' => $update['defaultMergeMessage'] ?? 'Merge upstream/main',
+        'mergeMessage' => $update['defaultMergeMessage'] ?? WEBUI_UPDATE_MERGE_MESSAGE,
         'commitMessage' => $update['defaultCommitMessage'] ?? 'Configurações do Shikigami',
         'job' => $job,
         'actions' => [],
@@ -39,8 +37,7 @@ function buildUpdateGuide(array $update, bool $local, ?array $job): array
     $recovery = $update['recovery'] ?? null;
     if ($recovery !== null) {
         $restart = $recovery['phase'] === 'restart';
-        $canControl = PHP_OS_FAMILY !== 'Windows' || $local;
-        $canRun = $canControl && $recovery['phase'] !== 'manual';
+        $canRun = $recovery['phase'] !== 'manual';
         $migrationOnly = $restart && ($recovery['restart'] ?? true) === false;
         $label = $migrationOnly ? 'Concluir instalação' : 'Reiniciar daemon';
         return [
@@ -48,7 +45,6 @@ function buildUpdateGuide(array $update, bool $local, ?array $job): array
             'title' => $restart ? 'Instalação pendente' : 'Atualização pendente',
             'dialogTitle' => $restart ? 'Completar a instalação do Shikigami' : 'Retomar a atualização',
             'message' => $recovery['message'],
-            'detail' => $canControl ? '' : 'Abra esta tela no próprio computador Windows para concluir esta etapa.',
             'revision' => $recovery['revision'],
             'canOpen' => true,
             'canRun' => $canRun,
@@ -100,7 +96,7 @@ function buildUpdateGuide(array $update, bool $local, ?array $job): array
     }
     return [
         'stage' => 'merge', 'dialogTitle' => 'Baixar a atualização do Shikigami',
-        'dialogMessage' => 'A cópia local está pronta para incorporar upstream/main à branch atual.',
+        'dialogMessage' => 'O painel integra o upstream à branch atual e reinicia o daemon quando necessário.',
         'revision' => $update['revision'], 'canRun' => true,
     ] + $guide;
 }

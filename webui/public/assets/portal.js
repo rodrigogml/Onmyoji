@@ -30,8 +30,8 @@ import { openMobileChatList } from './chat-navigation.js';
     function setButtonBusy(button, busy) {
         button.disabled = busy;
         button.toggleAttribute('data-portal-busy', busy);
-        if (busy) button.form.setAttribute('aria-busy', 'true');
-        else button.form.removeAttribute('aria-busy');
+        if (busy) button.form?.setAttribute('aria-busy', 'true');
+        else button.form?.removeAttribute('aria-busy');
     }
 
     function closeUpdateGuideForReplacement(dialog) {
@@ -289,6 +289,17 @@ import { openMobileChatList } from './chat-navigation.js';
                 panel.hidden = hidden;
             }
         }
+        const updateNotice = main.querySelector('[data-portal-notification-key^="update:job:"]');
+        if (updateNotice) {
+            try {
+                const key = updateNotice.dataset.portalNotificationKey;
+                const storageKey = 'onmyoji.update-result';
+                if (window.sessionStorage.getItem(storageKey) === key) updateNotice.remove();
+                else window.sessionStorage.setItem(storageKey, key);
+            } catch {
+                // A notificação continua disponível quando o navegador bloqueia o armazenamento.
+            }
+        }
         showRenderedNotifications(main, action, passive);
     }
 
@@ -347,6 +358,7 @@ import { openMobileChatList } from './chat-navigation.js';
         const catalogMutation = (accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action))
             || (zoneDialogForm && action === 'cloudflare:save_zone');
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
+        const startsUpdateJob = worktreeUpdate && ['update:apply', 'update:resume'].includes(action);
         const feedback = {
             dialog, toFocus: trigger, passive: automatic,
             key: form.dataset.portalNotificationKey || action,
@@ -402,6 +414,7 @@ import { openMobileChatList } from './chat-navigation.js';
             const openerId = catalogUpdated && dialog.open && staysInSection
                 ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
+                if (startsUpdateJob && reply.ok) continueUpdateGuide = false;
                 notify(null, feedback);
                 if (dialog.hasAttribute('data-update-guide-dialog')) closeUpdateGuideForReplacement(dialog);
                 else dialog.close();

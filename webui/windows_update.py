@@ -14,11 +14,15 @@ def run(root: Path, action: str) -> dict:
     """Executa uma operação fixa contra a instância que contém este script."""
     from onmyoji_daemon.setup_initial import InitialSetupError, initial_installation_lock
     from onmyoji_daemon.state_layout import StateLayoutError, migrate
-    from onmyoji_daemon.windows_update_service import WindowsUpdateServiceError, control_service, inspect_service
+    from onmyoji_daemon.windows_update_service import (
+        WindowsUpdateServiceError, check_service_control, control_service, inspect_service,
+    )
 
     try:
         if action == "inspect":
             return {"ok": True, "status": inspect_service(root)}
+        if action == "check-control":
+            return {"ok": True, "status": check_service_control(root)}
         if action == "migrate":
             with initial_installation_lock(root):
                 if inspect_service(root) != "running":
@@ -40,7 +44,7 @@ def failure(code: str, message: str) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 2 or sys.argv[1] not in {"inspect", "stop", "migrate", "start"}:
+    if len(sys.argv) != 2 or sys.argv[1] not in {"inspect", "check-control", "stop", "migrate", "start"}:
         result = failure("invalid_action", "Operação de atualização Windows inválida.")
     elif os.name != "nt":
         result = failure("unsupported_platform", "Esta operação de atualização exige Windows.")

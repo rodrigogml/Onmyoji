@@ -12,7 +12,7 @@ const WEBUI_UPDATE_UPSTREAM = 'refs/remotes/upstream/main';
 const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';
 const WEBUI_UPDATE_CACHE_SECONDS = 1800;
 const WEBUI_UPDATE_DIRECTORY = 'tmp/web-ui/update';
-const WEBUI_UPDATE_MERGE_MESSAGE = 'Merge upstream/main';
+const WEBUI_UPDATE_MERGE_MESSAGE = 'Merge de atualização do Onmyōji';
 
 function readUpdate(string $root): array
 {
@@ -197,9 +197,11 @@ function refreshUpdate(string $root): void
     }, upstream: true);
 }
 
-function applyUpdate(string $root, string $revision, bool $local = false, string $preservation = '', string $message = ''): string
+function applyUpdate(string $root, string $revision, bool $local = false, string $preservation = '', string $message = '',
+    ?Closure $progress = null): string
 {
-    return updateWithLock($root, static function () use ($root, $revision, $preservation, $message): string {
+    return updateWithLock($root, static function () use ($root, $revision, $preservation, $message, $progress): string {
+        $progress?->__invoke('validate');
         if (updateWindowsReadRecovery($root) !== null) {
             throw new RuntimeException('Conclua a recuperação da atualização anterior antes de aplicar outra atualização.');
         }
@@ -228,6 +230,7 @@ function applyUpdate(string $root, string $revision, bool $local = false, string
         }
         $message = updateMergeMessage($message);
 
+        $progress?->__invoke('fetch');
         updateWithLock($root, static fn () => updateFetch($root), upstream: true);
         if (updateCommit($root, WEBUI_UPDATE_UPSTREAM) !== $target) {
             throw new RuntimeException('O upstream mudou durante a consulta. Revise a nova versão e tente novamente.');
@@ -241,11 +244,12 @@ function applyUpdate(string $root, string $revision, bool $local = false, string
             throw new RuntimeException('Não foi possível conferir o histórico do upstream.');
         }
 
+        $progress?->__invoke('plan');
         $tree = updatePlanMerge($root, $head, $target);
         $impact = updateRuntimeImpact($root, $head, $tree);
         $runtime = updatePlanRuntime($root, $branch, $head, $target, $tree, $impact, $message !== WEBUI_UPDATE_MERGE_MESSAGE);
         try {
-            $result = updateApplyMergePlan($root, $branch, $head, $target, $tree, $message, $runtime, $prepared);
+            $result = updateApplyMergePlan($root, $branch, $head, $target, $tree, $message, $runtime, $prepared, $progress);
         } catch (RuntimeException $failure) {
             $pending = updateReadLocalJournal($root);
             if (updateWindowsReadRecovery($root) === null && $pending !== null && ($pending['phase'] ?? '') !== 'prepared') {
@@ -257,7 +261,7 @@ function applyUpdate(string $root, string $revision, bool $local = false, string
             }
             throw $failure;
         }
-        return $runtime === null ? updateFinishLocalPreservation($root, $result) : $result;
+        return updateCompleteWithLocalPreservation($root, $result, $progress);
     });
 }
 
@@ -283,7 +287,8 @@ function updatePlanMerge(string $root, string $head, string $target): string
     return $tree;
 }
 
-function updateApplyMergePlan(string $root, string $branch, string $head, string $target, string $tree, string $message, ?array $runtime, ?array $prepared): string
+function updateApplyMergePlan(string $root, string $branch, string $head, string $target, string $tree, string $message,
+    ?array $runtime, ?array $prepared, ?Closure $progress): string
 {
     updateRequireMergeReady($root, $branch, $head, $tree);
     if ($prepared !== null) {
@@ -293,6 +298,7 @@ function updateApplyMergePlan(string $root, string $branch, string $head, string
         updateWindowsWriteRecovery($root, $runtime);
     }
     try {
+        $progress?->__invoke('merge');
         $merged = updateMerge($root, $branch, $head, $target, message: $message);
     } catch (RuntimeException $failure) {
         if ($runtime !== null && updateWindowsRecoveryPhase($root, $runtime)[0] === 'original') {
@@ -309,7 +315,18 @@ function updateApplyMergePlan(string $root, string $branch, string $head, string
     $runtime['phase'] = 'restart';
     $runtime['head'] = $merged;
     updateWindowsWriteRecovery($root, $runtime);
-    return 'Upstream integrado. Confirme a etapa pendente do daemon para concluir a atualização.';
+    return updateFinishPlannedRuntime($root, $runtime, $progress);
+}
+
+function updateCompleteWithLocalPreservation(string $root, string $message, ?Closure $progress): string
+{
+    $local = updateReadLocalJournal($root);
+    if ($local !== null && ($local['phase'] ?? null) !== 'applied') {
+        $progress?->__invoke('restore');
+    }
+    $result = updateFinishLocalPreservation($root, $message);
+    $progress?->__invoke('verify');
+    return $result;
 }
 
 function updateRequireMergeReady(string $root, string $branch, string $head, string $tree): void
@@ -655,7 +672,8 @@ function updateGit(string $root, array $arguments, int $timeout = 5, ?string $in
     if ($git === null) {
         throw new RuntimeException('Git executável não encontrado no PATH do servidor.');
     }
-    return updateProcess($root, [$git, '--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+    $windows = PHP_OS_FAMILY === 'Windows' ? ['-c', 'core.longpaths=true'] : [];
+    return updateProcess($root, [$git, '--no-replace-objects', '--no-optional-locks', ...$windows, '-c', 'core.fsmonitor=false',
         '-c', 'credential.interactive=false', '-c', 'merge.autoStash=false', '-c', 'rerere.enabled=false',
         '-c', 'submodule.recurse=false', '-c', 'protocol.ext.allow=never', '-c', 'maintenance.auto=false', '-C', $root, ...$arguments], $timeout, $index);
 }

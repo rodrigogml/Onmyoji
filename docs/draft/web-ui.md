@@ -48,9 +48,11 @@ Quando o envio falha depois do commit, a cópia local fica no histórico. **Tent
 
 A consulta ao upstream continua disponível quando um arquivo local impede a aplicação da atualização. O lock SQLite e os logs da sandbox gerados pelo Codex ficam fora da revisão e do backup se esses caminhos são locais ao runtime. A atualização recusa sobrescrever arquivos locais quando o upstream inclui o mesmo destino.
 
-Com a cópia local pronta, confirme a integração de `upstream/main` à branch atual. A mensagem de merge sugerida pode ser editada. Uma mensagem personalizada é gravada em um commit de merge, inclusive quando seria possível avançar a branch diretamente.
+Com a cópia local pronta, confirme a integração de `upstream/main` à branch atual. O painel sugere a mensagem **Merge de atualização do Onmyōji**. Uma mensagem personalizada é gravada em um commit de merge, inclusive quando seria possível avançar a branch diretamente.
 
-Quando a instalação exigir migração ou reinício, o painel registra a pendência após o merge. **Atualizar Shikigami** abre a confirmação dessa etapa. Você pode adiar e retomar na mesma tela. A cópia em stash fica disponível para reaplicação e, se houver conflito, a recuperação oferece reaplicar ou manter a cópia no Git. No Windows, confirme o controle do serviço pelo painel em **localhost**. No Linux, a conta que hospeda o painel precisa ter autorização para controlar o serviço. [Setup](../setup.md)
+O botão **Atualizar Shikigami** acompanha as etapas reais da operação. A mesma execução integra o upstream e cuida do serviço e da migração quando necessários. O resultado chega como notificação. Em caso de interrupção, o registro de recuperação permite retomar a etapa pendente pela mesma tela.
+
+A cópia em stash fica disponível para reaplicação e, se houver conflito, a recuperação oferece reaplicar ou manter a cópia no Git. O Windows usa as permissões de partida e parada delegadas à conta do painel. O Linux usa as permissões de controle concedidas à conta que hospeda o painel. [Configuração do painel](../setup.md#painel-administrativo)
 
 ## Arquitetura e contratos
 

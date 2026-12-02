@@ -998,12 +998,18 @@ if ($job === null || $job['id'] !== $argv[1] || $job['operation'] !== 'merge') {
     exit(2);
 }
 $job['status'] = 'running';
-$job['message'] = 'Integrando o upstream.';
+$job['step'] = 'fetch';
+$job['message'] = WEBUI_UPDATE_JOB_STEPS[$job['step']];
 updateWriteJob($root, $job);
-usleep(1000000);
+usleep(4200000);
+$job['step'] = 'merge';
+$job['message'] = WEBUI_UPDATE_JOB_STEPS[$job['step']];
+updateWriteJob($root, $job);
+usleep(4200000);
 $result = updateGit($root, ['merge', '--no-ff', '-m', $job['commitMessage'], WEBUI_UPDATE_UPSTREAM], 15);
 $job['status'] = $result['code'] === 0 ? 'success' : 'error';
 $job['message'] = $job['status'] === 'success' ? 'Upstream integrado.' : 'O merge do teste falhou.';
+$job['finished'] = time();
 updateWriteJob($root, $job);
 """
 
@@ -1071,7 +1077,7 @@ UPDATE_GUIDE_CHECK = r"""
     await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] input[name=merge_message]')`,
         'A preservação não avançou para a confirmação do merge.');
     const currentMergeMessage = await evaluate(`document.querySelector('${dialog} input[name=merge_message]').value`);
-    if (currentMergeMessage !== 'Merge upstream/main') throw new Error('A mensagem padrão de merge deve ser editável.');
+    if (currentMergeMessage !== 'Merge de atualização do Onmyōji') throw new Error('A mensagem padrão de merge deve ser editável.');
 
     await evaluate(`document.querySelector('${dialog} [data-portal-close-dialog]').click()`);
     await waitFor(`!document.querySelector('${dialog}') && document.activeElement.matches('${trigger}')`,
@@ -1080,17 +1086,21 @@ UPDATE_GUIDE_CHECK = r"""
     await waitFor(`document.querySelector('${refresh}:enabled') && !document.querySelector('${dialog}')`,
         'Uma nova consulta abriu o assistente mesmo depois de fechá-lo.');
     await evaluate(`document.querySelector('${trigger}').click()`);
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
     await evaluate(`(() => {
         const wizard = document.querySelector('${dialog}');
         wizard.querySelector('input[name=merge_message]').value = 'Integra a atualização de teste';
         wizard.querySelector('button[type=submit]').click();
     })()`);
+    for (const [step, label] of [['fetch', 'Consultando upstream…'], ['merge', 'Integrando upstream…']]) {
+        await waitForGuide(`document.querySelector('${trigger}:disabled[aria-busy="true"][data-update-step="${step}"] [data-portal-busy-label]')?.innerText === '${label}' &&
+            !document.querySelector('${dialog}') && document.querySelector('${refresh}:disabled')`,
+            'O botão não mostrou a etapa real: ' + step);
+    }
     await waitForGuide(`document.querySelector('${guide}[data-update-guide=current]') &&
-        document.querySelector('${dialog}[data-update-guide-stage=current]') && document.querySelector('${trigger}:disabled')`,
-        'A integração não retornou ao diálogo com a versão atualizada.');
-    await evaluate(`document.querySelector('${dialog} [data-portal-close-dialog]').click()`);
-    await waitFor(`!document.querySelector('${dialog}') && document.activeElement.matches('${refresh}:enabled')`,
-        'Concluir a atualização deixou o diálogo ou a consulta indisponível.');
+        !document.querySelector('${dialog}') && document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
+        [...document.querySelectorAll('#portal-notifications [data-portal-notification=success]')].some(notice => notice.textContent.includes('Upstream integrado.'))`,
+        'A notificação final não informou a versão atualizada.');
 """
 
 

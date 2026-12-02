@@ -57,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(action).add_argument("--use-sudo", action="store_true")
     install_service = sub.add_parser("install-service"); install_service.add_argument("--name", required=True); install_service.add_argument("--description", required=True); install_service.add_argument("--scope", choices=["user", "system"], default="system"); install_service.add_argument("--run-as-user", default=""); install_service.add_argument("--run-as-group", default=""); install_service.add_argument("--use-sudo", action="store_true"); install_service.add_argument("--windows-account", default=""); install_service.add_argument("--password-stdin", action="store_true"); install_service.add_argument("--isolate-linux", action="store_true"); install_service.add_argument("--installer-user", default=""); install_service.add_argument("--installer-access", action="store_true"); install_service.add_argument("--workspace", default=""); install_service.add_argument("--resource-limits", type=json.loads, default=None)
     service_account = sub.add_parser("configure-windows-service-account"); service_account.add_argument("--account", required=True); service_account.add_argument("--password-stdin", action="store_true")
+    web_update_permission = sub.add_parser("configure-web-update-permission", help="Autoriza uma conta Windows a iniciar e parar o serviço da instância pelo painel")
+    web_update_permission.add_argument("--account", required=True)
     remove_service = sub.add_parser("remove-service"); remove_service.add_argument("--use-sudo", action="store_true"); sub.add_parser("service-status")
     for action in ("service-start", "service-stop", "service-restart", "service-force-stop"): sub.add_parser(action).add_argument("--use-sudo", action="store_true")
     resources = sub.add_parser("configure-service-resources"); resources.add_argument("--values", type=json.loads, required=True); resources.add_argument("--use-sudo", action="store_true")
@@ -179,6 +181,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(management.daemon_status(root), ensure_ascii=False)); return 0
     if args.action == "process-status":
         info = management.running_process(root); print(json.dumps(info or {"state": "stopped"}, ensure_ascii=False)); return 0
+    if args.action == "configure-web-update-permission":
+        from .windows_update_service import WindowsUpdateServiceError, grant_service_control
+        try:
+            grant_service_control(root, args.account)
+        except WindowsUpdateServiceError as error:
+            print(str(error), flush=True)
+            return 2
+        print("Conta autorizada a iniciar e parar o serviço desta instância.", flush=True)
+        return 0
     if args.action in direct:
         ok, message = direct[args.action](); print(message, flush=True)
         code = 0 if ok else 2

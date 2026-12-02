@@ -3,6 +3,18 @@
 declare(strict_types=1);
 
 const WEBUI_UPDATE_JOB_FILE = 'job.json';
+const WEBUI_UPDATE_JOB_STEPS = [
+    'queued' => 'Preparando atualização…',
+    'validate' => 'Validando atualização…',
+    'fetch' => 'Consultando upstream…',
+    'plan' => 'Simulando merge…',
+    'merge' => 'Integrando upstream…',
+    'stop' => 'Parando daemon…',
+    'migrate' => 'Migrando estado…',
+    'restore' => 'Restaurando alterações…',
+    'start' => 'Iniciando daemon…',
+    'verify' => 'Verificando atualização…',
+];
 
 function updateJobPath(string $root): string
 {
@@ -16,12 +28,13 @@ function updateReadJob(string $root): ?array
     $job = is_string($raw) ? json_decode($raw, true) : null;
     if (!is_array($job) || !in_array($job['status'] ?? null, ['queued', 'running', 'success', 'error'], true)
         || !is_string($job['id'] ?? null) || preg_match('/\A[a-f0-9]{32}\z/', $job['id']) !== 1
-        || !is_int($job['created'] ?? null)) {
+        || !is_int($job['created'] ?? null) || !is_string($job['message'] ?? null)) {
         return null;
     }
     if (in_array($job['status'], ['queued', 'running'], true) && time() - ($job['created'] ?? 0) > 900) {
         $job['status'] = 'error';
         $job['message'] = 'A atualização excedeu o tempo esperado. Confira o estado do serviço e a recuperação.';
+        $job['finished'] = time();
     }
     return $job;
 }
@@ -52,9 +65,6 @@ function updateStartJob(string $root, string $revision, bool $local, string $pre
 
 function updateStartDaemonJob(string $root, string $revision, bool $local): string
 {
-    if (PHP_OS_FAMILY === 'Windows' && !$local) {
-        throw new RuntimeException('Abra a Web UI diretamente no computador Windows para concluir a etapa do daemon.');
-    }
     return updateEnqueueJob($root, 'daemon', $revision, $local, '');
 }
 
@@ -83,7 +93,7 @@ function updateEnqueueJob(string $root, string $operation, string $revision, boo
         }
         $id = bin2hex(random_bytes(16));
         updateWriteJob($root, ['id' => $id, 'status' => 'queued', 'created' => time(), 'operation' => $operation,
-            'message' => $operation === 'daemon' ? 'Preparando etapa do daemon.' : 'Preparando integração do upstream.',
+            'step' => 'queued', 'message' => WEBUI_UPDATE_JOB_STEPS['queued'],
             'revision' => $revision, 'local' => $local, 'commitMessage' => $message]);
         return $id;
     });

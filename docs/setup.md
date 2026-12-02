@@ -63,7 +63,16 @@ python -B webui/start.py --listen 192.168.1.10 --cert caminho/do/certificado.pem
 
 Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescente `--lan-hostname nome.local` e abra o painel com esse nome.
 
-Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual. Operações de atualização que controlam o serviço Windows exigem o painel local, com o consentimento do UAC quando necessário.
+Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual.
+
+No Windows, um administrador concede uma vez à conta do Windows que inicia o painel o direito de parar e iniciar o serviço da instância. Use **Operação do daemon › Serviço do sistema operacional › Autorizar atualização remota** no setup ou execute o comando abaixo em um terminal administrativo, a partir da raiz da instância e com o Python do daemon disponível. Informe a conta do processo que hospeda o painel.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path 'onmyoji-daemon/src').Path
+& '.\venv\Scripts\python.exe' -B -m onmyoji_daemon.cli --onmyoji-root . configure-web-update-permission --account "COMPUTADOR\ContaDoPainel"
+```
+
+Em instalações com Python global, use o executável configurado no lugar do `venv`. O comando altera apenas a ACL do serviço registrado nessa instância. Depois, a confirmação no painel HTTPS é suficiente para atualizar e reiniciar o serviço remotamente. [Permissões de serviço no Windows](https://learn.microsoft.com/en-us/windows/win32/services/service-security-and-access-rights)
 
 Com o canal de conversas habilitado, abra **Conversas** pelo menu do logotipo para enviar mensagens, gravações e arquivos ao Shikigami. O menu de três pontos ao lado do título dá acesso a **Arquivos da conversa** e, nas instâncias com síntese de voz, a **Receber respostas em áudio**. [Ativação e uso do chat](draft/web-ui-conversas-gateway.md#canal-web-de-conversas)
 

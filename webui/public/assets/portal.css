@@ -145,8 +145,6 @@ dialog[data-portal-dialog][open] {
 
 .update-guide-state { gap: 0.35rem; }
 .update-guide-empty-form { padding: 0; }
-.update-guide-failure { margin: 0; }
-
 .update-guide-footer {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -155,6 +153,12 @@ dialog[data-portal-dialog][open] {
 
 .update-guide-footer > :is(form, button) { max-width: 100%; }
 .update-guide-footer > button { justify-self: end; }
+
+.update-guide-footer [data-update-step] > [data-portal-busy-label] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
 
 .update-guide-secondary {
     max-width: 100%;
@@ -257,4 +261,4 @@ dialog[data-portal-dialog][open] {
 .update-local-requirements { margin: 0; color: var(--muted); }
 .update-local-requirements code { overflow-wrap: anywhere; }
 .update-local-cancel { color: var(--gold); background: var(--field); }
-.update-local-review-trigger:disabled { opacity: 0.55; cursor: default; }
+.update-local-review-trigger:disabled:not([data-portal-busy]) { opacity: 0.55; cursor: default; }
