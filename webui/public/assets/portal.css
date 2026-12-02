@@ -73,11 +73,6 @@ button[aria-busy="true"][aria-disabled="true"] {
     padding: 0;
 }
 
-.portal-recovery-notice {
-    color: var(--muted);
-    margin: 0;
-}
-
 [data-portal-busy-button] {
     display: inline-grid;
     place-items: center;
@@ -148,6 +143,33 @@ dialog[data-portal-dialog][open] {
     scrollbar-gutter: stable;
 }
 
+.update-guide-state { gap: 0.35rem; }
+.update-guide-empty-form { padding: 0; }
+.update-guide-failure { margin: 0; }
+
+.update-guide-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-items: start;
+}
+
+.update-guide-footer > :is(form, button) { max-width: 100%; }
+.update-guide-footer > button { justify-self: end; }
+
+.update-guide-secondary {
+    max-width: 100%;
+    color: var(--gold);
+    border-color: var(--border-strong);
+    background: var(--field);
+}
+
+.update-guide-secondary:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--gold);
+    background: var(--surface-hover);
+}
+
+.update-guide-secondary:disabled:not([data-portal-busy]) { opacity: 0.55; cursor: default; }
+
 .update-local-form {
     display: grid;
     gap: 1rem;
@@ -209,7 +231,7 @@ dialog[data-portal-dialog][open] {
 
 .update-local-options small { display: block; color: var(--muted); }
 .update-local-commit-message { display: none; }
-.update-local-options:has(input[value="commit"]:checked) .update-local-commit-message { display: grid; gap: 0.35rem; }
+.update-local-options:has(input:is([value="commit"], [value="publish"]):checked) .update-local-commit-message { display: grid; gap: 0.35rem; }
 
 .update-local-publish-message {
     display: grid;

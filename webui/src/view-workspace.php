@@ -2,16 +2,6 @@
 
 declare(strict_types=1);
 
-$recoveryNotice = ($updateNotice['kind'] ?? null) === 'pending' ? $updateNotice['text'] : '';
-$recoveryForm = null;
-if ($recoveryNotice !== '') {
-    foreach ($forms as $candidate) {
-        if (in_array($candidate['id'], ['update:resume', 'update:restore-local', 'update:keep-backup'], true)) {
-            $recoveryForm = $candidate['id'];
-            break;
-        }
-    }
-}
 ?>
 <div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '"' : '' ?>>
 <?php
@@ -37,15 +27,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
 <?php if ($hasSettingsPanel) : ?>
     <div id="portal-settings-panel" data-portal-fragment="portal-settings-panel">
-    <?php if ($isGit && isset($update['job'])) : ?>
-        <?php $job = $update['job']; ?>
-        <p class="portal-recovery-notice" role="status" data-update-job="<?= $escape($job['status']) ?>">
-            <?= $escape($job['message'] ?? 'Atualização em andamento.') ?>
-        </p>
-    <?php endif; ?>
-    <?php if ($recoveryNotice !== '' && $recoveryForm === null) : ?>
-        <p class="portal-recovery-notice" role="status"><?= $escape($recoveryNotice) ?></p>
-    <?php elseif ($updateNotice !== null && $updateNotice['kind'] !== 'pending') : ?>
+    <?php if ($updateNotice !== null && $updateNotice['kind'] !== 'pending') : ?>
         <?php
         $refresh = ($updateNotice['retry'] ?? false) === true;
         renderPortalMessage(
@@ -102,29 +84,24 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/view-codex-usage.php'; ?>
     <?php endif; ?>
 
+    <?php if ($isGit && isset($updateGuide)) : ?>
+        <?php require __DIR__ . '/view-update-guide.php'; ?>
+    <?php endif; ?>
+
     <?php if ($enabled) : ?>
         <?php foreach ($forms as $form) : ?>
             <?php
-            if ($form['id'] === 'update:review-local'
-                || ($form['id'] === 'update:apply' && !empty($update['localChanges']))) {
-                require __DIR__ . '/view-update-local.php';
+            if ($isGit) {
+                if ($form['id'] === 'update:review-local') {
+                    require __DIR__ . '/view-update-local.php';
+                }
                 continue;
             }
             $formId = 'form-' . $form['id'];
             $fields = $form['fields'] ?? [];
             $description = $form['description'] ?? null;
-            $showRecovery = $form['id'] === $recoveryForm;
-            $isUpdateRefresh = $form['id'] === 'update:refresh';
-            $updateProgress = match ($form['id']) {
-                'update:refresh' => 'Consultando upstream…',
-                'update:apply' => 'Atualizando Shikigami…',
-                'update:resume' => 'Retomando a atualização…',
-                'update:restore-local' => 'Reaplicando as alterações locais…',
-                'update:keep-backup' => 'Guardando o backup no Git local…',
-                default => null,
-            };
             ?>
-        <form class="panel settings-form" id="<?= $escape($formId . '-controls') ?>" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?php if ($description !== null) : ?> aria-describedby="<?= $escape($formId . '-description') ?>"<?php endif; ?> data-portal-form data-portal-pending="<?= $escape($updateProgress ?? 'Salvando configuração…') ?>">
+        <form class="panel settings-form" id="<?= $escape($formId . '-controls') ?>" method="post" action="<?= $escape($sectionUrl($section)) ?>" aria-labelledby="<?= $escape($formId) ?>"<?php if ($description !== null) : ?> aria-describedby="<?= $escape($formId . '-description') ?>"<?php endif; ?> data-portal-form data-portal-pending="Salvando configuração…">
                 <header class="panel-header">
                     <?= $icon('sliders') ?>
                     <h2 id="<?= $escape($formId) ?>"><?= $escape($form['title']) ?></h2>
@@ -132,9 +109,6 @@ if ($message !== null && $message['kind'] !== 'pending') {
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="revision" value="<?= $escape($form['revision'] ?? $revision) ?>">
                 <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
-                <?php if ($showRecovery) : ?>
-                    <p class="form-fields portal-recovery-notice" role="status"><?= $escape($recoveryNotice) ?></p>
-                <?php endif; ?>
                 <?php if ($description !== null) : ?>
                     <div class="form-fields" id="<?= $escape($formId . '-description') ?>"><?= $escape($description) ?></div>
                 <?php endif; ?>
@@ -150,14 +124,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
                     </div>
                 <?php endif; ?>
                 <footer class="form-footer">
-                    <?php if ($isUpdateRefresh) : ?>
-                        <button class="primary-button" type="submit" id="update-refresh-button" data-portal-busy-button>
-                            <span><?= $escape($form['submit']) ?></span>
-                            <span data-portal-busy-label><?= $escape($updateProgress) ?></span>
-                        </button>
-                    <?php else : ?>
-                        <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
-                    <?php endif; ?>
+                    <button class="primary-button" type="submit"><?= $escape($form['submit'] ?? 'Salvar') ?></button>
                 </footer>
             </form>
         <?php endforeach; ?>

@@ -6,6 +6,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     const formSelector = 'form[data-portal-form]';
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
+    const replacedUpdateDialogs = new WeakSet();
     const pollFailures = new Map();
     const reportedActions = new Set();
     const main = document.getElementById('main-content');
@@ -21,6 +22,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     let pollTimer;
     let updateCheck;
     let deferredUpdatePanel;
+    let continueUpdateGuide = false;
     let busyButtonId = null;
 
     function setButtonBusy(button, busy) {
@@ -28,6 +30,19 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         button.toggleAttribute('data-portal-busy', busy);
         if (busy) button.form.setAttribute('aria-busy', 'true');
         else button.form.removeAttribute('aria-busy');
+    }
+
+    function closeUpdateGuideForReplacement(dialog) {
+        replacedUpdateDialogs.add(dialog);
+        dialog.close();
+    }
+
+    function reopenUpdateGuide() {
+        if (!continueUpdateGuide || navigation || currentSection() !== 'git' || main.querySelector('dialog[open]')) return;
+        const dialog = main.querySelector('dialog[data-update-guide-dialog]');
+        if (!dialog) return;
+        dialogTriggers.set(dialog, document.getElementById('update-guide-trigger'));
+        dialog.showModal();
     }
 
     function showFormProgress(form, trigger, dialog) {
@@ -106,11 +121,16 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                         if (!replacement.querySelector(`[data-portal-notification-key="${key}"]`)) notify(null, { key });
                     }
                 }
-                if (name === 'portal-settings-panel' && currentSection() === 'git') deferredUpdatePanel = null;
+                if (name === 'portal-settings-panel' && currentSection() === 'git') {
+                    deferredUpdatePanel = null;
+                    const guide = current.querySelector('dialog[data-update-guide-dialog][open]');
+                    if (guide) closeUpdateGuideForReplacement(guide);
+                }
                 replacePart(current, replacement, form);
             }
         }
         syncTabs(action, passive);
+        reopenUpdateGuide();
     }
 
     function currentSection() {
@@ -188,6 +208,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             notify(null, navigationFeedback);
             if (previousSection !== reply.section) {
                 deferredUpdatePanel = null;
+                continueUpdateGuide = false;
                 clearPortalNotifications();
                 reportedActions.clear();
             }
@@ -213,6 +234,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         const controller = new AbortController();
         updateCheck = controller;
         indicator.setAttribute('data-update-loading', '');
+        const refreshButton = document.querySelector('#update-refresh-button:enabled');
+        if (refreshButton) setButtonBusy(refreshButton, true);
         try {
             const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
             if (!reply.ok) throw new Error();
@@ -232,12 +255,14 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         } finally {
             if (updateCheck === controller) updateCheck = null;
             indicator.removeAttribute('data-update-loading');
+            if (refreshButton?.isConnected && busyButtonId !== refreshButton.id) setButtonBusy(refreshButton, false);
             if (currentSection() === 'git') schedulePoll();
         }
     }
 
     function retryUpdateCheck() {
-        document.getElementById('form-update:refresh-controls')?.requestSubmit();
+        const button = document.querySelector('#update-refresh-button:enabled');
+        if (button) button.form.requestSubmit(button);
     }
 
     function syncTabs(action, passive = false) {
@@ -367,7 +392,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                 ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
                 notify(null, feedback);
-                dialog.close();
+                if (dialog.hasAttribute('data-update-guide-dialog')) closeUpdateGuideForReplacement(dialog);
+                else dialog.close();
             }
             if (reply.markup && staysInSection) {
                 if (accountDialogForm && !closeReview && dialog.open) {
@@ -390,7 +416,10 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             }
             if (report && staysInSection && (!dialog || dialog.open || closeReview)) {
                 const result = reply.message?.kind === 'pending' ? null : reply.message;
-                notify(result, { ...feedback, dialog: closeReview ? null : dialog, retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
+                const nextGuide = dialog?.hasAttribute('data-update-guide-dialog')
+                    ? main.querySelector('dialog[data-update-guide-dialog][open]') : null;
+                notify(result, { ...feedback, dialog: nextGuide ?? (closeReview ? null : dialog),
+                    retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
         } catch {
@@ -432,6 +461,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         if (dialogButton) {
             const dialog = document.getElementById(dialogButton.dataset.portalShowDialog);
             if (dialog instanceof HTMLDialogElement && !dialog.open) {
+                if (dialog.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = true;
                 dialogTriggers.set(dialog, dialogButton);
                 dialog.showModal();
             }
@@ -440,7 +470,9 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         const closer = event.target.closest('[data-portal-close-dialog]');
         if (closer) {
             event.preventDefault();
-            closer.closest('dialog')?.close();
+            const dialog = closer.closest('dialog');
+            if (dialog?.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = false;
+            dialog?.close();
             return;
         }
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -478,14 +510,22 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         event.preventDefault();
         tabs[next].focus();
     });
+    document.addEventListener('cancel', (event) => {
+        if (event.target.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = false;
+    }, true);
     document.addEventListener('close', (event) => {
+        if (replacedUpdateDialogs.delete(event.target)) return;
+        const updateGuide = event.target.hasAttribute('data-update-guide-dialog');
+        if (updateGuide) continueUpdateGuide = false;
         const trigger = dialogTriggers.get(event.target);
         if (event.target.hasAttribute('data-update-local-dialog') && deferredUpdatePanel && !running
             && !navigation && currentSection() === 'git') {
             applyFragments({ ...deferredUpdatePanel, fragments: ['portal-settings-panel'] }, null);
         }
         const restoredTrigger = trigger?.isConnected || !trigger?.id ? trigger : document.getElementById(trigger.id);
-        if (restoredTrigger?.isConnected) restoredTrigger.focus({ preventScroll: true });
+        const focusTarget = updateGuide && restoredTrigger?.disabled
+            ? document.querySelector('#update-refresh-button:enabled') : restoredTrigger;
+        if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true });
         if (event.target.hasAttribute('data-cloudflare-account-dialog')) schedulePoll();
     }, true);
     window.addEventListener('popstate', () => {

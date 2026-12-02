@@ -17,7 +17,7 @@ def main() -> int:
     flags = 0
     kwargs = {}
     if os.name == "nt":
-        flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
                  | subprocess.CREATE_BREAKAWAY_FROM_JOB)
     else:
         kwargs["start_new_session"] = True

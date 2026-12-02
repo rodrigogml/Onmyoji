@@ -15,7 +15,8 @@ function updateReadJob(string $root): ?array
     $raw = !is_link($path) && is_file($path) ? @file_get_contents($path, false, null, 0, 8192) : false;
     $job = is_string($raw) ? json_decode($raw, true) : null;
     if (!is_array($job) || !in_array($job['status'] ?? null, ['queued', 'running', 'success', 'error'], true)
-        || !is_string($job['id'] ?? null) || preg_match('/\A[a-f0-9]{32}\z/', $job['id']) !== 1) {
+        || !is_string($job['id'] ?? null) || preg_match('/\A[a-f0-9]{32}\z/', $job['id']) !== 1
+        || !is_int($job['created'] ?? null)) {
         return null;
     }
     if (in_array($job['status'], ['queued', 'running'], true) && time() - ($job['created'] ?? 0) > 900) {
@@ -36,31 +37,71 @@ function updateWriteJob(string $root, array $job): void
     }
 }
 
+function updateJobInProgress(string $root): bool
+{
+    return in_array(updateReadJob($root)['status'] ?? null, ['queued', 'running'], true);
+}
+
 function updateStartJob(string $root, string $revision, bool $local, string $preservation, string $message): string
 {
-    $current = updateReadJob($root);
-    if ($current !== null && in_array($current['status'], ['queued', 'running'], true)) {
-        throw new RuntimeException('Já existe uma atualização em andamento.');
+    if ($preservation !== '') {
+        throw new RuntimeException('Preserve as alterações locais antes de integrar o upstream.');
     }
-    $id = bin2hex(random_bytes(16));
-    $job = ['id' => $id, 'status' => 'queued', 'created' => time(), 'message' => 'Preparando atualização.',
-        'revision' => $revision, 'local' => $local, 'preservation' => $preservation, 'commitMessage' => $message];
-    updateWriteJob($root, $job);
+    return updateEnqueueJob($root, 'merge', $revision, $local, updateMergeMessage($message));
+}
+
+function updateStartDaemonJob(string $root, string $revision, bool $local): string
+{
+    if (PHP_OS_FAMILY === 'Windows' && !$local) {
+        throw new RuntimeException('Abra a Web UI diretamente no computador Windows para concluir a etapa do daemon.');
+    }
+    return updateEnqueueJob($root, 'daemon', $revision, $local, '');
+}
+
+function updateEnqueueJob(string $root, string $operation, string $revision, bool $local, string $message): string
+{
+    if (preg_match('/\A[a-f0-9]{64}\z/', $revision) !== 1) {
+        throw new RuntimeException('A revisão exibida é inválida. Recarregue a página antes de continuar.');
+    }
     $python = updateWindowsPython($root);
-    $php = updateExecutable('php', $root);
+    $binary = in_array(PHP_SAPI, ['cli', 'cli-server'], true) ? realpath(PHP_BINARY) : false;
+    $php = $binary !== false && is_file($binary) && is_executable($binary) ? $binary : updateExecutable('php', $root);
     if ($php === null) {
-        $job['status'] = 'error';
-        $job['message'] = 'PHP executável não encontrado para iniciar a atualização.';
-        updateWriteJob($root, $job);
-        throw new RuntimeException($job['message']);
+        throw new RuntimeException('PHP executável não encontrado para iniciar a atualização.');
     }
     $launcher = $root . '/webui/update_launch.py';
-    $result = updateProcess($root, [$python, '-B', '-I', '-X', 'utf8', $launcher, $php, $id], 10);
-    if ($result['code'] !== 0) {
-        $job['status'] = 'error';
-        $job['message'] = 'Não foi possível iniciar o processo independente de atualização.';
-        updateWriteJob($root, $job);
-        throw new RuntimeException($job['message']);
+    $id = updateWithLock($root, static function () use ($root, $operation, $revision, $local, $message): string {
+        if (updateJobInProgress($root)) {
+            throw new RuntimeException('Já existe uma atualização em andamento.');
+        }
+        if ($operation === 'daemon') {
+            $state = updateWindowsReadRecovery($root);
+            if ($state === null || !hash_equals(updateWindowsRecoveryRevision($state), $revision)
+                || updateWindowsRecoveryPhase($root, $state)[0] === 'manual') {
+                throw new RuntimeException('A recuperação exibida mudou. Recarregue a página antes de continuar.');
+            }
+        }
+        $id = bin2hex(random_bytes(16));
+        updateWriteJob($root, ['id' => $id, 'status' => 'queued', 'created' => time(), 'operation' => $operation,
+            'message' => $operation === 'daemon' ? 'Preparando etapa do daemon.' : 'Preparando integração do upstream.',
+            'revision' => $revision, 'local' => $local, 'commitMessage' => $message]);
+        return $id;
+    });
+    try {
+        $result = updateProcess($root, [$python, '-B', '-I', '-X', 'utf8', $launcher, $php, $id], 10);
+        if ($result['code'] !== 0) {
+            throw new RuntimeException('Não foi possível iniciar o processo independente de atualização.');
+        }
+    } catch (RuntimeException $failure) {
+        $job = updateReadJob($root);
+        if (($job['id'] ?? null) === $id && $job['status'] === 'queued') {
+            $job['status'] = 'error';
+            $job['message'] = $failure->getMessage();
+            unset($job['revision'], $job['local'], $job['commitMessage']);
+            updateWriteJob($root, $job);
+        }
+        throw $failure;
     }
-    return 'Atualização iniciada. O andamento continuará durante o reinício do daemon.';
+    return $operation === 'daemon' ? 'Etapa do daemon iniciada. O andamento continuará se a interface for reiniciada.'
+        : 'Atualização iniciada. A integração do upstream está em andamento.';
 }

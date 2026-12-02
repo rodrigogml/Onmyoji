@@ -120,10 +120,14 @@ function updateWindowsReadRecovery(string $root): ?array
     }
     $raw = is_file($path) ? @file_get_contents($path, false, null, 0, 4097) : false;
     $state = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 8) : null;
-    if (!is_array($state) || ($state['version'] ?? null) !== 1
+    $version = $state['version'] ?? null;
+    $initial = $version === 2 ? 'merge' : 'prepare';
+    $phases = $version === 2 ? ['merge', 'restart', 'stop', 'migrate', 'start'] : ['prepare', 'migrate', 'start'];
+    if (!is_array($state) || !in_array($version, [1, 2], true)
         || !is_string($state['branch'] ?? null) || !str_starts_with($state['branch'], 'refs/heads/')
-        || !in_array($state['phase'] ?? null, ['prepare', 'migrate', 'start'], true)
-        || !is_bool($state['restart'] ?? null)) {
+        || !in_array($state['phase'] ?? null, $phases, true)
+        || !is_bool($state['restart'] ?? null)
+        || ($version === 2 && (!is_bool($state['migration'] ?? null) || !is_bool($state['forceMerge'] ?? false)))) {
         return [];
     }
     foreach (['before', 'target', 'tree', 'head'] as $field) {
@@ -131,8 +135,9 @@ function updateWindowsReadRecovery(string $root): ?array
             return [];
         }
     }
-    if (($state['phase'] === 'prepare') !== ($state['head'] === $state['before'])
-        || ($state['phase'] === 'start' && !$state['restart'])) {
+    if (($state['phase'] === $initial) !== ($state['head'] === $state['before'])
+        || (in_array($state['phase'], ['stop', 'start'], true) && !$state['restart'])
+        || ($version === 2 && $state['phase'] === 'migrate' && !$state['migration'])) {
         return [];
     }
     return $state;
@@ -170,13 +175,14 @@ function updateWindowsClearRecovery(string $root): void
 }
 
 /** Confere o commit produzido pelo plano, incluindo pais, árvore e arquivos locais. */
-function updateWindowsRecoveryPhase(string $root, array $state): array
+function updateWindowsRecoveryPhase(string $root, array $state, bool $verifyPlan = true): array
 {
     if ($state === [] || updateBranch($root) !== $state['branch']) {
         return ['manual', ''];
     }
     $head = updateCommit($root, 'HEAD');
-    $beforeMerge = $state['phase'] === 'prepare' && $head === $state['before'];
+    $merging = in_array($state['phase'], ['prepare', 'merge'], true);
+    $beforeMerge = $merging && $head === $state['before'];
     $local = $beforeMerge || $state['phase'] === 'start' ? updateReadLocalJournal($root) : null;
     if (in_array($local['phase'] ?? '', ['restoring', 'applied'], true)) {
         $pendingRestore = $local['phase'] === 'restoring' && $head !== null && updateLocalRestoreHead($root, $local) === $head;
@@ -187,24 +193,16 @@ function updateWindowsRecoveryPhase(string $root, array $state): array
     } elseif (updateWorktreeBlocker($root, $state['branch']) !== null) {
         return ['manual', ''];
     }
-    if ($state['phase'] === 'prepare' && $head === $state['before']) {
+    if ($beforeMerge) {
         return ['original', $head];
     }
-    if ($head === null || ($state['phase'] !== 'prepare' && $head !== $state['head'])) {
+    if ($head === null || (!$merging && $head !== $state['head'])
+        || (($merging || $verifyPlan)
+            && !updateMergedTreeMatches($root, $head, $state['before'], $state['target'], $state['tree'], !($state['forceMerge'] ?? false)))) {
         return ['manual', ''];
     }
-    $tree = updateGit($root, ['rev-parse', '--verify', $head . '^{tree}']);
-    if ($tree['code'] !== 0 || trim($tree['stdout']) !== $state['tree']) {
-        return ['manual', ''];
-    }
-    if ($head === $state['target']) {
-        $expected = updateGit($root, ['merge-base', '--is-ancestor', $state['before'], $head])['code'] === 0;
-    } else {
-        $parents = updateGit($root, ['rev-list', '--parents', '-1', $head]);
-        $expected = $parents['code'] === 0 && trim($parents['stdout']) === $head . ' ' . $state['before'] . ' ' . $state['target'];
-    }
-    if (!$expected) {
-        return ['manual', ''];
+    if ($state['version'] === 2) {
+        return [$merging ? 'restart' : $state['phase'], $head];
     }
     return [$state['phase'] === 'start' ? 'start' : 'migrate', $head];
 }
@@ -217,13 +215,23 @@ function updateWindowsRecoveryRevision(array $state): string
 function updateWindowsDescribeRecovery(string $root, array $state): array
 {
     [$phase] = updateWindowsRecoveryPhase($root, $state);
+    $planned = ($state['version'] ?? null) === 2;
     $message = match ($phase) {
-        'original' => 'A atualização anterior não foi aplicada. Retome para restaurar o estado anterior do daemon.',
+        'original' => $planned ? 'O merge foi interrompido antes de alterar a versão. Retome para concluir a recuperação.'
+            : 'A atualização anterior não foi aplicada. Retome para restaurar o estado anterior do daemon.',
+        'restart' => $state['migration']
+            ? 'O upstream foi integrado. Confirme a migração do estado. Se estiver ativo, o daemon será parado e retomado.'
+            : 'O upstream foi integrado. Confirme o reinício do daemon para carregar a nova versão.',
+        'stop' => 'O controle do daemon foi interrompido. Retome para confirmar seu estado e concluir a atualização.',
         'migrate' => 'A atualização foi integrada. Retome para concluir a migração do estado.',
-        'start' => 'O estado foi migrado. Retome para confirmar a partida do daemon.',
-        default => 'A branch ou os arquivos locais mudaram desde a atualização. A recuperação foi preservada para conferência nesta tela.',
+        'start' => $planned && !$state['migration'] ? 'Retome para confirmar a partida do daemon com a nova versão.'
+            : 'O estado foi migrado. Retome para confirmar a partida do daemon.',
+        default => $planned
+            ? 'A branch ou os arquivos locais mudaram. Confira o estado do daemon e restabeleça a revisão Git esperada, preservando suas alterações, antes de retomar.'
+            : 'A branch ou os arquivos locais mudaram desde a atualização. A recuperação foi preservada para conferência nesta tela.',
     };
-    return ['revision' => updateWindowsRecoveryRevision($state), 'phase' => $phase === 'original' ? 'start' : $phase, 'message' => $message];
+    return ['revision' => updateWindowsRecoveryRevision($state), 'phase' => $phase === 'original' ? 'start' : $phase,
+        'message' => $message, 'migration' => $state['migration'] ?? !$planned, 'restart' => $state['restart'] ?? false];
 }
 
 function updateWindowsRestoreOriginal(string $root, string $python, array $state): void
@@ -237,9 +245,9 @@ function updateWindowsRestoreOriginal(string $root, string $python, array $state
     updateWindowsClearRecovery($root);
 }
 
-function updateWindowsStartAfterLocalRestore(string $root, string $python, array $state, string $phase): void
+function updateWindowsStartAfterLocalRestore(string $root, string $python, array $state, string $phase, bool $verifyPlan = true): void
 {
-    if (updateWindowsRecoveryPhase($root, $state)[0] !== $phase) {
+    if (updateWindowsRecoveryPhase($root, $state, $verifyPlan)[0] !== $phase) {
         throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
     }
     try {
@@ -250,7 +258,7 @@ function updateWindowsStartAfterLocalRestore(string $root, string $python, array
         }
         // Um conflito simulado deixa o daemon retomar sobre a árvore limpa.
     }
-    if (updateWindowsRecoveryPhase($root, $state)[0] !== $phase) {
+    if (updateWindowsRecoveryPhase($root, $state, $verifyPlan)[0] !== $phase) {
         throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
     }
     updateWindowsCall($root, $python, 'start');
@@ -283,45 +291,83 @@ function updateWindowsFinish(string $root, string $python, array $state): string
     return $state['restart'] ? 'Shikigami atualizado e daemon retomado.' : 'Shikigami atualizado e estado migrado.';
 }
 
-function updateWindowsApply(string $root, string $branch, string $head, string $target, string $tree): string
+function updatePlanRuntime(string $root, string $branch, string $head, string $target, string $tree, array $impact, bool $forceMerge): ?array
 {
-    $python = updateWindowsPython($root);
-    $previous = updateWindowsCall($root, $python, 'inspect');
-    $state = ['version' => 1, 'phase' => 'prepare', 'branch' => $branch, 'before' => $head,
-        'target' => $target, 'tree' => $tree, 'head' => $head, 'restart' => $previous === 'running'];
-    updateWindowsWriteRecovery($root, $state);
-    try {
-        if ($state['restart']) {
-            updateWindowsCall($root, $python, 'stop');
-        }
-    } catch (UpdateCancelled $cancelled) {
-        updateWindowsClearRecovery($root);
-        throw $cancelled;
-    } catch (RuntimeException $failure) {
-        throw new RuntimeException($failure->getMessage() . ' A atualização do Git não foi iniciada. Consulte a recuperação na Web UI.');
+    if (!$impact['layout'] && !$impact['runtime']) {
+        return null;
     }
+    $restart = true;
     try {
-        if (updateWindowsCall($root, $python, 'inspect') === 'running') {
-            throw new RuntimeException('O daemon está ativo. A atualização do Git não foi iniciada.');
-        }
-        updateRequireMergeReady($root, $branch, $head, $tree);
-        updateMerge($root, $branch, $head, $target);
-    } catch (RuntimeException $failure) {
-        updateWindowsRecoverMergeFailure($root, $python, $state, $failure);
+        $restart = updateWindowsCall($root, updateWindowsPython($root), 'inspect') === 'running';
+    } catch (RuntimeException) {
+        // Preserve a etapa até que o estado local do daemon possa ser verificado.
     }
-    return updateWindowsFinish($root, $python, $state);
+    if (!$impact['layout'] && !$restart) {
+        return null;
+    }
+    return ['version' => 2, 'phase' => 'merge', 'branch' => $branch, 'before' => $head, 'target' => $target,
+        'tree' => $tree, 'head' => $head, 'restart' => $restart, 'migration' => $impact['layout'], 'forceMerge' => $forceMerge];
 }
 
-function updateWindowsRecoverMergeFailure(string $root, string $python, array $state, RuntimeException $failure): never
+function updateFinishPlannedRuntime(string $root, array $state): string
 {
-    try {
-        if (updateWindowsRecoveryPhase($root, $state)[0] === 'original') {
-            updateWindowsRestoreOriginal($root, $python, $state);
-        }
-    } catch (RuntimeException) {
-        throw new RuntimeException($failure->getMessage() . ' Use a recuperação da Web UI para verificar o estado do daemon.');
+    [$phase, $head] = updateWindowsRecoveryPhase($root, $state);
+    if ($phase === 'manual') {
+        throw new RuntimeException('A branch ou os arquivos locais mudaram. Confira a recuperação antes de operar o daemon.');
     }
-    throw $failure;
+    if ($phase === 'original') {
+        updateWindowsClearRecovery($root);
+        return 'Recuperação concluída. A versão anterior do Shikigami foi preservada.';
+    }
+    $python = updateWindowsPython($root);
+    $state['head'] = $head;
+    if ($phase !== 'start') {
+        $status = updateWindowsCall($root, $python, 'inspect');
+        if ($phase === 'restart') {
+            $state['restart'] = $status === 'running';
+        }
+        if ($status === 'running') {
+            $state['restart'] = true;
+            $state['phase'] = 'stop';
+            updateWindowsWriteRecovery($root, $state);
+            updateRequireRuntimePhase($root, $state, 'stop');
+            try {
+                updateWindowsCall($root, $python, 'stop');
+            } catch (UpdateCancelled $cancelled) {
+                if ($phase === 'restart') {
+                    $state['phase'] = 'restart';
+                    updateWindowsWriteRecovery($root, $state);
+                }
+                throw $cancelled;
+            }
+            updateRequireRuntimePhase($root, $state, 'stop');
+        }
+        if ($state['migration']) {
+            $state['phase'] = 'migrate';
+            updateWindowsWriteRecovery($root, $state);
+            updateRequireRuntimePhase($root, $state, 'migrate');
+            updateWindowsCall($root, $python, 'migrate');
+            updateRequireRuntimePhase($root, $state, 'migrate');
+        }
+    }
+    if ($state['restart']) {
+        $state['phase'] = 'start';
+        updateWindowsWriteRecovery($root, $state);
+        updateWindowsStartAfterLocalRestore($root, $python, $state, 'start', verifyPlan: false);
+        updateRequireRuntimePhase($root, $state, 'start');
+    }
+    updateWindowsClearRecovery($root);
+    if ($state['restart']) {
+        return $state['migration'] ? 'Shikigami atualizado, estado migrado e daemon retomado.' : 'Shikigami atualizado e daemon reiniciado.';
+    }
+    return $state['migration'] ? 'Shikigami atualizado e estado migrado.' : 'Shikigami atualizado. O daemon permanece parado.';
+}
+
+function updateRequireRuntimePhase(string $root, array $state, string $phase): void
+{
+    if (updateWindowsRecoveryPhase($root, $state, verifyPlan: false)[0] !== $phase) {
+        throw new RuntimeException('O repositório mudou. Confira o estado antes de continuar a atualização do daemon.');
+    }
 }
 
 function resumeUpdate(string $root, string $revision, bool $local): string
@@ -334,7 +380,8 @@ function resumeUpdate(string $root, string $revision, bool $local): string
         if ($state === null || !hash_equals(updateWindowsRecoveryRevision($state), $revision)) {
             throw new RuntimeException('A recuperação exibida mudou. Recarregue a página antes de continuar.');
         }
-        $message = updateWindowsFinish($root, updateWindowsPython($root), $state);
+        $message = ($state['version'] ?? null) === 2 ? updateFinishPlannedRuntime($root, $state)
+            : updateWindowsFinish($root, updateWindowsPython($root), $state);
         return updateFinishLocalPreservation($root, $message);
     });
 }

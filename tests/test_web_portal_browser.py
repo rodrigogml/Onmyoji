@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -459,7 +460,7 @@ PORTAL_CHECK = r"""
             return {size: [width, height], label: button.innerText.trim(), spinner: button.getAnimations({subtree: true}).length > 0,
                 pendingNotice: !!document.querySelector('#portal-notifications [data-portal-notification-pending]')};
         })()`);
-        if (loading.label !== 'Consultando upstream…' || !loading.spinner || loading.pendingNotice
+        if (loading.label !== 'Verificando…' || !loading.spinner || loading.pendingNotice
             || loading.size.some((value, index) => Math.abs(value - idleSize[index]) > 1)) {
             throw new Error('O carregamento deve aparecer apenas no botão, sem alterar seu tamanho.');
         }
@@ -912,5 +913,174 @@ def test_portal_updates_in_place_with_protected_navigation(tmp_path: Path) -> No
             sign_in(client, base, server=server)
             run_browser_check(tmp_path, base, cookies, PORTAL_CHECK)
             assert "enabled = true" in catalog.read_text(encoding="utf-8")
+        finally:
+            server.terminate()
+
+
+UPDATE_GUIDE_WORKER = """<?php
+require __DIR__ . '/src/update.php';
+$root = dirname(__DIR__);
+$job = updateReadJob($root);
+if ($job === null || $job['id'] !== $argv[1] || $job['operation'] !== 'merge') {
+    exit(2);
+}
+$job['status'] = 'running';
+$job['message'] = 'Integrando o upstream.';
+updateWriteJob($root, $job);
+usleep(1000000);
+$result = updateGit($root, ['merge', '--no-ff', '-m', $job['commitMessage'], WEBUI_UPDATE_UPSTREAM], 15);
+$job['status'] = $result['code'] === 0 ? 'success' : 'error';
+$job['message'] = $job['status'] === 'success' ? 'Upstream integrado.' : 'O merge do teste falhou.';
+updateWriteJob($root, $job);
+"""
+
+
+UPDATE_GUIDE_CHECK = r"""
+    await command('Page.navigate', {url: base + '/?section=git'});
+    const guide = '[data-update-guide]';
+    const trigger = '#update-guide-trigger';
+    const refresh = '#update-refresh-button';
+    const dialog = 'dialog[data-update-guide-dialog][open]';
+    const waitForGuide = async (condition, message) => {
+        try {
+            await waitFor(condition, message);
+        } catch (error) {
+            const state = await evaluate(`({
+                stage: document.querySelector('${guide}')?.dataset.updateGuide,
+                status: document.querySelector('${guide}')?.innerText,
+                dialog: document.querySelector('${dialog}')?.dataset.updateGuideStage,
+                notices: [...document.querySelectorAll('[data-portal-notification]')].map(notice => notice.textContent.trim()),
+            })`);
+            throw new Error(error.message + ' ' + JSON.stringify(state));
+        }
+    };
+    await waitFor(`document.querySelector('${guide}[data-update-guide=current]') &&
+        document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
+        document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')`,
+        'A versão corrente não deixou a consulta disponível.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
+    const controls = await evaluate(`(() => {
+        const card = document.querySelector('${guide}');
+        const left = document.querySelector('${refresh}');
+        const right = document.querySelector('${trigger}');
+        const a = left.getBoundingClientRect(), b = right.getBoundingClientRect();
+        const footer = left.closest('footer');
+        return {sameFooter: card.contains(right) && footer === right.closest('footer'), left: a.toJSON(),
+            right: b.toJSON(), footer: footer.getBoundingClientRect().toJSON(), label: right.textContent.trim(),
+            hasUac: card.textContent.includes('UAC')};
+    })()`);
+    if (!controls.sameFooter || controls.left.right > controls.right.left || controls.left.left < controls.footer.left
+        || controls.right.right > controls.footer.right || controls.label !== 'Atualizar Shikigami' || controls.hasUac) {
+        throw new Error('Os controles devem conservar os lados do mesmo cartão: ' + JSON.stringify(controls));
+    }
+    await command('Emulation.clearDeviceMetricsOverride');
+
+    await evaluate(`document.querySelector('${refresh}').click()`);
+    await waitFor(`document.querySelector('${guide}[data-update-guide=local]') &&
+        document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled')`,
+        'A consulta não liberou a atualização no próprio cartão.');
+    await evaluate(`document.querySelector('#update-local-changes-review-trigger').click()`);
+    await waitFor("document.querySelector('#update-local-changes-review[open] [data-update-local-path]')",
+        'A revisão de alterações locais não permaneceu independente.');
+    await evaluate("document.querySelector('#update-local-changes-review [data-portal-close-dialog]').click()");
+
+    await evaluate(`document.querySelector('${trigger}').click()`);
+    await waitFor(`document.querySelector('${dialog}[data-update-guide-stage=local] input[value=stash]:checked') &&
+        document.querySelector('${dialog} [data-update-local-path] code')?.textContent === 'notas.txt'`,
+        'O assistente não abriu a escolha de preservação.');
+    await evaluate(`(() => {
+        const wizard = document.querySelector('${dialog}');
+        const form = wizard.querySelector('form');
+        form.querySelector('input[value=commit]').click();
+        form.elements.commit_message.value = 'Preserva notas da instância';
+        wizard.querySelector('button[type=submit]').click();
+    })()`);
+    await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] input[name=merge_message]')`,
+        'A preservação não avançou para a confirmação do merge.');
+    const currentMergeMessage = await evaluate(`document.querySelector('${dialog} input[name=merge_message]').value`);
+    if (currentMergeMessage !== 'Merge upstream/main') throw new Error('A mensagem padrão de merge deve ser editável.');
+
+    await evaluate(`document.querySelector('${dialog} [data-portal-close-dialog]').click()`);
+    await waitFor(`!document.querySelector('${dialog}') && document.activeElement.matches('${trigger}')`,
+        'Fechar o assistente não devolveu o foco ao controle de atualização.');
+    await evaluate(`document.querySelector('${refresh}').click()`);
+    await waitFor(`document.querySelector('${refresh}:enabled') && !document.querySelector('${dialog}')`,
+        'Uma nova consulta abriu o assistente mesmo depois de fechá-lo.');
+    await evaluate(`document.querySelector('${trigger}').click()`);
+    await evaluate(`(() => {
+        const wizard = document.querySelector('${dialog}');
+        wizard.querySelector('input[name=merge_message]').value = 'Integra a atualização de teste';
+        wizard.querySelector('button[type=submit]').click();
+    })()`);
+    await waitForGuide(`document.querySelector('${guide}[data-update-guide=current]') &&
+        document.querySelector('${dialog}[data-update-guide-stage=current]') && document.querySelector('${trigger}:disabled')`,
+        'A integração não retornou ao diálogo com a versão atualizada.');
+    await evaluate(`document.querySelector('${dialog} [data-portal-close-dialog]').click()`);
+    await waitFor(`!document.querySelector('${dialog}') && document.activeElement.matches('${refresh}:enabled')`,
+        'Concluir a atualização deixou o diálogo ou a consulta indisponível.');
+"""
+
+
+def test_portal_update_guide_keeps_controls_and_advances_context(tmp_path: Path) -> None:
+    php = shutil.which("php")
+    if not php or not shutil.which("git"):
+        pytest.skip("PHP CLI e Git são necessários.")
+
+    def git(cwd: Path, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.autocrlf=false", "-c", "user.name=Teste", "-c", "user.email=teste@example.invalid", *args],
+            cwd=cwd, encoding="utf-8",
+        ).strip()
+
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    shutil.copytree(ROOT / "webui", upstream / "webui")
+    # A integração real do worker e a recuperação do daemon têm uma suíte HTTP própria.
+    (upstream / "webui/update_worker.php").write_text(UPDATE_GUIDE_WORKER, encoding="utf-8")
+    (upstream / ".gitignore").write_text("/configs/\n/state/\n/tmp/\n", encoding="utf-8")
+    notes = upstream / "notas.txt"
+    notes.write_text("Notas originais.\n", encoding="utf-8")
+    layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    layout.parent.mkdir(parents=True)
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.0"\n', encoding="utf-8")
+    git(upstream, "init", "-b", "main")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "Publica a versão inicial")
+    instance = tmp_path / "instance"
+    git(tmp_path, "clone", "--origin", "upstream", "--quiet", str(upstream), str(instance))
+    git(instance, "config", "user.name", "Teste")
+    git(instance, "config", "user.email", "teste@example.invalid")
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.1"\n', encoding="utf-8")
+    git(upstream, "commit", "-qam", "Publica a próxima versão")
+    local_notes = instance / notes.name
+    local_notes.write_text("Notas da instância.\n", encoding="utf-8")
+    config = instance / "configs/onmyoji-system.toml"
+    config.parent.mkdir()
+    config.write_text(f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8")
+    cache = instance / "tmp/web-ui/update/check.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(json.dumps({"time": int(time.time()), "ok": True}), encoding="utf-8")
+    create_admin(php, instance)
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{listener.getsockname()[1]}"
+    base = f"http://{address}"
+    environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
+    client, cookies = new_browser()
+    with subprocess.Popen(
+        [php, "-S", address, "-t", "webui/public"], cwd=instance, env=environment,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ) as server:
+        try:
+            sign_in(client, base, server=server)
+            try:
+                run_browser_check(tmp_path, base, cookies, UPDATE_GUIDE_CHECK)
+            except AssertionError as failure:
+                job_file = cache.with_name("job.json")
+                job = job_file.read_text(encoding="utf-8") if job_file.is_file() else "Nenhum trabalho de atualização registrado."
+                raise AssertionError(f"{failure}\n{job}") from None
+            assert git(instance, "log", "-1", "--format=%s") == "Integra a atualização de teste"
+            assert git(instance, "log", "-1", "--format=%s", "--", notes.name) == "Preserva notas da instância"
         finally:
             server.terminate()
