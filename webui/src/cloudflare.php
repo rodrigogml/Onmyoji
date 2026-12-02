@@ -156,7 +156,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     if ($action !== 'operation_status' && !in_array($action, $allowed, true)) {
         throw new RuntimeException('Operação indisponível nesta seção.');
     }
-    $accountReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];
+    $credentialReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];
     $accountCredentials = ['account_id', 'credential_mode', 'keepass_ticket', 'api_token'];
     $savedAccountReference = ['credential_profile', 'credential_entry_path'];
     $fields = match ($action) {
@@ -165,11 +165,11 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'inspect_binary', 'use_binary' => ['path', 'version'],
         'adopt_publication', 'provision', 'rollback_publication', 'apply_route', 'rollback_route' => ['preview_id'],
         'operation_status' => ['operation_id'],
-        'validate_account_keepass' => ['revision', ...$accountReference],
-        'save_account', 'test_account_credentials' => ['revision', ...$accountReference, ...$accountCredentials],
+        'validate_account_keepass' => ['revision', ...$credentialReference],
+        'save_account', 'test_account_credentials' => ['revision', ...$credentialReference, ...$accountCredentials],
         'test_saved_account' => ['revision', 'alias', ...$savedAccountReference],
         'delete_account' => ['revision', 'alias'],
-        'save_zone' => ['revision', 'alias', 'account', 'zone_id', 'domain', 'credential_profile', 'credential_entry_path'],
+        'save_zone' => ['revision', 'account', 'zone_id', 'domain', ...$credentialReference],
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
         'save_tunnel' => ['revision', 'alias', 'account', 'name', 'tunnel_id'],
@@ -183,6 +183,9 @@ function submitCloudflare(string $root, string $section, string $action, array $
     };
     $input = [];
     foreach ($fields as $name) {
+        if ($action === 'save_zone' && $name === 'credential_entry_path' && ($form['credential_path_mode'] ?? null) === 'standard') {
+            continue;
+        }
         if ($action === 'test_saved_account' && in_array($name, $savedAccountReference, true) && !array_key_exists($name, $form)) {
             continue;
         }

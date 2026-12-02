@@ -55,8 +55,8 @@ def alias(values: dict[str, Any], key: str) -> str:
     return value
 
 
-def account_alias_slug(value: str) -> str:
-    """Normaliza aliases de conta para caminhos estáveis no KeePass."""
+def keepass_alias_slug(value: str) -> str:
+    """Normaliza aliases Cloudflare para caminhos estáveis no KeePass."""
     decomposed = unicodedata.normalize("NFKD", value).lower()
     unaccented = "".join(char for char in decomposed if not unicodedata.category(char).startswith("M"))
     return re.sub(r"[^a-z0-9]+", "-", unaccented).strip("-")
@@ -309,10 +309,10 @@ class CloudflareManagementCatalog:
     @staticmethod
     def assert_new_account_alias(state: dict[str, Any], params: dict[str, Any]) -> str:
         """Valida a chave normalizada e detecta colisões com aliases legados."""
-        key = account_alias_slug(field(params, "alias"))
+        key = keepass_alias_slug(field(params, "alias"))
         if not key or len(key) > 64:
             raise TunnelError("invalid_alias", "Informe um alias de conta com letras ou números e até 64 caracteres após a normalização.")
-        if any(account_alias_slug(existing) == key for existing in state["accounts"]):
+        if any(keepass_alias_slug(existing) == key for existing in state["accounts"]):
             raise TunnelError("duplicate_account_alias", "Já existe uma conta Cloudflare com esse alias.")
         return key
 

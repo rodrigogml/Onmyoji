@@ -45,6 +45,7 @@ if action in {'status', 'miniapps_status'}:
               'vault_profiles': ['local'],
               'install_directory': str(Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin'),
               'account_entry_path_template': 'Shikigami/Serviço/Cloudflare:Conta:{alias}',
+              'zone_entry_path_template': 'Shikigami/Serviço/Cloudflare:Zona:{alias}',
               'management': {'revision': catalog_revision, 'accounts': accounts},
               'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
               'tunnel': {'configured': True, 'cloudflared_available': True}, 'daemon_running': True}
@@ -102,6 +103,10 @@ else:
         assert data['revision'] == catalog_revision
         account = next(account for account in accounts if account['alias'] == data['alias'])
         result = {'authenticated': True, 'account_id': account['account_id'], 'api_token': 'value-that-must-never-reach-the-browser'}
+    elif action == 'save_zone':
+        assert data['confirm'] is True and data['revision'] == catalog_revision
+        assert any(account['alias'] == data['account'] for account in accounts)
+        result = {'alias': data['alias'], 'saved': True}
     elif action == 'delete_account':
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert type(data['delete_keepass']) is bool and any(account['alias'] == data['alias'] for account in accounts)
@@ -324,6 +329,23 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert edit_test["ok"] and edit_test["fragments"] == []
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "test_saved_account", "data": {"alias": "ja-existe", "revision": 6, **reference},
+            }
+
+            zone = {"action": "cloudflare:save_zone", "revision": "6", "confirm": "1", "alias": "portal_interno",
+                    "account": "principal", "zone_id": "5" * 32, "domain": "interno.exemplo.test", "credential_profile": "local"}
+            standard_zone = post_json(account_url, zone | {"credential_path_mode": "standard", "credential_entry_path": "caminho/forjado"})
+            assert standard_zone["ok"] and "cloudflare-contas" in standard_zone["fragments"]
+            forwarded_zone = {key: zone[key] for key in ("alias", "account", "zone_id", "domain", "credential_profile")}
+            forwarded_zone |= {"revision": 6, "confirm": True}
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "save_zone", "data": forwarded_zone | {"credential_path_mode": "standard"},
+            }
+
+            custom_path = "Equipe/Cloudflare:Zona particular"
+            custom_zone = post_json(account_url, zone | {"credential_path_mode": "custom", "credential_entry_path": custom_path})
+            assert custom_zone["ok"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "save_zone", "data": forwarded_zone | {"credential_path_mode": "custom", "credential_entry_path": custom_path},
             }
 
             deletion = {"action": "cloudflare:delete_account", "alias": "principal", "revision": "6"}

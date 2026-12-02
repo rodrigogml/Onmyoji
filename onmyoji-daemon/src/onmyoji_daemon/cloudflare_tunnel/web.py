@@ -27,7 +27,7 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import CloudflareManagementCatalog, alias
+from .management.catalog import CloudflareManagementCatalog, alias, keepass_alias_slug
 from .management.remote import ManagementCloudflareClient
 from .web_miniapps import miniapps_bind, miniapps_status
 
@@ -76,6 +76,7 @@ ACTIONS = {
     "miniapps_bind": ("revision", "zone_alias", "hostname", "confirm", "register_hostname"),
     **{action: (*fields, "revision", "confirm") for action, fields in CATALOG_FIELDS.items()},
     "save_account": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirm", "confirmation_key", "confirmation_ticket"),
+    "save_zone": (*CATALOG_FIELDS["save_zone"], "credential_path_mode", "revision", "confirm"),
     "test_account_credentials": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirmation_key"),
     "validate_account_keepass": (*ACCOUNT_REFERENCE_FIELDS, "revision", "confirmation_key"),
     "test_saved_account": ("alias", "revision", "credential_profile", "credential_entry_path"),
@@ -364,8 +365,8 @@ class CloudflareWebSetup:
                 break
         return _text(f"{identity or 'Shikigami'}/Serviço/CloudflareTunnel:APIToken")
 
-    def _account_entry_path(self, account_alias: str) -> str:
-        return f"{identity(self.root)}/Serviço/Cloudflare:Conta:{account_alias}"
+    def _keepass_entry_path(self, entry_kind: str, entry_alias: str) -> str:
+        return f"{identity(self.root)}/Serviço/Cloudflare:{entry_kind}:{entry_alias}"
 
     def _install_directory(self) -> Path:
         return cloudflared_bin_path(self.root)
@@ -517,7 +518,8 @@ class CloudflareWebSetup:
         result = {
             "settings": _public_settings(settings), "configuration_issue": issue, "revision": _revision(settings),
             "vault_profiles": [_text(profile, 100) for profile in profiles], "default_entry_path": self._default_entry(),
-            "account_entry_path_template": _text(self._account_entry_path("{alias}"), 512),
+            "account_entry_path_template": _text(self._keepass_entry_path("Conta", "{alias}"), 512),
+            "zone_entry_path_template": _text(self._keepass_entry_path("Zona", "{alias}"), 512),
             "install_directory": str(directory), "inspection_path": "", "daemon_running": daemon_running,
             "active_binary": binary, "active_binary_version": registered[0] if registered else "",
             "active_binary_source": binary_source, "active_binary_available": bool(binary), "previous_binary_available": bool(previous_path),
@@ -723,6 +725,8 @@ class CloudflareWebSetup:
                 return self._save_new_account(payload, revision)
             key = CloudflareManagementCatalog(self.root).save_existing_account(payload, revision)
             return {"alias": key, "saved": True}
+        if action == "save_zone" and "credential_path_mode" in payload:
+            payload = self._zone_catalog_payload(payload)
         try:
             service = self._service("cloudflare-management")
         except TunnelError as error:
@@ -737,18 +741,29 @@ class CloudflareWebSetup:
 
     def _account_reference(self, payload: dict[str, Any], state: dict[str, Any]) -> dict[str, str]:
         key = CloudflareManagementCatalog.assert_new_account_alias(state, payload)
+        return {"alias": key, **self._reference_for_entry_mode(payload, "Conta", key)}
+
+    def _zone_catalog_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        key = alias(payload, "alias")
+        reference = self._reference_for_entry_mode(payload, "Zona", keepass_alias_slug(key), literal_custom_path=True)
+        forwarded = {**payload, **reference}
+        del forwarded["credential_path_mode"]
+        return forwarded
+
+    def _reference_for_entry_mode(self, payload: dict[str, Any], entry_kind: str, entry_alias: str, *,
+                                  literal_custom_path: bool = False) -> dict[str, str]:
         path_mode = payload.get("credential_path_mode")
         if path_mode == "standard":
-            path = self._account_entry_path(key)
+            path = self._keepass_entry_path(entry_kind, entry_alias)
         elif path_mode == "custom":
             path = _field(payload, "credential_entry_path", 512)
         else:
             raise TunnelError("invalid_credential_path", "Escolha a entrada padrão ou informe uma entrada personalizada do KeePass.")
-        entry = path.replace("\\", "/").strip("/")
-        if not entry or entry == "__DATABASE__" or any(part in {"", ".", ".."} or part.startswith("-") for part in entry.split("/")):
+        entry = path if path_mode == "custom" and literal_custom_path else path.replace("\\", "/").strip("/")
+        relative = entry.removeprefix("/")
+        if relative == "__DATABASE__" or any(part in {"", ".", ".."} or part.startswith("-") for part in relative.split("/")):
             raise TunnelError("invalid_credential_path", "Informe um caminho válido para uma entrada KeePass.")
-        reference = CloudflareManagementCatalog.credential_reference({**payload, "credential_entry_path": entry})
-        return {"alias": key, **reference}
+        return CloudflareManagementCatalog.credential_reference({**payload, "credential_entry_path": entry})
 
     @staticmethod
     def _account_catalog_state(catalog: CloudflareManagementCatalog, payload: dict[str, Any]) -> dict[str, Any]:

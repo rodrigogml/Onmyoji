@@ -40,6 +40,8 @@ A lista de contas mostra o alias e as ações **Editar**, **Testar** e **Excluir
 
 O link **Localizar Account ID e Zone ID** abre a documentação oficial em outra aba. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo catálogo.
 
+Em **Nova zona**, selecione o **Perfil KeePass** que contém a credencial da zona. A **Entrada KeePass** acompanha o alias no formato `<Shikigami>/Serviço/Cloudflare:Zona:<alias-em-kebab-case>`. Marque **Personalizar entrada** para indicar outro caminho. Ao editar uma zona já cadastrada, seu caminho salvo aparece selecionado no modo correspondente.
+
 Em **Túneis e rotas**, cadastre uma origem HTTP(S) alcançável pelo conector, escolha ou crie um túnel na conta da zona e vincule um hostname. A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
 
 O agente pode consultar o catálogo e operar hostnames, túneis, conectores e rotas externas pelos comandos `cloudflare_management.*`. Inicie o serviço `cloudflare-management` antes das operações MCP e habilite-o para retomada após reinício. Acompanhe as ações de rede por `operation_status` e conserve o `preview_id` para aplicar ou restaurar mudanças. As origens e referências KeePass são cadastradas pelo operador. A publicação integrada do Gateway é administrada em **Serviços > Mini Apps**. [Publicação integrada](publicacao-externa.md)

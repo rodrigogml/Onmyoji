@@ -31,25 +31,27 @@ active_file = directory / 'active-version'
 catalog_file = directory / 'accounts.json'
 active = active_file.read_text(encoding='utf-8') if active_file.exists() else '2026.10.0'
 hostname = 'apps.exemplo.test'
-catalog = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else {'revision': 3, 'accounts': []}
+catalog = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else {'revision': 3, 'accounts': [], 'zones': []}
 accounts = catalog['accounts']
+zones = catalog['zones']
 revision = catalog['revision']
 account_entry_path = 'Shikigami/Serviço/Cloudflare:Conta:{alias}'
+zone_entry_path = 'Shikigami/Serviço/Cloudflare:Zona:{alias}'
 fixture_api_token = 'browser-fixture-cloudflare-0123456789abcdef'
 fixture_keepass_ticket = '1893456000.' + 'd' * 64 + '.' + 'e' * 64
 paths = {version: str(directory / version / 'cloudflared.exe') for version in ('2026.9.1', '2026.10.0', '2026.11.0')}
-def write_accounts():
+def write_catalog():
     catalog['revision'] += 1
     catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
 
 if action == 'status':
     management = {'revision': revision, 'gateway': {'hostname': hostname, 'reserved': True},
-                  'accounts': accounts}
+                  'accounts': accounts, 'zones': zones}
     if accounts:
         management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
                                   'last_error': 'O conector perdeu a conexão de teste.'}]
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local', 'equipe'],
-              'account_entry_path_template': account_entry_path,
+              'account_entry_path_template': account_entry_path, 'zone_entry_path_template': zone_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
               'active_binary_available': True, 'active_binary_source': 'managed', 'management': management,
               'tunnel': {'cloudflared_available': True, 'running': True, 'connected': True}, 'daemon_running': True}
@@ -73,6 +75,22 @@ elif action == 'install_binary':
     assert data['confirm'] is True
     time.sleep(1)
     result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
+elif action == 'save_zone':
+    assert data['confirm'] is True and data['revision'] == revision
+    assert data['account'] == 'equipe-nova' and data['credential_profile'] == 'local'
+    assert data['zone_id'] == '6' * 32 and data['domain'] == 'zona.exemplo.test'
+    key = 'area_sao_paulo'
+    if not zones:
+        assert data['alias'] == 'Area_Sao_Paulo'
+        assert data['credential_path_mode'] == 'standard' and 'credential_entry_path' not in data
+        zones.append({name: data[name] for name in ('account', 'zone_id', 'domain', 'credential_profile')}
+                     | {'alias': key, 'credential_entry_path': zone_entry_path.format(alias=key.replace('_', '-'))})
+    else:
+        assert data['alias'] == key and data['credential_path_mode'] == 'custom'
+        assert data['credential_entry_path'] == '/Equipe/Cloudflare:Zona customizada'
+        zones[0]['credential_entry_path'] = data['credential_entry_path']
+    write_catalog()
+    result = {'saved': True, 'revision': catalog['revision']}
 elif action in {'test_saved_account', 'delete_account'} or action == 'save_account' and 'credential_mode' not in data:
     assert data['revision'] == revision and not data.get('account_id') and not data.get('api_token')
     record = next(account for account in accounts if account['alias'] == data['alias'])
@@ -89,7 +107,7 @@ elif action in {'test_saved_account', 'delete_account'} or action == 'save_accou
             raise SystemExit
         assert data['credential_entry_path'] == 'Equipe/Cloudflare:Atualizada'
         record.update({key: data[key] for key in ('credential_profile', 'credential_entry_path')})
-        write_accounts()
+        write_catalog()
         result = {'saved': True, 'revision': catalog['revision']}
     else:
         assert data['confirm'] is True
@@ -98,7 +116,7 @@ elif action in {'test_saved_account', 'delete_account'} or action == 'save_accou
             raise SystemExit
         assert data['delete_keepass'] is (record['alias'] == 'equipe-validada')
         accounts.remove(record)
-        write_accounts()
+        write_catalog()
         result = {'deleted': True, 'keepass_deleted': data['delete_keepass'], 'revision': catalog['revision']}
 elif action in {'validate_account_keepass', 'test_account_credentials', 'save_account'}:
     assert data['revision'] == revision
@@ -150,7 +168,7 @@ elif action in {'validate_account_keepass', 'test_account_credentials', 'save_ac
                 print(json.dumps({'ok': False, 'error': error}))
                 raise SystemExit
         accounts.append(account)
-        write_accounts()
+        write_catalog()
         result = {'alias': data['alias'], 'account_id': account_id, 'saved': True, 'verified': verified}
 elif action == 'operation_status':
     identifier = data['operation_id']
@@ -781,6 +799,54 @@ PORTAL_CHECK = r"""
         ['cloudflare:delete_account', 'equipe-do-cofre', null, null],
         ['cloudflare:delete_account', 'equipe-validada', '1', null],
     ])) throw new Error('As ações da conta não transmitiram as referências e as confirmações esperadas.');
+
+    const newZone = '#cloudflare-zone-new';
+    const editZone = '#cloudflare-zone-edit-area_sao_paulo';
+    const customizeZonePath = ' [data-cloudflare-customize-entry-path]';
+    const zonePath = 'Shikigami/Serviço/Cloudflare:Zona:area-sao-paulo';
+    const customZonePath = '/Equipe/Cloudflare:Zona customizada';
+    const fillZone = (selector, values) => evaluate(`(() => {
+        const form = document.querySelector(${JSON.stringify(selector)});
+        for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
+            const field = form.elements.namedItem(name);
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+    })()`);
+    await fillZone(newZone, { alias: 'Area_Sao_Paulo', account: 'equipe-nova', domain: 'zona.exemplo.test',
+        zone_id: '6'.repeat(32), credential_profile: 'local' });
+    const usesZoneDefault = selector => `(() => {
+        const form = document.querySelector(${JSON.stringify(selector)});
+        return form.elements.credential_entry_path.disabled
+            && form.elements.credential_entry_path.value === '${zonePath}'
+            && form.elements.credential_path_mode.value === 'standard'
+            && !form.querySelector('${customizeZonePath.trim()}').checked
+            && !new FormData(form).has('credential_entry_path');
+    })()`;
+    if (!await evaluate(usesZoneDefault(newZone))) throw new Error('Nova zona não mostrou o caminho padrão normalizado e desabilitado.');
+    await click(newZone + customizeZonePath);
+    await fillZone(newZone, { credential_entry_path: customZonePath });
+    await click(newZone + customizeZonePath);
+    if (!await evaluate(usesZoneDefault(newZone))) throw new Error('Desativar Personalizar entrada não restaurou o padrão da zona.');
+    await click(newZone + customizeZonePath);
+    if (!await evaluate(`document.querySelector('${newZone}').elements.credential_entry_path.value === '${customZonePath}'`)) {
+        throw new Error('Alternar Personalizar entrada descartou o rascunho do caminho.');
+    }
+    await click(newZone + customizeZonePath);
+    await click(newZone + ' button[type=submit]');
+    await waitFor(`document.querySelector('${editZone}') && ${usesZoneDefault(editZone)}`, 'Salvar a zona não conservou o padrão.');
+
+    await evaluate(`document.querySelector('${editZone}').closest('details').open = true;
+        window.savedZoneForm = document.querySelector('${editZone}')`);
+    await click(editZone + customizeZonePath);
+    await fillZone(editZone, { credential_entry_path: customZonePath });
+    await click(editZone + ' button[type=submit]');
+    await waitFor(`!window.savedZoneForm.isConnected && (() => {
+        const form = document.querySelector('${editZone}');
+        return form.elements.alias.value === 'area_sao_paulo' && form.elements.credential_path_mode.value === 'custom'
+            && !form.elements.credential_entry_path.disabled && form.elements.credential_entry_path.value === '${customZonePath}'
+            && form.querySelector('${customizeZonePath.trim()}').checked && window.testPageInstance === 'portal';
+    })()`, 'Editar uma zona perdeu o alias ou o caminho personalizado após o salvamento AJAX.');
 
     await click('#cloudflare-tab-tuneis');
     await click('#cloudflare-tab-contas');

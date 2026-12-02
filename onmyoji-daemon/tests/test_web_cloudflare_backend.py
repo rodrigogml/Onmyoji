@@ -7,6 +7,88 @@ import time
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import web
+from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+
+
+@pytest.fixture
+def zone_setup(tmp_path, monkeypatch):
+    system = tmp_path / "configs/onmyoji-system.toml"
+    system.parent.mkdir()
+    system.write_text('[shikigami]\nidentity = "Instância de Teste"\n', encoding="utf-8")
+    setup = web.CloudflareWebSetup(tmp_path)
+    catalog = CloudflareManagementCatalog(tmp_path)
+    catalog.save("account", {"alias": "principal", "account_id": "a" * 32, "credential_profile": "vault",
+                             "credential_entry_path": "Contas/Principal", "confirm": True})
+    monkeypatch.setattr(setup, "_service", lambda *_args, **_kwargs: {"state": "stopped"})
+    return setup, catalog
+
+
+def zone_values(**values):
+    return {"alias": "Zona_Norte", "account": "principal", "zone_id": "b" * 32, "domain": "example.com",
+            "credential_profile": "vault", "revision": 1, "confirm": True, **values}
+
+
+@pytest.mark.parametrize("submitted_path", [{}, {"credential_entry_path": "Caminho/Forjado"}])
+def test_standard_zone_uses_server_keepass_path_without_altering_alias(zone_setup, submitted_path):
+    setup, catalog = zone_setup
+
+    before = setup.perform("status", {})
+    setup.perform("save_zone", zone_values(credential_path_mode="standard", **submitted_path))
+
+    template = "Instância de Teste/Serviço/Cloudflare:Zona:{alias}"
+    assert before["zone_entry_path_template"] == template
+    assert list(catalog.read()["zones"]) == ["zona_norte"]
+    zone = catalog.read()["zones"]["zona_norte"]
+    assert zone["credential_entry_path"] == template.replace("{alias}", "zona-norte")
+
+
+def test_standard_zone_edit_preserves_the_catalog_key_and_existing_hostname(zone_setup):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(credential_entry_path="Credenciais/Zona antiga"))
+    catalog.save("hostname", {"hostname": "app.example.com", "zone": "zona_norte", "confirm": True})
+
+    setup.perform("save_zone", zone_values(credential_path_mode="standard", revision=3))
+
+    state = catalog.read()
+    assert list(state["zones"]) == ["zona_norte"]
+    assert state["zones"]["zona_norte"]["credential_entry_path"] == "Instância de Teste/Serviço/Cloudflare:Zona:zona-norte"
+    assert state["hostnames"]["app.example.com"]["zone"] == "zona_norte"
+
+
+@pytest.mark.parametrize("entry", ["Integrações/DNS da zona", "/DNS da zona", r"Integrações\DNS da zona"])
+def test_custom_zone_uses_selected_keepass_reference(zone_setup, entry):
+    setup, catalog = zone_setup
+
+    setup.perform("save_zone", zone_values(credential_path_mode="custom", credential_profile="alternate", credential_entry_path=entry))
+
+    zone = catalog.read()["zones"]["zona_norte"]
+    assert zone["credential_profile"] == "alternate"
+    assert zone["credential_entry_path"] == entry
+
+
+@pytest.mark.parametrize("entry", ["", "Grupos/../DNS", "Grupos/-DNS", "__DATABASE__"])
+def test_custom_zone_requires_a_valid_keepass_path(zone_setup, entry):
+    setup, catalog = zone_setup
+
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("save_zone", zone_values(credential_path_mode="custom", credential_entry_path=entry))
+
+    assert caught.value.code == "invalid_credential_path"
+    assert not catalog.read()["zones"]
+
+
+def test_zone_save_passes_resolved_reference_to_running_daemon(zone_setup, monkeypatch):
+    setup, _ = zone_setup
+    monkeypatch.setattr(setup, "_service", lambda _name: {"state": "running"})
+    payload = zone_values(credential_path_mode="standard")
+
+    def call(method, values):
+        assert method == "cloudflare-management.save-zone"
+        assert values == zone_values(credential_entry_path="Instância de Teste/Serviço/Cloudflare:Zona:zona-norte")
+        return {"revision": 2}
+
+    monkeypatch.setattr(setup, "_call", call)
+    assert setup.perform("save_zone", payload) == {"revision": 2}
 
 
 @pytest.mark.parametrize("rpc_error", [

@@ -14,7 +14,8 @@ $canIncludeAccount = $catalogRevision !== '' && $vaultProfiles !== [];
 $legacyEntry = $cloudflareState['default_entry_path'] ?? '';
 $identity = str_contains($legacyEntry, '/Serviço/') ? explode('/Serviço/', $legacyEntry, 2)[0] : ($instance['name'] ?? 'Shikigami');
 $accountEntryTemplate = $cloudflareState['account_entry_path_template'] ?? $identity . '/Serviço/Cloudflare:Conta:{alias}';
-$renderVaultReference = static function (array $record, string $purpose) use ($vaultProfiles, $escape): void {
+$zoneEntryTemplate = $cloudflareState['zone_entry_path_template'] ?? $identity . '/Serviço/Cloudflare:Zona:{alias}';
+$renderVaultProfile = static function (array $record) use ($vaultProfiles, $escape): void {
     $selected = $record['credential_profile'] ?? (count($vaultProfiles) === 1 ? $vaultProfiles[0] : '');
     ?>
     <label class="cloudflare-field">
@@ -26,23 +27,25 @@ $renderVaultReference = static function (array $record, string $purpose) use ($v
             <?php endforeach; ?>
         </select>
     </label>
-    <label class="cloudflare-field">
-        <span>Entrada KeePass</span>
-        <input name="credential_entry_path" value="<?= $escape($record['credential_entry_path'] ?? '') ?>" required maxlength="512" autocomplete="off" spellcheck="false">
-    </label>
-    <p class="cloudflare-help"><?= $escape($purpose) ?></p>
 <?php };
 
 $renderZone = static function (array $record = []) use (
-    $accountsUrl, $catalogRevision, $accounts, $vaultProfiles, $renderVaultReference, $cloudflareForm, $escape
+    $accountsUrl, $catalogRevision, $accounts, $vaultProfiles, $zoneEntryTemplate, $renderVaultProfile, $cloudflareForm, $escape
 ): void {
     $alias = $record['alias'] ?? '';
+    $formKey = $alias === '' ? 'new' : 'edit-' . rawurlencode($alias);
+    $entryId = 'cloudflare-zone-entry-path-' . $formKey;
+    $aliasSlug = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($alias)), '-');
+    $defaultEntryPath = str_replace('{alias}', $aliasSlug === '' ? '{alias}' : $aliasSlug, $zoneEntryTemplate);
+    $entryPath = $record['credential_entry_path'] ?? $defaultEntryPath;
+    $customPath = $entryPath !== $defaultEntryPath;
     $canSave = $catalogRevision !== '' && $vaultProfiles !== [] && $accounts !== [];
     ?>
-    <form class="cloudflare-action-form" id="cloudflare-zone-<?= $escape($alias === '' ? 'new' : 'edit-' . rawurlencode($alias)) ?>"
-          method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
+    <form class="cloudflare-action-form" id="cloudflare-zone-<?= $escape($formKey) ?>" method="post" action="<?= $escape($accountsUrl) ?>"
+          data-portal-form data-cloudflare-zone-form data-cloudflare-entry-path-template="<?= $escape($zoneEntryTemplate) ?>">
         <?php $cloudflareForm('save_zone', $catalogRevision); ?>
         <input type="hidden" name="confirm" value="1">
+        <input type="hidden" name="credential_path_mode" value="<?= $customPath ? 'custom' : 'standard' ?>">
         <div class="form-fields cloudflare-fields">
             <label class="cloudflare-field">
                 <span>Alias</span>
@@ -70,7 +73,21 @@ $renderZone = static function (array $record = []) use (
                 <span>Zone ID</span>
                 <input name="zone_id" value="<?= $escape($record['zone_id'] ?? '') ?>" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
             </label>
-            <?php $renderVaultReference($record, 'Use a entrada do API Token com acesso de leitura da zona e permissões DNS na zona cadastrada.'); ?>
+            <fieldset class="cloudflare-field-wide cloudflare-zone-keepass">
+                <legend>KeePass</legend>
+                <?php $renderVaultProfile($record); ?>
+                <label class="cloudflare-confirmation">
+                    <input type="checkbox" data-cloudflare-customize-entry-path
+                           aria-controls="<?= $escape($entryId) ?>"<?= $customPath ? ' checked' : '' ?>>
+                    <span>Personalizar entrada</span>
+                </label>
+                <label class="cloudflare-field">
+                    <span>Entrada KeePass</span>
+                    <input id="<?= $escape($entryId) ?>" name="credential_entry_path" value="<?= $escape($entryPath) ?>"
+                           required<?= $customPath ? '' : ' disabled' ?> maxlength="512" autocomplete="off" spellcheck="false">
+                </label>
+                <p class="cloudflare-help">Use a entrada do API Token com acesso de leitura e permissões DNS na zona cadastrada.</p>
+            </fieldset>
             <?php if (!empty($record['gateway_only'])) : ?>
                 <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
             <?php endif; ?>
@@ -179,7 +196,13 @@ $testZoneAccess = static function (string $alias) use ($accountsUrl, $catalogRev
                     <span>Account ID</span>
                     <input value="••••••••" disabled>
                 </label>
-                <?php $renderVaultReference($account, 'Use a entrada do API Token com permissão de Cloudflare Tunnel para esta conta.'); ?>
+                <?php $renderVaultProfile($account); ?>
+                <label class="cloudflare-field">
+                    <span>Entrada KeePass</span>
+                    <input name="credential_entry_path" value="<?= $escape($account['credential_entry_path'] ?? '') ?>"
+                           required maxlength="512" autocomplete="off" spellcheck="false">
+                </label>
+                <p class="cloudflare-help">Use a entrada do API Token com permissão de Cloudflare Tunnel para esta conta.</p>
                 <?php if (!empty($account['gateway_only'])) : ?>
                     <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
                 <?php endif; ?>
