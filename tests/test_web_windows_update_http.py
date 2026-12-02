@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -16,7 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.web_admin_http import create_admin, new_browser, sign_in
+from tests.test_web_conversations_http import panel
+from tests.web_admin_http import create_admin, new_browser, sign_in, tls_certificate
+from webui import start
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,12 +41,12 @@ if action == 'start':
         'draft': (root / 'novo rascunho.txt').is_file(),
     })
 result = {'ok': True}
-if action == 'inspect':
-    result['status'] = state['service']
-elif state['fail'] == action:
-    code = 'migration_failed' if action == 'migrate' else 'uac_cancelled'
-    message = 'Falha de migração simulada.' if action == 'migrate' else 'A autorização UAC foi cancelada.'
+if state['fail'] == action:
+    code = {'migrate': 'migration_failed', 'check-control': 'service_control_denied'}.get(action, 'service_control_failed')
+    message = 'A conta do painel não pode parar e iniciar este serviço.' if action == 'check-control' else 'Falha simulada.'
     result = {'ok': False, 'error': {'code': code, 'message': message}}
+elif action in {'inspect', 'check-control'}:
+    result['status'] = state['service']
 elif action == 'stop':
     assert state['service'] == 'running'
     state['service'] = 'stopped'
@@ -172,18 +174,18 @@ def update_preview(tmp_path, *, windows_layout):
     target = git(upstream, "rev-parse", "HEAD")
     initial = git(instance, "rev-parse", "HEAD")
 
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{listener.getsockname()[1]}"
-    environment = os.environ.copy()
-    environment.pop("ONMYOJI_WEBUI_PROXY_TOKEN", None)
-    environment.pop("PHP_CLI_SERVER_WORKERS", None)
-    browser, _ = new_browser()
+    tls = None
+    if windows_layout:
+        certificate, key = tls_certificate(tmp_path)
+        tls = start._tls_context(certificate, key)
+        browser, _ = new_browser(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(certificate))))
+    else:
+        browser, _ = new_browser()
 
-    def request(fields=None, *, check=False, host=None, ajax=False):
+    def request(fields=None, *, check=False, ajax=False):
         starts_job = fields is not None and fields.get("action") in {"update:apply", "update:resume"}
-        url = f"http://{address}/?section=git" + ("&check-update=1" if check else "")
-        headers = {"Host": host} if host else {}
+        url = address + "/?section=git" + ("&check-update=1" if check else "")
+        headers = {}
         if ajax:
             headers["Accept"] = "application/json"
         data = urllib.parse.urlencode(fields).encode() if fields is not None else None
@@ -238,17 +240,10 @@ def update_preview(tmp_path, *, windows_layout):
     def read_state():
         return json.loads(state_path.read_text(encoding="utf-8"))
 
-    server = subprocess.Popen(
-        [php, "-S", address, "-t", "webui/public"], cwd=instance, env=environment,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    try:
-        sign_in(browser, f"http://{address}", server=server)
+    with pytest.MonkeyPatch.context() as monkeypatch, panel(php, instance, monkeypatch, tls_context=tls) as (address, server):
+        sign_in(browser, address, server=server)
         first = request(check=True)
         yield instance, initial, target, request, page_fields, first, edit_state, read_state
-    finally:
-        server.terminate()
-        server.wait(timeout=10)
 
 
 @pytest.fixture
@@ -264,7 +259,7 @@ def local_preview(tmp_path):
 
 
 def operations(state):
-    return [action for action, _ in state["calls"] if action != "inspect"]
+    return [action for action, _ in state["calls"] if action not in {"inspect", "check-control"}]
 
 
 def preserve_changes(web, fields, mode, *, commit_message=""):
@@ -279,7 +274,7 @@ def finish_job(web, payload):
     return web()
 
 
-def test_windows_update_merges_and_only_restarts_after_confirmation(windows_preview):
+def test_windows_update_completes_merge_and_restart_in_the_same_remote_job(windows_preview):
     root, initial, target, request, fields, first, _, read_state = windows_preview
     apply = fields(first, "update:apply")
     with pytest.raises(urllib.error.HTTPError) as response:
@@ -291,16 +286,13 @@ def test_windows_update_merges_and_only_restarts_after_confirmation(windows_prev
     assert git(root, "rev-parse", "HEAD") != initial
     git(root, "merge-base", "--is-ancestor", target, "HEAD")
     assert (root / "identity.txt").read_text(encoding="utf-8") == "identidade local"
-    assert not operations(read_state())
     assert read_state()["service"] == "running"
     assert "update:apply" not in UpdateForms(page).forms
-    assert fields(request(), "update:resume")["revision"] == fields(page, "update:resume")["revision"]
-
-    status, reply = request(fields(page, "update:resume"), ajax=True)
-    assert status == 200 and reply["ok"], reply.get("message")
+    assert "update:resume" not in UpdateForms(page).forms
+    assert git(root, "log", "-1", "--format=%s") == "Merge de atualização do Onmyōji"
     state = read_state()
     assert state["service"] == "running"
-    assert [call for call in state["calls"] if call[0] != "inspect"] == [
+    assert [call for call in state["calls"] if call[0] not in {"inspect", "check-control"}] == [
         ["stop", "LAYOUT_VERSION = 3"],
         ["migrate", "LAYOUT_VERSION = 3"],
         ["start", "LAYOUT_VERSION = 3"],
@@ -308,35 +300,34 @@ def test_windows_update_merges_and_only_restarts_after_confirmation(windows_prev
     assert "Você já está executando a última versão disponível." in request()
 
 
-def test_windows_update_cancel_before_stop_preserves_service_and_integrated_git(windows_preview):
-    root, _, _, request, fields, first, edit_state, read_state = windows_preview
-    page = finish_job(request, fields(first, "update:apply"))
-    applied = git(root, "rev-parse", "HEAD")
-    edit_state(fail="stop")
+def test_windows_update_checks_service_access_before_changing_git(windows_preview):
+    root, initial, _, request, fields, first, edit_state, read_state = windows_preview
+    edit_state(fail="check-control")
 
-    status, reply = request(fields(page, "update:resume"), ajax=True)
-    assert status == 422 and reply["message"]["kind"] == "cancelled", reply.get("message")
-    assert git(root, "rev-parse", "HEAD") == applied
+    status, reply = request(fields(first, "update:apply"), ajax=True)
+    assert status == 422 and not reply["ok"], reply.get("message")
+    assert reply["message"]["text"] == "A conta do painel não pode parar e iniciar este serviço."
+    assert git(root, "rev-parse", "HEAD") == initial
     assert read_state()["service"] == "running"
-    assert operations(read_state()) == ["stop"]
-    assert "update:resume" in UpdateForms(request()).forms
+    assert not operations(read_state())
+    assert "update:apply" in UpdateForms(request(check=True)).forms
+    assert not (root / "state/web-ui/windows-update.json").exists()
 
 
 @pytest.mark.parametrize(("failed", "before_retry", "after_retry"), [
+    ("stop", ["stop"], ["stop", "stop", "migrate", "start"]),
     ("migrate", ["stop", "migrate"], ["stop", "migrate", "migrate", "start"]),
     ("start", ["stop", "migrate", "start"], ["stop", "migrate", "start", "start"]),
 ])
 def test_windows_update_retries_only_the_pending_operations(windows_preview, failed, before_retry, after_retry):
     root, initial, target, request, fields, first, edit_state, read_state = windows_preview
     edit_state(fail=failed)
-    page = finish_job(request, fields(first, "update:apply"))
-    assert not operations(read_state())
-    status, result = request(fields(page, "update:resume"), ajax=True)
+    status, result = request(fields(first, "update:apply"), ajax=True)
     assert status == 422 and not result["ok"], result.get("message")
     assert git(root, "rev-parse", "HEAD") != initial
     applied = git(root, "rev-parse", "HEAD")
     git(root, "merge-base", "--is-ancestor", target, applied)
-    assert read_state()["service"] == "stopped"
+    assert read_state()["service"] == ("running" if failed == "stop" else "stopped")
     assert operations(read_state()) == before_retry
 
     edit_state(fail=None)
@@ -353,37 +344,23 @@ def test_windows_update_keeps_initially_stopped_service_stopped(windows_preview)
 
     page = finish_job(request, fields(first, "update:apply"))
     git(root, "merge-base", "--is-ancestor", target, "HEAD")
-    assert not operations(read_state())
-    status, result = request(fields(page, "update:resume"), ajax=True)
-    assert status == 200 and result["ok"], result.get("message")
+    assert "update:resume" not in UpdateForms(page).forms
     assert read_state()["service"] == "stopped"
     assert operations(read_state()) == ["migrate"]
 
 
-def test_windows_update_does_not_continue_after_checkout_changes_during_uac(windows_preview):
+def test_windows_update_does_not_continue_after_checkout_changes_during_stop(windows_preview):
     root, _, target, request, fields, first, edit_state, read_state = windows_preview
-    page = finish_job(request, fields(first, "update:apply"))
+    edit_state(edit_on_stop=True)
+    status, result = request(fields(first, "update:apply"), ajax=True)
     applied = git(root, "rev-parse", "HEAD")
     git(root, "merge-base", "--is-ancestor", target, applied)
-    edit_state(edit_on_stop=True)
-
-    status, result = request(fields(page, "update:resume"), ajax=True)
     assert status == 422 and not result["ok"], result.get("message")
     assert git(root, "rev-parse", "HEAD") == applied
     assert (root / "identity.txt").read_text(encoding="utf-8") == "alteração concorrente"
     assert operations(read_state()) == ["stop"]
     assert "update:resume" not in UpdateForms(request()).forms
     assert read_state()["service"] == "stopped"
-
-
-def test_windows_update_rejects_runtime_operation_when_host_is_not_local(windows_preview):
-    root, initial, _, request, fields, first, _, read_state = windows_preview
-
-    with pytest.raises(urllib.error.HTTPError) as response:
-        request(fields(first, "update:apply"), host="shikigami.example.test")
-    assert response.value.code == 403
-    assert git(root, "rev-parse", "HEAD") == initial
-    assert not read_state()["calls"]
 
 
 def test_windows_update_leaves_service_running_after_safe_merge_abort(windows_preview):
@@ -623,10 +600,6 @@ def test_web_update_lists_and_restores_local_work_without_changing_remotes(reque
     assert not git(root, "status", "--porcelain")
     status, reply = web(fields(web(), "update:apply"), ajax=True)
     assert status == 200 and reply["ok"] and "portal-update" in reply["fragments"]
-    if preview_fixture == "windows_preview":
-        assert not operations(read_state())
-        status, reply = web(fields(web(), "update:resume"), ajax=True)
-        assert status == 200 and reply["ok"], reply.get("message")
     git(root, "merge-base", "--is-ancestor", target, "HEAD")
     assert git(root, "status", "--porcelain=v1", "-z") == before
     assert git(root, "show", ":prepared.txt") == "conteúdo no índice"
@@ -791,10 +764,6 @@ def test_web_update_keeps_stash_available_if_apply_conflicts(request, preview_fi
     web(fields(first, "update:refresh"))
     preserve_changes(web, fields, "stash")
     status, reply = web(fields(web(), "update:apply"), ajax=True)
-    if preview_fixture == "windows_preview":
-        assert status == 200 and reply["ok"], reply.get("message")
-        assert not operations(read_state())
-        status, reply = web(fields(web(), "update:resume"), ajax=True)
 
     assert status in (409, 422) and not reply["ok"]
     assert reply["message"]["kind"] == "error"
@@ -833,9 +802,7 @@ def test_web_update_restores_stash_after_windows_migration_resumes(windows_previ
     edit_state(fail="migrate")
 
     preserve_changes(web, fields, "stash")
-    status, merged = web(fields(web(), "update:apply"), ajax=True)
-    assert status == 200 and merged["ok"], merged.get("message")
-    status, interrupted = web(fields(web(), "update:resume"), ajax=True)
+    status, interrupted = web(fields(web(), "update:apply"), ajax=True)
     assert status in (409, 422) and not interrupted["ok"]
     git(root, "merge-base", "--is-ancestor", target, "HEAD")
     assert not git(root, "status", "--porcelain")
@@ -846,7 +813,7 @@ def test_web_update_restores_stash_after_windows_migration_resumes(windows_previ
 
     edit_state(fail=None)
     status, completed = web(recovery["update:resume"], ajax=True)
-    assert status == 200 and completed["ok"]
+    assert status == 200 and completed["ok"], completed.get("message")
     assert operations(read_state()) == ["stop", "migrate", "migrate", "start"]
     assert read_state()["settings_at_start"] == [{
         "prepared": "conteúdo no índice\ncomplemento na cópia de trabalho\n", "draft": True,
@@ -865,10 +832,8 @@ def test_web_update_retries_start_only_with_the_restored_worktree(windows_previe
     edit_state(fail="start")
 
     preserve_changes(web, fields, "stash")
-    status, merged = web(fields(web(), "update:apply"), ajax=True)
-    assert status == 200 and merged["ok"], merged.get("message")
-    _, interrupted = web(fields(web(), "update:resume"), ajax=True)
-    assert interrupted["message"]["kind"] == "cancelled"
+    status, interrupted = web(fields(web(), "update:apply"), ajax=True)
+    assert status == 422 and interrupted["message"]["kind"] == "error"
     assert operations(read_state()) == ["stop", "migrate", "start"]
     assert read_state()["settings_at_start"] == [{"prepared": restored, "draft": True}]
     assert git(root, "status", "--porcelain=v1", "-z") == before

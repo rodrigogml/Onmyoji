@@ -49,7 +49,7 @@ function updateWindowsPython(string $root): string
 function updateWindowsCall(string $root, string $python, string $action): string
 {
     $timeout = match ($action) {
-        'inspect' => 20,
+        'inspect', 'check-control' => 20,
         'stop', 'start' => 180,
         'migrate' => 60,
     };
@@ -63,7 +63,7 @@ function updateWindowsCall(string $root, string $python, string $action): string
     $response = json_decode($result['stdout'], true, 8);
     $status = $response['status'] ?? '';
     if ($result['code'] === 0 && ($response['ok'] ?? null) === true
-        && ($action !== 'inspect' || in_array($status, ['running', 'stopped', 'absent'], true))) {
+        && (!in_array($action, ['inspect', 'check-control'], true) || in_array($status, ['running', 'stopped', 'absent'], true))) {
         return is_string($status) ? $status : '';
     }
     if (($response['ok'] ?? null) === false) {
@@ -76,6 +76,13 @@ function updateWindowsCall(string $root, string $python, string $action): string
         }
     }
     throw new RuntimeException('Não foi possível confirmar a etapa de atualização do daemon. Verifique o estado antes de tentar novamente.');
+}
+
+function updateRequireServiceControl(string $root, string $python): void
+{
+    if (PHP_OS_FAMILY === 'Windows') {
+        updateWindowsCall($root, $python, 'check-control');
+    }
 }
 
 function updateRuntimeRecoveryFile(): string
@@ -234,23 +241,28 @@ function updateWindowsDescribeRecovery(string $root, array $state): array
         'message' => $message, 'migration' => $state['migration'] ?? !$planned, 'restart' => $state['restart'] ?? false];
 }
 
-function updateWindowsRestoreOriginal(string $root, string $python, array $state): void
+function updateWindowsRestoreOriginal(string $root, string $python, array $state, ?Closure $progress): void
 {
     if ($state['restart']) {
         $status = updateWindowsCall($root, $python, 'inspect');
         if ($status !== 'running') {
-            updateWindowsStartAfterLocalRestore($root, $python, $state, 'original');
+            updateRequireServiceControl($root, $python);
+            updateWindowsStartAfterLocalRestore($root, $python, $state, 'original', progress: $progress);
         }
     }
     updateWindowsClearRecovery($root);
 }
 
-function updateWindowsStartAfterLocalRestore(string $root, string $python, array $state, string $phase, bool $verifyPlan = true): void
+function updateWindowsStartAfterLocalRestore(string $root, string $python, array $state, string $phase, bool $verifyPlan = true,
+    ?Closure $progress = null): void
 {
     if (updateWindowsRecoveryPhase($root, $state, $verifyPlan)[0] !== $phase) {
         throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
     }
     try {
+        if (updateReadLocalJournal($root) !== null) {
+            $progress?->__invoke('restore');
+        }
         updateFinishLocalPreservation($root, '', deferCleanup: true);
     } catch (UpdateLocalRestoreConflict $conflict) {
         if (updateWorktreeBlocker($root, $state['branch']) !== null) {
@@ -261,29 +273,34 @@ function updateWindowsStartAfterLocalRestore(string $root, string $python, array
     if (updateWindowsRecoveryPhase($root, $state, $verifyPlan)[0] !== $phase) {
         throw new RuntimeException('O repositório mudou. Confira o estado antes de retomar o daemon.');
     }
+    $progress?->__invoke('start');
     updateWindowsCall($root, $python, 'start');
 }
 
-function updateWindowsFinish(string $root, string $python, array $state): string
+function updateWindowsFinish(string $root, string $python, array $state, ?Closure $progress = null): string
 {
     [$phase, $head] = updateWindowsRecoveryPhase($root, $state);
     if ($phase === 'manual') {
         throw new RuntimeException('A branch ou os arquivos locais mudaram desde a atualização. A recuperação foi preservada para conferência nesta tela.');
     }
     if ($phase === 'original') {
-        updateWindowsRestoreOriginal($root, $python, $state);
+        updateWindowsRestoreOriginal($root, $python, $state, $progress);
         return 'Recuperação concluída. A versão anterior do Shikigami foi preservada.';
+    }
+    if ($state['restart']) {
+        updateRequireServiceControl($root, $python);
     }
     if ($phase === 'migrate') {
         $state['phase'] = 'migrate';
         $state['head'] = $head;
         updateWindowsWriteRecovery($root, $state);
+        $progress?->__invoke('migrate');
         updateWindowsCall($root, $python, 'migrate');
     }
     if ($state['restart']) {
         $state['phase'] = 'start';
         updateWindowsWriteRecovery($root, $state);
-        updateWindowsStartAfterLocalRestore($root, $python, $state, 'start');
+        updateWindowsStartAfterLocalRestore($root, $python, $state, 'start', progress: $progress);
     } elseif (updateWindowsRecoveryPhase($root, $state)[0] !== 'migrate') {
         throw new RuntimeException('O repositório mudou durante a migração. Confira o estado antes de continuar.');
     }
@@ -305,11 +322,14 @@ function updatePlanRuntime(string $root, string $branch, string $head, string $t
     if (!$impact['layout'] && !$restart) {
         return null;
     }
+    if ($restart && PHP_OS_FAMILY === 'Windows') {
+        updateRequireServiceControl($root, updateWindowsPython($root));
+    }
     return ['version' => 2, 'phase' => 'merge', 'branch' => $branch, 'before' => $head, 'target' => $target,
         'tree' => $tree, 'head' => $head, 'restart' => $restart, 'migration' => $impact['layout'], 'forceMerge' => $forceMerge];
 }
 
-function updateFinishPlannedRuntime(string $root, array $state): string
+function updateFinishPlannedRuntime(string $root, array $state, ?Closure $progress = null): string
 {
     [$phase, $head] = updateWindowsRecoveryPhase($root, $state);
     if ($phase === 'manual') {
@@ -326,12 +346,16 @@ function updateFinishPlannedRuntime(string $root, array $state): string
         if ($phase === 'restart') {
             $state['restart'] = $status === 'running';
         }
+        if ($state['restart'] || $status === 'running') {
+            updateRequireServiceControl($root, $python);
+        }
         if ($status === 'running') {
             $state['restart'] = true;
             $state['phase'] = 'stop';
             updateWindowsWriteRecovery($root, $state);
             updateRequireRuntimePhase($root, $state, 'stop');
             try {
+                $progress?->__invoke('stop');
                 updateWindowsCall($root, $python, 'stop');
             } catch (UpdateCancelled $cancelled) {
                 if ($phase === 'restart') {
@@ -346,14 +370,17 @@ function updateFinishPlannedRuntime(string $root, array $state): string
             $state['phase'] = 'migrate';
             updateWindowsWriteRecovery($root, $state);
             updateRequireRuntimePhase($root, $state, 'migrate');
+            $progress?->__invoke('migrate');
             updateWindowsCall($root, $python, 'migrate');
             updateRequireRuntimePhase($root, $state, 'migrate');
         }
+    } elseif ($state['restart']) {
+        updateRequireServiceControl($root, $python);
     }
     if ($state['restart']) {
         $state['phase'] = 'start';
         updateWindowsWriteRecovery($root, $state);
-        updateWindowsStartAfterLocalRestore($root, $python, $state, 'start', verifyPlan: false);
+        updateWindowsStartAfterLocalRestore($root, $python, $state, 'start', verifyPlan: false, progress: $progress);
         updateRequireRuntimePhase($root, $state, 'start');
     }
     updateWindowsClearRecovery($root);
@@ -370,18 +397,16 @@ function updateRequireRuntimePhase(string $root, array $state, string $phase): v
     }
 }
 
-function resumeUpdate(string $root, string $revision, bool $local): string
+function resumeUpdate(string $root, string $revision, bool $local, ?Closure $progress = null): string
 {
-    if (PHP_OS_FAMILY === 'Windows' && !$local) {
-        throw new RuntimeException('Abra a Web UI diretamente no computador Windows para retomar a atualização.');
-    }
-    return updateWithLock($root, static function () use ($root, $revision): string {
+    return updateWithLock($root, static function () use ($root, $revision, $progress): string {
+        $progress?->__invoke('validate');
         $state = updateWindowsReadRecovery($root);
         if ($state === null || !hash_equals(updateWindowsRecoveryRevision($state), $revision)) {
             throw new RuntimeException('A recuperação exibida mudou. Recarregue a página antes de continuar.');
         }
-        $message = ($state['version'] ?? null) === 2 ? updateFinishPlannedRuntime($root, $state)
-            : updateWindowsFinish($root, updateWindowsPython($root), $state);
-        return updateFinishLocalPreservation($root, $message);
+        $message = ($state['version'] ?? null) === 2 ? updateFinishPlannedRuntime($root, $state, $progress)
+            : updateWindowsFinish($root, updateWindowsPython($root), $state, $progress);
+        return updateCompleteWithLocalPreservation($root, $message, $progress);
     });
 }

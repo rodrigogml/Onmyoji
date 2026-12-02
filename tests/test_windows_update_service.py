@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -98,7 +99,7 @@ def test_legacy_supervisor_blocks_merge_even_without_a_registered_service(servic
     assert service.inspect_service(instance.root) == "absent"
 
 
-def test_stop_does_not_request_elevation_if_already_stopped(service_instance, monkeypatch):
+def test_stop_does_not_send_control_if_already_stopped(service_instance, monkeypatch):
     instance = service_instance
     instance.registry.state = service.SERVICE_STOPPED
     instance.registry.pid = 0
@@ -113,8 +114,8 @@ def test_stop_waits_for_the_old_pid_and_local_rpc_to_clear(service_instance, mon
     observations = iter([True, False, False])
     reachable = iter([False, True, False])
 
-    def stop(root, name, action):
-        command.append((root, name, action))
+    def stop(name, action):
+        command.append((name, action))
         instance.registry.state = service.SERVICE_STOPPED
         instance.registry.pid = 0
 
@@ -127,7 +128,7 @@ def test_stop_waits_for_the_old_pid_and_local_rpc_to_clear(service_instance, mon
     monkeypatch.setattr(service.management, "daemon_reachable", lambda _root: next(reachable))
     monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: 0, sleep=lambda _time: None))
     service.control_service(instance.root, "stop")
-    assert command == [(instance.root, instance.name, "stop")]
+    assert command == [(instance.name, "stop")]
 
 
 @pytest.mark.parametrize(("version", "ready"), [("anterior", False), (None, True)])
@@ -136,7 +137,7 @@ def test_start_requires_rpc_for_the_current_service_pid_and_revision(service_ins
     instance.registry.state = service.SERVICE_STOPPED
     instance.registry.pid = 0
 
-    def start(_root, _name, action):
+    def start(_name, action):
         assert action == "start"
         instance.registry.state = service.SERVICE_RUNNING
         instance.registry.pid = 125
@@ -157,7 +158,7 @@ def test_start_requires_rpc_for_the_current_service_pid_and_revision(service_ins
 
 
 @pytest.mark.parametrize("authorized", [True, False])
-def test_only_uses_elevation_if_current_token_lacks_service_rights(service_instance, monkeypatch, authorized):
+def test_background_control_uses_only_current_token_permissions(service_instance, monkeypatch, authorized):
     instance = service_instance
     executable = instance.root / "mock system" / "sc.exe"
     actions = []
@@ -171,35 +172,105 @@ def test_only_uses_elevation_if_current_token_lacks_service_rights(service_insta
         assert kwargs["creationflags"] == service.subprocess.CREATE_NO_WINDOW
         return SimpleNamespace(returncode=0)
 
-    def run_elevated(path, action, name):
-        actions.append(("runas", [str(path), action, name]))
-        return 0
-
     monkeypatch.setattr(service.subprocess, "run", run)
-    monkeypatch.setattr(service, "_run_elevated", run_elevated)
-    service._send_control(instance.root, instance.name, "stop")
-    assert actions == [("direct" if authorized else "runas", [str(executable), "stop", instance.name])]
+    if authorized:
+        service._send_control(instance.name, "stop")
+        assert actions == [("direct", [str(executable), "stop", instance.name])]
+    else:
+        with pytest.raises(service.WindowsUpdateServiceError) as error:
+            service._send_control(instance.name, "stop")
+        assert error.value.code == "service_control_denied"
+        assert not actions
 
 
-def test_native_uac_decline_is_reported_as_cancellation(tmp_path, monkeypatch):
-    executable = tmp_path / "mock Windows System32" / "sc.exe"
-
-    def shell_execute(pointer):
-        arguments = pointer._obj
-        assert arguments.verb == "runas"
-        assert arguments.file == str(executable)
-        assert arguments.parameters == "stop service-1"
-        assert arguments.directory == str(executable.parent)
-        assert arguments.show == 0
-        return False
-
-    def unused(*args):
-        pytest.fail("Não deve existir processo de controle após cancelamento do UAC")
-
-    shell = SimpleNamespace(ShellExecuteExW=shell_execute)
-    kernel = SimpleNamespace(WaitForSingleObject=unused, GetExitCodeProcess=unused, CloseHandle=unused)
-    monkeypatch.setattr(service.ctypes, "WinDLL", lambda dll, **_kwargs: shell if dll == "shell32" else kernel, raising=False)
-    monkeypatch.setattr(service.ctypes, "get_last_error", lambda: service.ERROR_CANCELLED, raising=False)
+def test_preflight_requires_both_directions_without_sending_control(service_instance, monkeypatch):
+    instance = service_instance
+    permissions = {"stop"}
+    monkeypatch.setattr(service, "_can_control", lambda name, action: name == instance.name and action in permissions)
+    monkeypatch.setattr(service, "_send_control", lambda *args: pytest.fail("A consulta não deve alterar o serviço"))
     with pytest.raises(service.WindowsUpdateServiceError) as error:
-        service._run_elevated(executable, "stop", "service-1")
-    assert error.value.code == "uac_cancelled"
+        service.check_service_control(instance.root)
+    assert error.value.code == "service_control_denied"
+    permissions.add("start")
+    assert service.check_service_control(instance.root) == "running"
+    instance.file.unlink()
+    assert service.check_service_control(instance.root) == "absent"
+
+
+@pytest.fixture
+def service_security_api(service_instance, monkeypatch):
+    class Handle:
+        def close(self):
+            pass
+
+    entries = [((0, 0), 64, "existing-user")]
+    writes = []
+
+    def add_grant(revision, rights, sid):
+        assert revision == 2
+        entries.append(((0, 0), rights, sid))
+
+    acl = SimpleNamespace(
+        GetAceCount=lambda: len(entries), GetAce=entries.__getitem__, GetAclRevision=lambda: 2,
+        AddAccessAllowedAce=add_grant,
+    )
+    descriptor = SimpleNamespace(
+        GetSecurityDescriptorDacl=lambda: acl, SetSecurityDescriptorDacl=lambda present, selected, defaulted: None,
+    )
+
+    def open_service(manager, name, rights):
+        assert name == service_instance.name
+        assert rights == 0x00060000
+        return Handle()
+
+    identity = SimpleNamespace(sid="panel-user", kind=1)
+
+    def lookup_account(_host, account):
+        assert account == r"host\painel"
+        return identity.sid, "host", identity.kind
+
+    installed = {
+        "ntsecuritycon": SimpleNamespace(READ_CONTROL=0x00020000, WRITE_DAC=0x00040000),
+        "pywintypes": SimpleNamespace(error=OSError),
+        "win32api": SimpleNamespace(GetComputerName=lambda: "host"),
+        "win32security": SimpleNamespace(
+            LookupAccountName=lookup_account, SidTypeUser=1, DACL_SECURITY_INFORMATION=4,
+            ACCESS_ALLOWED_ACE_TYPE=0, ACCESS_DENIED_ACE_TYPE=1, INHERIT_ONLY_ACE=8,
+        ),
+        "win32service": SimpleNamespace(
+            OpenSCManager=lambda *args: Handle(), OpenService=open_service,
+            QueryServiceObjectSecurity=lambda handle, information: descriptor,
+            SetServiceObjectSecurity=lambda handle, information, value: writes.append((information, value)),
+        ),
+    }
+    for module, implementation in installed.items():
+        monkeypatch.setitem(sys.modules, module, implementation)
+    return SimpleNamespace(identity=identity, entries=entries, writes=writes)
+
+
+def test_provisioning_grants_only_start_and_stop_to_one_user(service_instance, service_security_api):
+    security = service_security_api
+    for _attempt in range(2):
+        service.grant_service_control(service_instance.root, r".\painel")
+    assert security.entries == [((0, 0), 64, "existing-user"), ((0, 0), 48, "panel-user")]
+    assert len(security.writes) == 1 and security.writes[0][0] == 4
+
+
+def test_provisioning_rejects_groups(service_instance, service_security_api):
+    security = service_security_api
+    security.identity.kind = 2
+    with pytest.raises(service.WindowsUpdateServiceError) as error:
+        service.grant_service_control(service_instance.root, r".\painel")
+    assert error.value.code == "service_account_invalid"
+    assert not security.writes
+
+
+def test_provisioning_preserves_existing_explicit_denial(service_instance, service_security_api):
+    security = service_security_api
+    denied = ((1, 0), service.SERVICE_STOP, security.identity.sid)
+    security.entries.insert(0, denied)
+    with pytest.raises(service.WindowsUpdateServiceError) as error:
+        service.grant_service_control(service_instance.root, r".\painel")
+    assert error.value.code == "service_permission_failed"
+    assert security.entries == [denied, ((0, 0), 64, "existing-user")]
+    assert not security.writes

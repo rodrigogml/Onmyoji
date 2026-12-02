@@ -2532,12 +2532,12 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         return subprocess.run(effective, cwd=str(project), env=environment, text=True, encoding="utf-8", errors="replace", input=input_value, **output)
 
     def lifecycle(action: str, extra: list[str] | None = None, input_value: str | None = None) -> bool:
-        visible = action in {"install-service", "configure-windows-service-account", "configure-service-resources", "repair-service-permissions", "service-security", "remove-service", "service-start", "service-stop", "service-restart", "service-force-stop"}
+        visible = action in {"install-service", "configure-windows-service-account", "configure-web-update-permission", "configure-service-resources", "repair-service-permissions", "service-security", "remove-service", "service-start", "service-stop", "service-restart", "service-force-stop"}
         daemon_operation = action in {"daemon-start", "daemon-stop", "daemon-restart", "daemon-force-stop"}
         if daemon_operation:
             visible = service_installed()
         try:
-            completed = command([sys.executable, "-m", "onmyoji_daemon.cli", "--onmyoji-root", str(root), action, *(extra or [])], quiet=not visible, input_value=input_value, administrative=visible, use_runtime=daemon_operation)
+            completed = command([sys.executable, "-m", "onmyoji_daemon.cli", "--onmyoji-root", str(root), action, *(extra or [])], quiet=not visible, input_value=input_value, administrative=visible, use_runtime=daemon_operation or action == "configure-web-update-permission")
         except KeyboardInterrupt:
             result(False, "Operação interrompida pelo usuário."); return False
         except (OSError, subprocess.SubprocessError) as error:
@@ -2829,11 +2829,15 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             else: lifecycle(action)
 
     def service_menu() -> None:
+        def current_windows_account() -> str:
+            try:
+                return subprocess.run(["whoami"], text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=5).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+
         def windows_service_account() -> tuple[str, str] | None:
             """Escolhe uma conta compatível com credenciais privadas do Windows."""
-            try:
-                current = subprocess.run(["whoami"], text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=5).stdout.strip()
-            except (OSError, subprocess.TimeoutExpired): current = ""
+            current = current_windows_account()
             screen("Conta do Serviço Windows", "Define qual perfil do Windows executará o daemon")
             note("LocalSystem é isolado e não enxerga credenciais guardadas no perfil Windows atual. Para Telegram com KeePass, prefira a conta que configurou o cofre.")
             item("1.", "Conta Windows atual", current or "não identificada")
@@ -2851,6 +2855,18 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                 if not password:
                     result(False, "A conta Windows exige senha para executar um serviço."); continue
                 return account, password
+
+        def configure_windows_web_update() -> None:
+            if not windows_service_administrator():
+                result(False, "Autorizar a atualização remota exige abrir o setup como Administrador nesta configuração inicial.")
+                return
+            flow_heading("Atualização remota", "A conta do painel poderá iniciar e parar somente o serviço desta instância")
+            current = current_windows_account()
+            account = prompt(f"Conta Windows que executa o painel [{current or 'vazio = cancelar'}]: ").strip() or current
+            if not account or account.casefold() in {"x", "\x1b"}:
+                return
+            if prompt(f"Autorizar {account} a controlar este serviço? [s/N]: ").strip().casefold() in {"s", "sim"}:
+                lifecycle("configure-web-update-permission", ["--account", account])
 
         def choose_service_limits(current: dict[str, object] | None = None) -> ServiceLimits | None:
             """Seleciona limites adaptativos ou valores explícitos para o drop-in systemd."""
@@ -2973,7 +2989,9 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             item("3.", "Reiniciar serviço")
             item("4.", "Forçar parada do serviço")
             item("5.", "Remover serviço")
-            if os.name == "nt": item("6.", "Configurar conta do serviço", "Necessário para acessar credenciais KeePass do usuário")
+            if os.name == "nt":
+                item("6.", "Configurar conta do serviço", "Necessário para acessar credenciais KeePass do usuário")
+                item("7.", "Autorizar atualização remota", "Concede à conta do painel a partida e a parada deste serviço")
             else:
                 try: service_data = json.loads((root / "configs" / "daemon" / "service.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError): service_data = {}
@@ -3000,6 +3018,8 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
                 extras = ["--account", account]
                 if password: extras.append("--password-stdin")
                 lifecycle("configure-windows-service-account", extras, password if password else None)
+            elif choice == "7" and os.name == "nt":
+                configure_windows_web_update()
             elif choice == "6" and os.name != "nt":
                 limits = choose_service_limits(service_data.get("resource_limits") if isinstance(service_data.get("resource_limits"), dict) else None)
                 if limits is not None: privileged_service_action("configure-service-resources", ["--values", limits_json(limits)])

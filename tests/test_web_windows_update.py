@@ -31,6 +31,7 @@ def test_windows_update_entrypoint_migrates_state_without_a_service(tmp_path):
 
     for action, expected in [
         ("inspect", {"ok": True, "status": "absent"}),
+        ("check-control", {"ok": True, "status": "absent"}),
         ("migrate", {"ok": True}),
         ("migrate", {"ok": True}),
     ]:

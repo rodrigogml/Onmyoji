@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +25,6 @@ SERVICE_STOPPED = 1
 SERVICE_RUNNING = 4
 ERROR_ACCESS_DENIED = 5
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
-ERROR_CANCELLED = 1223
 COMMAND_TIMEOUT = 15
 READINESS_TIMEOUT = 30
 
@@ -43,16 +42,6 @@ class _ServiceStatusProcess(ctypes.Structure):
         "service_type", "state", "controls_accepted", "win32_exit_code", "service_exit_code",
         "check_point", "wait_hint", "pid", "service_flags",
     )]
-
-
-class _ShellExecuteInfo(ctypes.Structure):
-    _fields_ = [
-        ("size", wintypes.DWORD), ("mask", wintypes.ULONG), ("owner", wintypes.HWND),
-        ("verb", wintypes.LPCWSTR), ("file", wintypes.LPCWSTR), ("parameters", wintypes.LPCWSTR),
-        ("directory", wintypes.LPCWSTR), ("show", ctypes.c_int), ("instance", wintypes.HINSTANCE),
-        ("id_list", wintypes.LPVOID), ("class_name", wintypes.LPCWSTR), ("class_key", wintypes.HKEY),
-        ("hot_key", wintypes.DWORD), ("icon_or_monitor", wintypes.HANDLE), ("process", wintypes.HANDLE),
-    ]
 
 
 @dataclass(frozen=True)
@@ -194,6 +183,13 @@ def _can_control(name: str, action: str) -> bool:
         raise _error_status() from error
 
 
+def _error_control_denied() -> WindowsUpdateServiceError:
+    return WindowsUpdateServiceError(
+        "service_control_denied",
+        "Autorize a conta que executa o painel a iniciar e parar o serviço desta instância pelo setup do Onmyōji.",
+    )
+
+
 def _system_sc() -> Path:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
@@ -206,64 +202,22 @@ def _system_sc() -> Path:
     return executable
 
 
-def _run_elevated(executable: Path, action: str, name: str) -> int:
-    shell = ctypes.WinDLL("shell32", use_last_error=True)
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    shell.ShellExecuteExW.argtypes = [ctypes.POINTER(_ShellExecuteInfo)]
-    shell.ShellExecuteExW.restype = wintypes.BOOL
-    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel.WaitForSingleObject.restype = wintypes.DWORD
-    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-    kernel.GetExitCodeProcess.restype = wintypes.BOOL
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.restype = wintypes.BOOL
-
-    request = _ShellExecuteInfo()
-    request.size = ctypes.sizeof(request)
-    request.mask = 0x00000040 | 0x00000100 | 0x00000400  # NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
-    request.verb = "runas"
-    request.file = str(executable)
-    request.parameters = subprocess.list2cmdline([action, name])
-    request.directory = str(executable.parent)
-    request.show = 0  # SW_HIDE oculta a janela do sc.exe, não o consentimento do Windows.
-    if not shell.ShellExecuteExW(ctypes.byref(request)):
-        error = ctypes.get_last_error()
-        if error == ERROR_CANCELLED:
-            raise WindowsUpdateServiceError("uac_cancelled", "A autorização do Windows foi cancelada.")
-        if error == ERROR_ACCESS_DENIED:
-            raise WindowsUpdateServiceError("service_control_denied", "O Windows negou a autorização para controlar este serviço.")
-        raise WindowsUpdateServiceError("service_control_failed", "Não foi possível solicitar autorização para o serviço no Windows.")
-    if not request.process:
-        raise WindowsUpdateServiceError("service_control_failed", "O Windows não confirmou o processo de controle do serviço.")
-    try:
-        code = wintypes.DWORD()
-        if kernel.WaitForSingleObject(request.process, COMMAND_TIMEOUT * 1000) != 0 or not kernel.GetExitCodeProcess(
-            request.process, ctypes.byref(code),
-        ):
-            raise WindowsUpdateServiceError("service_state_unknown", "O Windows não confirmou o resultado da operação. Consulte o estado do serviço.")
-        return code.value
-    finally:
-        kernel.CloseHandle(request.process)
-
-
-def _send_control(root: Path, name: str, action: str) -> None:
+def _send_control(name: str, action: str) -> None:
+    if not _can_control(name, action):
+        raise _error_control_denied()
     executable = _system_sc()
-    if _can_control(name, action):
-        try:
-            code = subprocess.run(
-                [str(executable), action, name], cwd=executable.parent, stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-                creationflags=subprocess.CREATE_NO_WINDOW, timeout=COMMAND_TIMEOUT,
-            ).returncode
-        except subprocess.TimeoutExpired as error:
-            raise _error_status() from error
-        except OSError as error:
-            raise WindowsUpdateServiceError("service_control_failed", "O Windows não conseguiu executar o controle do serviço.") from error
-    else:
-        _validate_registration(root, name)
-        code = _run_elevated(executable, action, name)
+    try:
+        code = subprocess.run(
+            [str(executable), action, name], cwd=executable.parent, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW, timeout=COMMAND_TIMEOUT,
+        ).returncode
+    except subprocess.TimeoutExpired as error:
+        raise _error_status() from error
+    except OSError as error:
+        raise WindowsUpdateServiceError("service_control_failed", "O Windows não conseguiu executar o controle do serviço.") from error
     if code == ERROR_ACCESS_DENIED:
-        raise WindowsUpdateServiceError("service_control_denied", "O Windows negou a operação para este serviço.")
+        raise _error_control_denied()
     if code not in ({0, 1062} if action == "stop" else {0, 1056}):
         raise WindowsUpdateServiceError("service_control_failed", "O Serviço do Windows não aceitou a operação solicitada.")
 
@@ -338,6 +292,85 @@ def inspect_service(root: Path) -> str:
     return "running" if status.state == SERVICE_RUNNING else "stopped"
 
 
+def check_service_control(root: Path) -> str:
+    """Confirma que a identidade do processo pode parar e iniciar o serviço verificado."""
+    name, status = _inspect(root.resolve())
+    if name is None or status is None:
+        return "absent"
+    if not (_can_control(name, "stop") and _can_control(name, "start")):
+        raise _error_control_denied()
+    return "running" if status.state == SERVICE_RUNNING else "stopped"
+
+
+def grant_service_control(root: Path, account: str) -> None:
+    """Autoriza uma conta Windows a iniciar e parar somente o serviço da instância."""
+    if os.name != "nt":
+        raise WindowsUpdateServiceError("service_state_unknown", "Esta permissão de atualização se aplica ao Windows.")
+    root = root.resolve()
+    name = _local_service_name(root)
+    if name is None:
+        raise _error_registration()
+    _validate_registration(root, name)
+
+    try:
+        import ntsecuritycon
+        import pywintypes
+        import win32api
+        import win32security
+        import win32service
+    except ImportError as error:
+        raise WindowsUpdateServiceError(
+            "service_permission_failed", "O runtime do daemon não disponibilizou os componentes de segurança do Windows.",
+        ) from error
+
+    account = account.strip()
+    if not account or len(account) > 512 or not account.isprintable():
+        raise WindowsUpdateServiceError("service_account_invalid", "Informe a conta de usuário que executa o painel.")
+    try:
+        if account.casefold().startswith("s-1-"):
+            sid = win32security.ConvertStringSidToSid(account)
+            _, _, account_type = win32security.LookupAccountSid(None, sid)
+        else:
+            if account.startswith(".\\"):
+                account = win32api.GetComputerName() + account[1:]
+            sid, _, account_type = win32security.LookupAccountName(None, account)
+    except (pywintypes.error, ValueError) as error:
+        raise WindowsUpdateServiceError("service_account_invalid", "A conta Windows informada não foi encontrada.") from error
+    if account_type != win32security.SidTypeUser:
+        raise WindowsUpdateServiceError("service_account_invalid", "Informe a conta de usuário que executa o painel.")
+
+    rights = SERVICE_START | SERVICE_STOP
+    information = win32security.DACL_SECURITY_INFORMATION
+    try:
+        with closing(win32service.OpenSCManager(None, None, SC_MANAGER_CONNECT)) as manager:
+            with closing(win32service.OpenService(manager, name, ntsecuritycon.READ_CONTROL | ntsecuritycon.WRITE_DAC)) as handle:
+                descriptor = win32service.QueryServiceObjectSecurity(handle, information)
+                acl = descriptor.GetSecurityDescriptorDacl()
+                if acl is None:
+                    raise WindowsUpdateServiceError("service_permission_failed", "O Serviço do Windows não possui uma lista de permissões verificável.")
+                allowed = 0
+                for index in range(acl.GetAceCount()):
+                    (kind, flags), mask, *trustee = acl.GetAce(index)
+                    if trustee != [sid] or flags & win32security.INHERIT_ONLY_ACE:
+                        continue
+                    if kind == win32security.ACCESS_DENIED_ACE_TYPE and mask & rights:
+                        raise WindowsUpdateServiceError(
+                            "service_permission_failed", "Existe uma restrição explícita para essa conta no Serviço do Windows.",
+                        )
+                    if kind == win32security.ACCESS_ALLOWED_ACE_TYPE:
+                        allowed |= mask
+                missing = rights & ~allowed
+                if not missing:
+                    return
+                acl.AddAccessAllowedAce(acl.GetAclRevision(), missing, sid)
+                descriptor.SetSecurityDescriptorDacl(True, acl, False)
+                win32service.SetServiceObjectSecurity(handle, information, descriptor)
+    except pywintypes.error as error:
+        raise WindowsUpdateServiceError(
+            "service_permission_failed", "Não foi possível aplicar a permissão. Execute o setup com privilégios administrativos.",
+        ) from error
+
+
 def _wait_for_control(root: Path, name: str, action: str, previous_pid: int) -> None:
     deadline = time.monotonic() + READINESS_TIMEOUT
     while True:
@@ -375,6 +408,6 @@ def control_service(root: Path, action: str) -> None:
     if action == "start" and status.state == SERVICE_RUNNING:
         _wait_for_control(root, name, action, 0)
         return
-    _send_control(root, name, action)
+    _send_control(name, action)
     _validate_registration(root, name)
     _wait_for_control(root, name, action, status.pid)
