@@ -1,0 +1,141 @@
+"""Verifica a consulta de franquia pelo painel e o card no navegador."""
+
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import ssl
+import time
+from types import SimpleNamespace
+from urllib.request import HTTPSHandler
+
+import pytest
+
+from onmyoji_daemon.web_conversations.service import start_web_conversations
+from tests.test_web_conversations_http import gateway_for, panel, request
+from tests.web_admin_http import create_admin, new_browser, sign_in, tls_certificate
+from tests.web_chromium import run_browser_check
+from webui import start
+
+
+USAGE_PATH = "/api/codex/usage"
+
+
+@pytest.fixture
+def usage_panel(tmp_path: Path):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    return php
+
+
+def test_usage_api_checks_session_and_returns_read_only_projection(tmp_path, monkeypatch, usage_panel):
+    calls = []
+    renews_at = int(time.time()) + 3600
+
+    def app_request(method, params, **_options):
+        calls.append((method, params))
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "email": "private@example.test"}}
+        assert method == "account/rateLimits/read"
+        return {
+            "accountId": "private-account-fixture",
+            "ordinaryUsageAllowed": True,
+            "rateLimits": {
+                "limitId": "codex", "planType": "pro",
+                "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": renews_at},
+                "secondary": {"usedPercent": 70, "windowDurationMins": 10080, "resetsAt": renews_at + 86400},
+            },
+            "rateLimitResetCredits": {"availableCount": 2, "credits": [{"id": "private-credit-fixture"}]},
+        }
+
+    gateway = gateway_for(tmp_path)
+    app_server = SimpleNamespace(request=app_request, running=lambda: True, process_epoch="usage-test")
+    monkeypatch.setattr(gateway, "app_server", app_server)
+    monkeypatch.setattr(gateway, "_app_client", lambda: app_server)
+    certificate, key = tls_certificate(tmp_path)
+    client_context = ssl.create_default_context(cafile=str(certificate))
+    guest, _ = new_browser(HTTPSHandler(context=client_context))
+    operator, _ = new_browser(HTTPSHandler(context=client_context))
+    api = start_web_conversations(gateway)
+    assert api is not None
+    tls_context = start._tls_context(certificate, key)
+    with (
+        closing(gateway.database), closing(api),
+        panel(usage_panel, tmp_path, monkeypatch, tls_context=tls_context) as (url, process),
+    ):
+        assert request(guest, url, USAGE_PATH)[0] == 401
+        sign_in(operator, url, server=process)
+        assert request(operator, url, USAGE_PATH, {}, method="POST")[0] == 405
+        assert request(operator, url, USAGE_PATH + "?consume=1")[0] == 400
+        assert request(operator, url, "/api/conversations")[0] == 503
+        assert calls == []
+
+        deadline = time.monotonic() + 5
+        while True:
+            status, result = request(operator, url, USAGE_PATH)
+            assert status == 200
+            if result["status"] != "loading" or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+
+        assert result["status"] == "available"
+        assert result["available_reset_credits"] == 2
+        assert result["ordinary_usage_allowed"] is True
+        assert result["buckets"][0]["windows"] == [
+            {"kind": "primary", "used_percent": 25, "duration_minutes": 300, "resets_at": renews_at},
+            {"kind": "secondary", "used_percent": 70, "duration_minutes": 10080, "resets_at": renews_at + 86400},
+        ]
+        assert all(secret not in json.dumps(result) for secret in (
+            "private@example.test", "private-account-fixture", "private-credit-fixture",
+        ))
+        assert calls == [("account/read", {"refreshToken": False}), ("account/rateLimits/read", {})]
+
+
+USAGE_CHECK = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const fetchPanel = window.fetch.bind(window);
+        window.usageRequests = 0;
+        window.fetch = async (resource, options) => {
+            if (new URL(resource, location.href).pathname !== '/api/codex/usage') return fetchPanel(resource, options);
+            if (options?.method && options.method !== 'GET') throw new Error('Método inesperado para a consulta de uso.');
+            window.usageRequests++;
+            if (window.usageRequests === 1) return Response.json({status:'unavailable'});
+            if (window.usageRequests === 2) return Response.json({status:'loading'});
+            return Response.json({status:'available', available_reset_credits:0, ordinary_usage_allowed:true, buckets:[{
+                name:'Codex', plan:'Pro', windows:[
+                    {kind:'primary', used_percent:25, duration_minutes:300, resets_at:1800000000},
+                    {kind:'secondary', used_percent:70, duration_minutes:10080, resets_at:null}
+                ]
+            }]});
+        };
+    })()`});
+    await command('Page.navigate', {url:base + '/?section=visao-geral'});
+    await waitFor("window.usageRequests === 1 && document.querySelector('[data-codex-usage-retry]:not([hidden]):enabled')", 'O card não ofereceu nova tentativa.');
+    await evaluate("document.querySelector('[data-codex-usage-retry]').click()");
+    await waitFor("window.usageRequests === 2 && document.querySelector('[data-codex-usage-body][aria-busy=true]')", 'A consulta em andamento não apareceu no card.');
+    await waitFor(`(() => {
+        const card = document.querySelector('[data-codex-usage]');
+        const stats = [...card.querySelectorAll('[data-codex-usage-stat]')].map(node => node.textContent);
+        const credits = card.querySelector('[data-codex-usage-credits]');
+        const reset = card.querySelector('[data-codex-usage-reset]');
+        return !card.querySelector('[aria-busy=true]') && stats.some(text => text.includes('25%'))
+            && stats.some(text => text.includes('70%')) && credits?.textContent.trim() === '0'
+            && reset?.textContent.trim() && reset.getClientRects().length > 0;
+    })()`, 'Janelas, horário de renovação ou zero reinícios não apareceram.');
+    if (!await evaluate(`(() => {
+        const bounds = document.querySelector('[data-codex-usage]').getBoundingClientRect();
+        return bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
+    })()`)) throw Error('O card ultrapassa a largura da tela em 320 px.');
+"""
+
+
+def test_overview_retries_and_displays_zero_resets_on_mobile(tmp_path, monkeypatch, usage_panel):
+    operator, cookies = new_browser()
+    with panel(usage_panel, tmp_path, monkeypatch) as (url, process):
+        sign_in(operator, url, server=process)
+        run_browser_check(tmp_path, url, cookies, USAGE_CHECK)

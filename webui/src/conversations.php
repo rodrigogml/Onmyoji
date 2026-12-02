@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?)?)?\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/usage|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -123,15 +123,17 @@ function webConversationsDownload($stream, array $fields, string $query, int $st
     exit;
 }
 
-/** Encaminha somente operações de conversa, usando a identidade da sessão já autenticada. */
+/** Encaminha operações de conversa e a leitura de franquia usando a identidade da sessão autenticada. */
 function handleWebConversations(string $root, string $path, string $method, bool $secure): never
 {
     header('Content-Type: application/json; charset=UTF-8');
+    $usage = $path === '/api/codex/usage';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
+        $usage => ['GET'],
         $collection => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
@@ -190,7 +192,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
     }
 
-    if (!webConversationsConfigured($root)) {
+    if (!$usage && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {

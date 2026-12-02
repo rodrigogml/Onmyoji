@@ -20,10 +20,12 @@ from ..config_publication import write_instance_text
 from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
 from .audio import AUDIO_SUFFIXES
 from .repository import WebConversationError
+from .usage import WebCodexUsage
 from .voice import WebVoiceReplies
 
 
 CONFIGURATION = Path("configs/web-ui/conversations.toml")
+ADMIN_CONFIGURATION = Path("configs/web-ui/admin-auth.json")
 ENDPOINT = Path("tmp/web-ui/conversations-endpoint.json")
 MAX_REQUEST = 256 * 1024
 MAX_QUERY = 4096
@@ -31,6 +33,7 @@ MAX_CATALOG_PAGE = 100
 MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
+USAGE_PATH = "/api/codex/usage"
 _OPTIONS_WAIT = 0.9
 _OPTIONS_TTL = 30
 _OPTIONS_FAILURE_TTL = 4
@@ -195,9 +198,11 @@ class _LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 16
 
-    def __init__(self, gateway):
+    def __init__(self, gateway, conversations_enabled):
         self.gateway = gateway
+        self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
+        self.usage = WebCodexUsage(gateway)
         self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
@@ -380,6 +385,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
     def _dispatch(self, owner, path, query):
+        if path == USAGE_PATH:
+            if query:
+                raise ValueError
+            return 200, self.server.usage.public()
         gateway = self.server.gateway
         store = gateway.store
         attachment = ATTACHMENT_PATH.fullmatch(path)
@@ -483,13 +492,16 @@ class _Handler(BaseHTTPRequestHandler):
             if (target.scheme or target.netloc or target.fragment or len(target.query) > MAX_QUERY
                     or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
+            if not self.server.conversations_enabled and target.path != USAGE_PATH:
+                self._error(404, "not_found")
+                return
             allowed = None
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
-            elif target.path == OPTIONS_PATH:
+            elif target.path in (OPTIONS_PATH, USAGE_PATH):
                 allowed = "GET"
             elif CONVERSATION_PATH.fullmatch(target.path):
                 allowed = "PATCH, DELETE"
@@ -594,14 +606,15 @@ class _ThreadLifecycleWorker:
 
 
 class WebConversationsServer:
-    def __init__(self, gateway):
+    def __init__(self, gateway, *, conversations_enabled=True, maintenance_pending=False):
         self.root = gateway.settings.root.resolve()
         self.endpoint = self.root / ENDPOINT
         if self.endpoint.resolve() != self.endpoint:
             raise ValueError("Caminho de descoberta Web inválido.")
-        self.server = _LocalServer(gateway)
+        self.server = _LocalServer(gateway, conversations_enabled)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="web-conversations-http")
-        self.voice_replies = WebVoiceReplies(gateway)
+        self.maintain_conversations = conversations_enabled or maintenance_pending
+        self.voice_replies = WebVoiceReplies(gateway) if conversations_enabled else None
         self.lock = threading.Lock()
         self.closed = False
 
@@ -610,12 +623,15 @@ class WebConversationsServer:
         self.thread.start()
         write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token,
             "max_attachment_bytes": self.server.gateway.settings.max_attachment_bytes}))
-        self.server.lifecycle.start()
-        self.voice_replies.thread.start()
+        if self.maintain_conversations:
+            self.server.lifecycle.start()
+        if self.voice_replies is not None:
+            self.voice_replies.thread.start()
 
     def invalidate_options(self):
-        """Invalida preferências descobertas quando o Codex muda de conta."""
+        """Invalida o catálogo e a franquia quando o Codex muda de conta."""
         self.server.options.invalidate()
+        self.server.usage.invalidate()
 
     def close(self):
         with self.lock:
@@ -634,12 +650,13 @@ class WebConversationsServer:
                     self.server.shutdown()
                     self.thread.join(timeout=2)
                 self.server.server_close()
-                self.voice_replies.close()
+                if self.voice_replies is not None:
+                    self.voice_replies.close()
                 self.server.lifecycle.close()
 
 
 def start_web_conversations(gateway):
-    """Habilita a API Web pelo arquivo local, sem interromper os outros canais."""
+    """Habilita as APIs locais do painel sem interromper os outros canais."""
     root = gateway.settings.root.resolve()
     configuration = root / CONFIGURATION
     server = None
@@ -653,18 +670,24 @@ def start_web_conversations(gateway):
             settings = {"enabled": False}
         if settings not in ({"enabled": True}, {"enabled": False}) or type(settings["enabled"]) is not bool:
             raise ValueError
-        if not settings["enabled"] or not gateway.settings.app_server_enabled:
-            if settings["enabled"]:
-                gateway._diagnostic("web.unavailable", reason="app_server_disabled")
-            if (not gateway.store.web.attachments.maintenance_pending() and
-                    not (gateway.settings.app_server_enabled and gateway.store.web.thread_operations_pending())):
-                return None
+        app_server = gateway.settings.app_server_enabled
+        conversations = app_server and settings["enabled"]
+        if settings["enabled"] and not app_server:
+            gateway._diagnostic("web.unavailable", reason="app_server_disabled")
+
+        admin = root / ADMIN_CONFIGURATION
+        usage = app_server and admin.is_file() and admin.resolve() == admin
+        maintenance = not conversations and (gateway.store.web.attachments.maintenance_pending()
+                                             or (app_server and gateway.store.web.thread_operations_pending()))
+        if conversations or usage:
+            server = WebConversationsServer(gateway, conversations_enabled=conversations, maintenance_pending=maintenance)
+            server.start()
+            return server
+        if maintenance:
             worker = _ThreadLifecycleWorker(gateway)
             worker.start()
             return worker
-        server = WebConversationsServer(gateway)
-        server.start()
-        return server
+        return None
     except (OSError, RuntimeError, ValueError):
         if server is not None:
             server.close()

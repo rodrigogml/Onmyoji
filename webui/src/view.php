@@ -108,6 +108,7 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/portal.css">
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <script src="assets/portal.js" type="module"></script>
+    <script src="assets/codex-usage.js" type="module"></script>
     <script src="assets/cloudflare.js" type="module"></script>
 </head>
 <body>

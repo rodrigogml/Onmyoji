@@ -132,8 +132,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         self.close_connection = True
         path = self.path.split("?", 1)[0]
-        conversation_path = CONVERSATION_PATTERN.fullmatch(path)
-        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not conversation_path:
+        gateway_path = path == "/api/codex/usage" or CONVERSATION_PATTERN.fullmatch(path)
+        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not gateway_path:
             self.send_error(404)
             return
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
@@ -154,7 +154,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except OSError:
             return
-        if self.command in {"PATCH", "DELETE"} and not conversation_path:
+        if self.command in {"PATCH", "DELETE"} and not gateway_path:
             self.send_response(405)
             self.send_header("Allow", "GET, HEAD, POST" if path in {"/", "/index.php"} else "GET, HEAD")
             self.send_header("Content-Length", "0")

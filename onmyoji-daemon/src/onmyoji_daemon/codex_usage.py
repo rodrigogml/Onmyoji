@@ -12,7 +12,7 @@ import math
 import re
 from typing import Any
 
-from .codex_reset import format_reset_credits
+from .codex_reset import format_reset_credits, reset_credit_count
 
 
 _PLANS = {
@@ -34,6 +34,9 @@ _LIMIT_STATES = {
 }
 _BUCKET_FIELDS = frozenset({"primary", "secondary", "credits", "planType", "rateLimitReachedType", "spendControlReached"})
 _BALANCE = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,16})?\Z")
+_MAX_WEB_BUCKETS = 20
+_MAX_WEB_WINDOW_MINUTES = 10 * 365 * 24 * 60
+_MAX_WEB_RESET_TIMESTAMP = 253_402_300_799  # 31/12/9999 23:59:59 UTC
 
 
 def _number(value: Any) -> int | float | None:
@@ -132,6 +135,38 @@ def _buckets(response: dict[str, Any]) -> list[tuple[str | None, dict[str, Any]]
             return buckets
     legacy = response.get("rateLimits")
     return [(None, legacy)] if isinstance(legacy, dict) and _BUCKET_FIELDS.intersection(legacy) else []
+
+
+def project_rate_limits(response: Any) -> dict[str, Any]:
+    """Projeta somente a franquia de exibição. IDs de cupons e dados da conta ficam no daemon."""
+    response = response if isinstance(response, dict) else {}
+    projected = []
+    for index, (key, bucket) in enumerate(_buckets(response)[:_MAX_WEB_BUCKETS], 1):
+        windows = []
+        for kind in ("primary", "secondary"):
+            window = bucket.get(kind)
+            if isinstance(window, dict):
+                used = _number(window.get("usedPercent"))
+                duration = window.get("windowDurationMins")
+                reset = window.get("resetsAt")
+                windows.append({
+                    "kind": kind,
+                    "used_percent": used if used is not None and used <= 1_000 else None,
+                    "duration_minutes": duration if type(duration) is int and 0 < duration <= _MAX_WEB_WINDOW_MINUTES else None,
+                    "resets_at": reset if type(reset) is int and 0 <= reset <= _MAX_WEB_RESET_TIMESTAMP else None,
+                })
+        plan = bucket.get("planType")
+        projected.append({
+            "name": _label(bucket.get("limitName")) or _label(bucket.get("limitId")) or _label(key) or f"Limite {index}",
+            "plan": _PLANS.get(plan) if isinstance(plan, str) else None,
+            "windows": windows,
+        })
+    allowed = response.get("ordinaryUsageAllowed")
+    return {
+        "buckets": projected,
+        "available_reset_credits": reset_credit_count(response),
+        "ordinary_usage_allowed": allowed if type(allowed) is bool else None,
+    }
 
 
 def format_rate_limits(response: dict[str, Any], *, timezone: tzinfo | None = None) -> str:

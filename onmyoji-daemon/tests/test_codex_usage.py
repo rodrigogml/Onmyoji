@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from onmyoji_daemon.codex_usage import format_rate_limits
+from onmyoji_daemon.codex_usage import format_rate_limits, project_rate_limits
 
 
 RESET = int(datetime(2026, 11, 11, 18, 30, tzinfo=timezone.utc).timestamp())
@@ -34,6 +34,41 @@ def test_multiple_buckets_supersede_legacy_and_keep_distinct_dynamic_windows():
     assert "Codex\nJanela principal (15 minutos): 0% consumido; 100% disponível." in result
     assert "Outro modelo\nJanela principal (1 hora): 100% consumido; 0% disponível." in result
     assert "UTC+00:00" in result
+
+
+def test_public_projection_keeps_buckets_and_limits_without_account_and_coupon_fields():
+    snapshot = project_rate_limits({
+        "rateLimitsByLimitId": {
+            "codex": {"planType": "pro", "primary": window(0), "secondary": window(110, 10080), "other": "privado"},
+            "sk-private": {"limitName": "<strong>privado</strong>", "primary": window(True, 0, 10**20),
+                           "secondary": window(1000.5, 4.5, RESET + 0.5), "spendControlReached": True},
+        },
+        "rateLimits": {"primary": window(99)},
+        "rateLimitResetCredits": {"availableCount": 0, "credits": [{"id": "cupom privado"}]},
+        "ordinaryUsageAllowed": False,
+        "account": {"email": "conta privada"},
+    })
+
+    assert snapshot == {
+        "buckets": [
+            {"name": "Codex", "plan": "Pro", "windows": [
+                {"kind": "primary", "used_percent": 0, "duration_minutes": 300, "resets_at": RESET},
+                {"kind": "secondary", "used_percent": 110, "duration_minutes": 10080, "resets_at": RESET},
+            ]},
+            {"name": "Limite 2", "plan": None, "windows": [
+                {"kind": "primary", "used_percent": None, "duration_minutes": None, "resets_at": None},
+                {"kind": "secondary", "used_percent": None, "duration_minutes": None, "resets_at": None},
+            ]},
+        ],
+        "available_reset_credits": 0,
+        "ordinary_usage_allowed": False,
+    }
+
+
+def test_public_projection_preserves_unreported_data_as_missing():
+    assert project_rate_limits({"rateLimitResetCredits": {"availableCount": True}, "ordinaryUsageAllowed": 0}) == {
+        "buckets": [], "available_reset_credits": None, "ordinary_usage_allowed": None,
+    }
 
 
 @pytest.mark.parametrize("modern", [None, {}, [], {"codex": None}, {"codex": {"unexpected": "secret"}}])

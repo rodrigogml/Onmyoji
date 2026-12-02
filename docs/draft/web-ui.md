@@ -22,6 +22,8 @@ Na raiz da instância, execute `python -B webui/start.py` ou, no PowerShell, `.\
 
 O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de **Conversas** e as seções de **Configurações**. Nas telas de configuração do desktop, o menu começa aberto e o navegador guarda a preferência de exibição. Em telas estreitas, o menu desliza da esquerda sobre a página e pode ser fechado pelo botão no painel, pela área externa ou pela tecla Esc.
 
+Em **Visão geral**, o card **Uso do Codex** consulta a franquia da conta da instância pelo Gateway e pelo App Server. Ele mostra o consumo e a próxima renovação de cada janela no fuso do navegador, além do número de reinícios extras disponíveis quando informado pelo Codex. O dado é lido após a abertura da página e não consome créditos nem cria turnos. A consulta requer o Gateway, o App Server e a conta administrativa do painel.
+
 ### Experimentar Conversas
 
 **Conversas** abre uma prévia com threads de exemplo, busca, conversas fixadas, mensagens formatadas e um painel de arquivos por thread. No desktop, o painel de configurações começa recolhido para dar espaço à conversa. No celular, a lista de threads e os arquivos têm telas próprias.

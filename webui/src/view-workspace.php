@@ -80,6 +80,10 @@ if ($message !== null) {
         </section>
     <?php endif; ?>
 
+    <?php if ($section === 'visao-geral') : ?>
+        <?php require __DIR__ . '/view-codex-usage.php'; ?>
+    <?php endif; ?>
+
     <?php if ($enabled) : ?>
         <?php foreach ($forms as $form) : ?>
             <?php
