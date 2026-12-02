@@ -10,13 +10,13 @@ $authLabel = $keepassAuthLabel($selectedProfile['auth_mode']);
 <div class="keepass-editor" id="keepass-editor">
     <a class="keepass-back" id="keepass-back" href="<?= $escape($keepassUrl) ?>"><?= $icon('arrow-right') ?>Voltar aos cofres</a>
     <section class="panel" aria-labelledby="keepass-profile-title">
-        <header class="panel-header keepass-toolbar">
-            <div class="keepass-editor-heading">
-                <span class="keepass-row-icon"><?= $icon('vault') ?></span>
-                <h2 id="keepass-profile-title"><?= $escape($name) ?></h2>
-            </div>
-            <?php $keepassTest($name); ?>
+        <header class="panel-header">
+            <?= $icon('vault') ?>
+            <h2 id="keepass-profile-title"><?= $escape($name) ?></h2>
         </header>
+        <form method="post" action="<?= $escape($keepassFormUrl) ?>" id="keepass-test-form" hidden data-portal-form>
+            <?php $keepassHidden('test', $name); ?>
+        </form>
         <form method="post" action="<?= $escape($keepassFormUrl) ?>" id="keepass-update-form"
               data-portal-form aria-labelledby="keepass-profile-settings">
             <?php $keepassHidden('update', $name); ?>
@@ -35,6 +35,7 @@ $authLabel = $keepassAuthLabel($selectedProfile['auth_mode']);
                 <?php $keepassRoots($selectedProfile['roots']); ?>
             </div>
             <footer class="form-footer">
+                <?php $keepassTestButton($name, formId: 'keepass-test-form'); ?>
                 <button class="primary-button" id="keepass-save" type="submit" data-portal-busy-button>
                     <span>Salvar configurações</span>
                     <span data-portal-busy-label role="status">Salvando…</span>
@@ -44,7 +45,8 @@ $authLabel = $keepassAuthLabel($selectedProfile['auth_mode']);
     </section>
 
     <section class="panel" aria-labelledby="keepass-profile-auth">
-        <header class="panel-header keepass-toolbar">
+        <header class="panel-header">
+            <?= $icon('sliders') ?>
             <h2 id="keepass-profile-auth">Autenticação</h2>
         </header>
         <dl class="keepass-auth-description">
@@ -54,9 +56,9 @@ $authLabel = $keepassAuthLabel($selectedProfile['auth_mode']);
             <?php endif; ?>
         </dl>
         <footer class="form-footer keepass-auth-actions">
-            <button class="keepass-button" id="<?= $escape($profileId . '-auth-open') ?>" type="button"
+            <button class="primary-button secondary-button" id="<?= $escape($profileId . '-auth-open') ?>" type="button"
                     aria-haspopup="dialog" data-portal-show-dialog="<?= $escape($profileId . '-auth') ?>">Configurar provedor</button>
-            <button class="keepass-button" id="<?= $escape($profileId . '-password-open') ?>" type="button"
+            <button class="primary-button secondary-button" id="<?= $escape($profileId . '-password-open') ?>" type="button"
                     aria-haspopup="dialog" data-portal-show-dialog="<?= $escape($profileId . '-password') ?>">Salvar senha mestra</button>
         </footer>
     </section>

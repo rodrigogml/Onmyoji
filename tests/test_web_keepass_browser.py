@@ -53,6 +53,7 @@ KEEPASS_NAVIGATION = r"""
     const list = '#keepass-list';
     const editor = '#keepass-editor';
     const editorForm = '#keepass-update-form';
+    const editorSettings = 'section[aria-labelledby="keepass-profile-title"]';
     const auth = 'section[aria-labelledby="keepass-profile-auth"]';
     const create = 'dialog#keepass-create-dialog[open]';
     const remove = 'dialog[id$="-remove"][open]';
@@ -62,6 +63,58 @@ KEEPASS_NAVIGATION = r"""
     const test = '[data-keepass-test]';
     const deleteProfile = '[data-keepass-remove]';
     const rowActions = [edit, test, deleteProfile].join(',');
+    const includeActions = '#keepass-create,#keepass-associate';
+    const panelHeaderActions = 'button, a[href], input, select, textarea';
+
+    const assertCatalogPattern = async () => {
+        const violation = await evaluate(`(() => {
+            const panel = ${by(list)};
+            const table = panel.querySelector('table');
+            const row = ${by(second)};
+            const header = panel.querySelector('header');
+            const footer = panel.querySelector('footer');
+            const includes = [...panel.querySelectorAll('${includeActions}')];
+            const actions = [...row.querySelectorAll('${rowActions}')];
+            const name = row.querySelector('th[scope="row"]');
+            const columns = [...panel.querySelectorAll('thead th[scope="col"]')].map(column => column.textContent.trim());
+            if (!table?.contains(row) || !name || row.cells.length !== 2 || name.innerText.trim() !== 'equipe'
+                || columns.join(',') !== 'Perfil,Ações' || row.querySelector('[title$=".kdbx" i]')
+                || row.innerText.toLowerCase().includes('.kdbx')) {
+                return 'A tabela deve apresentar apenas o nome do perfil e suas ações.';
+            }
+            if (!header || header.querySelector('${panelHeaderActions}') || !footer
+                || includes.length !== 2 || !includes.every(action => footer.contains(action))) {
+                return 'O cabeçalho deve ficar livre e as ações de inclusão devem ficar no rodapé.';
+            }
+            const rightAligned = (container, controls) => {
+                const style = getComputedStyle(container);
+                const edge = container.getBoundingClientRect().right
+                    - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+                return Math.abs(edge - Math.max(...controls.map(action => action.getBoundingClientRect().right))) <= 2;
+            };
+            if (!rightAligned(footer, includes) || !rightAligned(row.cells[1], actions)) {
+                return 'As ações devem ficar alinhadas à direita.';
+            }
+            if (actions.length !== 3 || !actions.every(action => {
+                const {width, height} = action.getBoundingClientRect();
+                return action.querySelector('svg') && action.getAttribute('aria-label')
+                    && Math.abs(width - height) <= 2 && width >= 40;
+            }) || !actions[0].matches('${test}') || !actions[1].matches('${edit}') || !actions[2].matches('${deleteProfile}')) {
+                return 'Testar, editar e excluir devem usar controles compactos com ícone e rótulo acessível.';
+            }
+            const danger = document.createElement('span');
+            danger.style.color = 'var(--danger-text)';
+            danger.hidden = true;
+            panel.append(danger);
+            const red = getComputedStyle(danger).color;
+            danger.remove();
+            if (getComputedStyle(row.querySelector('${deleteProfile}')).color !== red) {
+                return 'O botão de exclusão deve usar a cor de ação destrutiva.';
+            }
+            return '';
+        })()`);
+        if (violation) throw new Error(violation);
+    };
 
     await resize(1280, 900);
     await command('Page.navigate', {url: base + '/?section=keepass'});
@@ -71,7 +124,8 @@ KEEPASS_NAVIGATION = r"""
         && !${visible(editor)} && !${visible(editorForm)} && !${visible(auth)}`)) {
         throw new Error('A lista alterou o título ou expôs o formulário de edição.');
     }
-    await assertActionsFit('#keepass-create,#keepass-associate', list, true);
+    await assertCatalogPattern();
+    await assertActionsFit(includeActions, list, true);
     await assertActionsFit(rowActions, second, true);
     await evaluate('window.keepassPageLoaded = true');
 
@@ -91,9 +145,15 @@ KEEPASS_NAVIGATION = r"""
         && ${by(editor)}.textContent.includes('principal')`)) {
         throw new Error('A entrada no editor recarregou o portal ou perdeu o contexto do perfil.');
     }
+    if (await evaluate(`${by(editor)}.querySelector('header :is(${panelHeaderActions})') !== null`)) {
+        throw new Error('Os cabeçalhos do editor devem apresentar somente o título e o ícone do painel.');
+    }
+    await assertActionsFit('footer [data-keepass-test], footer #keepass-save', editorSettings, true);
     await assertActionsFit('footer button', auth, true);
+    await click(editorSettings + ' ' + test);
+    await waitFor(submitted('success', 'Acesso ao cofre confirmado.'), 'O teste no rodapé do editor não confirmou o acesso.');
     await fill(editorForm, {roots: 'APIs/Operações'});
-    await click(editorForm + ' button[type=submit]');
+    await click('#keepass-save');
     await waitFor(`${submitted('success', 'Perfil KeePass atualizado.')}`,
         'O editor não confirmou a atualização do perfil.');
     await waitFor(`${visible(editor)} && ${by(editorForm)}?.elements.roots.value === 'APIs/Operações'`,
@@ -112,8 +172,9 @@ KEEPASS_NAVIGATION = r"""
     await assertActionsFit('footer button', auth, false);
     await click('#keepass-back');
     await waitFor(visible(first) + ' && ' + visible(second) + ' && !' + visible(editor), 'O retorno do editor não abriu a lista.');
-    await assertActionsFit('#keepass-create,#keepass-associate', list, false);
-    await assertActionsFit(rowActions, second, false);
+    await assertCatalogPattern();
+    await assertActionsFit(includeActions, list, false);
+    await assertActionsFit(rowActions, second, true);
 
     await click(first + ' ' + test);
     await waitFor(submitted('success', 'Acesso ao cofre confirmado.'), 'O teste direto na lista não confirmou o acesso.');

@@ -178,73 +178,6 @@
     grid-column: 1 / -1;
 }
 
-.cloudflare-catalog-table {
-    width: 100%;
-    border-collapse: collapse;
-    text-align: start;
-}
-
-.cloudflare-catalog-table :is(th, td) {
-    padding: 0.5rem clamp(0.95rem, 1.65vw, 1.65rem);
-    border-top: 1px solid var(--border);
-}
-
-.cloudflare-catalog-table thead {
-    color: var(--muted);
-    font-size: 0.875rem;
-}
-
-.cloudflare-catalog-table tr > :last-child {
-    text-align: end;
-}
-
-.cloudflare-catalog-table th:last-child {
-    width: 1%;
-    white-space: nowrap;
-}
-
-.cloudflare-catalog-table tbody th {
-    overflow-wrap: anywhere;
-    font-weight: 620;
-}
-
-.cloudflare-catalog-row-actions {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.4rem;
-}
-
-.cloudflare-catalog-icon-button {
-    display: inline-grid;
-    place-items: center;
-    width: 2.75rem;
-    min-width: 2.75rem;
-    padding: 0;
-}
-
-.cloudflare-catalog-icon-button svg {
-    display: block;
-    width: 1.2rem;
-    height: 1.2rem;
-}
-
-.cloudflare-danger-button {
-    border-color: var(--danger-border);
-    background: var(--danger-subtle);
-    color: var(--danger-text);
-}
-
-.cloudflare-danger-button:not(:disabled):not([aria-disabled="true"]):hover {
-    border-color: var(--danger-border);
-    background: var(--danger-hover);
-}
-
-.cloudflare-catalog-add {
-    border-top: 1px solid var(--border);
-}
-
 .cloudflare-account-validate, .cloudflare-zone-credential-action {
     display: flex;
     justify-content: flex-end;
@@ -338,15 +271,6 @@
 .cloudflare-action-form .form-fields + .form-footer {
     border-top: 0;
     padding-top: 0;
-}
-
-.cloudflare-secondary-button {
-    background: var(--field);
-    color: var(--gold);
-}
-
-.cloudflare-secondary-button:not(:disabled):not([aria-disabled="true"]):hover {
-    background: var(--gold-deep);
 }
 
 :is(.cloudflare-panel, .cloudflare-dialog) button:disabled {

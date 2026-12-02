@@ -57,3 +57,11 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 - Ao carregar uma seção, mostre o indicador no corpo da página e mantenha o menu disponível. Quando um painel carregar ou atualizar dados de forma independente, coloque o indicador dentro do próprio painel. Retire o indicador quando a requisição terminar.
 - Durante uma ação, mostre o andamento no controle acionado ou perto do conteúdo alterado. Em tarefas que continuam no servidor, mantenha o estado junto da operação entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
 - Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.
+
+## Cadastros e listagens
+
+Use os painéis **Contas** e **Zonas** do Cloudflare e **Cofres cadastrados** do KeePass como referência para coleções de itens. O cabeçalho do painel reúne ícone e título. A tabela apresenta o identificador do item à esquerda e as ações à direita. Coloque os detalhes necessários à manutenção no formulário de edição. O rodapé recebe as ações que afetam o catálogo, como incluir e associar.
+
+- Use `catalog-table` e marque a célula que identifica o item com `th scope="row"`. Dê um título à coluna **Ações**.
+- Agrupe os controles da linha em `catalog-row-actions`. Use `primary-button catalog-icon-button` com `secondary-button` para testar e editar. Inclua `title` e um `aria-label` que identifique a ação e o item. Use `danger-button` para destacar a exclusão e confirme seu efeito em um diálogo.
+- Use `form-footer catalog-footer` para as ações do catálogo. Deixe a ação principal à direita e mantenha a ordem dos controles na navegação por teclado.

@@ -6,6 +6,81 @@
     display: none;
 }
 
+:is(.catalog-table, .cloudflare-catalog-table) {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: start;
+}
+
+:is(.catalog-table, .cloudflare-catalog-table) :is(th, td) {
+    padding: 0.5rem clamp(0.95rem, 1.65vw, 1.65rem);
+    border-block-start: 1px solid var(--border);
+}
+
+:is(.catalog-table, .cloudflare-catalog-table) thead {
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+:is(.catalog-table, .cloudflare-catalog-table) tr > :last-child {
+    text-align: end;
+}
+
+:is(.catalog-table, .cloudflare-catalog-table) th:last-child {
+    width: 1%;
+    white-space: nowrap;
+}
+
+:is(.catalog-table, .cloudflare-catalog-table) tbody th {
+    overflow-wrap: anywhere;
+    font-weight: 620;
+}
+
+:is(.catalog-row-actions, .cloudflare-catalog-row-actions) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+}
+
+:is(.catalog-icon-button, .cloudflare-catalog-icon-button) {
+    display: inline-grid;
+    place-items: center;
+    width: 2.75rem;
+    min-width: 2.75rem;
+    padding: 0;
+}
+
+:is(.catalog-icon-button, .cloudflare-catalog-icon-button) svg {
+    display: block;
+    width: 1.2rem;
+    height: 1.2rem;
+}
+
+:is(.catalog-footer, .cloudflare-catalog-add) {
+    border-block-start: 1px solid var(--border);
+}
+
+:is(.secondary-button, .cloudflare-secondary-button) {
+    background: var(--field);
+    color: var(--gold);
+}
+
+:is(.secondary-button, .cloudflare-secondary-button):not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--gold-deep);
+}
+
+:is(.danger-button, .cloudflare-danger-button) {
+    border-color: var(--danger-border);
+    background: var(--danger-subtle);
+    color: var(--danger-text);
+}
+
+:is(.danger-button, .cloudflare-danger-button):not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--danger-border);
+    background: var(--danger-hover);
+}
+
 [data-portal-section-loading]:not(:empty) {
     display: flex;
     align-items: center;

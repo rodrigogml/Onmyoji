@@ -79,9 +79,10 @@ $keepassPassword = static function (bool $confirmation = false): void { ?>
 
 $keepassDialog = static function (
     string $id, string $title, string $submit, string $pending, callable $fields, bool $danger = false
-) use ($keepassFormUrl, $escape): void { ?>
+) use ($keepassFormUrl, $escape, $icon): void { ?>
     <dialog class="keepass-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
         <header class="panel-header">
+            <?= $icon($danger ? 'alert' : 'vault') ?>
             <h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2>
         </header>
         <div class="portal-dialog-body">
@@ -91,8 +92,8 @@ $keepassDialog = static function (
             </form>
         </div>
         <footer class="form-footer">
-            <button class="keepass-button" type="button" data-portal-close-dialog<?= $danger ? ' autofocus' : '' ?>>Cancelar</button>
-            <button class="primary-button<?= $danger ? ' keepass-danger' : '' ?>" type="submit" form="<?= $escape($id . '-form') ?>"
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog<?= $danger ? ' autofocus' : '' ?>>Cancelar</button>
+            <button class="primary-button<?= $danger ? ' danger-button' : '' ?>" type="submit" form="<?= $escape($id . '-form') ?>"
                     data-portal-pending="<?= $escape($pending) ?>"><?= $escape($submit) ?></button>
         </footer>
     </dialog>
@@ -105,15 +106,18 @@ $keepassFileName = static function (string $database) use ($root, $isWindows): s
     return $inInstance ? substr($path, strlen($base)) : $path;
 };
 
-$keepassTest = static function (string $name) use ($keepassHidden, $keepassFormUrl, $keepassProfileId, $escape, $icon): void { ?>
-    <form method="post" action="<?= $escape($keepassFormUrl) ?>" data-portal-form>
-        <?php $keepassHidden('test', $name); ?>
-        <button class="keepass-button" id="<?= $escape($keepassProfileId($name) . '-test') ?>" type="submit"
-                data-keepass-test data-portal-busy-button aria-label="<?= $escape('Testar acesso a ' . $name) ?>">
-            <span><?= $icon('check') ?>Testar acesso</span>
+$keepassTestButton = static function (string $name, bool $compact = false, ?string $formId = null) use ($keepassProfileId, $escape, $icon): void { ?>
+    <button class="primary-button secondary-button<?= $compact ? ' catalog-icon-button' : '' ?>"
+            id="<?= $escape($keepassProfileId($name) . '-test') ?>" type="submit"<?= $formId === null ? '' : ' form="' . $escape($formId) . '"' ?>
+            data-keepass-test data-portal-busy-button title="Testar acesso" aria-label="<?= $escape('Testar acesso a ' . $name) ?>">
+        <?php if ($compact) : ?>
+            <span><?= $icon('check') ?></span>
+            <span data-portal-busy-label aria-hidden="true"></span>
+        <?php else : ?>
+            <span>Testar acesso</span>
             <span data-portal-busy-label role="status">Testando…</span>
-        </button>
-    </form>
+        <?php endif; ?>
+    </button>
 <?php };
 
 $keepassRegistration = static function (string $id, string $mode, ?array $internal = null) use (
