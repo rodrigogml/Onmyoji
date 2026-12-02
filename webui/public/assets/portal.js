@@ -139,6 +139,12 @@ import { openMobileChatList } from './chat-navigation.js';
         return document.getElementById('portal-view')?.dataset.portalView;
     }
 
+    function currentDestination() {
+        const section = currentSection();
+        const profile = document.getElementById('keepass-profiles')?.dataset.keepassProfile;
+        return section === 'keepass' && profile ? section + ':' + profile : section;
+    }
+
     async function initializeChat(view) {
         if (!view?.dataset.portalChat || view.dataset.portalChatStarted) return;
         view.dataset.portalChatStarted = 'true';
@@ -167,7 +173,7 @@ import { openMobileChatList } from './chat-navigation.js';
     async function navigate(url, push) {
         navigation?.abort();
         const view = document.getElementById('portal-view');
-        const previousSection = view.dataset.portalView;
+        const previousDestination = currentDestination();
         const navigationFeedback = { key: 'navigation', retry: () => navigate(url, push) };
         notify(null, navigationFeedback);
         const controller = new AbortController();
@@ -214,7 +220,7 @@ import { openMobileChatList } from './chat-navigation.js';
                 else link.removeAttribute('aria-current');
             }
             notify(null, navigationFeedback);
-            if (previousSection !== reply.section) {
+            if (previousDestination !== currentDestination()) {
                 deferredUpdatePanel = null;
                 continueUpdateGuide = false;
                 clearPortalNotifications();
@@ -334,7 +340,7 @@ import { openMobileChatList } from './chat-navigation.js';
         if (running) return;
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
-        const section = currentSection();
+        const destination = currentDestination();
         if (url.searchParams.get('section') === 'git') {
             updateCheck?.abort();
             updateCheck = null;
@@ -354,9 +360,9 @@ import { openMobileChatList } from './chat-navigation.js';
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
         const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));
-        const zoneDialogForm = dialog && form.hasAttribute('data-cloudflare-zone-form');
+        const zoneDialogForm = dialog?.hasAttribute('data-cloudflare-zone-dialog');
         const catalogMutation = (accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action))
-            || (zoneDialogForm && action === 'cloudflare:save_zone');
+            || (zoneDialogForm && ['cloudflare:save_zone', 'cloudflare:delete_zone'].includes(action));
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const startsUpdateJob = worktreeUpdate && ['update:apply', 'update:resume'].includes(action);
         const feedback = {
@@ -386,7 +392,7 @@ import { openMobileChatList } from './chat-navigation.js';
         const retry = identifier ? () => retryPoll(identifier) : action === 'update:refresh' ? retryUpdateCheck : null;
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
-            const staysInSection = currentSection() === section;
+            const staysInSection = currentDestination() === destination;
             if (automatic && cloudflareCatalogDialogOpen() && reply.fragments?.includes('cloudflare-contas')) return;
             if (accountRegistration && dialog.open && staysInSection) {
                 if (action === 'cloudflare:validate_account_keepass' && reply.accountKeepass) {
@@ -449,7 +455,7 @@ import { openMobileChatList } from './chat-navigation.js';
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
-            if (report && currentSection() === section && (!dialog || dialog.open)) {
+            if (report && currentDestination() === destination && (!dialog || dialog.open)) {
                 notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, { ...feedback, retry });
             }
             if (!identifier) reportedActions.delete(feedback.key);
@@ -559,7 +565,10 @@ import { openMobileChatList } from './chat-navigation.js';
     }, true);
     window.addEventListener('popstate', () => {
         const url = new URL(location.href);
-        if ((url.searchParams.get('section') || 'visao-geral') !== currentSection()) void navigate(url, false);
+        const section = url.searchParams.get('section') || 'visao-geral';
+        const profile = url.searchParams.get('profile');
+        const destination = section === 'keepass' && profile ? section + ':' + profile : section;
+        if (destination !== currentDestination()) void navigate(url, false);
         else {
             if (navigation) {
                 navigation.abort();

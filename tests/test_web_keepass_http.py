@@ -164,8 +164,8 @@ def assert_private(body: str) -> None:
     assert all(secret.strip() not in body for secret in (PASSWORD, NEW_PASSWORD, INVALID_PASSWORD, PRIVATE_OUTPUT))
 
 
-def read_keepass(browser, url: str) -> tuple[str, str]:
-    status, _, page = open_panel(browser, url, ROUTE)
+def read_keepass(browser, url: str, route: str = ROUTE) -> tuple[str, str]:
+    status, _, page = open_panel(browser, url, route)
     assert status == 200
     assert_private(page)
     revisions = set(re.findall(r'name="revision"\s+value="([a-f0-9]{64})"', page))
@@ -173,8 +173,8 @@ def read_keepass(browser, url: str) -> tuple[str, str]:
     return revisions.pop(), page
 
 
-def post_keepass(browser, url: str, csrf: str, revision: str, action: str, expected: int = 200, **fields) -> dict:
-    status, headers, body = open_panel(browser, url, ROUTE, {
+def post_keepass(browser, url: str, csrf: str, revision: str, action: str, expected: int = 200, *, route: str = ROUTE, **fields) -> dict:
+    status, headers, body = open_panel(browser, url, route, {
         "csrf": csrf, "revision": revision, "action": f"keepass:{action}", **fields,
     }, headers=JSON_HEADERS)
     assert status == expected, body
@@ -212,10 +212,17 @@ def test_web_keepass_manages_profiles_without_exposing_the_master_password(keepa
 
     current, page = read_keepass(browser, url)
     assert current != revision and "interno" in page
-    assert all(f'value="keepass:{action}"' in page for action in ("update", "auth", "password", "test", "remove"))
+    assert all(f'value="keepass:{action}"' in page for action in ("test", "remove"))
+    assert 'id="keepass-editor"' not in page
+    editor = ROUTE + "&profile=interno"
+    editor_revision, editor_page = read_keepass(browser, url, editor)
+    assert editor_revision == current
+    assert 'id="keepass-editor"' in editor_page
+    assert all(f'value="keepass:{action}"' in editor_page for action in ("update", "auth", "password"))
     stale = post_keepass(browser, url, csrf, revision, "update", 409, name="interno", database=str(database),
-                         executable="current", roots="APIs/Desatualizado")
+                         executable="current", roots="APIs/Desatualizado", route=editor)
     assert stale["conflict"] and stale["errorCode"] == "stale_revision"
+    assert 'id="keepass-editor"' in stale["markup"]
     assert credentials.read_text(encoding="utf-8") == original_config
 
     verified = post_keepass(browser, url, csrf, current, "test", name="interno")
@@ -225,17 +232,18 @@ def test_web_keepass_manages_profiles_without_exposing_the_master_password(keepa
         default_target = config["profiles"]["interno"]["auth"]["windows"]["target"]
         auth_fields["windows_target"] = default_target + "/fixture"
         denied = post_keepass(browser, url, csrf, current, "auth", 422,
-                              name="interno", windows_target="fora-da-instância")
+                              name="interno", windows_target="fora-da-instância", route=editor)
         assert denied["errorCode"] == "invalid_auth"
-    post_keepass(browser, url, csrf, current, "auth", name="interno", **auth_fields)
-    current, _ = read_keepass(browser, url)
-    post_keepass(browser, url, csrf, current, "password", name="interno", provider="current", password=PASSWORD)
+    post_keepass(browser, url, csrf, current, "auth", name="interno", route=editor, **auth_fields)
+    current, _ = read_keepass(browser, url, editor)
+    post_keepass(browser, url, csrf, current, "password", name="interno", provider="current", password=PASSWORD, route=editor)
     current, _ = read_keepass(browser, url)
     post_keepass(browser, url, csrf, current, "test", name="interno")
     new_database = root / "tmp/Outro cofre.kdbx"
     new_database.write_bytes(expected_content)
-    post_keepass(browser, url, csrf, current, "update", name="interno", database=str(new_database),
-                 executable="current", roots="")
+    saved = post_keepass(browser, url, csrf, current, "update", name="interno", database=str(new_database),
+                         executable="current", roots="", route=editor)
+    assert 'id="keepass-editor"' in saved["markup"]
     updated = tomllib.loads(credentials.read_text(encoding="utf-8"))
     platform = "windows" if os.name == "nt" else "linux"
     assert updated["profiles"]["interno"]["allowed_entry_roots"] == []
@@ -247,6 +255,8 @@ def test_web_keepass_manages_profiles_without_exposing_the_master_password(keepa
     post_keepass(browser, url, csrf, current, "remove", name="interno", confirm="REMOVER")
     _, page = read_keepass(browser, url)
     assert 'value="keepass:remove"' not in page
+    _, removed_editor = read_keepass(browser, url, editor)
+    assert 'id="keepass-list"' in removed_editor and 'id="keepass-editor"' not in removed_editor
     assert database.read_bytes() == new_database.read_bytes() == expected_content
     for session in (root / "tmp/php-sessions").iterdir():
         assert_private(session.read_text(encoding="utf-8"))

@@ -89,7 +89,14 @@ $cloudflareTab = $_GET['tab'] ?? 'executavel';
 if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis'], true)) {
     $cloudflareTab = 'executavel';
 }
+$keepassProfile = $_GET['profile'] ?? '';
+if ($section !== 'keepass' || !is_string($keepassProfile) || preg_match('/\A[A-Za-z0-9_-]{1,1024}\z/', $keepassProfile) !== 1) {
+    $keepassProfile = '';
+}
 $returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab=' . $cloudflareTab : '');
+if ($keepassProfile !== '') {
+    $returnToSection .= '&profile=' . rawurlencode($keepassProfile);
+}
 $portalResponse = null;
 $publicationSession = 'publication_results_' . $section;
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';

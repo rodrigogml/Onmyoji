@@ -1,115 +1,239 @@
 .keepass-catalog {
+    --keepass-inset: clamp(0.9rem, 2.2vw, 1.5rem);
     display: grid;
-    gap: 1rem;
-    min-width: 0;
+    gap: 1.25rem;
+    min-inline-size: 0;
+    container-type: inline-size;
 }
 
-.keepass-header {
+.keepass-toolbar {
     flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.85rem 1.25rem;
+    padding: 0.95rem var(--keepass-inset);
 }
 
-.keepass-header .keepass-actions {
-    margin-inline-start: auto;
+.keepass-toolbar h2 {
+    font-size: 1.05rem;
+}
+
+.keepass-notice {
+    margin: 0;
+    padding: 1rem var(--keepass-inset);
+    color: var(--muted);
+}
+
+.keepass-notice + .keepass-rows {
+    border-block-start: 1px solid var(--border);
+}
+
+.keepass-rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.keepass-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1rem 1.5rem;
+    padding: 0.95rem var(--keepass-inset);
+}
+
+.keepass-row + .keepass-row {
+    border-block-start: 1px solid var(--border);
+}
+
+.keepass-row-info, .keepass-editor-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    min-inline-size: 0;
+}
+
+.keepass-row-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 2.5rem;
+    block-size: 2.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    background: var(--field);
+    color: var(--gold);
+}
+
+.keepass-row-icon svg {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+}
+
+.keepass-row-text {
+    display: grid;
+    gap: 0.2rem;
+    min-inline-size: 0;
+    line-height: 1.35;
+}
+
+.keepass-row-text strong {
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.keepass-path {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 0.85rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .keepass-actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     align-items: center;
-    gap: 0.55rem;
+    justify-content: flex-end;
+    gap: 0.6rem;
+    margin-inline-start: auto;
 }
 
-.keepass-notice {
+.keepass-actions > form {
     margin: 0;
-    padding: 1rem clamp(0.95rem, 1.65vw, 1.65rem);
-    color: var(--muted);
 }
 
-.keepass-notice[role="alert"], .keepass-warning {
-    color: var(--gold);
-}
-
-.keepass-profile + .keepass-profile, .keepass-internal + .keepass-internal {
-    border-top: 1px solid var(--border);
-}
-
-.keepass-profile summary, .keepass-internal {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 0.4rem 0.7rem;
-    padding: 0.85rem clamp(0.95rem, 1.65vw, 1.65rem);
-    overflow-wrap: anywhere;
-}
-
-.keepass-profile summary {
+.keepass-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    min-block-size: 2.75rem;
+    padding: 0.45rem 0.8rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--button-radius);
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    text-decoration: none;
     cursor: pointer;
-    list-style: none;
 }
 
-.keepass-profile summary::-webkit-details-marker {
-    display: none;
-}
-
-.keepass-profile summary::before {
-    content: '';
-    flex: 0 0 auto;
-    width: 0.45rem;
-    height: 0.45rem;
-    border-inline-end: 1px solid var(--gold);
-    border-block-end: 1px solid var(--gold);
-    transform: rotate(-45deg);
-}
-
-.keepass-profile[open] summary::before {
-    transform: rotate(45deg);
-}
-
-.keepass-profile summary:hover {
+.keepass-button:not(:disabled):not([aria-disabled="true"]):hover,
+.keepass-back:hover {
+    border-color: var(--gold);
+    color: var(--gold);
     background: var(--surface-hover);
 }
 
-.keepass-profile summary span, .keepass-internal span, .keepass-field small {
+.keepass-button svg, .keepass-back svg {
+    flex: none;
+    inline-size: 1rem;
+    block-size: 1rem;
+}
+
+.keepass-button[data-portal-busy-button] {
+    display: inline-grid;
+}
+
+.keepass-button[data-portal-busy-button] > span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.keepass-icon-button {
+    inline-size: 2.75rem;
+    padding: 0;
     color: var(--muted);
 }
 
-.keepass-profile .detail-row:first-child {
-    border-top: 1px solid var(--border);
+.keepass-icon-button:not(:disabled):not([aria-disabled="true"]):hover,
+.keepass-danger {
+    border-color: var(--danger-border);
+    background: var(--danger-subtle);
+    color: var(--danger-text);
 }
 
-.keepass-internal {
-    align-items: center;
-    justify-content: space-between;
+.keepass-danger:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--danger-text);
+    background: var(--danger-hover);
 }
 
-.keepass-internal > div:first-child {
+.keepass-editor {
     display: grid;
-    gap: 0.2rem;
-    min-width: 0;
+    gap: 1.1rem;
+    min-inline-size: 0;
 }
 
-.keepass-fields > p {
+.keepass-back {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    gap: 0.4rem;
+    min-block-size: 2.75rem;
+    padding: 0.35rem 0.65rem;
+    border: 1px solid transparent;
+    border-radius: var(--button-radius);
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.keepass-back svg {
+    transform: rotate(180deg);
+}
+
+.keepass-fields {
+    gap: 1.15rem;
+    padding: 1.25rem var(--keepass-inset);
+}
+
+.keepass-fields > :is(h3, p) {
     margin: 0;
     overflow-wrap: anywhere;
+}
+
+.keepass-fields h3 {
+    font-size: 1rem;
+    font-weight: 650;
+}
+
+.keepass-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.95rem 1.15rem;
+    inline-size: 100%;
+}
+
+.keepass-connection-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.keepass-grid-single {
+    grid-template-columns: minmax(0, 1fr);
 }
 
 .keepass-field {
     display: grid;
-    gap: 0.35rem;
-    width: 100%;
-    min-width: 0;
+    gap: 0.4rem;
+    inline-size: 100%;
+    min-inline-size: 0;
 }
 
 .keepass-field > span {
-    font-size: 0.925rem;
-    font-weight: 620;
+    font-size: 0.9rem;
+    font-weight: 600;
 }
 
 .keepass-field :is(input, select) {
-    width: 100%;
-    min-height: 2.75rem;
-    padding: 0.45rem 0.7rem;
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 2.75rem;
+    padding: 0.5rem 0.75rem;
     border: 1px solid var(--border-strong);
     border-radius: 0.55rem;
     background: var(--field);
@@ -117,35 +241,99 @@
     font: inherit;
 }
 
-.keepass-secondary {
-    border-color: var(--border-strong);
-    background: var(--field);
+.keepass-hint, .keepass-field small {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.keepass-warning {
     color: var(--gold);
 }
 
-.keepass-secondary:not(:disabled):not([aria-disabled="true"]):hover {
-    border-color: var(--gold);
-    background: var(--surface-hover);
-}
-
-.keepass-danger {
-    border-color: var(--red);
+.keepass-fields > .keepass-warning {
+    padding: 0.75rem 0.9rem;
+    border-inline-start: 2px solid var(--gold);
     background: var(--field);
-    color: var(--red);
+    font-size: 0.9rem;
 }
 
-.keepass-danger:not(:disabled):not([aria-disabled="true"]):hover {
-    border-color: var(--red);
-    background: var(--surface-hover);
+.keepass-auth-description {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 2rem;
+    margin: 0;
+    padding: 1.05rem var(--keepass-inset);
 }
 
-@media (max-width: 540px) {
-    .keepass-header .keepass-actions, .keepass-internal .keepass-actions {
-        flex-basis: 100%;
+.keepass-auth-description > div {
+    display: grid;
+    gap: 0.3rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.keepass-auth-description dt {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.keepass-auth-description dd {
+    margin: 0;
+}
+
+.keepass-catalog .form-footer {
+    gap: 0.6rem;
+    padding-inline: var(--keepass-inset);
+}
+
+.keepass-auth-actions, .keepass-dialog > .form-footer {
+    border-block-start: 1px solid var(--border);
+}
+
+.keepass-dialog .panel-header {
+    padding-inline: var(--keepass-inset);
+}
+
+.keepass-dialog .portal-dialog-body {
+    scrollbar-gutter: auto;
+}
+
+.keepass-file-note {
+    display: grid;
+    gap: 0.2rem;
+}
+
+.keepass-file-note span {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.keepass-options {
+    inline-size: 100%;
+    border: 1px solid var(--border);
+    border-radius: 0.55rem;
+}
+
+.keepass-options summary {
+    padding: 0.75rem;
+    color: var(--text);
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.keepass-option-fields {
+    display: grid;
+    gap: 0.95rem;
+    padding: 0.25rem 0.75rem 0.85rem;
+}
+
+@container (max-width: 560px) {
+    .keepass-row, .keepass-grid {
+        grid-template-columns: minmax(0, 1fr);
     }
 
-    .keepass-profile summary span {
-        flex-basis: 100%;
-        padding-inline-start: 1.15rem;
+    .keepass-toolbar > :is(.keepass-actions, form) {
+        margin-inline-start: auto;
     }
 }

@@ -9,7 +9,15 @@ $profiles = $keepassState['profiles'] ?? [];
 $internalVaults = $keepassState['internal_vaults'] ?? [];
 $isWindows = ($keepassState['platform'] ?? null) === 'windows';
 $targetPrefix = $keepassState['windows_target_prefix'] ?? '';
-$windowsTargetPlaceholder = $targetPrefix === '' ? 'Destino padrão da instância' : $targetPrefix . 'nome-do-perfil';
+$selectedProfile = null;
+foreach ($profiles as $profile) {
+    if ($profile['name'] === $keepassProfile) {
+        $selectedProfile = $profile;
+        break;
+    }
+}
+$keepassFormUrl = $selectedProfile === null ? $keepassUrl : $returnToSection;
+$keepassProfileId = static fn (string $name): string => 'keepass-profile-' . substr(hash('sha256', $name), 0, 16);
 
 $keepassHidden = static function (string $action, ?string $name = null) use ($csrf, $keepassRevision, $escape): void { ?>
     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
@@ -27,7 +35,7 @@ $keepassExecutable = static function (?string $current = null) use ($executables
             <?php if ($current !== null) : ?>
                 <option value="current">Manter <?= $escape($current) ?></option>
             <?php else : ?>
-                <option value="">Seleção automática</option>
+                <option value="">Detecção automática</option>
             <?php endif; ?>
             <?php foreach ($executables as $executable) : ?>
                 <option value="<?= $escape($executable['id']) ?>"><?= $escape($executable['label']) ?></option>
@@ -38,21 +46,21 @@ $keepassExecutable = static function (?string $current = null) use ($executables
 
 $keepassRoots = static function (array $roots = []) use ($escape): void { ?>
     <label class="keepass-field">
-        <span>Raízes de entradas permitidas</span>
+        <span>Raízes permitidas</span>
         <input name="roots" value="<?= $escape(implode('; ', $roots)) ?>" maxlength="4096" autocomplete="off" spellcheck="false">
-        <small>Separe os caminhos com ponto e vírgula. Deixe em branco para permitir todas as raízes.</small>
+        <small>Separe as raízes com ponto e vírgula. Em branco, permite todas.</small>
     </label>
 <?php };
 
-$keepassTarget = static function (string $target = '') use ($isWindows, $windowsTargetPlaceholder, $escape): void {
+$keepassTarget = static function (string $target = '') use ($isWindows, $targetPrefix, $escape): void {
     if (!$isWindows) {
         return;
     } ?>
     <label class="keepass-field">
-        <span>Destino no Windows Credential Manager</span>
-        <input name="windows_target" value="<?= $escape($target) ?>" placeholder="<?= $escape($windowsTargetPlaceholder) ?>"
+        <span>Destino da credencial</span>
+        <input name="windows_target" value="<?= $escape($target) ?>" placeholder="<?= $escape($targetPrefix . 'nome-do-perfil') ?>"
                maxlength="512" autocomplete="off" spellcheck="false">
-        <small>Deixe em branco para usar o destino padrão da instância.</small>
+        <small>Em branco, usa o destino padrão da instância.</small>
     </label>
 <?php };
 
@@ -63,7 +71,7 @@ $keepassPassword = static function (bool $confirmation = false): void { ?>
     </label>
     <?php if ($confirmation) : ?>
         <label class="keepass-field">
-            <span>Repita a senha mestra</span>
+            <span>Confirmar senha</span>
             <input type="password" name="password_confirmation" autocomplete="new-password" required maxlength="4096">
         </label>
     <?php endif; ?>
@@ -71,71 +79,97 @@ $keepassPassword = static function (bool $confirmation = false): void { ?>
 
 $keepassDialog = static function (
     string $id, string $title, string $submit, string $pending, callable $fields, bool $danger = false
-) use ($keepassUrl, $escape, $icon): void { ?>
-    <dialog id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
+) use ($keepassFormUrl, $escape): void { ?>
+    <dialog class="keepass-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
         <header class="panel-header">
-            <?= $icon($danger ? 'alert' : 'vault') ?>
             <h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2>
         </header>
         <div class="portal-dialog-body">
             <form class="form-fields keepass-fields" id="<?= $escape($id . '-form') ?>" method="post"
-                  action="<?= $escape($keepassUrl) ?>" autocomplete="off" data-portal-form data-portal-refresh-dialog>
+                  action="<?= $escape($keepassFormUrl) ?>" autocomplete="off" data-portal-form data-portal-refresh-dialog>
                 <?php $fields(); ?>
             </form>
         </div>
         <footer class="form-footer">
-            <button class="primary-button keepass-secondary" type="button" data-portal-close-dialog<?= $danger ? ' autofocus' : '' ?>>Cancelar</button>
+            <button class="keepass-button" type="button" data-portal-close-dialog<?= $danger ? ' autofocus' : '' ?>>Cancelar</button>
             <button class="primary-button<?= $danger ? ' keepass-danger' : '' ?>" type="submit" form="<?= $escape($id . '-form') ?>"
                     data-portal-pending="<?= $escape($pending) ?>"><?= $escape($submit) ?></button>
         </footer>
     </dialog>
 <?php };
 
+$keepassFileName = static function (string $database) use ($root, $isWindows): string {
+    $path = str_replace('\\', '/', $database);
+    $base = rtrim(str_replace('\\', '/', $root), '/') . '/';
+    $inInstance = $isWindows ? strncasecmp($path, $base, strlen($base)) === 0 : str_starts_with($path, $base);
+    return $inInstance ? substr($path, strlen($base)) : $path;
+};
+
+$keepassTest = static function (string $name) use ($keepassHidden, $keepassFormUrl, $keepassProfileId, $escape, $icon): void { ?>
+    <form method="post" action="<?= $escape($keepassFormUrl) ?>" data-portal-form>
+        <?php $keepassHidden('test', $name); ?>
+        <button class="keepass-button" id="<?= $escape($keepassProfileId($name) . '-test') ?>" type="submit"
+                data-keepass-test data-portal-busy-button aria-label="<?= $escape('Testar acesso a ' . $name) ?>">
+            <span><?= $icon('check') ?>Testar acesso</span>
+            <span data-portal-busy-label role="status">Testando…</span>
+        </button>
+    </form>
+<?php };
+
 $keepassRegistration = static function (string $id, string $mode, ?array $internal = null) use (
-    $keepassDialog, $keepassHidden, $keepassExecutable, $keepassRoots, $keepassTarget, $keepassPassword, $keepassState, $escape
+    $keepassDialog, $keepassHidden, $keepassExecutable, $keepassRoots, $keepassTarget,
+    $keepassPassword, $keepassState, $keepassFileName, $escape
 ): void {
-    $title = match ($mode) {
-        'local' => 'Criar cofre local',
-        'recreate' => 'Recriar cofre local',
-        default => 'Associar KDBX existente',
+    [$title, $submit] = match ($mode) {
+        'local' => ['Novo cofre KeePass', 'Criar cofre'],
+        'recreate' => ['Recriar cofre local', 'Recriar cofre'],
+        default => ['Associar KDBX', 'Associar cofre'],
     };
-    $keepassDialog($id, $title, $title, 'Configurando cofre KeePass…', static function () use (
-        $mode, $internal, $keepassHidden, $keepassExecutable, $keepassRoots, $keepassTarget, $keepassPassword, $keepassState, $escape
+    $keepassDialog($id, $title, $submit, 'Configurando cofre…', static function () use (
+        $mode, $internal, $keepassHidden, $keepassExecutable, $keepassRoots,
+        $keepassTarget, $keepassPassword, $keepassState, $keepassFileName, $escape
     ): void {
         $keepassHidden('create', $internal['name'] ?? null); ?>
         <input type="hidden" name="mode" value="<?= $escape($mode) ?>">
         <?php if ($internal !== null) : ?>
-            <p><strong><?= $escape($internal['name']) ?></strong><br><?= $escape($internal['database']) ?></p>
+            <p class="keepass-file-note"><strong><?= $escape($internal['name']) ?></strong>
+                <span><?= $escape($keepassFileName($internal['database'])) ?></span></p>
         <?php else : ?>
             <label class="keepass-field">
                 <span>Nome do perfil</span>
-                <input name="name" value="<?= $escape($keepassState['suggested_name'] ?? '') ?>" maxlength="1024" pattern="[A-Za-z0-9_\-]+"
-                       autocomplete="off" spellcheck="false" required>
-                <small>Use letras de A a Z, números, hífen ou sublinhado.</small>
+                <input name="name" value="<?= $escape($keepassState['suggested_name'] ?? '') ?>" maxlength="<?= $mode === 'local' ? '200' : '1024' ?>"
+                       pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
+                <small>Letras sem acento, números, hífen e sublinhado.</small>
             </label>
         <?php endif; ?>
         <?php if ($mode === 'existing' && $internal === null) : ?>
             <label class="keepass-field">
                 <span>Caminho do arquivo KDBX</span>
                 <input name="database" required maxlength="4096" autocomplete="off" spellcheck="false">
-                <small>Informe o caminho do cofre no servidor onde o Onmyōji está em execução.</small>
+                <small>Indique o caminho do arquivo no servidor Onmyōji.</small>
             </label>
+        <?php elseif ($mode === 'local') : ?>
+            <p class="keepass-hint">O arquivo será criado na pasta de cofres da instância.</p>
         <?php endif; ?>
-        <?php if ($mode === 'local') : ?>
-            <p>O arquivo KDBX será criado na pasta de cofres da instância.</p>
-        <?php endif; ?>
-        <?php $keepassExecutable(); ?>
-        <?php $keepassRoots(); ?>
-        <?php $keepassTarget(); ?>
-        <?php $keepassPassword($mode !== 'existing'); ?>
         <?php if ($mode === 'recreate') : ?>
+            <p class="keepass-warning">O novo cofre ficará vazio. As entradas do arquivo atual serão apagadas.</p>
             <input type="hidden" name="file_revision" value="<?= $escape($internal['revision']) ?>">
-            <p class="keepass-warning">Recriar o cofre apaga as entradas do arquivo atual e cria um cofre vazio.</p>
             <label class="keepass-field">
                 <span>Digite RECRIAR para confirmar</span>
                 <input name="confirm" required pattern="RECRIAR" maxlength="7" autocomplete="off" spellcheck="false">
             </label>
         <?php endif; ?>
+        <div class="keepass-grid<?= $mode === 'existing' ? ' keepass-grid-single' : '' ?>">
+            <?php $keepassPassword($mode !== 'existing'); ?>
+        </div>
+        <details class="keepass-options" id="<?= $escape($id . '-options') ?>">
+            <summary>Opções avançadas</summary>
+            <div class="keepass-option-fields">
+                <?php $keepassExecutable(); ?>
+                <?php $keepassRoots(); ?>
+                <?php $keepassTarget(); ?>
+            </div>
+        </details>
     <?php }, $mode === 'recreate');
 };
 
@@ -147,151 +181,10 @@ $keepassAuthLabel = static fn (?string $mode): string => match ($mode) {
 };
 ?>
 
-<div class="keepass-catalog" id="keepass-profiles" data-portal-fragment="keepass-profiles">
-    <section class="panel" aria-labelledby="keepass-title">
-        <header class="panel-header keepass-header">
-            <?= $icon('vault') ?>
-            <h2 id="keepass-title">Perfis de cofre</h2>
-            <?php if ($keepassRevision !== '' && $executables !== []) : ?>
-                <div class="keepass-actions">
-                    <button class="primary-button keepass-secondary" id="keepass-associate" type="button" aria-haspopup="dialog"
-                            data-portal-show-dialog="keepass-associate-dialog">Associar KDBX</button>
-                    <button class="primary-button" id="keepass-create" type="button" aria-haspopup="dialog"
-                            data-portal-show-dialog="keepass-create-dialog">Criar cofre local</button>
-                </div>
-            <?php endif; ?>
-        </header>
-        <?php if ($keepassRevision === '') : ?>
-            <p class="keepass-notice" role="alert"><?= $escape($keepassState['error'] ?? 'O catálogo KeePass está indisponível.') ?></p>
-        <?php else : ?>
-            <?php if ($executables === []) : ?>
-                <p class="keepass-notice" role="status">KeePassXC CLI indisponível. Use o menu KeePass do setup Python para instalar ou indicar o executável no servidor.</p>
-            <?php endif; ?>
-            <?php if ($profiles === []) : ?>
-                <p class="keepass-notice">Nenhum perfil de cofre cadastrado.</p>
-            <?php endif; ?>
-            <?php foreach ($profiles as $profile) : ?>
-                <?php $profileId = 'keepass-profile-' . substr(hash('sha256', $profile['name']), 0, 16); ?>
-                <details class="keepass-profile" id="<?= $escape($profileId) ?>">
-                    <summary><strong><?= $escape($profile['name']) ?></strong><span><?= $escape($profile['database'] ?: 'Caminho KDBX pendente') ?></span></summary>
-                    <dl class="detail-list">
-                        <div class="detail-row"><dt>Executável</dt><dd><?= $escape($profile['executable']) ?></dd></div>
-                        <div class="detail-row"><dt>Autenticação</dt><dd><?= $escape($keepassAuthLabel($profile['auth_mode'])) ?></dd></div>
-                        <div class="detail-row"><dt>Raízes permitidas</dt><dd><?= $escape($profile['roots'] === [] ? 'Todas' : implode('; ', $profile['roots'])) ?></dd></div>
-                    </dl>
-                    <div class="form-footer keepass-actions">
-                        <?php foreach (['update' => 'Editar perfil', 'auth' => 'Autenticação', 'password' => 'Salvar senha mestra', 'remove' => 'Remover perfil'] as $action => $label) : ?>
-                            <?php $dialogId = $profileId . '-' . $action; ?>
-                            <button class="primary-button keepass-secondary" id="<?= $escape($dialogId . '-open') ?>" type="button"
-                                    aria-haspopup="dialog" data-portal-show-dialog="<?= $escape($dialogId) ?>"><?= $escape($label) ?></button>
-                        <?php endforeach; ?>
-                        <form method="post" action="<?= $escape($keepassUrl) ?>" data-portal-form data-portal-pending="Testando acesso ao cofre…">
-                            <?php $keepassHidden('test', $profile['name']); ?>
-                            <button class="primary-button" id="<?= $escape($profileId . '-test') ?>" type="submit">Testar acesso</button>
-                        </form>
-                    </div>
-                </details>
-            <?php endforeach; ?>
-        <?php endif; ?>
-    </section>
-
-    <?php if ($executables !== []) : ?>
-        <?php $keepassRegistration('keepass-create-dialog', 'local'); ?>
-        <?php $keepassRegistration('keepass-associate-dialog', 'existing'); ?>
+<div class="keepass-catalog" id="keepass-profiles" data-portal-fragment="keepass-profiles" data-keepass-profile="<?= $escape($keepassProfile) ?>">
+    <?php if ($selectedProfile !== null) : ?>
+        <?php require __DIR__ . '/keepass-profile.php'; ?>
+    <?php else : ?>
+        <?php require __DIR__ . '/keepass-list.php'; ?>
     <?php endif; ?>
-
-    <?php if ($internalVaults !== []) : ?>
-        <section class="panel" aria-labelledby="keepass-internal-title">
-            <header class="panel-header">
-                <?= $icon('file') ?>
-                <h2 id="keepass-internal-title">Cofres locais sem perfil</h2>
-            </header>
-            <?php foreach ($internalVaults as $vault) : ?>
-                <?php $vaultId = 'keepass-internal-' . substr(hash('sha256', $vault['name']), 0, 16); ?>
-                <div class="keepass-internal">
-                    <div><strong><?= $escape($vault['name']) ?></strong><span><?= $escape($vault['database']) ?></span></div>
-                    <?php if ($executables !== []) : ?>
-                        <div class="keepass-actions">
-                            <button class="primary-button keepass-secondary" id="<?= $escape($vaultId . '-associate-open') ?>" type="button"
-                                    aria-haspopup="dialog" data-portal-show-dialog="<?= $escape($vaultId . '-associate') ?>">Associar</button>
-                            <?php if ($vault['recreatable']) : ?>
-                                <button class="primary-button keepass-secondary" id="<?= $escape($vaultId . '-recreate-open') ?>" type="button"
-                                        aria-haspopup="dialog" data-portal-show-dialog="<?= $escape($vaultId . '-recreate') ?>">Recriar</button>
-                            <?php endif; ?>
-                        </div>
-                        <?php $keepassRegistration($vaultId . '-associate', 'existing', $vault); ?>
-                        <?php if ($vault['recreatable']) : ?>
-                            <?php $keepassRegistration($vaultId . '-recreate', 'recreate', $vault); ?>
-                        <?php endif; ?>
-                    <?php endif; ?>
-                </div>
-            <?php endforeach; ?>
-        </section>
-    <?php endif; ?>
-
-    <?php foreach ($profiles as $profile) : ?>
-        <?php
-        $profileId = 'keepass-profile-' . substr(hash('sha256', $profile['name']), 0, 16);
-        $name = $profile['name'];
-        $keepassDialog($profileId . '-update', 'Editar perfil de cofre', 'Salvar perfil', 'Salvando perfil de cofre…', static function () use (
-            $keepassHidden, $name, $profile, $escape, $keepassExecutable, $keepassRoots
-        ): void {
-            $keepassHidden('update', $name); ?>
-            <p>Perfil <strong><?= $escape($name) ?></strong></p>
-            <?php if ($profile['shared_vault']) : ?>
-                <p class="keepass-warning">Alterar o arquivo ou o executável afeta os outros perfis que compartilham este cofre.</p>
-            <?php endif; ?>
-            <label class="keepass-field">
-                <span>Caminho do arquivo KDBX</span>
-                <input name="database" value="<?= $escape($profile['database']) ?>" maxlength="4096" autocomplete="off" spellcheck="false">
-            </label>
-            <?php $keepassExecutable($profile['executable']); ?>
-            <?php $keepassRoots($profile['roots']); ?>
-        <?php });
-
-        $keepassDialog($profileId . '-auth', 'Configurar autenticação', 'Salvar autenticação', 'Configurando autenticação…', static function () use (
-            $keepassHidden, $name, $profile, $escape, $keepassTarget, $isWindows
-        ): void {
-            $keepassHidden('auth', $name); ?>
-            <p>Perfil <strong><?= $escape($name) ?></strong></p>
-            <?php if ($isWindows) : ?>
-                <?php $keepassTarget($profile['windows_target']); ?>
-                <p>Após trocar o destino, salve a senha mestra no perfil para disponibilizá-la ao cofre.</p>
-            <?php else : ?>
-                <p>Use o arquivo protegido da instância para autenticar este perfil. Salve a senha mestra para ativar o novo destino.</p>
-            <?php endif; ?>
-        <?php });
-
-        $keepassDialog($profileId . '-password', 'Salvar senha mestra', 'Salvar senha', 'Protegendo senha mestra…', static function () use (
-            $keepassHidden, $name, $profile, $escape, $keepassPassword, $isWindows, $keepassAuthLabel
-        ): void {
-            $keepassHidden('password', $name); ?>
-            <p>Perfil <strong><?= $escape($name) ?></strong></p>
-            <?php if (!$isWindows && $profile['auth_mode'] === 'command') : ?>
-                <label class="keepass-field">
-                    <span>Armazenamento da senha</span>
-                    <select name="provider">
-                        <option value="current">Secret Service</option>
-                        <option value="protected_file">Arquivo local protegido</option>
-                    </select>
-                </label>
-            <?php else : ?>
-                <input type="hidden" name="provider" value="current">
-                <p><?= $escape($keepassAuthLabel($profile['auth_mode'])) ?></p>
-            <?php endif; ?>
-            <?php $keepassPassword(); ?>
-        <?php });
-
-        $keepassDialog($profileId . '-remove', 'Remover perfil de cofre', 'Remover perfil', 'Removendo perfil…', static function () use (
-            $keepassHidden, $name, $escape
-        ): void {
-            $keepassHidden('remove', $name); ?>
-            <p>Remover o perfil <strong><?= $escape($name) ?></strong>? As integrações que usam esse perfil precisarão de outra referência. O arquivo KDBX será preservado.</p>
-            <label class="keepass-field">
-                <span>Digite REMOVER para confirmar</span>
-                <input name="confirm" required pattern="REMOVER" maxlength="7" autocomplete="off" spellcheck="false">
-            </label>
-        <?php }, true);
-        ?>
-    <?php endforeach; ?>
 </div>
