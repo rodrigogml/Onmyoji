@@ -979,8 +979,17 @@ export function initializeChat(chat) {
         const source = active;
         const messageId = button.closest('[data-chat-message]')?.dataset.chatMessage;
         const message = source?.messages.get(messageId);
-        if (!source || !message || message.role !== 'assistant' || message.state !== 'completed'
-            || source.record.archived || source.mutating || source.sending) return;
+        if (!source || !message || message.role !== 'assistant' || message.state !== 'completed') return;
+        const feedback = { key: 'chat-fork' };
+        let blocked = '';
+        if (source.record.archived) blocked = 'Restaure a conversa para ramificá-la.';
+        else if (source.record.sync_pending) blocked = 'Aguarde a sincronização com o Codex para ramificar a conversa.';
+        else if (source.mutating || source.sending) blocked = 'Aguarde a operação em andamento para ramificar a conversa.';
+        if (blocked) {
+            notifyChat(button, { kind: 'warning', text: blocked }, feedback);
+            return;
+        }
+        notifyChat(button, null, feedback);
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
         try {
@@ -992,7 +1001,10 @@ export function initializeChat(chat) {
             rememberThread(branch, true);
             void loadConversations({ preserve: true });
         } catch (error) {
-            setFeedback(connectionMessage(error), 'history', 'error', { explicit: true });
+            const text = error.code === 'conversation_archived' ? 'Restaure a conversa para ramificá-la.'
+                : error.code === 'conversation_sync_pending' ? 'Aguarde a sincronização com o Codex para ramificar a conversa.'
+                    : connectionMessage(error);
+            if (source === active) notifyChat(button, { kind: 'error', text }, feedback);
         } finally {
             button.removeAttribute('aria-busy');
             button.disabled = false;

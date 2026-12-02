@@ -110,6 +110,8 @@ O botão **Enviar mensagem** fica disponível sempre que o compositor é exibido
 
 **Excluir** remove o histórico do painel e as cópias de mensagens do canal no Gateway. A exclusão exige que o trabalho pendente tenha terminado. O Gateway registra em SQLite a operação para a thread exclusiva do Codex e a retoma após uma interrupção. Uma thread compartilhada com outro destino é preservada.
 
+**Ramificar conversa** abre uma thread independente a partir de uma resposta concluída. A ramificação inclui o histórico até a resposta escolhida e preserva o vínculo com os turnos herdados para permitir novas ramificações. A conversa original mantém todo o histórico.
+
 Ao selecionar uma conversa, o painel busca até 20 mensagens recentes e abre no fim. Ao rolar perto de uma extremidade, o painel consulta a página vizinha no Gateway e conserva a posição da mensagem em leitura. A janela mantém até 60 mensagens renderizadas. Quando uma página entra, o excedente sai pelo lado oposto e pode ser consultado novamente ao voltar. Os botões **Ver mensagens anteriores** e **Ver mensagens seguintes** também carregam páginas sob demanda. **Ir para mensagens recentes** volta diretamente ao fim. Recarregar a aba durante a leitura restaura a conversa e a posição salva. O histórico apresenta as mensagens em ordem de envio, com separadores de data e cópia de código a partir da projeção pública do turno.
 
 O painel formata as mensagens novas e o histórico salvo a partir do texto original. Títulos, ênfase, listas aninhadas, citações e tabelas aceitam Markdown ou HTML de apresentação. Tabelas largas têm rolagem horizontal própria. Blocos de código delimitados por cercas ou por `<pre>` preservam o texto para cópia. Links HTTP e HTTPS abrem em outra aba.

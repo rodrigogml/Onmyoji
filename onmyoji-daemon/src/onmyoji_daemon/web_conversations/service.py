@@ -426,11 +426,11 @@ class _Handler(BaseHTTPRequestHandler):
             with store.lock:
                 _gateway_id, source_thread, last_turn = repository.fork_source(owner, fork[1], fork[2])
                 response = gateway._app_client().request("thread/fork", {
-                    "threadId": source_thread, "lastTurnId": last_turn,
+                    "threadId": source_thread, "lastTurnId": last_turn, "excludeTurns": True,
                 })
                 forked = response.get("thread", response)
                 thread_id = forked.get("id") if isinstance(forked, dict) else None
-                if not isinstance(thread_id, str) or not thread_id:
+                if not isinstance(thread_id, str) or not thread_id or thread_id == source_thread:
                     raise WebConversationError("fork_unavailable", "O Codex não retornou a thread ramificada.")
                 conversation = repository.create_fork(owner, fork[1], fork[2], thread_id)
             return 201, {"conversation": conversation}
@@ -521,7 +521,9 @@ class _Handler(BaseHTTPRequestHandler):
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
-            elif target.path == "/api/conversations" or FORK_PATH.fullmatch(target.path) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif FORK_PATH.fullmatch(target.path):
+                allowed = "POST"
+            elif target.path == "/api/conversations" or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path in (OPTIONS_PATH, USAGE_PATH):
                 allowed = "GET"

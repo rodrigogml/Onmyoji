@@ -305,3 +305,88 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
     finally:
         api.close()
         gateway.database.close()
+
+
+def test_web_fork_preserves_selected_turn_and_allows_branching_again_through_tls(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    store = gateway.store
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    certificate, key = tls_certificate(tmp_path)
+    client_context = ssl.create_default_context(cafile=str(certificate))
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    guest, _ = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    original_thread, branch_thread, nested_thread = (str(uuid4()) for _ in range(3))
+    original_turns = [str(uuid4()), str(uuid4())]
+    calls = []
+
+    def codex_request(method, parameters, **_kwargs):
+        calls.append((method, parameters))
+        thread = {original_thread: branch_thread, branch_thread: nested_thread}[parameters["threadId"]]
+        return {"thread": {"id": thread, "turns": []}}
+
+    monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=codex_request))
+    api = start_web_conversations(gateway)
+    assert api is not None
+
+    try:
+        with panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process):
+            csrf = csrf_from(sign_in(browser, url, server=process))
+            catalog = "/api/conversations"
+            status, created = request(browser, url, catalog, {"title": "Conversa de origem"}, csrf=csrf)
+            assert status == 201
+            source = created["conversation"]["id"]
+            source_gateway = "web:" + source
+            with gateway.database:
+                gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
+                                         (original_thread, source_gateway))
+
+            source_path = f"{catalog}/{source}"
+            history = f"{source_path}/messages"
+            for number, turn in enumerate(original_turns, 1):
+                payload = {"text": f"Pergunta {number}", "client_message_id": str(uuid4())}
+                assert request(browser, url, history, payload, csrf=csrf)[0] == 202
+                inbox = store.next_input(source_gateway, 0)["id"]
+                execution = store.reserve(source_gateway, 0, inbox, 30)
+                store.bind(execution, "fixture", original_thread, turn)
+                store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+                store.save_terminal_output(execution, "completed", f"Resposta {number}", f"item-{number}", "text", False)
+
+            original_history = request(browser, url, history)[1]["messages"]
+            first_reply = original_history[1]
+            assert first_reply["role"] == "assistant" and first_reply["text"] == "Resposta 1"
+            fork = f"{source_path}/fork/{first_reply['id']}"
+            assert request(guest, url, fork, {}, csrf=csrf)[0] == 401
+            assert request(browser, url, fork)[0] == 405
+            assert request(browser, url, fork, {})[0] == 403
+            assert not calls
+
+            status, created = request(browser, url, fork, {}, csrf=csrf)
+            assert status == 201
+            branch = created["conversation"]["id"]
+            branch_path = f"{catalog}/{branch}"
+            inherited = request(browser, url, f"{branch_path}/messages")[1]["messages"]
+            assert [(message["role"], message["text"]) for message in inherited] == [
+                ("user", "Pergunta 1"), ("assistant", "Resposta 1"),
+            ]
+            assert inherited[1]["id"] != first_reply["id"]
+            assert calls == [("thread/fork", {"threadId": original_thread, "lastTurnId": original_turns[0], "excludeTurns": True})]
+
+            status, created = request(browser, url, f"{branch_path}/fork/{inherited[1]['id']}", {}, csrf=csrf)
+            assert status == 201
+            assert calls[-1] == ("thread/fork", {"threadId": branch_thread, "lastTurnId": original_turns[0], "excludeTurns": True})
+            nested = created["conversation"]["id"]
+            assert len({source, branch, nested}) == 3
+            nested_history = request(browser, url, f"{catalog}/{nested}/messages")[1]["messages"]
+            assert [(message["role"], message["text"]) for message in nested_history] == [
+                ("user", "Pergunta 1"), ("assistant", "Resposta 1"),
+            ]
+            assert request(browser, url, history)[1]["messages"] == original_history
+    finally:
+        api.close()
+        gateway.database.close()

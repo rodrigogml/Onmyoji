@@ -84,6 +84,7 @@ def remove_v11_schema(db):
 
 
 def remove_v12_schema(db):
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=14")
     db.execute("DROP INDEX web_voice_pending")
     db.execute("ALTER TABLE web_messages DROP COLUMN voice_state")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=13")
@@ -194,11 +195,16 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store):
     store.bind(execution, "epoch", "parent-thread", "parent-turn")
     operation = store.operation(inbox, execution, "turn/start", None)
     store.operation_result(operation, "accepted")
+    store.web_submit(OWNER, identifier, "e" * 24, "Pergunta enfileirada antes da primeira resposta")
     store.save_terminal_output(execution, "completed", "Resposta final", "item", "text", False)
+    next_inbox, next_execution = reserve_message(store, identifier)
+    store.bind(next_execution, "epoch", "parent-thread", "next-turn")
+    store.operation_result(store.operation(next_inbox, next_execution, "turn/start", None), "accepted")
+    store.save_terminal_output(next_execution, "completed", "Resposta posterior", "next-item", "text", False)
     with store.db:
         store.db.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?", ("parent-thread", "web:" + identifier))
 
-    assistant = store.web_history(OWNER, identifier)["messages"][-1]
+    assistant = next(item for item in store.web_history(OWNER, identifier)["messages"] if item["role"] == "assistant")
     assert store.web.fork_source(OWNER, identifier, assistant["id"]) == ("web:" + identifier, "parent-thread", "parent-turn")
     child = store.web.create_fork(OWNER, identifier, assistant["id"], "forked-thread")
     assert child["title"] == "Fork: Projeto"
@@ -208,6 +214,39 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store):
         ("user", "Pergunta", "completed"), ("assistant", "Resposta final", "completed"),
     ]
     assert history[0]["id"] != submitted["id"]
+    assert store.web.fork_source(OWNER, child["id"], history[-1]["id"]) == (
+        "web:" + child["id"], "forked-thread", "parent-turn",
+    )
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='new-thread' WHERE chat_id=?", ("web:" + child["id"],))
+    with pytest.raises(WebConversationError) as error:
+        store.web.fork_source(OWNER, child["id"], history[-1]["id"])
+    assert error.value.code == "fork_unavailable"
+
+
+def test_fork_boundary_migration_repairs_legacy_web_history_origin(store):
+    source = store.web_create(OWNER)["id"]
+    store.web_submit(OWNER, source, CLIENT_ID, "Pergunta")
+    inbox, execution = reserve_message(store, source)
+    store.bind(execution, "epoch", "original-thread", "original-turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
+    reply = store.web_history(OWNER, source)["messages"][-1]["id"]
+    child = store.web.create_fork(OWNER, source, reply, "legacy-thread")["id"]
+    child_gateway = "web:" + child
+    telegram = store.enqueue("9", 0, "Entrada Telegram", [], {})
+    with store.db:
+        store.db.execute("UPDATE inbox_items SET origin='telegram' WHERE chat_id=?", (child_gateway,))
+        store.db.execute("UPDATE inbox_items SET state='done' WHERE id=?", (telegram,))
+        store.db.execute("ALTER TABLE web_messages DROP COLUMN inherited_thread_id")
+        store.db.execute("ALTER TABLE web_messages DROP COLUMN inherited_turn_id")
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=14")
+
+    migrated = GatewayStore(store.db, store.lock)
+
+    assert migrated.db.execute("SELECT origin,state FROM inbox_items WHERE chat_id=?", (child_gateway,)).fetchall() == [("web", "done")]
+    assert migrated.db.execute("SELECT origin FROM inbox_items WHERE id=?", (telegram,)).fetchone() == ("telegram",)
+    assert migrated.web_update_preferences(OWNER, child, revision=1, archived=True)["archived"]
 
 
 def test_fork_requires_completed_assistant_message(store):
@@ -1005,7 +1044,7 @@ def test_web_thread_delete_reconciles_lost_ack_after_restart(tmp_path):
 
 def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store):
     gateway = SimpleNamespace(store=store, stop_event=threading.Event(), settings=SimpleNamespace(model="fixture", effort="medium"))
-    with _LocalServer(gateway) as server:
+    with _LocalServer(gateway, conversations_enabled=True) as server:
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
 
@@ -1205,7 +1244,7 @@ def test_private_upload_download_and_discard_are_owner_scoped(store, tmp_path, w
     messages = f"/api/conversations/{identifier}/messages"
     filename = "Café + chá.png"
     image = b"\x89PNG\r\n\x1a\nsynthetic bytes"
-    with _LocalServer(gateway) as server:
+    with _LocalServer(gateway, conversations_enabled=True) as server:
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
 

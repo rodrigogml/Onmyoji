@@ -37,7 +37,10 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
-CONVERSATION_PATTERN = re.compile(rf"/api/conversations(?:/options|/{CONVERSATION_ID}(?:/(?:messages|attachments)(?:/{CONVERSATION_ID})?)?)?")
+CONVERSATION_PATTERN = re.compile(
+    rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
+    rf"(?:/(?:messages|attachments)(?:/{CONVERSATION_ID})?|/fork/{CONVERSATION_ID})?)?"
+)
 UPLOAD_PATTERN = re.compile(rf"/api/conversations/{CONVERSATION_ID}/attachments")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 

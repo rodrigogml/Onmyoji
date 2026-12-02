@@ -23,11 +23,11 @@ from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
-    migrate_web_activity, migrate_web_execution_preferences, migrate_web_lifecycle,
+    migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
 )
 
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -129,13 +129,17 @@ class GatewayStore:
             if version <= 11:
                 migrate_web_activity(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (12,?)", (time.time(),))
-            if "voice_state" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
-                self.db.execute("""ALTER TABLE web_messages ADD COLUMN voice_state TEXT CHECK(
-                    voice_state IS NULL OR (role='user' AND voice_state='requested') OR
-                    (role='assistant' AND voice_state IN ('pending','ready','unavailable')))""")
-            self.db.execute("""CREATE INDEX IF NOT EXISTS web_voice_pending ON web_messages(created_at,id)
-                WHERE voice_state='pending'""")
-            self.db.execute("INSERT INTO gateway_schema_migrations VALUES (13,?)", (time.time(),))
+            if version <= 12:
+                if "voice_state" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
+                    self.db.execute("""ALTER TABLE web_messages ADD COLUMN voice_state TEXT CHECK(
+                        voice_state IS NULL OR (role='user' AND voice_state='requested') OR
+                        (role='assistant' AND voice_state IN ('pending','ready','unavailable')))""")
+                self.db.execute("""CREATE INDEX IF NOT EXISTS web_voice_pending ON web_messages(created_at,id)
+                    WHERE voice_state='pending'""")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (13,?)", (time.time(),))
+            if version <= 13:
+                migrate_web_fork_boundaries(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (14,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
