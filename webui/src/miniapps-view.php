@@ -110,12 +110,17 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
                 </label>
                 <label class="cloudflare-field">
                     <span>Hostname público</span>
-                    <input name="hostname" list="miniapps-hostnames" value="<?= $escape($miniAppsSettings['hostname'] ?? '') ?>" placeholder="apps.exemplo.com" maxlength="253" autocomplete="off" spellcheck="false"<?= $miniAppsIsProvisioned ? ' readonly' : ' required' ?>>
-                    <datalist id="miniapps-hostnames">
-                        <?php foreach (($cloudflareState['miniapps_hostnames'] ?? []) as $candidate) : ?>
-                            <option value="<?= $escape($candidate['hostname']) ?>"><?= $escape($candidate['zone']) ?></option>
-                        <?php endforeach; ?>
-                    </datalist>
+                    <?php if ($miniAppsIsProvisioned) : ?>
+                        <input type="hidden" name="hostname" value="<?= $escape($miniAppsSettings['hostname'] ?? '') ?>">
+                        <input value="<?= $escape($miniAppsSettings['hostname'] ?? '') ?>" disabled>
+                    <?php else : ?>
+                        <input name="hostname" list="miniapps-hostnames" value="<?= $escape($miniAppsSettings['hostname'] ?? '') ?>" placeholder="apps.exemplo.com" maxlength="253" autocomplete="off" spellcheck="false" required>
+                        <datalist id="miniapps-hostnames">
+                            <?php foreach (($cloudflareState['miniapps_hostnames'] ?? []) as $candidate) : ?>
+                                <option value="<?= $escape($candidate['hostname']) ?>"><?= $escape($candidate['zone']) ?></option>
+                            <?php endforeach; ?>
+                        </datalist>
+                    <?php endif; ?>
                 </label>
                 <?php if ($miniAppsIsProvisioned) : ?>
                     <p class="cloudflare-help">Preserve a conta, a zona e o hostname em uso para manter links e callbacks OAuth.</p>
@@ -144,7 +149,12 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
                     <?php foreach (['account_id' => 'Account ID', 'zone_id' => 'Zone ID', 'hostname' => 'Hostname público'] as $field => $label) : ?>
                         <label class="cloudflare-field">
                             <span><?= $escape($label) ?></span>
-                            <input name="<?= $escape($field) ?>" value="<?= $escape($miniAppsSettings[$field] ?? '') ?>" autocomplete="off"<?= $miniAppsIsProvisioned ? ' readonly' : ' required' ?>>
+                            <?php if ($miniAppsIsProvisioned) : ?>
+                                <input type="hidden" name="<?= $escape($field) ?>" value="<?= $escape($miniAppsSettings[$field] ?? '') ?>">
+                                <input value="<?= $escape($miniAppsSettings[$field] ?? '') ?>" disabled>
+                            <?php else : ?>
+                                <input name="<?= $escape($field) ?>" value="<?= $escape($miniAppsSettings[$field] ?? '') ?>" autocomplete="off" required>
+                            <?php endif; ?>
                         </label>
                     <?php endforeach; ?>
                     <label class="cloudflare-field">

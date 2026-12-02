@@ -118,6 +118,7 @@ if ($method === 'POST' && $requestError === null) {
     $operation = '';
     $revisionConflict = false;
     $accountConfirmation = null;
+    $errorCode = null;
     $updateResult = null;
     $settingsAction = false;
     try {
@@ -163,6 +164,9 @@ if ($method === 'POST' && $requestError === null) {
         }
         $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
             && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
+        if ($error instanceof CloudflareWebException) {
+            $errorCode = $error->reason;
+        }
         if ($isPortalRequest && $operation === 'save_account' && $error instanceof CloudflareWebException && $error->confirmationTicket !== null) {
             $accountConfirmation = ['ticket' => $error->confirmationTicket, 'reason' => $error->getMessage()];
         }
@@ -182,6 +186,15 @@ if ($method === 'POST' && $requestError === null) {
         ];
         if ($accountConfirmation !== null) {
             $portalResponse['accountConfirmation'] = $accountConfirmation;
+        }
+        if ($errorCode !== null) {
+            $portalResponse['errorCode'] = $errorCode;
+        }
+        if (isset($outcome['accountKeepass'])) {
+            $portalResponse['accountKeepass'] = $outcome['accountKeepass'];
+        }
+        if ($revisionConflict && in_array($operation, ['validate_account_keepass', 'test_account_credentials'], true)) {
+            $portalResponse['fragments'] = ['cloudflare-contas', 'cloudflare-tuneis'];
         }
         if ($settingsAction) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];

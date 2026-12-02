@@ -34,6 +34,7 @@ hostname = 'apps.exemplo.test'
 accounts = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else []
 account_entry_path = 'Shikigami/Serviço/Cloudflare:Conta:{alias}'
 fixture_api_token = 'browser-fixture-cloudflare-0123456789abcdef'
+fixture_keepass_ticket = '1893456000.' + 'd' * 64 + '.' + 'e' * 64
 paths = {version: str(directory / version / 'cloudflared.exe') for version in ('2026.9.1', '2026.10.0', '2026.11.0')}
 if action == 'status':
     management = {'revision': 3 + len(accounts), 'gateway': {'hostname': hostname, 'reserved': True},
@@ -66,25 +67,42 @@ elif action == 'install_binary':
     assert data['confirm'] is True
     time.sleep(1)
     result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
-elif action in {'test_account_credentials', 'save_account'}:
-    assert data['credential_mode'] == 'provided'
+elif action in {'validate_account_keepass', 'test_account_credentials', 'save_account'}:
+    assert data['revision'] == 3 + len(accounts)
+    assert len(bytes.fromhex(data['confirmation_key'])) == 32
     assert data['credential_profile'] == 'equipe'
-    account = {key: data[key] for key in ('alias', 'account_id', 'credential_profile', 'credential_entry_path')}
+    occupied = data['alias'] in {'equipe-nova', 'equipe-do-cofre'}
     if data['alias'] == 'equipe-nova':
-        assert data['account_id'] == '3' * 32 and data['credential_path_mode'] == 'custom'
+        assert data['credential_path_mode'] == 'custom'
         assert data['credential_entry_path'] == 'Equipe/Operações/Cloudflare:TokenDeTúneis'
+        path = data['credential_entry_path']
     else:
-        assert data['alias'] == 'equipe-validada' and data['account_id'] == '4' * 32
-        assert data['credential_path_mode'] == 'standard'
-        account['credential_entry_path'] = account_entry_path.format(alias=data['alias'])
-    verified = data['api_token'] == fixture_api_token
+        assert data['alias'] in {'equipe-validada', 'equipe-do-cofre'}
+        assert data['credential_path_mode'] == 'standard' and not data.get('credential_entry_path')
+        path = account_entry_path.format(alias=data['alias'])
+    if action == 'validate_account_keepass':
+        assert not {'confirm', 'account_id', 'api_token', 'credential_mode', 'keepass_ticket'} & data.keys()
+        print(json.dumps({'ok': True, 'data': {'alias': data['alias'], 'credential_entry_path': path,
+              'has_values': occupied, 'can_reuse': occupied, 'keepass_ticket': fixture_keepass_ticket}}))
+        raise SystemExit
+    assert data['keepass_ticket'] == fixture_keepass_ticket
+    if data['alias'] == 'equipe-do-cofre':
+        assert data['credential_mode'] == 'existing' and not data.get('account_id') and not data.get('api_token')
+        account_id = '5' * 32
+        verified = True
+    else:
+        assert data['credential_mode'] == ('replace' if occupied else 'provided')
+        assert data['account_id'] == ('3' if occupied else '4') * 32
+        account_id = data['account_id']
+        verified = data['api_token'] == fixture_api_token
+    account = {'alias': data['alias'], 'account_id': account_id, 'credential_profile': data['credential_profile'], 'credential_entry_path': path}
     reason = 'O API Token de teste não tem acesso à conta.'
     if action == 'test_account_credentials':
-        assert 'confirm' not in data and 'revision' not in data
+        assert 'confirm' not in data
         if not verified:
             print(json.dumps({'ok': False, 'error': {'code': 'cloudflare_api_error', 'message': reason}}))
             raise SystemExit
-        result = {'alias': data['alias'], 'account_id': data['account_id'], 'authenticated': True, 'token_status': 'active'}
+        result = {'alias': data['alias'], 'account_id': account_id, 'authenticated': True, 'token_status': 'active'}
     else:
         assert data['confirm'] is True and data['revision'] == 3 + len(accounts)
         key = bytes.fromhex(data.pop('confirmation_key'))
@@ -100,7 +118,7 @@ elif action in {'test_account_credentials', 'save_account'}:
                 raise SystemExit
         accounts.append(account)
         catalog_file.write_text(json.dumps(accounts), encoding='utf-8')
-        result = {'alias': data['alias'], 'account_id': data['account_id'], 'saved': True, 'verified': verified}
+        result = {'alias': data['alias'], 'account_id': account_id, 'saved': True, 'verified': verified}
 elif action == 'operation_status':
     identifier = data['operation_id']
     assert identifier in {'b' * 32, 'c' * 32}
@@ -130,6 +148,7 @@ PORTAL_CHECK = r"""
     };
     const binaryRequests = new Map([['cloudflare:use_binary', 0], ['cloudflare:install_binary', 0]]);
     const accountSaves = [];
+    const keepassRequests = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
@@ -139,6 +158,9 @@ PORTAL_CHECK = r"""
         const action = fields.get('action');
         if (binaryRequests.has(action)) binaryRequests.set(action, binaryRequests.get(action) + 1);
         if (action === 'cloudflare:save_account') accountSaves.push(fields.has('confirmation_ticket'));
+        if (['cloudflare:validate_account_keepass', 'cloudflare:test_account_credentials', 'cloudflare:save_account'].includes(action)) {
+            keepassRequests.push([action, fields.get('credential_mode'), fields.has('account_id'), fields.has('api_token')]);
+        }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
     const confirmBinaryChange = async (form, dialog, action) => {
@@ -384,13 +406,25 @@ PORTAL_CHECK = r"""
         + " || document.querySelector('#cloudflare-contas').textContent.includes('Importar publicação atual')")) {
         throw new Error('Contas e Zonas ofereceu a importação de uma publicação integrada.');
     }
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
+    if (!await evaluate(`(() => {
+        const button = document.querySelector('#cloudflare-include-account');
+        const footer = button.closest('footer');
+        const edge = footer.getBoundingClientRect().right - parseFloat(getComputedStyle(footer).paddingRight);
+        return Math.abs(edge - button.getBoundingClientRect().right) < 1;
+    })()`)) throw new Error('Incluir conta não ficou à direita do rodapé em tela estreita.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
 
     const registrationDialog = '#cloudflare-include-account-dialog';
     const dialogNotices = registrationDialog + '[open] [data-portal-notifications]';
     const registrationForm = '#cloudflare-account-registration';
+    const validateKeePass = '#cloudflare-validate-account-keepass';
     const testAccess = registrationDialog + ' button[value="cloudflare:test_account_credentials"]';
     const saveAccount = registrationDialog + ' button[value="cloudflare:save_account"]';
     const override = registrationDialog + ' [data-cloudflare-account-override]';
+    const vaultChoice = registrationDialog + ' [data-cloudflare-account-vault-choice]';
+    const replaceCredentials = registrationDialog + ' [data-cloudflare-account-vault-mode="replace"]';
+    const keepCredentials = registrationDialog + ' [data-cloudflare-account-vault-mode="existing"]';
     const unverifiedAccount = '#cloudflare-account-record-equipe-nova';
     const credentialError = 'O API Token de teste não tem acesso à conta.';
     const rejectedToken = 'rejected-browser-fixture-0123456789abcdef';
@@ -403,6 +437,10 @@ PORTAL_CHECK = r"""
     }
     await click('#cloudflare-include-account');
     await waitFor(`document.querySelector('${registrationDialog}[open]')`, 'Incluir conta não abriu um diálogo.');
+    await click(validateKeePass);
+    if (keepassRequests.length || !await evaluate(`document.querySelector('${registrationForm} [name=alias]').validity.valueMissing`)) {
+        throw new Error('Validar KeePass precisa bloquear um alias vazio.');
+    }
     await evaluate(`(() => {
         window.registrationForm = document.querySelector('${registrationForm}');
         window.fillAccountField = (name, value) => {
@@ -411,30 +449,43 @@ PORTAL_CHECK = r"""
             field.dispatchEvent(new Event('input', {bubbles: true}));
             field.dispatchEvent(new Event('change', {bubbles: true}));
         };
-        fillAccountField('alias', 'equipe-nova');
-        fillAccountField('account_id', '3'.repeat(32));
+        fillAccountField('alias', '  Equipe Nóva  ');
         fillAccountField('credential_profile', 'local');
     })()`);
-    if (!await evaluate(`registrationForm.elements.credential_mode.value === 'provided'
+    if (!await evaluate(`registrationForm.elements.credential_mode.disabled
+        && registrationForm.elements.keepass_ticket.disabled
+        && registrationForm.elements.account_id.disabled
+        && registrationForm.elements.api_token.disabled
         && registrationForm.elements.api_token.type === 'password'
         && registrationForm.elements.api_token.required && registrationForm.elements.api_token.checkVisibility()
         && registrationForm.elements.credential_path_mode.value === 'standard'
         && !document.querySelector('#cloudflare-customize-account-path').checked
-        && registrationForm.elements.credential_entry_path.readOnly
+        && registrationForm.elements.credential_entry_path.disabled
+        && !registrationForm.querySelector('[readonly]')
         && registrationForm.elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Conta:equipe-nova'
+        && (document.querySelector('${validateKeePass}').compareDocumentPosition(registrationForm.elements.account_id)
+            & Node.DOCUMENT_POSITION_FOLLOWING)
         && document.querySelector('${testAccess}').checkVisibility()
         && document.querySelector('${saveAccount}').checkVisibility()
+        && document.querySelector('${testAccess}').disabled && document.querySelector('${saveAccount}').disabled
         && document.querySelector('${testAccess}').parentElement === document.querySelector('${saveAccount}').parentElement`)) {
-        throw new Error('A inclusão deve exigir o API Token, sugerir a entrada padrão e mostrar Testar acesso ao lado de Salvar.');
+        throw new Error('A entrada padrão deve normalizar o alias e os controles de credencial devem aguardar a validação no KeePass.');
     }
 
     await click('#cloudflare-customize-account-path');
-    if (!await evaluate("registrationForm.elements.credential_path_mode.value === 'custom' && !registrationForm.elements.credential_entry_path.readOnly")) {
+    if (!await evaluate("registrationForm.elements.credential_path_mode.value === 'custom' && !registrationForm.elements.credential_entry_path.disabled")) {
         throw new Error('A opção Personalizar não tornou editável o caminho do KeePass.');
     }
     await evaluate(`fillAccountField('credential_entry_path', 'Equipe/Operações/Cloudflare:TokenDeTúneis');
-        fillAccountField('credential_profile', 'equipe');
-        fillAccountField('api_token', '${rejectedToken}')`);
+        fillAccountField('credential_profile', 'equipe')`);
+    await click(validateKeePass);
+    await waitFor(`document.querySelector('${vaultChoice}').checkVisibility()`, 'O KeePass não mostrou a escolha para a entrada ocupada.');
+    await click(replaceCredentials);
+    await waitFor(`registrationForm.elements.alias.value === 'equipe-nova' && registrationForm.elements.credential_mode.value === 'replace'
+        && !registrationForm.elements.account_id.disabled && !registrationForm.elements.api_token.disabled
+        && registrationForm.elements.account_id.value === '' && registrationForm.elements.api_token.value === ''`,
+        'Substituir não liberou os dois campos vazios.');
+    await evaluate(`fillAccountField('account_id', '3'.repeat(32)); fillAccountField('api_token', '${rejectedToken}')`);
     const draftIntact = `registrationForm.isConnected && registrationForm.closest('dialog').open
         && registrationForm.elements.alias.value === 'equipe-nova'
         && registrationForm.elements.account_id.value === '3'.repeat(32)
@@ -484,10 +535,13 @@ PORTAL_CHECK = r"""
     await click('#cloudflare-include-account');
     await waitFor(`document.querySelector('${registrationDialog}[open]')`, 'O diálogo de inclusão não reabriu.');
     await evaluate(`window.registrationForm = document.querySelector('${registrationForm}');
-        fillAccountField('alias', 'equipe-validada');
-        fillAccountField('account_id', '4'.repeat(32));
-        fillAccountField('credential_profile', 'equipe');
-        fillAccountField('api_token', '${validToken}')`);
+        fillAccountField('alias', 'Equípe Validada');
+        fillAccountField('credential_profile', 'equipe')`);
+    await click(validateKeePass);
+    await waitFor(`registrationForm.elements.credential_mode.value === 'provided'
+        && !registrationForm.elements.account_id.disabled && !registrationForm.elements.api_token.disabled`,
+        'A entrada vazia no KeePass não liberou os campos.');
+    await evaluate(`fillAccountField('account_id', '4'.repeat(32)); fillAccountField('api_token', '${validToken}')`);
     await click(testAccess);
     await waitFor(hasNotification('success', 'A Cloudflare confirmou o acesso a esta conta.', dialogNotices), 'O teste separado não confirmou o acesso.');
     await click(saveAccount);
@@ -498,6 +552,40 @@ PORTAL_CHECK = r"""
         && !document.documentElement.outerHTML.includes('${validToken}')
         && !document.documentElement.outerHTML.includes('${rejectedToken}')`)) {
         throw new Error('A sequência de salvamento ficou incorreta, houve uma recarga ou um token apareceu no HTML.');
+    }
+
+    await click('#cloudflare-include-account');
+    await waitFor(`document.querySelector('${registrationDialog}[open]')`, 'O diálogo de inclusão não reabriu para reutilizar o KeePass.');
+    await evaluate(`window.registrationForm = document.querySelector('${registrationForm}');
+        fillAccountField('alias', 'Equipe do Cofre');
+        fillAccountField('credential_profile', 'equipe')`);
+    await click(validateKeePass);
+    await waitFor(`document.querySelector('${vaultChoice}').checkVisibility()`, 'O KeePass não ofereceu reutilizar as credenciais existentes.');
+    await click(keepCredentials);
+    const usesVault = `registrationForm.elements.credential_mode.value === 'existing'
+        && registrationForm.elements.account_id.disabled && registrationForm.elements.api_token.disabled
+        && registrationForm.elements.account_id.value === '••••••••' && registrationForm.elements.api_token.value === '••••••••'
+        && !document.querySelector('${testAccess}').disabled && !document.querySelector('${saveAccount}').disabled`;
+    await waitFor(usesVault, 'Reutilizar não exibiu as máscaras com os campos desabilitados.');
+    await evaluate(`fillAccountField('credential_profile', 'local'); fillAccountField('credential_profile', 'equipe')`);
+    if (!await evaluate(`registrationForm.elements.keepass_ticket.disabled && registrationForm.elements.account_id.value === ''
+        && registrationForm.elements.api_token.value === '' && document.querySelector('${testAccess}').disabled`)) {
+        throw new Error('Alterar o perfil deveria descartar a validação anterior.');
+    }
+    await click(validateKeePass);
+    await waitFor(`document.querySelector('${vaultChoice}').checkVisibility()`, 'A revalidação do perfil não concluiu.');
+    await click(keepCredentials);
+    await waitFor(usesVault, 'Reutilizar após revalidar não habilitou Testar acesso.');
+    await click(testAccess);
+    await waitFor(hasNotification('success', 'A Cloudflare confirmou o acesso a esta conta.', dialogNotices), 'Testar acesso com o KeePass falhou.');
+    await click(saveAccount);
+    await waitFor(`!document.querySelector('${registrationDialog}[open]') && document.querySelector('#cloudflare-account-record-equipe-do-cofre')`,
+        'Salvar a conta com o KeePass não atualizou a lista.');
+    const existingRequests = keepassRequests.filter(([, mode]) => mode === 'existing');
+    if (existingRequests.length !== 2 || existingRequests.some(([, , hasId, hasToken]) => hasId || hasToken)
+        || keepassRequests.filter(([action]) => action === 'cloudflare:validate_account_keepass')
+            .some(([, mode, hasId, hasToken]) => mode || hasId || hasToken)) {
+        throw new Error('Validar ou usar o KeePass enviou valores de credencial ao servidor.');
     }
     await click('#cloudflare-tab-tuneis');
     if (await evaluate(tunnelError)) throw new Error('A atualização dos fragmentos reapresentou o aviso de túnel dispensado.');

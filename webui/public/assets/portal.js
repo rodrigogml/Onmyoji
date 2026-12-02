@@ -263,7 +263,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         const trigger = submitter ?? form.querySelector('[data-portal-busy-button]');
         const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
         const submittedView = form.closest('[data-portal-view]');
-        const accountSave = dialog && action === 'cloudflare:save_account' && form.hasAttribute('data-cloudflare-account-form');
+        const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
+        const accountSave = accountRegistration && action === 'cloudflare:save_account';
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const feedback = {
             dialog, toFocus: trigger, passive: automatic,
@@ -289,6 +290,20 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
             if (automatic && accountRegistrationOpen() && reply.fragments?.includes('cloudflare-contas')) return;
+            if (accountRegistration && dialog.open && staysInSection) {
+                if (action === 'cloudflare:validate_account_keepass' && reply.accountKeepass) {
+                    const accepted = form.dispatchEvent(new CustomEvent('cloudflare:account-keepass-validated', {
+                        detail: reply.accountKeepass, cancelable: true,
+                    }));
+                    if (!accepted) {
+                        notify(null, feedback);
+                        reportedActions.delete(feedback.key);
+                        return;
+                    }
+                } else if (reply.errorCode) {
+                    form.dispatchEvent(new CustomEvent('cloudflare:account-keepass-rejected', { detail: reply.errorCode }));
+                }
+            }
             if (accountSave && dialog.open && staysInSection && reply.accountConfirmation) {
                 notify(null, feedback);
                 form.dispatchEvent(new CustomEvent('cloudflare:account-pretest-failed', { detail: reply.accountConfirmation }));
@@ -302,7 +317,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                 dialog.close();
             }
             if (reply.markup && staysInSection) {
-                if (accountSave && !reply.ok && dialog.open) {
+                if (accountRegistration && !reply.ok && dialog.open) {
                     // Renova a revisão sem remontar o formulário aberto nem perder o rascunho.
                     const next = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById(form.id);
                     const revision = next?.elements?.namedItem('revision')?.value;

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tomllib
 from typing import Any
+import unicodedata
 from urllib.parse import urlsplit
 
 from ...setup_initial import InitialSetupError, initial_installation_lock
@@ -51,6 +52,13 @@ def alias(values: dict[str, Any], key: str) -> str:
     if not ALIAS.fullmatch(value):
         raise TunnelError("invalid_alias", f"Informe um alias válido para {key}.")
     return value
+
+
+def account_alias_slug(value: str) -> str:
+    """Normaliza aliases de conta para caminhos estáveis no KeePass."""
+    decomposed = unicodedata.normalize("NFKD", value).lower()
+    unaccented = "".join(char for char in decomposed if not unicodedata.category(char).startswith("M"))
+    return re.sub(r"[^a-z0-9]+", "-", unaccented).strip("-")
 
 
 def dns_name(value: str) -> str:
@@ -255,10 +263,29 @@ class CloudflareManagementCatalog:
 
     def prepare_new_account(self, state: dict[str, Any], params: dict[str, Any]) -> tuple[str, dict[str, str]]:
         """Valida a inclusão antes de verificar ou gravar a credencial no cofre."""
-        key = alias(params, "alias")
-        if key in state["accounts"]:
+        key = self.assert_new_account_alias(state, params)
+        return self._save_account(state, {**params, "alias": key})
+
+    def save_existing_account(self, params: dict[str, Any], revision: int) -> str:
+        """Edita a referência de uma conta registrada no catálogo."""
+        with self.transaction(revision) as state:
+            key = alias(params, "alias")
+            previous = state["accounts"].get(key)
+            if previous is None:
+                raise TunnelError("keepass_validation_required", "Valide a entrada KeePass antes de incluir uma conta Cloudflare.")
+            _, entry = self._save_account(state, {"account_id": previous["account_id"], **params})
+            state["accounts"][key] = entry
+        return key
+
+    @staticmethod
+    def assert_new_account_alias(state: dict[str, Any], params: dict[str, Any]) -> str:
+        """Valida a chave normalizada e detecta colisões com aliases legados."""
+        key = account_alias_slug(field(params, "alias"))
+        if not key or len(key) > 64:
+            raise TunnelError("invalid_alias", "Informe um alias de conta com letras ou números e até 64 caracteres após a normalização.")
+        if any(account_alias_slug(existing) == key for existing in state["accounts"]):
             raise TunnelError("duplicate_account_alias", "Já existe uma conta Cloudflare com esse alias.")
-        return self._save_account(state, params)
+        return key
 
     def _save_account(self, state, params):
         key = alias(params, "alias")

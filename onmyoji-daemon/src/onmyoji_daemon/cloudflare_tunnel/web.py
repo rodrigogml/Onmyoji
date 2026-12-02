@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from ..instance import identity
 from ..mcp.configuration import McpConfiguration, McpConfigurationError
-from ..mcp.credentials import CredentialError
+from ..mcp.credentials import CredentialError, KeePassLogin
 from ..publication_diagnostics import diagnose
 from ..rpc import RpcError, call
 from ..setup_initial import InitialSetupError, initial_installation_lock, load_system
@@ -27,7 +27,7 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import CloudflareManagementCatalog, alias
+from .management.catalog import CloudflareManagementCatalog
 from .management.remote import ManagementCloudflareClient
 from .web_miniapps import miniapps_bind, miniapps_status
 
@@ -40,8 +40,10 @@ CATALOG_FIELDS = {
     "save_origin": ("alias", "url"),
     "save_tunnel": ("alias", "account", "name", "tunnel_id"),
 }
-ACCOUNT_CREDENTIAL_FIELDS = ("credential_mode", "credential_path_mode", "api_token")
+ACCOUNT_REFERENCE_FIELDS = ("alias", "credential_profile", "credential_entry_path", "credential_path_mode")
+ACCOUNT_CREDENTIAL_FIELDS = ("credential_mode", "credential_path_mode", "api_token", "keepass_ticket")
 ACCOUNT_CONFIRMATION_TTL = 300
+ACCOUNT_KEEPASS_TTL = 600
 ACCOUNT_REMOTE_ERRORS = {"cloudflare_http_error", "cloudflare_rejected", "cloudflare_unavailable", "cloudflare_token_inactive", "invalid_response"}
 MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
@@ -74,10 +76,11 @@ ACTIONS = {
     "miniapps_bind": ("revision", "zone_alias", "hostname", "confirm", "register_hostname"),
     **{action: (*fields, "revision", "confirm") for action, fields in CATALOG_FIELDS.items()},
     "save_account": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirm", "confirmation_key", "confirmation_ticket"),
-    "test_account_credentials": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision"),
+    "test_account_credentials": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirmation_key"),
+    "validate_account_keepass": (*ACCOUNT_REFERENCE_FIELDS, "revision", "confirmation_key"),
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
-CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials",
+CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "validate_account_keepass",
                                  "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
@@ -713,8 +716,11 @@ class CloudflareWebSetup:
     def _save_catalog(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if type(revision := payload.get("revision")) is not int or revision < 0:
             raise TunnelError("invalid_arguments", "Atualize a aba antes de salvar a configuração.")
-        if action == "save_account" and any(field_name in payload for field_name in ACCOUNT_CREDENTIAL_FIELDS):
-            return self._save_new_account(payload, revision)
+        if action == "save_account":
+            if any(field_name in payload for field_name in ACCOUNT_CREDENTIAL_FIELDS):
+                return self._save_new_account(payload, revision)
+            key = CloudflareManagementCatalog(self.root).save_existing_account(payload, revision)
+            return {"alias": key, "saved": True}
         try:
             service = self._service("cloudflare-management")
         except TunnelError as error:
@@ -727,32 +733,38 @@ class CloudflareWebSetup:
             raise TunnelError("service_starting", "Aguarde a inicialização do serviço antes de salvar.")
         return CloudflareManagementCatalog(self.root).save(action.removeprefix("save_"), payload)
 
-    def _account_request(self, payload: dict[str, Any]) -> tuple[dict[str, str], str, str]:
-        values = {key: payload.get(key, "") for key in CATALOG_FIELDS["save_account"]}
-        values["alias"] = alias(values, "alias")
-        mode = payload.get("credential_mode")
-        if mode not in ("existing", "provided"):
-            raise TunnelError("invalid_credential_mode", "Escolha usar um token existente ou informar um token.")
+    def _account_reference(self, payload: dict[str, Any], state: dict[str, Any]) -> dict[str, str]:
+        key = CloudflareManagementCatalog.assert_new_account_alias(state, payload)
         path_mode = payload.get("credential_path_mode")
         if path_mode == "standard":
-            values["credential_entry_path"] = self._account_entry_path(values["alias"])
-        elif path_mode != "custom":
+            path = self._account_entry_path(key)
+        elif path_mode == "custom":
+            path = _field(payload, "credential_entry_path", 512)
+        else:
             raise TunnelError("invalid_credential_path", "Escolha a entrada padrão ou informe uma entrada personalizada do KeePass.")
-        entry = _field(values, "credential_entry_path", 512).replace("\\", "/").strip("/")
+        entry = path.replace("\\", "/").strip("/")
         if not entry or entry == "__DATABASE__" or any(part in {"", ".", ".."} or part.startswith("-") for part in entry.split("/")):
             raise TunnelError("invalid_credential_path", "Informe um caminho válido para uma entrada KeePass.")
-        values["credential_entry_path"] = entry
-        token = _field(payload, "api_token", 512)
-        if mode == "provided" and (not token or any(char.isspace() for char in token)):
-            raise TunnelError("invalid_api_token", "Informe o API Token Cloudflare sem espaços.")
-        if mode == "existing" and token:
-            raise TunnelError("invalid_api_token", "Selecione a opção de informar o token para usar uma chave digitada.")
-        if token and any(isinstance(value, str) and token in value for value in values.values()):
-            raise TunnelError("invalid_credential_reference", "Use o API Token somente no campo da chave de autenticação.")
-        return values, mode, token
+        reference = CloudflareManagementCatalog.credential_reference({**payload, "credential_entry_path": entry})
+        return {"alias": key, **reference}
+
+    @staticmethod
+    def _account_catalog_state(catalog: CloudflareManagementCatalog, payload: dict[str, Any]) -> dict[str, Any]:
+        state = catalog.read()
+        if type(revision := payload.get("revision")) is not int or revision < 0:
+            raise TunnelError("invalid_arguments", "Atualize a aba antes de validar a conta.")
+        if revision != state["revision"]:
+            raise TunnelError("stale_config", "O catálogo Cloudflare mudou. Atualize a consulta e revise os dados.")
+        return state
+
+    @staticmethod
+    def _keepass_entry_changed() -> TunnelError:
+        return TunnelError("keepass_entry_changed", "A entrada KeePass mudou. Valide a entrada novamente antes de continuar.")
 
     @staticmethod
     def _account_vault_error(error: CredentialError) -> TunnelError:
+        if error.code == "entry_changed":
+            return CloudflareWebSetup._keepass_entry_changed()
         if error.code == "secret_already_exists":
             return TunnelError("credential_already_exists", "A entrada KeePass já contém um token diferente. Indique outra entrada.")
         if error.code == "username_conflict":
@@ -764,6 +776,7 @@ class CloudflareWebSetup:
             "vault_not_found": "O cofre associado ao perfil KeePass não foi encontrado.",
             "secret_not_found": "A entrada KeePass selecionada não contém um API Token no campo Senha.",
             "auth_unavailable": "Não foi possível obter a senha mestra no provedor configurado para o KeePass.",
+            "keepass_error": "O KeePassXC recusou o acesso ao cofre. Confira o perfil, o arquivo e a senha mestra configurados.",
             "cli_not_found": "O keepassxc-cli não foi encontrado. Confira a configuração do KeePass da instância.",
             "timeout": "O KeePass excedeu o tempo limite ao acessar o cofre.",
             "vault_busy": "Outra integração está atualizando o cofre KeePass. Tente novamente.",
@@ -773,19 +786,99 @@ class CloudflareWebSetup:
             return TunnelError(error.code, messages[error.code])
         return TunnelError("credential_unavailable", "Não foi possível acessar a entrada KeePass. Confira o perfil e o caminho da credencial.")
 
-    def _account_token(self, entry: dict[str, str], mode: str, token: str) -> str:
-        credentials = self.configuration.credentials
-        reference = (entry["credential_profile"], entry["credential_entry_path"])
+    def _read_account_login(self, reference: dict[str, str]) -> KeePassLogin:
         try:
-            if mode == "existing":
-                token = credentials.resolve(*reference, "password")
-            else:
-                credentials.check_password_destination(*reference, entry["account_id"], token)
+            return self.configuration.credentials.read_login(reference["credential_profile"], reference["credential_entry_path"])
         except CredentialError as error:
             raise self._account_vault_error(error) from None
-        if not isinstance(token, str) or not token or not token.isascii() or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in token):
-            raise TunnelError("invalid_api_token", "O API Token precisa conter uma chave Cloudflare sem espaços.")
-        return token
+
+    @staticmethod
+    def _account_login_usable(login: KeePassLogin) -> bool:
+        return bool(ID.fullmatch(login.username.strip().lower()) and CloudflareWebSetup._account_token_valid(login.password))
+
+    @staticmethod
+    def _account_token_valid(token: str) -> bool:
+        return 0 < len(token) <= 512 and all(33 <= ord(char) < 127 for char in token)
+
+    @staticmethod
+    def _keepass_session_key(payload: dict[str, Any]) -> bytes:
+        key = payload.get("confirmation_key", "")
+        if key == "":
+            raise TunnelError("keepass_validation_required", "Valide a entrada KeePass antes de continuar.")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
+            raise TunnelError("keepass_validation_invalid", "A validação perdeu a validade. Valide a entrada KeePass novamente.")
+        return bytes.fromhex(key)
+
+    @staticmethod
+    def _keepass_fingerprint(key: bytes, login: KeePassLogin) -> str:
+        context = ["onmyoji-cloudflare-keepass-login-v1", str(login.database), login.exists, login.username, login.password]
+        message = json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return hmac.digest(key, message, "sha256").hex()
+
+    def _keepass_signature(self, key: bytes, payload: dict[str, Any], reference: dict[str, str], expires: int, fingerprint: str) -> str:
+        context = ["onmyoji-cloudflare-keepass-validation-v1", str(self.root), payload["revision"], payload["credential_path_mode"],
+                   reference, expires, fingerprint]
+        message = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hmac.digest(key, message, "sha256").hex()
+
+    def _validate_account_keepass(self, payload: dict[str, Any]) -> dict[str, Any]:
+        state = self._account_catalog_state(CloudflareManagementCatalog(self.root), payload)
+        reference = self._account_reference(payload, state)
+        key = self._keepass_session_key(payload)
+        login = self._read_account_login(reference)
+        expires = int(time.time()) + ACCOUNT_KEEPASS_TTL
+        fingerprint = self._keepass_fingerprint(key, login)
+        signature = self._keepass_signature(key, payload, reference, expires, fingerprint)
+        return {"alias": reference["alias"], "credential_entry_path": reference["credential_entry_path"],
+                "has_values": bool(login.username or login.password), "can_reuse": self._account_login_usable(login),
+                "keepass_ticket": f"{expires}.{fingerprint}.{signature}"}
+
+    def _confirmed_keepass_login(self, payload: dict[str, Any], reference: dict[str, str]) -> KeePassLogin:
+        ticket = payload.get("keepass_ticket", "")
+        if ticket == "":
+            raise TunnelError("keepass_validation_required", "Valide a entrada KeePass antes de continuar.")
+        key = self._keepass_session_key(payload)
+        now = int(time.time())
+        match = re.fullmatch(r"(\d{1,12})\.([a-f0-9]{64})\.([a-f0-9]{64})", ticket) if isinstance(ticket, str) else None
+        if not match or not now <= (expires := int(match[1])) <= now + ACCOUNT_KEEPASS_TTL or not hmac.compare_digest(
+                match[3], self._keepass_signature(key, payload, reference, expires, match[2])):
+            raise TunnelError("keepass_validation_invalid", "A validação perdeu a validade ou os dados mudaram. Valide a entrada KeePass novamente.")
+        login = self._read_account_login(reference)
+        if not hmac.compare_digest(match[2], self._keepass_fingerprint(key, login)):
+            raise self._keepass_entry_changed()
+        return login
+
+    def _account_request(self, payload: dict[str, Any], state: dict[str, Any]) -> tuple[dict[str, str], str, str, KeePassLogin]:
+        reference = self._account_reference(payload, state)
+        login = self._confirmed_keepass_login(payload, reference)
+        mode = payload.get("credential_mode")
+        account = _field(payload, "account_id", 32)
+        token = _field(payload, "api_token", 512)
+        if mode == "existing":
+            if account or token:
+                raise TunnelError("invalid_credential_mode", "Use os dados da entrada KeePass ou selecione a substituição.")
+            if not self._account_login_usable(login):
+                raise TunnelError("keepass_credentials_incomplete", "A entrada KeePass precisa de um Account ID e API Token válidos para reutilização.")
+            account, token = login.username, login.password
+        elif mode in ("provided", "replace"):
+            occupied = bool(login.username or login.password)
+            if occupied and mode == "provided":
+                raise TunnelError("keepass_replacement_required", "Confirme se deseja substituir os valores da entrada KeePass.")
+            if not occupied and mode == "replace":
+                raise TunnelError("keepass_invalid_choice", "A entrada KeePass está vazia. Valide-a novamente para informar os dados.")
+            if mode == "replace" and any(
+                    item["credential_profile"] == reference["credential_profile"]
+                    and item["credential_entry_path"].replace("\\", "/").strip("/") == reference["credential_entry_path"]
+                    for item in state["accounts"].values()):
+                raise TunnelError("keepass_entry_in_use", "Outra conta Cloudflare usa essa entrada KeePass. Escolha outra entrada para cadastrar a conta.")
+        else:
+            raise TunnelError("invalid_credential_mode", "Escolha usar as credenciais salvas ou informar novas credenciais.")
+        values = {**reference, "account_id": account}
+        if not self._account_token_valid(token):
+            raise TunnelError("invalid_api_token", "Informe o API Token Cloudflare sem espaços.")
+        if any(token in value for value in values.values()):
+            raise TunnelError("invalid_credential_reference", "Use o API Token somente no campo da chave de autenticação.")
+        return values, mode, token, login
 
     @staticmethod
     def _verify_account(entry: dict[str, str], token: str) -> str:
@@ -793,8 +886,10 @@ class CloudflareWebSetup:
             client = ManagementCloudflareClient(token, timeout=8)
             return client.verify_account_access(entry["account_id"])
         except TunnelError as error:
-            message = _text(str(error).replace(token, "[redigido]"), 620)
-            code = error.code if isinstance(error.code, str) and token not in error.code else "cloudflare_access_failed"
+            account_id = entry["account_id"]
+            redacted = re.sub(re.escape(account_id), "[redigido]", str(error).replace(token, "[redigido]"), flags=re.IGNORECASE)
+            message = _text(redacted, 620)
+            code = error.code if isinstance(error.code, str) and token not in error.code and account_id not in error.code.lower() else "cloudflare_access_failed"
             error_type = AccountRemoteError if error.code in ACCOUNT_REMOTE_ERRORS else TunnelError
             raise error_type(code, message) from None
         except (OSError, RuntimeError, TypeError, ValueError):
@@ -824,22 +919,21 @@ class CloudflareWebSetup:
         return False, sign(now + ACCOUNT_CONFIRMATION_TTL)
 
     def _test_account(self, payload: dict[str, Any]) -> dict[str, Any]:
-        values, mode, token = self._account_request(payload)
         catalog = CloudflareManagementCatalog(self.root)
-        _key, entry = catalog.prepare_new_account(catalog.read(), values)
-        token = self._account_token(entry, mode, token)
+        state = self._account_catalog_state(catalog, payload)
+        values, _, token, _ = self._account_request(payload, state)
+        _key, entry = catalog.prepare_new_account(state, values)
         token_status = self._verify_account(entry, token)
-        return {"alias": entry["alias"], "account_id": entry["account_id"], "authenticated": True, "token_status": token_status}
+        return {"alias": entry["alias"], "authenticated": True, "token_status": token_status}
 
     def _save_new_account(self, payload: dict[str, Any], revision: int) -> dict[str, Any]:
-        values, mode, token = self._account_request(payload)
         catalog = CloudflareManagementCatalog(self.root)
         credential_saved = False
         verified = True
         try:
             with catalog.transaction(revision) as state:
+                values, mode, token, login = self._account_request(payload, state)
                 key, entry = catalog.prepare_new_account(state, values)
-                token = self._account_token(entry, mode, token)
                 confirmed, ticket = self._account_confirmation(payload, entry, mode, token, revision)
                 try:
                     self._verify_account(entry, token)
@@ -849,10 +943,14 @@ class CloudflareWebSetup:
                             raise AccountConfirmationRequired(error, ticket) from None
                         raise
                     verified = False
-                if mode == "provided":
+                if mode == "existing":
+                    if self._read_account_login(entry) != login:
+                        raise self._keepass_entry_changed()
+                else:
                     try:
                         self.configuration.credentials.save_password_with_username(
                             entry["credential_profile"], entry["credential_entry_path"], entry["account_id"], token,
+                            expected=login, replace=mode == "replace",
                         )
                     except CredentialError as error:
                         raise self._account_vault_error(error) from None
@@ -862,9 +960,9 @@ class CloudflareWebSetup:
             if credential_saved and error.code == "catalog_write_failed":
                 raise TunnelError("credential_saved_account_pending",
                                   "A credencial está salva no KeePass, mas a conta não pôde ser cadastrada. "
-                                  "Tente novamente com os mesmos dados e a mesma entrada.") from None
+                                  "Valide novamente a mesma entrada e escolha usar os valores salvos.") from None
             raise
-        return {"alias": key, "account_id": entry["account_id"], "saved": True, "verified": verified}
+        return {"alias": key, "saved": True, "verified": verified}
 
     def _prepare_publication(self) -> dict[str, Any]:
         settings = self.configuration.settings()
@@ -893,6 +991,8 @@ class CloudflareWebSetup:
             return miniapps_status(self)
         if action == "miniapps_bind":
             return miniapps_bind(self, payload)
+        if action == "validate_account_keepass":
+            return self._validate_account_keepass(payload)
         if action == "test_account_credentials":
             return self._test_account(payload)
         if action in CATALOG_FIELDS:

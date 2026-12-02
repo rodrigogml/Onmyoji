@@ -4,20 +4,78 @@ import { showPortalNotification } from './portal-notifications.js';
     const dialogTriggers = new WeakMap();
     const accountConfirmations = new WeakMap();
     const customAccountPaths = new WeakMap();
+    const keepassRequests = new WeakMap();
+    const keepassChoices = new WeakMap();
     const registrationSelector = 'form[data-cloudflare-account-form]';
+    const validateKeepassAction = 'cloudflare:validate_account_keepass';
+    const credentials = ['account_id', 'api_token'];
+    const resetKeepassErrors = new Set([
+        'keepass_validation_required', 'keepass_validation_invalid', 'keepass_entry_changed',
+        'keepass_replacement_required', 'keepass_credentials_incomplete', 'keepass_invalid_choice',
+        'stale_config', 'stale_catalog', 'stale_revision', 'credential_saved_account_pending',
+    ]);
+
+    function normalizeAlias(value) {
+        return value.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    }
 
     function updateRegistration(form) {
-        const alias = form.elements.namedItem('alias').value.trim().toLowerCase();
+        const alias = normalizeAlias(form.elements.namedItem('alias').value);
         const useCustomPath = form.querySelector('[data-cloudflare-account-customize]').checked;
         const path = form.elements.namedItem('credential_entry_path');
         if (!useCustomPath) {
-            if (!path.readOnly) customAccountPaths.set(form, path.value);
+            if (!path.disabled) customAccountPaths.set(form, path.value);
             path.value = form.dataset.cloudflareEntryPathTemplate.replace('{alias}', () => alias || '{alias}');
-        } else if (path.readOnly) {
+        } else if (path.disabled) {
             path.value = customAccountPaths.get(form) ?? path.value;
         }
-        path.readOnly = !useCustomPath;
+        path.disabled = !useCustomPath;
         form.elements.namedItem('credential_path_mode').value = useCustomPath ? 'custom' : 'standard';
+    }
+
+    function keepassReference(form) {
+        return JSON.stringify(['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path', 'revision']
+            .map(name => form.elements.namedItem(name).value));
+    }
+
+    function setCredentialMode(form, mode = '', ticket = '') {
+        const dialog = form.closest('[data-cloudflare-account-dialog]');
+        const editable = mode === 'provided' || mode === 'replace';
+        for (const name of credentials) {
+            const field = form.elements.namedItem(name);
+            field.disabled = !editable;
+            field.value = mode === 'existing' ? '••••••••' : '';
+        }
+        for (const [name, value] of [['credential_mode', mode], ['keepass_ticket', ticket]]) {
+            const field = form.elements.namedItem(name);
+            field.value = value;
+            field.disabled = !mode;
+        }
+        for (const button of dialog.querySelectorAll('[data-cloudflare-account-credential-action]')) {
+            button.disabled = !mode;
+        }
+    }
+
+    function setKeepassChoice(form, validation = null) {
+        const dialog = form.closest('[data-cloudflare-account-dialog]');
+        const pane = dialog.querySelector('[data-cloudflare-account-vault-choice]');
+        const actions = dialog.querySelector('[data-cloudflare-account-actions]');
+        const choiceActions = dialog.querySelector('[data-cloudflare-account-vault-choice-actions]');
+        const existing = choiceActions.querySelector('[data-cloudflare-account-vault-mode="existing"]');
+        if (validation) keepassChoices.set(form, validation);
+        else keepassChoices.delete(form);
+
+        form.hidden = Boolean(validation);
+        actions.hidden = Boolean(validation);
+        pane.hidden = !validation;
+        choiceActions.hidden = !validation;
+        existing.hidden = !validation?.canReuse;
+        existing.disabled = !validation?.canReuse;
+        pane.querySelector('[data-cloudflare-account-vault-choice-message]').hidden = validation?.canReuse !== false;
+        if (validation && dialog.open) {
+            choiceActions.querySelector('[data-cloudflare-account-vault-cancel]').focus({ preventScroll: true });
+        }
     }
 
     function setAccountConfirmation(form, confirmation = null) {
@@ -45,16 +103,75 @@ import { showPortalNotification } from './portal-notifications.js';
 
     function updateRegistrationFromEvent(event) {
         const form = event.target instanceof Element ? event.target.closest(registrationSelector) : null;
-        if (form) updateRegistration(form);
+        if (!form || !event.target.matches('[name="alias"], [name="credential_profile"], [name="credential_entry_path"], [data-cloudflare-account-customize]')) return;
+        updateRegistration(form);
+        keepassRequests.delete(form);
+        setCredentialMode(form);
     }
 
     document.addEventListener('input', updateRegistrationFromEvent);
     document.addEventListener('change', updateRegistrationFromEvent);
 
+    document.addEventListener('submit', (event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.matches(registrationSelector)) return;
+        if (event.submitter?.value === validateKeepassAction && form.getAttribute('aria-busy') !== 'true') {
+            const alias = form.elements.namedItem('alias');
+            alias.value = normalizeAlias(alias.value);
+            updateRegistration(form);
+            for (const name of ['alias', 'credential_profile', 'credential_entry_path']) {
+                if (!form.elements.namedItem(name).reportValidity()) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    return;
+                }
+            }
+            setCredentialMode(form);
+            keepassRequests.set(form, keepassReference(form));
+            return;
+        }
+        if (form.elements.namedItem('keepass_ticket').disabled || form.getAttribute('aria-busy') === 'true') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+
+    document.addEventListener('keydown', (event) => {
+        const field = event.target;
+        if (event.key !== 'Enter' || event.isComposing || !(field instanceof HTMLInputElement)
+            || !credentials.includes(field.name) || !field.form?.matches(registrationSelector)) return;
+        event.preventDefault();
+        const testAccess = field.closest('dialog').querySelector('[value="cloudflare:test_account_credentials"]');
+        if (!testAccess.disabled) field.form.requestSubmit(testAccess);
+    });
+
+    document.addEventListener('cloudflare:account-keepass-validated', (event) => {
+        const form = event.target;
+        const validation = event.detail;
+        if (keepassRequests.get(form) !== keepassReference(form) || !validation?.ticket) {
+            event.preventDefault();
+            return;
+        }
+        keepassRequests.delete(form);
+        form.elements.namedItem('alias').value = validation.alias;
+        form.elements.namedItem('credential_entry_path').value = validation.entryPath;
+        if (validation.hasValues) {
+            setKeepassChoice(form, validation);
+        } else {
+            setCredentialMode(form, 'provided', validation.ticket);
+            form.elements.namedItem('account_id').focus({ preventScroll: true });
+        }
+    }, true);
+
+    document.addEventListener('cloudflare:account-keepass-rejected', (event) => {
+        if (resetKeepassErrors.has(event.detail)) setCredentialMode(event.target);
+    }, true);
+
     document.addEventListener('cloudflare:account-pretest-failed', (event) => {
         const form = event.target;
         const confirmation = event.detail;
         if (form instanceof HTMLFormElement && form.matches(registrationSelector) && form.closest('dialog')?.open &&
+            !form.elements.namedItem('keepass_ticket').disabled &&
             typeof confirmation?.reason === 'string' && typeof confirmation.ticket === 'string' && confirmation.ticket) {
             setAccountConfirmation(form, confirmation);
         }
@@ -62,12 +179,26 @@ import { showPortalNotification } from './portal-notifications.js';
 
     document.addEventListener('click', (event) => {
         const button = event.target instanceof Element
-            ? event.target.closest('[data-cloudflare-account-override-cancel], [data-cloudflare-account-override-submit]')
+            ? event.target.closest('[data-cloudflare-account-override-cancel], [data-cloudflare-account-override-submit], [data-cloudflare-account-vault-mode], [data-cloudflare-account-vault-cancel]')
             : null;
         if (!button) return;
 
         const form = button.closest('[data-cloudflare-account-dialog]').querySelector(registrationSelector);
         if (form.getAttribute('aria-busy') === 'true') return;
+
+        if (button.hasAttribute('data-cloudflare-account-vault-cancel') || button.hasAttribute('data-cloudflare-account-vault-mode')) {
+            const validation = keepassChoices.get(form);
+            const mode = button.dataset.cloudflareAccountVaultMode;
+            setKeepassChoice(form);
+            if (validation && (mode === 'replace' || (mode === 'existing' && validation.canReuse))) {
+                setCredentialMode(form, mode, validation.ticket);
+            }
+            const focus = mode === 'replace' ? form.elements.namedItem('account_id') : mode === 'existing'
+                ? form.closest('dialog').querySelector('[value="cloudflare:test_account_credentials"]')
+                : form.querySelector('#cloudflare-validate-account-keepass');
+            focus?.focus({ preventScroll: true });
+            return;
+        }
 
         const ticket = accountConfirmations.get(form);
         const save = setAccountConfirmation(form);
@@ -86,7 +217,12 @@ import { showPortalNotification } from './portal-notifications.js';
 
     document.addEventListener('cancel', (event) => {
         const form = event.target instanceof HTMLDialogElement ? event.target.querySelector(registrationSelector) : null;
-        if (form && accountConfirmations.has(form)) {
+        if (!form) return;
+        if (keepassChoices.has(form)) {
+            event.preventDefault();
+            setKeepassChoice(form);
+            form.querySelector('#cloudflare-validate-account-keepass')?.focus({ preventScroll: true });
+        } else if (accountConfirmations.has(form)) {
             event.preventDefault();
             setAccountConfirmation(form);
         }
@@ -141,9 +277,12 @@ import { showPortalNotification } from './portal-notifications.js';
             const registration = event.target.querySelector(registrationSelector);
             if (registration) {
                 registration.reset();
-                registration.elements.namedItem('credential_entry_path').readOnly = true;
+                registration.elements.namedItem('credential_entry_path').disabled = true;
                 customAccountPaths.delete(registration);
+                keepassRequests.delete(registration);
                 updateRegistration(registration);
+                setCredentialMode(registration);
+                setKeepassChoice(registration);
                 setAccountConfirmation(registration);
             }
         }

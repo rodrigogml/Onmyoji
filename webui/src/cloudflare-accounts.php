@@ -47,7 +47,12 @@ $renderProfile = static function (string $kind, array $record = []) use (
         <div class="form-fields cloudflare-fields">
             <label class="cloudflare-field">
                 <span>Alias</span>
-                <input name="alias" value="<?= $escape($alias) ?>"<?= $alias === '' ? ' required' : ' readonly' ?> maxlength="64" autocomplete="off" spellcheck="false">
+                <?php if ($alias !== '') : ?>
+                    <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+                    <input value="<?= $escape($alias) ?>" disabled>
+                <?php else : ?>
+                    <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false">
+                <?php endif; ?>
             </label>
             <?php if ($isZone) : ?>
                 <label class="cloudflare-field">
@@ -64,10 +69,13 @@ $renderProfile = static function (string $kind, array $record = []) use (
                     <input name="domain" value="<?= $escape($record['domain'] ?? '') ?>" placeholder="exemplo.com.br" required maxlength="253" autocomplete="off" spellcheck="false">
                 </label>
             <?php endif; ?>
-            <?php $identifier = $isZone ? 'zone_id' : 'account_id'; ?>
             <label class="cloudflare-field">
                 <span><?= $isZone ? 'Zone ID' : 'Account ID' ?></span>
-                <input name="<?= $escape($identifier) ?>" value="<?= $escape($record[$identifier] ?? '') ?>" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
+                <?php if ($isZone) : ?>
+                    <input name="zone_id" value="<?= $escape($record['zone_id'] ?? '') ?>" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
+                <?php else : ?>
+                    <input value="••••••••" disabled>
+                <?php endif; ?>
             </label>
             <?php $renderVaultReference($record, $isZone
                 ? 'Use a entrada do API Token com acesso de leitura da zona e permissões DNS na zona cadastrada.'
@@ -138,20 +146,13 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
             <input type="hidden" name="revision" value="<?= $escape($catalogRevision) ?>">
             <input type="hidden" name="confirm" value="1">
-            <input type="hidden" name="credential_mode" value="provided">
+            <input type="hidden" name="credential_mode" disabled>
             <input type="hidden" name="credential_path_mode" value="standard">
+            <input type="hidden" name="keepass_ticket" disabled>
             <input type="hidden" name="confirmation_ticket" disabled>
-            <label class="cloudflare-field">
-                <span>Alias</span>
-                <input name="alias" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off" spellcheck="false" autofocus>
-            </label>
-            <label class="cloudflare-field">
-                <span>Account ID</span>
-                <input name="account_id" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
-            </label>
             <label class="cloudflare-field cloudflare-field-wide">
-                <span>API Token</span>
-                <input name="api_token" type="password" required maxlength="512" autocomplete="new-password" spellcheck="false">
+                <span>Alias</span>
+                <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false" autofocus>
             </label>
             <label class="cloudflare-field cloudflare-field-wide">
                 <span>Perfil KeePass</span>
@@ -172,9 +173,29 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             <label class="cloudflare-field cloudflare-field-wide">
                 <span>Entrada KeePass</span>
                 <input id="cloudflare-account-entry-path" name="credential_entry_path" value="<?= $escape($accountEntryTemplate) ?>"
-                       required readonly maxlength="512" autocomplete="off" spellcheck="false">
+                       required disabled maxlength="512" autocomplete="off" spellcheck="false">
+            </label>
+            <div class="cloudflare-field-wide cloudflare-account-validate">
+                <button class="primary-button cloudflare-secondary-button" id="cloudflare-validate-account-keepass"
+                        type="submit" name="action" value="cloudflare:validate_account_keepass" formnovalidate
+                        data-portal-pending="Validando a entrada no KeePass…">Validar KeePass</button>
+            </div>
+            <label class="cloudflare-field">
+                <span>Account ID</span>
+                <input name="account_id" required disabled maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="cloudflare-field">
+                <span>API Token</span>
+                <input name="api_token" type="password" required disabled maxlength="512" autocomplete="new-password" spellcheck="false">
             </label>
         </form>
+        <section class="cloudflare-block" data-cloudflare-account-vault-choice hidden
+                 aria-labelledby="cloudflare-account-vault-choice-title">
+            <h3 id="cloudflare-account-vault-choice-title">A entrada KeePass já contém valores</h3>
+            <p class="cloudflare-help" data-cloudflare-account-vault-choice-message hidden>
+                A entrada precisa de um Account ID e um API Token válidos para ser reutilizada.
+            </p>
+        </section>
         <section class="cloudflare-block cloudflare-account-override" data-cloudflare-account-override hidden
                  aria-labelledby="cloudflare-account-override-title">
             <h3 id="cloudflare-account-override-title">Salvar sem validar o acesso?</h3>
@@ -185,9 +206,16 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             <button class="primary-button cloudflare-secondary-button" type="submit" data-portal-close-dialog>Cancelar</button>
         </form>
         <button class="primary-button cloudflare-secondary-button" type="submit" form="cloudflare-account-registration"
-                name="action" value="cloudflare:test_account_credentials" data-portal-pending="Testando acesso à conta…">Testar acesso</button>
+                name="action" value="cloudflare:test_account_credentials" data-cloudflare-account-credential-action
+                data-portal-pending="Testando acesso à conta…" disabled>Testar acesso</button>
         <button class="primary-button" type="submit" form="cloudflare-account-registration"
-                name="action" value="cloudflare:save_account" data-portal-pending="Salvando conta Cloudflare…">Salvar conta</button>
+                name="action" value="cloudflare:save_account" data-cloudflare-account-credential-action
+                data-portal-pending="Salvando conta Cloudflare…" disabled>Salvar conta</button>
+    </footer>
+    <footer class="form-footer" data-cloudflare-account-vault-choice-actions hidden>
+        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-vault-cancel>Voltar</button>
+        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-vault-mode="replace">Substituir credenciais</button>
+        <button class="primary-button" type="button" data-cloudflare-account-vault-mode="existing">Usar valores existentes</button>
     </footer>
     <footer class="form-footer" data-cloudflare-account-override-actions hidden>
         <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-override-cancel>Cancelar</button>

@@ -15,6 +15,11 @@ function isCloudflareAccountConfirmationTicket(mixed $ticket): bool
     return is_string($ticket) && preg_match('/\A[0-9]{1,12}\.[a-f0-9]{64}\z/', $ticket) === 1;
 }
 
+function isCloudflareKeePassTicket(mixed $ticket): bool
+{
+    return is_string($ticket) && preg_match('/\A[0-9]{1,12}(?:\.[a-f0-9]{64}){2}\z/', $ticket) === 1;
+}
+
 /** Seleciona o Python configurado na instância ou o Python-base disponível para diagnóstico. */
 function cloudflarePython(string $root, array $instance): string
 {
@@ -142,7 +147,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
 function submitCloudflare(string $root, string $section, string $action, array $form, ?array &$results): array
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
-    $catalog = ['save_account', 'test_account_credentials', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
+    $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
         'rollback_publication'];
@@ -150,15 +155,16 @@ function submitCloudflare(string $root, string $section, string $action, array $
     if ($action !== 'operation_status' && !in_array($action, $allowed, true)) {
         throw new RuntimeException('Operação indisponível nesta seção.');
     }
-    $accountFields = ['alias', 'account_id', 'credential_profile', 'credential_entry_path', 'credential_mode', 'credential_path_mode', 'api_token'];
+    $accountReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];
+    $accountCredentials = ['account_id', 'credential_mode', 'keepass_ticket', 'api_token'];
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
         'inspect_binary', 'use_binary' => ['path', 'version'],
         'adopt_publication', 'provision', 'rollback_publication', 'apply_route', 'rollback_route' => ['preview_id'],
         'operation_status' => ['operation_id'],
-        'save_account' => ['revision', ...$accountFields],
-        'test_account_credentials' => $accountFields,
+        'validate_account_keepass' => ['revision', ...$accountReference],
+        'save_account', 'test_account_credentials' => ['revision', ...$accountReference, ...$accountCredentials],
         'save_zone' => ['revision', 'alias', 'account', 'zone_id', 'domain', 'credential_profile', 'credential_entry_path'],
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
@@ -177,19 +183,27 @@ function submitCloudflare(string $root, string $section, string $action, array $
         if (!is_string($value) || strlen($value) > 4096 || preg_match('/[\x00-\x1f\x7f]/', $value)) {
             throw new RuntimeException('Dados Cloudflare inválidos.');
         }
-        if ($name === 'api_token' && $value !== '' && ($form['credential_mode'] ?? null) !== 'provided') {
+        if ($name === 'api_token' && $value !== '' && !in_array($form['credential_mode'] ?? null, ['provided', 'replace'], true)) {
             throw new RuntimeException('Selecione a opção de informar um API Token para enviar a credencial.');
+        }
+        if ($name === 'account_id' && in_array($action, ['save_account', 'test_account_credentials'], true)) {
+            if ($value !== '' && ($form['credential_mode'] ?? null) === 'existing') {
+                throw new RuntimeException('O Account ID será obtido do KeePass.');
+            }
+            if ($value === '') {
+                continue;
+            }
         }
         if ($name === 'revision' && in_array($action, $catalog, true)) {
             if (!preg_match('/\A[0-9]{1,14}\z/', $value)) {
                 throw new RuntimeException('Atualize a aba antes de salvar a configuração.');
             }
             $input[$name] = (int) $value;
-        } elseif ($value !== '' || !in_array($name, ['version', 'credential_mode', 'credential_path_mode', 'api_token'], true)) {
+        } elseif ($value !== '' || !in_array($name, ['version', 'credential_mode', 'credential_path_mode', 'keepass_ticket', 'api_token'], true)) {
             $input[$name] = trim($value);
         }
     }
-    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'preview_route', 'operation_status', 'test_account_credentials'], true)) {
+    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'preview_route', 'operation_status', 'validate_account_keepass', 'test_account_credentials'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
         }
@@ -200,13 +214,19 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
 
     $results ??= [];
+    if (in_array($action, ['validate_account_keepass', 'test_account_credentials'], true)
+        || ($action === 'save_account' && isset($input['credential_mode']))) {
+        if ($action !== 'validate_account_keepass' && !isCloudflareKeePassTicket($input['keepass_ticket'] ?? null)) {
+            throw new CloudflareWebException('keepass_validation_required', 'Valide a entrada KeePass antes de continuar.');
+        }
+        $results['_account_confirmation_key'] ??= bin2hex(random_bytes(32));
+        $input['confirmation_key'] = $results['_account_confirmation_key'];
+    }
     if ($action === 'save_account' && isset($input['credential_mode'])) {
         $ticket = $form['confirmation_ticket'] ?? '';
         if ($ticket !== '' && !isCloudflareAccountConfirmationTicket($ticket)) {
             throw new CloudflareWebException('confirmation_invalid', 'A confirmação é inválida. Clique em Salvar conta para testar novamente.');
         }
-        $results['_account_confirmation_key'] ??= bin2hex(random_bytes(32));
-        $input['confirmation_key'] = $results['_account_confirmation_key'];
         if ($ticket !== '') {
             $input['confirmation_ticket'] = $ticket;
         }
@@ -223,6 +243,22 @@ function submitCloudflare(string $root, string $section, string $action, array $
         }
     }
     $response = cloudflareCall($root, readInstance($root), $backendAction, $input);
+    if ($action === 'validate_account_keepass') {
+        $ticket = $response['keepass_ticket'] ?? null;
+        $alias = $response['alias'] ?? null;
+        $entryPath = $response['credential_entry_path'] ?? null;
+        $hasValues = $response['has_values'] ?? null;
+        $canReuse = $response['can_reuse'] ?? null;
+        if (!isCloudflareKeePassTicket($ticket) || !is_string($alias)
+            || !preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/', $alias) || strlen($alias) > 64
+            || !is_string($entryPath) || $entryPath === '' || strlen($entryPath) > 2048
+            || !is_bool($hasValues) || !is_bool($canReuse) || ($canReuse && !$hasValues)) {
+            throw new RuntimeException('O KeePass não confirmou a validação da entrada.');
+        }
+        return ['action' => $action, 'kind' => 'success', 'text' => 'Entrada KeePass validada.',
+            'accountKeepass' => ['ticket' => $ticket, 'alias' => $alias, 'entryPath' => $entryPath,
+                'hasValues' => $hasValues, 'canReuse' => $canReuse]];
+    }
     if ($action === 'test_account_credentials') {
         if (($response['authenticated'] ?? false) !== true) {
             throw new RuntimeException('A Cloudflare não confirmou o acesso a esta conta.');

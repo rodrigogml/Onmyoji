@@ -46,15 +46,22 @@ $renderOriginField = static function (array $record = []) use ($origins, $escape
 
 $renderTunnelForm = static function (array $record = []) use (
     $routeUrl, $catalogRevision, $accounts, $cloudflareForm, $escape
-): void { ?>
-    <form class="cloudflare-action-form" id="cloudflare-tunnel-form-<?= $escape(empty($record['alias']) ? 'new' : 'edit-' . rawurlencode($record['alias'])) ?>"
+): void {
+    $alias = $record['alias'] ?? '';
+    ?>
+    <form class="cloudflare-action-form" id="cloudflare-tunnel-form-<?= $escape($alias === '' ? 'new' : 'edit-' . rawurlencode($alias)) ?>"
           method="post" action="<?= $escape($routeUrl) ?>" data-portal-form>
         <?php $cloudflareForm('save_tunnel', $catalogRevision); ?>
         <input type="hidden" name="confirm" value="1">
         <div class="form-fields cloudflare-fields">
             <label class="cloudflare-field">
                 <span>Alias</span>
-                <input name="alias" value="<?= $escape($record['alias'] ?? '') ?>"<?= empty($record['alias']) ? ' required' : ' readonly' ?> maxlength="64" autocomplete="off" spellcheck="false">
+                <?php if ($alias === '') : ?>
+                    <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false">
+                <?php else : ?>
+                    <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+                    <input value="<?= $escape($alias) ?>" disabled>
+                <?php endif; ?>
             </label>
             <label class="cloudflare-field">
                 <span>Conta</span>
@@ -80,15 +87,22 @@ $renderTunnelForm = static function (array $record = []) use (
     </form>
 <?php };
 
-$renderOriginForm = static function (array $record = []) use ($routeUrl, $catalogRevision, $cloudflareForm, $escape): void { ?>
-    <form class="cloudflare-action-form" id="cloudflare-origin-form-<?= $escape(empty($record['alias']) ? 'new' : 'edit-' . rawurlencode($record['alias'])) ?>"
+$renderOriginForm = static function (array $record = []) use ($routeUrl, $catalogRevision, $cloudflareForm, $escape): void {
+    $alias = $record['alias'] ?? '';
+    ?>
+    <form class="cloudflare-action-form" id="cloudflare-origin-form-<?= $escape($alias === '' ? 'new' : 'edit-' . rawurlencode($alias)) ?>"
           method="post" action="<?= $escape($routeUrl) ?>" data-portal-form>
         <?php $cloudflareForm('save_origin', $catalogRevision); ?>
         <input type="hidden" name="confirm" value="1">
         <div class="form-fields cloudflare-fields">
             <label class="cloudflare-field">
                 <span>Alias</span>
-                <input name="alias" value="<?= $escape($record['alias'] ?? '') ?>"<?= empty($record['alias']) ? ' required' : ' readonly' ?> maxlength="64" autocomplete="off" spellcheck="false">
+                <?php if ($alias === '') : ?>
+                    <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false">
+                <?php else : ?>
+                    <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+                    <input value="<?= $escape($alias) ?>" disabled>
+                <?php endif; ?>
             </label>
             <label class="cloudflare-field">
                 <span>URL da origem</span>

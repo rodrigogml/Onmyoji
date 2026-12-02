@@ -21,7 +21,7 @@ function portalPublicationFragments(string $section, string $action): array
         };
     }
 
-    if ($action === 'test_account_credentials') {
+    if (in_array($action, ['validate_account_keepass', 'test_account_credentials'], true)) {
         return [];
     }
 

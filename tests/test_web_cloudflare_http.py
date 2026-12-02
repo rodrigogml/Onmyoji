@@ -22,11 +22,15 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 ROOT = Path(__file__).resolve().parents[1]
 API_TOKEN = "fixture-cloudflare-token-0123456789abcdef"
 UNVERIFIED_TOKEN = "fixture-cloudflare-denied-0123456789abcdef"
+VAULT_ACCOUNT_ID = "4" * 32
+KEEPASS_TICKET = "1893456000." + "d" * 64 + "." + "e" * 64
 PYTHON_BRIDGE = """
 import hmac
 import json
 from pathlib import Path
+import re
 import sys
+import unicodedata
 
 assert sys.argv[1] == '--home'
 request_path = Path(sys.argv[2]) / 'tmp' / 'request.json'
@@ -53,9 +57,24 @@ else:
         key = request.pop('confirmation_key')
         request['received_session_key'] = len(bytes.fromhex(key)) == 32 and key != 'f' * 64
     request_path.write_text(json.dumps({'action': action, 'data': request}), encoding='utf-8')
-    if action == 'test_account_credentials':
-        result = {'alias': data['alias'], 'account_id': data['account_id'], 'authenticated': True, 'token_status': 'active'}
-    elif action == 'save_account' and data.get('credential_mode') == 'provided':
+    if action == 'validate_account_keepass':
+        assert data['revision'] == 3 + len(accounts) and 'api_token' not in data and 'account_id' not in data
+        plain = ''.join(c for c in unicodedata.normalize('NFKD', data['alias']) if not unicodedata.category(c).startswith('M'))
+        alias = re.sub(r'[^a-z0-9]+', '-', plain.lower()).strip('-')
+        entry_path = data['credential_entry_path'] or 'Shikigami/Serviço/Cloudflare:Conta:' + alias
+        has_values = alias == 'ja-existe'
+        result = {'alias': alias, 'credential_entry_path': entry_path, 'has_values': has_values, 'can_reuse': has_values,
+                  'keepass_ticket': '1893456000.' + 'd' * 64 + '.' + 'e' * 64,
+                  'account_id': '4' * 32, 'api_token': 'value-that-must-never-reach-the-browser'}
+    elif action in {'test_account_credentials', 'save_account'} and data.get('credential_mode'):
+        assert data['revision'] == 3 + len(accounts)
+        assert data.pop('keepass_ticket') == '1893456000.' + 'd' * 64 + '.' + 'e' * 64
+        if data['credential_mode'] == 'existing':
+            assert 'account_id' not in data and 'api_token' not in data
+            data.update(account_id='4' * 32, api_token='fixture-cloudflare-token-0123456789abcdef')
+        if action == 'test_account_credentials':
+            print(json.dumps({'ok': True, 'data': {'authenticated': True, 'account_id': data['account_id'], 'api_token': data['api_token']}}))
+            raise SystemExit
         assert data['confirm'] is True and data['revision'] == 3 + len(accounts)
         key = bytes.fromhex(data.pop('confirmation_key'))
         submitted_ticket = data.pop('confirmation_ticket', '')
@@ -74,6 +93,7 @@ else:
         accounts_path.write_text(json.dumps(accounts), encoding='utf-8')
         result = {'alias': data['alias'], 'account_id': data['account_id'], 'saved': True, 'verified': verified}
     elif action == 'save_account':
+        assert 'account_id' not in data and any(account['alias'] == data['alias'] for account in accounts)
         result = {'alias': data['alias'], 'revision': 4, 'saved': True}
     elif action == 'inspect_publication':
         result = {'operation_id': 'b' * 32, 'operation': 'inspect-publication', 'state': 'running'}
@@ -178,24 +198,39 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                     assert response.headers.get_content_type() == "application/json"
                     return json.load(response)
 
-            reply = post_json(url + "&tab=contas", {**fields, "token": "extra"})
-            assert reply["ok"] and reply["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
-            assert "<!doctype html>" not in reply["markup"]
-            expected = {key: value for key, value in fields.items() if key != "action"} | {"confirm": True, "revision": 3}
-            assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "save_account", "data": expected}
-
             account_url = url + "&tab=contas"
             account = {key: fields[key] for key in ("alias", "account_id", "credential_profile", "credential_entry_path")}
             account["credential_path_mode"] = "custom"
             account["credential_mode"] = "provided"
             validate_account = "test_account_credentials"
+            missing_vault_check = post_json(account_url, {"action": "cloudflare:" + validate_account, "revision": "3",
+                                                          **account, "api_token": API_TOKEN}, expected_status=422)
+            assert missing_vault_check["errorCode"] == "keepass_validation_required"
+            assert not request_path.exists()
+
+            vault_check = post_json(account_url, {"action": "cloudflare:validate_account_keepass", "revision": "3",
+                                                  "alias": " Principal ", "credential_profile": "local", "credential_path_mode": "custom",
+                                                  "credential_entry_path": account["credential_entry_path"],
+                                                  "account_id": account["account_id"], "api_token": API_TOKEN, "token": "extra"})
+            assert vault_check["ok"] and vault_check["fragments"] == [] and not vault_check.get("markup")
+            assert vault_check["accountKeepass"] == {"ticket": KEEPASS_TICKET, "alias": "principal",
+                                                      "entryPath": account["credential_entry_path"], "hasValues": False, "canReuse": False}
+            assert VAULT_ACCOUNT_ID not in json.dumps(vault_check)
+            assert "value-that-must-never-reach-the-browser" not in json.dumps(vault_check)
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "validate_account_keepass",
+                "data": {"revision": 3, "alias": "Principal", "credential_profile": "local", "credential_path_mode": "custom",
+                         "credential_entry_path": account["credential_entry_path"], "received_session_key": True},
+            }
+            account["keepass_ticket"] = vault_check["accountKeepass"]["ticket"]
             checked = post_json(account_url, {"action": "cloudflare:" + validate_account, "revision": "3",
                                               **account, "api_token": API_TOKEN})
             assert checked["ok"] and checked["fragments"] == [] and not checked.get("markup")
             assert checked["message"] == {"kind": "success", "text": "A Cloudflare confirmou o acesso a esta conta."}
             assert API_TOKEN not in json.dumps(checked)
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
-                "action": validate_account, "data": {**account, "received_fixture_token": True},
+                "action": validate_account,
+                "data": {**account, "revision": 3, "received_fixture_token": True, "received_session_key": True},
             }
 
             saved = post_json(account_url, {"action": "cloudflare:save_account", **account, "revision": "3",
@@ -234,15 +269,32 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 serialized = json.dumps(reply)
                 assert "confirmation_key" not in serialized and "f" * 64 not in serialized
                 assert API_TOKEN not in serialized and UNVERIFIED_TOKEN not in serialized
+
+            existing = {"alias": "Já Existe", "revision": "5", "credential_profile": "local", "credential_path_mode": "standard"}
+            existing_check = post_json(account_url, {"action": "cloudflare:validate_account_keepass", **existing})
+            assert existing_check["accountKeepass"] == {"ticket": KEEPASS_TICKET, "alias": "ja-existe",
+                                                         "entryPath": "Shikigami/Serviço/Cloudflare:Conta:ja-existe",
+                                                         "hasValues": True, "canReuse": True}
+            existing |= {"alias": "ja-existe", "credential_mode": "existing", "keepass_ticket": KEEPASS_TICKET,
+                         "credential_entry_path": existing_check["accountKeepass"]["entryPath"]}
+            checked = post_json(account_url, {"action": "cloudflare:" + validate_account, **existing})
+            assert checked["ok"]
+            request = json.loads(request_path.read_text(encoding="utf-8"))["data"]
+            assert "account_id" not in request and "received_fixture_token" not in request
+            reused = post_json(account_url, {"action": "cloudflare:save_account", **existing, "confirm": "1"})
+            assert reused["ok"] and reused["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert all(VAULT_ACCOUNT_ID not in json.dumps(result) and API_TOKEN not in json.dumps(result) for result in (existing_check, checked, reused))
+
             with browser.open(account_url, timeout=5) as response:
                 markup = response.read().decode("utf-8")
-                assert API_TOKEN not in markup and UNVERIFIED_TOKEN not in markup
+                assert all(value not in markup for value in (API_TOKEN, UNVERIFIED_TOKEN, VAULT_ACCOUNT_ID))
 
             diagnostic = post_json(url, {"action": "cloudflare:diagnose_executable", "revision": ""})
             assert diagnostic["fragments"] == ["cloudflare-notice", "cloudflare-executable-diagnostic"]
             assert "cloudflared fixture" in diagnostic["markup"]
 
-            with browser.open(url + "&tab=contas", urllib.parse.urlencode({**fields, "csrf": parser.token}).encode(), timeout=5) as response:
+            edit = {key: value for key, value in fields.items() if key != "account_id"} | {"revision": "6"}
+            with browser.open(account_url, urllib.parse.urlencode({**edit, "csrf": parser.token}).encode(), timeout=5) as response:
                 assert response.url.endswith("section=cloudflare&tab=contas")
 
             mini_apps = f"http://{address}/?section=mini-apps"

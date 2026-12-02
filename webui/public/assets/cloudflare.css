@@ -179,16 +179,19 @@
 }
 
 .cloudflare-account-add {
-    display: grid;
-    justify-content: start;
-    justify-items: start;
     border-top: 1px solid var(--border);
 }
 
 .cloudflare-account-add h3 {
     margin: 0;
+    margin-inline-end: auto;
     font-size: 0.925rem;
     font-weight: 620;
+}
+
+.cloudflare-account-validate {
+    display: flex;
+    justify-content: flex-end;
 }
 
 [data-cloudflare-account-dialog] :is(.form-fields, .form-footer)[hidden] {
@@ -199,8 +202,11 @@
     color: var(--gold);
 }
 
-[data-cloudflare-account-form] input[readonly] {
+.cloudflare-field :is(input, select):disabled {
+    border-color: var(--border);
+    background: var(--surface);
     color: var(--muted);
+    cursor: default;
 }
 
 .cloudflare-help {
@@ -287,7 +293,7 @@
     background: var(--gold-deep);
 }
 
-.cloudflare-panel button:disabled {
+:is(.cloudflare-panel, .cloudflare-dialog) button:disabled {
     border-color: var(--border-strong);
     background: var(--field);
     color: var(--muted);

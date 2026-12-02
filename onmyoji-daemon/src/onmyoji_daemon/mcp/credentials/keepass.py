@@ -9,6 +9,7 @@ notes diretamente no KDBX criptografado, sem tokens na linha de comando.
 from __future__ import annotations
 
 import ctypes
+from dataclasses import dataclass
 import hmac
 import importlib.util
 import json
@@ -28,6 +29,16 @@ class CredentialError(ValueError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
+
+
+@dataclass(frozen=True, repr=False)
+class KeePassLogin:
+    """Retrato interno do usuário e da senha em um destino do KeePass."""
+
+    database: Path
+    exists: bool
+    username: str = ""
+    password: str = ""
 
 
 def mcp_credentials_path(onmyoji_root: Path) -> Path:
@@ -180,22 +191,34 @@ class KeePassCredentialResolver:
 
     def check_password_destination(self, profile_name: str, entry_path: str, username: str, token: str) -> None:
         """Confirma que a entrada aceita uma senha nova e o usuário informado."""
+        self._check_password_destination(self.read_login(profile_name, entry_path), username, token)
+
+    def read_login(self, profile_name: str, entry_path: str) -> KeePassLogin:
+        """Lê o par e distingue uma entrada ausente de uma entrada vazia.
+
+        O retorno é exclusivo para validação interna. Falhas de acesso,
+        incluindo raízes proibidas, lançam ``CredentialError``.
+        """
         profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
         requested_entry = _require_string(entry_path, "invalid_entry", "Entrada de credencial inválida.")
         defaults, profile, vault = self._settings(profile_id)
         self._require_allowed_entry(profile, requested_entry)
+        _, database, _ = self._command_settings(vault, defaults)
         password = self._master_password(profile)
         try:
-            self._password_destination(vault, defaults, requested_entry, password, username, token)
+            return self._login(vault, defaults, requested_entry, password, Path(database).resolve())
         finally:
             del password
 
-    def save_password_with_username(self, profile_name: str, entry_path: str, username: str, token: str) -> None:
-        """Grava usuário e senha juntos, preservando credenciais ou usuários ocupados.
+    def save_password_with_username(self, profile_name: str, entry_path: str, username: str, token: str, *,
+                                    expected: KeePassLogin | None = None, replace: bool = False) -> None:
+        """Grava usuário e senha juntos e revalida o destino sob o lock do cofre.
 
-        Revalida o destino antes de gravar. Um par já salvo e idêntico admite
-        nova tentativa sem escrita. Outra senha lança ``secret_already_exists``
-        e um usuário diferente lança ``username_conflict``.
+        Um par idêntico admite nova tentativa sem escrita. A substituição de
+        valores exige o retrato autorizado em ``expected`` e ``replace=True``.
+        Um retrato divergente lança ``entry_changed``. Sem autorização, um
+        usuário ou senha diferente lança ``username_conflict`` ou
+        ``secret_already_exists``.
         """
         from .encrypted import database_lock
 
@@ -206,15 +229,22 @@ class KeePassCredentialResolver:
         defaults, profile, vault = self._settings(profile_id)
         self._require_allowed_entry(profile, requested_entry)
         _, database, _ = self._command_settings(vault, defaults)
+        database = Path(database).resolve()
         password = self._master_password(profile)
         try:
-            with database_lock(Path(database).resolve()):
-                exists, unchanged = self._password_destination(vault, defaults, requested_entry, password, user, secret)
+            with database_lock(database):
+                current = self._login(vault, defaults, requested_entry, password, database)
+                if expected is not None and current != expected:
+                    raise CredentialError("entry_changed", "A entrada KeePass mudou desde a validação.")
+                if expected is not None and replace:
+                    unchanged = self._same_login(current, user, secret)
+                else:
+                    unchanged = self._check_password_destination(current, user, secret)
                 if unchanged:
                     return
-                if not exists:
+                if not current.exists:
                     self._ensure_parent_groups(vault, defaults, requested_entry, password)
-                action = "edit" if exists else "add"
+                action = "edit" if current.exists else "add"
                 self._run_write_command(vault, defaults, [action, "-q", "__DATABASE__", requested_entry, "--username", user, "--password-prompt"],
                                         password, secret + "\n", modified_database=True)
         except OSError as error:
@@ -223,10 +253,10 @@ class KeePassCredentialResolver:
             del password
             del secret
 
-    def _password_destination(self, vault: dict[str, Any], defaults: dict[str, Any], entry_path: str,
-                              password: str, username: str, token: str) -> tuple[bool, bool]:
+    def _login(self, vault: dict[str, Any], defaults: dict[str, Any], entry_path: str, password: str,
+               database: Path) -> KeePassLogin:
         if not self._entry_exists(vault, defaults, entry_path, password):
-            return False, False
+            return KeePassLogin(database, False)
 
         def optional_field(field: str) -> str:
             try:
@@ -236,15 +266,20 @@ class KeePassCredentialResolver:
                     raise
                 return ""
 
-        current_username = optional_field("username")
-        if current_username and current_username.casefold() != username.casefold():
+        return KeePassLogin(database, True, optional_field("username"), optional_field("password"))
+
+    @staticmethod
+    def _same_login(current: KeePassLogin, username: str, token: str) -> bool:
+        return current.username == username and hmac.compare_digest(current.password.encode("utf-8"), token.encode("utf-8"))
+
+    def _check_password_destination(self, current: KeePassLogin, username: str, token: str) -> bool:
+        if current.username and current.username.casefold() != username.casefold():
             raise CredentialError("username_conflict", "A entrada KeePass tem um usuário diferente do informado.")
-        current_token = optional_field("password")
-        if current_token:
-            if current_username == username and hmac.compare_digest(current_token.encode("utf-8"), token.encode("utf-8")):
-                return True, True
+        if current.password:
+            if self._same_login(current, username, token):
+                return True
             raise CredentialError("secret_already_exists", "A entrada KeePass já contém uma credencial.")
-        return True, False
+        return False
 
     def save_field(self, profile_name: str, entry_path: str, field: str, value: str, *, replace: bool = True) -> bool:
         """Cria ou substitui um campo padrão de uma entrada permitida."""
