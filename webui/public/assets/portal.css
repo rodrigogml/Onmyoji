@@ -2,6 +2,36 @@
     display: contents;
 }
 
+#portal-view[hidden] {
+    display: none;
+}
+
+[data-portal-section-loading]:not(:empty) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    min-block-size: 15rem;
+    min-block-size: min(20rem, 55dvh);
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+[data-portal-section-loading]:not(:empty)::before {
+    content: '';
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    border: 2px solid var(--border-strong);
+    border-block-start-color: var(--gold);
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    [data-portal-section-loading]:not(:empty)::before {
+        animation: update-spin 0.8s linear infinite;
+    }
+}
+
 [data-portal-form][aria-busy="true"] button[type="submit"] {
     cursor: progress;
     opacity: 0.75;

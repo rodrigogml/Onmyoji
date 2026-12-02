@@ -9,5 +9,6 @@
 ## Painéis e ações
 
 - Alinhe à direita, por padrão, os botões do rodapé dos painéis e dos diálogos. Preserve esse alinhamento em telas estreitas e deixe os botões quebrarem em mais de uma linha quando necessário.
-- Use as ações AJAX do portal. Mostre o andamento durante a requisição e atualize os blocos afetados pela resposta.
-- Mostre avisos, erros e resultados de ações por meio das notificações do portal. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.
+- Use as ações AJAX do portal e atualize os blocos afetados pela resposta.
+- Ao carregar uma seção, mostre o indicador no corpo da página e mantenha o menu disponível. Quando um painel carregar ou atualizar dados de forma independente, coloque o indicador dentro do próprio painel. Retire o indicador quando a requisição terminar.
+- Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.

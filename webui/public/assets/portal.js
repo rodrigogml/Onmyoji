@@ -11,6 +11,10 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
+    const sectionLoading = document.createElement('div');
+    sectionLoading.setAttribute('data-portal-section-loading', '');
+    sectionLoading.setAttribute('role', 'status');
+    main.prepend(sectionLoading);
     let chatView = null;
     let navigation;
     let running = false;
@@ -109,31 +113,50 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         }
     }
 
+    function finishNavigation(controller) {
+        if (navigation !== controller) return;
+        navigation = null;
+        sectionLoading.textContent = '';
+        const view = document.getElementById('portal-view');
+        if (view) {
+            view.hidden = false;
+            view.removeAttribute('aria-busy');
+        }
+        schedulePoll();
+    }
+
     async function navigate(url, push) {
         navigation?.abort();
-        const previousSection = currentSection();
+        const view = document.getElementById('portal-view');
+        const previousSection = view.dataset.portalView;
         const navigationFeedback = { key: 'navigation', retry: () => navigate(url, push) };
         notify(null, navigationFeedback);
         const controller = new AbortController();
         navigation = controller;
-        main.setAttribute('aria-busy', 'true');
+        view.setAttribute('aria-busy', 'true');
         clearTimeout(pollTimer);
-        const loading = setTimeout(() => notify({ kind: 'pending', text: 'Carregando seção…' }, { key: 'navigation' }), 180);
+        const loading = setTimeout(() => {
+            if (navigation !== controller) return;
+            view.hidden = true;
+            sectionLoading.textContent = 'Carregando seção…';
+        }, 180);
         try {
             const reply = await fetchPortal(url, { signal: controller.signal });
-            clearTimeout(loading);
             if (navigation !== controller) return;
             if (!reply.ok || !reply.navigation || !reply.markup) {
-                notify(reply.message ?? { kind: 'error', text: 'Não foi possível carregar esta seção.' }, navigationFeedback);
+                notify({ kind: 'error', text: reply.message?.text || 'Não foi possível carregar esta seção.' }, navigationFeedback);
                 return;
             }
             const parsed = new DOMParser().parseFromString(reply.markup, 'text/html');
-            const view = document.getElementById('portal-view');
             const existingChat = reply.chat && chatView?.dataset.portalChat === reply.chat ? chatView : null;
             const next = existingChat || parsed.getElementById('portal-view');
             if (!next || next.dataset.portalView !== reply.section) throw new Error('invalid_portal_view');
             if (view.dataset.portalChat) chatView = view;
-            if (next !== view) view.replaceWith(next);
+            if (next !== view) {
+                view.replaceWith(next);
+                view.hidden = false;
+                view.removeAttribute('aria-busy');
+            }
             const busyButton = busyButtonId && document.getElementById(busyButtonId);
             if (busyButton) setButtonBusy(busyButton, true);
             if (next.dataset.portalChat) chatView = next;
@@ -162,11 +185,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             }
         } finally {
             clearTimeout(loading);
-            if (navigation === controller) {
-                navigation = null;
-                main.removeAttribute('aria-busy');
-                schedulePoll();
-            }
+            finishNavigation(controller);
         }
     }
 
@@ -423,7 +442,14 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     window.addEventListener('popstate', () => {
         const url = new URL(location.href);
         if ((url.searchParams.get('section') || 'visao-geral') !== currentSection()) void navigate(url, false);
-        else { syncTabs(); schedulePoll(); }
+        else {
+            if (navigation) {
+                navigation.abort();
+                finishNavigation(navigation);
+            }
+            syncTabs();
+            schedulePoll();
+        }
     });
     document.addEventListener('visibilitychange', schedulePoll);
     syncTabs();

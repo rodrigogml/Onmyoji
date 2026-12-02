@@ -289,9 +289,68 @@ PORTAL_CHECK = r"""
         throw new Error('A instalação recarregou o portal ou apresentou operações fora do bloco.');
     }
 
-    await evaluate("window.originalDrawer = document.querySelector('#settings-drawer'); document.querySelector('#settings-drawer a[href=\"?section=skills\"]').click()");
+    await evaluate(`(() => {
+        for (const notice of document.querySelectorAll('#portal-notifications [data-portal-notification-close]')) notice.click();
+        window.originalDrawer = document.querySelector('#settings-drawer');
+        window.sectionRequests = {};
+        const originalFetch = window.fetch.bind(window);
+        window.restoreSectionFetch = () => { window.fetch = originalFetch; };
+        window.fetch = (url, options) => {
+            const section = new URL(url, location.href).searchParams.get('section');
+            if (options?.method === 'POST' || !['visao-geral', 'skills'].includes(section)) return originalFetch(url, options);
+            return new Promise((resolve, reject) => {
+                (window.sectionRequests[section] ??= []).push({
+                    signal: options.signal,
+                    complete: async () => resolve(await originalFetch(url, {...options, signal:undefined})),
+                    fail: () => reject(new TypeError('Falha de rede simulada.')),
+                });
+            });
+        };
+        window.originalDrawer.querySelector('a[href="?section=visao-geral"]').click();
+    })()`);
+    const sectionLoading = "document.querySelector('#main-content > [data-portal-section-loading]')";
+    const sectionLoadingActive = `${sectionLoading}?.textContent.trim()`;
+    await waitFor(`${sectionLoadingActive} && document.querySelector('#portal-view[aria-busy=true]')`,
+        'A navegação lenta não indicou o carregamento no corpo da página.');
+    const skillsPoint = await evaluate(`(() => {
+        const loading = ${sectionLoading};
+        if (loading.getBoundingClientRect().height <= 0 || getComputedStyle(document.getElementById('portal-view')).display !== 'none') {
+            throw new Error('O indicador deve ocupar o corpo enquanto a seção anterior fica oculta.');
+        }
+        if (!(loading.matches('[role=status]') || loading.querySelector('[role=status]'))
+            || document.querySelector('#portal-notifications [data-portal-notification=info]')) {
+            throw new Error('O carregamento deve ser anunciado no corpo sem notificação informativa.');
+        }
+        const link = window.originalDrawer.querySelector('a[href="?section=skills"]');
+        link.scrollIntoView({block: 'nearest'});
+        const {left, top, width, height} = link.getBoundingClientRect();
+        const point = {x: left + width / 2, y: top + height / 2};
+        if (!link.contains(document.elementFromPoint(point.x, point.y))) throw new Error('O carregamento cobriu o menu.');
+        return point;
+    })()`);
+    await command('Input.dispatchMouseEvent', {type:'mousePressed', ...skillsPoint, button:'left', clickCount:1});
+    await command('Input.dispatchMouseEvent', {type:'mouseReleased', ...skillsPoint, button:'left', clickCount:1});
+    await waitFor("window.sectionRequests['visao-geral'][0].signal.aborted && window.sectionRequests.skills?.length === 1",
+        'O menu não iniciou outra navegação durante o carregamento.');
+    await evaluate(`(async () => {
+        await window.sectionRequests['visao-geral'][0].complete();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    await waitFor(`${sectionLoadingActive} && document.querySelector('#portal-view[data-portal-view=cloudflare][aria-busy=true]')`,
+        'Uma resposta de seção cancelada interferiu no carregamento atual.');
+    await evaluate("window.sectionRequests.skills[0].fail()");
+    await waitFor(`!(${sectionLoadingActive}) && document.querySelector('#portal-view[data-portal-view=cloudflare]:not([hidden]):not([aria-busy=true])')`,
+        'A falha deixou o carregamento ativo ou ocultou a seção atual.');
+    await waitFor(hasNotification('error', 'Não foi possível carregar esta seção'), 'A falha de navegação não apareceu como erro.');
+    await evaluate("document.querySelector('#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])').click()");
+    await waitFor("window.sectionRequests.skills.length === 2", 'A notificação de erro não permitiu repetir a navegação.');
+    await evaluate("window.sectionRequests.skills[1].complete()");
     await waitFor("location.search === '?section=skills' && document.querySelector('input[value=\"skill:fixture\"]')", 'A navegação não abriu a página de Skills.');
-    if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('A navegação recriou o portal.');
+    await evaluate('window.restoreSectionFetch()');
+    if (!await evaluate(`!(${sectionLoadingActive}) && !document.querySelector('#portal-view[aria-busy=true]')
+        && window.testPageInstance === 'portal' && window.originalDrawer.isConnected`)) {
+        throw new Error('A navegação recriou o portal ou manteve o carregamento ativo após o sucesso.');
+    }
     await evaluate("const skill = document.querySelector('input[value=\"skill:fixture\"]').form; window.oldSkillRevision = skill.elements.revision.value; skill.elements.enabled.click(); skill.requestSubmit()");
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success]')?.textContent.includes('Estado de publicação da skill salvo')", 'O salvamento de Skills não retornou confirmação.');
     if (!await evaluate("window.testPageInstance === 'portal' && document.querySelector('input[value=\"skill:fixture\"]').form.elements.enabled.checked")) {
