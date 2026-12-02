@@ -116,6 +116,15 @@ USAGE_CHECK = r"""
     })()`});
     await command('Page.navigate', {url:base + '/?section=visao-geral'});
     await waitFor("window.usageRequests === 1 && document.querySelector('[data-codex-usage-retry]:not([hidden]):enabled')", 'O card não ofereceu nova tentativa.');
+    if (!await evaluate(`(() => {
+        const header = document.querySelector('[data-codex-usage] .panel-header');
+        const menuIcon = document.querySelector('#settings-drawer a[href="?section=codex"] svg');
+        const title = header.querySelector('h2');
+        const shortcut = header.querySelector('a.codex-usage-shortcut');
+        return title.textContent.trim() === 'Codex' && header.querySelector('svg').isEqualNode(menuIcon)
+            && shortcut?.getAttribute('aria-label') === 'Abrir configurações do Codex CLI'
+            && shortcut.getBoundingClientRect().left > title.getBoundingClientRect().right;
+    })()`)) throw Error('O título, o ícone ou o atalho do card Codex não correspondem ao menu.');
     await evaluate("document.querySelector('[data-codex-usage-retry]').click()");
     await waitFor("window.usageRequests === 2 && document.querySelector('[data-codex-usage-body][aria-busy=true]')", 'A consulta em andamento não apareceu no card.');
     await waitFor("window.usageRequests === 3 && document.querySelector('[data-codex-usage-retry]:enabled')"
@@ -137,6 +146,9 @@ USAGE_CHECK = r"""
         const bounds = document.querySelector('[data-codex-usage]').getBoundingClientRect();
         return bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
     })()`)) throw Error('O card ultrapassa a largura da tela em 320 px.');
+    await evaluate("document.querySelector('a.codex-usage-shortcut').click()");
+    await waitFor("document.querySelector('[data-portal-view=codex] h1')?.textContent.trim() === 'Codex CLI'"
+        + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
 """
 
 

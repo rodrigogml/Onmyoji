@@ -536,6 +536,21 @@ svg {
     font-weight: 580;
 }
 
+.codex-usage-shortcut {
+    display: grid;
+    flex: 0 0 2.25rem;
+    place-items: center;
+    height: 2.25rem;
+    margin-inline-start: auto;
+    border: 1px solid transparent;
+    border-radius: var(--button-radius);
+}
+
+.codex-usage-shortcut:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+}
+
 .codex-usage-body {
     padding: 0.95rem clamp(0.95rem, 1.65vw, 1.65rem);
 }

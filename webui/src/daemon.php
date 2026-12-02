@@ -2,6 +2,47 @@
 
 declare(strict_types=1);
 
+/** Mostra a versão confirmada pelo daemon e o vínculo do seu PID ao gestor de serviços. */
+function readDaemonRuntime(string $root): string
+{
+    try {
+        $endpoint = resolveOnmyojiPath($root, 'state/daemon/runtime/endpoint.json');
+        if ($endpoint === null || !is_file($endpoint)) {
+            $configuration = resolveOnmyojiPath($root, 'configs/daemon/daemon.toml');
+            return $configuration !== null && is_file($configuration) ? 'Sem resposta' : 'Não instalado';
+        }
+
+        $script = resolveOnmyojiPath($root, 'webui/daemon_status.py');
+        $expected = realpath($root) . DIRECTORY_SEPARATOR . 'webui' . DIRECTORY_SEPARATOR . 'daemon_status.py';
+        if ($script === null || !is_file($script) || !updateSamePath($script, $expected)) {
+            return 'Indisponível';
+        }
+        $python = updateWindowsPython($root);
+        $result = updateProcess($root, [$python, '-B', '-I', '-X', 'utf8', $script], 3);
+        $runtime = $result['code'] === 0 ? json_decode($result['stdout'], true, 4) : null;
+    } catch (RuntimeException) {
+        return 'Indisponível';
+    }
+
+    if (($runtime['running'] ?? null) === false) {
+        return 'Sem resposta';
+    }
+    if (($runtime['running'] ?? null) !== true) {
+        return 'Indisponível';
+    }
+
+    $mode = match ($runtime['mode'] ?? null) {
+        'service' => 'Serviço',
+        'process' => 'Processo',
+        default => 'Modo indisponível',
+    };
+    $version = $runtime['version'] ?? null;
+    $version = is_string($version) && preg_match('/\A\d{4}\.\d{2}\.\d{2}\.\d+\z/', $version) === 1
+        ? $version : 'versão indisponível';
+
+    return "$mode · $version";
+}
+
 /** Consulta somente o estado dos serviços e descarta logs, credenciais e dados de processo. */
 function readDaemon(string $root): array
 {

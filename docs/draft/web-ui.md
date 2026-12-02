@@ -5,7 +5,7 @@ A Web UI será um configurador em PHP e CSS para a instância do Shikigami. Ela 
 ## Primeira entrega
 
 - Código em `webui/` na raiz do Onmyōji. O servidor de desenvolvimento do PHP CLI serve somente o diretório `webui/public`. [Servidor de desenvolvimento do PHP](https://www.php.net/manual/en/features.commandline.webserver.php)
-- Visão da instalação com identidade do Shikigami, workspace, modo do runtime Python e estado da configuração local. Quando o daemon estiver acessível, o diagnóstico consulta `list-services` no RPC local e mostra apenas o estado dos serviços. A interface carrega também quando o daemon está indisponível.
+- A Visão geral mostra o modo de execução e a versão informada pelo daemon ativo. A seção **Daemon** consulta `list-services` no RPC local e mostra o estado dos serviços. A interface carrega também quando o daemon está indisponível.
 - Visão do Codex com os valores registrados localmente, incluindo executável, modelo, esforço de raciocínio, sandbox, política de aprovação e diretórios adicionais. As verificações de login, catálogo e modelo integram a fase 2.
 - Lista de skills da instância e controles para habilitar e desabilitar a publicação das skills já registradas. A sincronização ocorre no próximo lançamento que atualiza as skills do workspace.
 - **Atualização do sistema**, disponível no cabeçalho e em **Configurações › Manutenção**. A tela mostra a versão instalada, a versão do upstream e os commits pendentes.
@@ -22,7 +22,9 @@ Na raiz da instância, execute `python -B webui/start.py` ou, no PowerShell, `.\
 
 O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de **Conversas** e as seções de **Configurações**. Nas telas de configuração do desktop, o menu começa aberto e o navegador guarda a preferência de exibição. Em telas estreitas, o menu desliza da esquerda sobre a página e pode ser fechado pelo botão no painel, pela área externa ou pela tecla Esc.
 
-Em **Visão geral**, o card **Uso do Codex** consulta a franquia da conta da instância pelo Gateway e pelo App Server. Ele mostra o consumo e a próxima renovação de cada janela no fuso do navegador, além do número de reinícios extras disponíveis quando informado pelo Codex. O dado é lido após a abertura da página e não consome créditos nem cria turnos. A consulta requer o Gateway, o App Server e a conta administrativa do painel.
+Em **Visão geral**, o card **Daemon** identifica se a instância roda como serviço ou processo e exibe a versão reportada pelo daemon que está respondendo. Assim, a tela mostra qual versão está ativa mesmo depois de o Git receber uma atualização e antes do reinício.
+
+O card **Codex** consulta a franquia da conta da instância pelo Gateway e pelo App Server. Ele mostra o consumo e a próxima renovação de cada janela no fuso do navegador, além do número de reinícios extras disponíveis quando informado pelo Codex. A seta no título abre a configuração do **Codex CLI**. A consulta começa após a abertura da página e não consome créditos nem cria turnos. Ela requer o Gateway, o App Server e a conta administrativa do painel.
 
 ### Experimentar Conversas
 

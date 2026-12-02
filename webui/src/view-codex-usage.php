@@ -5,8 +5,12 @@ declare(strict_types=1);
 ?>
 <section class="panel" data-codex-usage aria-labelledby="codex-usage-title">
     <header class="panel-header">
-        <?= $icon('activity') ?>
-        <h2 id="codex-usage-title" tabindex="-1">Uso do Codex</h2>
+        <?= $icon($sections['codex']['icon']) ?>
+        <h2 id="codex-usage-title" tabindex="-1">Codex</h2>
+        <a class="codex-usage-shortcut" href="<?= $escape($sectionUrl('codex')) ?>"
+           aria-label="Abrir configurações do Codex CLI" title="Abrir configurações do Codex CLI">
+            <?= $icon('arrow-right') ?>
+        </a>
     </header>
     <div class="codex-usage-body" data-codex-usage-body>
         <p class="codex-usage-status" data-codex-usage-status role="status">Consultando limites do Codex…</p>

@@ -34,6 +34,7 @@ $icon = static function (string $name): string {
         'alert' => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
         'error' => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
         'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
+        'arrow-right' => '<path d="M4 12h15m-6-6 6 6-6 6"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
         default => '<path d="m12 3.5 9 5-9 5-9-5 9-5Zm-8.8 8.6 8.8 5 8.8-5m-17.6 4 8.8 5 8.8-5"/>',

@@ -270,11 +270,6 @@ $headerUpdate = isset($update['recovery'])
             : ['label' => 'Verificar atualização', 'kind' => 'pending'],
         default => ['label' => 'Consulta indisponível', 'kind' => 'error'],
     };
-$installation = match (true) {
-    isset($instance['error']) => 'Verificar configuração',
-    $instance['installed'] => 'Instância instalada',
-    default => 'Instalação pendente',
-};
 $details = [];
 $forms = [];
 $summary = [];
@@ -285,19 +280,7 @@ $enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex',
 
 switch ($section) {
     case 'visao-geral':
-        $daemon = readDaemon($root);
-        $skillState = readSkills($root);
-        $summary = [
-            ['label' => 'Instância', 'value' => $installation, 'icon' => 'instance'],
-            ['label' => 'Daemon', 'value' => $daemon['status'], 'icon' => 'activity'],
-            ['label' => 'Skills registradas', 'value' => isset($skillState['error']) ? 'Indisponível' : (string) count($skillState['skills']), 'icon' => 'skills'],
-        ];
-        $details = [
-            ['label' => 'Identidade', 'value' => $workspaceTitle],
-            ['label' => 'Workspace', 'value' => $instance['workspace'] ?: 'Não configurado'],
-            ['label' => 'Modelo Codex', 'value' => $instance['model'] ?: 'Não configurado'],
-            ['label' => 'Runtime Python', 'value' => $instance['pythonMode'] ?: 'Não configurado'],
-        ];
+        $summary = [['label' => 'Daemon', 'value' => readDaemonRuntime($root), 'icon' => 'activity']];
         if (isset($instance['error'])) {
             $message ??= ['kind' => 'error', 'text' => $instance['error']];
         }

@@ -245,8 +245,15 @@ def daemon_reachable(root: Path) -> bool:
 
 def _daemon_identity(root: Path) -> dict | None:
     """Lê a identidade de inicialização sem confundir PID com uma nova execução."""
-    info = _read_json(process_path(root))
-    if str(info.get("root")) != str(root.resolve()) or not info.get("instance"): return None
+    try:
+        directory = root.resolve()
+        path = process_path(directory).resolve(strict=True)
+        if not path.is_relative_to(directory) or not path.is_file():
+            return None
+    except (OSError, RuntimeError):
+        return None
+    info = _read_json(path)
+    if str(info.get("root")) != str(directory) or not info.get("instance"): return None
     try:
         if int(info.get("pid", 0)) <= 0: return None
     except (TypeError, ValueError): return None

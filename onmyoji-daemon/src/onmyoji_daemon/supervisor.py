@@ -434,5 +434,21 @@ class Supervisor:
 
 
 def endpoint(onmyoji_root: Path) -> tuple[str, int, str]:
-    values = json.loads((daemon_runtime_path(onmyoji_root) / "endpoint.json").read_text(encoding="utf-8"))
-    return str(values["host"]), int(values["port"]), str(values["token"])
+    """Lê a publicação local antes de autorizar o envio de uma credencial RPC."""
+    root = onmyoji_root.resolve()
+    path = (daemon_runtime_path(root) / "endpoint.json").resolve(strict=True)
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError("O endpoint RPC não pertence à instância.")
+    with path.open("rb") as stream:
+        raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("O endpoint RPC excede o limite de leitura.")
+    values = json.loads(raw.decode("utf-8"))
+    if not isinstance(values, dict) or values.get("host") != "127.0.0.1":
+        raise ValueError("O endpoint RPC do daemon exige o endereço local 127.0.0.1.")
+    port, token = values.get("port"), values.get("token")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("A porta do endpoint RPC é inválida.")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        raise ValueError("A credencial do endpoint RPC é inválida.")
+    return "127.0.0.1", port, token
