@@ -254,7 +254,7 @@
 }
 
 .chat-thread-row {
-    --chat-thread-menu-size: 2.75rem;
+    --chat-thread-menu-size: 2rem;
     position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--chat-thread-menu-size);
@@ -562,7 +562,8 @@
 
 .chat-icon-button.chat-thread-menu-toggle {
     width: var(--chat-thread-menu-size);
-    min-height: var(--chat-thread-menu-size);
+    min-width: 0;
+    min-height: 2.75rem;
     border-color: transparent;
     background: transparent;
 }
