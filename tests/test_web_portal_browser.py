@@ -82,22 +82,29 @@ elif action in {'test_zone_credentials', 'save_zone'}:
     if action == 'test_zone_credentials' and 'domain' not in data:
         assert data.keys() == {'revision', 'alias'} and data['alias'] == zones[0]['alias']
         domain = zones[0]['domain']
+        source = zones[0]['credential_source']
+        path = zones[0].get('credential_entry_path')
     else:
         domain = data['domain'].lower().removesuffix('.')
         assert domain == 'zona.exemplo.test' and data['zone_id'] == '6' * 32
         assert data['account'] == 'equipe-nova'
         account = next(record for record in accounts if record['alias'] == data['account'])
         assert data.get('alias', '') == (key if zones else '')
-        if data['credential_path_mode'] == 'standard':
-            assert 'credential_entry_path' not in data
-            path = zone_entry_path.format(domain=domain)
+        source = data['credential_source']
+        if source == 'account':
+            assert not {'credential_profile', 'credential_path_mode', 'credential_entry_path'} & data.keys()
+            profile, path = account['credential_profile'], account['credential_entry_path']
         else:
-            assert data['credential_path_mode'] == 'custom'
-            path = data['credential_entry_path']
-            assert path in {'/Equipe/Cloudflare:Zona customizada', '/Equipe/Cloudflare:Acesso negado',
-                            '/Equipe/Cloudflare:Entrada ausente', account['credential_entry_path']}
-        expected_profile = account['credential_profile'] if path == account['credential_entry_path'] else 'local'
-        assert data['credential_profile'] == expected_profile
+            assert source == 'zone' and data['credential_profile'] == 'local'
+            profile = data['credential_profile']
+            if data['credential_path_mode'] == 'standard':
+                assert 'credential_entry_path' not in data
+                path = zone_entry_path.format(domain=domain)
+            else:
+                assert data['credential_path_mode'] == 'custom'
+                path = data['credential_entry_path']
+                assert path in {'/Equipe/Cloudflare:Zona customizada', '/Equipe/Cloudflare:Acesso negado',
+                                '/Equipe/Cloudflare:Entrada ausente'}
     if action == 'test_zone_credentials':
         assert 'confirm' not in data
         if 'domain' in data and path == '/Equipe/Cloudflare:Entrada ausente':
@@ -106,14 +113,16 @@ elif action in {'test_zone_credentials', 'save_zone'}:
                       'se o token autorizar a leitura da zona e do DNS.')
             print(json.dumps({'ok': False, 'error': {'code': 'credential_entry_not_found', 'message': reason}}))
             raise SystemExit
-        result = {'authenticated': True, 'dns_read': True, 'domain': domain}
+        result = {'authenticated': True, 'dns_read': True, 'domain': domain, 'credential_source': source}
     else:
         assert data['confirm'] is True
         if path == '/Equipe/Cloudflare:Acesso negado':
             print(json.dumps({'ok': False, 'error': {'code': 'zone_access_denied', 'message': 'Acesso de teste à zona negado.'}}))
             raise SystemExit
-        record = {name: data[name] for name in ('account', 'zone_id', 'credential_profile')}
-        zones[:] = [record | {'alias': key, 'domain': domain, 'credential_entry_path': path}]
+        record = {'alias': key, 'domain': domain, 'account': data['account'], 'zone_id': data['zone_id'], 'credential_source': source}
+        if source == 'zone':
+            record.update(credential_profile=profile, credential_entry_path=path)
+        zones[:] = [record]
         write_catalog()
         result = {'saved': True, 'revision': catalog['revision']}
 elif action == 'delete_zone':
@@ -255,7 +264,8 @@ PORTAL_CHECK = r"""
         }
         if (action === 'cloudflare:delete_zone') zoneDeletions.push([fields.get('alias'), fields.get('revision'), fields.get('confirm')]);
         if (action === 'cloudflare:test_zone_credentials' || action === 'cloudflare:save_zone') {
-            zoneCredentialActions.push([action, fields.get('credential_profile'), fields.get('credential_path_mode'), fields.get('credential_entry_path')]);
+            zoneCredentialActions.push([action, fields.get('credential_source'), fields.get('credential_profile'),
+                fields.get('credential_path_mode'), fields.get('credential_entry_path')]);
         }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
@@ -842,11 +852,12 @@ PORTAL_CHECK = r"""
     const editZone = '#cloudflare-zone-edit-zona-exemplo-test';
     const editZoneDialog = '#cloudflare-edit-zone-dialog-zona-exemplo-test';
     const customizeZonePath = ' [data-cloudflare-customize-entry-path]';
-    const useZoneAccountEntry = ' [data-cloudflare-zone-use-account-entry]';
+    const specificZoneToken = ' [data-cloudflare-zone-specific-token]';
+    const zoneCredentialFields = '[data-cloudflare-zone-credential-fields]';
     const zonePath = 'Shikigami/Serviço/Cloudflare:Zona:zona.exemplo.test';
     const customZonePath = '/Equipe/Cloudflare:Zona customizada';
-    const zoneAccountPath = 'Equipe/Operações/Cloudflare:TokenDeTúneis';
     const zonesTestResult = 'A Cloudflare confirmou a zona na conta e a leitura dos registros DNS.';
+    const accountZoneTestResult = 'Zona e leitura de DNS confirmadas com o token da conta.';
     const zoneTestButton = dialog => dialog + ' button[value="cloudflare:test_zone_credentials"]';
     const zoneSaveButton = dialog => dialog + ' button[value="cloudflare:save_zone"]';
     const fillZone = (selector, values) => evaluate(`(() => {
@@ -857,16 +868,37 @@ PORTAL_CHECK = r"""
             field.dispatchEvent(new Event('input', {bubbles: true}));
         }
     })()`);
+    const usesAccountSource = selector => `(() => {
+        const form = document.querySelector(${JSON.stringify(selector)});
+        const data = new FormData(form);
+        const fields = form.querySelector('${zoneCredentialFields}');
+        return !form.querySelector('${specificZoneToken.trim()}').checked && fields.hidden && fields.disabled
+            && data.get('credential_source') === 'account'
+            && ['credential_profile', 'credential_entry_path', 'credential_path_mode'].every(key => !data.has(key));
+    })()`;
+    const zoneDialogFits = selector => `(() => {
+        const dialog = document.querySelector(${JSON.stringify(selector)});
+        const box = dialog.getBoundingClientRect();
+        return box.left >= -1 && box.right <= innerWidth + 1
+            && [...dialog.querySelectorAll('footer button')].every(button => {
+                const edge = button.getBoundingClientRect();
+                return edge.width > 0 && edge.left >= box.left - 1 && edge.right <= box.right + 1;
+            });
+    })()`;
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 700, deviceScaleFactor: 1, mobile: true});
     await click('#cloudflare-include-zone');
     await waitFor(`document.querySelector('${newZoneDialog}[open]')`, 'Incluir zona não abriu o diálogo.');
     if (!await evaluate(`document.querySelector('${newZone} input:not([type=hidden])').name === 'domain'
         && !document.querySelector('${newZone}').elements.namedItem('alias')
-        && document.querySelector('${newZone + useZoneAccountEntry}').disabled`)) {
-        throw new Error('Incluir zona deve iniciar pelo domínio e não pedir um alias.');
+        && ${usesAccountSource(newZone)} && ${zoneDialogFits(newZoneDialog)}`)) {
+        throw new Error('Incluir zona no celular deve começar pelo domínio e usar apenas a credencial da conta por padrão.');
     }
+    await click(newZone + specificZoneToken);
     await fillZone(newZone, { domain: 'Rascunho.Exemplo.Test.' });
-    await waitFor(`document.querySelector('${newZone}').elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Zona:rascunho.exemplo.test'`,
-        'Digitar o domínio não atualizou a entrada sugerida antes de salvar.');
+    await waitFor(`!document.querySelector('${newZone} ${zoneCredentialFields}').hidden
+        && !document.querySelector('${newZone} ${zoneCredentialFields}').disabled
+        && document.querySelector('${newZone}').elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Zona:rascunho.exemplo.test'
+        && ${zoneDialogFits(newZoneDialog)}`, 'O token específico no celular não habilitou a sugestão de entrada ao digitar.');
     await click(newZone + customizeZonePath);
     const initialZoneRevision = await evaluate(`document.querySelector('${newZone}').elements.revision.value`);
     const refreshedZoneRevision = String(Number(initialZoneRevision) + 1);
@@ -879,23 +911,30 @@ PORTAL_CHECK = r"""
         const form = document.querySelector('${newZone}');
         return form.elements.domain.value === '' && form.elements.credential_entry_path.disabled
             && form.elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Zona:{domain}'
-            && form.elements.revision.value === '${refreshedZoneRevision}';
+            && form.elements.revision.value === '${refreshedZoneRevision}' && ${usesAccountSource(newZone)};
     })()`, 'Reabrir a inclusão deve limpar o rascunho com a revisão atual do catálogo.');
     await fillZone(newZone, { domain: 'ZONA.Exemplo.Test.', account: 'equipe-nova',
-        zone_id: '6'.repeat(32), credential_profile: 'local', revision: initialZoneRevision });
+        zone_id: '6'.repeat(32), revision: initialZoneRevision });
     const usesZoneDefault = selector => `(() => {
         const form = document.querySelector(${JSON.stringify(selector)});
         return form.elements.credential_entry_path.disabled
             && form.elements.credential_entry_path.value === '${zonePath}'
+            && form.elements.credential_source.value === 'zone'
             && form.elements.credential_path_mode.value === 'standard'
             && !form.querySelector('${customizeZonePath.trim()}').checked
-            && !new FormData(form).has('credential_entry_path');
+            && !new FormData(form).has('credential_entry_path')
+            && new FormData(form).get('credential_profile') === 'local';
     })()`;
-    if (!await evaluate(`${usesZoneDefault(newZone)} && document.querySelector('${newZone}').elements.domain.value === 'ZONA.Exemplo.Test.'
-        && document.querySelector('${newZone}').elements.credential_profile.value === 'local'
-        && !document.querySelector('${newZone + useZoneAccountEntry}').disabled`)) {
-        throw new Error('Selecionar a conta deve habilitar o atalho e manter o domínio e o caminho padrão.');
-    }
+    await evaluate(`window.draftZoneForm = document.querySelector('${newZone}')`);
+    await click(zoneTestButton(newZoneDialog));
+    await waitFor(hasNotification('success', accountZoneTestResult, newZoneDialog + '[open] [data-portal-notifications]'),
+        'Testar a zona antes de salvar não usou a conta selecionada.');
+    if (!await evaluate(`window.draftZoneForm.isConnected && window.draftZoneForm.elements.domain.value === 'ZONA.Exemplo.Test.'
+        && ${usesAccountSource(newZone)}`)) throw new Error('Testar com a conta descartou o domínio ou mudou a origem.');
+
+    await click(newZone + specificZoneToken);
+    await fillZone(newZone, { credential_profile: 'local' });
+    if (!await evaluate(usesZoneDefault(newZone))) throw new Error('Ativar token específico não mostrou a entrada padrão por domínio.');
     await click(newZone + customizeZonePath);
     await fillZone(newZone, { credential_entry_path: customZonePath });
     await click(newZone + customizeZonePath);
@@ -905,14 +944,14 @@ PORTAL_CHECK = r"""
         throw new Error('Alternar Personalizar entrada descartou o rascunho do caminho.');
     }
     await click(newZone + customizeZonePath);
-    await evaluate(`window.draftZoneForm = document.querySelector('${newZone}')`);
     await click(zoneTestButton(newZoneDialog));
     await waitFor(hasNotification('success', zonesTestResult, newZoneDialog + '[open] [data-portal-notifications]'),
-        'Testar a inclusão de zona não confirmou o acesso dentro do diálogo.');
+        'Testar a inclusão com token específico não confirmou o acesso dentro do diálogo.');
     if (!await evaluate(`window.draftZoneForm.isConnected && window.draftZoneForm.elements.domain.value === 'ZONA.Exemplo.Test.'
         && ${usesZoneDefault(newZone)}`)) throw new Error('Testar a zona substituiu o rascunho.');
+    await click(newZone + specificZoneToken);
     await click(zoneSaveButton(newZoneDialog));
-    await waitFor(`!document.querySelector('${newZoneDialog}[open]') && document.querySelector('${editZone}') && ${usesZoneDefault(editZone)}
+    await waitFor(`!document.querySelector('${newZoneDialog}[open]') && document.querySelector('${editZone}') && ${usesAccountSource(editZone)}
         && document.activeElement.id === 'cloudflare-include-zone'`, 'Salvar a zona não atualizou a lista e devolveu o foco.');
 
     const zoneRow = '#cloudflare-zone-record-zona-exemplo-test';
@@ -920,11 +959,15 @@ PORTAL_CHECK = r"""
         throw new Error('A lista de zonas não começou pelo domínio cadastrado.');
     }
     await click('#cloudflare-test-zone-zona-exemplo-test');
-    await waitFor(hasNotification('success', zonesTestResult), 'Testar a zona na lista não confirmou a leitura do DNS.');
+    await waitFor(hasNotification('success', accountZoneTestResult), 'Testar a zona na lista não confirmou a leitura do DNS com a conta da zona salva.');
 
+    await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
     await click('#cloudflare-edit-zone-zona-exemplo-test');
-    await waitFor(`document.querySelector('${editZoneDialog}[open]')`, 'Editar zona não abriu o diálogo.');
+    await waitFor(`document.querySelector('${editZoneDialog}[open]') && ${usesAccountSource(editZone)} && ${zoneDialogFits(editZoneDialog)}`,
+        'Editar zona no desktop não conservou o token da conta como origem salva.');
     await evaluate(`window.savedZoneForm = document.querySelector('${editZone}')`);
+    await click(editZone + specificZoneToken);
+    await fillZone(editZone, { credential_profile: 'local' });
     await click(editZone + customizeZonePath);
     await fillZone(editZone, { credential_entry_path: '/Equipe/Cloudflare:Acesso negado' });
     await click(zoneSaveButton(editZoneDialog));
@@ -953,33 +996,44 @@ PORTAL_CHECK = r"""
     await click(zoneSaveButton(editZoneDialog));
     await waitFor(`!document.querySelector('${editZoneDialog}[open]') && !window.savedZoneForm.isConnected && (() => {
         const form = document.querySelector('${editZone}');
-        return form.elements.alias.value === 'zona-exemplo-test' && form.elements.credential_path_mode.value === 'custom'
+        return form.elements.alias.value === 'zona-exemplo-test' && form.elements.credential_source.value === 'zone'
+            && form.elements.credential_path_mode.value === 'custom' && !form.querySelector('${zoneCredentialFields}').hidden
             && !form.elements.credential_entry_path.disabled && form.elements.credential_entry_path.value === '${customZonePath}'
             && form.querySelector('${customizeZonePath.trim()}').checked && window.testPageInstance === 'portal'
             && document.activeElement.id === 'cloudflare-edit-zone-zona-exemplo-test';
     })()`, 'Editar uma zona perdeu o alias ou o caminho personalizado após o salvamento AJAX.');
 
-    await click('#cloudflare-edit-zone-zona-exemplo-test');
-    await waitFor(`document.querySelector('${editZoneDialog}[open]')`, 'A zona não reabriu para reutilizar a referência da conta.');
-    await click(editZone + useZoneAccountEntry);
-    const reusesZoneAccount = `(() => {
+    const usesSavedSpecificToken = `(() => {
         const form = document.querySelector('${editZone}');
-        return form.elements.credential_profile.value === 'equipe' && form.elements.credential_path_mode.value === 'custom'
-            && !form.elements.credential_entry_path.disabled && form.elements.credential_entry_path.value === '${zoneAccountPath}'
-            && form.querySelector('${customizeZonePath.trim()}').checked;
+        return form.elements.credential_source.value === 'zone' && form.elements.credential_profile.value === 'local'
+            && form.elements.credential_path_mode.value === 'custom' && form.elements.credential_entry_path.value === '${customZonePath}'
+            && form.querySelector('${specificZoneToken.trim()}').checked && !form.querySelector('${zoneCredentialFields}').disabled;
     })()`;
-    if (!await evaluate(reusesZoneAccount)) throw new Error('Usar entrada da conta não copiou perfil e caminho como referência personalizada.');
+    await click('#cloudflare-test-zone-zona-exemplo-test');
+    await waitFor(hasNotification('success', zonesTestResult), 'Testar na lista não usou o token específico salvo.');
+    await click('#cloudflare-edit-zone-zona-exemplo-test');
+    await waitFor(`document.querySelector('${editZoneDialog}[open]') && ${usesSavedSpecificToken} && ${zoneDialogFits(editZoneDialog)}`,
+        'A zona não reabriu no desktop com a entrada específica salva.');
+    await click(editZone + specificZoneToken);
+    if (!await evaluate(usesAccountSource(editZone))) throw new Error('Voltar para o token da conta ainda enviaria os controles específicos.');
+    await click(editZoneDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${editZoneDialog}[open]')`, 'Cancelar não fechou a edição da fonte do token.');
+    await click('#cloudflare-edit-zone-zona-exemplo-test');
+    await waitFor(`document.querySelector('${editZoneDialog}[open]') && ${usesSavedSpecificToken}`,
+        'Cancelar a edição não recuperou o token específico que estava salvo.');
+    await click(editZone + specificZoneToken);
     await click(zoneTestButton(editZoneDialog));
-    await waitFor(hasNotification('success', zonesTestResult, zoneNotices), 'Não foi possível testar a zona usando a referência da conta.');
-    if (!await evaluate(reusesZoneAccount)) throw new Error('O teste da referência da conta descartou o caminho personalizado.');
+    await waitFor(hasNotification('success', accountZoneTestResult, zoneNotices), 'Não foi possível testar a troca para o token da conta.');
     await click(zoneSaveButton(editZoneDialog));
-    await waitFor(`!document.querySelector('${editZoneDialog}[open]') && ${reusesZoneAccount}`,
-        'Salvar zona não associou a referência escolhida da conta.');
-    const reuseRequests = zoneCredentialActions.filter(([, , , path]) => path === zoneAccountPath);
-    if (JSON.stringify(reuseRequests) !== JSON.stringify([
-        ['cloudflare:test_zone_credentials', 'equipe', 'custom', zoneAccountPath],
-        ['cloudflare:save_zone', 'equipe', 'custom', zoneAccountPath],
-    ])) throw new Error('Testar e Salvar devem enviar a mesma referência explícita da conta.');
+    await waitFor(`!document.querySelector('${editZoneDialog}[open]') && ${usesAccountSource(editZone)}`,
+        'Salvar zona não manteve o token da conta como fonte após a edição.');
+    const accountRequests = zoneCredentialActions.filter(([, source]) => source === 'account');
+    const specificRequests = zoneCredentialActions.filter(([, , , , path]) => path === customZonePath);
+    if (accountRequests.length !== 4 || accountRequests.some(([, , profile, mode, path]) => profile || mode || path)
+        || JSON.stringify(specificRequests) !== JSON.stringify([
+            ['cloudflare:test_zone_credentials', 'zone', 'local', 'custom', customZonePath],
+            ['cloudflare:save_zone', 'zone', 'local', 'custom', customZonePath],
+        ])) throw new Error('Testar e salvar devem transmitir a fonte atual e somente os dados ativos da credencial.');
 
     const deleteZoneTrigger = '#cloudflare-delete-zone-zona-exemplo-test';
     const deleteZoneDialog = '#cloudflare-delete-zone-dialog-zona-exemplo-test';

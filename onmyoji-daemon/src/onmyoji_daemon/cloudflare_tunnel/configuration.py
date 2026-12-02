@@ -209,8 +209,7 @@ class TunnelConfiguration:
                 raise TunnelError("invalid_credential_reference", "O vínculo ao catálogo exige uma referência KeePass de DNS completa.")
             if merged.get("publication_scope", "gateway") not in {"gateway", "mini-apps"}:
                 raise TunnelError("invalid_publication_scope", "Escopo de publicação do Gateway inválido.")
-            if catalog_state is not None:
-                self._validate_catalog_binding(catalog_state, previous, merged)
+            bound = self._validate_catalog_binding(catalog_state, previous, merged) if catalog_state is not None else None
             if any(key in values and merged[key] != previous.get(key) for key in ("account_id", "zone_id", "hostname", "tunnel_id")):
                 # Um ID preservado não comprova que a nova origem já foi aplicada.
                 for key in ("provisioned_gateway_url", "provisioned_ca_file"):
@@ -228,9 +227,15 @@ class TunnelConfiguration:
             if validate_credentials:
                 try:
                     references = [(merged["credential_profile"], merged["credential_entry_path"])]
-                    if dns_profile:
+                    # A entrada padrão legada pode exigir uma consulta de ausência no cofre.
+                    from .management.catalog import legacy_zone_uses_standard_entry
+                    legacy_dns = bool(bound and legacy_zone_uses_standard_entry(self.root, bound[0]))
+                    if dns_profile and not legacy_dns:
                         references.append((dns_profile, dns_entry))
                     available = all(self.credentials.password_exists(profile, entry) for profile, entry in dict.fromkeys(references))
+                    if available and legacy_dns and bound is not None:
+                        from .management.remote import zone_api_token
+                        zone_api_token(self.root, self.credentials, *bound)
                 except CredentialError as error:
                     raise TunnelError("credential_unavailable", "Não foi possível validar a referência KeePass do Tunnel.") from error
                 if not available:
@@ -239,23 +244,23 @@ class TunnelConfiguration:
             return merged
 
     @staticmethod
-    def _validate_catalog_binding(state: dict[str, Any], previous: dict[str, Any], settings: dict[str, Any]) -> None:
+    def _validate_catalog_binding(state: dict[str, Any], previous: dict[str, Any], settings: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Confirma a associação do catálogo ao gravar sob o lock de escrita."""
-        from .management.catalog import CloudflareManagementCatalog, within_zone
+        from .management.catalog import CloudflareManagementCatalog, zone_credential_reference
 
         zone_alias, hostname = settings["catalog_zone_alias"], settings["hostname"]
-        zone = CloudflareManagementCatalog.require(state, "zones", zone_alias)
-        account = CloudflareManagementCatalog.require(state, "accounts", zone["account"])
-        expected = {"account_id": account["account_id"], "zone_id": zone["zone_id"],
-                    "credential_profile": account["credential_profile"], "credential_entry_path": account["credential_entry_path"],
-                    "dns_credential_profile": zone["credential_profile"], "dns_credential_entry_path": zone["credential_entry_path"]}
-        if any(settings[key] != value for key, value in expected.items()) or not within_zone(hostname, zone["domain"]):
+        zone, account = CloudflareManagementCatalog.bound_zone(state, settings)
+        dns_reference = zone_credential_reference(zone, account)
+        expected = {"credential_profile": account["credential_profile"], "credential_entry_path": account["credential_entry_path"],
+                    "dns_credential_profile": dns_reference["credential_profile"], "dns_credential_entry_path": dns_reference["credential_entry_path"]}
+        if any(settings[key] != value for key, value in expected.items()):
             raise TunnelError("stale_catalog", "A conta ou zona do catálogo mudou. Revise o vínculo antes de salvar.")
         definition = TunnelDefinition(*(settings[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name")))
         TunnelConfiguration._check_catalog_ownership(state, definition)
         registered = state["hostnames"].get(hostname)
         if (registered and registered["zone"] != zone_alias) or (not registered and previous.get("hostname") != hostname):
             raise TunnelError("hostname_not_registered", "Cadastre este hostname na zona selecionada antes de vinculá-lo.")
+        return zone, account
 
     def check_catalog_ownership(self, definition: TunnelDefinition) -> None:
         """Valida a reserva do Gateway antes de acessar um túnel remoto."""

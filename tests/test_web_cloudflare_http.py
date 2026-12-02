@@ -114,7 +114,8 @@ else:
             error = {'code': 'credential_entry_not_found', 'message': 'A entrada KeePass da zona não foi encontrada.'}
             print(json.dumps({'ok': False, 'error': error}))
             raise SystemExit
-        result = {'authenticated': True, 'dns_read': True, 'api_token': 'value-that-must-never-reach-the-browser'}
+        result = {'authenticated': True, 'dns_read': True, 'credential_source': data.get('credential_source'),
+                  'api_token': 'value-that-must-never-reach-the-browser'}
     elif action == 'delete_zone':
         assert data == {'alias': 'portal_interno', 'revision': catalog_revision, 'confirm': True}
         result = {'deleted': True}
@@ -356,6 +357,22 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
 
             zone = {"action": "cloudflare:save_zone", "revision": "6", "confirm": "1",
                     "account": "principal", "zone_id": "5" * 32, "domain": "interno.exemplo.test", "credential_profile": "local"}
+            account_zone = zone | {"credential_source": "account", "credential_path_mode": "custom",
+                                   "credential_entry_path": "caminho/forjado", "api_token": API_TOKEN}
+            account_zone_fields = {key: account_zone[key] for key in ("account", "zone_id", "domain", "credential_source")}
+            account_zone_fields["revision"] = 6
+            draft_zone = post_json(account_url, account_zone | {"action": "cloudflare:test_zone_credentials"})
+            assert draft_zone["ok"] and draft_zone["fragments"] == []
+            assert draft_zone["message"]["text"] == "Zona e leitura de DNS confirmadas com o token da conta."
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "test_zone_credentials", "data": account_zone_fields,
+            }
+            saved_using_account = post_json(account_url, account_zone)
+            assert saved_using_account["ok"] and "cloudflare-contas" in saved_using_account["fragments"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "save_zone", "data": account_zone_fields | {"confirm": True},
+            }
+
             standard_zone = post_json(account_url, zone | {"credential_path_mode": "standard", "credential_entry_path": "caminho/forjado"})
             assert standard_zone["ok"] and "cloudflare-contas" in standard_zone["fragments"]
             forwarded_zone = {key: zone[key] for key in ("account", "zone_id", "domain", "credential_profile")}
@@ -365,10 +382,12 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             }
 
             custom_path = "Equipe/Cloudflare:Zona particular"
-            edited_zone = zone | {"alias": "portal_interno", "credential_path_mode": "custom", "credential_entry_path": custom_path}
+            edited_zone = zone | {"alias": "portal_interno", "credential_source": "zone",
+                                  "credential_path_mode": "custom", "credential_entry_path": custom_path}
             custom_zone = post_json(account_url, edited_zone)
             assert custom_zone["ok"]
-            custom_reference = {"alias": "portal_interno", "credential_path_mode": "custom", "credential_entry_path": custom_path}
+            custom_reference = {"alias": "portal_interno", "credential_source": "zone",
+                                "credential_path_mode": "custom", "credential_entry_path": custom_path}
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "save_zone", "data": forwarded_zone | custom_reference,
             }
@@ -388,7 +407,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "action": zone_test_action, "data": {"revision": 6, "alias": "portal_interno"},
             }
             absent_zone_entry = post_json(account_url, zone | {
-                "action": "cloudflare:" + zone_test_action, "credential_path_mode": "standard",
+                "action": "cloudflare:" + zone_test_action, "credential_source": "zone", "credential_path_mode": "standard",
             }, expected_status=422)
             assert not absent_zone_entry["ok"]
             assert absent_zone_entry["errorCode"] == "credential_entry_not_found"

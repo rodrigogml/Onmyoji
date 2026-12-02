@@ -15,7 +15,6 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..instance import identity
 from ..mcp.configuration import McpConfiguration, McpConfigurationError
 from ..mcp.credentials import CredentialError, KeePassEntryRemoval, KeePassLogin
 from ..publication_diagnostics import diagnose
@@ -27,8 +26,8 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import CloudflareManagementCatalog, alias, dns_name, field
-from .management.remote import ManagementCloudflareClient
+from .management.catalog import CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
+from .management.remote import ManagementCloudflareClient, zone_api_token
 from .recovery import publication_backup_files
 from .web_miniapps import miniapps_bind, miniapps_status
 
@@ -36,7 +35,7 @@ from .web_miniapps import miniapps_bind, miniapps_status
 CONFIG_FIELDS = ("account_id", "zone_id", "hostname", "credential_profile", "credential_entry_path")
 CATALOG_FIELDS = {
     "save_account": ("alias", "account_id", "credential_profile", "credential_entry_path"),
-    "save_zone": ("alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path"),
+    "save_zone": ("alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path", "credential_source"),
     "save_hostname": ("hostname", "zone"),
     "save_origin": ("alias", "url"),
     "save_tunnel": ("alias", "account", "name", "tunnel_id"),
@@ -369,7 +368,7 @@ class CloudflareWebSetup:
         return _text(f"{identity or 'Shikigami'}/Serviço/CloudflareTunnel:APIToken")
 
     def _keepass_entry_path(self, entry_kind: str, entry_alias: str) -> str:
-        return f"{identity(self.root)}/Serviço/Cloudflare:{entry_kind}:{entry_alias}"
+        return cloudflare_keepass_entry_path(self.root, entry_kind, entry_alias)
 
     def _install_directory(self) -> Path:
         return cloudflared_bin_path(self.root)
@@ -725,10 +724,10 @@ class CloudflareWebSetup:
                 return self._save_new_account(payload, revision)
             key = CloudflareManagementCatalog(self.root).save_existing_account(payload, revision)
             return {"alias": key, "saved": True}
-        if action == "save_zone" and "credential_path_mode" in payload:
+        if action == "save_zone" and {"credential_path_mode", "credential_source"}.intersection(payload):
             catalog = CloudflareManagementCatalog(self.root)
             state = self._catalog_state_at_revision(catalog, payload)
-            zone = self._zone_catalog_entry(catalog, state, payload)
+            zone = catalog.prepare_web_zone(state, self._zone_form_params(payload))
             payload = {**zone, "revision": revision, "confirm": True}
         try:
             service = self._service("cloudflare-management")
@@ -746,10 +745,11 @@ class CloudflareWebSetup:
         key = CloudflareManagementCatalog.assert_new_account_alias(state, payload)
         return {"alias": key, **self._reference_for_entry_mode(payload, "Conta", key)}
 
-    def _zone_catalog_entry(self, catalog: CloudflareManagementCatalog, state: dict[str, Any], payload: dict[str, Any]) -> dict[str, str]:
+    def _zone_form_params(self, payload: dict[str, Any]) -> dict[str, Any]:
         domain = dns_name(field(payload, "domain", 254))
-        reference = self._reference_for_entry_mode(payload, "Zona", domain, literal_custom_path=True)
-        return catalog.prepare_web_zone(state, {**payload, **reference, "domain": domain})
+        if "credential_path_mode" in payload and payload.get("credential_source") in (None, "zone"):
+            payload = {**payload, **self._reference_for_entry_mode(payload, "Zona", domain, literal_custom_path=True)}
+        return {**payload, "domain": domain}
 
     def _reference_for_entry_mode(self, payload: dict[str, Any], entry_kind: str, entry_alias: str, *,
                                   literal_custom_path: bool = False) -> dict[str, str]:
@@ -970,31 +970,16 @@ class CloudflareWebSetup:
         if payload.keys() <= {"alias", "revision"}:
             zone = catalog.require(state, "zones", alias(payload, "alias"))
         else:
-            zone = self._zone_catalog_entry(catalog, state, payload)
+            zone = catalog.zone_definition(state, self._zone_form_params({"credential_source": "zone", **payload}))
         account = catalog.require(state, "accounts", alias(zone, "account"))
         account_id = _field(account, "account_id", 32).lower()
         zone_id = _field(zone, "zone_id", 32).lower()
         if not ID.fullmatch(account_id) or not ID.fullmatch(zone_id):
             raise TunnelError("invalid_definition", "Confira o Account ID e o Zone ID cadastrados na Cloudflare.")
         domain = dns_name(field(zone, "domain", 254))
-        reference = catalog.credential_reference(zone)
-        try:
-            token = self.configuration.credentials.resolve(reference["credential_profile"], reference["credential_entry_path"],
-                                                           "password", diagnose_missing_entry=True)
-        except CredentialError as error:
-            if error.code == "entry_not_found":
-                raise TunnelError(
-                    "credential_entry_not_found",
-                    "A entrada KeePass da zona não foi encontrada. Cadastre o API Token no campo Senha dessa entrada "
-                    "ou marque Personalizar entrada para indicar outra. Escolha Usar entrada da conta se o token "
-                    "da conta tiver permissões de leitura da zona e do DNS.",
-                ) from None
-            if error.code == "secret_not_found":
-                raise TunnelError("secret_not_found", "O campo Senha da entrada KeePass da zona está vazio. Preencha-o com um API Token que autorize a leitura da zona e do DNS ou selecione outra entrada.") from None
-            if error.code == "entry_read_failed":
-                raise TunnelError("credential_entry_read_failed", "O cofre KeePass abriu, mas o campo Senha da entrada da zona não pôde ser lido. Confira a entrada selecionada.") from None
-            raise self._account_vault_error(error) from None
-        if not isinstance(token, str) or not self._account_token_valid(token):
+        token, source, fallback = zone_api_token(self.root, self.configuration.credentials, zone, account,
+                                                 diagnose_missing_entry=True)
+        if not self._account_token_valid(token):
             raise TunnelError("invalid_api_token", "A senha da entrada KeePass precisa conter um API Token Cloudflare válido.")
         try:
             client = ManagementCloudflareClient(token, timeout=8)
@@ -1005,8 +990,11 @@ class CloudflareWebSetup:
             code = error.code
             if not isinstance(code, str) or token in code or account_id in code.lower() or zone_id in code.lower():
                 code = "cloudflare_access_failed"
+            if source == "account" and code in {"cloudflare_http_error", "cloudflare_rejected"}:
+                redacted += " Confirme que o API Token da conta permite ler a zona e seus registros DNS."
             raise TunnelError(code, _text(redacted, 620)) from None
-        return {"authenticated": True, "domain": domain, "dns_read": True}
+        return {"authenticated": True, "domain": domain, "dns_read": True, "credential_source": source,
+                "credential_fallback": fallback}
 
     def _delete_zone(self, payload: dict[str, Any]) -> dict[str, Any]:
         if type(revision := payload.get("revision")) is not int or revision < 0:

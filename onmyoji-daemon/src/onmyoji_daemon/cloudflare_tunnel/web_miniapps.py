@@ -5,7 +5,7 @@ from typing import Any, TYPE_CHECKING
 
 from .configuration import TunnelDefinition
 from .exception import TunnelError
-from .management.catalog import CloudflareManagementCatalog, alias, dns_name, field, within_zone
+from .management.catalog import CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
 
 if TYPE_CHECKING:
     from .web import CloudflareWebSetup
@@ -59,12 +59,13 @@ def miniapps_bind(setup: CloudflareWebSetup, payload: dict[str, Any]) -> dict[st
         raise TunnelError("hostname_not_registered", "Cadastre este hostname na zona selecionada em Cloudflare antes de vinculá-lo.")
     TunnelDefinition(**identity).validate()
     scope = current.get("publication_scope", "gateway") if publication_exists else "mini-apps"
+    dns_reference = zone_credential_reference(zone, account)
     values = {
         **identity,
         "credential_profile": account["credential_profile"],
         "credential_entry_path": account["credential_entry_path"],
-        "dns_credential_profile": zone["credential_profile"],
-        "dns_credential_entry_path": zone["credential_entry_path"],
+        "dns_credential_profile": dns_reference["credential_profile"],
+        "dns_credential_entry_path": dns_reference["credential_entry_path"],
         "catalog_zone_alias": zone_alias,
         "publication_scope": scope,
     }

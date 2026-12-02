@@ -58,6 +58,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $accountCredentials = ['account_id', 'credential_mode', 'keepass_ticket', 'api_token'];
     $savedAccountReference = ['credential_profile', 'credential_entry_path'];
     $zoneAction = in_array($action, ['save_zone', 'test_zone_credentials'], true);
+    $zoneReference = ($form['credential_source'] ?? null) === 'account' ? ['alias'] : $credentialReference;
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
@@ -68,7 +69,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'save_account', 'test_account_credentials' => ['revision', ...$credentialReference, ...$accountCredentials],
         'test_saved_account' => ['revision', 'alias', ...$savedAccountReference],
         'delete_account', 'delete_zone' => ['revision', 'alias'],
-        'save_zone', 'test_zone_credentials' => ['revision', 'account', 'zone_id', 'domain', ...$credentialReference],
+        'save_zone', 'test_zone_credentials' => ['revision', 'account', 'zone_id', 'domain', 'credential_source', ...$zoneReference],
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
         'save_tunnel' => ['revision', 'alias', 'account', 'name', 'tunnel_id'],
@@ -188,7 +189,10 @@ function submitCloudflare(string $root, string $section, string $action, array $
         if (($response['authenticated'] ?? false) !== true || ($response['dns_read'] ?? false) !== true) {
             throw new RuntimeException('A Cloudflare não confirmou o acesso à zona e a leitura de DNS.');
         }
-        return ['action' => $action, 'kind' => 'success', 'text' => 'A Cloudflare confirmou a zona na conta e a leitura dos registros DNS.'];
+        $text = ($response['credential_source'] ?? null) === 'account'
+            ? 'Zona e leitura de DNS confirmadas com o token da conta.'
+            : 'A Cloudflare confirmou a zona na conta e a leitura dos registros DNS.';
+        return ['action' => $action, 'kind' => 'success', 'text' => $text];
     }
     if ($action === 'save_account') {
         if (($response['saved'] ?? false) !== true) {

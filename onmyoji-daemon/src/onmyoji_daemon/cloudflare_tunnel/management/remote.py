@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from hashlib import sha256
 import json
+from pathlib import Path
 import re
 import time
 from typing import Any
@@ -14,7 +15,7 @@ from ..client import CloudflareClient, CloudflareHTTPError, validated_ingress
 from ..configuration import TunnelDefinition
 from ..exception import TunnelError
 from ..recovery import _normalized_config, _remote_matches
-from .catalog import CF_ID, TUNNEL_ID, dns_name, within_zone
+from .catalog import CF_ID, TUNNEL_ID, dns_name, legacy_zone_uses_standard_entry, within_zone
 
 
 FALLBACK = {"service": "http_status:404"}
@@ -26,6 +27,64 @@ def credential_client(credentials: KeePassCredentialResolver, reference: dict[st
     except (CredentialError, KeyError, TypeError) as error:
         raise TunnelError("credential_unavailable", "O KeePass não retornou o API Token Cloudflare cadastrado.") from error
     return ManagementCloudflareClient(token, timeout=8)
+
+
+def _zone_credential_error(error: CredentialError, source: str) -> TunnelError:
+    entry = "da conta vinculada" if source == "account" else "da zona"
+    if error.code == "entry_not_found":
+        detail = (" Confira a entrada configurada em Contas e Zonas." if source == "account" else
+                  " Cadastre o API Token no campo Senha ou marque Personalizar entrada para indicar outra entrada. "
+                  "Se o token da conta autoriza a leitura da zona e do DNS, selecione o API Token da conta.")
+        return TunnelError("credential_entry_not_found", f"A entrada KeePass {entry} não foi encontrada." + detail)
+    if error.code == "secret_not_found":
+        return TunnelError("secret_not_found", f"O campo Senha da entrada KeePass {entry} está vazio. "
+                           "Preencha-o com um API Token que autorize a leitura da zona e do DNS ou selecione outra entrada.")
+    if error.code == "entry_read_failed":
+        return TunnelError("credential_entry_read_failed", f"O cofre KeePass abriu, mas o campo Senha da entrada {entry} não pôde ser lido. Confira a entrada selecionada.")
+    messages = {
+        "profile_not_found": "O perfil KeePass selecionado não existe na configuração da instância.",
+        "vault_not_found": "O cofre associado ao perfil KeePass não foi encontrado.",
+        "vault_unavailable": "Não foi possível acessar o arquivo do cofre KeePass.",
+        "entry_denied": "A entrada KeePass não está nas raízes autorizadas para este perfil.",
+        "entry_not_unique": "Há mais de uma entrada KeePass com esse caminho ou título. Use um caminho de entrada único.",
+        "auth_unavailable": "Não foi possível obter a senha mestra no provedor configurado para o KeePass.",
+        "keepass_error": "O KeePassXC recusou o acesso ao cofre. Confira o perfil, o arquivo e a senha mestra configurados.",
+        "cli_not_found": "O keepassxc-cli não foi encontrado. Confira a configuração do KeePass da instância.",
+        "timeout": "O KeePass excedeu o tempo limite ao acessar o cofre.",
+        "vault_busy": "Outra integração está atualizando o cofre KeePass. Tente novamente.",
+    }
+    if error.code in messages:
+        code = "credential_entry_denied" if error.code == "entry_denied" else error.code
+        return TunnelError(code, messages[error.code])
+    return TunnelError("credential_unavailable", f"Não foi possível acessar a entrada KeePass {entry}. Confira o perfil e o caminho da credencial.")
+
+
+def zone_api_token(root: Path, credentials: KeePassCredentialResolver, zone: dict[str, Any], account: dict[str, Any], *,
+                   account_token: str | None = None, diagnose_missing_entry: bool = False) -> tuple[str, str, bool]:
+    """Resolve o token, a fonte efetiva e o uso da compatibilidade legada."""
+    legacy_standard = legacy_zone_uses_standard_entry(root, zone)
+
+    def resolve(reference: dict[str, Any], diagnose: bool) -> str:
+        try:
+            parameters = (reference["credential_profile"], reference["credential_entry_path"], "password")
+        except (KeyError, TypeError) as error:
+            raise CredentialError("invalid_entry", "Referência KeePass Cloudflare inválida.") from error
+        token = credentials.resolve(*parameters, diagnose_missing_entry=True) if diagnose else credentials.resolve(*parameters)
+        if not isinstance(token, str) or not token:
+            raise CredentialError("secret_not_found", "Campo Senha da entrada KeePass vazio.")
+        return token
+
+    if zone.get("credential_source") != "account":
+        try:
+            return resolve(zone, diagnose_missing_entry or legacy_standard), "zone", False
+        except CredentialError as error:
+            if error.code != "entry_not_found" or not legacy_standard:
+                raise _zone_credential_error(error, "zone") from None
+    try:
+        token = account_token if account_token is not None else resolve(account, diagnose_missing_entry or legacy_standard)
+    except CredentialError as error:
+        raise _zone_credential_error(error, "account") from None
+    return token, "account", legacy_standard
 
 
 class ManagementCloudflareClient(CloudflareClient):

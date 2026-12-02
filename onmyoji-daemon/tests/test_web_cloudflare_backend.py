@@ -57,6 +57,17 @@ def test_standard_zone_edit_preserves_the_catalog_key_and_existing_hostname(zone
     assert state["hostnames"]["app.example.com"]["zone"] == "zona_norte"
 
 
+def test_legacy_client_edit_keeps_a_zones_own_token_explicit(zone_setup):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(credential_source="zone", credential_path_mode="standard"))
+
+    catalog.save("zone", zone_values(alias="example-com", revision=2, credential_entry_path="Zona/Outro token"))
+
+    zone = catalog.read()["zones"]["example-com"]
+    assert zone["credential_source"] == "zone"
+    assert zone["credential_entry_path"] == "Zona/Outro token"
+
+
 @pytest.mark.parametrize("entry", ["Integrações/DNS da zona", "/DNS da zona", r"Integrações\DNS da zona"])
 def test_custom_zone_uses_selected_keepass_reference(zone_setup, entry):
     setup, catalog = zone_setup
@@ -135,7 +146,7 @@ def test_zone_internal_key_falls_back_when_derived_key_collides_or_exceeds_limit
     assert zones[key]["credential_entry_path"].endswith(f":Zona:{domain}")
 
 
-@pytest.mark.parametrize("source", ["form", "saved", "account_entry"])
+@pytest.mark.parametrize("source", ["form", "saved", "account_entry", "account", "saved_account"])
 def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_without_saving(zone_setup, monkeypatch, source):
     setup, catalog = zone_setup
     payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
@@ -147,6 +158,20 @@ def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_wi
     elif source == "account_entry":
         path = "Contas/Principal"
         payload.update(credential_path_mode="custom", credential_entry_path=path)
+    elif source in {"account", "saved_account"}:
+        payload = {"account": "principal", "zone_id": "b" * 32, "domain": "example.com", "revision": 1,
+                   "credential_source": "account"}
+        path = "Contas/Principal"
+        if source == "saved_account":
+            setup.perform("save_zone", {**payload, "confirm": True})
+            assert catalog.read()["zones"]["example-com"] == {
+                "alias": "example-com", "account": "principal", "domain": "example.com", "zone_id": "b" * 32,
+                "credential_source": "account",
+            }
+            catalog.save_existing_account({"alias": "principal", "credential_profile": "alternate",
+                                           "credential_entry_path": "Contas/Rotacionada"}, revision=2)
+            profile, path = "alternate", "Contas/Rotacionada"
+            payload = {"alias": "example-com", "revision": 3}
     calls = []
 
     def resolve(actual_profile, actual_path, field, *, diagnose_missing_entry):
@@ -166,7 +191,10 @@ def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_wi
     monkeypatch.setattr(web.ManagementCloudflareClient, "_call", call)
     before = catalog.read()
 
-    assert setup.perform("test_zone_credentials", payload) == {"authenticated": True, "domain": "example.com", "dns_read": True}
+    assert setup.perform("test_zone_credentials", payload) == {
+        "authenticated": True, "domain": "example.com", "dns_read": True, "credential_fallback": False,
+        "credential_source": "account" if source in {"account", "saved_account"} else "zone",
+    }
     assert calls == [f"/zones/{'b' * 32}", f"/zones/{'b' * 32}/dns_records?per_page=1"]
     assert catalog.read() == before
 
@@ -216,6 +244,88 @@ def test_zone_access_does_not_treat_incomplete_form_as_saved_row(zone_setup, mon
         setup.perform("test_zone_credentials", {"alias": "legacy_zone", "revision": 2, "credential_profile": "vault"})
 
     assert caught.value.code == "invalid_arguments"
+
+
+@pytest.mark.parametrize("editing", [False, True])
+def test_zone_access_checks_draft_values_even_if_they_cannot_be_saved(zone_setup, monkeypatch, editing):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(credential_path_mode="standard"))
+    catalog.save("hostname", {"hostname": "app.example.com", "zone": "example-com", "confirm": True})
+    before = catalog.read()
+    domain, zone_id = ("outra.example.org", "c" * 32) if editing else ("example.com", "b" * 32)
+    payload = {"account": "principal", "domain": domain, "zone_id": zone_id,
+               "credential_source": "account", "revision": before["revision"]}
+    if editing:
+        payload["alias"] = "example-com"
+
+    def request(client, method, path):
+        assert (client.token, method) == ("account-token", "GET")
+        if path == f"/zones/{zone_id}":
+            return {"id": zone_id, "name": domain, "account": {"id": "a" * 32}}
+        assert path == f"/zones/{zone_id}/dns_records?per_page=1"
+        return []
+
+    monkeypatch.setattr(web.ManagementCloudflareClient, "_call", request)
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args, **_kwargs: "account-token")
+    assert setup.perform("test_zone_credentials", payload)["domain"] == domain
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("save_zone", {**payload, "confirm": True})
+
+    assert caught.value.code == ("zone_in_use" if editing else "duplicate_zone_domain")
+    assert catalog.read() == before
+
+
+@pytest.mark.parametrize(("source", "suffix", "vault_error", "expected_code"), [
+    (None, "example.com", "entry_not_found", None),
+    (None, "zona-legada", "entry_not_found", None),
+    (None, "example.com", "secret_not_found", "secret_not_found"),
+    (None, "example.com", "keepass_error", "keepass_error"),
+    (None, "example.com", None, None),
+    (None, "custom", "entry_not_found", "credential_entry_not_found"),
+    ("zone", "example.com", "entry_not_found", "credential_entry_not_found"),
+])
+def test_saved_zone_only_falls_back_when_a_legacy_standard_entry_is_missing(zone_setup, monkeypatch,
+                                                                          source, suffix, vault_error, expected_code):
+    setup, catalog = zone_setup
+    path = f"Instância de Teste/Serviço/Cloudflare:Zona:{suffix}"
+    values = zone_values(alias="zona_legada", credential_entry_path=path)
+    if source:
+        values["credential_source"] = source
+    catalog.save("zone", values)
+    before = catalog.read()
+    public_zone = setup.perform("status", {})["management"]["zones"][0]
+    assert bool(public_zone.get("legacy_standard_credential")) == (source is None and suffix != "custom")
+    assert public_zone.get("credential_source") == source
+    calls = []
+
+    def resolve(profile, entry, field, *, diagnose_missing_entry):
+        assert (profile, field, diagnose_missing_entry) == ("vault", "password", True)
+        calls.append(entry)
+        if entry == path and vault_error:
+            raise CredentialError(vault_error, "private KeePass output")
+        return "zone-token" if entry == path else "account-token"
+
+    def request(client, method, route):
+        assert client.token == ("account-token" if vault_error else "zone-token") and method == "GET"
+        if route == f"/zones/{'b' * 32}":
+            return {"id": "b" * 32, "name": "example.com", "account": {"id": "a" * 32}}
+        return []
+
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    monkeypatch.setattr(web.ManagementCloudflareClient, "_call", request)
+    payload = {"alias": "zona_legada", "revision": before["revision"]}
+    if expected_code:
+        with pytest.raises(web.TunnelError) as caught:
+            setup.perform("test_zone_credentials", payload)
+        assert caught.value.code == expected_code and "private KeePass output" not in str(caught.value)
+        assert calls == [path]
+    else:
+        fallback = vault_error is not None
+        result = setup.perform("test_zone_credentials", payload)
+        assert result["credential_source"] == ("account" if fallback else "zone")
+        assert result["credential_fallback"] is fallback
+        assert calls == ([path, "Contas/Principal"] if fallback else [path])
+    assert catalog.read() == before
 
 
 @pytest.mark.parametrize(("vault_error", "code", "message"), [

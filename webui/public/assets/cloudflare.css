@@ -178,9 +178,22 @@
     grid-column: 1 / -1;
 }
 
-.cloudflare-account-validate, .cloudflare-zone-credential-action {
+.cloudflare-account-validate {
     display: flex;
     justify-content: flex-end;
+}
+
+.cloudflare-zone-credential-fields {
+    display: grid;
+    gap: inherit;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.cloudflare-zone-credential-fields[hidden] {
+    display: none;
 }
 
 [data-cloudflare-account-dialog] :is(.form-fields, .form-footer)[hidden] {

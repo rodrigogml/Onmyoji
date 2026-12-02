@@ -13,7 +13,7 @@ from ...mcp.credentials import KeePassCredentialResolver
 from ..configuration import TunnelDefinition, write_local_json
 from ..exception import TunnelError
 from .catalog import CloudflareManagementCatalog, alias, dns_name, field
-from .remote import FALLBACK, change_route, confirm_configuration, confirm_dns, credential_client, dns_snapshot, route_rule, rule_matches, signature
+from .remote import FALLBACK, ManagementCloudflareClient, change_route, confirm_configuration, confirm_dns, credential_client, dns_snapshot, route_rule, rule_matches, signature, zone_api_token
 
 
 PREVIEW_LIFETIME = 900
@@ -84,7 +84,8 @@ class RouteOperations:
 
     def _clients(self, account, zone):
         tunnel_client = credential_client(self.credentials, account)
-        dns_client = credential_client(self.credentials, zone)
+        token, source, _ = zone_api_token(self.catalog.root, self.credentials, zone, account, account_token=tunnel_client.token)
+        dns_client = tunnel_client if source == "account" else ManagementCloudflareClient(token, timeout=8)
         dns_client.check_zone(zone, account["account_id"])
         return tunnel_client, dns_client
 

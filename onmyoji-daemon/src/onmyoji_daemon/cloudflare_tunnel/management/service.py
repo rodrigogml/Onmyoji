@@ -10,10 +10,10 @@ from ...mcp.credentials import KeePassCredentialResolver
 from ...state_layout import state_path
 from ..exception import TunnelError
 from ..operations import TunnelOperations
-from .catalog import CF_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone
+from .catalog import CF_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
 from .connectors import Connectors, executable_status
 from .health import check_http
-from .remote import credential_client
+from .remote import ManagementCloudflareClient, credential_client, zone_api_token
 from .routes import RouteOperations, provision_tunnel
 
 
@@ -79,12 +79,20 @@ class CloudflareManagementService:
             label = f"Zona {zone['alias']}"
             progress("consultando a identificação e leitura de DNS das zonas")
             try:
-                client = credential_client(self.credentials, zone)
-                account_id = accounts[zone["account"]]["account_id"]
+                account = accounts[zone["account"]]
+                token, source, fallback = zone_api_token(self.catalog.root, self.credentials, zone, account)
+                client = ManagementCloudflareClient(token, timeout=8)
+                account_id = account["account_id"]
                 client.verify_token(account_id)
                 client.check_zone(zone, account_id)
                 client.check_zone_dns(zone["zone_id"])
-                checks.append({"state": "ok", "label": label, "detail": "A identidade da zona e a leitura DNS foram confirmadas."})
+                detail = "A identidade da zona e a leitura DNS foram confirmadas com o API Token da zona."
+                if source == "account":
+                    detail = "A identidade da zona e a leitura DNS foram confirmadas com o API Token da conta."
+                if fallback:
+                    detail += " A entrada padrão legada da zona não foi encontrada."
+                checks.append({"state": "ok", "label": label, "detail": detail,
+                               "credential_source": source, "credential_fallback": fallback})
             except TunnelError as error:
                 checks.append({"state": "error", "label": label, "detail": str(error), "error_code": error.code})
         return {"checks": checks}
@@ -102,13 +110,20 @@ class CloudflareManagementService:
         if not all(isinstance(source.get(key), str) and CF_ID.fullmatch(source[key]) for key in ("account_id", "zone_id")) or not source.get("hostname"):
             raise TunnelError("gateway_incomplete", "Configure conta, zona e hostname da publicação integrada antes de importar.")
         hostname = dns_name(source["hostname"])
-        account_reference = self.catalog.credential_reference(source)
-        zone_reference = self.catalog.credential_reference({
-            "credential_profile": source.get("dns_credential_profile") or source["credential_profile"],
-            "credential_entry_path": source.get("dns_credential_entry_path") or source["credential_entry_path"],
-        })
         progress("consultando a identidade da zona da publicação integrada")
-        client = credential_client(self.credentials, zone_reference)
+        if source.get("catalog_zone_alias"):
+            zone, account = self.catalog.bound_zone(self.catalog.read(), source)
+            account_reference = self.catalog.credential_reference(account)
+            zone_reference = self.catalog.credential_reference(zone_credential_reference(zone, account))
+            token, _, _ = zone_api_token(self.catalog.root, self.credentials, zone, account)
+            client = ManagementCloudflareClient(token, timeout=8)
+        else:
+            account_reference = self.catalog.credential_reference(source)
+            zone_reference = self.catalog.credential_reference({
+                "credential_profile": source.get("dns_credential_profile") or source["credential_profile"],
+                "credential_entry_path": source.get("dns_credential_entry_path") or source["credential_entry_path"],
+            })
+            client = credential_client(self.credentials, zone_reference)
         domain = client.zone_domain(source["zone_id"], source["account_id"])
         if not within_zone(hostname, domain):
             raise TunnelError("zone_mismatch", "O hostname integrado não pertence ao domínio confirmado na Cloudflare.")

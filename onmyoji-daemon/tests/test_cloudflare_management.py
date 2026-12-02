@@ -9,9 +9,10 @@ from uuid import UUID
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
-from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog, cloudflare_keepass_entry_path
 from onmyoji_daemon.cloudflare_tunnel.management.remote import ManagementCloudflareClient
 from onmyoji_daemon.cloudflare_tunnel.management.service import CloudflareManagementService
+from onmyoji_daemon.mcp.credentials import CredentialError
 from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.supervisor import Supervisor
 
@@ -38,6 +39,7 @@ class Cloudflare:
         self.tunnels = {}
         self.configurations = {}
         self.dns = {}
+        self.dns_token = "fake-dns-token"
         self.add_dns_then_timeout = False
         self.calls = []
         monkeypatch.setattr(ManagementCloudflareClient, "_call", lambda client, *args, **kwargs: self.request(client.token, *args, **kwargs))
@@ -50,7 +52,7 @@ class Cloudflare:
         if pieces[:1] == ["user"]:
             return {"status": "active"}
         if pieces[0] == "zones":
-            assert token == "fake-dns-token"
+            assert token == self.dns_token
             zone = pieces[1]
             if len(pieces) == 2:
                 return {"id": zone, "name": "example.com", "account": {"id": ACCOUNT}}
@@ -176,6 +178,35 @@ def test_publish_edit_remove_and_rollback_only_owned_dns(configured):
     assert HOSTNAME in remote.dns and service.status()["routes"][0]["origin"] == "outro"
     assert all("fake-" not in path.read_text(encoding="utf-8") and "do-not-store" not in path.read_text(encoding="utf-8")
                for path in service.catalog.root.rglob("*.json"))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_diagnose_and_publish_dns_with_the_linked_account_token(configured, legacy):
+    service, remote = configured
+    default_path = cloudflare_keepass_entry_path(service.catalog.root, "Zona", "example.com")
+    reference = ({"credential_profile": "vault", "credential_entry_path": default_path} if legacy
+                 else {"credential_source": "account"})
+    _save(service.catalog, "zone", alias="main", account="empresa", zone_id=ZONE, domain="example.com", **reference)
+    remote.dns_token = "fake-tunnel-token"
+
+    def resolve(profile, path, field, *, diagnose_missing_entry=False):
+        assert (profile, field) == ("vault", "password")
+        if path == default_path:
+            assert legacy and diagnose_missing_entry
+            raise CredentialError("entry_not_found", "Entrada legada ausente.")
+        assert path == "api/tunnel"
+        return "fake-tunnel-token"
+
+    service.credentials.resolve.side_effect = resolve
+    diagnosis = operation(service, "diagnose", zone="main")
+    zone_check = next(check for check in diagnosis["checks"] if check["label"] == "Zona main")
+    assert zone_check["state"] == "ok" and zone_check["credential_source"] == "account"
+    assert zone_check["credential_fallback"] is legacy
+
+    preview = operation(service, "preview-route", hostname=HOSTNAME, tunnel="painel", origin="painel-lan")
+    operation(service, "apply-route", preview_id=preview["preview_id"], confirm=True)
+    assert ("fake-tunnel-token", "POST", f"/zones/{ZONE}/dns_records") in remote.calls
+    assert remote.dns[HOSTNAME]["type"] == "CNAME"
 
 
 def test_partial_dns_write_can_be_recovered_without_deleting_foreign_record(configured):

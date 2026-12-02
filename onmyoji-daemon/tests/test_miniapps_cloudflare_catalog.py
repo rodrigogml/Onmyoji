@@ -10,9 +10,11 @@ import pytest
 from onmyoji_daemon.cloudflare_tunnel.client import CloudflareClient
 from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelDefinition
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
-from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog, cloudflare_keepass_entry_path
+from onmyoji_daemon.cloudflare_tunnel.service import TunnelService
 from onmyoji_daemon.cloudflare_tunnel.web import CloudflareWebSetup
 from onmyoji_daemon.gateway.service import PublicGateway
+from onmyoji_daemon.mcp.credentials import CredentialError
 
 
 @pytest.fixture
@@ -47,6 +49,49 @@ def test_link_catalog_hostname_preserves_separate_vault_references(publication):
     assert actual["credential_profile"] == "conta"
     assert actual["dns_credential_profile"] == "zona"
     assert checked == [("conta", "Shikigami/Serviço/Cloudflare:Conta:empresa"), ("zona", "Shikigami/MCP/Cloudflare:Zona:portal")]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_link_and_runtime_use_the_account_token_with_its_current_catalog_reference(publication, monkeypatch, legacy):
+    setup, checked = publication
+    catalog = CloudflareManagementCatalog(setup.root)
+    account_entry = "Shikigami/Serviço/Cloudflare:Conta:empresa"
+    default_zone_entry = cloudflare_keepass_entry_path(setup.root, "Zona", "example.com")
+    source = ({"credential_profile": "zona", "credential_entry_path": default_zone_entry} if legacy
+              else {"credential_source": "account"})
+    catalog.save("zone", {"alias": "portal", "account": "empresa", "zone_id": "b" * 32,
+                          "domain": "example.com", "confirm": True, **source})
+    lookups = []
+
+    def resolve(profile, entry, field, *, diagnose_missing_entry=False):
+        assert field == "password"
+        lookups.append((profile, entry))
+        if entry == default_zone_entry:
+            assert diagnose_missing_entry
+            raise CredentialError("entry_not_found", "Entrada legada ausente.")
+        return "new-token" if profile == "conta-nova" else "initial-token"
+
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    status = setup.perform("miniapps_status", {})
+    setup.perform("miniapps_bind", {"zone_alias": "portal", "hostname": "apps.example.com",
+                                  "revision": status["revision"], "confirm": True})
+    assert checked == [("conta", account_entry)]
+    assert lookups == ([("zona", default_zone_entry), ("conta", account_entry)] if legacy else [])
+
+    with catalog.transaction() as state:
+        state["accounts"]["empresa"].update(credential_profile="conta-nova", credential_entry_path="Outros/Empresa")
+    service = TunnelService(setup.root, setup.configuration.path.parent, setup.configuration.credentials)
+    try:
+        actual = setup.configuration.settings()
+        assert actual["dns_credential_entry_path"] == (default_zone_entry if legacy else account_entry)
+        client = service._client(actual)
+        assert (client.token, client.dns_token) == ("new-token", "new-token")
+        expected = [("conta-nova", "Outros/Empresa")]
+        if legacy:
+            expected.append(("zona", default_zone_entry))
+        assert lookups[-len(expected):] == expected
+    finally:
+        service.close()
 
 
 def test_link_cannot_change_existing_publication_url(publication):

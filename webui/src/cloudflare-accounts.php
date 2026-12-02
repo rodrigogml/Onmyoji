@@ -12,7 +12,7 @@ $gatewayHostname = $management['gateway']['hostname'] ?? $cloudflareState['setti
 $accountsUrl = $cloudflareUrl('contas');
 $accessChecks = $cloudflareResults['diagnose_access']['result']['checks'] ?? [];
 $canIncludeAccount = $catalogRevision !== '' && $vaultProfiles !== [];
-$canIncludeZone = $canIncludeAccount && $accounts !== [];
+$canIncludeZone = $catalogRevision !== '' && $accounts !== [];
 $legacyEntry = $cloudflareState['default_entry_path'] ?? '';
 $identity = str_contains($legacyEntry, '/Serviço/') ? explode('/Serviço/', $legacyEntry, 2)[0] : ($instance['name'] ?? 'Shikigami');
 $accountEntryTemplate = $cloudflareState['account_entry_path_template'] ?? $identity . '/Serviço/Cloudflare:Conta:{alias}';
@@ -32,7 +32,7 @@ $renderVaultProfile = static function (array $record, bool $wide = false) use ($
 <?php };
 
 $renderZoneDialog = static function (array $record = []) use (
-    $accountsUrl, $catalogRevision, $accounts, $accountsByAlias, $vaultProfiles, $canIncludeZone, $zoneEntryTemplate,
+    $accountsUrl, $catalogRevision, $accounts, $accountsByAlias, $canIncludeZone, $zoneEntryTemplate,
     $renderVaultProfile, $csrf, $icon, $escape
 ): void {
     $alias = $record['alias'] ?? '';
@@ -41,14 +41,20 @@ $renderZoneDialog = static function (array $record = []) use (
     $formKey = $editing ? 'edit-' . $encodedAlias : 'new';
     $formId = 'cloudflare-zone-' . $formKey;
     $dialogId = $editing ? 'cloudflare-edit-zone-dialog-' . $encodedAlias : 'cloudflare-include-zone-dialog';
+    $credentialFieldsId = 'cloudflare-zone-credential-fields-' . $formKey;
     $entryId = 'cloudflare-zone-entry-path-' . $formKey;
     $domain = $record['domain'] ?? '';
     $defaultEntryPath = str_replace('{domain}', $domain === '' ? '{domain}' : rtrim(strtolower($domain), '.'), $zoneEntryTemplate);
-    $entryPath = $record['credential_entry_path'] ?? $defaultEntryPath;
-    $customPath = $entryPath !== $defaultEntryPath;
     $accountReference = $accountsByAlias[$record['account'] ?? ''] ?? [];
-    $canUseAccountEntry = in_array($accountReference['credential_profile'] ?? '', $vaultProfiles, true)
-        && ($accountReference['credential_entry_path'] ?? '') !== '';
+    $savedEntryPath = $record['credential_entry_path'] ?? '';
+    $matchesAccountReference = $savedEntryPath === ($accountReference['credential_entry_path'] ?? '')
+        && ($record['credential_profile'] ?? '') === ($accountReference['credential_profile'] ?? '');
+    $legacyReference = !isset($record['credential_source']) && $savedEntryPath !== '';
+    $legacyOwnCredential = $legacyReference && !$matchesAccountReference && empty($record['legacy_standard_credential']);
+    $ownCredential = ($record['credential_source'] ?? ($legacyOwnCredential ? 'zone' : 'account')) === 'zone';
+    $zoneReference = $ownCredential || $legacyReference ? $record : [];
+    $entryPath = $zoneReference['credential_entry_path'] ?? $defaultEntryPath;
+    $customPath = $entryPath !== $defaultEntryPath;
     ?>
     <dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-zone-dialog
             aria-labelledby="<?= $escape($dialogId) ?>-title">
@@ -62,7 +68,7 @@ $renderZoneDialog = static function (array $record = []) use (
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="revision" value="<?= $escape($catalogRevision) ?>">
                 <input type="hidden" name="confirm" value="1">
-                <input type="hidden" name="credential_path_mode" value="<?= $customPath ? 'custom' : 'standard' ?>">
+                <input type="hidden" name="credential_source" value="<?= $ownCredential ? 'zone' : 'account' ?>">
                 <?php if ($editing) : ?>
                     <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
                 <?php endif; ?>
@@ -76,9 +82,7 @@ $renderZoneDialog = static function (array $record = []) use (
                     <select name="account" required>
                         <option value="" disabled<?= empty($record['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
                         <?php foreach ($accounts as $account) : ?>
-                            <option value="<?= $escape($account['alias']) ?>"<?= ($record['account'] ?? '') === $account['alias'] ? ' selected' : '' ?>
-                                    data-cloudflare-account-credential-profile="<?= $escape($account['credential_profile'] ?? '') ?>"
-                                    data-cloudflare-account-credential-entry-path="<?= $escape($account['credential_entry_path'] ?? '') ?>"><?= $escape($account['alias']) ?></option>
+                            <option value="<?= $escape($account['alias']) ?>"<?= ($record['account'] ?? '') === $account['alias'] ? ' selected' : '' ?>><?= $escape($account['alias']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </label>
@@ -87,23 +91,29 @@ $renderZoneDialog = static function (array $record = []) use (
                     <input name="zone_id" value="<?= $escape($record['zone_id'] ?? '') ?>" required maxlength="32"
                            pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
                 </label>
-                <?php $renderVaultProfile($record, true); ?>
                 <label class="cloudflare-confirmation cloudflare-field-wide">
-                    <input type="checkbox" name="customize_credential_entry_path" data-cloudflare-customize-entry-path
-                           aria-controls="<?= $escape($entryId) ?>"<?= $customPath ? ' checked' : '' ?>>
-                    <span>Personalizar entrada</span>
+                    <input type="checkbox" data-cloudflare-zone-specific-token
+                           aria-controls="<?= $escape($credentialFieldsId) ?>"<?= $ownCredential ? ' checked' : '' ?>>
+                    <span>Usar token próprio da zona</span>
                 </label>
-                <label class="cloudflare-field cloudflare-field-wide">
-                    <span>Entrada KeePass</span>
-                    <input id="<?= $escape($entryId) ?>" name="credential_entry_path" value="<?= $escape($entryPath) ?>"
-                           aria-describedby="<?= $escape($entryId) ?>-help"
-                           required<?= $customPath ? '' : ' disabled' ?> maxlength="512" autocomplete="off" spellcheck="false">
-                </label>
-                <p class="cloudflare-help" id="<?= $escape($entryId) ?>-help">Para testar, salve nessa entrada KeePass o API Token no campo Senha. Use um token com acesso de leitura à zona e ao DNS.</p>
-                <div class="cloudflare-field-wide cloudflare-zone-credential-action">
-                    <button class="primary-button cloudflare-secondary-button" type="button"
-                            data-cloudflare-zone-use-account-entry<?= $canUseAccountEntry ? '' : ' disabled' ?>>Usar entrada da conta</button>
-                </div>
+                <p class="cloudflare-help">O Zone ID fica no cadastro da zona. Por padrão, o teste usa o API Token da conta selecionada no KeePass.</p>
+                <fieldset id="<?= $escape($credentialFieldsId) ?>" class="cloudflare-field-wide cloudflare-zone-credential-fields"
+                          aria-label="Entrada KeePass da zona" data-cloudflare-zone-credential-fields<?= $ownCredential ? '' : ' hidden disabled' ?>>
+                    <input type="hidden" name="credential_path_mode" value="<?= $customPath ? 'custom' : 'standard' ?>">
+                    <?php $renderVaultProfile($zoneReference, true); ?>
+                    <label class="cloudflare-confirmation cloudflare-field-wide">
+                        <input type="checkbox" name="customize_credential_entry_path" data-cloudflare-customize-entry-path
+                               aria-controls="<?= $escape($entryId) ?>"<?= $customPath ? ' checked' : '' ?>>
+                        <span>Personalizar entrada</span>
+                    </label>
+                    <label class="cloudflare-field cloudflare-field-wide">
+                        <span>Entrada KeePass</span>
+                        <input id="<?= $escape($entryId) ?>" name="credential_entry_path" value="<?= $escape($entryPath) ?>"
+                               aria-describedby="<?= $escape($entryId) ?>-help"
+                               required<?= $customPath ? '' : ' disabled' ?> maxlength="512" autocomplete="off" spellcheck="false">
+                    </label>
+                    <p class="cloudflare-help" id="<?= $escape($entryId) ?>-help">Salve o API Token no campo Senha dessa entrada. O teste exige acesso de leitura à zona e ao DNS.</p>
+                </fieldset>
                 <?php if (!empty($record['gateway_only'])) : ?>
                     <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
                 <?php endif; ?>

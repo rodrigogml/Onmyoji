@@ -13,6 +13,7 @@ from typing import Any
 import unicodedata
 from urllib.parse import urlsplit
 
+from ...instance import identity
 from ...setup_initial import InitialSetupError, initial_installation_lock
 from ..configuration import TunnelConfiguration, TunnelDefinition, write_local_json
 from ..exception import TunnelError
@@ -25,7 +26,7 @@ GROUPS = {
 STATE_GROUPS = (*GROUPS.values(), "routes", "route_watermarks")
 FIELDS = {
     "account": {"alias", "account_id", "credential_profile", "credential_entry_path"},
-    "zone": {"alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path"},
+    "zone": {"alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path", "credential_source"},
     "hostname": {"hostname", "zone"},
     "origin": {"alias", "url"},
     "tunnel": {"alias", "account", "name", "tunnel_id"},
@@ -61,6 +62,24 @@ def keepass_alias_slug(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value).lower()
     unaccented = "".join(char for char in decomposed if not unicodedata.category(char).startswith("M"))
     return re.sub(r"[^a-z0-9]+", "-", unaccented).strip("-")
+
+
+def cloudflare_keepass_entry_path(root: Path, kind: str, name: str) -> str:
+    return f"{identity(root)}/Serviço/Cloudflare:{kind}:{name}"
+
+
+def legacy_zone_uses_standard_entry(root: Path, zone: dict[str, Any]) -> bool:
+    """Identifica as duas convenções de caminho que o cadastro Web legado gerava."""
+    if "credential_source" in zone or not isinstance(entry := zone.get("credential_entry_path"), str):
+        return False
+    names = (_saved_zone_domain(zone), keepass_alias_slug(str(zone.get("alias", ""))))
+    prefix = cloudflare_keepass_entry_path(root, "Zona", "")
+    return any(name and entry.removeprefix("/") == prefix + name for name in names)
+
+
+def zone_credential_reference(zone: dict[str, Any], account: dict[str, Any]) -> dict[str, Any]:
+    """Retorna a referência declarada. A disponibilidade no cofre é verificada na resolução."""
+    return account if zone.get("credential_source") == "account" else zone
 
 
 def dns_name(value: str) -> str:
@@ -207,9 +226,12 @@ class CloudflareManagementCatalog:
 
     def status(self) -> dict[str, Any]:
         state = self.read()
-        return {"revision": state["revision"],
-                **{name: [state[name][key] for key in sorted(state[name])] for name in (*GROUPS.values(), "routes")},
-                "gateway": self.gateway()}
+        resources = {name: [state[name][key] for key in sorted(state[name])] for name in (*GROUPS.values(), "routes")}
+        resources["zones"] = [
+            {**zone, "legacy_standard_credential": True} if legacy_zone_uses_standard_entry(self.root, zone) else zone
+            for zone in resources["zones"]
+        ]
+        return {"revision": state["revision"], **resources, "gateway": self.gateway()}
 
     def origin_ports(self) -> set[int]:
         """Reserva portas de origens autorizadas ao selecionar o transporte RPC."""
@@ -245,6 +267,16 @@ class CloudflareManagementCatalog:
         if item is None:
             raise TunnelError("unknown_resource", "O recurso selecionado não existe no catálogo Cloudflare.")
         return item
+
+    @staticmethod
+    def bound_zone(state: dict[str, Any], settings: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Obtém a zona e a conta vinculadas à mesma identidade da publicação integrada."""
+        zone = CloudflareManagementCatalog.require(state, "zones", settings["catalog_zone_alias"])
+        account = CloudflareManagementCatalog.require(state, "accounts", zone["account"])
+        if (settings["account_id"] != account["account_id"] or settings["zone_id"] != zone["zone_id"]
+                or not within_zone(settings["hostname"], zone["domain"])):
+            raise TunnelError("stale_catalog", "A conta ou zona do catálogo mudou. Revise o vínculo da publicação integrada.")
+        return zone, account
 
     @staticmethod
     def credential_reference(params: dict[str, Any]) -> dict[str, str]:
@@ -368,16 +400,33 @@ class CloudflareManagementCatalog:
         _, entry = self._save_zone(state, {**params, "alias": key, "domain": domain})
         return entry
 
-    def _save_zone(self, state, params):
-        key, account = alias(params, "alias"), alias(params, "account")
+    def zone_definition(self, state: dict[str, Any], params: dict[str, Any]) -> dict[str, str]:
+        """Valida dados da zona e a fonte do token sem exigir exclusividade de cadastro."""
+        account = alias(params, "account")
         self.require(state, "accounts", account)
         domain, zone_id = dns_name(field(params, "domain", 254)), field(params, "zone_id", 32).lower()
         if not CF_ID.fullmatch(zone_id):
             raise TunnelError("invalid_zone_id", "Zone ID deve ter 32 caracteres hexadecimais.")
+        entry = {"account": account, "zone_id": zone_id, "domain": domain}
+        if "credential_source" in params:
+            source = params["credential_source"]
+            if source not in ("account", "zone"):
+                raise TunnelError("invalid_credential_source", "Escolha o API Token da conta ou uma entrada KeePass própria da zona.")
+            entry["credential_source"] = source
+            if source == "account":
+                return entry
+        return {**entry, **self.credential_reference(params)}
+
+    def _save_zone(self, state, params):
+        key = alias(params, "alias")
+        previous = state["zones"].get(key, {})
+        if "credential_source" in previous and "credential_source" not in params:
+            # Um cliente legado sempre informa uma referência própria; mantenha a seleção explícita.
+            params = {**params, "credential_source": "zone"}
+        entry = {"alias": key, **self.zone_definition(state, params)}
+        domain, zone_id = entry["domain"], entry["zone_id"]
         if any(other != key and item["zone_id"] == zone_id for other, item in state["zones"].items()):
             raise TunnelError("duplicate_zone", "O Zone ID já está cadastrado para outra zona Cloudflare.")
-        entry = {"alias": key, "account": account, "zone_id": zone_id, "domain": domain, **self.credential_reference(params)}
-        previous = state["zones"].get(key)
         previous_domain = _saved_zone_domain(previous) if previous else ""
         if previous_domain != domain and any(_saved_zone_domain(item) == domain for item in state["zones"].values()):
             raise TunnelError("duplicate_zone_domain", "O domínio já está cadastrado no catálogo Cloudflare.")
