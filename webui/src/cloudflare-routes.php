@@ -132,6 +132,11 @@ $connectorAction = static function (string $action, string $alias, string $label
         <?= $icon('server') ?>
         <h2 id="cloudflare-tunnels-title">Túneis e conectores</h2>
     </header>
+    <?php $cloudflareOperations('tuneis', [
+        'start_connector' => 'Iniciando o conector…', 'stop_connector' => 'Parando o conector…',
+        'restart_connector' => 'Reiniciando o conector…',
+        ...($accounts === [] ? ['list_tunnels' => 'Consultando túneis na Cloudflare…'] : []),
+    ]); ?>
     <?php if ($accounts === []) : ?>
         <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta Cloudflare para adicionar túneis.</p></div>
     <?php else : ?>
@@ -176,7 +181,9 @@ $connectorAction = static function (string $action, string $alias, string $label
             <?= $icon('globe') ?>
             <h2 id="cloudflare-remote-tunnels-title">Túneis na Cloudflare</h2>
         </header>
-        <form class="cloudflare-action-form" method="post" action="<?= $escape($routeUrl) ?>" data-portal-form>
+        <?php $cloudflareOperations('tuneis', ['list_tunnels' => 'Consultando túneis na Cloudflare…']); ?>
+        <form class="cloudflare-action-form" method="post" action="<?= $escape($routeUrl) ?>" data-portal-form
+              data-portal-pending="Consultando túneis na Cloudflare…">
             <?php $cloudflareForm('list_tunnels', $catalogRevision); ?>
             <div class="form-fields">
                 <label class="cloudflare-field">
@@ -245,6 +252,10 @@ $connectorAction = static function (string $action, string $alias, string $label
         <?= $icon('globe') ?>
         <h2 id="cloudflare-routes-title">Rotas externas</h2>
     </header>
+    <?php $cloudflareOperations('tuneis', [
+        'diagnose_route' => 'Testando a rota…', 'preview_route' => 'Preparando a rota…',
+        'apply_route' => 'Aplicando a mudança na rota…', 'rollback_route' => 'Restaurando a rota…',
+    ]); ?>
     <?php if ($zonesByAlias !== []) : ?>
         <details class="cloudflare-record" id="cloudflare-route-register-hostname">
             <summary>Cadastrar hostname</summary>
@@ -404,8 +415,3 @@ $connectorAction = static function (string $action, string $alias, string $label
         </form>
     </section>
 <?php endif; ?>
-
-<?php $cloudflareOperations('tuneis', [
-    'list_tunnels', 'diagnose_route', 'preview_route', 'apply_route', 'rollback_route',
-    'start_connector', 'stop_connector', 'restart_connector',
-]); ?>

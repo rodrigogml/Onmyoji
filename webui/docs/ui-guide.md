@@ -11,4 +11,5 @@
 - Alinhe à direita, por padrão, os botões do rodapé dos painéis e dos diálogos. Preserve esse alinhamento em telas estreitas e deixe os botões quebrarem em mais de uma linha quando necessário.
 - Use as ações AJAX do portal e atualize os blocos afetados pela resposta.
 - Ao carregar uma seção, mostre o indicador no corpo da página e mantenha o menu disponível. Quando um painel carregar ou atualizar dados de forma independente, coloque o indicador dentro do próprio painel. Retire o indicador quando a requisição terminar.
+- Durante uma ação, mostre o andamento no controle acionado ou perto do conteúdo alterado. Em tarefas que continuam no servidor, mantenha o estado junto da operação entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
 - Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.

@@ -179,6 +179,10 @@ PORTAL_CHECK = r"""
         return '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].some(notice => notice.getClientRects().length'
             + ' && notice.querySelector(' + JSON.stringify(role) + ')?.textContent.includes(' + JSON.stringify(text) + '))';
     };
+    const hasProgress = (selector, text) => {
+        return '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].some(status => status.getClientRects().length'
+            + ' && status.matches("[role=status]") && status.textContent.includes(' + JSON.stringify(text) + '))';
+    };
     const binaryRequests = new Map([['cloudflare:use_binary', 0], ['cloudflare:install_binary', 0]]);
     const accountSaves = [];
     const keepassRequests = [];
@@ -227,7 +231,10 @@ PORTAL_CHECK = r"""
         throw new Error('Abrir Cloudflare com um conector em execução apresentou um aviso de alteração do executável.');
     }
     await evaluate("window.testPageInstance = 'portal'; window.originalDialog = document.querySelector('#cloudflare-executable-dialog'); document.querySelector('#cloudflare-run-executable-diagnostic').click()");
-    await waitFor(hasNotification('info', 'Executando diagnóstico', '#cloudflare-executable-dialog[open] [data-portal-notifications]'), 'O diagnóstico não mostrou progresso no diálogo aberto.');
+    await waitFor(hasProgress('#cloudflare-executable-dialog[open] [data-portal-form-loading]', 'Executando diagnóstico'), 'O diagnóstico não mostrou progresso no diálogo aberto.');
+    if (await evaluate(hasNotification('info', 'Executando diagnóstico', '#cloudflare-executable-dialog[open] [data-portal-notifications]'))) {
+        throw new Error('O diagnóstico apresentou o andamento também em uma notificação.');
+    }
     await waitFor("document.querySelector('#cloudflare-executable-dialog[open]')?.textContent.includes('cloudflared fixture')", 'O resultado de diagnóstico não apareceu no diálogo.');
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDialog.isConnected")) throw new Error('O diagnóstico recarregou a página ou recriou o diálogo.');
     const scroll = await evaluate(`(() => {
@@ -247,15 +254,15 @@ PORTAL_CHECK = r"""
     if (await evaluate("document.scrollingElement.scrollTop") !== scroll.background) throw new Error('O scroll escapou do diálogo e moveu a página.');
 
     await evaluate("window.originalDialog.close()");
-    const installPosition = "(() => {const {top, height} = document.querySelector('#cloudflare-executable-install').getBoundingClientRect(); return [top, height];})()";
-    const installBefore = await evaluate(installPosition);
     await evaluate("document.querySelector('#cloudflare-discover-binary-trigger').click()");
-    await waitFor(hasNotification('info', 'Localizando executáveis'), 'A busca não exibiu a notificação flutuante de progresso.');
-    const installDuring = await evaluate(installPosition);
-    if (installBefore.some((value, index) => Math.abs(value - installDuring[index]) > 1)) {
-        throw new Error('A notificação de progresso deslocou ou redimensionou o bloco adjacente.');
+    await waitFor(hasProgress('#cloudflare-executable-selection [data-portal-form-loading]', 'Localizando executáveis'), 'A busca não mostrou progresso no cartão de seleção.');
+    if (await evaluate(hasNotification('info', 'Localizando executáveis'))) {
+        throw new Error('A busca apresentou o andamento também em uma notificação.');
     }
     await waitFor("[...document.querySelectorAll('#cloudflare-select-binary option')].some(option => option.label.includes('Versão anterior'))", 'A lista de executáveis não incluiu a versão anterior.');
+    if (await evaluate("document.querySelector('#cloudflare-executable-selection [data-portal-form-loading]')")) {
+        throw new Error('O indicador de busca permaneceu após a atualização do cartão.');
+    }
     await waitFor(hasNotification('warning', 'A release oficial não pôde ser consultada no teste'), 'O aviso da release indisponível não apareceu nas notificações.');
     const closeWarning = await evaluate(`(async () => {
         window.warningNotice = [...document.querySelectorAll('#portal-notifications [data-portal-notification=warning]')]
@@ -312,15 +319,19 @@ PORTAL_CHECK = r"""
     await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.9.1')", 'A versão anterior não foi selecionada.');
     if (binaryRequests.get('cloudflare:use_binary') !== 1) throw new Error('Confirmar a seleção precisa enviar uma única alteração.');
     await confirmBinaryChange('#cloudflare-install-binary', '#cloudflare-install-binary-confirmation', 'cloudflare:install_binary');
-    await waitFor(hasNotification('info', 'Instalando cloudflared'), 'A instalação não informou progresso nas notificações.');
+    await waitFor(hasProgress('#cloudflare-executable-install [data-portal-form-loading]', 'Instalando cloudflared'), 'A instalação não informou progresso no próprio cartão.');
     await waitFor(hasNotification('error', 'Não foi possível consultar a instalação de teste.'), 'A falha de consulta não apareceu na notificação.');
     await evaluate("document.querySelector('#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])').click()");
-    await waitFor(hasNotification('info', 'Validando a instalação de teste'), 'A notificação não recebeu o progresso confirmado pelo daemon.');
-    if (!await evaluate("[...document.querySelectorAll('#cloudflare-executavel progress, #cloudflare-executavel [data-portal-poll]')].every(element => element.getClientRects().length === 0)")) {
-        throw new Error('A instalação duplicou o progresso num painel visível.');
+    await waitFor(hasProgress('#cloudflare-executable-install [data-portal-operation-progress]', 'Validando a instalação de teste'), 'O cartão não recebeu o progresso confirmado pelo daemon.');
+    if (await evaluate(hasNotification('info', 'Validando a instalação de teste')) ||
+        !await evaluate("[...document.querySelectorAll('#cloudflare-executavel [data-portal-poll]')].every(element => element.getClientRects().length === 0)")) {
+        throw new Error('A instalação deve apresentar um único andamento e manter o polling silencioso.');
     }
     await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.11.0')", 'A instalação não atualizou a versão em uso.');
     await waitFor(hasNotification('success', '2026.11.0'), 'A conclusão da instalação não apareceu como notificação de sucesso.');
+    if (await evaluate("document.querySelector('#cloudflare-executable-install [data-portal-operation-progress]')")) {
+        throw new Error('A instalação manteve um indicador ativo após concluir.');
+    }
     if (binaryRequests.get('cloudflare:install_binary') !== 1) throw new Error('Confirmar a instalação precisa enviar uma única alteração.');
     if (!await evaluate("window.testPageInstance === 'portal' && !document.querySelector('#cloudflare-executavel').textContent.includes('Operações recentes')")) {
         throw new Error('A instalação recarregou o portal ou apresentou operações fora do bloco.');

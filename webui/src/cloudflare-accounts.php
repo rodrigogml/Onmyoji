@@ -316,6 +316,7 @@ $testZoneAccess = static function (string $alias) use ($accountsUrl, $catalogRev
         <?= $icon('globe') ?>
         <h2 id="cloudflare-zones-title">Zonas</h2>
     </header>
+    <?php $cloudflareOperations('contas', ['diagnose_access' => 'Testando acesso à zona…']); ?>
     <?php if ($accounts === []) : ?>
         <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta para adicionar uma zona.</p></div>
     <?php else : ?>
@@ -393,5 +394,3 @@ $testZoneAccess = static function (string $alias) use ($accountsUrl, $catalogRev
         </dl>
     </section>
 <?php endif; ?>
-
-<?php $cloudflareOperations('contas', ['diagnose_access']); ?>

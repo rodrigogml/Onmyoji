@@ -1,4 +1,4 @@
-import { notifyChat } from './chat-notifications.js';
+import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindChatRecorder } from './chat-recorder.js';
 
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
@@ -344,10 +344,10 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         panelRetry.hidden = !state?.error;
         panelMore.hidden = !state?.cursor;
         panelMore.disabled = Boolean(state?.loading);
-        const message = state?.error ? ''
+        const message = state?.error ? 'Não foi possível carregar os arquivos.'
             : state?.files ? (state.files.length ? '' : 'Nenhum arquivo nesta conversa.') : 'Carregando arquivos…';
         panelStatus.hidden = !message;
-        panelStatus.textContent = message;
+        showChatFeedback(panelStatus, message, state?.error ? 'error' : '');
     }
 
     async function loadDirectory(thread, append = false) {
@@ -360,7 +360,6 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         state.stale = false;
         state.error = false;
         if (thread === viewedThread) {
-            notifyChat(panelRetry, null, { key: 'chat-files' });
             renderDirectory(thread);
         }
         try {
@@ -380,8 +379,6 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             state.loading = false;
             if (thread === viewedThread) {
                 renderDirectory(thread, !state.error);
-                if (state.error) notifyChat(panelRetry, { kind: 'error', text: 'Não foi possível carregar os arquivos.' },
-                    { key: 'chat-files' });
                 if (pagingWithFocus && [panelMore, document.body].includes(document.activeElement)) {
                     const next = state.error ? panelRetry : panelList.children[previousCount]?.firstElementChild ?? panelMore;
                     next.focus({ preventScroll: true });
@@ -393,7 +390,6 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
 
     function showDirectory(thread) {
         if (thread === viewedThread) return;
-        notifyChat(panelRetry, null, { key: 'chat-files' });
         viewedThread = thread;
         if (!thread) return;
         renderDirectory(thread, true);

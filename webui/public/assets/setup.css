@@ -93,6 +93,38 @@
     font-size: 1rem;
 }
 
+.setup-card .setup-progress {
+    margin-top: 0;
+}
+
+.setup-card .setup-progress:not(:empty) {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-top: 0.65rem;
+    color: var(--text);
+}
+
+.setup-card .setup-poll-error:not(:empty) {
+    color: var(--gold);
+}
+
+.setup-progress[data-setup-working]:not(:empty)::before {
+    content: "";
+    align-self: center;
+    flex: 0 0 0.8rem;
+    height: 0.8rem;
+    border: 2px solid var(--border-strong);
+    border-right-color: var(--gold);
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .setup-progress[data-setup-working]:not(:empty)::before {
+        animation: update-spin 0.8s linear infinite;
+    }
+}
+
 .setup-device-actions {
     display: flex;
     flex-wrap: wrap;

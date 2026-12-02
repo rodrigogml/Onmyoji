@@ -114,6 +114,8 @@ O botão **Enviar mensagem** fica disponível sempre que o compositor é exibido
 
 Ao selecionar uma conversa, o painel busca até 20 mensagens recentes e abre no fim. Ao rolar perto de uma extremidade, o painel consulta a página vizinha no Gateway e conserva a posição da mensagem em leitura. A janela mantém até 60 mensagens renderizadas. Quando uma página entra, o excedente sai pelo lado oposto e pode ser consultado novamente ao voltar. Os botões **Ver mensagens anteriores** e **Ver mensagens seguintes** também carregam páginas sob demanda. **Ir para mensagens recentes** volta diretamente ao fim. Recarregar a aba durante a leitura restaura a conversa e a posição salva. O histórico apresenta as mensagens em ordem de envio, com separadores de data e cópia de código a partir da projeção pública do turno.
 
+O carregamento aparece no catálogo ou no histórico que está sendo consultado. Ao voltar a uma conversa com envio ou preparação de anexos em andamento, o compositor mostra o estado daquela conversa.
+
 O painel formata as mensagens novas e o histórico salvo a partir do texto original. Títulos, ênfase, listas aninhadas, citações e tabelas aceitam Markdown ou HTML de apresentação. Tabelas largas têm rolagem horizontal própria. Blocos de código delimitados por cercas ou por `<pre>` preservam o texto para cópia. Links HTTP e HTTPS abrem em outra aba.
 
 A distribuição inclui os módulos Marked 18.4.0 e DOMPurify 3.5.0 para funcionar também na rede local sem CDN. O renderizador sanitiza a saída antes de colocá-la na tela e admite apenas elementos e atributos de apresentação. As licenças estão em `webui/licenses/`. [Marked](https://marked.js.org/) · [DOMPurify](https://github.com/cure53/DOMPurify)

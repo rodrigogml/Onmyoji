@@ -157,7 +157,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
                     'succeeded' => 'success',
                     'cancelled' => 'info',
                     'failed', 'expired' => 'error',
-                    default => 'pending',
+                    default => 'error',
                 };
                 renderPortalMessage($jobKind, $job['message'], 'setup:job');
             }
@@ -165,6 +165,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
             <?php if ($activeJob) : ?>
                 <section class="setup-job" aria-labelledby="job-title" data-setup-job>
                     <h3 id="job-title"><?= $job['kind'] === 'install' ? 'Instalação do Codex CLI' : 'Login no Codex' ?></h3>
+                    <p class="setup-progress" role="status" aria-atomic="true" data-job-message<?= $jobStatus === 'running' ? ' data-setup-working' : '' ?>><?= $escape($job['message']) ?></p>
                     <div class="setup-device" data-device<?= $awaitingAuthorization ? '' : ' hidden' ?>>
                         <p>Abra a página da OpenAI e informe o código temporário abaixo.</p>
                         <p class="setup-device-actions">
@@ -174,6 +175,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
                                 target="_blank" rel="noopener noreferrer">Abrir autorização da OpenAI</a>
                         </p>
                     </div>
+                    <p class="setup-progress setup-poll-error" role="status" aria-atomic="true" data-job-poll-error></p>
                     <form method="post" action="/setup.php" class="setup-actions">
                         <?php $hidden(); ?>
                         <button class="setup-button" type="submit" name="action" value="job_check">Verificar status</button>
@@ -299,6 +301,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
                 </div>
             </form>
         <?php endif; ?>
+        <p class="setup-progress" role="status" aria-atomic="true" data-setup-progress></p>
     </section>
     <?php if ($outcome === '' && ($accountRequired || $status !== 'installed') && !$activeJob) : ?>
         <form method="post" action="/setup.php" class="setup-exit">

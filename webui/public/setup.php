@@ -289,8 +289,8 @@ $catalog = $wizard['catalog'] ?? [];
 $step = $wizard['step'];
 $status = $inspect['status'] ?? '';
 $outcome = $wizard['outcome'] ?? '';
-$announceJob = $job !== null && ($wizard['announced_job'] ?? null) !== $job;
-if ($announceJob && !initialSetupJobActive($job['status'])) {
+$announceJob = $job !== null && !initialSetupJobActive($job['status']) && ($wizard['announced_job'] ?? null) !== $job;
+if ($announceJob) {
     $wizard['announced_job'] = $job;
 }
 session_write_close();

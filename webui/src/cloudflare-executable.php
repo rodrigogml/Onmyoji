@@ -77,20 +77,6 @@ $renderBinaryConfirmation = static function (
     </dialog>
 <?php };
 
-$renderBinaryOperation = static function (string $action, array $operation) use (
-    $binaryUrl, $cloudflareRevision, $cloudflareForm, $escape
-): void {
-    $active = in_array($operation['state'] ?? '', ['queued', 'running'], true);
-    $key = 'cloudflare:' . $action;
-    ?>
-    <?php if ($active) : ?>
-        <form method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form data-portal-poll
-              data-portal-notification-key="<?= $escape($key) ?>" data-portal-pending="Consultando andamento…">
-            <?php $cloudflareForm('operation_status', $cloudflareRevision); ?>
-            <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
-        </form>
-    <?php endif;
-};
 ?>
 <?php if ($wantBinaryFragment('current')) : ?>
 <section class="panel cloudflare-panel cloudflare-binary-current" id="cloudflare-executable-current"
@@ -168,7 +154,7 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
                     aria-haspopup="dialog" aria-controls="cloudflare-use-binary-confirmation"<?= $canChangeBinary && $selectable !== [] ? '' : ' disabled' ?>>Usar executável</button>
         </footer>
     </form>
-    <?php $renderBinaryOperation('use_binary', $selectionOperation); ?>
+    <?php $cloudflareOperations('executavel', ['use_binary' => 'Selecionando cloudflared…']); ?>
     <details class="cloudflare-record" id="cloudflare-manual-binary"<?= empty($binaryInspection['path']) ? '' : ' open' ?>>
         <summary>Informar caminho manualmente</summary>
         <form class="cloudflare-action-form" id="cloudflare-inspect-manual-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
@@ -233,7 +219,7 @@ $renderBinaryOperation = static function (string $action, array $operation) use 
                     aria-haspopup="dialog" aria-controls="cloudflare-install-binary-confirmation"<?= $canChangeBinary ? '' : ' disabled' ?>><?= ($binaryInspection['update_available'] ?? false) ? 'Instalar atualização' : 'Instalar versão oficial' ?></button>
         </footer>
     </form>
-    <?php $renderBinaryOperation('install_binary', $installationOperation); ?>
+    <?php $cloudflareOperations('executavel', ['install_binary' => 'Instalando cloudflared…']); ?>
     <?php $renderBinaryConfirmation(
         'cloudflare-install-binary-confirmation', 'cloudflare-install-binary',
         'Instalar cloudflared', 'Confirmar instalação', 'Baixar e ativar a versão estável oficial.',

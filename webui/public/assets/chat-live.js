@@ -2,7 +2,7 @@ import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-for
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
-import { notifyChat } from './chat-notifications.js';
+import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
 
 export function initializeChat(chat) {
@@ -36,7 +36,11 @@ export function initializeChat(chat) {
     const fileClose = chat.querySelector('[data-chat-close-files]');
     const filesTitle = chat.querySelector('[data-chat-files-title]');
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
-    const retry = chat.querySelectorAll('[data-chat-live-retry]');
+    const listFeedback = chat.querySelector('[data-chat-list-feedback]');
+    const historyFeedback = chat.querySelector('[data-chat-history-feedback]');
+    const composerFeedback = chat.querySelector('[data-chat-composer-feedback]');
+    const listRetry = chat.querySelector('[data-chat-live-retry="list"]');
+    const historyRetry = chat.querySelector('[data-chat-live-retry="history"]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
@@ -77,7 +81,8 @@ export function initializeChat(chat) {
     let connected = false;
     let loadedList = false;
     let creating = false;
-    let feedbackSource = '';
+    let catalogueFailure = '';
+    let selectionFailure = '';
     let desktopFilesOpen = false;
     let filesFromList;
     let lastTimelineScroll = 0;
@@ -120,25 +125,17 @@ export function initializeChat(chat) {
     function connectionMessage(error) {
         if (error.status === 401) return 'Sessão expirada. Entre novamente no painel.';
         if (error.status === 403) return 'Acesso recusado. Reabra a página para renovar a sessão.';
-        if (error.code === 'conversation_busy') return 'Aguarde a resposta terminar antes de ramificar a conversa.';
-        if (error.code === 'fork_unavailable') return 'Esta resposta ainda não pode ser ramificada.';
         return 'Gateway Web indisponível.';
     }
 
-    function setFeedback(text = '', source = '', kind = 'info', { explicit = false } = {}) {
-        const passive = !explicit && (source === 'list' || source === 'history')
-            && (feedbackSource === 'list' || feedbackSource === 'history');
-        feedbackSource = source;
-        notifyChat(source === 'list' ? search : input, { kind, text }, { key: 'chat-feedback', passive });
-    }
-
     function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
-        thread.sendFeedback = text ? { text, source, kind, shown: thread === active } : null;
-        if (thread === active) setFeedback(text, text ? source : '', kind);
-    }
-
-    function toggleRetry(enabled) {
-        for (const button of retry) button.hidden = !enabled;
+        const visible = thread === active && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
+        const inline = !visible || kind === 'pending';
+        if (thread) thread.sendFeedback = text ? { text, source, kind, inline } : null;
+        if (thread === active) {
+            showChatFeedback(composerFeedback, inline ? text : '', kind);
+            notifyChat(input, text && !inline ? { text, kind } : null, { key: 'chat-send-result' });
+        }
     }
 
     function readStorage(key) {
@@ -274,6 +271,9 @@ export function initializeChat(chat) {
         create.hidden = archivedCatalogue;
         create.disabled = !connected || loadingList || creating;
         more.disabled = loadingList;
+        showChatFeedback(listFeedback, catalogueFailure, 'error');
+        listRetry.hidden = !catalogueFailure;
+        listRetry.disabled = loadingList;
         conversationMenu.disabled = !active || Boolean(active.mutating || active.sending || active.recoveringDraft);
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
@@ -283,6 +283,7 @@ export function initializeChat(chat) {
         syncHistoryControls();
         input.disabled = !active || isArchived;
         input.readOnly = Boolean(active?.sending || active?.recoveringDraft);
+        send.setAttribute('aria-busy', String(Boolean(active?.sending)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
@@ -354,6 +355,10 @@ export function initializeChat(chat) {
         older.disabled = newer.disabled = latest.disabled = paging;
         latest.hidden = !active?.loaded || (!active.hasNewer && distanceFromEnd() < 80);
         history.setAttribute('aria-busy', String(paging));
+        const failure = active ? active.historyFailure : selectionFailure;
+        showChatFeedback(historyFeedback, failure, 'error');
+        historyRetry.hidden = !failure;
+        historyRetry.disabled = paging || (!active && loadingList);
     }
 
     function anchorKey(thread) {
@@ -414,7 +419,9 @@ export function initializeChat(chat) {
                 turn.dataset.chatMessage = item.id;
                 const recover = node.querySelector('[data-chat-message-retry]');
                 if (recover) recover.dataset.chatMessageRetry = item.id;
-                entry = { node, turn, recover };
+                const fork = node.querySelector('[data-chat-message-action="fork"]');
+                const forkStatus = node.querySelector('[data-chat-fork-status]');
+                entry = { node, turn, recover, fork, forkStatus };
                 thread.messageNodes.set(item.id, entry);
             }
             if (entry.previousTime !== previousTime || entry.item?.created_at !== item.created_at) {
@@ -437,8 +444,6 @@ export function initializeChat(chat) {
                 const label = entry.node.querySelector('[data-chat-message-state]');
                 const labelText = label.querySelector('[data-chat-state-label]');
                 const state = completed ? 'completed' : item.state;
-                const forkAction = entry.node.querySelector('[data-chat-message-action="fork"]');
-                if (forkAction) forkAction.disabled = role !== 'assistant' || item.state !== 'completed';
                 label.dataset.state = state;
                 const notSent = role === 'user' && state === 'failed' && item.failure_code === 'input_not_sent';
                 const userStatus = notSent ? 'Não enviada' : (states[state] ?? '');
@@ -452,6 +457,7 @@ export function initializeChat(chat) {
                 entry.completed = completed;
                 entry.item = item;
             }
+            syncForkFeedback(thread, entry, item);
             if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
             if (thread.record.show_activity && item.activity?.length) {
                 if (!entry.comments) {
@@ -473,7 +479,7 @@ export function initializeChat(chat) {
             empty.className = 'chat-empty';
             if (thread) {
                 const prompt = thread.record.archived ? 'Nenhuma mensagem.' : 'Escreva uma mensagem para começar.';
-                empty.textContent = thread.loaded ? prompt : 'Carregando mensagens…';
+                empty.textContent = thread.loaded ? prompt : thread.historyFailure ? 'Histórico indisponível.' : 'Carregando mensagens…';
             } else {
                 const prompt = archivedCatalogue ? 'Selecione uma conversa arquivada.' : 'Crie uma conversa para começar.';
                 empty.textContent = loadedList ? prompt : 'Carregando conversas…';
@@ -497,10 +503,11 @@ export function initializeChat(chat) {
                 saveAnchor();
                 clearHistoryWindow(active);
             }
-            setFeedback();
             notifyChat(send, null, { key: 'chat-send-blocked' });
+            notifyChat(input, null, { key: 'chat-send-result' });
         }
         active = thread;
+        selectionFailure = '';
         void attachments.primeCapabilities(thread).catch(() => {});
         writeStorage(selectionKey(Boolean(thread.record.archived)), thread.id);
         syncThreadSelection();
@@ -509,10 +516,7 @@ export function initializeChat(chat) {
         attachments.renderDraft(thread);
         syncControls();
         const notice = thread.sendFeedback;
-        if (notice && (!notice.shown || notice.kind === 'pending')) {
-            setFeedback(notice.text, notice.source, notice.kind);
-            notice.shown = true;
-        }
+        showChatFeedback(composerFeedback, notice?.inline ? notice.text : '', notice?.kind);
         if (navigate) {
             writeStorage(anchorKey(thread), null);
             showPanel('messages');
@@ -622,12 +626,12 @@ export function initializeChat(chat) {
         } catch { /* A próxima consulta pode confirmar o estado individual. */ }
     }
 
-    async function refreshHistory(thread, { latest: jumpToEnd = false } = {}) {
+    async function refreshHistory(thread, { latest: jumpToEnd = false, retrying = false } = {}) {
         if (!thread || thread.deleted || thread.sending || thread.mutating) return;
         if (thread.historyRequest && (!jumpToEnd || thread.historyRequest.jumpToEnd)) return;
         const opening = jumpToEnd || !thread.loaded;
         const awayFromEnd = () => thread.hasNewer || thread !== active || distanceFromEnd() >= 80;
-        if (!opening && awayFromEnd() && !thread.record.sync_pending && !thread.recheckLifecycle
+        if (!opening && !retrying && awayFromEnd() && !thread.record.sync_pending && !thread.recheckLifecycle
             && !thread.reloadComments && !unsettledMessages(thread).length) return;
 
         const operation = { direction: opening ? 'latest' : 'poll', jumpToEnd };
@@ -652,6 +656,7 @@ export function initializeChat(chat) {
             }
             if (!current()) return;
             thread.prefetched = null;
+            if (opening || !thread.failedHistoryEdge) thread.historyFailure = '';
             thread.recheckLifecycle = false;
             thread.reloadComments = false;
             if (!opening && awayFromEnd()) {
@@ -664,10 +669,6 @@ export function initializeChat(chat) {
                 reconcileAttempt(thread);
                 if (thread === active) {
                     title.textContent = thread.title;
-                    if (feedbackSource === 'history') {
-                        setFeedback();
-                        toggleRetry(!connected);
-                    }
                     if (changed) renderHistory(thread, opening ? 'end' : 'follow');
                     restoreAnchor(anchor);
                     syncHistoryControls();
@@ -676,7 +677,6 @@ export function initializeChat(chat) {
             if (!opening && current() && thread === active) await pollTrackedMessage(thread, current);
             if (!current()) return;
             thread.failures = 0;
-            thread.historyFailure = '';
             thread.pollAfter = Date.now() + (thread.record.sync_pending || unsettledMessages(thread).length ? 1900 : 6000);
         } catch (error) {
             if (!current()) return;
@@ -687,10 +687,7 @@ export function initializeChat(chat) {
             thread.failures = (thread.failures ?? 0) + 1;
             thread.historyFailure = connectionMessage(error);
             thread.pollAfter = Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, thread.failures)));
-            if (thread === active && feedbackSource !== 'send') {
-                setFeedback(thread.historyFailure, 'history', 'error');
-                toggleRetry(true);
-            }
+            if (thread === active && !thread.loaded) renderHistory(thread);
         } finally {
             if (thread.historyRequest === operation) {
                 finishHistoryRequest(thread);
@@ -766,16 +763,16 @@ export function initializeChat(chat) {
             if (!preservesHistoryAnchor(thread, page, direction)) return;
             applyHistoryPage(thread, page, direction);
             thread.failedHistoryEdge = null;
+            thread.historyFailure = '';
             thread.pollAfter = Date.now() + 1900;
             if (thread === active) {
-                if (feedbackSource === 'history') setFeedback();
                 renderHistory(thread, 'preserve');
                 saveAnchor();
             }
         } catch (error) {
             if (thread.historyRequest === operation && thread === active && !thread.deleted) {
                 thread.failedHistoryEdge = direction;
-                setFeedback(connectionMessage(error), 'history', 'error');
+                thread.historyFailure = connectionMessage(error);
             }
         } finally {
             if (thread.historyRequest === operation) {
@@ -837,15 +834,16 @@ export function initializeChat(chat) {
                 selected = register(page.conversation);
                 selected.prefetched = page;
             } catch (error) {
+                if (active || requestNumber !== catalogueRequest) return;
                 if (error.status !== 404) {
-                    setFeedback(connectionMessage(error), 'history', 'error');
-                    toggleRetry(true);
+                    selectionFailure = connectionMessage(error);
                     return;
                 }
                 writeStorage(key, null);
             }
         }
         if (active || requestNumber !== catalogueRequest) return;
+        selectionFailure = '';
         if (selected && Boolean(selected.record.archived) !== archivedCatalogue) {
             writeStorage(key, null);
             selected = undefined;
@@ -862,12 +860,14 @@ export function initializeChat(chat) {
         saveAnchor();
         if (active) clearHistoryWindow(active);
         active = undefined;
+        selectionFailure = '';
         syncThreadSelection();
         title.textContent = 'Conversas';
         input.value = '';
         attachments.renderDraft();
-        setFeedback();
+        showChatFeedback(composerFeedback);
         notifyChat(send, null, { key: 'chat-send-blocked' });
+        notifyChat(input, null, { key: 'chat-send-result' });
         syncControls();
         renderHistory();
     }
@@ -880,6 +880,7 @@ export function initializeChat(chat) {
         catalogueIds = new Set();
         catalogueCursor = null;
         catalogueQuery = '';
+        catalogueFailure = '';
         loadedList = false;
         search.value = '';
         listEmpty.hidden = false;
@@ -923,8 +924,7 @@ export function initializeChat(chat) {
             catalogueFailures = 0;
             catalogueReconnectAt = Infinity;
             loadedList = true;
-            if (feedbackSource === 'list') setFeedback();
-            if (feedbackSource !== 'history') toggleRetry(false);
+            catalogueFailure = '';
             renderCatalogue();
             if (!active) await restoreThread(requestNumber);
         } catch (error) {
@@ -939,8 +939,7 @@ export function initializeChat(chat) {
                 listEmpty.hidden = true;
                 showPanel('threads', false);
             }
-            setFeedback(connectionMessage(error), 'list', 'error');
-            toggleRetry(true);
+            catalogueFailure = connectionMessage(error);
         } finally {
             if (requestNumber === catalogueRequest) {
                 loadingList = false;
@@ -966,12 +965,38 @@ export function initializeChat(chat) {
             input.focus({ preventScroll: true });
             void loadConversations({ preserve: true });
         } catch (error) {
-            const message = 'Criação sem confirmação. Atualize a lista de conversas.';
-            setFeedback(message, 'list', 'error');
-            toggleRetry(true);
+            catalogueFailure = 'Criação sem confirmação. Atualize a lista de conversas.';
         } finally {
             creating = false;
             syncControls();
+        }
+    }
+
+    function syncForkFeedback(thread, entry, message) {
+        if (!entry.fork) return;
+        const feedback = thread.forkFeedback?.get(message.id);
+        const pending = feedback?.kind === 'pending';
+        entry.fork.disabled = message.state !== 'completed' || pending;
+        if (pending) entry.fork.setAttribute('aria-busy', 'true');
+        else entry.fork.removeAttribute('aria-busy');
+        showChatFeedback(entry.forkStatus, feedback?.text, feedback?.kind);
+    }
+
+    function setForkFeedback(thread, message, text = '', kind = '') {
+        thread.forkFeedback ??= new Map();
+        if (text) thread.forkFeedback.set(message.id, { text, kind });
+        else thread.forkFeedback.delete(message.id);
+        const entry = thread.messageNodes.get(message.id);
+        if (entry) syncForkFeedback(thread, entry, message);
+    }
+
+    function forkFailure(error) {
+        switch (error.code) {
+            case 'conversation_archived': return 'Restaure a conversa para ramificá-la.';
+            case 'conversation_sync_pending': return 'Aguarde a sincronização com o Codex para ramificar a conversa.';
+            case 'conversation_busy': return 'Aguarde a resposta terminar antes de ramificar a conversa.';
+            case 'fork_unavailable': return 'Esta resposta ainda não pode ser ramificada.';
+            default: return connectionMessage(error);
         }
     }
 
@@ -980,34 +1005,27 @@ export function initializeChat(chat) {
         const messageId = button.closest('[data-chat-message]')?.dataset.chatMessage;
         const message = source?.messages.get(messageId);
         if (!source || !message || message.role !== 'assistant' || message.state !== 'completed') return;
-        const feedback = { key: 'chat-fork' };
+        if (source.forkFeedback?.get(messageId)?.kind === 'pending') return;
         let blocked = '';
         if (source.record.archived) blocked = 'Restaure a conversa para ramificá-la.';
         else if (source.record.sync_pending) blocked = 'Aguarde a sincronização com o Codex para ramificar a conversa.';
         else if (source.mutating || source.sending) blocked = 'Aguarde a operação em andamento para ramificar a conversa.';
         if (blocked) {
-            notifyChat(button, { kind: 'warning', text: blocked }, feedback);
+            setForkFeedback(source, message, blocked, 'warning');
             return;
         }
-        notifyChat(button, null, feedback);
-        button.disabled = true;
-        button.setAttribute('aria-busy', 'true');
+        setForkFeedback(source, message, 'Ramificando conversa…', 'pending');
         try {
             const { conversation } = await request(`${conversationEndpoint(source.id)}/fork/${encodeURIComponent(message.id)}`, {}, 'POST', { timeoutMs: 60000 });
+            setForkFeedback(source, message);
             if (source.deleted) return;
             const branch = register(conversation);
             catalogueIds.add(branch.id);
             renderCatalogue();
-            rememberThread(branch, true);
+            if (source === active && chat.isConnected) rememberThread(branch, true);
             void loadConversations({ preserve: true });
         } catch (error) {
-            const text = error.code === 'conversation_archived' ? 'Restaure a conversa para ramificá-la.'
-                : error.code === 'conversation_sync_pending' ? 'Aguarde a sincronização com o Codex para ramificar a conversa.'
-                    : connectionMessage(error);
-            if (source === active) notifyChat(button, { kind: 'error', text }, feedback);
-        } finally {
-            button.removeAttribute('aria-busy');
-            button.disabled = false;
+            if (!source.deleted) setForkFeedback(source, message, forkFailure(error), 'error');
         }
     }
 
@@ -1102,8 +1120,10 @@ export function initializeChat(chat) {
                 { kind: 'info', text: visible ? 'Comentários do agente visíveis.' : 'Comentários do agente ocultos.' },
                 { key: 'chat-activity' });
         } catch (error) {
-            if (thread === active) setFeedback(error.code === 'revision_conflict'
-                ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error), 'preferences', error.code === 'revision_conflict' ? 'warning' : 'error');
+            if (thread === active) notifyChat(conversationMenu, {
+                kind: error.code === 'revision_conflict' ? 'warning' : 'error',
+                text: error.code === 'revision_conflict' ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error),
+            }, { key: 'chat-activity' });
         } finally {
             if (thread === active) {
                 renderHistory(thread, 'preserve');
@@ -1273,10 +1293,8 @@ export function initializeChat(chat) {
         if (!thread || thread.deleted) return 'Selecione uma conversa para enviar uma mensagem.';
         if (thread.record.archived) return 'Conversa arquivada. Restaure para enviar mensagens.';
         if (thread.record.sync_pending) return 'A conversa ainda está sincronizando com o Codex. Tente novamente em instantes.';
-        if (thread.sending) return 'Já existe um envio em andamento. Aguarde a conclusão.';
-        if (thread.recoveringDraft) return 'Aguarde a recuperação dos anexos do rascunho.';
         if (attachments.recorder.active(thread)) return 'Conclua ou descarte a gravação antes de enviar.';
-        if (!thread.loaded) return thread.historyFailure || 'Aguarde o carregamento do histórico da conversa.';
+        if (!thread.loaded) return null;
         if (!text && !thread.attachmentDraft.length) return 'Digite uma mensagem ou anexe um arquivo.';
         return '';
     }
@@ -1284,15 +1302,15 @@ export function initializeChat(chat) {
     async function submitMessage(event) {
         event.preventDefault();
         const thread = active;
+        if (thread?.sending || thread?.recoveringDraft) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
+        if (blocked === null) {
+            if (thread.historyFailure) void refreshHistory(thread, { retrying: true });
+            return;
+        }
         if (blocked) {
-            if (!thread?.loaded && blocked === thread?.historyFailure) {
-                setFeedback(blocked, 'history', 'error', { explicit: true });
-                void refreshHistory(thread);
-            } else {
-                notifyChat(send, { kind: 'warning', text: blocked }, { key: 'chat-send-blocked' });
-            }
+            notifyChat(send, { kind: 'warning', text: blocked }, { key: 'chat-send-blocked' });
             return;
         }
         notifyChat(send, null, { key: 'chat-send-blocked' });
@@ -1403,10 +1421,16 @@ export function initializeChat(chat) {
         const message = retryMessage && thread?.messages.get(retryMessage.dataset.chatMessageRetry);
         if (message && !thread.sending && !thread.recoveringDraft && !thread.record.archived) void recoverDraft(thread, message);
     });
-    for (const button of retry) button.addEventListener('click', () => {
-        setFeedback();
-        void loadConversations({ preserve: true });
-        void refreshHistory(active);
+    listRetry.addEventListener('click', async () => {
+        await loadConversations({ preserve: true });
+        if (listRetry.hidden && document.activeElement === document.body) search.focus({ preventScroll: true });
+    });
+    historyRetry.addEventListener('click', async () => {
+        const thread = active;
+        if (!thread) await loadConversations({ preserve: true });
+        else if (thread.failedHistoryEdge) await loadAdjacent(thread.failedHistoryEdge);
+        else await refreshHistory(thread, { retrying: true });
+        if (historyRetry.hidden && document.activeElement === document.body) timeline.focus({ preventScroll: true });
     });
     for (const button of chat.querySelectorAll('[data-chat-show]')) {
         button.addEventListener('click', () => {

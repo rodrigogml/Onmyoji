@@ -4,6 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/notifications.php';
 
 $escape = static fn (mixed $value): string => htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$portalOperationProgress = static function (array $operation, string $fallback) use ($escape): void {
+    $progress = is_string($operation['progress'] ?? null) ? trim($operation['progress']) : '';
+    ?>
+    <p class="portal-progress" data-portal-operation-progress role="status"><?= $escape($progress ?: $fallback) ?></p>
+<?php };
 $sectionUrl = static fn (string $id): string => '?section=' . rawurlencode($id);
 
 $icon = static function (string $name): string {

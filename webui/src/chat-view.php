@@ -119,11 +119,13 @@ if ($chatLive ?? false) : ?>
         </div>
         <?php $renderCatalogueTools(); ?>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
+            <p class="chat-feedback" id="chat-catalogue-feedback" data-chat-list-feedback role="status"></p>
             <div class="chat-thread-group" data-chat-live-group="pinned" hidden><p class="chat-group-label">Fixadas</p><ul data-chat-live-list="pinned"></ul></div>
             <div class="chat-thread-group" data-chat-live-group="recent" hidden><p class="chat-group-label" data-chat-live-recent-title>Recentes</p><ul data-chat-live-list="recent"></ul></div>
             <p class="chat-empty" data-chat-live-list-empty>Carregando conversas…</p>
             <button class="chat-icon-button chat-live-more" type="button" data-chat-live-more hidden>Carregar mais conversas</button>
-            <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
+            <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry="list"
+                    aria-describedby="chat-catalogue-feedback" hidden>Tentar novamente</button>
         </nav>
     </section>
 
@@ -147,8 +149,10 @@ if ($chatLive ?? false) : ?>
             </div>
         </div>
         <div class="chat-composer-area">
+            <p class="chat-feedback chat-history-feedback" id="chat-history-feedback" data-chat-history-feedback role="status"></p>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
-            <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry hidden>Tentar novamente</button>
+            <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry="history"
+                    aria-describedby="chat-history-feedback" hidden>Tentar novamente</button>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-cancel-upload hidden>Cancelar envio dos arquivos</button>
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
@@ -170,6 +174,7 @@ if ($chatLive ?? false) : ?>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                 </div>
             </form>
+            <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
         </div>
         <div class="chat-drop-overlay chat-conversation-drop-overlay" data-chat-drop-overlay aria-hidden="true" hidden><?= $chatIcon('upload') ?><span>Solte para anexar à conversa</span></div>
     </section>
@@ -180,7 +185,7 @@ if ($chatLive ?? false) : ?>
             <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
         </div>
         <div class="chat-details-scroll">
-            <p class="chat-empty" data-chat-files-status role="status" hidden></p>
+            <p class="chat-empty chat-feedback" data-chat-files-status role="status" hidden></p>
             <button type="button" class="chat-icon-button chat-live-retry" data-chat-files-retry hidden>Tentar novamente</button>
             <ul class="chat-files-list" data-chat-files-list aria-label="Arquivos compartilhados"></ul>
             <button type="button" class="chat-icon-button chat-live-more" data-chat-files-more hidden>Carregar mais arquivos</button>
@@ -243,6 +248,7 @@ if ($chatLive ?? false) : ?>
                             <button class="chat-message-action" type="button" data-chat-message-action="read" aria-label="Ler resposta em voz alta" title="Ler resposta em voz alta"><?= $chatIcon('speaker') ?></button>
                             <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $chatIcon('branch') ?></button>
                         </div>
+                        <p class="chat-feedback chat-fork-feedback" data-chat-fork-status role="status"></p>
                     <?php endif; ?>
                 </div>
             </article>

@@ -30,6 +30,21 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         else button.form.removeAttribute('aria-busy');
     }
 
+    function showFormProgress(form, trigger, dialog) {
+        const triggerFooter = trigger?.closest('.form-footer');
+        const container = dialog?.open && !dialog.contains(form)
+            ? dialog.querySelector('.portal-dialog-body') ?? dialog
+            : (triggerFooter && !triggerFooter.closest('dialog:not([open])') ? triggerFooter
+                : form.querySelector('.form-footer') ?? (form.hidden ? form.parentElement : form));
+        const status = document.createElement('span');
+        status.className = 'portal-progress';
+        status.setAttribute('data-portal-form-loading', '');
+        status.setAttribute('role', 'status');
+        status.textContent = trigger?.dataset.portalPending || form.dataset.portalPending || 'Processando…';
+        container.prepend(status);
+        return status;
+    }
+
     function fetchPortal(url, options = {}) {
         return fetch(url, { ...options, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
             headers: { Accept: 'application/json' }, cache: 'no-store',
@@ -266,11 +281,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     }
 
     async function submit(form, submitter, automatic = false) {
-        if (!form.isConnected || form.getAttribute('aria-busy') === 'true' || (automatic && accountDialogOpen())) return;
-        if (running) {
-            if (!automatic) notify({ kind: 'info', text: 'Aguarde a consulta em andamento.' }, { dialog: form.closest('dialog'), key: 'busy' });
-            return;
-        }
+        if (!form.isConnected || (automatic && accountDialogOpen())) return;
+        if (running) return;
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
         const section = currentSection();
@@ -288,7 +300,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
-        const trigger = submitter ?? form.querySelector('[data-portal-busy-button]');
+        const trigger = submitter ?? form.querySelector('button[type="submit"]:not([disabled])');
         const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
@@ -302,6 +314,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         if (!automatic) reportedActions.add(feedback.key);
         // Consultas retomadas ao abrir a página atualizam os dados silenciosamente.
         const report = reportedActions.has(feedback.key);
+        const identifier = pollIdentifier(form);
+        let progress = null;
         let restoreButtonFocus = false;
         if (busyButton) {
             notify(null, feedback);
@@ -309,11 +323,14 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             busyButtonId = busyButton.id;
             setButtonBusy(busyButton, true);
         } else {
-            form.setAttribute('aria-busy', 'true');
-            submitter?.setAttribute('aria-disabled', 'true');
-            if (!automatic) notify({ kind: 'pending', text: submitter?.dataset.portalPending || form.dataset.portalPending || 'Consultando o servidor…' }, feedback);
+            form.setAttribute('data-portal-form-busy', '');
+            trigger?.setAttribute('aria-busy', 'true');
+            trigger?.setAttribute('aria-disabled', 'true');
+            if (!automatic) {
+                notify(null, feedback);
+                if (!identifier) progress = showFormProgress(form, trigger, dialog);
+            }
         }
-        const identifier = pollIdentifier(form);
         const retry = identifier ? () => retryPoll(identifier) : action === 'update:refresh' ? retryUpdateCheck : null;
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
@@ -367,7 +384,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
             if (report && staysInSection && (!dialog || dialog.open || closeReview)) {
-                notify(reply.message, { ...feedback, dialog: closeReview ? null : dialog, retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
+                const result = reply.message?.kind === 'pending' ? null : reply.message;
+                notify(result, { ...feedback, dialog: closeReview ? null : dialog, retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
         } catch {
@@ -377,6 +395,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             }
             if (!identifier) reportedActions.delete(feedback.key);
         } finally {
+            progress?.remove();
             if (busyButton) {
                 const currentButton = document.getElementById(busyButtonId);
                 setButtonBusy(currentButton ?? busyButton, false);
@@ -385,8 +404,11 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                     currentButton?.focus({ preventScroll: true });
                 }
             }
-            form.removeAttribute('aria-busy');
-            submitter?.removeAttribute('aria-disabled');
+            form.removeAttribute('data-portal-form-busy');
+            if (!busyButton) {
+                trigger?.removeAttribute('aria-busy');
+                trigger?.removeAttribute('aria-disabled');
+            }
             running = false;
             schedulePoll();
         }

@@ -104,8 +104,8 @@ USAGE_CHECK = r"""
             if (new URL(resource, location.href).pathname !== '/api/codex/usage') return fetchPanel(resource, options);
             if (options?.method && options.method !== 'GET') throw new Error('Método inesperado para a consulta de uso.');
             window.usageRequests++;
-            if (window.usageRequests === 1) return Response.json({status:'unavailable'});
-            if (window.usageRequests === 2) return Response.json({status:'loading'});
+            if ([1, 3].includes(window.usageRequests)) return Response.json({status:'unavailable'});
+            if ([2, 4].includes(window.usageRequests)) return Response.json({status:'loading'});
             return Response.json({status:'available', available_reset_credits:0, ordinary_usage_allowed:true, buckets:[{
                 name:'Codex', plan:'Pro', windows:[
                     {kind:'primary', used_percent:25, duration_minutes:300, resets_at:1800000000},
@@ -118,6 +118,12 @@ USAGE_CHECK = r"""
     await waitFor("window.usageRequests === 1 && document.querySelector('[data-codex-usage-retry]:not([hidden]):enabled')", 'O card não ofereceu nova tentativa.');
     await evaluate("document.querySelector('[data-codex-usage-retry]').click()");
     await waitFor("window.usageRequests === 2 && document.querySelector('[data-codex-usage-body][aria-busy=true]')", 'A consulta em andamento não apareceu no card.');
+    await waitFor("window.usageRequests === 3 && document.querySelector('[data-codex-usage-retry]:enabled')"
+        + " && document.querySelector('[data-codex-usage-status]').textContent.includes('indisponíveis')", 'A falha da nova tentativa não apareceu no card.');
+    if (await evaluate("Boolean(document.querySelector('[data-portal-notification]'))")) {
+        throw Error('A consulta do card duplicou a mensagem em uma notificação.');
+    }
+    await evaluate("document.querySelector('[data-codex-usage-retry]').click()");
     await waitFor(`(() => {
         const card = document.querySelector('[data-codex-usage]');
         const stats = [...card.querySelectorAll('[data-codex-usage-stat]')].map(node => node.textContent);

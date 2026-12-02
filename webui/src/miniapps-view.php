@@ -270,14 +270,16 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
     <?php foreach (array_reverse($miniAppsOperations, true) as $action => $operation) : ?>
         <div class="cloudflare-block">
             <h3><?= $escape($miniAppsOperationLabels[$action]) ?></h3>
-            <p class="cloudflare-help"><?= $escape($miniAppsStateLabel($operation['state'])) ?></p>
             <?php if (in_array($operation['state'], ['queued', 'running'], true)) : ?>
+                <?php $portalOperationProgress($operation, $miniAppsStateLabel($operation['state'])); ?>
                 <form method="post" action="<?= $escape($miniAppsUrl) ?>" data-portal-form data-portal-poll
                       data-portal-notification-key="mini-apps:<?= $escape($action) ?>">
                     <?php $miniAppsForm('operation_status'); ?>
                     <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
                     <button class="primary-button cloudflare-secondary-button" type="submit">Atualizar estado</button>
                 </form>
+            <?php else : ?>
+                <p class="cloudflare-help"><?= $escape($miniAppsStateLabel($operation['state'])) ?></p>
             <?php endif; ?>
         </div>
     <?php endforeach; ?>

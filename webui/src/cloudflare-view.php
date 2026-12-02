@@ -70,16 +70,17 @@ $cloudflareStateLabel = static fn (string $state): string => match ($state) {
 };
 
 $cloudflareOperations = static function (string $tab, array $actions) use (
-    $cloudflareResults, $cloudflareRevision, $cloudflareForm, $cloudflareUrl, $escape
+    $cloudflareResults, $cloudflareRevision, $cloudflareForm, $cloudflareUrl, $portalOperationProgress, $escape
 ): void {
     $pending = array_filter(
-        array_intersect_key($cloudflareResults, array_flip($actions)),
+        array_intersect_key($cloudflareResults, $actions),
         static fn (array $result): bool => isset($result['operation_id']) && in_array($result['state'] ?? '', ['queued', 'running'], true),
     );
     ?>
     <?php foreach (array_reverse($pending, true) as $action => $operation) : ?>
+        <?php $portalOperationProgress($operation, $actions[$action]); ?>
         <form method="post" action="<?= $escape($cloudflareUrl($tab)) ?>" hidden data-portal-form data-portal-poll
-              data-portal-notification-key="cloudflare:<?= $escape($action) ?>" data-portal-pending="Consultando andamento…">
+              data-portal-notification-key="cloudflare:<?= $escape($action) ?>">
             <?php $cloudflareForm('operation_status', $cloudflareRevision); ?>
             <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
         </form>

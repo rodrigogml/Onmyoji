@@ -1124,6 +1124,29 @@ a.chat-file-card {
     text-align: center;
 }
 
+.chat-feedback {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+.chat-feedback:not(:empty) {
+    padding-block: 0.35rem;
+}
+
+.chat-feedback[data-kind='error'] { color: var(--red); }
+.chat-feedback[data-kind='warning'] { color: var(--gold); }
+
+.chat-history-feedback, .chat-composer-feedback {
+    width: min(100%, var(--chat-line-width));
+    margin-inline: auto;
+}
+
+.chat-fork-feedback:not(:empty) {
+    margin-inline-start: 1.1rem;
+}
+
 .chat-composer-area {
     min-width: 0;
     padding: 0.7rem var(--chat-gutter) max(0.9rem, env(safe-area-inset-bottom));

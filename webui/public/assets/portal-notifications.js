@@ -82,9 +82,8 @@ function createNotification(stack, items, key, toFocus) {
         currentKind = kind;
         currentText = message;
         const type = notificationTypes[kind] ?? notificationTypes.info;
-        duration = kind === 'pending' ? 0 : type.duration;
-        element.dataset.portalNotification = kind === 'pending' ? 'info' : kind;
-        element.toggleAttribute('data-portal-notification-pending', kind === 'pending');
+        duration = type.duration;
+        element.dataset.portalNotification = kind;
         announcement.setAttribute('role', kind === 'error' ? 'alert' : 'status');
         symbol.textContent = type.icon;
         title.textContent = type.title;
@@ -103,6 +102,7 @@ function createNotification(stack, items, key, toFocus) {
 
 /** Exibe ou atualiza uma notificação sem reservar espaço no documento. */
 export function showPortalNotification(message, { dialog = null, key = Symbol(), toFocus = null, retry = null, passive = false } = {}) {
+    if (message?.kind === 'pending') return;
     const stack = stackFor(dialog);
     if (!stack) return;
     let items = stacks.get(stack);
@@ -117,7 +117,7 @@ export function showPortalNotification(message, { dialog = null, key = Symbol(),
         dismissed.get(stack).delete(key);
         return;
     }
-    const kind = Object.hasOwn(notificationTypes, message.kind) || message.kind === 'pending' ? message.kind : 'info';
+    const kind = Object.hasOwn(notificationTypes, message.kind) ? message.kind : 'info';
     const history = dismissed.get(stack);
     const previous = history.get(key);
     if (passive && previous?.[0] === kind && previous[1] === message.text) return;

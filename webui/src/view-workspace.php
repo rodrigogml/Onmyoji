@@ -2,10 +2,20 @@
 
 declare(strict_types=1);
 
+$recoveryNotice = ($updateNotice['kind'] ?? null) === 'pending' ? $updateNotice['text'] : '';
+$recoveryForm = null;
+if ($recoveryNotice !== '') {
+    foreach ($forms as $candidate) {
+        if (in_array($candidate['id'], ['update:resume', 'update:restore-local', 'update:keep-backup'], true)) {
+            $recoveryForm = $candidate['id'];
+            break;
+        }
+    }
+}
 ?>
 <div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '"' : '' ?>>
 <?php
-if ($message !== null) {
+if ($message !== null && $message['kind'] !== 'pending') {
     $refresh = ($message['retry'] ?? false) === true;
     renderPortalMessage(
         $message['kind'], $message['text'], $refresh ? 'update:refresh' : '',
@@ -27,7 +37,9 @@ if ($message !== null) {
 <?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
 <?php if ($hasSettingsPanel) : ?>
     <div id="portal-settings-panel" data-portal-fragment="portal-settings-panel">
-    <?php if ($updateNotice !== null) : ?>
+    <?php if ($recoveryNotice !== '' && $recoveryForm === null) : ?>
+        <p class="portal-recovery-notice" role="status"><?= $escape($recoveryNotice) ?></p>
+    <?php elseif ($updateNotice !== null && $updateNotice['kind'] !== 'pending') : ?>
         <?php
         $refresh = ($updateNotice['retry'] ?? false) === true;
         renderPortalMessage(
@@ -95,6 +107,7 @@ if ($message !== null) {
             $formId = 'form-' . $form['id'];
             $fields = $form['fields'] ?? [];
             $description = $form['description'] ?? null;
+            $showRecovery = $form['id'] === $recoveryForm;
             $isUpdateRefresh = $form['id'] === 'update:refresh';
             $updateProgress = match ($form['id']) {
                 'update:refresh' => 'Consultando upstream…',
@@ -113,6 +126,9 @@ if ($message !== null) {
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="revision" value="<?= $escape($form['revision'] ?? $revision) ?>">
                 <input type="hidden" name="action" value="<?= $escape($form['id']) ?>">
+                <?php if ($showRecovery) : ?>
+                    <p class="form-fields portal-recovery-notice" role="status"><?= $escape($recoveryNotice) ?></p>
+                <?php endif; ?>
                 <?php if ($description !== null) : ?>
                     <div class="form-fields" id="<?= $escape($formId . '-description') ?>"><?= $escape($description) ?></div>
                 <?php endif; ?>

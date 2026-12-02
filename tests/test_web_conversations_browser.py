@@ -49,6 +49,20 @@ CHAT_CHECK = r"""
     await click('[data-chat-live-history] [data-chat-copy]');
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success] p')?.textContent === 'Código copiado.'", 'O bloco de código não confirmou a cópia.');
     if (!await evaluate("window.fixtureClipboard === '<b>texto</b>\\n'")) throw Error('O conteúdo copiado difere do bloco.');
+    await evaluate(`window.fixtureFetch = window.fetch;
+        window.fetch = (path, options) => {
+            if (!String(path).includes('/fork/')) return window.fixtureFetch(path, options);
+            return new Promise(resolve => {
+                window.finishFork = () => resolve(new Response('{"error":{"code":"fork_unavailable"}}', {status:409}));
+            });
+        };`);
+    await click('[data-chat-message-action=fork]:enabled');
+    await waitFor(`[...document.querySelectorAll('[data-chat-fork-status][role=status]')].some(node => node.textContent === 'Ramificando conversa…')
+        && document.querySelector('[data-chat-message-action=fork][aria-busy=true]')
+        && !document.querySelector('#portal-notifications').textContent.includes('Ramificando conversa')`, 'O andamento da ramificação não ficou na resposta.');
+    await evaluate("window.finishFork(); window.fetch = window.fixtureFetch");
+    await waitFor(`[...document.querySelectorAll('[data-chat-fork-status]')].some(node => node.textContent.includes('ainda não pode ser ramificada'))
+        && !document.querySelector('[data-chat-message-action=fork][aria-busy=true]')`, 'O resultado da ramificação ficou fora da resposta de origem.');
     await click('[data-chat-live-older]');
     await waitFor("document.querySelectorAll('.chat-message').length === 28 && document.querySelector('[data-chat-live-history]').textContent.includes('Etapa inicial 1.')", 'Faltam mensagens anteriores.');
     await resize(1366, 768);
@@ -100,15 +114,20 @@ CHAT_CHECK = r"""
             return Promise.resolve(new Response('{}', {status: 503}));
         }`);
     await type('[data-chat-search]', 'projecao');
-    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=error]')?.textContent.includes('Gateway Web indisponível') && document.querySelector('[data-chat-new]').disabled", 'A falha temporária do catálogo não foi exibida.');
-    await click('#portal-notifications [data-portal-notification=error] p');
+    const listFeedback = "document.querySelector('[data-chat-list-feedback][role=status]')";
+    const listRetry = "document.querySelector('[data-chat-live-retry=list]')";
+    const noToast = "!document.querySelector('#portal-notifications [data-portal-notification=error]')";
+    await waitFor(`${listFeedback}?.textContent.includes('Gateway Web indisponível') && !${listRetry}.hidden
+        && document.querySelector('[data-chat-new]').disabled && ${noToast}`, 'A falha temporária do catálogo não ficou junto à lista.');
     await evaluate("window.previousFailures = window.catalogueFailures; window.dispatchEvent(new Event('online'))");
     await waitFor("window.catalogueFailures > window.previousFailures && !document.querySelector('[data-chat-live-catalogue]').hasAttribute('aria-busy')", 'A sondagem não consultou o Gateway novamente.');
-    if (!await evaluate("!document.querySelector('#portal-notifications [data-portal-notification=error]') && !document.querySelector('[data-chat-live-retry]').hidden")) throw Error('A sondagem deve respeitar o descarte e manter o controle de nova tentativa.');
-    await click('[data-chat-live-retry]');
-    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=error]')", 'Uma falha da nova tentativa explícita deve ser informada.');
+    if (!await evaluate(`${noToast} && !${listRetry}.hidden`)) throw Error('A sondagem abriu um aviso global ou ocultou a nova tentativa.');
+    await evaluate("window.previousFailures = window.catalogueFailures");
+    await click('[data-chat-live-retry=list]');
+    await waitFor(`window.catalogueFailures > window.previousFailures && ${listFeedback}.textContent.includes('indisponível')
+        && ${noToast}`, 'A falha da nova tentativa explícita deve aparecer junto à lista.');
     await evaluate("window.fetch = window.fixtureFetch; window.dispatchEvent(new Event('online'))");
-    await waitFor("!document.querySelector('#portal-notifications [data-portal-notification=error]') && !document.querySelector('[data-chat-new]').disabled", 'O catálogo não se recuperou ao reconectar o celular.');
+    await waitFor(`!${listFeedback}.textContent && ${listRetry}.hidden && !document.querySelector('[data-chat-new]').disabled`, 'O catálogo não se recuperou ao reconectar o celular.');
     await click('[data-chat-new]');
     await waitFor("document.querySelector('[data-chat-title]').textContent === 'Nova conversa' && !document.querySelector('[data-chat-input]').disabled", 'A nova conversa não abriu.');
     await type('[data-chat-input]', 'Conferir agenda');
@@ -119,13 +138,16 @@ CHAT_CHECK = r"""
 
 
 SEND_CHECK = r"""
-    const intercept = function () {
+    const intercept = function (initialThread) {
         const transport = window.fetch.bind(window);
+        sessionStorage.setItem('onmyoji.chat.active', initialThread);
         window.failHistory = true;
         window.sendRequests = [];
         window.fetch = (resource, options) => {
             if (new URL(resource, location.href).pathname.endsWith('/messages')) {
-                if (options?.method === 'GET' && failHistory) return Promise.resolve(new Response('{}', {status:503}));
+                if (options?.method === 'GET' && failHistory) {
+                    return Promise.resolve(new Response('{"error":{"code":"conversation_busy"}}', {status:503}));
+                }
                 if (options?.method === 'POST') {
                     sendRequests.push(JSON.parse(options.body));
                     if (sendRequests.length === 1) return new Promise(resolve => {
@@ -150,17 +172,22 @@ SEND_CHECK = r"""
         ${input}.dispatchEvent(new Event('input', {bubbles:true}));`);
     const preserved = `${input}.value === ${JSON.stringify(draft)}`;
     const notice = (kind, text) => `${select(`#portal-notifications [data-portal-notification=${kind}]`)}?.textContent.includes(${JSON.stringify(text)})`;
-    const gatewayError = notice('error', 'Gateway Web indisponível');
+    const historyFeedback = select('[data-chat-history-feedback][role=status]');
+    const composerFeedback = select('[data-chat-composer-feedback][role=status]');
+    const historyError = `${historyFeedback}?.textContent.includes('Gateway Web indisponível')`;
+    const pendingToast = `${select('#portal-notifications')}.textContent.includes('Enviando mensagem')`;
     await command('Page.enable');
-    await command('Page.addScriptToEvaluateOnNewDocument', {source:`(${intercept})()`});
+    await command('Page.addScriptToEvaluateOnNewDocument', {source:`(${intercept})(${JSON.stringify(initialThread)})`});
     await command('Page.navigate', {url:base + '/?section=conversas'});
-    await waitFor(`${select('[data-chat-title]')}?.textContent === 'Teste de envio' && ${gatewayError}`, 'A falha inicial do histórico não foi exibida.');
-    await click('#portal-notifications [data-portal-notification=error] p');
-    await waitFor(`!(${gatewayError}) && ${enabled}`, 'O aviso não foi descartado ou o botão ficou desabilitado após a falha do histórico.');
+    await waitFor(`${select('[data-chat-title]')}?.textContent === 'Teste de envio' && ${historyError}
+        && !${select('[data-chat-live-retry=history]')}.hidden && !(${notice('error', 'Gateway Web indisponível')}) && ${enabled}`,
+        'A falha inicial deve aparecer junto ao histórico e manter a nova tentativa.');
     await type(draft);
     await click(send);
-    await waitFor(`${gatewayError} && ${preserved} && sendRequests.length === 0`, 'O clique deve explicar a indisponibilidade do histórico sem enviar nem limpar o texto.');
-    await evaluate("window.failHistory = false; window.dispatchEvent(new Event('online'))");
+    await waitFor(`${historyError} && ${preserved} && sendRequests.length === 0`, 'O clique deve explicar a indisponibilidade do histórico sem enviar nem limpar o texto.');
+    await evaluate("window.failHistory = false");
+    await waitFor(`${select('[data-chat-live-retry=history]:enabled')}`, 'A tentativa de histórico não ficou disponível.');
+    await click('[data-chat-live-retry=history]');
     await waitFor(`${select('[data-chat-live-history]')}.textContent.includes('Escreva uma mensagem para começar.')`, 'O histórico não se recuperou.');
 
     await type('  ');
@@ -168,11 +195,26 @@ SEND_CHECK = r"""
     await waitFor(`${notice('warning', 'Digite uma mensagem ou anexe um arquivo.')} && sendRequests.length === 0`, 'A tentativa vazia não explicou o que falta para enviar.');
     await type(draft);
     await click(send);
-    await waitFor(`window.failSend && ${enabled} && ${input}.readOnly`, 'O botão deixou de responder enquanto a primeira tentativa aguardava confirmação.');
+    await waitFor(`window.failSend && ${enabled} && ${input}.readOnly && ${composerFeedback}.textContent === 'Enviando mensagem…'
+        && !(${pendingToast})`, 'O andamento deveria aparecer somente no compositor enquanto o envio aguarda confirmação.');
     await click(send);
-    await waitFor(`${notice('warning', 'Já existe um envio em andamento.')} && ${preserved} && sendRequests.length === 1`, 'A segunda ativação deve explicar o envio em curso sem disparar outro POST.');
+    if (!await evaluate(`${composerFeedback}.textContent === 'Enviando mensagem…' && ${preserved}
+        && sendRequests.length === 1 && !(${notice('warning', 'Já existe um envio em andamento.')})`)) {
+        throw Error('A segunda ativação deve manter o andamento sem abrir outro aviso ou disparar outro POST.');
+    }
+    const choose = (title) => evaluate(`[...document.querySelectorAll('[data-chat-thread]')]
+        .find(button => button.querySelector('[data-chat-thread-title]').textContent === ${JSON.stringify(title)}).click()`);
+    await choose('Outro assunto');
+    await waitFor(`${select('[data-chat-title]')}.textContent === 'Outro assunto' && !${composerFeedback}.textContent && !(${pendingToast})`,
+        'O envio em andamento vazou para outra conversa.');
+    await choose('Teste de envio');
+    await waitFor(`${select('[data-chat-title]')}.textContent === 'Teste de envio'
+        && ${composerFeedback}.textContent === 'Enviando mensagem…' && ${preserved} && !(${pendingToast})`,
+        'A volta deve restaurar o andamento no compositor sem reabrir um aviso global.');
     await evaluate('window.failSend()');
     await waitFor(`${notice('error', 'Tente enviar novamente sem editar o rascunho.')} && ${editable} && ${preserved} && ${enabled}`, 'A resposta de indisponibilidade não manteve o texto integral e o botão.');
+    await waitFor(`${select('[data-chat-live-history]')}.textContent.includes('Escreva uma mensagem para começar.')`,
+        'O histórico da conversa retomada não voltou após a tentativa de envio.');
 
     await click(send);
     await waitFor(`${notice('error', 'Envio sem confirmação.')} && sendRequests.length === 2 && ${editable} && ${preserved} && ${enabled}`, 'O tempo limite não informou a falha ou perdeu o rascunho.');
@@ -362,10 +404,11 @@ def test_submit_explains_failures_and_preserves_draft_until_gateway_confirms(tmp
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
     browser, cookies = new_browser()
     with closing(gateway.database):
-        gateway.store.web_create(owner, "Teste de envio")
+        gateway.store.web_create(owner, "Outro assunto")
+        conversation = gateway.store.web_create(owner, "Teste de envio")
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
-            run_browser_check(tmp_path, url, cookies, SEND_CHECK)
+            run_browser_check(tmp_path, url, cookies, f"const initialThread = {json.dumps(conversation['id'])};\n" + SEND_CHECK)
 
 
 @pytest.mark.parametrize("windowed", [pytest.param(False, id="main-flows"), pytest.param(True, id="bidirectional-history")])

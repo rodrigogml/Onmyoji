@@ -1,8 +1,5 @@
-import { showPortalNotification } from './portal-notifications.js';
-
 const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
 const localTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const feedback = { key: 'codex-usage' };
 let openCard;
 let request;
 
@@ -80,7 +77,6 @@ async function readUsage(card, explicit = false) {
     status.hidden = false;
     retry.disabled = true;
     body.setAttribute('aria-busy', 'true');
-    if (explicit) showPortalNotification(null, feedback);
     try {
         while (!signal.aborted) {
             const response = await fetch('/api/codex/usage', {
@@ -116,9 +112,6 @@ async function readUsage(card, explicit = false) {
             retry.hidden = ['available', 'unsupported', 'signed_out'].includes(result);
             if (restoreFocus && document.activeElement === document.body) {
                 (retry.hidden ? card.querySelector('#codex-usage-title') : retry).focus({ preventScroll: true });
-            }
-            if (explicit && !retry.hidden) {
-                showPortalNotification({ kind: 'error', text: message }, { ...feedback, toFocus: retry });
             }
         }
     }

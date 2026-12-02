@@ -69,13 +69,6 @@ dialog [data-portal-notifications],
     line-height: 1;
 }
 
-[data-portal-notification-pending] .portal-notification-icon {
-    color: transparent;
-    border: 2px solid var(--border-strong);
-    border-top-color: var(--notification-color);
-    animation: portal-notification-spin 0.8s linear infinite;
-}
-
 .portal-notification-close {
     width: 2rem;
     height: 2rem;
@@ -110,10 +103,6 @@ dialog [data-portal-notifications],
     to { transform: translateY(0); opacity: 1; }
 }
 
-@keyframes portal-notification-spin {
-    to { transform: rotate(1turn); }
-}
-
 .portal-notification-fallback { display: block; }
 .portal-notification-fallback:not([open]) { display: none; }
 .portal-notification-fallback summary { cursor: pointer; list-style: none; }
@@ -122,5 +111,4 @@ dialog [data-portal-notifications],
 
 @media (prefers-reduced-motion: reduce) {
     .portal-notification, .portal-notification-fallback { animation: none; }
-    [data-portal-notification-pending] .portal-notification-icon { animation: none; }
 }

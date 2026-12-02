@@ -376,8 +376,10 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
                 assert challenge["code"] == "TEST-LOGIN"
                 assert challenge["url"] == "https://auth.openai.com/codex/device"
                 job_page = request()
-                assert 'data-portal-message="pending"' in job_page
-                assert "data-job-message" not in job_page
+                assert 'data-portal-message="pending"' not in job_page
+                assert 'role="status" aria-atomic="true" data-job-message' in job_page
+                assert challenge["message"] in job_page
+                assert 'role="status" aria-atomic="true" data-setup-progress' in job_page
                 assert 'value="job_check"' in job_page
                 step(job_page, "job_cancel")
                 assert wait_for_job("cancelled")["kind"] == "login"

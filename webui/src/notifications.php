@@ -5,7 +5,7 @@ declare(strict_types=1);
 /** Publica feedback da tela inteira ou de um fragmento para o mesmo apresentador do portal. */
 function renderPortalMessage(string $kind, string $text, string $key = '', string $action = '', string $retry = '', bool $fallback = true): void
 {
-    if (trim($text) === '') {
+    if ($kind === 'pending' || trim($text) === '') {
         return;
     }
     $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -32,7 +32,7 @@ function renderPortalNotificationStack(bool $standalone = false): void
     if (!$messages) {
         return;
     }
-    $types = ['error' => 'Erro', 'warning' => 'Aviso', 'success' => 'Sucesso', 'info' => 'Informação', 'pending' => 'Em andamento'];
+    $types = ['error' => 'Erro', 'warning' => 'Aviso', 'success' => 'Sucesso', 'info' => 'Informação'];
     echo '<noscript><div data-portal-notifications>';
     foreach ($messages as [$kind, $text]) {
         $kind = isset($types[$kind]) ? $kind : 'info';

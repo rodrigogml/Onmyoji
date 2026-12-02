@@ -96,7 +96,9 @@ BROWSER_CHECK = r"""
     await waitFor(`${chips}.length === 2 && fixtureUploads.length === 0 && (${send}) && ${historyReady}`, 'O arraste deve entrar no rascunho sem upload, com envio disponível após abrir o histórico.');
 
     await click('[data-chat-send]');
-    await waitFor(`fixtureUploads.length === 1 && !document.querySelector('[data-chat-cancel-upload]').hidden`, 'Não foi possível cancelar a transferência em andamento.');
+    await waitFor(`fixtureUploads.length === 1 && !document.querySelector('[data-chat-cancel-upload]').hidden &&
+        document.querySelector('[data-chat-composer-feedback][role=status]').textContent.includes('Enviando arquivo') &&
+        !${feedback}.includes('Enviando arquivo')`, 'O preparo deveria aparecer no compositor com o controle de cancelamento.');
     await click('[data-chat-cancel-upload]');
     await waitFor(`${feedback}.includes('Envio cancelado') && (${send}) && ${chips}.length === 2`, 'Cancelar perdeu o rascunho ou deixou o envio bloqueado.');
     await click('[data-chat-send]');
