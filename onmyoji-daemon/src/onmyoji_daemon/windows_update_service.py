@@ -27,6 +27,7 @@ ERROR_ACCESS_DENIED = 5
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 COMMAND_TIMEOUT = 15
 READINESS_TIMEOUT = 30
+WEB_UPDATE_OPERATOR_VALUE = "OnmyojiWebUpdateOperatorSid"
 
 
 class WindowsUpdateServiceError(RuntimeError):
@@ -96,7 +97,7 @@ def _registered_host(name: str) -> tuple[str, str]:
     """Lê o caminho do executável e a classe gravados pelo instalador pywin32."""
     import winreg
 
-    service_key = rf"SYSTEM\CurrentControlSet\Services\{name}"
+    service_key = _service_registry_path(name)
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, service_key, access=winreg.KEY_QUERY_VALUE) as key:
         image, image_type = winreg.QueryValueEx(key, "ImagePath")
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, service_key + r"\PythonClass", access=winreg.KEY_QUERY_VALUE) as key:
@@ -104,6 +105,10 @@ def _registered_host(name: str) -> tuple[str, str]:
     if image_type not in {winreg.REG_SZ, winreg.REG_EXPAND_SZ} or class_type != winreg.REG_SZ:
         raise _error_registration()
     return image, python_class
+
+
+def _service_registry_path(name: str) -> str:
+    return rf"SYSTEM\CurrentControlSet\Services\{name}"
 
 
 def _validate_registration(root: Path, name: str) -> None:
@@ -302,32 +307,36 @@ def check_service_control(root: Path) -> str:
     return "running" if status.state == SERVICE_RUNNING else "stopped"
 
 
-def grant_service_control(root: Path, account: str) -> None:
-    """Autoriza uma conta Windows a iniciar e parar somente o serviço da instância."""
+def _verified_service_name(root: Path, registered_name: str | None) -> str:
     if os.name != "nt":
         raise WindowsUpdateServiceError("service_state_unknown", "Esta permissão de atualização se aplica ao Windows.")
-    root = root.resolve()
-    name = _local_service_name(root)
-    if name is None:
+    name = _local_service_name(root) if registered_name is None else registered_name
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}", name):
         raise _error_registration()
     _validate_registration(root, name)
+    return name
 
+
+def _resolve_operator(account: str):
     try:
         import ntsecuritycon
         import pywintypes
         import win32api
         import win32security
-        import win32service
     except ImportError as error:
         raise WindowsUpdateServiceError(
             "service_permission_failed", "O runtime do daemon não disponibilizou os componentes de segurança do Windows.",
         ) from error
 
     account = account.strip()
-    if not account or len(account) > 512 or not account.isprintable():
+    if len(account) > 512 or (account and not account.isprintable()):
         raise WindowsUpdateServiceError("service_account_invalid", "Informe a conta de usuário que executa o painel.")
     try:
-        if account.casefold().startswith("s-1-"):
+        if not account:
+            with closing(win32security.OpenProcessToken(win32api.GetCurrentProcess(), ntsecuritycon.TOKEN_QUERY)) as token:
+                sid, _ = win32security.GetTokenInformation(token, win32security.TokenUser)
+            _, _, account_type = win32security.LookupAccountSid(None, sid)
+        elif account.casefold().startswith("s-1-"):
             sid = win32security.ConvertStringSidToSid(account)
             _, _, account_type = win32security.LookupAccountSid(None, sid)
         else:
@@ -338,6 +347,27 @@ def grant_service_control(root: Path, account: str) -> None:
         raise WindowsUpdateServiceError("service_account_invalid", "A conta Windows informada não foi encontrada.") from error
     if account_type != win32security.SidTypeUser:
         raise WindowsUpdateServiceError("service_account_invalid", "Informe a conta de usuário que executa o painel.")
+    return sid
+
+
+def resolve_service_operator(account: str = "") -> str:
+    """Resolve a conta escolhida ou o usuário efetivo do processo para um SID."""
+    sid = _resolve_operator(account)
+    import win32security
+
+    return win32security.ConvertSidToStringSid(sid)
+
+
+def _grant_service_rights(name: str, sid) -> None:
+    try:
+        import ntsecuritycon
+        import pywintypes
+        import win32security
+        import win32service
+    except ImportError as error:
+        raise WindowsUpdateServiceError(
+            "service_permission_failed", "O runtime do daemon não disponibilizou os componentes de segurança do Windows.",
+        ) from error
 
     rights = SERVICE_START | SERVICE_STOP
     information = win32security.DACL_SECURITY_INFORMATION
@@ -369,6 +399,52 @@ def grant_service_control(root: Path, account: str) -> None:
         raise WindowsUpdateServiceError(
             "service_permission_failed", "Não foi possível aplicar a permissão. Execute o setup com privilégios administrativos.",
         ) from error
+
+
+def _read_service_operator(name: str) -> str:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _service_registry_path(name), access=winreg.KEY_QUERY_VALUE) as key:
+            try:
+                account, value_type = winreg.QueryValueEx(key, WEB_UPDATE_OPERATOR_VALUE)
+            except FileNotFoundError:
+                return ""
+    except OSError as error:
+        raise WindowsUpdateServiceError("service_permission_failed", "Não foi possível consultar a conta do painel registrada no Windows.") from error
+    if value_type != winreg.REG_SZ or not isinstance(account, str) or not re.fullmatch(r"S-(?:[0-9]+-)+[0-9]+", account):
+        raise WindowsUpdateServiceError("service_account_invalid", "O SID registrado para o painel é inválido. Informe a conta do painel no setup.")
+    return account
+
+
+def _write_service_operator(name: str, account: str) -> None:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _service_registry_path(name), access=winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, WEB_UPDATE_OPERATOR_VALUE, 0, winreg.REG_SZ, account)
+    except OSError as error:
+        raise WindowsUpdateServiceError("service_permission_failed", "Não foi possível registrar a conta do painel no Windows. Execute o setup como Administrador.") from error
+
+
+def provision_service_control(root: Path, account: str = "", *, registered_name: str | None = None) -> str:
+    """Delega partida e parada e registra a conta no SCM para reparos posteriores."""
+    name = _verified_service_name(root.resolve(), registered_name)
+    selected = account.strip() or _read_service_operator(name)
+    sid = _resolve_operator(selected)
+    import win32security
+
+    canonical = win32security.ConvertSidToStringSid(sid)
+    _grant_service_rights(name, sid)
+    if canonical != selected or account.strip():
+        _write_service_operator(name, canonical)
+    return canonical
+
+
+def grant_service_control(root: Path, account: str) -> None:
+    """Concede os direitos delimitados sem alterar a conta armazenada no SCM."""
+    name = _verified_service_name(root.resolve(), None)
+    _grant_service_rights(name, _resolve_operator(account))
 
 
 def _wait_for_control(root: Path, name: str, action: str, previous_pid: int) -> None:

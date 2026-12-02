@@ -537,30 +537,98 @@ def configure_windows_service_account(root: Path, account: str, password: str = 
     if os.name != "nt": return False, "A conta de serviço é configurável por este comando somente no Windows."
     info = service_info(root)
     if not info: return False, "Serviço do sistema operacional não está instalado para esta instância."
+    configured, detail = _set_windows_service_account(str(info["name"]), account, password)
+    if not configured:
+        return False, detail
+    info["run_as_user"] = detail
+    _write_json(root, service_path(root), info)
+    return True, f"Conta do serviço atualizada para {detail}. Reinicie o serviço para aplicar a alteração."
+
+
+def _set_windows_service_account(name: str, account: str, password: str) -> tuple[bool, str]:
     selected = account.strip()
     if not selected: return False, "Informe a conta do Windows que executará o serviço."
     local_system = selected.casefold() == "localsystem"
     if not local_system and not password: return False, "Informe a senha da conta do Windows; ela não será armazenada pelo Onmyōji."
     try:
         import win32service
-        manager = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ALL_ACCESS)
-        service = win32service.OpenService(manager, str(info["name"]), win32service.SERVICE_CHANGE_CONFIG)
+        manager = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
         try:
-            win32service.ChangeServiceConfig(
-                service, win32service.SERVICE_NO_CHANGE, win32service.SERVICE_NO_CHANGE,
-                win32service.SERVICE_NO_CHANGE, None, None, 0, None,
-                None if local_system else selected, None if local_system else password, None,
-            )
+            service = win32service.OpenService(manager, name, win32service.SERVICE_CHANGE_CONFIG)
+            try:
+                win32service.ChangeServiceConfig(
+                    service, win32service.SERVICE_NO_CHANGE, win32service.SERVICE_NO_CHANGE,
+                    win32service.SERVICE_NO_CHANGE, None, None, 0, None,
+                    None if local_system else selected, None if local_system else password, None,
+                )
+            finally:
+                win32service.CloseServiceHandle(service)
         finally:
-            win32service.CloseServiceHandle(service); win32service.CloseServiceHandle(manager)
+            win32service.CloseServiceHandle(manager)
     except Exception as error:
         return False, f"Não foi possível alterar a conta do Serviço do Windows: {error}"
-    info["run_as_user"] = "LocalSystem" if local_system else selected
-    _write_json(root, service_path(root), info)
-    return True, f"Conta do serviço atualizada para {info['run_as_user']}. Reinicie o serviço para aplicar a alteração."
+    return True, "LocalSystem" if local_system else selected
 
 
-def install_service(root: Path, name: str, description: str, scope: str = "system", run_as_user: str = "", run_as_group: str = "", use_sudo: bool = False, windows_account: str = "", windows_password: str = "", progress: Callable[[str], None] | None = None, *, isolate_linux: bool = False, installer_user: str = "", installer_access: bool = True, workspace: str = "", resource_limits: dict[str, object] | None = None) -> tuple[bool, str]:
+def _install_windows_service(
+    root: Path, name: str, description: str, executable: str, account: str, password: str,
+    update_account: str, progress: Callable[[str], None] | None,
+) -> tuple[bool, str]:
+    from .windows_update_service import WindowsUpdateServiceError, provision_service_control, resolve_service_operator
+
+    try:
+        operator = resolve_service_operator(update_account)
+    except WindowsUpdateServiceError as error:
+        return False, str(error)
+    if progress:
+        progress("Preparando o host do Serviço do Windows.")
+    host_ready, detail = prepare_windows_service_host(root)
+    if not host_ready:
+        return False, detail
+    source = str(Path(__file__).resolve().parents[1])
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = source + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
+    command = [executable, "-m", "onmyoji_daemon.windows_service", "--service-name", name, "--onmyoji-root", str(root)]
+    if progress:
+        progress("Registrando o serviço no sistema operacional.")
+    try:
+        created = subprocess.run([*command, "--startup", "auto", "install"],
+                                 text=True, capture_output=True, env=environment, check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False, "Não foi possível registrar o Serviço do Windows. Confira as permissões administrativas e o estado do serviço."
+    if created.returncode != 0:
+        return False, (created.stderr or created.stdout).strip() or "O Windows recusou o registro do serviço."
+
+    run_as = account.strip() or "LocalSystem"
+    try:
+        if run_as.casefold() != "localsystem":
+            if progress:
+                progress("Configurando a conta Windows de execução do serviço.")
+            configured, detail = _set_windows_service_account(name, run_as, password)
+            if not configured:
+                raise RuntimeError(detail)
+        if progress:
+            progress("Configurando a partida e a parada do serviço pelo painel.")
+        provision_service_control(root, operator, registered_name=name)
+        _write_json(root, service_path(root), {
+            "schema_version": 3, "name": name, "description": description, "root": str(root),
+            "platform": "Windows", "scope": "system", "run_as_user": "LocalSystem" if run_as.casefold() == "localsystem" else run_as,
+            "run_as_group": "", "isolated": False, "installer_user": "", "installer_access": False,
+            "workspace": "", "home": "", "resource_limits": {},
+        })
+    except (OSError, RuntimeError, ValueError) as error:
+        try:
+            rollback = subprocess.run([*command, "remove"], text=True, capture_output=True, env=environment, check=False, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            rollback = None
+        detail = str(error)
+        if rollback is None or rollback.returncode != 0:
+            return False, f"{detail} O Windows não confirmou a remoção do registro incompleto do serviço {name}."
+        return False, f"{detail} A instalação do serviço {name} foi desfeita."
+    return True, f"Serviço {name} instalado com controle de atualização remota."
+
+
+def install_service(root: Path, name: str, description: str, scope: str = "system", run_as_user: str = "", run_as_group: str = "", use_sudo: bool = False, windows_account: str = "", windows_password: str = "", progress: Callable[[str], None] | None = None, *, windows_update_account: str = "", isolate_linux: bool = False, installer_user: str = "", installer_access: bool = True, workspace: str = "", resource_limits: dict[str, object] | None = None) -> tuple[bool, str]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}", name): return False, "O nome do serviço contém caracteres inválidos. Use letras, números, ponto, _, @ ou -."
     if not description.strip() or any(character in description for character in "\r\n"): return False, "A descrição do serviço deve ocupar uma única linha não vazia."
     if not is_installed(root): return False, "Instale primeiro o daemon desta instância."
@@ -574,27 +642,8 @@ def install_service(root: Path, name: str, description: str, scope: str = "syste
     service_home: Path | None = None
     if os.name == "nt":
         if scope != "system": return False, "O Windows Service é sempre instalado no escopo do sistema operacional."
-        if progress: progress("Preparando o host do Serviço do Windows.")
-        host_ready, host_message = prepare_windows_service_host(root)
-        if not host_ready: return False, host_message
-        source = str(Path(__file__).resolve().parents[1]); environment = dict(os.environ)
-        environment["PYTHONPATH"] = source + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
-        if progress: progress("Registrando o serviço no sistema operacional; esta etapa pode levar até 60 segundos.")
-        try:
-            created = subprocess.run([executable, "-m", "onmyoji_daemon.windows_service", "--service-name", name, "--onmyoji-root", str(root.resolve()), "--startup", "auto", "install"], text=True, capture_output=True, env=environment, check=False, timeout=60)
-        except subprocess.TimeoutExpired:
-            return False, "O registro do Serviço do Windows excedeu 60 segundos e foi interrompido. Verifique permissões administrativas e o estado do Gerenciador de Controle de Serviços."
-        if created.returncode != 0: return False, (created.stderr or created.stdout).strip()
-        if progress: progress("Validando o registro do serviço no Windows.")
-        if progress: progress("Registrando a configuração local do serviço.")
-        if windows_account and windows_account.casefold() != "localsystem":
-            if progress: progress("Configurando a conta Windows selecionada; a senha não será exibida nem armazenada.")
-            _write_json(root, service_path(root), {"name": name, "root": str(root.resolve())})
-            configured, detail = configure_windows_service_account(root, windows_account, windows_password)
-            if not configured:
-                subprocess.run([executable, "-m", "onmyoji_daemon.windows_service", "--service-name", name, "--onmyoji-root", str(root.resolve()), "remove"], text=True, capture_output=True, env=environment, check=False)
-                service_path(root).unlink(missing_ok=True)
-                return False, f"A instalação foi desfeita porque a conta do serviço não pôde ser configurada: {detail}"
+        return _install_windows_service(root.resolve(), name, description, executable, windows_account, windows_password,
+                                        windows_update_account, progress)
     else:
         if not shutil.which("systemctl"): return False, "systemd não está disponível neste sistema."
         if scope not in {"user", "system"}: return False, "Escopo de serviço inválido."
@@ -690,8 +739,18 @@ def configure_service_resources(root: Path, values: dict[str, object], use_sudo:
     return True, "Limites atualizados; reinicie o serviço para aplicá-los aos processos em execução."
 
 
-def repair_service_permissions(root: Path, use_sudo: bool = False, progress: Callable[[str], None] | None = None) -> tuple[bool, str]:
-    if os.name == "nt": return False, "ACLs Linux não estão disponíveis no Windows."
+def repair_service_permissions(root: Path, use_sudo: bool = False, progress: Callable[[str], None] | None = None,
+                               *, windows_update_account: str = "") -> tuple[bool, str]:
+    if os.name == "nt":
+        from .windows_update_service import WindowsUpdateServiceError, provision_service_control
+
+        if progress:
+            progress("Reaplicando o controle de atualização remota ao serviço registrado.")
+        try:
+            provision_service_control(root, windows_update_account)
+        except WindowsUpdateServiceError as error:
+            return False, str(error)
+        return True, "Permissões de atualização remota do serviço reaplicadas."
     return repair_linux_permissions(root, service_info(root), use_sudo, progress)
 
 

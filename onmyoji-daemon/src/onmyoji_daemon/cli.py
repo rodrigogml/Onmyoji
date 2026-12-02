@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("daemon-start", "daemon-stop", "daemon-restart", "daemon-force-stop"):
         sub.add_parser(action).add_argument("--use-sudo", action="store_true")
     install_service = sub.add_parser("install-service"); install_service.add_argument("--name", required=True); install_service.add_argument("--description", required=True); install_service.add_argument("--scope", choices=["user", "system"], default="system"); install_service.add_argument("--run-as-user", default=""); install_service.add_argument("--run-as-group", default=""); install_service.add_argument("--use-sudo", action="store_true"); install_service.add_argument("--windows-account", default=""); install_service.add_argument("--password-stdin", action="store_true"); install_service.add_argument("--isolate-linux", action="store_true"); install_service.add_argument("--installer-user", default=""); install_service.add_argument("--installer-access", action="store_true"); install_service.add_argument("--workspace", default=""); install_service.add_argument("--resource-limits", type=json.loads, default=None)
+    install_service.add_argument("--windows-update-account", default="", help="Conta Windows que executa o painel (padrão: usuário do processo atual)")
     service_account = sub.add_parser("configure-windows-service-account"); service_account.add_argument("--account", required=True); service_account.add_argument("--password-stdin", action="store_true")
     web_update_permission = sub.add_parser("configure-web-update-permission", help="Autoriza uma conta Windows a iniciar e parar o serviço da instância pelo painel")
     web_update_permission.add_argument("--account", required=True)
@@ -63,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("service-start", "service-stop", "service-restart", "service-force-stop"): sub.add_parser(action).add_argument("--use-sudo", action="store_true")
     resources = sub.add_parser("configure-service-resources"); resources.add_argument("--values", type=json.loads, required=True); resources.add_argument("--use-sudo", action="store_true")
     repair_permissions = sub.add_parser("repair-service-permissions"); repair_permissions.add_argument("--use-sudo", action="store_true")
+    repair_permissions.add_argument("--windows-update-account", default="", help="Conta Windows que executa o painel (padrão: conta registrada ou usuário atual)")
     service_security = sub.add_parser("service-security"); service_security.add_argument("--use-sudo", action="store_true")
     for action in ("start", "stop", "restart", "enable", "disable", "status"):
         command = sub.add_parser(action); command.add_argument("service", nargs="?", default="telegram")
@@ -116,7 +118,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv); root = args.onmyoji_root.resolve()
     def install_service_action():
         if args.resource_limits is not None and not isinstance(args.resource_limits, dict): return False, "--resource-limits deve conter um objeto JSON."
-        return management.install_service(root, args.name, args.description, args.scope, args.run_as_user, args.run_as_group, args.use_sudo, args.windows_account, sys.stdin.read().rstrip("\r\n") if args.password_stdin else "", lambda message: print("› " + message, flush=True), isolate_linux=args.isolate_linux, installer_user=args.installer_user, installer_access=args.installer_access, workspace=args.workspace, resource_limits=args.resource_limits)
+        return management.install_service(
+            root, args.name, args.description, args.scope, args.run_as_user, args.run_as_group, args.use_sudo,
+            args.windows_account, sys.stdin.read().rstrip("\r\n") if args.password_stdin else "",
+            lambda message: print("› " + message, flush=True), isolate_linux=args.isolate_linux,
+            installer_user=args.installer_user, installer_access=args.installer_access, workspace=args.workspace,
+            resource_limits=args.resource_limits, windows_update_account=args.windows_update_account,
+        )
     if args.action == "run": Supervisor(root).run_forever(); return 0
     if args.action == "interactive":
         from .launcher import main as interactive_main
@@ -174,7 +182,10 @@ def main(argv: list[str] | None = None) -> int:
         "service-restart": lambda: management.service_action(root, "restart", args.use_sudo),
         "service-force-stop": lambda: management.service_action(root, "force", args.use_sudo),
         "configure-service-resources": lambda: management.configure_service_resources(root, args.values, args.use_sudo) if isinstance(args.values, dict) else (False, "--values deve conter um objeto JSON."),
-        "repair-service-permissions": lambda: management.repair_service_permissions(root, args.use_sudo, lambda message: print("› " + message, flush=True)),
+        "repair-service-permissions": lambda: management.repair_service_permissions(
+            root, args.use_sudo, lambda message: print("› " + message, flush=True),
+            windows_update_account=args.windows_update_account,
+        ),
         "service-security": lambda: management.service_security(root, args.use_sudo),
     }
     if args.action == "daemon-status":
@@ -182,9 +193,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "process-status":
         info = management.running_process(root); print(json.dumps(info or {"state": "stopped"}, ensure_ascii=False)); return 0
     if args.action == "configure-web-update-permission":
-        from .windows_update_service import WindowsUpdateServiceError, grant_service_control
+        from .windows_update_service import WindowsUpdateServiceError, provision_service_control
         try:
-            grant_service_control(root, args.account)
+            provision_service_control(root, args.account)
         except WindowsUpdateServiceError as error:
             print(str(error), flush=True)
             return 2
