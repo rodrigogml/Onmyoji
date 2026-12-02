@@ -10,6 +10,11 @@ $portalOperationProgress = static function (array $operation, string $fallback) 
     <p class="portal-progress" data-portal-operation-progress role="status"><?= $escape($progress ?: $fallback) ?></p>
 <?php };
 $sectionUrl = static fn (string $id): string => '?section=' . rawurlencode($id);
+$versionedAsset = static function (string $name): string {
+    $url = 'assets/' . $name;
+    $digest = @hash_file('sha256', __DIR__ . '/../public/' . $url);
+    return $digest === false ? $url : $url . '?v=' . substr($digest, 0, 16);
+};
 
 $icon = static function (string $name): string {
     $path = match ($name) {
@@ -114,13 +119,13 @@ if ($portalResponse !== null) {
     <script src="assets/settings-drawer.js" defer></script>
     <link rel="stylesheet" href="assets/chat.css">
     <link rel="stylesheet" href="assets/chat-format.css">
-    <link rel="stylesheet" href="assets/cloudflare.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('cloudflare.css')) ?>">
     <link rel="stylesheet" href="assets/keepass.css">
     <link rel="stylesheet" href="assets/portal.css">
     <link rel="stylesheet" href="assets/portal-notifications.css">
-    <script src="assets/portal.js" type="module"></script>
+    <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
     <script src="assets/codex-usage.js" type="module"></script>
-    <script src="assets/cloudflare.js" type="module"></script>
+    <script src="<?= $escape($versionedAsset('cloudflare.js')) ?>" type="module"></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>

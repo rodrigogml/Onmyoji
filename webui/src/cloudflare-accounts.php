@@ -127,7 +127,8 @@ $renderZoneDialog = static function (array $record = []) use (
         </p>
     </div>
     <?php if ($accounts !== []) : ?>
-        <table class="cloudflare-catalog-table" aria-labelledby="cloudflare-accounts-title">
+        <?php // Uma aba aberta pode receber este fragmento por AJAX com a folha anterior ainda carregada. ?>
+        <table class="cloudflare-catalog-table cloudflare-account-table" aria-labelledby="cloudflare-accounts-title">
             <thead>
                 <tr><th scope="col">Alias</th><th scope="col">Ações</th></tr>
             </thead>
@@ -137,8 +138,8 @@ $renderZoneDialog = static function (array $record = []) use (
                     <tr id="cloudflare-account-record-<?= $accountKey ?>">
                         <th scope="row"><?= $escape($account['alias']) ?></th>
                         <td>
-                            <div class="cloudflare-catalog-row-actions">
-                                <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button" type="button"
+                            <div class="cloudflare-catalog-row-actions cloudflare-account-row-actions">
+                                <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button cloudflare-account-icon-button" type="button"
                                         id="cloudflare-edit-account-<?= $accountKey ?>" aria-haspopup="dialog"
                                         aria-controls="cloudflare-edit-account-dialog-<?= $accountKey ?>"
                                         data-cloudflare-open-dialog="cloudflare-edit-account-dialog-<?= $accountKey ?>"
@@ -146,14 +147,14 @@ $renderZoneDialog = static function (array $record = []) use (
                                 <form method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
                                     <?php $cloudflareForm('test_saved_account', $catalogRevision); ?>
                                     <input type="hidden" name="alias" value="<?= $escape($account['alias']) ?>">
-                                    <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button" type="submit"
+                                    <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button cloudflare-account-icon-button" type="submit"
                                             id="cloudflare-test-account-<?= $accountKey ?>" data-portal-busy-button
                                             title="Testar acesso" aria-label="Testar acesso da conta <?= $escape($account['alias']) ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>>
                                         <span><?= $icon('check') ?></span>
                                         <span data-portal-busy-label aria-hidden="true"></span>
                                     </button>
                                 </form>
-                                <button class="primary-button cloudflare-catalog-icon-button cloudflare-danger-button" type="button"
+                                <button class="primary-button cloudflare-catalog-icon-button cloudflare-account-icon-button cloudflare-danger-button" type="button"
                                         id="cloudflare-delete-account-<?= $accountKey ?>" aria-haspopup="dialog"
                                         aria-controls="cloudflare-delete-account-dialog-<?= $accountKey ?>"
                                         data-cloudflare-open-dialog="cloudflare-delete-account-dialog-<?= $accountKey ?>"
@@ -166,7 +167,6 @@ $renderZoneDialog = static function (array $record = []) use (
         </table>
     <?php endif; ?>
     <footer class="form-footer cloudflare-catalog-add">
-        <h3>Nova conta</h3>
         <button class="primary-button" id="cloudflare-include-account" type="button" aria-haspopup="dialog"
                 aria-controls="cloudflare-include-account-dialog"
                 data-cloudflare-open-dialog="cloudflare-include-account-dialog"<?= $canIncludeAccount ? '' : ' disabled' ?>>Incluir conta</button>

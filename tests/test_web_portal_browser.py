@@ -839,8 +839,25 @@ PORTAL_CHECK = r"""
         && !document.querySelector('${newZone}').elements.namedItem('alias')`)) {
         throw new Error('Incluir zona deve iniciar pelo domínio e não pedir um alias.');
     }
+    await fillZone(newZone, { domain: 'Rascunho.Exemplo.Test.' });
+    await waitFor(`document.querySelector('${newZone}').elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Zona:rascunho.exemplo.test'`,
+        'Digitar o domínio não atualizou a entrada sugerida antes de salvar.');
+    await click(newZone + customizeZonePath);
+    const initialZoneRevision = await evaluate(`document.querySelector('${newZone}').elements.revision.value`);
+    const refreshedZoneRevision = String(Number(initialZoneRevision) + 1);
+    await fillZone(newZone, { credential_entry_path: '/Equipe/Rascunho descartado', revision: refreshedZoneRevision });
+    await click(newZoneDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${newZoneDialog}[open]') && document.querySelector('${newZone}').elements.domain.value === ''`,
+        'Cancelar não fechou a inclusão e limpou o rascunho da zona.');
+    await click('#cloudflare-include-zone');
+    await waitFor(`document.querySelector('${newZoneDialog}[open]') && (() => {
+        const form = document.querySelector('${newZone}');
+        return form.elements.domain.value === '' && form.elements.credential_entry_path.disabled
+            && form.elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Zona:{domain}'
+            && form.elements.revision.value === '${refreshedZoneRevision}';
+    })()`, 'Reabrir a inclusão deve limpar o rascunho com a revisão atual do catálogo.');
     await fillZone(newZone, { domain: 'ZONA.Exemplo.Test.', account: 'equipe-nova',
-        zone_id: '6'.repeat(32), credential_profile: 'local' });
+        zone_id: '6'.repeat(32), credential_profile: 'local', revision: initialZoneRevision });
     const usesZoneDefault = selector => `(() => {
         const form = document.querySelector(${JSON.stringify(selector)});
         return form.elements.credential_entry_path.disabled

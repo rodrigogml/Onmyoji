@@ -198,6 +198,11 @@
     text-align: end;
 }
 
+.cloudflare-catalog-table th:last-child {
+    width: 1%;
+    white-space: nowrap;
+}
+
 .cloudflare-catalog-table tbody th {
     overflow-wrap: anywhere;
     font-weight: 620;
@@ -205,6 +210,8 @@
 
 .cloudflare-catalog-row-actions {
     display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
     justify-content: flex-end;
     gap: 0.4rem;
 }
@@ -236,13 +243,6 @@
 
 .cloudflare-catalog-add {
     border-top: 1px solid var(--border);
-}
-
-.cloudflare-catalog-add h3 {
-    margin: 0;
-    margin-inline-end: auto;
-    font-size: 0.925rem;
-    font-weight: 620;
 }
 
 .cloudflare-account-validate {

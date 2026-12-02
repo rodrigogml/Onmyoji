@@ -1,6 +1,7 @@
 """Exercita o fluxo Cloudflare pelo servidor PHP com um contrato Python simulado."""
 from __future__ import annotations
 
+from hashlib import sha256
 from html.parser import HTMLParser
 from html import escape
 import json
@@ -190,6 +191,18 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             sign_in(browser, f"http://{address}", server=server)
             with browser.open(url, timeout=5) as response:
                 page = response.read().decode("utf-8")
+
+            assets = tmp_path / "webui/public/assets"
+            for name in ("cloudflare.css", "cloudflare.js", "portal.js"):
+                digest = sha256((assets / name).read_bytes()).hexdigest()[:16]
+                assert f'"assets/{name}?v={digest}"' in page
+
+            script = assets / "cloudflare.js"
+            updated_script = script.read_bytes() + b"\n// Revised Cloudflare behavior in the fixture.\n"
+            script.write_bytes(updated_script)
+            with browser.open(url, timeout=5) as response:
+                updated_page = response.read().decode("utf-8")
+            assert f'"assets/cloudflare.js?v={sha256(updated_script).hexdigest()[:16]}"' in updated_page
 
             assert page.index('href="?section=keepass"') < page.index('href="?section=cloudflare"') < page.index('href="?section=mcp"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')

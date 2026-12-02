@@ -41,6 +41,16 @@ import { showPortalNotification } from './portal-notifications.js';
         form.elements.namedItem('credential_path_mode').value = useCustomPath ? 'custom' : 'standard';
     }
 
+    function resetZoneForm(form) {
+        const revision = form.elements.namedItem('revision');
+        const currentRevision = revision.value;
+        form.reset();
+        revision.value = currentRevision;
+        form.elements.namedItem('credential_entry_path').disabled = true;
+        customCredentialPaths.delete(form);
+        updateCredentialPath(form);
+    }
+
     function keepassReference(form) {
         return JSON.stringify(['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path', 'revision']
             .map(name => form.elements.namedItem(name).value));
@@ -270,12 +280,7 @@ import { showPortalNotification } from './portal-notifications.js';
         if (registration) updateCredentialPath(registration);
         dialog.querySelector('form[data-cloudflare-account-dialog-action]')?.reset();
         const zone = dialog.querySelector(zoneFormSelector);
-        if (zone) {
-            zone.reset();
-            zone.elements.namedItem('credential_entry_path').disabled = true;
-            customCredentialPaths.delete(zone);
-            updateCredentialPath(zone);
-        }
+        if (zone) resetZoneForm(zone);
         dialogTriggers.set(dialog, trigger);
         trigger.focus({ preventScroll: true });
         dialog.showModal();
@@ -302,6 +307,8 @@ import { showPortalNotification } from './portal-notifications.js';
         if (trigger?.isConnected) trigger.focus({ preventScroll: true });
         dialogTriggers.delete(event.target);
         if (event.target instanceof HTMLDialogElement) {
+            const zone = event.target.querySelector(zoneFormSelector);
+            if (zone && !zone.elements.namedItem('alias')) resetZoneForm(zone);
             const registration = event.target.querySelector(registrationSelector);
             if (registration) {
                 registration.reset();
