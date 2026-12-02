@@ -34,6 +34,7 @@
     --header-height: 4.25rem;
     --sidebar-width: clamp(13.875rem, 17vw, 17.25rem);
     --content-padding: clamp(1.125rem, 2.75vw, 4.75rem);
+    --content-icon-size: clamp(2.75rem, 4vw, 3.5rem);
 }
 
 *, *::before, *::after {
@@ -387,10 +388,11 @@ svg {
     height: clamp(1.25rem, 2vw, 1.75rem);
 }
 
-[data-portal-view="visao-geral"] .workspace-header > svg,
-[data-codex-usage] .panel-header > svg {
-    width: clamp(2.75rem, 4vw, 3.5rem);
-    height: clamp(2.75rem, 4vw, 3.5rem);
+.page-header > svg,
+.kpi-card > dt > svg,
+.content-panel > .panel-header > svg {
+    width: var(--content-icon-size);
+    height: var(--content-icon-size);
     color: var(--gold);
 }
 
@@ -423,27 +425,40 @@ svg {
 }
 
 .summary-card {
+    --summary-card-padding: clamp(0.9rem, 1.2vw, 1.4rem);
     position: relative;
     display: grid;
     align-content: center;
     gap: 0.15rem;
     min-width: 0;
     min-height: 6rem;
-    padding: clamp(0.9rem, 1.2vw, 1.4rem);
-    padding-left: calc(clamp(0.9rem, 1.2vw, 1.4rem) + 3.4rem);
+    padding: var(--summary-card-padding);
+    padding-left: calc(var(--summary-card-padding) + 3.4rem);
     border: 1px solid var(--border);
     border-radius: 0.8rem;
     background: var(--surface);
 }
 
-.summary-icon {
+.kpi-card {
+    padding-inline-start: calc(var(--summary-card-padding) + var(--content-icon-size) + 0.85rem);
+}
+
+.summary-icon,
+.kpi-card > dt > svg {
     position: absolute;
     top: 50%;
-    left: clamp(0.9rem, 1.2vw, 1.4rem);
+    transform: translateY(-50%);
+}
+
+.kpi-card > dt > svg {
+    inset-inline-start: var(--summary-card-padding);
+}
+
+.summary-icon {
+    left: var(--summary-card-padding);
     width: 2.55rem;
     height: 2.55rem;
     border-radius: 0.65rem;
-    transform: translateY(-50%);
 }
 
 .summary-icon svg {
@@ -509,6 +524,21 @@ svg {
     overflow-wrap: anywhere;
 }
 
+.panel-shortcut {
+    display: grid;
+    flex: 0 0 2.25rem;
+    place-items: center;
+    height: 2.25rem;
+    margin-inline-start: auto;
+    border: 1px solid transparent;
+    border-radius: var(--button-radius);
+}
+
+.panel-shortcut:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+}
+
 .detail-list {
     margin: 0;
     padding: 0 clamp(0.95rem, 1.65vw, 1.65rem);
@@ -541,21 +571,6 @@ svg {
     color: var(--text);
     font-size: 0.95rem;
     font-weight: 580;
-}
-
-.codex-usage-shortcut {
-    display: grid;
-    flex: 0 0 2.25rem;
-    place-items: center;
-    height: 2.25rem;
-    margin-inline-start: auto;
-    border: 1px solid transparent;
-    border-radius: var(--button-radius);
-}
-
-.codex-usage-shortcut:hover {
-    border-color: var(--border-strong);
-    background: var(--surface-hover);
 }
 
 .codex-usage-body {

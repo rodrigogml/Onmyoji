@@ -2,16 +2,8 @@
 
 declare(strict_types=1);
 
-?>
-<section class="panel" data-codex-usage aria-labelledby="codex-usage-title">
-    <header class="panel-header">
-        <?= $icon($sections['codex']['icon']) ?>
-        <h2 id="codex-usage-title" tabindex="-1">Codex</h2>
-        <a class="codex-usage-shortcut" href="<?= $escape($sectionUrl('codex')) ?>"
-           aria-label="Abrir configurações do Codex CLI" title="Abrir configurações do Codex CLI">
-            <?= $icon('arrow-right') ?>
-        </a>
-    </header>
+$renderContentPanel('codex-usage', $sections['codex']['icon'], 'Codex', static function (): void {
+    ?>
     <div class="codex-usage-body" data-codex-usage-body>
         <p class="codex-usage-status" data-codex-usage-status role="status">Consultando limites do Codex…</p>
         <div class="codex-usage-limits" data-codex-usage-limits hidden></div>
@@ -39,4 +31,5 @@ declare(strict_types=1);
             <small data-codex-usage-renewal hidden>Renova em <time data-codex-usage-reset></time></small>
         </div>
     </template>
-</section>
+    <?php
+}, ['section' => 'codex', 'label' => 'Abrir configurações do Codex CLI']);

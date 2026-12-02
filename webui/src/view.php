@@ -48,6 +48,8 @@ $icon = static function (string $name): string {
     return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
 };
 
+require __DIR__ . '/view-components.php';
+
 $isChat = $section === 'conversas';
 $isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];

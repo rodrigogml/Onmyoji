@@ -16,17 +16,17 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
+<?php if ($section === 'visao-geral') : ?>
+    <?php $renderPageHeader($current['icon'], $current['label']); ?>
+<?php else : ?>
 <div class="workspace-header">
-    <?php if ($section === 'visao-geral') : ?>
-        <?= $icon($current['icon']) ?>
-    <?php else : ?>
-        <span class="section-icon"><?= $icon($current['icon']) ?></span>
-    <?php endif; ?>
+    <span class="section-icon"><?= $icon($current['icon']) ?></span>
     <h1><?= $escape($current['label']) ?></h1>
     <?php if (!$enabled) : ?>
         <span class="planned-status"><?= $icon('clock') ?>Planejado</span>
     <?php endif; ?>
 </div>
+<?php endif; ?>
 
 <?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
 <?php if ($hasSettingsPanel) : ?>
@@ -45,10 +45,14 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($enabled && $summary !== []) : ?>
     <dl class="summary-grid" aria-label="Resumo">
         <?php foreach ($summary as $entry) : ?>
-            <div class="summary-card">
-                <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>
-                <dd><?= $escape($entry['value']) ?></dd>
-            </div>
+            <?php if ($section === 'visao-geral') : ?>
+                <?php $renderKpiCard($entry['icon'] ?? 'activity', $entry['label'], $entry['value']); ?>
+            <?php else : ?>
+                <div class="summary-card">
+                    <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>
+                    <dd><?= $escape($entry['value']) ?></dd>
+                </div>
+            <?php endif; ?>
         <?php endforeach; ?>
     </dl>
 <?php endif; ?>

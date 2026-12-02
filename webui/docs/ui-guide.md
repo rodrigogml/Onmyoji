@@ -1,5 +1,41 @@
 # Guia da interface Web
 
+## Componentes de tela
+
+Os componentes de `webui/src/view-components.php` estão disponíveis nas telas e nos fragmentos renderizados por `view.php`. Use os nomes do catálogo de ícones. A escala responsiva, a tipografia, o espaçamento, as bordas e o foco usam os estilos compartilhados do portal.
+
+- `$renderPageHeader($icon, $title)` renderiza o cabeçalho da página com ícone e título `h1`. Use uma vez por tela.
+- `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores.
+- `$renderContentPanel($id, $icon, $title, $renderBody, $shortcut = null)` renderiza a superfície e o cabeçalho de um painel de conteúdo livre. Use um identificador único e estável. O ID do título `h2` recebe o sufixo `-title`. O callback recebe zero argumentos e imprime o conteúdo. Com `null` ou sem o último argumento, o painel fica sem atalho. Para ativá-lo, informe `section` com a seção interna e `label` com o nome acessível que descreve o destino. O painel fornece a seta e os estilos de foco. Agrupe os painéis em `.workspace-panels` para usar o espaçamento compartilhado.
+
+Os componentes escapam os títulos, o valor textual e os atributos do atalho. No corpo do painel, use `$escape()` para dados dinâmicos. O corpo pode incluir listas, controles, formulários ou estados de carregamento.
+
+```php
+<?php $renderPageHeader('overview', 'Visão geral'); ?>
+<dl class="summary-grid">
+    <?php $renderKpiCard('activity', 'Daemon', $status); ?>
+</dl>
+<?php
+$renderContentPanel(
+    'codex-usage',
+    'code',
+    'Codex',
+    static function () use ($escape, $summary): void {
+        echo '<p>' . $escape($summary) . '</p>';
+    },
+    ['section' => 'codex', 'label' => 'Abrir configurações do Codex CLI'],
+);
+?>
+```
+
+### Adoção nas telas existentes
+
+1. Use a Visão geral como referência de alinhamento, escala dos ícones e uso do atalho.
+2. Aplique os componentes a **Estado atual**, **Daemon** e **Atualização do sistema**, mantendo os destinos, estados e ações de cada tela.
+3. Migre **Cloudflare**, **KeePass** e **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
+
+Em cada migração, verifique a renderização em 320 px e em desktop, a ordem das ações por teclado, o destino e o nome acessível do atalho e a atualização no lugar dos fragmentos. Exercite também o painel com o atalho desativado.
+
 ## Campos e formulários
 
 - Use `disabled` nos campos que a pessoa não pode editar. Isso inclui valores derivados automaticamente e campos que dependem de uma validação anterior. Habilite o controle assim que a edição ficar disponível.

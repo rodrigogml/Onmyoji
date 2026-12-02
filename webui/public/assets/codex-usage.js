@@ -118,7 +118,7 @@ async function readUsage(card, explicit = false) {
 }
 
 function openUsageCard() {
-    const card = document.querySelector('[data-codex-usage]');
+    const card = document.getElementById('codex-usage');
     if (card === openCard) return;
     request?.abort();
     request = undefined;

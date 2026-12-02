@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import ssl
+import subprocess
 import time
 from types import SimpleNamespace
 from urllib.request import HTTPSHandler
@@ -94,6 +95,30 @@ def test_usage_api_checks_session_and_returns_read_only_projection(tmp_path, mon
         assert calls == [("account/read", {"refreshToken": False}), ("account/rateLimits/read", {})]
 
 
+def test_content_panel_escapes_its_title_and_accepts_a_free_body_without_shortcut(tmp_path, usage_panel):
+    script = r"""
+        $icon = static fn (string $name): string => '<svg aria-hidden="true"></svg>';
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $sectionUrl = static fn (string $id): string => '?section=' . rawurlencode($id);
+        require 'webui/src/view-components.php';
+
+        $renderContentPanel('custom-panel', 'code', 'Painel <rascunho> & custos', static function (): void {
+            echo '<article><p>Corpo livre</p></article>';
+        });
+    """
+    rendered = subprocess.run(
+        [usage_panel, "-r", script], cwd=tmp_path, capture_output=True, encoding="utf-8", check=True, timeout=10,
+    ).stdout
+
+    assert 'id="custom-panel"' in rendered
+    assert 'aria-labelledby="custom-panel-title"' in rendered
+    assert 'id="custom-panel-title"' in rendered
+    assert "Painel &lt;rascunho&gt; &amp; custos" in rendered
+    assert "<article><p>Corpo livre</p></article>" in rendered
+    assert "panel-shortcut" not in rendered
+    assert "<a " not in rendered
+
+
 USAGE_CHECK = r"""
     await command('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
     await command('Page.enable');
@@ -116,23 +141,38 @@ USAGE_CHECK = r"""
     })()`});
     await command('Page.navigate', {url:base + '/?section=visao-geral'});
     await waitFor("window.usageRequests === 1 && document.querySelector('[data-codex-usage-retry]:not([hidden]):enabled')", 'O card não ofereceu nova tentativa.');
+    const iconLayout = `(() => {
+        const heading = document.querySelector('[data-portal-view="visao-geral"] .workspace-header.page-header');
+        const daemonCard = document.querySelector('.summary-grid > .summary-card.kpi-card');
+        const codexPanel = document.querySelector('#codex-usage.panel.content-panel');
+        const dashboard = heading?.querySelector(':scope > svg');
+        const daemonTitle = daemonCard?.querySelector(':scope > dt');
+        const daemonValue = daemonCard?.querySelector(':scope > dd');
+        const daemon = daemonTitle?.querySelector(':scope > svg');
+        const codex = codexPanel?.querySelector('.panel-header > svg');
+        const arrow = codexPanel?.querySelector('.panel-shortcut > svg');
+        const [dashboardSize, daemonSize, codexSize, arrowSize] = [dashboard, daemon, codex, arrow]
+            .map(icon => icon?.getBoundingClientRect());
+        return dashboardSize?.width >= 40 && !heading.querySelector('.section-icon') && !daemonCard?.querySelector('.summary-icon')
+            && [daemonSize, codexSize].every(size => size?.width === dashboardSize.width && size.height === dashboardSize.height)
+            && daemonSize.right < daemonTitle.getBoundingClientRect().left && daemonSize.right < daemonValue?.getBoundingClientRect().left
+            && arrowSize?.width < dashboardSize.width;
+    })()`;
+    for (const width of [320, 1440]) {
+        await command('Emulation.setDeviceMetricsOverride', {width, height:568, deviceScaleFactor:1, mobile:false});
+        await waitFor(`innerWidth === ${width}`, `A tela não passou para ${width} px.`);
+        if (!await evaluate(iconLayout)) throw Error(`Os ícones da Visão geral, do Daemon e do Codex estão desalinhados em ${width} px.`);
+    }
+    await command('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
+    await waitFor('innerWidth === 320', 'A tela não voltou para 320 px.');
     if (!await evaluate(`(() => {
-        const heading = document.querySelector('[data-portal-view="visao-geral"] .workspace-header');
-        const dashboard = heading.querySelector(':scope > svg')?.getBoundingClientRect();
-        const codex = document.querySelector('[data-codex-usage] .panel-header > svg').getBoundingClientRect();
-        const arrow = document.querySelector('.codex-usage-shortcut > svg');
-        const daemon = document.querySelector('.summary-card .summary-icon');
-        return !heading.querySelector('.section-icon') && dashboard?.width >= 40
-            && codex.width === dashboard.width && codex.height === dashboard.height
-            && codex.width > arrow.getBoundingClientRect().width
-            && parseFloat(getComputedStyle(daemon).borderLeftWidth) > 0;
-    })()`)) throw Error('Os ícones da Visão geral e do Codex devem ter o mesmo tamanho e o Daemon deve manter a moldura.');
-    if (!await evaluate(`(() => {
-        const header = document.querySelector('[data-codex-usage] .panel-header');
+        const card = document.querySelector('#codex-usage');
+        const header = card.querySelector('.panel-header');
         const menuIcon = document.querySelector('#settings-drawer a[href="?section=codex"] svg');
         const title = header.querySelector('h2');
-        const shortcut = header.querySelector('a.codex-usage-shortcut');
+        const shortcut = header.querySelector('a.panel-shortcut');
         return title.textContent.trim() === 'Codex' && header.querySelector('svg').isEqualNode(menuIcon)
+            && title.id === card.getAttribute('aria-labelledby') && title.tabIndex === -1
             && shortcut?.getAttribute('aria-label') === 'Abrir configurações do Codex CLI'
             && shortcut.getBoundingClientRect().left > title.getBoundingClientRect().right;
     })()`)) throw Error('O título, o ícone ou o atalho do card Codex não correspondem ao menu.');
@@ -145,7 +185,7 @@ USAGE_CHECK = r"""
     }
     await evaluate("document.querySelector('[data-codex-usage-retry]').click()");
     await waitFor(`(() => {
-        const card = document.querySelector('[data-codex-usage]');
+        const card = document.querySelector('#codex-usage');
         const stats = [...card.querySelectorAll('[data-codex-usage-stat]')].map(node => node.textContent);
         const credits = card.querySelector('[data-codex-usage-credits]');
         const reset = card.querySelector('[data-codex-usage-reset]');
@@ -154,10 +194,10 @@ USAGE_CHECK = r"""
             && reset?.textContent.trim() && reset.getClientRects().length > 0;
     })()`, 'Janelas, horário de renovação ou zero reinícios não apareceram.');
     if (!await evaluate(`(() => {
-        const bounds = document.querySelector('[data-codex-usage]').getBoundingClientRect();
+        const bounds = document.querySelector('#codex-usage').getBoundingClientRect();
         return bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
     })()`)) throw Error('O card ultrapassa a largura da tela em 320 px.');
-    await evaluate("document.querySelector('a.codex-usage-shortcut').click()");
+    await evaluate("document.querySelector('#codex-usage a.panel-shortcut').click()");
     await waitFor("document.querySelector('[data-portal-view=codex] h1')?.textContent.trim() === 'Codex CLI'"
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
     if (!await evaluate("Boolean(document.querySelector('[data-portal-view=codex] .workspace-header > .section-icon'))")) {
