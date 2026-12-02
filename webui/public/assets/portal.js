@@ -20,6 +20,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     let running = false;
     let pollTimer;
     let updateCheck;
+    let deferredUpdatePanel;
     let busyButtonId = null;
 
     function setButtonBusy(button, busy) {
@@ -90,6 +91,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                         if (!replacement.querySelector(`[data-portal-notification-key="${key}"]`)) notify(null, { key });
                     }
                 }
+                if (name === 'portal-settings-panel' && currentSection() === 'git') deferredUpdatePanel = null;
                 replacePart(current, replacement, form);
             }
         }
@@ -170,6 +172,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             }
             notify(null, navigationFeedback);
             if (previousSection !== reply.section) {
+                deferredUpdatePanel = null;
                 clearPortalNotifications();
                 reportedActions.clear();
             }
@@ -199,8 +202,12 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
             if (!reply.ok) throw new Error();
             if (updateCheck === controller) {
-                if (main.querySelector('#update-local-review[open]')) reply.fragments = ['portal-update'];
-                applyFragments(reply, null);
+                if (main.querySelector('dialog[data-update-local-dialog][open]')) {
+                    deferredUpdatePanel = reply;
+                    applyFragments({ ...reply, fragments: ['portal-update'] }, null);
+                } else {
+                    applyFragments(reply, null);
+                }
             }
         } catch {
             if (updateCheck === controller && currentSection() === 'git') {
@@ -436,7 +443,12 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     });
     document.addEventListener('close', (event) => {
         const trigger = dialogTriggers.get(event.target);
-        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        if (event.target.hasAttribute('data-update-local-dialog') && deferredUpdatePanel && !running
+            && !navigation && currentSection() === 'git') {
+            applyFragments({ ...deferredUpdatePanel, fragments: ['portal-settings-panel'] }, null);
+        }
+        const restoredTrigger = trigger?.isConnected || !trigger?.id ? trigger : document.getElementById(trigger.id);
+        if (restoredTrigger?.isConnected) restoredTrigger.focus({ preventScroll: true });
         if (event.target.hasAttribute('data-cloudflare-account-dialog')) schedulePoll();
     }, true);
     window.addEventListener('popstate', () => {

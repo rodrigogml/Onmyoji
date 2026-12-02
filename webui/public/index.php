@@ -126,6 +126,21 @@ if ($method === 'POST' && $requestError === null) {
             $settingsAction = true;
             refreshUpdate($root);
             $success = 'Consulta ao upstream concluída.';
+        } elseif ($section === 'git' && in_array($action, ['update:publish-local', 'update:retry-push'], true)) {
+            $settingsAction = true;
+            ignore_user_abort(true);
+            set_time_limit(600);
+            $commitMessage = $_POST['commit_message'] ?? '';
+            if (!is_string($commitMessage)) {
+                throw new RuntimeException('Informe uma mensagem de commit válida.');
+            }
+            $published = $action === 'update:publish-local'
+                ? applyLocalUpdate($root, $revision, $commitMessage)
+                : retryLocalUpdate($root, $revision);
+            if ($published['status'] === 'push_failed') {
+                throw new RuntimeException($published['message']);
+            }
+            $success = $published['message'];
         } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume', 'update:restore-local', 'update:keep-backup'], true)) {
             $settingsAction = true;
             ignore_user_abort(true);
@@ -222,13 +237,12 @@ $workspaceTitle = $instance['name'];
 $brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
 $version = $instance['version'];
 $updateChecked = $backgroundUpdate || $updateResult !== null;
-$update = $backgroundUpdate ? checkUpdate($root) : ($updateResult ?? [
-    'status' => 'unknown',
-    'version' => $version,
-    'available' => '',
-    'missing' => 0,
-    'revision' => '',
-]);
+$update = match (true) {
+    $backgroundUpdate => checkUpdate($root),
+    $updateResult !== null => $updateResult,
+    $section === 'git' => readUpdate($root),
+    default => ['status' => 'unknown', 'version' => $version, 'available' => '', 'missing' => 0, 'revision' => ''],
+};
 $headerUpdate = isset($update['recovery'])
     ? ['label' => 'Atualização pendente de retomada', 'kind' => 'pending']
     : match ($update['status']) {
@@ -331,7 +345,13 @@ switch ($section) {
             ['label' => 'Versão instalada', 'value' => ($update['version'] ?: $version) ?: 'Indisponível', 'icon' => 'instance'],
             ['label' => 'Versão do upstream', 'value' => $update['available'] ?: ($updateChecked ? 'Indisponível' : 'Aguardando consulta'), 'icon' => 'git'],
         ];
-        $details = [['label' => 'Branch de atualização', 'value' => 'upstream/main']];
+        $originRemote = $update['originRemote'] ?? '';
+        $originBranch = $update['originBranch'] ?? '';
+        $details = [
+            ['label' => 'Branch de atualização', 'value' => 'upstream/main'],
+            ['label' => 'Origem Remoto', 'value' => $originRemote === '' ? 'Não configurado' : $originRemote],
+            ['label' => 'Origem Branch', 'value' => $originBranch === '' ? 'Não configurada' : $originBranch],
+        ];
         if ($update['status'] === 'available') {
             $details[] = ['label' => 'Commits pendentes', 'value' => (string) $update['missing']];
             if (!isset($update['blocked']) && $recovery === null) {
@@ -345,10 +365,7 @@ switch ($section) {
                 ];
             }
         }
-        if (!empty($update['localChanges']) && ($update['status'] !== 'available' || isset($update['blocked']) || $recovery !== null)) {
-            $forms[] = ['id' => 'update:review-local', 'title' => 'Alterações locais', 'submit' => 'Revisar alterações',
-                        'description' => null];
-        }
+        $forms[] = ['id' => 'update:review-local', 'title' => 'Alterações locais', 'submit' => 'Revisar alterações'];
         if ($recovery !== null) {
             $recoveryMessage = $recovery['message'];
             if ($recovery['phase'] !== 'manual') {

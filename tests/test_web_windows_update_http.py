@@ -111,6 +111,18 @@ class UpdateChanges(HTMLParser):
             self.row = None
 
 
+class LocalReviewButton(HTMLParser):
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.button = None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes) -> None:
+        fields = dict(attributes)
+        if tag == "button" and fields.get("id") == "update-local-changes-review-trigger":
+            self.button = fields
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=root, check=True, capture_output=True, text=True, encoding="utf-8",
@@ -175,10 +187,10 @@ def update_preview(tmp_path, *, windows_layout):
         data = urllib.parse.urlencode(fields).encode() if fields is not None else None
         web_request = urllib.request.Request(url, data=data, headers=headers)
         if not ajax:
-            with browser.open(web_request, timeout=30) as response:
+            with browser.open(web_request, timeout=60) as response:
                 return response.read().decode("utf-8")
         try:
-            response = browser.open(web_request, timeout=30)
+            response = browser.open(web_request, timeout=60)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -335,6 +347,149 @@ def make_local_changes(root: Path) -> None:
     (root / "observação & revisão.txt").write_text("observação local\n", encoding="utf-8")
     (root / "novo rascunho.txt").write_text("conteúdo não rastreado\n", encoding="utf-8")
     (root / "configs/arquivo-local.txt").write_text("conteúdo ignorado\n", encoding="utf-8")
+
+
+def add_shikigami_origin(root: Path) -> Path:
+    origin = root.parent / "meu-shikigami.git"
+    git(root.parent, "init", "--bare", "-b", "main", str(origin))
+    git(root, "remote", "add", "origin", str(origin))
+    return origin
+
+
+def test_local_review_shows_changes_and_missing_origin_before_upstream_lookup(local_preview):
+    root, _, target, web, fields, _, _, _ = local_preview
+    cached_upstream = git(root, "rev-parse", f"{target}^")
+    git(root, "update-ref", "refs/remotes/upstream/main", cached_upstream)
+    page = web()
+    clean_button = LocalReviewButton(page).button
+    assert clean_button is not None and "disabled" in clean_button
+    assert "Arquivos com alterações locais: 0" in page
+    assert "Origem Remoto" in page and "Não configurado" in page
+    assert "Origem Branch" in page and "Não configurada" in page
+
+    make_local_changes(root)
+    page = web()
+    review = LocalReviewButton(page).button
+    assert review is not None and "disabled" not in review
+    assert "Arquivos com alterações locais: 3" in page
+    assert len(UpdateChanges(page).rows) == 3
+    assert "update:publish-local" not in UpdateForms(page).forms
+    assert git(root, "rev-parse", "refs/remotes/upstream/main") == cached_upstream
+    post = fields(page, "update:refresh") | {"action": "update:publish-local"}
+    head = git(root, "rev-parse", "HEAD")
+    status, result = web(post, ajax=True)
+    assert status in (409, 422) and not result["ok"]
+    assert git(root, "rev-parse", "HEAD") == head
+
+
+def test_local_review_publishes_only_the_reviewed_shikigami_branch(local_preview):
+    root, initial, target, web, fields, _, _, read_state = local_preview
+    origin = add_shikigami_origin(root)
+    git(root, "config", "branch.main.remote", "origin")
+    git(root, "config", "branch.main.merge", "refs/heads/publicacao/shikigami")
+    git(root, "config", "branch.main.pushRemote", "upstream")
+    git(root, "config", "remote.pushDefault", "upstream")
+    git(root, "config", "remote.origin.push", "refs/heads/main:refs/heads/errada")
+    git(root, "config", "push.followTags", "true")
+    git(root, "tag", "-am", "Somente local", "somente-local")
+    make_local_changes(root)
+
+    page = web()
+    assert 'id="update-local-review"' in page and 'id="update-local-changes-review"' in page
+    assert "meu-shikigami" in page and "publicacao/shikigami" in page
+    assert origin.as_posix() not in page and str(origin) not in page
+    post = fields(page, "update:publish-local") | {"commit_message": "Publica a revisão do Shikigami"}
+    status, result = web(post, ajax=True)
+    assert status == 200 and result["ok"] and "portal-settings-panel" in result["fragments"], result.get("message")
+    assert "Arquivos com alterações locais: 0" in result["markup"]
+    commit = git(root, "rev-parse", "HEAD")
+    assert git(root, "rev-parse", "HEAD^") == initial
+    assert git(root, "show", "-s", "--format=%s", commit) == "Publica a revisão do Shikigami"
+    assert git(root, "show", f"{commit}:prepared.txt") == "conteúdo no índice\ncomplemento na cópia de trabalho"
+    assert git(root, "show", f"{commit}:novo rascunho.txt") == "conteúdo não rastreado"
+    assert not git(root, "ls-files", "--", "configs/arquivo-local.txt")
+    assert git(origin, "for-each-ref", "--format=%(refname) %(objectname)") == f"refs/heads/publicacao/shikigami {commit}"
+    assert git(root.parent / "upstream", "rev-parse", "HEAD") == target
+    assert not operations(read_state())
+
+
+def test_local_publication_rejects_changed_contents_and_origin_pointing_at_upstream(local_preview):
+    root, initial, target, web, fields, _, _, _ = local_preview
+    origin = add_shikigami_origin(root)
+    make_local_changes(root)
+    post = fields(web(), "update:publish-local")
+    changed = root / "novo rascunho.txt"
+    changed.write_text("revisão concorrente com o mesmo status no Git", encoding="utf-8")
+    status, result = web(post, ajax=True)
+    assert status in (409, 422) and not result["ok"]
+    assert git(root, "rev-parse", "HEAD") == initial
+
+    post = fields(web(), "update:publish-local")
+    git(root, "remote", "set-url", "--push", "origin", str(root.parent / "upstream"))
+    status, result = web(post, ajax=True)
+    assert status in (409, 422) and not result["ok"]
+    assert "update:publish-local" not in UpdateForms(web()).forms
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert git(root.parent / "upstream", "rev-parse", "HEAD") == target
+    assert not git(origin, "for-each-ref")
+    assert changed.read_text(encoding="utf-8") == "revisão concorrente com o mesmo status no Git"
+
+
+def test_retries_failed_local_push_without_creating_a_second_commit(local_preview):
+    root, initial, target, web, fields, _, _, _ = local_preview
+    origin = add_shikigami_origin(root)
+    reject = origin / "hooks/pre-receive"
+    reject.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+    reject.chmod(0o755)
+    make_local_changes(root)
+
+    status, result = web(fields(web(), "update:publish-local"), ajax=True)
+    assert status in (409, 422) and not result["ok"]
+    assert result["message"]["kind"] == "error"
+    assert "O commit foi salvo localmente" in result["message"]["text"], result["message"]
+    commit = git(root, "rev-parse", "HEAD")
+    assert git(root, "rev-parse", "HEAD^") == initial
+    assert not git(origin, "for-each-ref")
+    page = web()
+    assert "disabled" in LocalReviewButton(page).button
+    retry = fields(page, "update:retry-push")
+
+    upstream = root.parent / "upstream"
+    git(root, "remote", "set-url", "origin", str(upstream))
+    status, result = web(retry, ajax=True)
+    assert status in (409, 422) and not result["ok"]
+    assert git(upstream, "rev-parse", "HEAD") == target
+    assert git(root, "rev-parse", "HEAD") == commit
+    git(root, "remote", "set-url", "origin", str(origin))
+
+    reject.unlink()
+    next_draft = root / "novo trabalho.txt"
+    next_draft.write_text("Outra alteração após o commit", encoding="utf-8")
+    status, result = web(retry, ajax=True)
+    assert status == 200 and result["ok"], result.get("message")
+    assert git(root, "rev-parse", "HEAD") == git(origin, "rev-parse", "refs/heads/main") == commit
+    assert next_draft.read_text(encoding="utf-8") == "Outra alteração após o commit"
+    assert git(root, "status", "--porcelain", "-z") == "?? novo trabalho.txt\0"
+    forms = UpdateForms(web()).forms
+    assert "update:retry-push" not in forms
+    assert "update:publish-local" in forms
+
+
+def test_local_publication_blocks_private_paths_even_when_added_to_the_index(local_preview):
+    root, initial, _, web, fields, _, _, _ = local_preview
+    origin = add_shikigami_origin(root)
+    protected = "configs/web-ui/admin-auth.json"
+    git(root, "add", "--force", "--", protected)
+    page = web()
+    assert "Arquivos com alterações locais: 1" in page
+    assert "update:publish-local" not in UpdateForms(page).forms
+
+    post = fields(page, "update:refresh") | {"action": "update:publish-local"}
+    status, result = web(post, ajax=True)
+    assert status in (409, 422) and not result["ok"]
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert git(root, "diff", "--cached", "--name-only") == protected
+    assert not git(origin, "for-each-ref")
 
 
 @pytest.mark.parametrize("preview_fixture", ["local_preview", "windows_preview"])

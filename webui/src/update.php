@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/instance.php';
 require_once __DIR__ . '/windows-update.php';
 require_once __DIR__ . '/update-local.php';
+require_once __DIR__ . '/update-origin.php';
 
 const WEBUI_UPDATE_UPSTREAM = 'refs/remotes/upstream/main';
 const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';
@@ -19,7 +20,8 @@ function readUpdate(string $root): array
 function updateReadReferences(string $root): array
 {
     $state = ['status' => 'unavailable', 'head' => '', 'version' => '', 'available' => '', 'missing' => 0, 'revision' => '',
-        'localChanges' => [], 'localChangesCount' => 0, 'defaultCommitMessage' => WEBUI_UPDATE_LOCAL_COMMIT];
+        'localChanges' => [], 'localChangesCount' => 0, 'defaultCommitMessage' => WEBUI_UPDATE_LOCAL_COMMIT,
+        'originRemote' => '', 'originBranch' => '', 'publishRevision' => ''];
 
     try {
         if (!updateRepository($root)) {
@@ -84,13 +86,23 @@ function updateReadLocalState(string $root, array $state): array
         $state['blocked'] = $error->getMessage();
     }
 
+    $branch = '';
+    $snapshot = null;
+    $reason = $state['blocked'] ?? null;
     try {
-        $snapshot = updateLocalSnapshot($root);
+        $branch = updateBranch($root);
+        try {
+            $snapshot = updateLocalSnapshot($root);
+        } catch (RuntimeException $error) {
+            $state['localChangesUnavailable'] = true;
+            throw $error;
+        }
         $state['localChanges'] = $snapshot['changes'];
         $state['localChangesCount'] = count($snapshot['changes']);
-        if ($state['status'] === 'available' && !isset($state['blocked'])) {
-            $branch = updateBranch($root);
+        if ($reason === null && ($state['status'] === 'available' || $snapshot['changes'] !== [])) {
             $reason = updateWorktreeStructuralBlocker($root, $branch) ?? $snapshot['blocked'];
+        }
+        if ($state['status'] === 'available') {
             if ($reason === null) {
                 $state['revision'] = updateRevision($branch, $state['head'], $target, $snapshot);
             } else {
@@ -98,9 +110,39 @@ function updateReadLocalState(string $root, array $state): array
             }
         }
     } catch (RuntimeException $error) {
+        $reason ??= $error->getMessage();
         if ($state['status'] === 'available') {
-            $state['blocked'] ??= $error->getMessage();
+            $state['blocked'] = $reason;
         }
+    }
+
+    try {
+        $destination = updateResolvePushDestination($root, $branch);
+        $state['originRemote'] = $destination['label'];
+        $state['originBranch'] = substr($destination['ref'], strlen('refs/heads/'));
+        if ($snapshot === null) {
+            $state['publishBlocked'] = $reason;
+        } else {
+            $pending = updatePendingPublish($root);
+            if ($pending !== null) {
+                $state['pendingPublish'] = $pending;
+            }
+            if ($snapshot['changes'] !== []) {
+                $publishBlocker = $reason ?? updateLocalPublishPathBlocker($snapshot, $root);
+                if ($publishBlocker === null) {
+                    $state['publishRevision'] = updatePublishRevision($branch, $state['head'], $destination, $snapshot);
+                } else {
+                    $state['publishBlocked'] = $publishBlocker;
+                }
+            }
+        }
+    } catch (UpdateOriginMissing $error) {
+        $state['publishBlocked'] = $error->getMessage();
+    } catch (RuntimeException $error) {
+        if ($state['originRemote'] === '') {
+            $state['originRemote'] = $state['originBranch'] = 'Indisponível';
+        }
+        $state['publishBlocked'] = $error->getMessage();
     }
 
     return $state;

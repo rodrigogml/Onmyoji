@@ -87,7 +87,8 @@ if ($message !== null) {
     <?php if ($enabled) : ?>
         <?php foreach ($forms as $form) : ?>
             <?php
-            if (in_array($form['id'], ['update:apply', 'update:review-local'], true) && !empty($update['localChanges'])) {
+            if ($form['id'] === 'update:review-local'
+                || ($form['id'] === 'update:apply' && !empty($update['localChanges']))) {
                 require __DIR__ . '/view-update-local.php';
                 continue;
             }

@@ -5,6 +5,14 @@ declare(strict_types=1);
 const WEBUI_UPDATE_LOCAL_COMMIT = 'Configurações do Shikigami';
 const WEBUI_UPDATE_LOCAL_REF = 'refs/onmyoji/update-backups/';
 const WEBUI_UPDATE_LOCAL_STATE = 'state/web-ui/local-preservation.json';
+const WEBUI_UPDATE_PUBLISH_STATE = 'state/web-ui/pending-publish.json';
+const WEBUI_UPDATE_PROTECTED_SETUP = [
+    'setuponmyoji.py', 'setupinitial.py', 'bootstrapshikigami.py',
+    'onmyoji-daemon/setupdaemon.py', 'onmyoji-daemon/setupmcp.py',
+    'webui/start_setup.py', 'webui/setup_router.php', 'webui/public/setup.php',
+    'webui/php_linux.py', 'webui/php_windows.py',
+    'webui/start.py', 'webui/start.ps1', 'webui/panel_router.php', 'webui/src/auth.php',
+];
 
 final class UpdateLocalRestoreConflict extends RuntimeException
 {
@@ -60,6 +68,7 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
     hash_update($revision, $status);
     $entries = explode("\0", $status);
     $changes = [];
+    $paths = [];
     $blocker = null;
     clearstatcache(true);
     for ($i = 0, $count = count($entries) - 1; $i < $count; ++$i) {
@@ -100,8 +109,12 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
         }
         $changes[] = ['path' => updateLocalDisplayPath($path), 'originalPath' => updateLocalDisplayPath($prior),
             'staged' => $xy[0] === '.' ? '' : $xy[0], 'unstaged' => $xy[1] === '.' ? '' : $xy[1], 'untracked' => $kind === '?'];
+        $paths[] = $path;
+        if ($prior !== '') {
+            $paths[] = $prior;
+        }
     }
-    return ['changes' => $changes, 'revision' => hash_final($revision), 'blocked' => $blocker];
+    return ['changes' => $changes, 'paths' => $paths, 'revision' => hash_final($revision), 'blocked' => $blocker];
 }
 
 function updateLocalDisplayPath(string $path): string
@@ -159,9 +172,9 @@ function updateReadLocalJournal(string $root): ?array
     return $state;
 }
 
-function updateWriteLocalJournal(string $root, array $state): void
+function updateWriteLocalJournal(string $root, array $state, string $relative = WEBUI_UPDATE_LOCAL_STATE): void
 {
-    $path = updateWindowsRecoveryPath($root, true, WEBUI_UPDATE_LOCAL_STATE);
+    $path = updateWindowsRecoveryPath($root, true, $relative);
     $temporary = updateDirectory($root) . DIRECTORY_SEPARATOR . 'local-' . bin2hex(random_bytes(12));
     $raw = json_encode($state, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     $handle = @fopen($temporary, 'xb');
@@ -179,9 +192,9 @@ function updateWriteLocalJournal(string $root, array $state): void
     }
 }
 
-function updateClearLocalJournal(string $root): void
+function updateClearLocalJournal(string $root, string $relative = WEBUI_UPDATE_LOCAL_STATE): void
 {
-    $path = updateWindowsRecoveryPath($root, false, WEBUI_UPDATE_LOCAL_STATE);
+    $path = updateWindowsRecoveryPath($root, false, $relative);
     if ($path !== null && file_exists($path) && !@unlink($path)) {
         throw new RuntimeException('Não foi possível encerrar o registro da preservação Git.');
     }
@@ -455,7 +468,7 @@ function updateGitIdentityArguments(string $root): array
     return $arguments;
 }
 
-function updateCommitLocalPreservation(string $root, array $state, string $message): array
+function updateCommitLocalPreservation(string $root, array $state, string $message, ?array $publication = null): array
 {
     $index = updateDirectory($root) . DIRECTORY_SEPARATOR . 'index-' . $state['id'];
     $stash = $state['stash'];
@@ -472,12 +485,26 @@ function updateCommitLocalPreservation(string $root, array $state, string $messa
         if ($write['code'] !== 0 || !updateObjectId($tree) || $beforeTree['code'] !== 0 || trim($beforeTree['stdout']) === $tree) {
             throw new RuntimeException('As alterações locais não produziram uma nova versão para o commit.');
         }
+        if ($publication !== null) {
+            if ($tree !== $publication['tree']) {
+                throw new RuntimeException('O conteúdo preparado mudou durante a operação. Revise os arquivos e tente novamente.');
+            }
+            updateRequireMergeReady($root, $state['branch'], $state['before'], $tree);
+            updateRequirePublicationDestination($root, $publication);
+        }
         $commit = updateGit($root, [...updateGitIdentityArguments($root), 'commit-tree', $tree, '-p', $state['before'], '--no-gpg-sign', '-m', $message], 20);
         $oid = trim($commit['stdout']);
         if ($commit['code'] !== 0 || !updateObjectId($oid)) {
             throw new RuntimeException('Não foi possível criar o commit local.');
         }
         updateRequireMergeReady($root, $state['branch'], $state['before'], $tree);
+        if ($publication !== null) {
+            // Grava a tentativa exata antes de avançar a branch. Uma tentativa
+            // interrompida só pode ser retomada se este commit virou o HEAD.
+            unset($publication['tree']);
+            $publication['head'] = $oid;
+            updateWriteLocalJournal($root, $publication, WEBUI_UPDATE_PUBLISH_STATE);
+        }
         updateMerge($root, $state['branch'], $state['before'], $oid, true);
     } finally {
         @unlink($index);
@@ -520,5 +547,272 @@ function keepLocalUpdateBackup(string $root, string $revision): string
         updatePinLocalBackup($root, $state, $description['stash']);
         updateClearLocalJournal($root);
         return 'A cópia das alterações foi mantida no Git em ' . WEBUI_UPDATE_LOCAL_REF . $state['id'] . '.';
+    });
+}
+
+function updateLocalPrivatePath(string $path): bool
+{
+    return preg_match(
+        '~\A(?:auth\.json|config\.toml|\.sqlite-maintenance\.lock)(?:/|\z)'
+        . '|\A(?:tmp|state|sessions|logs?|venv|skills|plugins|cache|thread-writer-locks|\.sandbox|\.codex)(?:/|\z)'
+        . '|\A[^/]+\.(?:sqlite(?:-shm|-wal)?|config\.toml|bak(?:\.[^/]*)?)\z'
+        . '|\Aconfigs/(?:codex-cli|web-ui|web-runtime|mcp/(?:secrets|vaults|state)|daemon/runtime)(?:/|\z)'
+        . '|\Aconfigs/(?:onmyoji-system\.toml|shikigami/(?:skills\.toml|linux-execution\.json)|daemon/service\.json|mcp/credentials\.toml)\z'
+        . '|\Aconfigs/daemon/services/[^/]+/state(?:/|\z)~',
+        strtolower($path),
+    ) === 1;
+}
+
+/** Mantém as exclusões locais e a proteção que o bootstrap registra nos atributos. */
+function updateLocalPublishPathBlocker(array $snapshot, ?string $root = null): ?string
+{
+    $paths = array_values(array_unique(array_filter($snapshot['paths'], static fn (string $path): bool => $path !== '')));
+    foreach ($paths as $path) {
+        if (updateLocalPrivatePath($path) || in_array(strtolower($path), WEBUI_UPDATE_PROTECTED_SETUP, true)) {
+            return 'A revisão inclui arquivo privado, operacional ou protegido do Onmyōji. Confira os arquivos no Git local antes de publicar.';
+        }
+    }
+    if ($root !== null) {
+        foreach (array_chunk($paths, 20) as $chunk) {
+            $attributes = updateGit($root, ['check-attr', '-z', 'merge', '--', ...$chunk], 15);
+            $values = explode("\0", $attributes['stdout']);
+            if ($attributes['code'] !== 0 || count($values) !== 3 * count($chunk) + 1) {
+                throw new RuntimeException('Não foi possível conferir quais arquivos são protegidos pelo Onmyōji.');
+            }
+            for ($index = 2; $index < count($values); $index += 3) {
+                if ($values[$index] === 'shikigami-upstream') {
+                    return 'A revisão inclui arquivo protegido do Onmyōji. Confira os arquivos no Git local antes de publicar.';
+                }
+            }
+        }
+    }
+    return null;
+}
+
+function updatePublishTree(string $root, string $head): string
+{
+    $index = updateDirectory($root) . DIRECTORY_SEPARATOR . 'publish-index-' . bin2hex(random_bytes(12));
+    try {
+        $staged = updateGit($root, ['write-tree'], 15);
+        $base = trim($staged['stdout']);
+        if ($staged['code'] !== 0 || !updateObjectId($base)
+            || updateGit($root, ['read-tree', $base], 15, $index)['code'] !== 0
+            || updateGit($root, ['add', '-A', '--', '.', ...updateLocalRuntimeExclusions($root)], 30, $index)['code'] !== 0) {
+            throw new RuntimeException('O Git não conseguiu preparar a revisão sem alterar a área de preparação da instância.');
+        }
+        $result = updateGit($root, ['write-tree'], 15, $index);
+        $tree = trim($result['stdout']);
+        if ($result['code'] !== 0 || !updateObjectId($tree)) {
+            throw new RuntimeException('Não foi possível conferir o conteúdo da revisão a publicar.');
+        }
+        $paths = updateGit($root, ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', $head, $tree], 15);
+        if ($paths['code'] !== 0 || $paths['stdout'] === '') {
+            throw new RuntimeException('As alterações locais não produziram uma nova versão para o commit.');
+        }
+        $blocker = updateLocalPublishPathBlocker(['paths' => explode("\0", $paths['stdout'])], $root);
+        if ($blocker !== null) {
+            throw new RuntimeException($blocker);
+        }
+        $entries = updateGit($root, ['ls-tree', '-r', '--name-only', '-z', $tree], 15);
+        if ($entries['code'] !== 0) {
+            throw new RuntimeException('Não foi possível conferir os arquivos locais da árvore a publicar.');
+        }
+        foreach (explode("\0", $entries['stdout']) as $path) {
+            if (updateLocalPrivatePath($path)) {
+                if (in_array($path, ['tmp/.gitkeep', 'state/.gitkeep', 'venv/.gitkeep'], true)) {
+                    $placeholder = updateBlob($root, $tree, $path);
+                    if ($placeholder !== null && trim($placeholder) === '') {
+                        continue;
+                    }
+                }
+                throw new RuntimeException('A árvore que seria publicada contém arquivo privado ou operacional. Confira o histórico no Git local.');
+            }
+        }
+        return $tree;
+    } finally {
+        @unlink($index);
+    }
+}
+
+/** null indica ausência. Um registro ilegível impede nova publicação automática. */
+function updateReadPendingPublish(string $root): ?array
+{
+    $path = updateWindowsRecoveryPath($root, false, WEBUI_UPDATE_PUBLISH_STATE);
+    if ($path === null || !file_exists($path)) {
+        return null;
+    }
+    $raw = is_file($path) ? @file_get_contents($path, false, null, 0, 4097) : false;
+    $pending = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 4) : null;
+    if (!is_array($pending) || ($pending['version'] ?? null) !== 1
+        || !is_string($pending['id'] ?? null) || !preg_match('/\A[a-f0-9]{32}\z/', $pending['id'])
+        || !is_string($pending['branch'] ?? null) || !str_starts_with($pending['branch'], 'refs/heads/')
+        || !is_string($pending['ref'] ?? null) || !str_starts_with($pending['ref'], 'refs/heads/')) {
+        throw new RuntimeException('O registro da publicação anterior precisa ser conferido no Git local.');
+    }
+    foreach (['head', 'before'] as $key) {
+        if (!is_string($pending[$key] ?? null) || !updateObjectId($pending[$key])) {
+            throw new RuntimeException('O registro da publicação anterior precisa ser conferido no Git local.');
+        }
+    }
+    foreach (['fingerprint', 'snapshot'] as $key) {
+        if (!is_string($pending[$key] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/', $pending[$key])) {
+            throw new RuntimeException('O registro da publicação anterior precisa ser conferido no Git local.');
+        }
+    }
+    return $pending;
+}
+
+function updateRequirePublicationReady(string $root): void
+{
+    if (!updateRepository($root)) {
+        throw new RuntimeException('Esta instância não é a raiz de um repositório Git.');
+    }
+    if (updateWindowsReadRecovery($root) !== null || updateReadLocalJournal($root) !== null) {
+        throw new RuntimeException('Conclua a recuperação anterior antes de publicar alterações.');
+    }
+}
+
+function updateRequirePublicationDestination(string $root, array $approval): array
+{
+    $destination = updateResolvePushDestination($root, $approval['branch']);
+    if ($destination['ref'] !== $approval['ref'] || !hash_equals($approval['fingerprint'], $destination['fingerprint'])) {
+        throw new RuntimeException('O destino da publicação mudou. Revise o origin antes de tentar novamente.');
+    }
+    return $destination;
+}
+
+function updateRequirePendingPublish(string $root, array $pending): array
+{
+    updateRequirePublicationReady($root);
+    if (updateBranch($root) !== $pending['branch'] || updateCommit($root, 'HEAD') !== $pending['head']
+        || updateCommit($root, $pending['head'] . '^1') !== $pending['before']
+        || updateCommit($root, $pending['head'] . '^2') !== null) {
+        throw new RuntimeException('A branch ou o commit mudou. Revise o histórico antes de publicar novamente.');
+    }
+    $blocker = updateWorktreeStructuralBlocker($root, $pending['branch']);
+    if ($blocker !== null) {
+        throw new RuntimeException($blocker);
+    }
+    return updateRequirePublicationDestination($root, $pending);
+}
+
+function updatePendingPublishRevision(array $pending): string
+{
+    return hash('sha256', "pending-publish\0" . implode("\0", [
+        $pending['id'], $pending['branch'], $pending['ref'], $pending['before'],
+        $pending['head'], $pending['snapshot'], $pending['fingerprint'],
+    ]));
+}
+
+/** Exibe nova tentativa somente enquanto o commit e o destino seguem confirmados. */
+function updatePendingPublish(string $root): ?array
+{
+    $pending = updateReadPendingPublish($root);
+    if ($pending === null) {
+        return null;
+    }
+    try {
+        updateRequirePendingPublish($root, $pending);
+    } catch (RuntimeException) {
+        return null;
+    }
+    return ['revision' => updatePendingPublishRevision($pending)];
+}
+
+function updateSendPendingPublish(string $root, array $pending): array
+{
+    try {
+        $destination = updateRequirePendingPublish($root, $pending);
+        $push = updateGit($root, updateOriginPushArguments($destination, $pending['head']), 90);
+    } catch (RuntimeException) {
+        $push = ['code' => -1];
+    }
+    if ($push['code'] !== 0) {
+        return ['status' => 'push_failed', 'message' =>
+            'O commit foi salvo localmente, mas o envio ao origin não foi confirmado. Confira o acesso e o histórico do remoto antes de tentar novamente.'];
+    }
+    $message = 'Commit salvo e alterações publicadas no origin.';
+    try {
+        updateClearLocalJournal($root, WEBUI_UPDATE_PUBLISH_STATE);
+    } catch (RuntimeException) {
+        $message .= ' O registro da tentativa ainda está disponível na instância.';
+    }
+    return ['status' => 'published', 'message' => $message];
+}
+
+/** Confirma a revisão, cria o commit local e tenta enviar somente o commit autorizado. */
+function applyLocalUpdate(string $root, string $revision, string $commitMessage): array
+{
+    return updateWithLock($root, static function () use ($root, $revision, $commitMessage): array {
+        updateRequirePublicationReady($root);
+        updateReadPendingPublish($root);
+        $branch = updateBranch($root);
+        $snapshot = updateLocalSnapshot($root);
+        $blocker = updateWorktreeStructuralBlocker($root, $branch) ?? $snapshot['blocked'] ?? updateLocalPublishPathBlocker($snapshot, $root);
+        if ($blocker !== null) {
+            throw new RuntimeException($blocker);
+        }
+        if ($snapshot['changes'] === []) {
+            throw new RuntimeException('Não há alterações locais para publicar.');
+        }
+        $head = updateCommit($root, 'HEAD');
+        $destination = updateResolvePushDestination($root, $branch);
+        if ($head === null || !hash_equals(updatePublishRevision($branch, $head, $destination, $snapshot), $revision)) {
+            throw new RuntimeException('A revisão local ou o destino mudou. Recarregue a página antes de publicar.');
+        }
+        $message = trim($commitMessage);
+        if (strlen($message) > 1000 || preg_match('/[\x00-\x1f\x7f]/', $message)) {
+            throw new RuntimeException('Informe uma mensagem de commit válida, em uma linha de até 1000 bytes.');
+        }
+        if (updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_UPDATE_PUBLISH_STATE])['code'] !== 0
+            || updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_UPDATE_DIRECTORY . '/check.json'])['code'] !== 0) {
+            throw new RuntimeException('A área temporária e o registro local da publicação precisam ser ignorados pelo Git.');
+        }
+        $approval = [
+            'version' => 1, 'id' => bin2hex(random_bytes(16)), 'branch' => $branch, 'ref' => $destination['ref'],
+            'before' => $head, 'snapshot' => $snapshot['revision'], 'fingerprint' => $destination['fingerprint'],
+            'tree' => updatePublishTree($root, $head),
+        ];
+        updateRequirePublicationDestination($root, $approval);
+        try {
+            $backup = updateSaveLocalBackup($root, $branch, $head, $head, $snapshot['revision']);
+            $commit = updateCommitLocalPreservation($root, $backup, $message === '' ? WEBUI_UPDATE_LOCAL_COMMIT : $message, $approval);
+        } catch (RuntimeException $failure) {
+            $pending = updateReadPendingPublish($root);
+            if (($pending['id'] ?? null) === $approval['id'] && updateCommit($root, 'HEAD') === $pending['head']) {
+                return ['status' => 'push_failed', 'message' =>
+                    'O commit foi salvo localmente. Conclua a recuperação das alterações locais antes de tentar enviar ao origin.'];
+            }
+            if (updateReadLocalJournal($root) !== null) {
+                try {
+                    updateFinishLocalPreservation($root, 'Publicação interrompida.');
+                } catch (RuntimeException) {
+                    throw new RuntimeException($failure->getMessage() . ' Confira a cópia das alterações na recuperação da Web UI.');
+                }
+            }
+            throw $failure;
+        }
+        try {
+            $pending = updateReadPendingPublish($root);
+        } catch (RuntimeException) {
+            $pending = null;
+        }
+        if ($pending === null || $pending['id'] !== $approval['id'] || $pending['head'] !== $commit['head']) {
+            return ['status' => 'push_failed', 'message' =>
+                'O commit foi salvo localmente, mas não foi possível confirmar o registro do envio. Confira o histórico no Git local.'];
+        }
+        return updateSendPendingPublish($root, $pending);
+    });
+}
+
+function retryLocalUpdate(string $root, string $revision): array
+{
+    return updateWithLock($root, static function () use ($root, $revision): array {
+        $pending = updateReadPendingPublish($root);
+        if ($pending === null || !hash_equals(updatePendingPublishRevision($pending), $revision)) {
+            throw new RuntimeException('A publicação pendente mudou. Recarregue a página antes de tentar novamente.');
+        }
+        updateRequirePendingPublish($root, $pending);
+        return updateSendPendingPublish($root, $pending);
     });
 }
