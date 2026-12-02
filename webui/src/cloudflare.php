@@ -46,7 +46,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
-        'save_zone', 'test_zone_credentials', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
+        'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
         'rollback_publication'];
@@ -67,7 +67,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'validate_account_keepass' => ['revision', ...$credentialReference],
         'save_account', 'test_account_credentials' => ['revision', ...$credentialReference, ...$accountCredentials],
         'test_saved_account' => ['revision', 'alias', ...$savedAccountReference],
-        'delete_account' => ['revision', 'alias'],
+        'delete_account', 'delete_zone' => ['revision', 'alias'],
         'save_zone', 'test_zone_credentials' => ['revision', 'account', 'zone_id', 'domain', ...$credentialReference],
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
@@ -212,6 +212,12 @@ function submitCloudflare(string $root, string $section, string $action, array $
                 'text' => $text . ($entryRemoved ? '' : ' Verifique o resultado da remoção no KeePass.') . $detail];
         }
         return ['action' => $action, 'kind' => 'success', 'text' => $text];
+    }
+    if ($action === 'delete_zone') {
+        if (($response['deleted'] ?? false) !== true) {
+            throw new RuntimeException('O catálogo Cloudflare não confirmou a exclusão da zona.');
+        }
+        return ['action' => $action, 'kind' => 'success', 'text' => 'Zona Cloudflare excluída do catálogo.'];
     }
     if ($action === 'apply_route') {
         $response['requested_preview_id'] = $input['preview_id'];

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 $accounts = $management['accounts'] ?? [];
+$accountsByAlias = array_column($accounts, null, 'alias');
 $zones = $management['zones'] ?? [];
 $hostnames = $management['hostnames'] ?? [];
 $routesByHostname = array_column($management['routes'] ?? [], null, 'hostname');
@@ -31,7 +32,8 @@ $renderVaultProfile = static function (array $record, bool $wide = false) use ($
 <?php };
 
 $renderZoneDialog = static function (array $record = []) use (
-    $accountsUrl, $catalogRevision, $accounts, $canIncludeZone, $zoneEntryTemplate, $renderVaultProfile, $csrf, $icon, $escape
+    $accountsUrl, $catalogRevision, $accounts, $accountsByAlias, $vaultProfiles, $canIncludeZone, $zoneEntryTemplate,
+    $renderVaultProfile, $csrf, $icon, $escape
 ): void {
     $alias = $record['alias'] ?? '';
     $editing = $alias !== '';
@@ -44,6 +46,9 @@ $renderZoneDialog = static function (array $record = []) use (
     $defaultEntryPath = str_replace('{domain}', $domain === '' ? '{domain}' : rtrim(strtolower($domain), '.'), $zoneEntryTemplate);
     $entryPath = $record['credential_entry_path'] ?? $defaultEntryPath;
     $customPath = $entryPath !== $defaultEntryPath;
+    $accountReference = $accountsByAlias[$record['account'] ?? ''] ?? [];
+    $canUseAccountEntry = in_array($accountReference['credential_profile'] ?? '', $vaultProfiles, true)
+        && ($accountReference['credential_entry_path'] ?? '') !== '';
     ?>
     <dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-zone-dialog
             aria-labelledby="<?= $escape($dialogId) ?>-title">
@@ -71,7 +76,9 @@ $renderZoneDialog = static function (array $record = []) use (
                     <select name="account" required>
                         <option value="" disabled<?= empty($record['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
                         <?php foreach ($accounts as $account) : ?>
-                            <option value="<?= $escape($account['alias']) ?>"<?= ($record['account'] ?? '') === $account['alias'] ? ' selected' : '' ?>><?= $escape($account['alias']) ?></option>
+                            <option value="<?= $escape($account['alias']) ?>"<?= ($record['account'] ?? '') === $account['alias'] ? ' selected' : '' ?>
+                                    data-cloudflare-account-credential-profile="<?= $escape($account['credential_profile'] ?? '') ?>"
+                                    data-cloudflare-account-credential-entry-path="<?= $escape($account['credential_entry_path'] ?? '') ?>"><?= $escape($account['alias']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </label>
@@ -89,9 +96,14 @@ $renderZoneDialog = static function (array $record = []) use (
                 <label class="cloudflare-field cloudflare-field-wide">
                     <span>Entrada KeePass</span>
                     <input id="<?= $escape($entryId) ?>" name="credential_entry_path" value="<?= $escape($entryPath) ?>"
+                           aria-describedby="<?= $escape($entryId) ?>-help"
                            required<?= $customPath ? '' : ' disabled' ?> maxlength="512" autocomplete="off" spellcheck="false">
                 </label>
-                <p class="cloudflare-help">Use a entrada do API Token com acesso de leitura e permissões DNS na zona cadastrada.</p>
+                <p class="cloudflare-help" id="<?= $escape($entryId) ?>-help">Para testar, salve nessa entrada KeePass o API Token no campo Senha. Use um token com acesso de leitura à zona e ao DNS.</p>
+                <div class="cloudflare-field-wide cloudflare-zone-credential-action">
+                    <button class="primary-button cloudflare-secondary-button" type="button"
+                            data-cloudflare-zone-use-account-entry<?= $canUseAccountEntry ? '' : ' disabled' ?>>Usar entrada da conta</button>
+                </div>
                 <?php if (!empty($record['gateway_only'])) : ?>
                     <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
                 <?php endif; ?>
@@ -370,6 +382,11 @@ $renderZoneDialog = static function (array $record = []) use (
                                         <span data-portal-busy-label aria-hidden="true"></span>
                                     </button>
                                 </form>
+                                <button class="primary-button cloudflare-catalog-icon-button cloudflare-danger-button" type="button"
+                                        id="cloudflare-delete-zone-<?= $zoneKey ?>" aria-haspopup="dialog"
+                                        aria-controls="cloudflare-delete-zone-dialog-<?= $zoneKey ?>"
+                                        data-cloudflare-open-dialog="cloudflare-delete-zone-dialog-<?= $zoneKey ?>"
+                                        title="Excluir zona" aria-label="Excluir zona <?= $escape($zone['domain']) ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>><?= $icon('delete') ?></button>
                             </div>
                         </td>
                     </tr>
@@ -387,6 +404,31 @@ $renderZoneDialog = static function (array $record = []) use (
 <?php $renderZoneDialog(); ?>
 <?php foreach ($zones as $zone) : ?>
     <?php $renderZoneDialog($zone); ?>
+    <?php $zoneKey = $escape(rawurlencode($zone['alias'])); ?>
+    <dialog class="cloudflare-dialog" id="cloudflare-delete-zone-dialog-<?= $zoneKey ?>" data-portal-dialog data-cloudflare-zone-dialog
+            aria-labelledby="cloudflare-delete-zone-title-<?= $zoneKey ?>"
+            aria-describedby="cloudflare-delete-zone-description-<?= $zoneKey ?>">
+        <header class="panel-header">
+            <?= $icon('delete') ?>
+            <h2 id="cloudflare-delete-zone-title-<?= $zoneKey ?>">Excluir zona</h2>
+        </header>
+        <div class="portal-dialog-body">
+            <form class="form-fields" id="cloudflare-delete-zone-form-<?= $zoneKey ?>" method="post" action="<?= $escape($accountsUrl) ?>"
+                  data-portal-form data-cloudflare-zone-delete-form>
+                <?php $cloudflareForm('delete_zone', $catalogRevision); ?>
+                <input type="hidden" name="alias" value="<?= $escape($zone['alias']) ?>">
+                <input type="hidden" name="confirm" value="1">
+                <p class="cloudflare-help" id="cloudflare-delete-zone-description-<?= $zoneKey ?>">
+                    Excluir a zona <strong><?= $escape($zone['domain']) ?></strong> do catálogo do Onmyōji? Sua entrada no KeePass será preservada.
+                </p>
+            </form>
+        </div>
+        <footer class="form-footer">
+            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button class="primary-button cloudflare-danger-button" type="submit" form="cloudflare-delete-zone-form-<?= $zoneKey ?>"
+                    data-portal-pending="Excluindo zona Cloudflare…"<?= $catalogRevision === '' ? ' disabled' : '' ?>>Excluir zona</button>
+        </footer>
+    </dialog>
 <?php endforeach; ?>
 
 <section class="panel cloudflare-panel" aria-labelledby="cloudflare-hostnames-title">

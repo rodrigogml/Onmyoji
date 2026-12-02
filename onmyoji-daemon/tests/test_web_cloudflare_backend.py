@@ -8,6 +8,7 @@ import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import web
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+from onmyoji_daemon.mcp.credentials import CredentialError
 
 
 @pytest.fixture
@@ -134,7 +135,7 @@ def test_zone_internal_key_falls_back_when_derived_key_collides_or_exceeds_limit
     assert zones[key]["credential_entry_path"].endswith(f":Zona:{domain}")
 
 
-@pytest.mark.parametrize("source", ["form", "saved"])
+@pytest.mark.parametrize("source", ["form", "saved", "account_entry"])
 def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_without_saving(zone_setup, monkeypatch, source):
     setup, catalog = zone_setup
     payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
@@ -143,10 +144,14 @@ def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_wi
         profile, path = "zone_vault", "Existing/Zone"
         setup.perform("save_zone", zone_values(alias="legacy_zone", credential_profile=profile, credential_entry_path=path))
         payload = {"alias": "legacy_zone", "revision": 2}
+    elif source == "account_entry":
+        path = "Contas/Principal"
+        payload.update(credential_path_mode="custom", credential_entry_path=path)
     calls = []
 
-    def resolve(actual_profile, actual_path, field):
+    def resolve(actual_profile, actual_path, field, *, diagnose_missing_entry):
         assert (actual_profile, actual_path, field) == (profile, path, "password")
+        assert diagnose_missing_entry
         return "fixture-zone-token"
 
     def call(client, method, endpoint):
@@ -169,7 +174,7 @@ def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_wi
 def test_zone_access_refuses_wrong_cloudflare_account_before_dns_check(zone_setup, monkeypatch):
     setup, catalog = zone_setup
     payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args: "fixture-zone-token")
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args, **_kwargs: "fixture-zone-token")
 
     def call(_client, method, endpoint):
         assert (method, endpoint) == ("GET", f"/zones/{'b' * 32}")
@@ -187,7 +192,7 @@ def test_zone_access_sanitizes_dns_permission_failures(zone_setup, monkeypatch):
     setup, catalog = zone_setup
     payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
     token = "fixture-zone-token"
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args: token)
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args, **_kwargs: token)
     monkeypatch.setattr(web.ManagementCloudflareClient, "check_zone", lambda *_args: None)
 
     def denied(_client, zone_id):
@@ -211,6 +216,81 @@ def test_zone_access_does_not_treat_incomplete_form_as_saved_row(zone_setup, mon
         setup.perform("test_zone_credentials", {"alias": "legacy_zone", "revision": 2, "credential_profile": "vault"})
 
     assert caught.value.code == "invalid_arguments"
+
+
+@pytest.mark.parametrize(("vault_error", "code", "message"), [
+    ("entry_not_found", "credential_entry_not_found", "Personalizar entrada"),
+    ("secret_not_found", "secret_not_found", "campo Senha da entrada KeePass da zona está vazio"),
+    ("entry_read_failed", "credential_entry_read_failed", "cofre KeePass abriu"),
+    ("keepass_error", "keepass_error", "perfil, o arquivo e a senha mestra"),
+])
+def test_zone_access_reports_vault_cause_without_retrying_with_account_credential(zone_setup, monkeypatch, vault_error, code, message):
+    setup, catalog = zone_setup
+    payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
+    calls = []
+
+    def resolve(profile, path, field, *, diagnose_missing_entry):
+        calls.append((profile, path, field, diagnose_missing_entry))
+        raise CredentialError(vault_error, "private stderr from KeePassXC")
+
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    monkeypatch.setattr(web.ManagementCloudflareClient, "_call", lambda *_args: pytest.fail("Cloudflare deve aguardar uma senha válida."))
+
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("test_zone_credentials", payload)
+
+    assert caught.value.code == code and message in str(caught.value)
+    assert "private stderr" not in str(caught.value)
+    assert calls == [("vault", "Instância de Teste/Serviço/Cloudflare:Zona:example.com", "password", True)]
+    assert not catalog.read()["zones"]
+
+
+def test_delete_zone_confirmed_removes_only_catalog_record(zone_setup, monkeypatch):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(credential_path_mode="standard"))
+    monkeypatch.setattr(setup.configuration.credentials, "prepare_entry_removal", lambda *_args: pytest.fail("KeePass fica intacto."))
+    monkeypatch.setattr(setup, "_call", lambda *_args: pytest.fail("A exclusão é local."))
+    request = {"alias": "example-com", "revision": 2}
+
+    with pytest.raises(web.TunnelError) as confirmation:
+        setup.perform("delete_zone", request)
+    assert confirmation.value.code == "confirmation_required"
+    with pytest.raises(web.TunnelError) as stale:
+        setup.perform("delete_zone", {**request, "confirm": True, "revision": 1})
+    assert stale.value.code == "stale_config"
+    with pytest.raises(web.TunnelError) as vault_request:
+        setup.perform("delete_zone", {**request, "confirm": True, "delete_keepass": True})
+    assert vault_request.value.code == "invalid_arguments"
+
+    assert setup.perform("delete_zone", {**request, "confirm": True}) == {"alias": "example-com", "deleted": True}
+    state = catalog.read()
+    assert not state["zones"] and state["revision"] == 3 and "principal" in state["accounts"]
+
+
+@pytest.mark.parametrize("dependency", ["hostname", "route", "miniapps", "legacy"])
+def test_delete_zone_preserves_hostname_routes_and_integrated_publication(zone_setup, dependency):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(credential_path_mode="standard"))
+    publication = setup.configuration.path
+    if dependency == "hostname":
+        catalog.save("hostname", {"hostname": "app.example.com", "zone": "example-com", "confirm": True})
+    elif dependency == "route":
+        with catalog.transaction(2) as state:
+            state["routes"]["app.example.com"] = {"zone": "example-com"}
+    elif dependency == "miniapps":
+        publication.parent.mkdir(parents=True)
+        publication.write_text('schema_version = 1\ncatalog_zone_alias = "example-com"\n', encoding="utf-8")
+    else:
+        legacy = publication.parent.parent / "mini-apps/tunnel.toml"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(f'schema_version = 1\nzone_id = "{"B" * 32}"\n', encoding="utf-8")
+    before = catalog.read()
+
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("delete_zone", {"alias": "example-com", "revision": before["revision"], "confirm": True})
+
+    assert caught.value.code == "zone_in_use"
+    assert catalog.read() == before
 
 
 @pytest.mark.parametrize("rpc_error", [

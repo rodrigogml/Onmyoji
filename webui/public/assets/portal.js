@@ -360,9 +360,9 @@ import { openMobileChatList } from './chat-navigation.js';
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
         const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));
-        const zoneDialogForm = dialog && form.hasAttribute('data-cloudflare-zone-form');
+        const zoneDialogForm = dialog?.hasAttribute('data-cloudflare-zone-dialog');
         const catalogMutation = (accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action))
-            || (zoneDialogForm && action === 'cloudflare:save_zone');
+            || (zoneDialogForm && ['cloudflare:save_zone', 'cloudflare:delete_zone'].includes(action));
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const startsUpdateJob = worktreeUpdate && ['update:apply', 'update:resume'].includes(action);
         const feedback = {

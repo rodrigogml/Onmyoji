@@ -82,6 +82,7 @@ ACTIONS = {
     "validate_account_keepass": (*ACCOUNT_REFERENCE_FIELDS, "revision", "confirmation_key"),
     "test_saved_account": ("alias", "revision", "credential_profile", "credential_entry_path"),
     "delete_account": ("alias", "revision", "confirm", "delete_keepass"),
+    "delete_zone": ("alias", "revision", "confirm"),
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
@@ -980,8 +981,20 @@ class CloudflareWebSetup:
         domain = dns_name(field(zone, "domain", 254))
         reference = catalog.credential_reference(zone)
         try:
-            token = self.configuration.credentials.resolve(reference["credential_profile"], reference["credential_entry_path"], "password")
+            token = self.configuration.credentials.resolve(reference["credential_profile"], reference["credential_entry_path"],
+                                                           "password", diagnose_missing_entry=True)
         except CredentialError as error:
+            if error.code == "entry_not_found":
+                raise TunnelError(
+                    "credential_entry_not_found",
+                    "A entrada KeePass da zona não foi encontrada. Cadastre o API Token no campo Senha dessa entrada "
+                    "ou marque Personalizar entrada para indicar outra. Escolha Usar entrada da conta se o token "
+                    "da conta tiver permissões de leitura da zona e do DNS.",
+                ) from None
+            if error.code == "secret_not_found":
+                raise TunnelError("secret_not_found", "O campo Senha da entrada KeePass da zona está vazio. Preencha-o com um API Token que autorize a leitura da zona e do DNS ou selecione outra entrada.") from None
+            if error.code == "entry_read_failed":
+                raise TunnelError("credential_entry_read_failed", "O cofre KeePass abriu, mas o campo Senha da entrada da zona não pôde ser lido. Confira a entrada selecionada.") from None
             raise self._account_vault_error(error) from None
         if not isinstance(token, str) or not self._account_token_valid(token):
             raise TunnelError("invalid_api_token", "A senha da entrada KeePass precisa conter um API Token Cloudflare válido.")
@@ -996,6 +1009,13 @@ class CloudflareWebSetup:
                 code = "cloudflare_access_failed"
             raise TunnelError(code, _text(redacted, 620)) from None
         return {"authenticated": True, "domain": domain, "dns_read": True}
+
+    def _delete_zone(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if type(revision := payload.get("revision")) is not int or revision < 0:
+            raise TunnelError("invalid_arguments", "Atualize a aba antes de excluir a zona.")
+        key = alias(payload, "alias")
+        CloudflareManagementCatalog(self.root).delete_zone(key, revision)
+        return {"alias": key, "deleted": True}
 
     def _assert_account_entry_unused(self, catalog: CloudflareManagementCatalog, state: dict[str, Any], key: str, profile: str,
                                      removal: KeePassEntryRemoval) -> None:
@@ -1134,6 +1154,8 @@ class CloudflareWebSetup:
             return self._test_saved_account(payload)
         if action == "delete_account":
             return self._delete_account(payload)
+        if action == "delete_zone":
+            return self._delete_zone(payload)
         if action in CATALOG_FIELDS:
             return self._save_catalog(action, payload)
         if action in MANAGEMENT_ACTIONS:

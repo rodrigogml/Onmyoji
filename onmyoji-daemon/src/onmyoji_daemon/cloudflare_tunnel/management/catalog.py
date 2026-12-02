@@ -301,6 +301,22 @@ class CloudflareManagementCatalog:
             raise TunnelError("account_in_use", "A conta ainda está vinculada a " + ", ".join(dependencies) + ". Remova os vínculos antes de excluí-la.")
         return account
 
+    def delete_zone(self, key: str, revision: int) -> None:
+        """Remove o cadastro local de uma zona sem dependências.
+
+        Levanta ``zone_in_use`` quando há vínculo a hostnames, rotas ou à
+        publicação integrada, inclusive legada. O cofre e o DNS são externos.
+        """
+        with self.transaction(revision) as state:
+            zone = self.require(state, "zones", key)
+            if any(item.get("zone") == key for group in ("hostnames", "routes") for item in state[group].values()):
+                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames ou rotas. Remova esses vínculos antes de excluí-la.")
+            zone_id = str(zone.get("zone_id") or "").lower()
+            if any(settings.get("catalog_zone_alias") == key or (zone_id and str(settings.get("zone_id") or "").lower() == zone_id)
+                   for settings in self._gateway_settings()):
+                raise TunnelError("zone_in_use", "A zona está vinculada à publicação integrada. Desvincule a publicação antes de excluí-la.")
+            del state["zones"][key]
+
     def other_credential_references(self, state: dict[str, Any], key: str) -> Iterator[tuple[str, str]]:
         """Enumera referências de outras contas, zonas e publicações atuais ou legadas."""
         for group in ("accounts", "zones"):

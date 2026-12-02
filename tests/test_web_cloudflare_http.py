@@ -110,7 +110,14 @@ else:
         result = {'alias': data.get('alias', 'interno-exemplo-test'), 'saved': True}
     elif action == 'test_zone_credentials':
         assert data['revision'] == catalog_revision and 'confirm' not in data
+        if data.get('credential_path_mode') == 'standard':
+            error = {'code': 'credential_entry_not_found', 'message': 'A entrada KeePass da zona não foi encontrada.'}
+            print(json.dumps({'ok': False, 'error': error}))
+            raise SystemExit
         result = {'authenticated': True, 'dns_read': True, 'api_token': 'value-that-must-never-reach-the-browser'}
+    elif action == 'delete_zone':
+        assert data == {'alias': 'portal_interno', 'revision': catalog_revision, 'confirm': True}
+        result = {'deleted': True}
     elif action == 'delete_account':
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert type(data['delete_keepass']) is bool and any(account['alias'] == data['alias'] for account in accounts)
@@ -379,6 +386,25 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert row_zone["ok"] and row_zone["fragments"] == []
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": zone_test_action, "data": {"revision": 6, "alias": "portal_interno"},
+            }
+            absent_zone_entry = post_json(account_url, zone | {
+                "action": "cloudflare:" + zone_test_action, "credential_path_mode": "standard",
+            }, expected_status=422)
+            assert not absent_zone_entry["ok"]
+            assert absent_zone_entry["errorCode"] == "credential_entry_not_found"
+            assert absent_zone_entry["message"]["kind"] == "error"
+            assert absent_zone_entry["message"]["text"] == "A entrada KeePass da zona não foi encontrada."
+            assert not absent_zone_entry.get("fragments") and not absent_zone_entry.get("markup")
+
+            zone_deletion = {"action": "cloudflare:delete_zone", "alias": "portal_interno", "revision": "6"}
+            previous_request = request_path.read_bytes()
+            unconfirmed_zone_deletion = post_json(account_url, zone_deletion, expected_status=422)
+            assert not unconfirmed_zone_deletion["ok"] and request_path.read_bytes() == previous_request
+            deleted_zone = post_json(account_url, zone_deletion | {"confirm": "1", "delete_keepass": "1"})
+            assert deleted_zone["ok"] and deleted_zone["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert deleted_zone["message"] == {"kind": "success", "text": "Zona Cloudflare excluída do catálogo."}
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "delete_zone", "data": {"alias": "portal_interno", "revision": 6, "confirm": True},
             }
 
             deletion = {"action": "cloudflare:delete_account", "alias": "principal", "revision": "6"}

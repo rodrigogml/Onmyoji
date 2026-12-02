@@ -148,6 +148,44 @@ def test_errors_are_sanitized_when_keepass_fails(tmp_path, monkeypatch):
     assert "private" not in str(error.value)
 
 
+@pytest.mark.parametrize(("path", "show_code", "inventory_code", "expected", "commands"), [
+    ("APIs/Missing", 1, 0, "entry_not_found", ["show", "ls"]),
+    ("/example", 1, 0, "entry_not_found", ["show", "ls"]),
+    ("example", 1, 0, "entry_read_failed", ["show", "ls"]),
+    (r"APIs\example", 1, 0, "entry_not_found", ["show", "ls"]),
+    ("APIs/example", 1, 1, "keepass_error", ["show", "ls"]),
+    ("APIs/example", 0, 0, "secret_not_found", ["show"]),
+])
+def test_diagnostic_credential_read_distinguishes_missing_entry_empty_field_and_vault_failure(
+        tmp_path, monkeypatch, path, show_code, inventory_code, expected, commands):
+    write_config(tmp_path)
+    configuration = mcp_credentials_path(tmp_path)
+    configuration.write_text(configuration.read_text(encoding="utf-8").replace('allowed_entry_roots = ["APIs/Todoist"]', 'allowed_entry_roots = []'), encoding="utf-8")
+    resolver = KeePassCredentialResolver(tmp_path)
+    monkeypatch.setattr("onmyoji_daemon.mcp.credentials.keepass._platform_name", lambda: "windows")
+    monkeypatch.setattr(resolver, "_windows_credential", lambda _target: "private-master-password")
+    calls = []
+
+    def run(arguments, **_kwargs):
+        command = arguments[1]
+        calls.append(command)
+        detail = "private CLI detail"
+        if command == "show":
+            assert arguments[-1] == path
+            return SimpleNamespace(returncode=show_code, stdout="\r\n", stderr=detail)
+        assert command == "ls"
+        return SimpleNamespace(returncode=inventory_code, stdout="APIs/\nAPIs/example\n", stderr=detail)
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.credentials.keepass.subprocess.run", run)
+
+    with pytest.raises(CredentialError) as failure:
+        resolver.resolve("example", path, diagnose_missing_entry=True)
+
+    assert failure.value.code == expected
+    assert "private" not in str(failure.value)
+    assert calls == commands
+
+
 def test_list_totp_omits_the_database_root_from_entry_paths(monkeypatch):
     xml = """<KeePassFile><Root><Group><Name>Root</Name><Group><Name>APIs</Name><Entry><String><Key>Title</Key><Value>Telegram</Value></String><String><Key>otp</Key><Value Protected=\"True\">secret</Value></String></Entry></Group></Group></Root></KeePassFile>"""
     monkeypatch.setattr(KeePassCredentialResolver, "_run_write_command", lambda *_args: xml)

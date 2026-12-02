@@ -89,8 +89,12 @@ class KeePassCredentialResolver:
         self.root = onmyoji_root.resolve()
         self.path = mcp_credentials_path(self.root)
 
-    def resolve(self, profile_name: str, entry_path: str, field: str = "password") -> str:
+    def resolve(self, profile_name: str, entry_path: str, field: str = "password", *, diagnose_missing_entry: bool = False) -> str:
         """Retorna um campo secreto permitido de uma entrada KeePass.
+
+        Com ``diagnose_missing_entry``, consulta o inventário após uma recusa
+        de leitura. Um cofre acessível distingue ``entry_not_found`` de
+        ``entry_read_failed``. Um campo vazio continua com ``secret_not_found``.
 
         Raises:
             CredentialError: Quando a configuração, o perfil, o provedor local
@@ -111,6 +115,13 @@ class KeePassCredentialResolver:
         password = self._master_password(profile)
         try:
             return self._read_secret(vault, defaults, requested_entry, field, password)
+        except CredentialError as error:
+            if not diagnose_missing_entry or error.code != "keepass_error":
+                raise
+            paths = self._entry_paths(vault, defaults, password)
+            if not self._matching_entry_paths(paths, requested_entry):
+                raise CredentialError("entry_not_found", "A entrada KeePass não foi encontrada neste perfil.") from None
+            raise CredentialError("entry_read_failed", "O cofre abriu, mas o KeePassXC não leu o campo da entrada.") from None
         finally:
             # Reduz a vida da referência; Python não garante limpeza de memória.
             del password
@@ -243,8 +254,7 @@ class KeePassCredentialResolver:
             del password
         if self._database_fingerprint(database) != fingerprint:
             raise CredentialError("entry_changed", "O cofre KeePass mudou desde a validação.")
-        normalized = requested.removeprefix("/")
-        matches = [path for path in paths if (path.rpartition("/")[2] if "/" not in requested else path) == normalized]
+        matches = self._matching_entry_paths(paths, requested)
         if len(matches) > 1:
             raise CredentialError("entry_not_unique", "Mais de uma entrada KeePass corresponde ao caminho informado.")
         selected = "/" + matches[0] if matches else ""
@@ -640,6 +650,14 @@ class KeePassCredentialResolver:
     def _entry_paths(cls, vault: dict[str, Any], defaults: dict[str, Any], password: str) -> list[str]:
         output = cls._run_write_command(vault, defaults, ["ls", "-q", "-R", "-f", "__DATABASE__"], password)
         return [line for line in output.splitlines() if line and not line.endswith("/")]
+
+    @staticmethod
+    def _matching_entry_paths(paths: list[str], requested: str) -> list[str]:
+        # O KeePassXC busca títulos sem barras em qualquer grupo e trata barras invertidas como literais.
+        if "/" not in requested:
+            return [path for path in paths if path.rpartition("/")[2] == requested]
+        absolute = requested.removeprefix("/")
+        return [path for path in paths if path == absolute]
 
     @classmethod
     def _list_totp(cls, vault: dict[str, Any], defaults: dict[str, Any], password: str) -> list[str]:

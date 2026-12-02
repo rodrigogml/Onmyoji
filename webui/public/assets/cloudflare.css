@@ -245,7 +245,7 @@
     border-top: 1px solid var(--border);
 }
 
-.cloudflare-account-validate {
+.cloudflare-account-validate, .cloudflare-zone-credential-action {
     display: flex;
     justify-content: flex-end;
 }

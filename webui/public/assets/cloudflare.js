@@ -10,6 +10,7 @@ import { showPortalNotification } from './portal-notifications.js';
     const zoneFormSelector = 'form[data-cloudflare-zone-form]';
     const credentialPathFormSelector = `${registrationSelector}, ${zoneFormSelector}`;
     const customizePathSelector = '[data-cloudflare-account-customize], [data-cloudflare-customize-entry-path]';
+    const useZoneAccountEntrySelector = '[data-cloudflare-zone-use-account-entry]';
     const validateKeepassAction = 'cloudflare:validate_account_keepass';
     const credentials = ['account_id', 'api_token'];
     const resetKeepassErrors = new Set([
@@ -41,6 +42,20 @@ import { showPortalNotification } from './portal-notifications.js';
         form.elements.namedItem('credential_path_mode').value = useCustomPath ? 'custom' : 'standard';
     }
 
+    function zoneAccountEntry(form) {
+        const account = form.elements.namedItem('account').selectedOptions[0];
+        if (!account || account.disabled) return null;
+        const profile = account.dataset.cloudflareAccountCredentialProfile;
+        const path = account.dataset.cloudflareAccountCredentialEntryPath;
+        const profiles = form.elements.namedItem('credential_profile').options;
+        return path?.trim() && [...profiles].some(option => !option.disabled && option.value === profile)
+            ? { profile, path } : null;
+    }
+
+    function updateZoneAccountEntryButton(form) {
+        form.querySelector(useZoneAccountEntrySelector).disabled = !zoneAccountEntry(form);
+    }
+
     function resetZoneForm(form) {
         const revision = form.elements.namedItem('revision');
         const currentRevision = revision.value;
@@ -49,6 +64,7 @@ import { showPortalNotification } from './portal-notifications.js';
         form.elements.namedItem('credential_entry_path').disabled = true;
         customCredentialPaths.delete(form);
         updateCredentialPath(form);
+        updateZoneAccountEntryButton(form);
     }
 
     function keepassReference(form) {
@@ -121,7 +137,9 @@ import { showPortalNotification } from './portal-notifications.js';
     function updateCredentialPathFromEvent(event) {
         const field = event.target;
         const form = field instanceof Element ? field.closest(credentialPathFormSelector) : null;
-        if (!form || !field.matches(`[name="alias"], [name="domain"], [name="credential_profile"], [name="credential_entry_path"], ${customizePathSelector}`)) return;
+        if (!form) return;
+        if (form.matches(zoneFormSelector) && field.name === 'account') updateZoneAccountEntryButton(form);
+        if (!field.matches(`[name="alias"], [name="domain"], [name="credential_profile"], [name="credential_entry_path"], ${customizePathSelector}`)) return;
         updateCredentialPath(form);
         if (form.matches(registrationSelector)) {
             keepassRequests.delete(form);
@@ -258,9 +276,20 @@ import { showPortalNotification } from './portal-notifications.js';
     }, true);
 
     document.addEventListener('click', (event) => {
-        const trigger = event.target instanceof Element
-            ? event.target.closest('[data-cloudflare-binary-confirmation-open], [data-cloudflare-open-dialog]')
-            : null;
+        const target = event.target instanceof Element ? event.target : null;
+        const useAccountEntry = target?.closest(useZoneAccountEntrySelector);
+        if (useAccountEntry instanceof HTMLButtonElement && useAccountEntry.form?.matches(zoneFormSelector)) {
+            const form = useAccountEntry.form;
+            const reference = zoneAccountEntry(form);
+            if (!reference) return;
+            form.elements.namedItem('credential_profile').value = reference.profile;
+            form.querySelector(customizePathSelector).checked = true;
+            updateCredentialPath(form);
+            form.elements.namedItem('credential_entry_path').value = reference.path;
+            return;
+        }
+
+        const trigger = target?.closest('[data-cloudflare-binary-confirmation-open], [data-cloudflare-open-dialog]');
         if (!(trigger instanceof HTMLButtonElement)) return;
 
         const binaryConfirmation = trigger.dataset.cloudflareBinaryConfirmationOpen;
