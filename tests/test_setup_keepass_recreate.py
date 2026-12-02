@@ -286,6 +286,25 @@ def test_concurrent_database_change_is_not_overwritten_by_recreation(existing_va
     assert config.credentials()["profiles"] == {}
 
 
+def test_database_changed_while_confirming_recreation_is_preserved(existing_vault, monkeypatch):
+    """A confirmação se aplica à versão do KDBX identificada antes do prompt."""
+    config, database, calls, _choices = existing_vault
+    current = b"changed-before-confirmation"
+
+    def confirm(_message):
+        database.write_bytes(current)
+        return "s"
+
+    monkeypatch.setattr(MODULE, "prompt", confirm)
+    monkeypatch.setattr(MODULE, "save_password", lambda *_args: pytest.fail("O cofre mudou antes da confirmação."))
+
+    MODULE.create_vault_profile(config)
+
+    assert calls == []
+    assert database.read_bytes() == current
+    assert config.credentials()["profiles"] == {}
+
+
 def test_cancelled_windows_credential_target_preserves_existing_vault(existing_vault, monkeypatch):
     """Cancelar o destino da credencial Windows encerra o roteiro antes da nova senha."""
     config, database, calls, _choices = existing_vault

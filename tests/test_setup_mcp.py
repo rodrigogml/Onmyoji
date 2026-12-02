@@ -209,6 +209,7 @@ class McpSetupTests(unittest.TestCase):
 
     def test_vault_creation_stops_before_credentials_when_keepassxc_is_unavailable(self) -> None:
         config = MagicMock()
+        config.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config.credentials.return_value = {"defaults": {}, "vaults": {}, "profiles": {}}
         with patch.object(MODULE, "ask_new_profile_name", return_value="principal"), patch.object(MODULE, "flow_choice", return_value="Criar cofre KDBX local"), patch.object(MODULE, "select_keepassxc_command", return_value=None), patch.object(MODULE.getpass, "getpass") as getpass:
             MODULE.create_vault_profile(config)
@@ -227,7 +228,7 @@ class McpSetupTests(unittest.TestCase):
 
     def test_new_vault_does_not_overwrite_an_existing_database(self) -> None:
         config = MagicMock()
-        config.root = Path("C:/instancia")
+        config.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config.credentials.return_value = {"defaults": {}, "vaults": {}, "profiles": {}}
         database = config.root / "configs" / "mcp" / "vaults" / "principal.kdbx"
 
@@ -240,7 +241,7 @@ class McpSetupTests(unittest.TestCase):
 
     def test_existing_vault_is_validated_and_its_password_is_saved(self) -> None:
         config = MagicMock()
-        config.root = Path("C:/instancia")
+        config.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config.credentials.return_value = {"defaults": {"timeout_seconds": 30}, "vaults": {}, "profiles": {}}
         auth = {"windows": {"target": "Lavelinha/MCP/KeePass/principal"}}
 
@@ -253,7 +254,7 @@ class McpSetupTests(unittest.TestCase):
 
     def test_existing_vault_with_invalid_password_is_not_saved(self) -> None:
         config = MagicMock()
-        config.root = Path("C:/instancia")
+        config.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config.credentials.return_value = {"defaults": {}, "vaults": {}, "profiles": {}}
         auth = {"windows": {"target": "Lavelinha/MCP/KeePass/principal"}}
 
@@ -266,7 +267,7 @@ class McpSetupTests(unittest.TestCase):
 
     def test_existing_vault_is_not_saved_when_the_password_provider_fails(self) -> None:
         config = MagicMock()
-        config.root = Path("C:/instancia")
+        config.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config.credentials.return_value = {"defaults": {}, "vaults": {}, "profiles": {}}
         auth = {"windows": {"target": "Lavelinha/MCP/KeePass/principal"}}
 

@@ -55,6 +55,7 @@ require __DIR__ . '/../src/daemon.php';
 require __DIR__ . '/../src/update.php';
 require __DIR__ . '/../src/update-guide.php';
 require __DIR__ . '/../src/cloudflare.php';
+require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/portal.php';
 
 $sections = [
@@ -171,6 +172,9 @@ if ($method === 'POST' && $requestError === null) {
             if (in_array($action, ['update:apply', 'update:resume'], true)) {
                 $submittedKind = 'pending';
             }
+        } elseif ($section === 'keepass' && str_starts_with($action, 'keepass:')) {
+            $operation = substr($action, strlen('keepass:'));
+            $success = submitKeePass($root, $operation, $_POST);
         } elseif ($isPublicationSettings && str_starts_with($action, $section . ':')) {
             $operation = substr($action, strlen($section) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -196,6 +200,10 @@ if ($method === 'POST' && $requestError === null) {
             && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
         if ($error instanceof CloudflareWebException) {
             $errorCode = $error->reason;
+        }
+        if ($error instanceof KeePassWebException) {
+            $errorCode = $error->reason;
+            $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_database', 'local_exists', 'vault_changed', 'vault_busy'], true);
         }
         if ($isPortalRequest && $operation === 'save_account' && $error instanceof CloudflareWebException && $error->confirmationTicket !== null) {
             $accountConfirmation = ['ticket' => $error->confirmationTicket, 'reason' => $error->getMessage()];
@@ -228,6 +236,10 @@ if ($method === 'POST' && $requestError === null) {
         }
         if ($settingsAction) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
+        }
+        $keepassCatalogChanged = $operation === 'create' && $errorCode === 'storage_failed';
+        if ($section === 'keepass' && ($revisionConflict || $keepassCatalogChanged || ($submittedMessage['kind'] === 'success' && $operation !== 'test'))) {
+            $portalResponse['fragments'] = ['keepass-profiles'];
         }
     } elseif ($requestError === null) {
         $_SESSION['message'] = $submittedMessage;
@@ -276,7 +288,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'daemon', 'git'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'keepass', 'daemon', 'git'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -324,6 +336,16 @@ switch ($section) {
         $summary = [['label' => 'Supervisor', 'value' => $daemon['status'], 'icon' => 'activity']];
         $details = $daemon['services'];
         break;
+    case 'keepass':
+        $keepassState = [];
+        try {
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+                $keepassState = keepassCall($root, $instance, 'status');
+            }
+        } catch (RuntimeException $error) {
+            $keepassState['error'] = $error->getMessage();
+        }
+        break;
     case 'cloudflare':
     case 'mini-apps':
         $cloudflareState = [];
@@ -362,7 +384,6 @@ switch ($section) {
             'telegram' => ['Bot e credenciais', 'Pareamento e permissões', 'Mídia e preferências do agente'],
             'agendamentos' => ['Ingresso de eventos', 'Notificações do agente', 'Serviço do agendador'],
             'mcp' => ['Integrações e perfis', 'Credenciais referenciadas', 'Diagnóstico e reconciliação'],
-            'keepass' => ['Cofres KDBX', 'Perfis e associação', 'Teste de acesso'],
             'python' => ['Runtime', 'Bibliotecas e componentes', 'Diagnóstico'],
             'conversas' => ['Threads', 'Mensagens e anexos'],
         ];

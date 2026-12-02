@@ -67,6 +67,14 @@ Marque **Manter conectado neste dispositivo** para recuperar o login por até 30
 
 Com o canal de conversas habilitado, abra **Conversas** pelo menu do logotipo para enviar mensagens, gravações e arquivos ao Shikigami. O menu de três pontos ao lado do título dá acesso a **Arquivos da conversa** e, nas instâncias com síntese de voz, a **Receber respostas em áudio**. [Ativação e uso do chat](draft/web-ui-conversas-gateway.md#canal-web-de-conversas)
 
+### Perfis KeePass pelo navegador
+
+Abra **Configurações › Integrações › Cofres KeePass** no painel administrativo. Use **Criar cofre local** para gerar um KDBX dentro da instância ou **Associar KDBX existente** para informar o caminho de um arquivo no servidor. A associação valida a senha mestra antes de cadastrar o perfil. Se uma criação deixou um KDBX interno sem perfil, a tela oferece associá-lo ou recriá-lo. A recriação exige confirmação da perda das entradas e verifica se o arquivo mudou desde que foi apresentado.
+
+Em cada perfil, edite o KDBX associado, selecione o KeePassXC e ajuste as raízes permitidas. Deixe as raízes em branco para liberar todas. O painel oferece os executáveis detectados no servidor e os que já constam do catálogo local. Instale o KeePassXC no servidor ou configure um executável personalizado pelo setup de terminal para disponibilizá-lo no painel.
+
+Use **Autenticação** para ajustar o destino da credencial Windows ou voltar ao arquivo protegido no Linux. **Salvar senha mestra** grava no provedor do perfil. Para um perfil Linux legado, a mesma ação permite gravar a senha no arquivo protegido e migrar o perfil. **Testar acesso** confirma que a conta que executa o painel consegue abrir o KDBX. **Remover perfil** exige confirmação e preserva o KDBX. As mudanças valem também no setup de terminal e nas integrações que usam esse perfil. Quando o provedor depende da conta do sistema, como no Windows Credential Manager, execute o painel com a conta operacional que acessará o cofre.
+
 ## Configuração e manutenção
 
 O bootstrap protege os scripts de setup como base do Onmyōji, incluindo os pontos de entrada da instalação pelo navegador. Um commit da instância que inclua um deles é bloqueado; se houver conflito ao receber o `upstream`, a versão do Onmyōji prevalece. Identidade, configurações e skills próprias continuam pertencendo ao repositório do Shikigami.

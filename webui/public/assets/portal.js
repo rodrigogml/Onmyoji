@@ -397,7 +397,8 @@ import { openMobileChatList } from './chat-navigation.js';
                 return;
             }
             const catalogUpdated = catalogMutation && reply.ok;
-            const closeReview = catalogUpdated || (worktreeUpdate && reply.markup);
+            const closeSettingsDialog = dialog && form.hasAttribute('data-portal-refresh-dialog') && reply.markup;
+            const closeReview = catalogUpdated || closeSettingsDialog || (worktreeUpdate && reply.markup);
             const openerId = catalogUpdated && dialog.open && staysInSection
                 ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
@@ -441,6 +442,9 @@ import { openMobileChatList } from './chat-navigation.js';
             if (!identifier) reportedActions.delete(feedback.key);
         } finally {
             progress?.remove();
+            if (form.hasAttribute('data-portal-refresh-dialog')) {
+                for (const input of form.querySelectorAll('input[type="password"]')) input.value = '';
+            }
             if (busyButton) {
                 const currentButton = document.getElementById(busyButtonId);
                 setButtonBusy(currentButton ?? busyButton, false);
@@ -526,6 +530,7 @@ import { openMobileChatList } from './chat-navigation.js';
     }, true);
     document.addEventListener('close', (event) => {
         if (replacedUpdateDialogs.delete(event.target)) return;
+        event.target.querySelector('form[data-portal-refresh-dialog]')?.reset();
         const updateGuide = event.target.hasAttribute('data-update-guide-dialog');
         if (updateGuide) continueUpdateGuide = false;
         const trigger = dialogTriggers.get(event.target);

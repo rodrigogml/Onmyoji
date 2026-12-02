@@ -86,6 +86,8 @@ if ($portalResponse !== null) {
         }
         if (array_intersect($fragments, ['portal-view', 'portal-settings-panel'])) {
             require __DIR__ . '/view-workspace.php';
+        } elseif ($section === 'keepass' && in_array('keepass-profiles', $fragments, true)) {
+            require __DIR__ . '/keepass-view.php';
         } elseif ($isPublicationSettings) {
             require __DIR__ . ($section === 'cloudflare' ? '/cloudflare-view.php' : '/miniapps-view.php');
         }
@@ -113,6 +115,7 @@ if ($portalResponse !== null) {
     <link rel="stylesheet" href="assets/chat.css">
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="assets/cloudflare.css">
+    <link rel="stylesheet" href="assets/keepass.css">
     <link rel="stylesheet" href="assets/portal.css">
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <script src="assets/portal.js" type="module"></script>

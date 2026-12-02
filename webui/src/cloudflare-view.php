@@ -113,7 +113,7 @@ $cloudflareOperations = static function (string $tab, array $actions) use (
                     if (!empty($management['error']) || $catalogRevision === '') {
                         renderPortalMessage('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog', fallback: $isCurrentTab);
                     } elseif ($tab === 'contas' && $vaultProfiles === []) {
-                        renderPortalMessage('warning', 'Cadastre um perfil KeePass no setup da instância para vincular as credenciais.', 'cloudflare-vault-required', fallback: $isCurrentTab);
+                        renderPortalMessage('warning', 'Cadastre um perfil na seção Cofres KeePass para vincular as credenciais.', 'cloudflare-vault-required', fallback: $isCurrentTab);
                     } elseif (!$daemonRunning) {
                         renderPortalMessage('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon', fallback: $isCurrentTab);
                     }

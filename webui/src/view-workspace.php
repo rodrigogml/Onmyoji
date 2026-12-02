@@ -52,6 +52,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <div class="workspace-panels">
     <?php if ($section === 'cloudflare') : ?>
         <?php require __DIR__ . '/cloudflare-view.php'; ?>
+    <?php elseif ($section === 'keepass') : ?>
+        <?php require __DIR__ . '/keepass-view.php'; ?>
     <?php elseif ($section === 'mini-apps') : ?>
         <?php require __DIR__ . '/miniapps-view.php'; ?>
     <?php endif; ?>
