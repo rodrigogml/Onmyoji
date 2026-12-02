@@ -632,6 +632,35 @@
     min-width: 0;
 }
 
+.chat-message-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    margin: 0.35rem 0 0 0.25rem;
+    color: var(--muted);
+}
+
+.chat-message-action {
+    display: inline-grid;
+    width: 1.9rem;
+    height: 1.9rem;
+    place-items: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.chat-message-action svg { width: 1rem; height: 1rem; }
+.chat-message-action:hover, .chat-message-action:focus-visible {
+    border-color: var(--border);
+    background: var(--surface);
+    color: var(--text);
+}
+.chat-message-action:focus-visible { outline: 2px solid var(--selection-border); outline-offset: 2px; }
+
 .chat-message-meta {
     display: flex;
     align-items: baseline;

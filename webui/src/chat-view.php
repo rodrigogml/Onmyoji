@@ -17,6 +17,8 @@ $chatIcon = static function (string $name) use ($icon): string {
         'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
+        'speaker' => '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/>',
+        'branch' => '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 6h4a6 6 0 0 1 6 6v4M6 8v8a2 2 0 0 0 2 2h8"/>',
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
         'download' => '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
@@ -235,6 +237,13 @@ if ($chatLive ?? false) : ?>
                     <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden><span data-chat-state-label></span></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
                     <div class="chat-message-body" data-chat-message-text></div>
                     <div class="chat-message-files" data-chat-message-files aria-label="Anexos da mensagem" role="group" hidden></div>
+                    <?php if ($role === 'assistant') : ?>
+                        <div class="chat-message-actions" role="group" aria-label="Ações da resposta">
+                            <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar resposta" title="Copiar resposta"><?= $chatIcon('copy') ?></button>
+                            <button class="chat-message-action" type="button" data-chat-message-action="read" aria-label="Ler resposta em voz alta" title="Ler resposta em voz alta"><?= $chatIcon('speaker') ?></button>
+                            <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $chatIcon('branch') ?></button>
+                        </div>
+                    <?php endif; ?>
                 </div>
             </article>
         </template>
