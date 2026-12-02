@@ -84,6 +84,7 @@ def remove_v11_schema(db):
 
 
 def remove_v12_schema(db):
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=15")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=14")
     db.execute("DROP INDEX web_voice_pending")
     db.execute("ALTER TABLE web_messages DROP COLUMN voice_state")
@@ -265,7 +266,7 @@ def test_fork_boundary_migration_repairs_legacy_web_history_origin(store):
         store.db.execute("UPDATE inbox_items SET state='done' WHERE id=?", (telegram,))
         store.db.execute("ALTER TABLE web_messages DROP COLUMN inherited_thread_id")
         store.db.execute("ALTER TABLE web_messages DROP COLUMN inherited_turn_id")
-        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=14")
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=14")
 
     migrated = GatewayStore(store.db, store.lock)
 
@@ -579,6 +580,63 @@ def test_execution_choices_share_one_revision_and_null_restores_inheritance(stor
     assert (reset["revision"], reset["model"], reset["reasoning_effort"], reset["show_activity"]) == (4, None, None, True)
 
 
+def test_model_change_history_is_atomic_paginated_owned_and_persistent(store):
+    chat = store.web_create(OWNER, "Histórico de modelos")["id"]
+    first = store.web_submit(OWNER, chat, CLIENT_ID, "Antes")
+
+    def resolve(model, effort):
+        if model == "invalid":
+            raise WebConversationError("invalid_execution_preferences", "Modelo inválido")
+        return model or "original", effort or "medium"
+
+    resolve.defaults = ("original", "medium")
+    changed = store.web_update_preferences(OWNER, chat, revision=1, model="novo", reasoning_effort="high", resolve_options=resolve)
+    store.web_update_preferences(OWNER, chat, revision=changed["revision"], model="novo", reasoning_effort="high", resolve_options=resolve)
+    with pytest.raises(WebConversationError):
+        store.web_update_preferences(OWNER, chat, revision=changed["revision"], model="invalid", resolve_options=resolve)
+    later = store.web_submit(OWNER, chat, "e" * 24, "Depois", resolve_options=resolve)
+    history = store.web_history(OWNER, chat)["messages"]
+    event = history[1]
+    assert [item["sequence"] for item in history] == [1, 2, 3]
+    assert [item["id"] for item in (history[0], history[2])] == [first["id"], later["id"]]
+    assert event["role"] == "model_change"
+    assert event["text"] == "original / medium → novo / high"
+    assert store.web_message(OWNER, chat, event["id"]) == event
+    assert store.web_history(OWNER, chat, after=1, limit=1)["messages"] == [event]
+    assert store.web_history(OWNER, chat, before=3, limit=1)["messages"] == [event]
+    assert GatewayStore(store.db, store.lock).web_history(OWNER, chat)["messages"] == history
+    with pytest.raises(WebConversationError):
+        store.web_history(OTHER, chat)
+    store.web_update_preferences(OWNER, chat, revision=changed["revision"], model=None, reasoning_effort=None, resolve_options=resolve)
+    assert store.web_history(OWNER, chat)["messages"][-1]["text"] == "novo / high → original / medium"
+    for index in range(2):
+        inbox, execution = reserve_message(store, chat)
+        store.bind(execution, "epoch", "thread", f"turn-{index}")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
+    current_revision = store.web_history(OWNER, chat)["conversation"]["revision"]
+    store.web_delete(OWNER, chat, revision=current_revision)
+    assert not store.db.execute("SELECT 1 FROM web_model_changes").fetchall()
+
+
+def test_fork_keeps_model_change_capsules_in_their_original_position(store):
+    chat = store.web_create(OWNER, "Origem")["id"]
+    store.web_update_preferences(OWNER, chat, revision=1, model="novo", reasoning_effort="high",
+                                 resolve_options=lambda model, effort: (model, effort))
+    store.web_submit(OWNER, chat, CLIENT_ID, "Pergunta", resolve_options=lambda model, effort: (model, effort))
+    inbox, execution = reserve_message(store, chat)
+    store.bind(execution, "epoch", "original-thread", "original-turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='original-thread' WHERE chat_id=?", ("web:" + chat,))
+    history = store.web_history(OWNER, chat)["messages"]
+    child = store.web.create_fork(OWNER, chat, history[-1]["id"], "fork-thread")["id"]
+    copied = store.web_history(OWNER, child)["messages"]
+    assert [(item["sequence"], item["role"], item["text"]) for item in copied] == [
+        (item["sequence"], item["role"], item["text"]) for item in history]
+
+
 def test_web_admission_freezes_effective_options_and_retries_do_not_reconsult(store):
     identifier = store.web_create(OWNER, "Opções imutáveis")["id"]
     calls = []
@@ -606,7 +664,7 @@ def test_web_admission_freezes_effective_options_and_retries_do_not_reconsult(st
         {"model": "other-model", "reasoning_effort": "high", "show_activity": True},
     ]
     assert calls == [(None, None), ("other-model", "high"), ("other-model", "high")]
-    assert [m["id"] for m in store.web_history(OWNER, identifier)["messages"]] == [initial["id"], later["id"]]
+    assert [m["id"] for m in store.web_history(OWNER, identifier)["messages"] if m["role"] == "user"] == [initial["id"], later["id"]]
 
 
 def test_web_activity_accumulates_opted_in_public_comments_through_completion(store):

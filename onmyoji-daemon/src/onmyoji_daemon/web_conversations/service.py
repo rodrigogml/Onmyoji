@@ -184,6 +184,8 @@ class _ExecutionOptions:
                 reasoning_effort = settings.effort if settings.effort in efforts else default
             return selected, reasoning_effort
 
+        resolve.defaults = (settings.model, settings.effort)
+        resolve.model_defaults = catalogue or {}
         return resolve
 
     def resolve_for(self, operation):

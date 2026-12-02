@@ -457,6 +457,24 @@ export function initializeChat(chat) {
             .map((item) => item.in_reply_to));
         let previousTime = null;
         for (const item of items) {
+            if (item.role === 'model_change') {
+                let entry = thread.messageNodes.get(item.id);
+                if (!entry) {
+                    const node = document.createElement('p');
+                    node.className = 'chat-model-change';
+                    node.dataset.chatSequence = item.sequence;
+                    node.dataset.chatMessage = item.id;
+                    node.title = 'Alteração de modelo / reasoning';
+                    node.textContent = item.text;
+                    entry = { node, turn: node };
+                    thread.messageNodes.set(item.id, entry);
+                }
+                const day = messageDaySeparator(item.created_at, previousTime);
+                if (day) rendered.push(day);
+                rendered.push(entry.node);
+                previousTime = item.created_at;
+                continue;
+            }
             const role = item.role === 'assistant' ? 'assistant' : 'user';
             let entry = thread.messageNodes.get(item.id);
             if (!entry) {
@@ -579,7 +597,7 @@ export function initializeChat(chat) {
 
     function validMessage(message) {
         return message && typeof message.id === 'string' && typeof message.text === 'string'
-            && Number.isSafeInteger(message.sequence) && ['user', 'assistant'].includes(message.role);
+            && Number.isSafeInteger(message.sequence) && ['user', 'assistant', 'model_change'].includes(message.role);
     }
 
     async function loadEarlierComments(thread, messageId, before) {
@@ -1090,6 +1108,10 @@ export function initializeChat(chat) {
         try {
             const { conversation } = await request(conversationEndpoint(thread.id), { revision, ...fields }, 'PATCH');
             register(conversation);
+            if ('model' in fields || 'reasoning_effort' in fields) {
+                thread.pollAfter = 0;
+                void refreshHistory(thread, { retrying: true });
+            }
         } catch (error) {
             if (error.code === 'revision_conflict' && error.conversation?.id === thread.id) register(error.conversation);
             throw error;

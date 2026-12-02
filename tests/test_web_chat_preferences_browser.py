@@ -77,6 +77,7 @@ PREFERENCES_CHECK = r"""
     await choose('[data-chat-effort-select]', 'low');
     await click('[data-chat-model-save]');
     await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'As escolhas não foram salvas.');
+    await waitFor("document.querySelector('.chat-model-change')?.textContent.includes('fixture / medium → rapido / low')", 'A troca deve aparecer no histórico como cápsula.');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-model-settings]');
     await waitFor("window.catalogRequests.at(-1) === '1' && document.querySelector('[data-chat-model-save]:enabled')", 'Reabrir o diálogo deve consultar o catálogo novamente.');
@@ -90,6 +91,7 @@ PREFERENCES_CHECK = r"""
     if (!await evaluate("document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'true'")) throw Error('A opção de atividade não persistiu.');
     await click('[data-chat-model-settings]');
     await waitFor("document.querySelector('[data-chat-model-select]').value === 'rapido' && document.querySelector('[data-chat-effort-select]').value === 'low'", 'As preferências não sobreviveram à recarga.');
+    await waitFor("document.querySelectorAll('.chat-model-change').length === 1", 'A cápsula deve persistir sem duplicação após a recarga.');
 """
 
 

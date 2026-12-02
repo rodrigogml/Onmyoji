@@ -164,6 +164,14 @@ def migrate_web_fork_boundaries(database: sqlite3.Connection) -> None:
                 WHERE m.inbox_id=i.id AND w.gateway_id=i.chat_id)""")
 
 
+def migrate_web_model_changes(database: sqlite3.Connection) -> None:
+    database.execute("""CREATE TABLE IF NOT EXISTS web_model_changes(
+        conversation_id TEXT NOT NULL REFERENCES web_conversations(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL, id TEXT NOT NULL UNIQUE, text TEXT NOT NULL, created_at REAL NOT NULL,
+        PRIMARY KEY(conversation_id,sequence)
+    )""")
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
@@ -181,6 +189,10 @@ _MESSAGE_FROM = """FROM web_messages m
     JOIN inbox_items i ON i.id=m.inbox_id
     LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
     LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'"""
+_MODEL_CHANGE_COLUMNS = """id,sequence,'model_change',text,'completed',NULL,NULL,created_at,created_at,
+    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL"""
+_HISTORY_QUERY = f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=?
+    UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
 _FORK_TURN = """CASE WHEN m.role='assistant' AND m.state='completed' AND i.state='done' THEN
     CASE WHEN m.inherited_thread_id=:thread THEN m.inherited_turn_id
         WHEN e.thread_id=:thread AND e.state='terminal' AND e.result='completed' THEN e.turn_id END END"""
@@ -334,7 +346,9 @@ class WebConversationRepository:
             raise WebConversationError("conversation_sync_pending", "A restauração da conversa ainda está em andamento.")
 
     def _sequence(self, conversation: str) -> int:
-        return self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM web_messages WHERE conversation_id=?", (conversation,)).fetchone()[0]
+        return self.db.execute("""SELECT COALESCE(MAX(sequence),0)+1 FROM (
+            SELECT sequence FROM web_messages WHERE conversation_id=? UNION ALL
+            SELECT sequence FROM web_model_changes WHERE conversation_id=?)""", (conversation, conversation)).fetchone()[0]
 
     def _thread(self, gateway_id: str) -> str | None:
         row = self.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", (gateway_id,)).fetchone()
@@ -494,14 +508,14 @@ class WebConversationRepository:
                 VALUES (?,?,?,?,?,?,?,0,1,0,?,?,?,0)""",
                 (new_id, owner, gateway_id, title, _search_key(title), now, now, owned[6], owned[7], owned[8]))
             rows = self.db.execute(f"""SELECT m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
-                m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN}
+                m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN},m.sequence
                 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
                 JOIN web_messages prompt ON prompt.inbox_id=m.inbox_id AND prompt.role='user'
                 LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
                 WHERE m.conversation_id=:source AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
                 {"source": source, "reply": target[0], "prompt": target[1], "thread": self._thread(source_gateway)}).fetchall()
             inbox_map: dict[str, str] = {}
-            for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id in rows:
+            for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence in rows:
                 new_inbox = inbox_map.get(old_inbox)
                 if new_inbox is None:
                     new_inbox = secrets.token_urlsafe(18)
@@ -513,8 +527,12 @@ class WebConversationRepository:
                 self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,
                     payload_hash,text,text_search,state,failure_code,created_at,updated_at,inherited_thread_id,inherited_turn_id)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (new_id, self._sequence(new_id), new_message, new_inbox, role, client_id, payload_hash,
+                    (new_id, sequence, new_message, new_inbox, role, client_id, payload_hash,
                      text, search, state, failure, created, updated, thread if turn_id else None, turn_id))
+            for sequence, text, created in self.db.execute("""SELECT sequence,text,created_at FROM web_model_changes
+                    WHERE conversation_id=? AND sequence<=? ORDER BY sequence""", (source, target[0])).fetchall():
+                self.db.execute("INSERT INTO web_model_changes VALUES (?,?,?,?,?)",
+                                (new_id, sequence, secrets.token_urlsafe(18), text, created))
         result = self._conversation((new_id, title, now, now, 0, 1, owned[6], owned[7], owned[8], None, False, False))
         return result
 
@@ -570,11 +588,26 @@ class WebConversationRepository:
                 "show_activity": current["show_activity"] if show_activity is OMITTED else show_activity,
                 "archived": current["archived"] if archived is OMITTED else archived,
             }
-            if ((values["model"], values["reasoning_effort"]) != (current["model"], current["reasoning_effort"])
+            model_changed = (values["model"], values["reasoning_effort"]) != (current["model"], current["reasoning_effort"])
+            if (model_changed
                     and (values["model"] is not None or values["reasoning_effort"] is not None)):
                 if resolve_options is None:
                     raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
                 resolve_options(values["model"], values["reasoning_effort"])
+            if model_changed:
+                def label(preferences):
+                    model, effort = preferences["model"], preferences["reasoning_effort"]
+                    defaults = getattr(resolve_options, "defaults", (None, None))
+                    model = model or defaults[0]
+                    efforts, default = getattr(resolve_options, "model_defaults", {}).get(model, ((), defaults[1]))
+                    effort = effort if effort is not None else defaults[1] if defaults[1] in efforts else default
+                    return f"{model or 'Padrão da instância'} / {effort or 'padrão'}"
+
+                previous, selected = label(current), label(values)
+                if previous != selected:
+                    self.db.execute("INSERT INTO web_model_changes VALUES (?,?,?,?,?)",
+                        (conversation, self._sequence(conversation), secrets.token_urlsafe(18),
+                         f"{previous} → {selected}", time.time()))
             auto_title = previous_auto_title and title is None
             if auto_title != previous_auto_title or any(value != current[key] for key, value in values.items()):
                 self.db.execute("""UPDATE web_conversations SET title=:title,title_search=:title_search,pinned=:pinned,
@@ -593,7 +626,10 @@ class WebConversationRepository:
     def _message(self, conversation: str, message: str, activity_before: int | None = None) -> dict[str, Any]:
         row = self.db.execute(f"SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
         if row is None:
-            raise WebConversationError("not_found", "Mensagem não encontrada.")
+            row = self.db.execute(f"SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=? AND id=?",
+                                  (conversation, message)).fetchone()
+            if row is None:
+                raise WebConversationError("not_found", "Mensagem não encontrada.")
         return self._project_message(row, activity_before)
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
@@ -648,15 +684,15 @@ class WebConversationRepository:
         _validate_page(0 if position is None else position, limit)
         order = "ASC" if after is not None else "DESC"
         if after is not None:
-            boundary, parameters = "AND m.sequence>?", (after,)
+            boundary, parameters = "WHERE sequence>?", (after,)
         elif before is not None:
-            boundary, parameters = "AND m.sequence<?", (before,)
+            boundary, parameters = "WHERE sequence<?", (before,)
         else:
             boundary, parameters = "", ()
         with self.store.lock:
             owned = self._owned(owner, conversation)
-            cursor = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=?
-                {boundary} ORDER BY m.sequence {order} LIMIT ?""", (conversation, *parameters, limit))
+            cursor = self.db.execute(f"""SELECT * FROM ({_HISTORY_QUERY})
+                {boundary} ORDER BY sequence {order} LIMIT ?""", (conversation, conversation, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
             for row in cursor:
                 message = self._project_message(row)
@@ -670,12 +706,12 @@ class WebConversationRepository:
             has_newer = False
             if messages:
                 first, last = messages[0]["sequence"], messages[-1]["sequence"]
-                if self.db.execute("SELECT 1 FROM web_messages WHERE conversation_id=? AND sequence<? LIMIT 1",
-                                   (conversation, first)).fetchone():
+                if self.db.execute(f"SELECT 1 FROM ({_HISTORY_QUERY}) WHERE sequence<? LIMIT 1",
+                                   (conversation, conversation, first)).fetchone():
                     previous = first
                 if position is not None:
-                    has_newer = self.db.execute("SELECT 1 FROM web_messages WHERE conversation_id=? AND sequence>? LIMIT 1",
-                                                (conversation, last)).fetchone() is not None
+                    has_newer = self.db.execute(f"SELECT 1 FROM ({_HISTORY_QUERY}) WHERE sequence>? LIMIT 1",
+                                                (conversation, conversation, last)).fetchone() is not None
         return {"conversation": self._conversation(owned), "messages": messages,
                 "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}

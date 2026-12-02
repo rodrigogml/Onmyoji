@@ -79,7 +79,6 @@
     letter-spacing: -0.02em;
     overflow-wrap: anywhere;
 }
-
 .chat-details .chat-pane-header {
     flex-wrap: nowrap;
 }
@@ -1741,4 +1740,17 @@ a.chat-file-card {
     .chat-composer textarea {
         padding-inline: 0.25rem;
     }
+}
+.chat-model-change {
+    justify-self: center;
+    width: fit-content;
+    max-width: 100%;
+    margin: .55rem auto;
+    padding: .35rem .8rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: .78rem;
+    text-align: center;
+    overflow-wrap: anywhere;
 }

@@ -229,7 +229,9 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             assert latest["previous_cursor"] == messages[1]["sequence"]
             assert latest["has_older"] is True and latest["has_newer"] is False
             older = request(browser, url, f"{history}?before={latest['previous_cursor']}")[1]
-            assert older["messages"] == messages[:1] and older["previous_cursor"] is None
+            assert older["messages"][1:] == messages[:1] and older["previous_cursor"] is None
+            assert older["messages"][0]["role"] == "model_change"
+            assert older["messages"][0]["text"] == "fixture / medium → rapido / low"
             assert older["has_older"] is False and older["has_newer"] is True
             incremental = request(browser, url, f"{history}?after={older['next_cursor']}&limit=1")[1]
             assert incremental["messages"] == messages[1:2]
