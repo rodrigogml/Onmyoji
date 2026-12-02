@@ -82,8 +82,6 @@ if ($portalResponse !== null) {
         ob_start();
         if (in_array('portal-update', $fragments, true)) {
             require __DIR__ . '/view-update.php';
-            require __DIR__ . '/view-sidebar-version.php';
-            $portalResponse['fragments'][] = 'portal-sidebar-version';
         }
         if (array_intersect($fragments, ['portal-view', 'portal-settings-panel'])) {
             require __DIR__ . '/view-workspace.php';
@@ -150,7 +148,6 @@ if ($portalResponse !== null) {
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <button type="submit">Sair deste dispositivo</button>
             </form>
-            <?php require __DIR__ . '/view-sidebar-version.php'; ?>
         </aside>
         <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 

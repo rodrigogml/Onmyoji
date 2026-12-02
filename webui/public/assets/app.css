@@ -992,11 +992,3 @@ svg {
     background: var(--surface-hover);
     color: var(--text);
 }
-
-.sidebar-version {
-    padding: 0 0.7rem 0.8rem;
-    color: var(--muted);
-    font-size: 0.8125rem;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-}
