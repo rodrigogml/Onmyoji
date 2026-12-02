@@ -112,7 +112,6 @@ if ($chatLive ?? false) : ?>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
-                <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
                 <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
             </div>
             <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
@@ -383,7 +382,6 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
-                <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="messages" aria-label="Voltar para a conversa" title="Voltar para a conversa"><?= $chatIcon('back') ?></button>
                 <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
             </div>
             <button class="chat-new-button" type="button" data-chat-new><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
