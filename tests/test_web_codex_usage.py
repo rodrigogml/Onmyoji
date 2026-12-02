@@ -118,14 +118,15 @@ USAGE_CHECK = r"""
     await waitFor("window.usageRequests === 1 && document.querySelector('[data-codex-usage-retry]:not([hidden]):enabled')", 'O card não ofereceu nova tentativa.');
     if (!await evaluate(`(() => {
         const heading = document.querySelector('[data-portal-view="visao-geral"] .workspace-header');
-        const dashboard = heading.querySelector(':scope > svg');
-        const codex = document.querySelector('[data-codex-usage] .panel-header > svg');
+        const dashboard = heading.querySelector(':scope > svg')?.getBoundingClientRect();
+        const codex = document.querySelector('[data-codex-usage] .panel-header > svg').getBoundingClientRect();
         const arrow = document.querySelector('.codex-usage-shortcut > svg');
         const daemon = document.querySelector('.summary-card .summary-icon');
-        return !heading.querySelector('.section-icon') && dashboard?.getBoundingClientRect().width >= 40
-            && codex.getBoundingClientRect().width >= 28 && codex.getBoundingClientRect().width > arrow.getBoundingClientRect().width
+        return !heading.querySelector('.section-icon') && dashboard?.width >= 40
+            && codex.width === dashboard.width && codex.height === dashboard.height
+            && codex.width > arrow.getBoundingClientRect().width
             && parseFloat(getComputedStyle(daemon).borderLeftWidth) > 0;
-    })()`)) throw Error('Os ícones da Visão geral ou do Codex estão pequenos ou o Daemon perdeu a moldura.');
+    })()`)) throw Error('Os ícones da Visão geral e do Codex devem ter o mesmo tamanho e o Daemon deve manter a moldura.');
     if (!await evaluate(`(() => {
         const header = document.querySelector('[data-codex-usage] .panel-header');
         const menuIcon = document.querySelector('#settings-drawer a[href="?section=codex"] svg');

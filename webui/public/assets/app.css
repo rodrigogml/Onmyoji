@@ -387,7 +387,8 @@ svg {
     height: clamp(1.25rem, 2vw, 1.75rem);
 }
 
-[data-portal-view="visao-geral"] .workspace-header > svg {
+[data-portal-view="visao-geral"] .workspace-header > svg,
+[data-codex-usage] .panel-header > svg {
     width: clamp(2.75rem, 4vw, 3.5rem);
     height: clamp(2.75rem, 4vw, 3.5rem);
     color: var(--gold);
@@ -540,11 +541,6 @@ svg {
     color: var(--text);
     font-size: 0.95rem;
     font-weight: 580;
-}
-
-[data-codex-usage] .panel-header > svg {
-    width: 2rem;
-    height: 2rem;
 }
 
 .codex-usage-shortcut {
