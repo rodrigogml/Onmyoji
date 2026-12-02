@@ -1,4 +1,5 @@
 import { clearPortalNotifications, showPortalNotification as notify, showRenderedNotifications } from './portal-notifications.js';
+import { openMobileChatList } from './chat-navigation.js';
 
 (() => {
     if (typeof fetch !== 'function') return;
@@ -185,10 +186,15 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                 return;
             }
             const parsed = new DOMParser().parseFromString(reply.markup, 'text/html');
-            const existingChat = reply.chat && chatView?.dataset.portalChat === reply.chat ? chatView : null;
+            const cachedChat = view.dataset.portalChat ? view : chatView;
+            const existingChat = reply.chat && cachedChat?.dataset.portalChat === reply.chat ? cachedChat : null;
             const next = existingChat || parsed.getElementById('portal-view');
             if (!next || next.dataset.portalView !== reply.section) throw new Error('invalid_portal_view');
-            if (view.dataset.portalChat) chatView = view;
+            if (view.dataset.portalChat) {
+                chatView = view;
+                view.hidden = false;
+                if (next !== view) openMobileChatList(view.querySelector('[data-chat]'));
+            }
             if (next !== view) {
                 view.replaceWith(next);
                 view.hidden = false;
@@ -198,6 +204,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
             if (busyButton) setButtonBusy(busyButton, true);
             if (next.dataset.portalChat) chatView = next;
             if (push && location.href !== url.href) history.pushState(null, '', url);
+            if (next.dataset.portalChat) openMobileChatList(next.querySelector('[data-chat]'));
             document.title = reply.title;
             shell.classList.toggle('chat-shell', Boolean(reply.chat));
             main.classList.toggle('chat-content', Boolean(reply.chat));

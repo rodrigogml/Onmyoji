@@ -137,6 +137,63 @@ CHAT_CHECK = r"""
 """
 
 
+DRAWER_CHECK = r"""
+    const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {
+        width, height, deviceScaleFactor: 1, mobile: false
+    });
+    const select = selector => `document.querySelector(${JSON.stringify(selector)})`;
+    const click = selector => evaluate(`${select(selector)}.click()`);
+    const drawer = select('[data-settings-drawer]');
+    const chat = select('[data-chat-live]');
+    const input = select('[data-chat-input]');
+    const activeTitle = `${select('[data-chat-title]')}?.textContent === 'Conversa escolhida'`;
+    const selectedRow = `[data-chat-thread=${JSON.stringify(threadId)}]`;
+    const mobileList = `${chat}?.dataset.chatPanel === 'threads'
+        && ${drawer}.inert && !${select('[data-chat-region=threads]')}.inert
+        && ${select('[data-chat-region=messages]')}.inert && document.querySelectorAll('[data-chat-thread]').length === 2`;
+
+    async function openSection(section) {
+        if (await evaluate(`${drawer}.inert`)) await click('[data-settings-toggle]');
+        await waitFor(`!${drawer}.inert`, 'O menu de configurações não abriu.');
+        await click(`[data-settings-drawer] a[href="?section=${section}"]`);
+        await waitFor(`${select(`[data-portal-view="${section}"]:not([aria-busy=true])`)}`,
+            'O menu não abriu ' + section + '.');
+    }
+
+    await resize(1366, 768);
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(`${select(`${selectedRow}:enabled`)} && ${select('[data-settings-toggle]:enabled')}`,
+        'A lista inicial não carregou.');
+    await click(selectedRow);
+    await waitFor(activeTitle, 'A conversa escolhida não abriu no desktop.');
+
+    await resize(360, 740);
+    await waitFor(`${chat}.dataset.chatPanel === 'messages' && ${drawer}.inert && ${select('[data-chat-region=threads]')}.inert`,
+        'O chat não abriu no celular.');
+    await evaluate(`${input}.value = 'Rascunho de navegação'; ${input}.dispatchEvent(new Event('input', {bubbles: true}))`);
+    await openSection('conversas');
+    await waitFor(mobileList, 'Clicar em Conversas dentro de um chat móvel não abriu a lista.');
+    await click(selectedRow);
+    await waitFor(`${chat}.dataset.chatPanel === 'messages' && ${activeTitle} && ${input}.value === 'Rascunho de navegação'`,
+        'Voltar à lista no chat móvel descartou o rascunho da conversa escolhida.');
+
+    await openSection('skills');
+    await waitFor(`!${chat} && ${drawer}.inert`, 'Abrir configurações não retirou o chat da tela.');
+    await openSection('conversas');
+    await waitFor(mobileList, 'Voltar das configurações ao chat móvel não abriu a lista.');
+    await click(selectedRow);
+    await waitFor(`${chat}.dataset.chatPanel === 'messages' && ${activeTitle} && ${input}.value === 'Rascunho de navegação'`,
+        'A conversa perdeu o rascunho ao ser fechada pelo menu.');
+
+    await resize(1366, 768);
+    await waitFor(`${select(selectedRow)}.getAttribute('aria-current') === 'true'`, 'A versão desktop não marcou a seleção.');
+    await openSection('skills');
+    await openSection('conversas');
+    await waitFor(`${activeTitle} && ${select(selectedRow)}.getAttribute('aria-current') === 'true'`,
+        'Voltar a Conversas no desktop perdeu a seleção anterior.');
+"""
+
+
 SEND_CHECK = r"""
     const intercept = function (initialThread) {
         const transport = window.fetch.bind(window);
@@ -390,6 +447,24 @@ HISTORY_WINDOW_CHECK = r"""
         throw Error('A consulta antiga sobrescreveu a abertura explícita nas mensagens recentes.');
     }
 """
+
+
+def test_drawer_opens_mobile_catalogue_and_preserves_desktop_selection(tmp_path: Path, monkeypatch) -> None:
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        chosen = gateway.store.web_create(owner, "Conversa escolhida")
+        gateway.store.web_create(owner, "Conversa recente")
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, f"const threadId = {json.dumps(chosen['id'])};\n" + DRAWER_CHECK)
 
 
 def test_submit_explains_failures_and_preserves_draft_until_gateway_confirms(tmp_path: Path, monkeypatch) -> None:
