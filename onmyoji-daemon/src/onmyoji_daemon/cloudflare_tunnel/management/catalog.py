@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from hashlib import sha256
 import ipaddress
 import json
 from pathlib import Path
@@ -66,6 +67,10 @@ def dns_name(value: str) -> str:
     value = value.lower().removesuffix(".")
     TunnelDefinition("known", "known", value).validate()
     return value
+
+
+def _saved_zone_domain(zone: dict[str, Any]) -> str:
+    return str(zone.get("domain", "")).strip().lower().removesuffix(".")
 
 
 def within_zone(hostname: str, domain: str) -> bool:
@@ -329,6 +334,24 @@ class CloudflareManagementCatalog:
             raise TunnelError("account_in_use", "Use outro alias para cadastrar um Account ID diferente.")
         return key, {"alias": key, "account_id": account_id, **self.credential_reference(params)}
 
+    def prepare_web_zone(self, state: dict[str, Any], params: dict[str, Any]) -> dict[str, str]:
+        """Valida os dados da Web, preservando a chave na edição e derivando a chave na inclusão."""
+        domain = dns_name(field(params, "domain", 254))
+        zones = state["zones"]
+        if "alias" in params:
+            key = alias(params, "alias")
+            self.require(state, "zones", key)
+        else:
+            if any(_saved_zone_domain(zone) == domain for zone in zones.values()):
+                raise TunnelError("duplicate_zone_domain", "O domínio já está cadastrado no catálogo Cloudflare.")
+            key = domain.replace(".", "-")
+            if len(key) > 63 or key in zones:
+                key = "zone-" + sha256(domain.encode("ascii")).hexdigest()[:58]
+                if key in zones:
+                    raise TunnelError("zone_key_conflict", "O domínio não pôde receber uma chave interna disponível no catálogo.")
+        _, entry = self._save_zone(state, {**params, "alias": key, "domain": domain})
+        return entry
+
     def _save_zone(self, state, params):
         key, account = alias(params, "alias"), alias(params, "account")
         self.require(state, "accounts", account)
@@ -336,12 +359,16 @@ class CloudflareManagementCatalog:
         if not CF_ID.fullmatch(zone_id):
             raise TunnelError("invalid_zone_id", "Zone ID deve ter 32 caracteres hexadecimais.")
         if any(other != key and item["zone_id"] == zone_id for other, item in state["zones"].items()):
-            raise TunnelError("duplicate_zone", "A zona Cloudflare já está cadastrada em outro alias.")
+            raise TunnelError("duplicate_zone", "O Zone ID já está cadastrado para outra zona Cloudflare.")
         entry = {"alias": key, "account": account, "zone_id": zone_id, "domain": domain, **self.credential_reference(params)}
         previous = state["zones"].get(key)
-        if previous and any(previous[name] != entry[name] for name in ("account", "zone_id", "domain")) and any(
-                item["zone"] == key for item in state["hostnames"].values()):
-            raise TunnelError("zone_in_use", "Use outro alias para cadastrar uma zona com outra identidade.")
+        previous_domain = _saved_zone_domain(previous) if previous else ""
+        if previous_domain != domain and any(_saved_zone_domain(item) == domain for item in state["zones"].values()):
+            raise TunnelError("duplicate_zone_domain", "O domínio já está cadastrado no catálogo Cloudflare.")
+        if previous and (previous_domain != domain or any(previous[name] != entry[name] for name in ("account", "zone_id"))):
+            if (any(item["zone"] == key for item in state["hostnames"].values())
+                    or any(settings.get("catalog_zone_alias") == key for settings in self._gateway_settings())):
+                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames ou à publicação integrada. Desvincule esses recursos antes de alterar o domínio, o Zone ID ou a conta.")
         return key, entry
 
     def _save_hostname(self, state, params):

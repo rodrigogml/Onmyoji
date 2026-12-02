@@ -27,7 +27,7 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import CloudflareManagementCatalog, alias, keepass_alias_slug
+from .management.catalog import CloudflareManagementCatalog, alias, dns_name, field
 from .management.remote import ManagementCloudflareClient
 from .web_miniapps import miniapps_bind, miniapps_status
 
@@ -78,12 +78,13 @@ ACTIONS = {
     "save_account": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirm", "confirmation_key", "confirmation_ticket"),
     "save_zone": (*CATALOG_FIELDS["save_zone"], "credential_path_mode", "revision", "confirm"),
     "test_account_credentials": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirmation_key"),
+    "test_zone_credentials": (*CATALOG_FIELDS["save_zone"], "credential_path_mode", "revision"),
     "validate_account_keepass": (*ACCOUNT_REFERENCE_FIELDS, "revision", "confirmation_key"),
     "test_saved_account": ("alias", "revision", "credential_profile", "credential_entry_path"),
     "delete_account": ("alias", "revision", "confirm", "delete_keepass"),
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
-CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "validate_account_keepass",
+CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
                                  "test_saved_account", "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
@@ -519,7 +520,7 @@ class CloudflareWebSetup:
             "settings": _public_settings(settings), "configuration_issue": issue, "revision": _revision(settings),
             "vault_profiles": [_text(profile, 100) for profile in profiles], "default_entry_path": self._default_entry(),
             "account_entry_path_template": _text(self._keepass_entry_path("Conta", "{alias}"), 512),
-            "zone_entry_path_template": _text(self._keepass_entry_path("Zona", "{alias}"), 512),
+            "zone_entry_path_template": _text(self._keepass_entry_path("Zona", "{domain}"), 512),
             "install_directory": str(directory), "inspection_path": "", "daemon_running": daemon_running,
             "active_binary": binary, "active_binary_version": registered[0] if registered else "",
             "active_binary_source": binary_source, "active_binary_available": bool(binary), "previous_binary_available": bool(previous_path),
@@ -726,7 +727,10 @@ class CloudflareWebSetup:
             key = CloudflareManagementCatalog(self.root).save_existing_account(payload, revision)
             return {"alias": key, "saved": True}
         if action == "save_zone" and "credential_path_mode" in payload:
-            payload = self._zone_catalog_payload(payload)
+            catalog = CloudflareManagementCatalog(self.root)
+            state = self._catalog_state_at_revision(catalog, payload)
+            zone = self._zone_catalog_entry(catalog, state, payload)
+            payload = {**zone, "revision": revision, "confirm": True}
         try:
             service = self._service("cloudflare-management")
         except TunnelError as error:
@@ -743,12 +747,10 @@ class CloudflareWebSetup:
         key = CloudflareManagementCatalog.assert_new_account_alias(state, payload)
         return {"alias": key, **self._reference_for_entry_mode(payload, "Conta", key)}
 
-    def _zone_catalog_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-        key = alias(payload, "alias")
-        reference = self._reference_for_entry_mode(payload, "Zona", keepass_alias_slug(key), literal_custom_path=True)
-        forwarded = {**payload, **reference}
-        del forwarded["credential_path_mode"]
-        return forwarded
+    def _zone_catalog_entry(self, catalog: CloudflareManagementCatalog, state: dict[str, Any], payload: dict[str, Any]) -> dict[str, str]:
+        domain = dns_name(field(payload, "domain", 254))
+        reference = self._reference_for_entry_mode(payload, "Zona", domain, literal_custom_path=True)
+        return catalog.prepare_web_zone(state, {**payload, **reference, "domain": domain})
 
     def _reference_for_entry_mode(self, payload: dict[str, Any], entry_kind: str, entry_alias: str, *,
                                   literal_custom_path: bool = False) -> dict[str, str]:
@@ -766,10 +768,10 @@ class CloudflareWebSetup:
         return CloudflareManagementCatalog.credential_reference({**payload, "credential_entry_path": entry})
 
     @staticmethod
-    def _account_catalog_state(catalog: CloudflareManagementCatalog, payload: dict[str, Any]) -> dict[str, Any]:
+    def _catalog_state_at_revision(catalog: CloudflareManagementCatalog, payload: dict[str, Any]) -> dict[str, Any]:
         state = catalog.read()
         if type(revision := payload.get("revision")) is not int or revision < 0:
-            raise TunnelError("invalid_arguments", "Atualize a aba antes de validar a conta.")
+            raise TunnelError("invalid_arguments", "Atualize a aba antes de consultar o catálogo.")
         if revision != state["revision"]:
             raise TunnelError("stale_config", "O catálogo Cloudflare mudou. Atualize a consulta e revise os dados.")
         return state
@@ -842,7 +844,7 @@ class CloudflareWebSetup:
         return hmac.digest(key, message, "sha256").hex()
 
     def _validate_account_keepass(self, payload: dict[str, Any]) -> dict[str, Any]:
-        state = self._account_catalog_state(CloudflareManagementCatalog(self.root), payload)
+        state = self._catalog_state_at_revision(CloudflareManagementCatalog(self.root), payload)
         reference = self._account_reference(payload, state)
         key = self._keepass_session_key(payload)
         login = self._read_account_login(reference)
@@ -940,7 +942,7 @@ class CloudflareWebSetup:
 
     def _test_account(self, payload: dict[str, Any]) -> dict[str, Any]:
         catalog = CloudflareManagementCatalog(self.root)
-        state = self._account_catalog_state(catalog, payload)
+        state = self._catalog_state_at_revision(catalog, payload)
         values, _, token, _ = self._account_request(payload, state)
         _key, entry = catalog.prepare_new_account(state, values)
         token_status = self._verify_account(entry, token)
@@ -948,7 +950,7 @@ class CloudflareWebSetup:
 
     def _test_saved_account(self, payload: dict[str, Any]) -> dict[str, Any]:
         catalog = CloudflareManagementCatalog(self.root)
-        state = self._account_catalog_state(catalog, payload)
+        state = self._catalog_state_at_revision(catalog, payload)
         key = alias(payload, "alias")
         account = catalog.require(state, "accounts", key)
         reference = CloudflareManagementCatalog.credential_reference(
@@ -962,6 +964,38 @@ class CloudflareWebSetup:
             raise TunnelError("invalid_api_token", "A senha da entrada KeePass precisa conter um API Token Cloudflare válido.")
         status = self._verify_account(account, token)
         return {"alias": key, "authenticated": True, "token_status": status}
+
+    def _test_zone_credentials(self, payload: dict[str, Any]) -> dict[str, Any]:
+        catalog = CloudflareManagementCatalog(self.root)
+        state = self._catalog_state_at_revision(catalog, payload)
+        if payload.keys() <= {"alias", "revision"}:
+            zone = catalog.require(state, "zones", alias(payload, "alias"))
+        else:
+            zone = self._zone_catalog_entry(catalog, state, payload)
+        account = catalog.require(state, "accounts", alias(zone, "account"))
+        account_id = _field(account, "account_id", 32).lower()
+        zone_id = _field(zone, "zone_id", 32).lower()
+        if not ID.fullmatch(account_id) or not ID.fullmatch(zone_id):
+            raise TunnelError("invalid_definition", "Confira o Account ID e o Zone ID cadastrados na Cloudflare.")
+        domain = dns_name(field(zone, "domain", 254))
+        reference = catalog.credential_reference(zone)
+        try:
+            token = self.configuration.credentials.resolve(reference["credential_profile"], reference["credential_entry_path"], "password")
+        except CredentialError as error:
+            raise self._account_vault_error(error) from None
+        if not isinstance(token, str) or not self._account_token_valid(token):
+            raise TunnelError("invalid_api_token", "A senha da entrada KeePass precisa conter um API Token Cloudflare válido.")
+        try:
+            client = ManagementCloudflareClient(token, timeout=8)
+            client.check_zone({"zone_id": zone_id, "domain": domain}, account_id)
+            client.check_zone_dns(zone_id)
+        except TunnelError as error:
+            redacted = re.sub(f"{account_id}|{zone_id}", "[redigido]", str(error).replace(token, "[redigido]"), flags=re.IGNORECASE)
+            code = error.code
+            if not isinstance(code, str) or token in code or account_id in code.lower() or zone_id in code.lower():
+                code = "cloudflare_access_failed"
+            raise TunnelError(code, _text(redacted, 620)) from None
+        return {"authenticated": True, "domain": domain, "dns_read": True}
 
     def _assert_account_entry_unused(self, catalog: CloudflareManagementCatalog, state: dict[str, Any], key: str, profile: str,
                                      removal: KeePassEntryRemoval) -> None:
@@ -1094,6 +1128,8 @@ class CloudflareWebSetup:
             return self._validate_account_keepass(payload)
         if action == "test_account_credentials":
             return self._test_account(payload)
+        if action == "test_zone_credentials":
+            return self._test_zone_credentials(payload)
         if action == "test_saved_account":
             return self._test_saved_account(payload)
         if action == "delete_account":

@@ -24,12 +24,16 @@ import { showPortalNotification } from './portal-notifications.js';
     }
 
     function updateCredentialPath(form) {
-        const alias = normalizeAlias(form.elements.namedItem('alias').value);
         const useCustomPath = form.querySelector(customizePathSelector).checked;
         const path = form.elements.namedItem('credential_entry_path');
         if (!useCustomPath) {
             if (!path.disabled) customCredentialPaths.set(form, path.value);
-            path.value = form.dataset.cloudflareEntryPathTemplate.replace('{alias}', () => alias || '{alias}');
+            const zone = form.matches(zoneFormSelector);
+            const placeholder = zone ? '{domain}' : '{alias}';
+            const entry = zone
+                ? form.elements.namedItem('domain').value.trim().toLowerCase().replace(/\.$/, '')
+                : normalizeAlias(form.elements.namedItem('alias').value);
+            path.value = form.dataset.cloudflareEntryPathTemplate.replace(placeholder, () => entry || placeholder);
         } else if (path.disabled) {
             path.value = customCredentialPaths.get(form) ?? path.value;
         }
@@ -107,7 +111,7 @@ import { showPortalNotification } from './portal-notifications.js';
     function updateCredentialPathFromEvent(event) {
         const field = event.target;
         const form = field instanceof Element ? field.closest(credentialPathFormSelector) : null;
-        if (!form || !field.matches(`[name="alias"], [name="credential_profile"], [name="credential_entry_path"], ${customizePathSelector}`)) return;
+        if (!form || !field.matches(`[name="alias"], [name="domain"], [name="credential_profile"], [name="credential_entry_path"], ${customizePathSelector}`)) return;
         updateCredentialPath(form);
         if (form.matches(registrationSelector)) {
             keepassRequests.delete(form);
@@ -117,12 +121,6 @@ import { showPortalNotification } from './portal-notifications.js';
 
     document.addEventListener('input', updateCredentialPathFromEvent);
     document.addEventListener('change', updateCredentialPathFromEvent);
-    document.addEventListener('toggle', (event) => {
-        const pane = event.target;
-        if (!(pane instanceof HTMLDetailsElement) || !pane.open) return;
-        const form = pane.querySelector(zoneFormSelector);
-        if (form) updateCredentialPath(form);
-    }, true);
 
     document.addEventListener('submit', (event) => {
         const form = event.target;
@@ -271,6 +269,13 @@ import { showPortalNotification } from './portal-notifications.js';
         const registration = dialog.querySelector(registrationSelector);
         if (registration) updateCredentialPath(registration);
         dialog.querySelector('form[data-cloudflare-account-dialog-action]')?.reset();
+        const zone = dialog.querySelector(zoneFormSelector);
+        if (zone) {
+            zone.reset();
+            zone.elements.namedItem('credential_entry_path').disabled = true;
+            customCredentialPaths.delete(zone);
+            updateCredentialPath(zone);
+        }
         dialogTriggers.set(dialog, trigger);
         trigger.focus({ preventScroll: true });
         dialog.showModal();

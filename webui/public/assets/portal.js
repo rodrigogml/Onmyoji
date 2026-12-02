@@ -5,6 +5,7 @@ import { openMobileChatList } from './chat-navigation.js';
     if (typeof fetch !== 'function') return;
 
     const formSelector = 'form[data-portal-form]';
+    const cloudflareCatalogDialogSelector = 'dialog:is([data-cloudflare-account-dialog], [data-cloudflare-zone-dialog])';
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
     const replacedUpdateDialogs = new WeakSet();
@@ -284,7 +285,7 @@ import { openMobileChatList } from './chat-navigation.js';
             }
             for (const panel of group.querySelectorAll('[data-portal-panel]')) {
                 const hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
-                if (hidden) panel.querySelector('dialog[data-cloudflare-account-dialog][open]')?.close();
+                if (hidden) panel.querySelector(`${cloudflareCatalogDialogSelector}[open]`)?.close();
                 panel.hidden = hidden;
             }
         }
@@ -301,13 +302,13 @@ import { openMobileChatList } from './chat-navigation.js';
         if (pending) void submit(pending, null);
     }
 
-    function accountDialogOpen() {
-        return main.querySelector('dialog[data-cloudflare-account-dialog][open]') !== null;
+    function cloudflareCatalogDialogOpen() {
+        return main.querySelector(`${cloudflareCatalogDialogSelector}[open]`) !== null;
     }
 
     function schedulePoll() {
         clearTimeout(pollTimer);
-        if (document.hidden || running || navigation || accountDialogOpen()) return;
+        if (document.hidden || running || navigation || cloudflareCatalogDialogOpen()) return;
         if (currentSection() === 'git' && main.querySelector('[data-update-job="queued"], [data-update-job="running"]')) {
             pollTimer = setTimeout(() => checkForUpdates(true), 2500);
             return;
@@ -318,7 +319,7 @@ import { openMobileChatList } from './chat-navigation.js';
     }
 
     async function submit(form, submitter, automatic = false) {
-        if (!form.isConnected || (automatic && accountDialogOpen())) return;
+        if (!form.isConnected || (automatic && cloudflareCatalogDialogOpen())) return;
         if (running) return;
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
@@ -342,7 +343,9 @@ import { openMobileChatList } from './chat-navigation.js';
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
         const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));
-        const accountMutation = accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action);
+        const zoneDialogForm = dialog && form.hasAttribute('data-cloudflare-zone-form');
+        const catalogMutation = (accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action))
+            || (zoneDialogForm && action === 'cloudflare:save_zone');
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const feedback = {
             dialog, toFocus: trigger, passive: automatic,
@@ -372,7 +375,7 @@ import { openMobileChatList } from './chat-navigation.js';
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
-            if (automatic && accountDialogOpen() && reply.fragments?.includes('cloudflare-contas')) return;
+            if (automatic && cloudflareCatalogDialogOpen() && reply.fragments?.includes('cloudflare-contas')) return;
             if (accountRegistration && dialog.open && staysInSection) {
                 if (action === 'cloudflare:validate_account_keepass' && reply.accountKeepass) {
                     const accepted = form.dispatchEvent(new CustomEvent('cloudflare:account-keepass-validated', {
@@ -393,9 +396,9 @@ import { openMobileChatList } from './chat-navigation.js';
                 reportedActions.delete(feedback.key);
                 return;
             }
-            const accountUpdated = accountMutation && reply.ok;
-            const closeReview = accountUpdated || (worktreeUpdate && reply.markup);
-            const openerId = accountUpdated && dialog.open && staysInSection
+            const catalogUpdated = catalogMutation && reply.ok;
+            const closeReview = catalogUpdated || (worktreeUpdate && reply.markup);
+            const openerId = catalogUpdated && dialog.open && staysInSection
                 ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
                 notify(null, feedback);
@@ -403,7 +406,7 @@ import { openMobileChatList } from './chat-navigation.js';
                 else dialog.close();
             }
             if (reply.markup && staysInSection) {
-                if (accountDialogForm && !closeReview && dialog.open) {
+                if ((accountDialogForm || zoneDialogForm) && !closeReview && dialog.open) {
                     // Renova a revisão sem remontar o formulário aberto nem perder o rascunho.
                     const next = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById(form.id);
                     const revision = next?.elements?.namedItem('revision')?.value;
@@ -413,7 +416,8 @@ import { openMobileChatList } from './chat-navigation.js';
                 }
             }
             if (openerId) {
-                const focus = document.getElementById(openerId) ?? document.getElementById('cloudflare-include-account');
+                const fallback = zoneDialogForm ? 'cloudflare-include-zone' : 'cloudflare-include-account';
+                const focus = document.getElementById(openerId) ?? document.getElementById(fallback);
                 focus?.focus({ preventScroll: true });
                 if (focus) feedback.toFocus = focus;
             }
@@ -533,7 +537,7 @@ import { openMobileChatList } from './chat-navigation.js';
         const focusTarget = updateGuide && restoredTrigger?.disabled
             ? document.querySelector('#update-refresh-button:enabled') : restoredTrigger;
         if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true });
-        if (event.target.hasAttribute('data-cloudflare-account-dialog')) schedulePoll();
+        if (event.target.matches(cloudflareCatalogDialogSelector)) schedulePoll();
     }, true);
     window.addEventListener('popstate', () => {
         const url = new URL(location.href);

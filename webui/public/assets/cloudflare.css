@@ -178,54 +178,38 @@
     grid-column: 1 / -1;
 }
 
-.cloudflare-zone-keepass {
-    display: grid;
-    min-width: 0;
-    margin: 0;
-    padding: 0.75rem;
-    gap: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--button-radius);
-}
-
-.cloudflare-zone-keepass legend {
-    padding-inline: 0.35rem;
-    font-size: 0.925rem;
-    font-weight: 620;
-}
-
-.cloudflare-account-table {
+.cloudflare-catalog-table {
     width: 100%;
     border-collapse: collapse;
     text-align: start;
 }
 
-.cloudflare-account-table :is(th, td) {
+.cloudflare-catalog-table :is(th, td) {
     padding: 0.5rem clamp(0.95rem, 1.65vw, 1.65rem);
     border-top: 1px solid var(--border);
 }
 
-.cloudflare-account-table thead {
+.cloudflare-catalog-table thead {
     color: var(--muted);
     font-size: 0.875rem;
 }
 
-.cloudflare-account-table tr > :last-child {
+.cloudflare-catalog-table tr > :last-child {
     text-align: end;
 }
 
-.cloudflare-account-table tbody th {
+.cloudflare-catalog-table tbody th {
     overflow-wrap: anywhere;
     font-weight: 620;
 }
 
-.cloudflare-account-row-actions {
+.cloudflare-catalog-row-actions {
     display: flex;
     justify-content: flex-end;
     gap: 0.4rem;
 }
 
-.cloudflare-account-icon-button {
+.cloudflare-catalog-icon-button {
     display: inline-grid;
     place-items: center;
     width: 2.75rem;
@@ -233,7 +217,7 @@
     padding: 0;
 }
 
-.cloudflare-account-icon-button svg {
+.cloudflare-catalog-icon-button svg {
     display: block;
     width: 1.2rem;
     height: 1.2rem;
@@ -250,11 +234,11 @@
     background: var(--danger-hover);
 }
 
-.cloudflare-account-add {
+.cloudflare-catalog-add {
     border-top: 1px solid var(--border);
 }
 
-.cloudflare-account-add h3 {
+.cloudflare-catalog-add h3 {
     margin: 0;
     margin-inline-end: auto;
     font-size: 0.925rem;

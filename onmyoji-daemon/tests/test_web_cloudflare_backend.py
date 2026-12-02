@@ -24,34 +24,35 @@ def zone_setup(tmp_path, monkeypatch):
 
 
 def zone_values(**values):
-    return {"alias": "Zona_Norte", "account": "principal", "zone_id": "b" * 32, "domain": "example.com",
+    return {"account": "principal", "zone_id": "b" * 32, "domain": "example.com",
             "credential_profile": "vault", "revision": 1, "confirm": True, **values}
 
 
 @pytest.mark.parametrize("submitted_path", [{}, {"credential_entry_path": "Caminho/Forjado"}])
-def test_standard_zone_uses_server_keepass_path_without_altering_alias(zone_setup, submitted_path):
+def test_standard_zone_uses_server_keepass_path_and_domain_without_submitted_alias(zone_setup, submitted_path):
     setup, catalog = zone_setup
 
     before = setup.perform("status", {})
-    setup.perform("save_zone", zone_values(credential_path_mode="standard", **submitted_path))
+    setup.perform("save_zone", zone_values(domain="Example.COM.", credential_path_mode="standard", **submitted_path))
 
-    template = "Instância de Teste/Serviço/Cloudflare:Zona:{alias}"
+    template = "Instância de Teste/Serviço/Cloudflare:Zona:{domain}"
     assert before["zone_entry_path_template"] == template
-    assert list(catalog.read()["zones"]) == ["zona_norte"]
-    zone = catalog.read()["zones"]["zona_norte"]
-    assert zone["credential_entry_path"] == template.replace("{alias}", "zona-norte")
+    assert list(catalog.read()["zones"]) == ["example-com"]
+    zone = catalog.read()["zones"]["example-com"]
+    assert zone["domain"] == "example.com"
+    assert zone["credential_entry_path"] == template.replace("{domain}", "example.com")
 
 
 def test_standard_zone_edit_preserves_the_catalog_key_and_existing_hostname(zone_setup):
     setup, catalog = zone_setup
-    setup.perform("save_zone", zone_values(credential_entry_path="Credenciais/Zona antiga"))
+    setup.perform("save_zone", zone_values(alias="Zona_Norte", credential_entry_path="Credenciais/Zona antiga"))
     catalog.save("hostname", {"hostname": "app.example.com", "zone": "zona_norte", "confirm": True})
 
-    setup.perform("save_zone", zone_values(credential_path_mode="standard", revision=3))
+    setup.perform("save_zone", zone_values(alias="Zona_Norte", credential_path_mode="standard", revision=3))
 
     state = catalog.read()
     assert list(state["zones"]) == ["zona_norte"]
-    assert state["zones"]["zona_norte"]["credential_entry_path"] == "Instância de Teste/Serviço/Cloudflare:Zona:zona-norte"
+    assert state["zones"]["zona_norte"]["credential_entry_path"] == "Instância de Teste/Serviço/Cloudflare:Zona:example.com"
     assert state["hostnames"]["app.example.com"]["zone"] == "zona_norte"
 
 
@@ -61,7 +62,7 @@ def test_custom_zone_uses_selected_keepass_reference(zone_setup, entry):
 
     setup.perform("save_zone", zone_values(credential_path_mode="custom", credential_profile="alternate", credential_entry_path=entry))
 
-    zone = catalog.read()["zones"]["zona_norte"]
+    zone = catalog.read()["zones"]["example-com"]
     assert zone["credential_profile"] == "alternate"
     assert zone["credential_entry_path"] == entry
 
@@ -84,11 +85,132 @@ def test_zone_save_passes_resolved_reference_to_running_daemon(zone_setup, monke
 
     def call(method, values):
         assert method == "cloudflare-management.save-zone"
-        assert values == zone_values(credential_entry_path="Instância de Teste/Serviço/Cloudflare:Zona:zona-norte")
+        assert values == zone_values(alias="example-com", credential_entry_path="Instância de Teste/Serviço/Cloudflare:Zona:example.com")
         return {"revision": 2}
 
     monkeypatch.setattr(setup, "_call", call)
     assert setup.perform("save_zone", payload) == {"revision": 2}
+
+
+def test_zone_domain_is_unique_even_with_legacy_alias_and_distinct_zone_id(zone_setup):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(alias="Zona_Norte", credential_entry_path=r"Legado\DNS"))
+
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("save_zone", zone_values(domain="EXAMPLE.COM.", zone_id="c" * 32,
+                                              revision=2, credential_path_mode="standard"))
+
+    assert caught.value.code == "duplicate_zone_domain"
+    assert list(catalog.read()["zones"]) == ["zona_norte"]
+    assert catalog.read()["zones"]["zona_norte"]["credential_entry_path"] == r"Legado\DNS"
+
+
+def test_zone_identity_change_checks_existing_miniapps_binding_even_without_hostname_record(zone_setup):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(alias="zona_norte", credential_entry_path="Legado/DNS"))
+    publication = setup.configuration.path
+    publication.parent.mkdir(parents=True)
+    publication.write_text('schema_version = 1\ncatalog_zone_alias = "zona_norte"\n', encoding="utf-8")
+
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("save_zone", zone_values(alias="zona_norte", domain="changed.example.com", revision=2,
+                                              credential_path_mode="standard"))
+
+    assert caught.value.code == "zone_in_use"
+    assert catalog.read()["zones"]["zona_norte"]["domain"] == "example.com"
+
+
+@pytest.mark.parametrize("domain", ["a-b.example.com", "x" * 63 + ".example.com"])
+def test_zone_internal_key_falls_back_when_derived_key_collides_or_exceeds_limit(zone_setup, domain):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(alias="a-b-example-com", domain="a.b-example.com", credential_entry_path="Legado/DNS"))
+
+    setup.perform("save_zone", zone_values(domain=domain, zone_id="c" * 32, revision=2, credential_path_mode="standard"))
+
+    key = "zone-" + hashlib.sha256(domain.encode("ascii")).hexdigest()[:58]
+    zones = catalog.read()["zones"]
+    assert zones["a-b-example-com"]["domain"] == "a.b-example.com"
+    assert zones[key]["domain"] == domain
+    assert zones[key]["credential_entry_path"].endswith(f":Zona:{domain}")
+
+
+@pytest.mark.parametrize("source", ["form", "saved"])
+def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_without_saving(zone_setup, monkeypatch, source):
+    setup, catalog = zone_setup
+    payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
+    profile, path = "vault", "Instância de Teste/Serviço/Cloudflare:Zona:example.com"
+    if source == "saved":
+        profile, path = "zone_vault", "Existing/Zone"
+        setup.perform("save_zone", zone_values(alias="legacy_zone", credential_profile=profile, credential_entry_path=path))
+        payload = {"alias": "legacy_zone", "revision": 2}
+    calls = []
+
+    def resolve(actual_profile, actual_path, field):
+        assert (actual_profile, actual_path, field) == (profile, path, "password")
+        return "fixture-zone-token"
+
+    def call(client, method, endpoint):
+        assert client.token == "fixture-zone-token" and method == "GET"
+        calls.append(endpoint)
+        if endpoint == f"/zones/{'b' * 32}":
+            return {"id": "b" * 32, "name": "example.com", "account": {"id": "a" * 32}}
+        assert endpoint == f"/zones/{'b' * 32}/dns_records?per_page=1"
+        return []
+
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    monkeypatch.setattr(web.ManagementCloudflareClient, "_call", call)
+    before = catalog.read()
+
+    assert setup.perform("test_zone_credentials", payload) == {"authenticated": True, "domain": "example.com", "dns_read": True}
+    assert calls == [f"/zones/{'b' * 32}", f"/zones/{'b' * 32}/dns_records?per_page=1"]
+    assert catalog.read() == before
+
+
+def test_zone_access_refuses_wrong_cloudflare_account_before_dns_check(zone_setup, monkeypatch):
+    setup, catalog = zone_setup
+    payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args: "fixture-zone-token")
+
+    def call(_client, method, endpoint):
+        assert (method, endpoint) == ("GET", f"/zones/{'b' * 32}")
+        return {"id": "b" * 32, "name": "example.com", "account": {"id": "c" * 32}}
+
+    monkeypatch.setattr(web.ManagementCloudflareClient, "_call", call)
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("test_zone_credentials", payload)
+
+    assert caught.value.code == "zone_mismatch"
+    assert not catalog.read()["zones"]
+
+
+def test_zone_access_sanitizes_dns_permission_failures(zone_setup, monkeypatch):
+    setup, catalog = zone_setup
+    payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
+    token = "fixture-zone-token"
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args: token)
+    monkeypatch.setattr(web.ManagementCloudflareClient, "check_zone", lambda *_args: None)
+
+    def denied(_client, zone_id):
+        raise web.TunnelError("cloudflare_http_error", f"DNS denied for account {'a' * 32}, zone {zone_id}, token {token}")
+
+    monkeypatch.setattr(web.ManagementCloudflareClient, "check_zone_dns", denied)
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("test_zone_credentials", payload)
+
+    assert caught.value.code == "cloudflare_http_error"
+    assert all(value not in str(caught.value) for value in (token, "a" * 32, "b" * 32))
+    assert not catalog.read()["zones"]
+
+
+def test_zone_access_does_not_treat_incomplete_form_as_saved_row(zone_setup, monkeypatch):
+    setup, _ = zone_setup
+    setup.perform("save_zone", zone_values(alias="legacy_zone", credential_entry_path="Existing/Zone"))
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args: pytest.fail("Partial values must fail before KeePass."))
+
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("test_zone_credentials", {"alias": "legacy_zone", "revision": 2, "credential_profile": "vault"})
+
+    assert caught.value.code == "invalid_arguments"
 
 
 @pytest.mark.parametrize("rpc_error", [

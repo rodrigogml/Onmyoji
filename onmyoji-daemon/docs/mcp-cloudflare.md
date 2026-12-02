@@ -40,7 +40,9 @@ A lista de contas mostra o alias e as ações **Editar**, **Testar** e **Excluir
 
 O link **Localizar Account ID e Zone ID** abre a documentação oficial em outra aba. No terminal, **F. Cloudflare > C. Catálogo Cloudflare** usa o mesmo catálogo.
 
-Em **Nova zona**, selecione o **Perfil KeePass** que contém a credencial da zona. A **Entrada KeePass** acompanha o alias no formato `<Shikigami>/Serviço/Cloudflare:Zona:<alias-em-kebab-case>`. Marque **Personalizar entrada** para indicar outro caminho. Ao editar uma zona já cadastrada, seu caminho salvo aparece selecionado no modo correspondente.
+Em **Zonas > Incluir zona**, informe o domínio, selecione a conta e preencha o Zone ID. O domínio identifica a zona na tabela e deve ser único no catálogo. Selecione o **Perfil KeePass** que contém o API Token da zona. A **Entrada KeePass** acompanha o domínio no formato `<Shikigami>/Serviço/Cloudflare:Zona:example.com`. Marque **Personalizar entrada** para informar outro caminho. Na edição, o perfil e a entrada já salvos abrem preenchidos.
+
+No diálogo, **Testar acesso** usa os dados preenchidos. Na tabela, usa os dados salvos. O teste consulta o Zone ID, verifica o domínio e a conta retornados e confirma a leitura de registros DNS com o API Token da entrada KeePass. É possível testar antes de salvar. [Detalhes de zona na API](https://developers.cloudflare.com/api/resources/zones/methods/get/) · [Listagem de registros DNS na API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/)
 
 Em **Túneis e rotas**, cadastre uma origem HTTP(S) alcançável pelo conector, escolha ou crie um túnel na conta da zona e vincule um hostname. A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
 
