@@ -284,16 +284,20 @@ def _service_main_pid(root: Path) -> int | None:
     """Consulta o PID do gestor; zero significa parado, None significa não confirmado."""
     info = service_info(root)
     if not info.get("name"): return None
-    command = ["sc.exe", "queryex", str(info["name"])] if os.name == "nt" else _systemctl(str(info.get("scope") or "system"), "show", "--property=MainPID", "--value", str(info["name"]))
+    name = str(info["name"])
+    if os.name == "nt":
+        from .windows_update_service import WindowsUpdateServiceError, _query_status
+
+        try:
+            return _query_status(name).pid
+        except WindowsUpdateServiceError:
+            return None
+
+    command = _systemctl(str(info.get("scope") or "system"), "show", "--property=MainPID", "--value", name)
     try:
         value = subprocess.run(command, text=True, capture_output=True, check=False, timeout=5)
         if value.returncode: return None
-        raw = value.stdout.strip()
-        if os.name == "nt":
-            matched = re.search(r"\bPID\s*:\s*(\d+)", raw, re.IGNORECASE)
-            if not matched: return None
-            raw = matched.group(1)
-        pid = int(raw)
+        pid = int(value.stdout.strip())
         return pid if pid >= 0 else None
     except (OSError, subprocess.SubprocessError, ValueError): return None
 

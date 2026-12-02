@@ -65,6 +65,22 @@ def test_daemon_mode_uses_the_service_pid_and_the_live_version(tmp_path, monkeyp
     assert daemon_rpc[1] == ["ping"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="A consulta nativa exige Windows.")
+def test_windows_service_mode_uses_scm_under_the_utf8_web_launcher(tmp_path, monkeypatch, daemon_rpc):
+    from onmyoji_daemon import windows_update_service
+
+    registration = management.service_path(tmp_path)
+    registration.parent.mkdir(parents=True)
+    registration.write_text('{"name":"Daemon de teste"}', encoding="utf-8")
+
+    def query_status(name):
+        assert name == "Daemon de teste"
+        return windows_update_service._ServiceStatus(windows_update_service.SERVICE_RUNNING, 1234)
+
+    monkeypatch.setattr(windows_update_service, "_query_status", query_status)
+    assert read_runtime(tmp_path) == {"running": True, "mode": "service", "version": RUNNING_VERSION}
+
+
 def test_daemon_status_rejects_an_rpc_identity_that_differs_from_the_local_record(tmp_path, daemon_rpc):
     identity, calls = daemon_rpc
     identity["setup_version"] = "2026.10.01.4"
