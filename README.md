@@ -88,6 +88,7 @@ Onmyōji/
 | `tmp/` | Armazena downloads, caches, staging e saídas transitórias. Pode ser removido integralmente e seu conteúdo não é versionado. |
 | `venv/` | Contém o runtime Python privado e as bibliotecas instaladas pela instância. É reconstruível e seu conteúdo não é versionado. |
 | `docs/` | Reúne a documentação de setup, operação do daemon, interface dos scripts e diretrizes de desenvolvimento. |
+| [`webui/`](webui/README.md) | O desenvolvimento da interface Web deve seguir as definições do README da Web UI. |
 | `etc/` | Armazena documentos e elementos adicionais diversos relacionados ao projeto, incluindo seus recursos de identidade visual. |
 | `onmyoji-daemon/` | Contém o daemon, o servidor MCP interno e os módulos das integrações disponíveis para uma instância. |
 | `setupOnmyoji.py` | Executa o setup inicial e administra a configuração do Codex CLI, do MCP, do cofre e dos serviços locais. |
@@ -178,32 +179,46 @@ Workflows fornecidos por serviços MCP, como memória e autoria de schemas Data 
 
 ### Instalar uma nova instância
 
-Baixe `bootstrapShikigami.py` e coloque-o na pasta que deverá conter a instância e o seu workspace. Execute-o com o Python disponível na máquina:
+Tenha Git disponível no `PATH` e Python 3.11 ou superior instalado. Baixe `bootstrapShikigami.py` e coloque-o na pasta que deverá conter a instância e o seu workspace. Execute o bootstrap no PowerShell do Windows.
 
 ```powershell
 py -3 bootstrapShikigami.py
 ```
 
-No Linux, use:
+No Linux, execute com Python 3.
 
 ```bash
 python3 bootstrapShikigami.py
 ```
 
-O instalador solicita o nome do Shikigami, a pasta-base, os nomes das pastas da instância e do workspace, o repositório do Onmyōji e, opcionalmente, um repositório próprio ainda vazio. Ele clona a base como `upstream`, cria o workspace externo, aplica a identidade inicial da instância e configura o `origin` quando informado.
+O instalador solicita o nome do Shikigami, a pasta-base, os nomes das pastas da instância e do workspace, o repositório do Onmyōji e, opcionalmente, um repositório próprio ainda vazio. Ele clona a base como `upstream`, cria o workspace externo, aplica os templates com a identidade da instância e configura o `origin` quando informado.
 
-Ao concluir essas etapas, o instalador limpa a tela e inicia automaticamente o setup da nova instância. O setup recebe o nome já escolhido e conduz a configuração inicial sem perguntar a identidade outra vez.
+Depois de preparar a instância, o instalador apresenta a escolha do assistente.
+
+- **1. Continuar pelo console**, padrão ao pressionar Enter.
+- **2. Continuar no navegador**, para usar o assistente web local.
+- **X. Configurar mais tarde**, para retomar na mesma instância.
+
+O navegador exige PHP CLI 8.1 ou superior com sessões, `proc_open` e hash de senhas. Se o instalador não encontrar uma versão compatível, ele oferece a instalação quando houver um método disponível. A confirmação usa `[s/N]`. Pressionar Enter recusa a oferta e volta à escolha do assistente. Se a instalação falhar, você pode continuar pelo console.
+
+No Windows, o instalador baixa o ZIP oficial do PHP, verifica o SHA-256 e guarda a cópia em `configs/web-runtime/php/` sem alterar o `PATH`. Se o Microsoft Visual C++ Redistributable estiver ausente, o instalador informa esse pré-requisito. No Linux, usa os pacotes da distribuição e pede privilégios administrativos quando necessários.
+
+O assistente web inicia um servidor temporário em `127.0.0.1`. Abra a URL exibida no terminal e entre com o usuário `onmyoji` e a senha temporária informada. Antes de avançar, crie o usuário e a senha do administrador do painel.
+
+Ambos os assistentes usam a identidade e o workspace preparados pelo bootstrap. O navegador configura a conta atual e pode instalar e autenticar o Codex CLI, selecionar o modo do Python, o modelo e o esforço de raciocínio, e definir o sandbox e a política de aprovação. Para preparar uma conta Linux dedicada, use o console. A instalação do daemon e a configuração de serviços e integrações são etapas de administração da instância.
 
 > [!IMPORTANT]
 > O repositório próprio informado ao bootstrap precisa estar vazio. Se ele já contiver histórico ou arquivos, configure a migração manualmente para resolver os conflitos com segurança.
 
 ### Reabrir a configuração do Shikigami
 
-Para alterar a configuração depois da instalação, abra um terminal na pasta da instância e execute o setup:
+Para retomar a instalação, abra um terminal na pasta da instância e execute o comando do assistente escolhido. A retomada reaproveita os repositórios e o workspace já preparados.
 
-```powershell
-Set-Location Shikigami-<Nome>
-py -3 setupOnmyoji.py
-```
+| Assistente | Windows | Linux |
+| --- | --- | --- |
+| Console | `py -3 -B setupOnmyoji.py` | `python3 -B setupOnmyoji.py` |
+| Navegador | `py -3 -B webui/start_setup.py` | `python3 -B webui/start_setup.py` |
 
-No Linux, use `python3 setupOnmyoji.py`. O menu central permite revisar o Codex CLI, o daemon, o MCP, os serviços instalados e as skills próprias da instância. Um guia detalhado de configuração será incluído nesta página em etapa posterior.
+Depois da instalação, o menu do console permite revisar o Codex CLI, o daemon, o MCP, os serviços instalados e as skills próprias da instância. Consulte o [guia do setup](docs/setup.md) para conhecer essas opções.
+
+Para abrir o painel administrativo, execute `python -B webui/start.py` na pasta da instância. O padrão é `http://127.0.0.1:8080/`. Para entrar pelo celular ou por outro computador na rede local, inicie o painel com HTTPS e um IP privado. Use a conta criada no assistente e marque **Manter conectado neste dispositivo** para guardar o login daquele navegador. [Acesso ao painel](docs/setup.md#painel-administrativo)
