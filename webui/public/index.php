@@ -151,7 +151,7 @@ if ($method === 'POST' && $requestError === null) {
                 throw new RuntimeException('Estratégia de preservação ou mensagem do commit inválida.');
             }
             $success = match ($action) {
-                'update:apply' => applyUpdate($root, $revision, $localUpdate, $preservation, $commitMessage),
+                'update:apply' => updateStartJob($root, $revision, $localUpdate, $preservation, $commitMessage),
                 'update:resume' => resumeUpdate($root, $revision, $localUpdate),
                 'update:restore-local' => resumeLocalUpdate($root, $revision),
                 'update:keep-backup' => keepLocalUpdateBackup($root, $revision),
@@ -237,12 +237,14 @@ $workspaceTitle = $instance['name'];
 $brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
 $version = $instance['version'];
 $updateChecked = $backgroundUpdate || $updateResult !== null;
+$activeUpdateJob = $section === 'git' ? updateReadJob($root) : null;
 $update = match (true) {
-    $backgroundUpdate => checkUpdate($root),
+    $backgroundUpdate && !in_array($activeUpdateJob['status'] ?? null, ['queued', 'running'], true) => checkUpdate($root),
     $updateResult !== null => $updateResult,
     $section === 'git' => readUpdate($root),
     default => ['status' => 'unknown', 'version' => $version, 'available' => '', 'missing' => 0, 'revision' => ''],
 };
+$update['job'] = $activeUpdateJob;
 $headerUpdate = isset($update['recovery'])
     ? ['label' => 'Atualização pendente de retomada', 'kind' => 'pending']
     : match ($update['status']) {
@@ -354,7 +356,7 @@ switch ($section) {
         ];
         if ($update['status'] === 'available') {
             $details[] = ['label' => 'Commits pendentes', 'value' => (string) $update['missing']];
-            if (!isset($update['blocked']) && $recovery === null) {
+            if (!isset($update['blocked']) && $recovery === null && !in_array($activeUpdateJob['status'] ?? null, ['queued', 'running'], true)) {
                 $forms[] = [
                     'id' => 'update:apply',
                     'title' => 'Atualização disponível',

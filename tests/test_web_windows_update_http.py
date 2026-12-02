@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -188,14 +189,40 @@ def update_preview(tmp_path, *, windows_layout):
         web_request = urllib.request.Request(url, data=data, headers=headers)
         if not ajax:
             with browser.open(web_request, timeout=60) as response:
-                return response.read().decode("utf-8")
+                page = response.read().decode("utf-8")
+            if fields is not None and fields.get("action") == "update:apply" and "Atualização iniciada" in page:
+                wait_update_job()
+                return request()
+            return page
         try:
             response = browser.open(web_request, timeout=60)
         except urllib.error.HTTPError as error:
             response = error
         with response:
             assert response.headers.get_content_type() == "application/json"
-            return response.code, json.load(response)
+            result = json.load(response)
+            if fields is not None and fields.get("action") == "update:apply" and result.get("ok"):
+                job = wait_update_job()
+                if job["status"] == "error":
+                    result["ok"] = False
+                    result["message"] = {"kind": job.get("kind", "error"), "text": job["message"]}
+                    return 422, result
+                result["message"] = {"kind": "success", "text": job["message"]}
+            return response.code, result
+
+    def wait_update_job():
+        path = instance / "tmp/web-ui/update/job.json"
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            try:
+                job = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                time.sleep(.05)
+                continue
+            if job["status"] in {"success", "error"}:
+                return job
+            time.sleep(.05)
+        raise AssertionError("O processo independente de atualização não concluiu.")
 
     def page_fields(page, action):
         return UpdateForms(page).forms[action]

@@ -232,6 +232,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         } finally {
             if (updateCheck === controller) updateCheck = null;
             indicator.removeAttribute('data-update-loading');
+            if (currentSection() === 'git') schedulePoll();
         }
     }
 
@@ -275,6 +276,10 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
     function schedulePoll() {
         clearTimeout(pollTimer);
         if (document.hidden || running || navigation || accountDialogOpen()) return;
+        if (currentSection() === 'git' && main.querySelector('[data-update-job="queued"], [data-update-job="running"]')) {
+            pollTimer = setTimeout(() => checkForUpdates(true), 2500);
+            return;
+        }
         const form = [...document.querySelectorAll(`${formSelector}[data-portal-poll]`)]
             .find((candidate) => !candidate.parentElement.closest('[hidden]') && (pollFailures.get(pollIdentifier(candidate)) ?? 0) < 3);
         if (form) pollTimer = setTimeout(() => submit(form, null, true), 1600);

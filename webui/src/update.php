@@ -6,10 +6,11 @@ require_once __DIR__ . '/instance.php';
 require_once __DIR__ . '/windows-update.php';
 require_once __DIR__ . '/update-local.php';
 require_once __DIR__ . '/update-origin.php';
+require_once __DIR__ . '/update-job.php';
 
 const WEBUI_UPDATE_UPSTREAM = 'refs/remotes/upstream/main';
 const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';
-const WEBUI_UPDATE_CACHE_SECONDS = 300;
+const WEBUI_UPDATE_CACHE_SECONDS = 1800;
 const WEBUI_UPDATE_DIRECTORY = 'tmp/web-ui/update';
 
 function readUpdate(string $root): array
@@ -273,16 +274,11 @@ function updatePlanMerge(string $root, string $head, string $target): string
 
 function updateApplyMergePlan(string $root, string $branch, string $head, string $target, string $tree, bool $local): string
 {
-    $impact = updateRuntimeImpact($root, $head, $tree);
-    if (PHP_OS_FAMILY === 'Windows' && ($impact['layout'] || $impact['runtime']) && !$local) {
+    if (PHP_OS_FAMILY === 'Windows' && !$local) {
         throw new RuntimeException('A atualização exige coordenação com o daemon. Abra a Web UI diretamente no computador Windows para continuar.');
     }
     updateRequireMergeReady($root, $branch, $head, $tree);
-    if ($impact['layout'] || $impact['runtime']) {
-        return updateWindowsApply($root, $branch, $head, $target, $tree);
-    }
-    updateMerge($root, $branch, $head, $target);
-    return 'Shikigami atualizado.';
+    return updateWindowsApply($root, $branch, $head, $target, $tree);
 }
 
 function updateRequireMergeReady(string $root, string $branch, string $head, string $tree): void

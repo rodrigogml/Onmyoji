@@ -37,6 +37,12 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
 <?php if ($hasSettingsPanel) : ?>
     <div id="portal-settings-panel" data-portal-fragment="portal-settings-panel">
+    <?php if ($isGit && isset($update['job'])) : ?>
+        <?php $job = $update['job']; ?>
+        <p class="portal-recovery-notice" role="status" data-update-job="<?= $escape($job['status']) ?>">
+            <?= $escape($job['message'] ?? 'Atualização em andamento.') ?>
+        </p>
+    <?php endif; ?>
     <?php if ($recoveryNotice !== '' && $recoveryForm === null) : ?>
         <p class="portal-recovery-notice" role="status"><?= $escape($recoveryNotice) ?></p>
     <?php elseif ($updateNotice !== null && $updateNotice['kind'] !== 'pending') : ?>
