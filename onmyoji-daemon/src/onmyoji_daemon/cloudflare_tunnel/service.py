@@ -12,8 +12,6 @@ from .client import CloudflareClient, gateway_ingress
 from .configuration import TunnelConfiguration, TunnelDefinition, validate_origin
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, runtime_cloudflared_path
-from .management.catalog import CloudflareManagementCatalog
-from .management.remote import zone_api_token
 from .operations import TunnelOperations
 from .process import TunnelProcess
 from .recovery import PublicationRecovery
@@ -61,6 +59,9 @@ class TunnelService:
 
     def _client(self, settings: dict[str, Any]) -> CloudflareClient:
         if settings.get("catalog_zone_alias"):
+            from .management.catalog import CloudflareManagementCatalog
+            from .management.remote import zone_api_token
+
             zone, account = CloudflareManagementCatalog.bound_zone(CloudflareManagementCatalog(self.root).read(), settings)
             token = self._token(account)
             dns_token, _, _ = zone_api_token(self.root, self.configuration.credentials, zone, account, account_token=token)
