@@ -365,6 +365,14 @@
     white-space: nowrap;
 }
 
+.chat-thread-unread {
+    display: inline-block;
+    margin-inline-end: 0.4rem;
+    color: var(--gold);
+    font-size: 0.8em;
+    text-shadow: 0 0 4px var(--gold);
+}
+
 .chat-pin-button {
     position: absolute;
     inset-block-end: 0.22rem;

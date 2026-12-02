@@ -97,7 +97,8 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     conversation = store.web_create(OWNER, "Revisão")
     identifier = conversation["id"]
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
-                                 "model", "reasoning_effort", "show_activity", "archived", "sync_pending"}
+                                 "model", "reasoning_effort", "show_activity", "archived", "sync_pending",
+                                 "last_message_state", "last_reply_sequence"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
@@ -185,6 +186,30 @@ def test_history_tracks_ledger_and_keeps_confirmed_answer_after_operational_expi
     store.purge(time.time() + 8 * 86400)
     assert store.db.execute("SELECT text FROM inbox_items WHERE id=?", (inbox,)).fetchone() == ("",)
     assert store.web_history(OWNER, identifier)["messages"] == first["messages"] + last["messages"]
+
+
+def test_catalog_tracks_execution_without_opening_history_and_retains_last_reply(store):
+    identifier = store.web_create(OWNER)["id"]
+    def summary():
+        return store.web_catalog(OWNER)["conversations"][0]
+
+    store.web_submit(OWNER, identifier, CLIENT_ID, "Primeira pergunta")
+    assert summary()["last_message_state"] == "pending"
+    assert summary()["last_reply_sequence"] == 0
+    _, execution = reserve_message(store, identifier)
+    assert summary()["last_message_state"] == "running"
+    store.save_terminal_output(execution, "completed", "Resposta final", "item", "text", False)
+    answered = summary()
+    assert answered["last_message_state"] == "completed"
+    assert answered["preview"] == "Resposta final"
+    assert answered["last_reply_sequence"] == 2
+    store.web_submit(OWNER, identifier, "e" * 24, "Outra pergunta")
+    _, execution = reserve_message(store, identifier)
+    store.save_terminal_output(execution, "failed", "", None, None, False)
+    failed = summary()
+    assert failed["last_message_state"] == "failed"
+    assert failed["preview"] == "Resposta final"
+    assert failed["last_reply_sequence"] == answered["last_reply_sequence"]
 
 
 def test_fork_copies_web_projection_through_completed_assistant_turn(store):
@@ -366,7 +391,7 @@ def test_v8_migration_backfills_search_and_preserves_existing_conversations(tmp_
     db = sqlite3.connect(path)
     try:
         store = GatewayStore(db, threading.RLock())
-        expected = {**existing, "preview": message["text"], "updated_at": message["created_at"]}
+        expected = {**existing, "last_message_state": "pending", "updated_at": message["created_at"]}
         assert store.web_catalog(OWNER, q="PRODUÇÃO")["conversations"] == [expected]
         assert store.web_catalog(OWNER, q="pré-existente")["conversations"] == [expected]
         assert store.web_history(OWNER, identifier)["messages"] == [message]
@@ -427,6 +452,8 @@ def test_catalog_pages_pinned_then_activity_with_stable_tiebreak_and_previews(st
     for identifier in (pinned, another_pin, secret):
         store.web_update_preferences(OWNER if identifier != secret else OTHER, identifier, revision=1, pinned=True)
     store.web_submit(OWNER, pinned, CLIENT_ID, "Linha 1\n\nLinha 2\t" + "é" * 200)
+    _, execution = reserve_message(store, pinned)
+    store.save_terminal_output(execution, "completed", "Linha 1\n\nLinha 2\t" + "é" * 200, "item", "text", False)
     with store.db:
         store.db.executemany("UPDATE web_conversations SET updated_at=? WHERE id=?", [
             (1, pinned), (2, another_pin), (3, older), (4, tied[0]), (4, tied[1]), (5, secret),
@@ -483,7 +510,7 @@ def test_preferences_use_revision_only_for_changes_and_report_current_record(sto
     store.web_submit(OWNER, identifier, CLIENT_ID, "Atividade recente")
     updated = store.web_update_preferences(OWNER, identifier, revision=1, title="  Título novo  ", pinned=True)
     assert (updated["revision"], updated["pinned"], updated["title"]) == (2, True, "Título novo")
-    assert updated["preview"] == "Atividade recente"
+    assert updated["preview"] is None
     assert updated["updated_at"] == store.web_history(OWNER, identifier)["messages"][0]["created_at"]
     assert store.web_update_preferences(OWNER, identifier, revision=2, pinned=True) == updated
     assert store.web_catalog(OWNER, q="Título antigo")["conversations"] == []

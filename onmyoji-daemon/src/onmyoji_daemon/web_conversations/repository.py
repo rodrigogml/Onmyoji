@@ -169,7 +169,7 @@ _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revisio
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
-        FROM web_messages m WHERE m.conversation_id=w.id ORDER BY m.sequence DESC LIMIT 1),
+        FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id)"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
@@ -303,11 +303,17 @@ class WebConversationRepository:
                 self.db.execute("BEGIN IMMEDIATE")
             yield
 
-    @staticmethod
-    def _conversation(row: tuple[Any, ...]) -> dict[str, Any]:
+    def _conversation(self, row: tuple[Any, ...]) -> dict[str, Any]:
         result = dict(zip(_CATALOG_FIELDS, row))
         for flag in ("pinned", "show_activity", "archived", "sync_pending"):
             result[flag] = bool(result[flag])
+        with self.store.lock:
+            latest = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM}
+                WHERE m.conversation_id=? AND m.role='user' ORDER BY m.sequence DESC LIMIT 1""",
+                (result["id"],)).fetchone()
+            result["last_message_state"] = _public_message(latest[:-3])["state"] if latest else None
+            result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
+                FROM web_messages WHERE conversation_id=? AND role='assistant'""", (result["id"],)).fetchone()[0]
         return result
 
     def _owned(self, owner: str, identifier: str) -> tuple[Any, ...]:

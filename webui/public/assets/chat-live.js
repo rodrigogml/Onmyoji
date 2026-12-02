@@ -75,6 +75,7 @@ export function initializeChat(chat) {
     let catalogueRequest = 0;
     let catalogueFailures = 0;
     let catalogueReconnectAt = Infinity;
+    let cataloguePollAfter = 0;
     let archivedCatalogue = readStorage('onmyoji.chat.catalogue') === 'archived';
     let searchTimer;
     let renameTarget;
@@ -208,8 +209,7 @@ export function initializeChat(chat) {
         if (thread === active) title.textContent = thread.title;
         thread.row.querySelector('[data-chat-thread-title]').textContent = thread.title;
         const preview = thread.row.querySelector('[data-chat-thread-preview]');
-        preview.textContent = record.preview ?? '';
-        preview.hidden = !record.preview;
+        renderThreadPreview(thread);
         const pinLabel = `${record.pinned ? 'Desafixar' : 'Fixar'} conversa: ${thread.title}`;
         thread.pin.title = pinLabel;
         thread.pin.hidden = record.archived === true;
@@ -223,6 +223,52 @@ export function initializeChat(chat) {
             if (archiveChanged) renderCatalogue();
         }
         return thread;
+    }
+
+    function readSequence(thread) {
+        try { return Number(localStorage.getItem(`onmyoji.chat.read.${thread.id}`)) || 0; }
+        catch { return thread.readSequence ?? 0; }
+    }
+
+    function renderThreadPreview(thread) {
+        const preview = thread.row.querySelector('[data-chat-thread-preview]');
+        const state = thread.record.last_message_state;
+        const busy = liveStates.has(state);
+        preview.replaceChildren();
+        if (busy || state === 'failed') {
+            const badge = document.createElement('span');
+            badge.className = 'chat-live-message-state';
+            badge.dataset.state = state;
+            const label = document.createElement('span');
+            label.textContent = states[state] ?? '';
+            label.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
+            badge.append(label);
+            preview.append(badge);
+        } else {
+            if (thread.record.last_reply_sequence > readSequence(thread)) {
+                const dot = document.createElement('span');
+                dot.className = 'chat-thread-unread';
+                dot.setAttribute('aria-label', 'Resposta não lida');
+                dot.textContent = '●';
+                preview.append(dot);
+            }
+            preview.append(document.createTextNode(thread.record.preview ?? ''));
+        }
+        preview.hidden = !preview.textContent;
+    }
+
+    function markVisibleReplyRead() {
+        if (!active?.loaded || document.hidden || !chat.isConnected || !chat.getClientRects().length
+            || regions.get('messages').inert || active.hasNewer) return;
+        const sequence = active.record.last_reply_sequence;
+        const node = history.querySelector(`[data-chat-sequence="${sequence}"]`);
+        if (!node || sequence <= readSequence(active)) return;
+        const viewport = timeline.getBoundingClientRect();
+        const bounds = node.getBoundingClientRect();
+        if (bounds.top >= viewport.bottom || bounds.bottom <= viewport.top) return;
+        active.readSequence = sequence;
+        try { localStorage.setItem(`onmyoji.chat.read.${active.id}`, String(sequence)); } catch { /* Leitura local em memória. */ }
+        renderThreadPreview(active);
     }
 
     function placeChildren(parent, ordered) {
@@ -290,6 +336,7 @@ export function initializeChat(chat) {
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
         syncRegions();
+        markVisibleReplyRead();
     }
 
     function syncRegions() {
@@ -396,6 +443,7 @@ export function initializeChat(chat) {
         const node = history.querySelector(`[data-chat-sequence="${anchor.sequence}"]`);
         if (node) timeline.scrollTop += node.getBoundingClientRect().top - timeline.getBoundingClientRect().top - anchor.offset;
         lastTimelineScroll = timeline.scrollTop;
+        markVisibleReplyRead();
     }
 
     function renderHistory(thread, position = 'follow') {
@@ -496,6 +544,7 @@ export function initializeChat(chat) {
         else timeline.scrollTop = scroll;
         syncHistoryControls();
         lastTimelineScroll = timeline.scrollTop;
+        markVisibleReplyRead();
     }
 
     function rememberThread(thread, navigate) {
@@ -810,6 +859,7 @@ export function initializeChat(chat) {
     }
 
     function onHistoryScroll() {
+        markVisibleReplyRead();
         const previous = lastTimelineScroll;
         const position = timeline.scrollTop;
         lastTimelineScroll = position;
@@ -926,6 +976,7 @@ export function initializeChat(chat) {
             connected = true;
             catalogueFailures = 0;
             catalogueReconnectAt = Infinity;
+            cataloguePollAfter = Date.now() + 4000;
             loadedList = true;
             catalogueFailure = '';
             renderCatalogue();
@@ -1546,7 +1597,11 @@ export function initializeChat(chat) {
     });
     if (typeof ResizeObserver === 'function') new ResizeObserver(syncRegions).observe(chat);
     const refreshVisibleHistory = (event) => {
-        if (!chat.isConnected || document.hidden) return;
+        if (!chat.isConnected || document.hidden || !chat.getClientRects().length) return;
+        markVisibleReplyRead();
+        if (connected && !loadingList && (event || Date.now() >= cataloguePollAfter)) {
+            void loadConversations({ preserve: true });
+        }
         if (!connected && !loadingList && Number.isFinite(catalogueReconnectAt)
             && (event || Date.now() >= catalogueReconnectAt)) void loadConversations({ preserve: true });
         if (media.matches && chat.dataset.chatPanel !== 'messages') return;
@@ -1555,6 +1610,11 @@ export function initializeChat(chat) {
     document.addEventListener('visibilitychange', refreshVisibleHistory);
     document.addEventListener('portal:section', refreshVisibleHistory);
     window.addEventListener('online', refreshVisibleHistory);
+    window.addEventListener('storage', (event) => {
+        if (event.key?.startsWith('onmyoji.chat.read.')) {
+            for (const thread of conversations.values()) renderThreadPreview(thread);
+        }
+    });
     setInterval(refreshVisibleHistory, 2200);
     syncCatalogueMode(archivedCatalogue);
     showPanel(chat.dataset.chatPanel, false);
