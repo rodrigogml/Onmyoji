@@ -266,6 +266,62 @@
     margin-top: 0.25rem;
 }
 
+.chat-thread-swipe-content {
+    position: relative;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: inherit;
+    align-items: center;
+    gap: inherit;
+    min-width: 0;
+    background: var(--sidebar);
+    transform: translateX(var(--chat-swipe-offset, 0px));
+    transition: transform 160ms ease-out;
+}
+
+.chat-thread-swipe-action {
+    display: none;
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    padding: 0 1rem;
+    font-weight: 700;
+}
+
+.chat-thread-swipe-action > span {
+    display: none;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.chat-thread-swipe-action svg { width: 1.4rem; height: 1.4rem; }
+
+@media (max-width: 1280px), (any-pointer: coarse) {
+    .chat-thread-row {
+        overflow: hidden;
+        border-radius: 0.625rem;
+        touch-action: pan-y pinch-zoom;
+    }
+    .chat-thread-row.is-swiping { user-select: none; }
+    .chat-thread-row.is-swiping .chat-thread-swipe-content { transition: none; }
+    .chat-thread-row[data-chat-swipe] .chat-thread-swipe-action { display: flex; }
+    .chat-thread-row[data-chat-swipe='delete'] .chat-thread-swipe-action {
+        justify-content: flex-end;
+        background: #bd252d;
+        color: #fff;
+    }
+    .chat-thread-row[data-chat-swipe='archive'] .chat-thread-swipe-action {
+        background: #f2bf38;
+        color: #281e05;
+    }
+    .chat-thread-row[data-chat-swipe='delete'] [data-chat-swipe-action='delete'],
+    .chat-thread-row[data-chat-swipe='archive'] [data-chat-swipe-action='archive'] { display: flex; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .chat-thread-swipe-content { transition: none; }
+}
+
 .chat-thread-button {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(1.85rem, auto);

@@ -1,5 +1,6 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
@@ -1582,6 +1583,7 @@ export function initializeChat(chat) {
             delete: (thread) => chooseLifecycle('delete', thread),
         },
     });
+    bindThreadSwipe(chat, { findThread: (id) => conversations.get(id), chooseAction: chooseLifecycle });
     restoreArchived.addEventListener('click', () => chooseLifecycle('restore'));
     renameInput.addEventListener('input', () => {
         if (renameInput.hasAttribute('aria-invalid')) notifyChat(renameInput, null, { key: 'chat-rename', dialog: renameDialog });

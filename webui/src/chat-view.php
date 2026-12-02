@@ -225,6 +225,11 @@ if ($chatLive ?? false) : ?>
 
     <template data-chat-thread-template>
         <li class="chat-thread-row" data-chat-item>
+            <span class="chat-thread-swipe-action" aria-hidden="true">
+                <span data-chat-swipe-action="archive"><?= $chatIcon('archive') ?>Arquivar</span>
+                <span data-chat-swipe-action="delete"><?= $chatIcon('delete') ?>Excluir</span>
+            </span>
+            <div class="chat-thread-swipe-content">
             <button class="chat-thread-button" type="button" data-chat-thread>
                 <span class="chat-thread-avatar chat-tone-blue"><?= $chatIcon('chat') ?></span>
                 <span class="chat-thread-copy"><span class="chat-thread-title" data-chat-thread-title></span><span class="chat-thread-preview" data-chat-thread-preview hidden></span></span>
@@ -232,6 +237,7 @@ if ($chatLive ?? false) : ?>
             </button>
             <button class="chat-pin-button" type="button" data-chat-live-pin aria-label="Fixar conversa" title="Fixar conversa" aria-pressed="false"><?= $chatIcon('pin') ?></button>
             <?php $renderCatalogueMenuToggle(); ?>
+            </div>
         </li>
     </template>
     <?php foreach (['user' => 'Você', 'assistant' => $brandName] as $role => $name) : ?>
