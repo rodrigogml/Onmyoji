@@ -42,6 +42,7 @@ from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.installation_paths import ensure_cloudflared_outside_configs
 from onmyoji_daemon.cloudflare_tunnel.installer import inspect_cloudflared_directory, runtime_cloudflared_path
+from onmyoji_daemon.cloudflare_tunnel.recovery import publication_backup_files
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime, mcp_runtime_python, mcp_runtime_ready
 from onmyoji_daemon.mcp.ocr.runtime import DocumentError, install_runtime as install_document_runtime
 from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path
@@ -4144,10 +4145,8 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
 
     def restore_publication() -> None:
         flow_heading("Restaurar publicação anterior", "Usa o backup de uma reutilização confirmada neste setup")
-        directory = root / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "publication-recovery"
         backups = []
-        for path in sorted(directory.glob("*.json"), reverse=True):
-            if not re.fullmatch(r"[a-f0-9]{32}", path.stem): continue
+        for path in publication_backup_files(TunnelConfiguration(root)):
             try: saved = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError): continue
             if isinstance(saved, dict) and saved.get("state") in {"applied", "applying", "failed", "rolling_back"}:

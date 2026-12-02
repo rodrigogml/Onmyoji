@@ -621,10 +621,7 @@ function updateLocalPrivatePath(string $path): bool
     return preg_match(
         '~\A(?:auth\.json|config\.toml|\.sqlite-maintenance\.lock)(?:/|\z)'
         . '|\A(?:tmp|state|sessions|logs?|venv|skills|plugins|cache|thread-writer-locks|\.sandbox|\.codex)(?:/|\z)'
-        . '|\A[^/]+\.(?:sqlite(?:-shm|-wal)?|config\.toml|bak(?:\.[^/]*)?)\z'
-        . '|\Aconfigs/(?:codex-cli|web-ui|web-runtime|mcp/(?:secrets|vaults|state)|daemon/runtime)(?:/|\z)'
-        . '|\Aconfigs/(?:onmyoji-system\.toml|shikigami/(?:skills\.toml|linux-execution\.json)|daemon/service\.json|mcp/credentials\.toml)\z'
-        . '|\Aconfigs/daemon/services/[^/]+/state(?:/|\z)~',
+        . '|\A[^/]+\.(?:sqlite(?:-shm|-wal)?|config\.toml|bak(?:\.[^/]*)?)\z~',
         strtolower($path),
     ) === 1;
 }
@@ -639,7 +636,7 @@ function updateLocalCommitPathBlocker(array $snapshot): ?string
     return null;
 }
 
-/** Mantém as exclusões locais e a proteção que o bootstrap registra nos atributos. */
+/** Mantém a proteção de arquivos da base e deixa a seleção de configs a cargo do Git. */
 function updateLocalPublishPathBlocker(array $snapshot, ?string $root = null): ?string
 {
     $paths = array_values(array_unique(array_filter($snapshot['paths'], static fn (string $path): bool => $path !== '')));
@@ -649,6 +646,7 @@ function updateLocalPublishPathBlocker(array $snapshot, ?string $root = null): ?
         }
     }
     if ($root !== null) {
+        $paths = array_values(array_filter($paths, static fn (string $path): bool => !str_starts_with(strtolower($path), 'configs/')));
         foreach (array_chunk($paths, 20) as $chunk) {
             $attributes = updateGit($root, ['check-attr', '-z', 'merge', '--', ...$chunk], 15);
             $values = explode("\0", $attributes['stdout']);

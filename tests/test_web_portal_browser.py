@@ -1190,7 +1190,73 @@ UPDATE_GUIDE_CHECK = r"""
 """
 
 
-def test_portal_update_guide_keeps_controls_and_advances_context(tmp_path: Path) -> None:
+UPDATE_REVIEW_ERROR_CHECK = r"""
+    await command('Page.navigate', {url: base + '/?section=git'});
+    const review = '#update-local-changes-review';
+    const opener = '#update-local-changes-review-trigger';
+    const guide = 'dialog[data-update-guide-dialog][open]';
+    await waitFor(`document.readyState === 'complete' && document.querySelector('[data-update-guide=current]')
+        && document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')
+        && document.querySelector('${opener}:enabled')`,
+        'A revisão local deveria estar disponível mesmo com o upstream integrado.');
+    await evaluate(`document.querySelector('${opener}').click()`);
+    await waitFor(`document.querySelector('${review}[open] input[name=commit_message]') && !document.querySelector('${guide}')`,
+        'Abriu um diálogo de atualização no lugar da revisão local.');
+    const previousRevision = await evaluate(`(() => {
+        const form = document.querySelector('${review} form');
+        form.elements.commit_message.value = 'Publica notas revisadas';
+        form.elements.commit_message.dispatchEvent(new Event('input', {bubbles: true}));
+        return form.elements.revision.value;
+    })()`);
+    const {writeFile} = await import('node:fs/promises');
+    await writeFile('instance/alteracao-concorrente.txt', 'Nova alteração depois da revisão.\n', 'utf8');
+    await evaluate(`document.querySelector('${review} button[type=submit]').click()`);
+    await waitFor(`(() => {
+        const dialog = document.querySelector('${review}[open]');
+        const form = dialog?.querySelector('form');
+        return form?.elements.revision.value !== '${previousRevision}'
+            && form?.elements.commit_message.value === 'Publica notas revisadas'
+            && dialog.textContent.includes('alteracao-concorrente.txt')
+            && dialog.querySelector('[data-portal-notification=error]')?.textContent.includes('A revisão local ou o destino mudou.')
+            && !document.querySelector('${guide}');
+    })()`, 'A falha deveria manter a revisão local com os arquivos atualizados e a mensagem de commit.');
+    await evaluate(`document.querySelector('${review} [data-portal-close-dialog]').click()`);
+    await waitFor(`document.activeElement.matches('${opener}') && !document.querySelector('dialog[open]')`,
+        'Fechar a revisão após o erro deve restaurar o foco sem abrir o guia.');
+
+    await evaluate("document.querySelector('#update-refresh-button').click()");
+    await waitFor("document.querySelector('[data-update-guide=local] #update-guide-trigger:enabled')",
+        'O guia não ficou disponível após consultar a atualização pendente.');
+    await evaluate("document.querySelector('#update-guide-trigger').click()");
+    await waitFor(`document.querySelector('${guide}[data-update-guide-stage=local]')`, 'A atualização não abriu o guia.');
+    const {execFileSync} = await import('node:child_process');
+    execFileSync('git', ['update-ref', 'refs/remotes/upstream/main', 'HEAD'], {cwd: 'instance'});
+    await writeFile('instance/alteracao-durante-guia.txt', 'A revisão mudou durante o guia.\n', 'utf8');
+    await evaluate(`(() => {
+        const dialog = document.querySelector('${guide}');
+        dialog.querySelector('input[value=commit]').click();
+        dialog.querySelector('button[type=submit]').click();
+    })()`);
+    await waitFor(`document.querySelector('[data-update-guide=current] #update-guide-trigger:disabled') && !document.querySelector('${guide}')
+        && document.querySelector('#portal-notifications [data-portal-notification=error]')?.textContent.includes('A revisão local mudou.')`,
+        'O erro não deveria reabrir um guia sem atualização disponível.');
+
+    await evaluate("document.querySelector('#update-refresh-button').click()");
+    await waitFor("document.querySelector('[data-update-guide=local] #update-guide-trigger:enabled')",
+        'A nova consulta não disponibilizou a revisão para preservar as alterações.');
+    await evaluate("document.querySelector('#update-guide-trigger').click()");
+    await waitFor(`document.querySelector('${guide}[data-update-guide-stage=local]')`, 'O guia não abriu após a nova consulta.');
+    await evaluate(`(() => {
+        const dialog = document.querySelector('${guide}');
+        dialog.querySelector('input[value=stash]').click();
+        dialog.querySelector('button[type=submit]').click();
+    })()`);
+    await waitFor(`document.querySelector('${guide}[data-update-guide-stage=merge] input[name=merge_message]')`,
+        'Preservar com sucesso deveria continuar no mesmo guia com a confirmação do merge.');
+"""
+
+
+def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: bool = False) -> None:
     php = shutil.which("php")
     if not php or not shutil.which("git"):
         pytest.skip("PHP CLI e Git são necessários.")
@@ -1219,6 +1285,11 @@ def test_portal_update_guide_keeps_controls_and_advances_context(tmp_path: Path)
     git(tmp_path, "clone", "--origin", "upstream", "--quiet", str(upstream), str(instance))
     git(instance, "config", "user.name", "Teste")
     git(instance, "config", "user.email", "teste@example.invalid")
+    initial = git(instance, "rev-parse", "HEAD")
+    if include_origin:
+        origin = tmp_path / "origin"
+        git(tmp_path, "init", "--bare", str(origin))
+        git(instance, "remote", "add", "origin", str(origin))
     layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.1"\n', encoding="utf-8")
     git(upstream, "commit", "-qam", "Publica a próxima versão")
     local_notes = instance / notes.name
@@ -1244,12 +1315,24 @@ def test_portal_update_guide_keeps_controls_and_advances_context(tmp_path: Path)
         try:
             sign_in(client, base, server=server)
             try:
-                run_browser_check(tmp_path, base, cookies, UPDATE_GUIDE_CHECK)
+                run_browser_check(tmp_path, base, cookies, scenario)
             except AssertionError as failure:
                 job_file = cache.with_name("job.json")
                 job = job_file.read_text(encoding="utf-8") if job_file.is_file() else "Nenhum trabalho de atualização registrado."
                 raise AssertionError(f"{failure}\n{job}") from None
-            assert git(instance, "log", "-1", "--format=%s") == "Integra a atualização de teste"
-            assert git(instance, "log", "-1", "--format=%s", "--", notes.name) == "Preserva notas da instância"
+            if include_origin:
+                assert git(instance, "rev-parse", "HEAD") == initial
+                assert git(origin, "for-each-ref", "refs/heads") == ""
+            else:
+                assert git(instance, "log", "-1", "--format=%s") == "Integra a atualização de teste"
+                assert git(instance, "log", "-1", "--format=%s", "--", notes.name) == "Preserva notas da instância"
         finally:
             server.terminate()
+
+
+def test_portal_update_guide_keeps_controls_and_advances_context(tmp_path: Path) -> None:
+    run_update_panel_check(tmp_path, UPDATE_GUIDE_CHECK)
+
+
+def test_portal_review_remains_open_after_publication_error(tmp_path: Path) -> None:
+    run_update_panel_check(tmp_path, UPDATE_REVIEW_ERROR_CHECK, include_origin=True)

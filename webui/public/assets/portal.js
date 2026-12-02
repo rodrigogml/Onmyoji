@@ -34,7 +34,7 @@ import { openMobileChatList } from './chat-navigation.js';
         else button.form?.removeAttribute('aria-busy');
     }
 
-    function closeUpdateGuideForReplacement(dialog) {
+    function closeUpdateDialogForReplacement(dialog) {
         replacedUpdateDialogs.add(dialog);
         dialog.close();
     }
@@ -43,7 +43,12 @@ import { openMobileChatList } from './chat-navigation.js';
         if (!continueUpdateGuide || navigation || currentSection() !== 'git' || main.querySelector('dialog[open]')) return;
         const dialog = main.querySelector('dialog[data-update-guide-dialog]');
         if (!dialog) return;
-        dialogTriggers.set(dialog, document.getElementById('update-guide-trigger'));
+        const trigger = document.getElementById('update-guide-trigger');
+        if (!trigger || trigger.disabled || trigger.dataset.portalShowDialog !== dialog.id) {
+            continueUpdateGuide = false;
+            return;
+        }
+        dialogTriggers.set(dialog, trigger);
         dialog.showModal();
     }
 
@@ -126,7 +131,7 @@ import { openMobileChatList } from './chat-navigation.js';
                 if (name === 'portal-settings-panel' && currentSection() === 'git') {
                     deferredUpdatePanel = null;
                     const guide = current.querySelector('dialog[data-update-guide-dialog][open]');
-                    if (guide) closeUpdateGuideForReplacement(guide);
+                    if (guide) closeUpdateDialogForReplacement(guide);
                 }
                 replacePart(current, replacement, form);
             }
@@ -416,13 +421,16 @@ import { openMobileChatList } from './chat-navigation.js';
             }
             const catalogUpdated = catalogMutation && reply.ok;
             const closeSettingsDialog = dialog && form.hasAttribute('data-portal-refresh-dialog') && reply.markup;
-            const closeReview = catalogUpdated || closeSettingsDialog || (worktreeUpdate && reply.markup);
+            const replaceWorktreeDialog = worktreeUpdate && reply.markup && reply.fragments?.includes('portal-settings-panel');
+            const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
+            const reopenLocalReview = replaceWorktreeDialog && !updateGuide && !reply.ok && dialog.open && staysInSection;
+            const closeReview = catalogUpdated || closeSettingsDialog || replaceWorktreeDialog;
             const openerId = catalogUpdated && dialog.open && staysInSection
                 ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
                 if (startsUpdateJob && reply.ok) continueUpdateGuide = false;
                 notify(null, feedback);
-                if (dialog.hasAttribute('data-update-guide-dialog')) closeUpdateGuideForReplacement(dialog);
+                if (replaceWorktreeDialog) closeUpdateDialogForReplacement(dialog);
                 else dialog.close();
             }
             if (reply.markup && staysInSection) {
@@ -433,6 +441,16 @@ import { openMobileChatList } from './chat-navigation.js';
                     if (revision) form.elements.namedItem('revision').value = revision;
                 } else {
                     applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined, automatic);
+                }
+            }
+            let nextLocalReview = null;
+            if (reopenLocalReview) {
+                const next = document.getElementById(dialog.id);
+                const opener = main.querySelector(`[data-portal-show-dialog="${CSS.escape(dialog.id)}"]:enabled`);
+                if (next instanceof HTMLDialogElement && opener) {
+                    dialogTriggers.set(next, opener);
+                    next.showModal();
+                    nextLocalReview = next;
                 }
             }
             if (openerId) {
@@ -447,9 +465,9 @@ import { openMobileChatList } from './chat-navigation.js';
             }
             if (report && staysInSection && (!dialog || dialog.open || closeReview)) {
                 const result = reply.message?.kind === 'pending' ? null : reply.message;
-                const nextGuide = dialog?.hasAttribute('data-update-guide-dialog')
+                const nextGuide = updateGuide
                     ? main.querySelector('dialog[data-update-guide-dialog][open]') : null;
-                notify(result, { ...feedback, dialog: nextGuide ?? (closeReview ? null : dialog),
+                notify(result, { ...feedback, dialog: nextLocalReview ?? nextGuide ?? (closeReview ? null : dialog),
                     retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
@@ -495,7 +513,7 @@ import { openMobileChatList } from './chat-navigation.js';
         if (dialogButton) {
             const dialog = document.getElementById(dialogButton.dataset.portalShowDialog);
             if (dialog instanceof HTMLDialogElement && !dialog.open) {
-                if (dialog.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = true;
+                if (dialog.hasAttribute('data-update-local-dialog')) continueUpdateGuide = dialog.hasAttribute('data-update-guide-dialog');
                 dialogTriggers.set(dialog, dialogButton);
                 dialog.showModal();
             }

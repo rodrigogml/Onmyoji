@@ -11,9 +11,28 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from ..state_layout import cloudflare_tunnel_state_path
 from .client import CloudflareClient, gateway_ingress, validated_ingress
 from .configuration import TunnelConfiguration, TunnelDefinition, validate_origin, write_local_json
 from .exception import TunnelError
+
+
+PREVIEW_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _publication_recovery_directories(configuration: TunnelConfiguration) -> tuple[Path, Path]:
+    subdirectory = "publication-recovery"
+    return cloudflare_tunnel_state_path(configuration.root) / subdirectory, configuration.path.parent / subdirectory
+
+
+def publication_backup_files(configuration: TunnelConfiguration) -> list[Path]:
+    """Lista os backups por ID, com precedência para o estado atual."""
+    paths: dict[str, Path] = {}
+    for directory in _publication_recovery_directories(configuration):
+        for path in directory.glob("*.json"):
+            if PREVIEW_ID.fullmatch(path.stem):
+                paths.setdefault(path.stem, path)
+    return [paths[key] for key in sorted(paths, reverse=True) if not paths[key].is_symlink()]
 
 
 def _safe_snapshot(value: Any) -> None:
@@ -160,7 +179,7 @@ class PublicationRecovery:
 
     def __init__(self, configuration: TunnelConfiguration, client: CloudflareClient):
         self.configuration, self.client = configuration, client
-        self.directory = configuration.path.parent / "publication-recovery"
+        self.directory, self.legacy_directory = _publication_recovery_directories(configuration)
 
     @staticmethod
     def _definition(settings: dict[str, Any]) -> TunnelDefinition:
@@ -171,12 +190,21 @@ class PublicationRecovery:
         write_local_json(self.configuration.root, self.directory / f"{identifier}.json", data)
 
     def _read(self, identifier: Any) -> dict[str, Any]:
-        if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        if not isinstance(identifier, str) or not PREVIEW_ID.fullmatch(identifier):
             raise TunnelError("invalid_preview", "Identificador de prévia inválido; consulte novamente a publicação no wizard.")
-        try:
-            data = json.loads((self.directory / f"{identifier}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise TunnelError("invalid_preview", "A prévia da publicação não está disponível; consulte novamente pelo wizard.") from error
+        for directory in (self.directory, self.legacy_directory):
+            path = directory / f"{identifier}.json"
+            try:
+                if path.is_symlink():
+                    raise ValueError("invalid preview path")
+                data = json.loads(path.read_text(encoding="utf-8"))
+                break
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as error:
+                raise TunnelError("invalid_preview", "A prévia da publicação não está disponível; consulte novamente pelo wizard.") from error
+        else:
+            raise TunnelError("invalid_preview", "A prévia da publicação não está disponível; consulte novamente pelo wizard.")
         if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("preview_id") != identifier:
             raise TunnelError("invalid_preview", "Backup da publicação inválido; nenhuma alteração foi feita.")
         _safe_snapshot(data)

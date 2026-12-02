@@ -12,6 +12,7 @@ import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import CloudflareClient, TunnelConfiguration, TunnelDefinition, TunnelError, TunnelService
 from onmyoji_daemon.cloudflare_tunnel.recovery import PublicationRecovery
+from onmyoji_daemon.cloudflare_tunnel.web import CloudflareWebSetup
 
 
 class RemoteCloudflare(CloudflareClient):
@@ -77,7 +78,7 @@ def preview(recovery):
 
 
 def test_remote_dns_reconstructs_existing_publication_without_legacy_files(recovery):
-    manager, config, client = recovery
+    _, config, client = recovery
     before = config.path.read_bytes()
     result = preview(recovery)
     assert result["status"] == "existing"
@@ -86,8 +87,51 @@ def test_remote_dns_reconstructs_existing_publication_without_legacy_files(recov
     assert result["dns_action"] == "reuse"
     assert all(method == "GET" for method, *_ in client.calls)
     assert config.path.read_bytes() == before
-    saved = (manager.directory / (result["preview_id"] + ".json")).read_text(encoding="utf-8")
+    directory = config.root / "state/daemon/services/cloudflare-tunnel/publication-recovery"
+    saved = (directory / (result["preview_id"] + ".json")).read_text(encoding="utf-8")
     assert "api-private" not in saved and "runtime-private" not in saved
+    assert not (config.path.parent / "publication-recovery").exists()
+
+
+def test_legacy_preview_remains_readable_and_transitions_are_persisted_only_in_state(recovery):
+    manager, config, _ = recovery
+    identifier = preview(recovery)["preview_id"]
+    state_file = manager.directory / f"{identifier}.json"
+    legacy_file = config.path.parent / "publication-recovery" / state_file.name
+    legacy_file.parent.mkdir()
+    state_file.replace(legacy_file)
+    legacy_snapshot = legacy_file.read_bytes()
+
+    manager.apply(identifier, config.settings(), lambda _: None)
+    assert json.loads(state_file.read_text(encoding="utf-8"))["state"] == "applied"
+    assert legacy_file.read_bytes() == legacy_snapshot
+
+    manager.rollback(identifier, config.settings(), lambda _: None)
+    assert manager._read(identifier)["state"] == "rolled_back"
+    assert legacy_file.read_bytes() == legacy_snapshot
+    with pytest.raises(TunnelError) as stale:
+        manager.apply(identifier, config.settings(), lambda _: None)
+    assert stale.value.code == "stale_preview"
+
+
+def test_current_backups_hide_older_records_with_same_id_in_web_status(recovery):
+    manager, config, _ = recovery
+    state_dir = manager.directory
+    legacy_dir = config.path.parent / "publication-recovery"
+    state_dir.mkdir(parents=True)
+    legacy_dir.mkdir()
+    retained, rolled_back, corrupted = ("a" * 32, "b" * 32, "c" * 32)
+    for identifier in (retained, rolled_back, corrupted):
+        (legacy_dir / f"{identifier}.json").write_text(json.dumps({"preview_id": identifier, "state": "applied"}), encoding="utf-8")
+    (state_dir / f"{rolled_back}.json").write_text(json.dumps({"preview_id": rolled_back, "state": "rolled_back"}), encoding="utf-8")
+    (state_dir / f"{corrupted}.json").write_text("{invalid", encoding="utf-8")
+
+    backups = CloudflareWebSetup(config.root)._rollback_previews()
+
+    assert [backup["preview_id"] for backup in backups] == [retained]
+    with pytest.raises(TunnelError) as invalid:
+        manager._read(corrupted)
+    assert invalid.value.code == "invalid_preview"
 
 
 def test_inspection_preflight_does_not_repeat_dns_or_tunnel_listing(recovery):

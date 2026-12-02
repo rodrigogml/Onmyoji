@@ -104,7 +104,11 @@ e as [permissões do API Token para Tunnel e DNS](https://developers.cloudflare.
 | Histórico e resultados das operações do Tunnel | `state/daemon/services/cloudflare-tunnel/operations.json` |
 | Versões gerenciadas do executável | `state/daemon/services/cloudflare-tunnel/bin/versions/` |
 | Checkpoints da migração | `configs/daemon/services/cloudflare-tunnel/migration.json` |
-| Prévias e backups de recuperação remota | `configs/daemon/services/cloudflare-tunnel/publication-recovery/<preview_id>.json` |
+| Prévias e backups de recuperação remota | `state/daemon/services/cloudflare-tunnel/publication-recovery/<preview_id>.json` |
+
+Os backups antigos em `configs/daemon/services/cloudflare-tunnel/publication-recovery/`
+continuam disponíveis para leitura. Se o mesmo identificador existir em `state/`,
+a recuperação usa essa cópia. As novas prévias e transições são gravadas em `state/`.
 
 O Gateway usa inicialmente `127.0.0.1:39390`. Sua porta é configurável e entra
 em vigor após reinício. Mini Apps mantém o HTTPS local, normalmente em `39391`.

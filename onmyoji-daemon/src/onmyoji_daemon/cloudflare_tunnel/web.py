@@ -29,6 +29,7 @@ from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runt
 from .installation_paths import ensure_cloudflared_outside_configs
 from .management.catalog import CloudflareManagementCatalog, alias, dns_name, field
 from .management.remote import ManagementCloudflareClient
+from .recovery import publication_backup_files
 from .web_miniapps import miniapps_bind, miniapps_status
 
 
@@ -438,10 +439,7 @@ class CloudflareWebSetup:
 
     def _rollback_previews(self) -> list[dict[str, str]]:
         backups = []
-        directory = self.configuration.path.parent / "publication-recovery"
-        for path in sorted(directory.glob("*.json"), key=lambda value: value.name, reverse=True):
-            if not ID.fullmatch(path.stem) or path.is_symlink():
-                continue
+        for path in publication_backup_files(self.configuration):
             try:
                 if path.stat().st_size > 1024 * 1024:
                     continue

@@ -555,10 +555,14 @@ class SystemSetupTests(unittest.TestCase):
             (project / "setupDaemon.py").write_text("", encoding="utf-8")
             manifest = root / "configs" / "daemon" / "daemon.toml"; manifest.parent.mkdir(parents=True); manifest.write_text("", encoding="utf-8")
             directory = manifest.parent / "services" / "cloudflare-tunnel" / "publication-recovery"; directory.mkdir(parents=True)
-            for identifier, state in (("a" * 32, "applied"), ("b" * 32, "failed"), ("c" * 32, "prepared"), ("d" * 32, "rolled_back")):
+            for identifier, state in (("a" * 32, "failed"), ("c" * 32, "prepared"), ("d" * 32, "applied")):
                 (directory / (identifier + ".json")).write_text(json.dumps({"state": state}), encoding="utf-8")
             (directory / ("e" * 32 + ".json")).write_text("{invalid", encoding="utf-8")
             (directory / "invalid-name.json").write_text('{"state":"applied"}', encoding="utf-8")
+            current = root / "state/daemon/services/cloudflare-tunnel/publication-recovery"
+            current.mkdir(parents=True)
+            for identifier, state in (("a" * 32, "applied"), ("b" * 32, "failed"), ("d" * 32, "rolled_back")):
+                (current / f"{identifier}.json").write_text(json.dumps({"state": state}), encoding="utf-8")
             answers = iter(["p", "9", "2", "s", "x", "x"])
             completed = subprocess.CompletedProcess([], 0, stdout='{"state":"running"}', stderr="")
             output = io.StringIO()

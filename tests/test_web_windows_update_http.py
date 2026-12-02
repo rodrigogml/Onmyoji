@@ -549,11 +549,58 @@ def test_retries_failed_local_push_without_creating_a_second_commit(local_previe
     assert "update:publish-local" in forms
 
 
-def test_local_publication_blocks_private_paths_even_when_added_to_the_index(local_preview):
+@pytest.mark.parametrize("publish", [False, True], ids=["local-commit", "instance-origin"])
+def test_local_review_accepts_instance_configs_already_committed_and_new(local_preview, publish):
+    root, _, target, web, fields, _, _, _ = local_preview
+    origin = add_shikigami_origin(root) if publish else None
+    historical = "configs/daemon/service.json"
+    catalog = "configs/daemon/services/cloudflare-management/catalog.json"
+    new_config = "configs/shikigami/skills.toml"
+    ignored = "configs/web-ui/admin-auth.json"
+    (root / ".gitignore").write_text("/configs/web-ui/\n/state/\n/tmp/\n", encoding="utf-8")
+    (root / ".gitattributes").write_text(f"{new_config} merge=shikigami-upstream\n", encoding="utf-8")
+    for relative, contents in ((historical, '{"service":"fixture"}'), (catalog, '{"revision":0}')):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding="utf-8")
+    git(root, "add", ".gitignore", ".gitattributes", historical, catalog, "configs/onmyoji-system.toml")
+    git(root, "commit", "-qm", "Configuração histórica da instância")
+    before = git(root, "rev-parse", "HEAD")
+    if origin is not None:
+        git(origin, "fetch", str(root), "refs/heads/main:refs/heads/main")
+        git(root, "update-ref", "refs/remotes/upstream/main", f"{target}^")
+
+    (root / catalog).write_text('{"revision":1}', encoding="utf-8")
+    (root / new_config).parent.mkdir(parents=True)
+    (root / new_config).write_text("enabled = true\n", encoding="utf-8")
+    page = web(check=not publish)
+    assert set(UpdateChanges(page).rows) == {catalog, new_config}
+    if publish:
+        assert 'data-update-guide-stage="current"' in page
+        payload = fields(page, "update:publish-local")
+    else:
+        payload = fields(page, "update:preserve-local") | {"preservation": "commit"}
+
+    status, result = web(payload, ajax=True)
+    assert status == 200 and result["ok"], result.get("message")
+    commit = git(root, "rev-parse", "HEAD")
+    assert git(root, "rev-parse", "HEAD^") == before
+    assert git(root, "show", f"{commit}:{catalog}") == '{"revision":1}'
+    assert git(root, "show", f"{commit}:{historical}") == '{"service":"fixture"}'
+    assert git(root, "show", f"{commit}:{new_config}") == "enabled = true"
+    assert (root / ignored).is_file()
+    assert not git(root, "ls-files", "--", ignored)
+    assert git(root.parent / "upstream", "rev-parse", "HEAD") == target
+    if origin is not None:
+        assert git(origin, "rev-parse", "refs/heads/main") == commit
+
+
+def test_local_publication_blocks_private_paths_outside_configs(local_preview):
     root, initial, _, web, fields, _, _, _ = local_preview
     origin = add_shikigami_origin(root)
-    protected = "configs/web-ui/admin-auth.json"
-    git(root, "add", "--force", "--", protected)
+    protected = "auth.json"
+    (root / protected).write_text("{}", encoding="utf-8")
+    git(root, "add", "--", protected)
     page = web()
     assert "Arquivos com alterações locais: 1" in page
     assert "update:publish-local" not in UpdateForms(page).forms
