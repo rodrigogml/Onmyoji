@@ -52,6 +52,21 @@ BROWSER_ACTIONS = r"""
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride',
         {width, height, deviceScaleFactor: 1, mobile: false});
     const catalogue = "document.querySelector('[data-chat]').dataset.chatPanel === 'threads'";
+    const checkMobileBack = async (name, draft) => {
+        const url = await evaluate('location.href');
+        await evaluate('history.back()');
+        await waitFor(catalogue, 'Voltar do navegador deve abrir a lista móvel de conversas.');
+        if (await evaluate('location.href') !== url) throw Error('Voltar do chat saiu da página.');
+        await evaluate('history.forward()');
+        await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages'", 'Avançar deve reabrir a conversa.');
+        if (!await evaluate(`document.querySelector('[data-chat-input]').value === ${JSON.stringify(draft)}`)) throw Error('Voltar perdeu o rascunho.');
+        await click('[data-chat-show="threads"]');
+        await waitFor(catalogue, 'O botão da conversa deve voltar à mesma lista.');
+        await pick(name);
+        await evaluate('history.back()');
+        await waitFor(catalogue, 'Voltar deve continuar funcionando após reabrir a conversa.');
+        await pick(name);
+    };
     const rowToggle = name => `${row(name)}?.closest('[data-chat-item]').querySelector('[data-chat-thread-menu-toggle]')`;
     const rowMenu = async name => {
         await waitFor(`${rowToggle(name)}?.matches(':enabled')`, 'A conversa não tem menu disponível na lista.');
@@ -143,6 +158,7 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     if (!await evaluate("!document.querySelector('.chat-thread-subtitle') && document.documentElement.scrollWidth <= innerWidth")) throw Error('O título manteve subtítulo ou o chat móvel excedeu a largura.');
     await checkTitle();
     await typeDraft('Rascunho preservado');
+    await checkMobileBack('Primeira', 'Rascunho preservado');
     await checkCatalogueMenu('Primeira', 'Conversa secundária', 'Rascunho preservado', async name => {
         const id = await evaluate(`${row(name)}.dataset.chatThread`);
         await evaluate(`(() => {
@@ -244,6 +260,7 @@ DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.activeElement.matches('[data-chat-conversation-menu]')", 'Fechar os arquivos da prévia não devolveu o foco ao botão de menu.');
     await checkTitle();
     await typeDraft('Rascunho local');
+    await checkMobileBack('Prévia do portal', 'Rascunho local');
     await checkCatalogueMenu('Prévia do portal', 'Gateway e integrações', 'Rascunho local', async name => {
         await rowAction(name, 'files');
         await waitFor(`document.querySelector('[data-chat]').dataset.chatPanel === 'files'

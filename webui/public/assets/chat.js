@@ -1,5 +1,6 @@
 import { bindCodeCopy, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindChatNavigation } from './chat-navigation.js';
 import { notifyChat } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindThreadContextMenu } from './chat-menu.js';
 
@@ -35,6 +36,7 @@ export function initializeChat(chat) {
 
     const resizeComposer = bindComposerSize(input);
     const media = window.matchMedia('(max-width: 820px)');
+    const navigatePanel = bindChatNavigation(chat, media, showPanel);
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
     const groups = new Map([...chat.querySelectorAll('[data-chat-group]')].map((group) => [group.dataset.chatGroup, group]));
     const sampleFiles = chat.querySelector('[data-chat-files]');
@@ -152,6 +154,7 @@ export function initializeChat(chat) {
 
     function showPanel(panel, focus = true) {
         if (!regions.has(panel)) return;
+        if (navigatePanel(panel)) return;
         closeConversationMenu();
         closeThreadContextMenu();
         chat.dataset.chatPanel = panel;

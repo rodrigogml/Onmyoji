@@ -1,5 +1,6 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
@@ -53,6 +54,7 @@ export function initializeChat(chat) {
     const renameSave = chat.querySelector('[data-chat-rename-save]');
     const renameCancel = chat.querySelector('[data-chat-rename-cancel]');
     const media = matchMedia('(max-width: 820px)');
+    const navigatePanel = bindChatNavigation(chat, media, showPanel);
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
     const states = {
@@ -307,6 +309,7 @@ export function initializeChat(chat) {
     }
 
     function showPanel(panel, focus = true) {
+        if (navigatePanel(panel)) return;
         closeConversationMenu();
         closeThreadContextMenu();
         if (media.matches && chat.dataset.chatPanel === 'messages' && panel !== 'messages') saveAnchor();

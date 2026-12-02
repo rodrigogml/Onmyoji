@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 LAYOUT_VERSION = 3
-SETUP_VERSION = "2026.12.02.2"
+SETUP_VERSION = "2026.12.02.4"
 
 
 class StateLayoutError(RuntimeError):
