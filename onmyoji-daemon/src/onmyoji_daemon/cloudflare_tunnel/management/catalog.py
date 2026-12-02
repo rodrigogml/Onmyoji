@@ -1,6 +1,7 @@
 """Catálogo local de Cloudflare com referências ao cofre e revisão de escrita."""
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import ipaddress
 import json
@@ -214,8 +215,8 @@ class CloudflareManagementCatalog:
         return ports
 
     @contextmanager
-    def transaction(self, revision: int | None = None):
-        """Grava uma revisão por vez e conserva o arquivo ao ocorrer validação ou falha."""
+    def transaction(self, revision: int | None = None, *, after_commit: Callable[[], None] | None = None):
+        """Grava uma revisão por vez e permite concluir efeitos posteriores sob o mesmo lock."""
         try:
             with initial_installation_lock(self.root, filename="cloudflare-management.lock"):
                 state = self.read()
@@ -226,6 +227,8 @@ class CloudflareManagementCatalog:
                 if json.dumps(state, ensure_ascii=False, sort_keys=True) != before:
                     state["revision"] += 1
                     write_local_json(self.root, self.path, state)
+                    if after_commit is not None:
+                        after_commit()
         except InitialSetupError as error:
             raise TunnelError("operation_in_progress", "Outra alteração Cloudflare está em andamento.") from error
         except OSError as error:
@@ -276,6 +279,32 @@ class CloudflareManagementCatalog:
             _, entry = self._save_account(state, {"account_id": previous["account_id"], **params})
             state["accounts"][key] = entry
         return key
+
+    def require_account_removable(self, state: dict[str, Any], key: str) -> dict[str, Any]:
+        """Retorna uma conta local sem recursos que dependam dela no catálogo."""
+        account = self.require(state, "accounts", key)
+        zones = {zone for zone, item in state["zones"].items() if item.get("account") == key}
+        tunnels = any(item.get("account") == key for item in state["tunnels"].values())
+        dependencies = []
+        if zones:
+            dependencies.append("zonas")
+            if any(item.get("catalog_zone_alias") in zones for item in self._gateway_settings()):
+                dependencies.append("publicação integrada")
+        if tunnels:
+            dependencies.append("túneis")
+        if dependencies:
+            raise TunnelError("account_in_use", "A conta ainda está vinculada a " + ", ".join(dependencies) + ". Remova os vínculos antes de excluí-la.")
+        return account
+
+    def other_credential_references(self, state: dict[str, Any], key: str) -> Iterator[tuple[str, str]]:
+        """Enumera referências de outras contas, zonas e publicações atuais ou legadas."""
+        for group in ("accounts", "zones"):
+            for entry_key, item in state[group].items():
+                if group != "accounts" or entry_key != key:
+                    yield item.get("credential_profile", ""), item.get("credential_entry_path", "")
+        for item in self._gateway_settings():
+            for prefix in ("", "dns_"):
+                yield item.get(prefix + "credential_profile", ""), item.get(prefix + "credential_entry_path", "")
 
     @staticmethod
     def assert_new_account_alias(state: dict[str, Any], params: dict[str, Any]) -> str:

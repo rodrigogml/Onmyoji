@@ -235,7 +235,9 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                 tab.tabIndex = tab === selected ? 0 : -1;
             }
             for (const panel of group.querySelectorAll('[data-portal-panel]')) {
-                panel.hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
+                const hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
+                if (hidden) panel.querySelector('dialog[data-cloudflare-account-dialog][open]')?.close();
+                panel.hidden = hidden;
             }
         }
         showRenderedNotifications(main, action, passive);
@@ -251,20 +253,20 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         if (pending) void submit(pending, null);
     }
 
-    function accountRegistrationOpen() {
+    function accountDialogOpen() {
         return main.querySelector('dialog[data-cloudflare-account-dialog][open]') !== null;
     }
 
     function schedulePoll() {
         clearTimeout(pollTimer);
-        if (document.hidden || running || navigation || accountRegistrationOpen()) return;
+        if (document.hidden || running || navigation || accountDialogOpen()) return;
         const form = [...document.querySelectorAll(`${formSelector}[data-portal-poll]`)]
             .find((candidate) => !candidate.parentElement.closest('[hidden]') && (pollFailures.get(pollIdentifier(candidate)) ?? 0) < 3);
         if (form) pollTimer = setTimeout(() => submit(form, null, true), 1600);
     }
 
     async function submit(form, submitter, automatic = false) {
-        if (!form.isConnected || form.getAttribute('aria-busy') === 'true' || (automatic && accountRegistrationOpen())) return;
+        if (!form.isConnected || form.getAttribute('aria-busy') === 'true' || (automatic && accountDialogOpen())) return;
         if (running) {
             if (!automatic) notify({ kind: 'info', text: 'Aguarde a consulta em andamento.' }, { dialog: form.closest('dialog'), key: 'busy' });
             return;
@@ -290,7 +292,8 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
-        const accountSave = accountRegistration && action === 'cloudflare:save_account';
+        const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));
+        const accountMutation = accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action);
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const feedback = {
             dialog, toFocus: trigger, passive: automatic,
@@ -315,7 +318,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentSection() === section;
-            if (automatic && accountRegistrationOpen() && reply.fragments?.includes('cloudflare-contas')) return;
+            if (automatic && accountDialogOpen() && reply.fragments?.includes('cloudflare-contas')) return;
             if (accountRegistration && dialog.open && staysInSection) {
                 if (action === 'cloudflare:validate_account_keepass' && reply.accountKeepass) {
                     const accepted = form.dispatchEvent(new CustomEvent('cloudflare:account-keepass-validated', {
@@ -330,20 +333,22 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                     form.dispatchEvent(new CustomEvent('cloudflare:account-keepass-rejected', { detail: reply.errorCode }));
                 }
             }
-            if (accountSave && dialog.open && staysInSection && reply.accountConfirmation) {
+            if (accountRegistration && action === 'cloudflare:save_account' && dialog.open && staysInSection && reply.accountConfirmation) {
                 notify(null, feedback);
                 form.dispatchEvent(new CustomEvent('cloudflare:account-pretest-failed', { detail: reply.accountConfirmation }));
                 reportedActions.delete(feedback.key);
                 return;
             }
-            const accountSaved = accountSave && reply.ok;
-            const closeReview = accountSaved || (worktreeUpdate && reply.markup);
+            const accountUpdated = accountMutation && reply.ok;
+            const closeReview = accountUpdated || (worktreeUpdate && reply.markup);
+            const openerId = accountUpdated && dialog.open && staysInSection
+                ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
                 notify(null, feedback);
                 dialog.close();
             }
             if (reply.markup && staysInSection) {
-                if (accountRegistration && !reply.ok && dialog.open) {
+                if (accountDialogForm && !closeReview && dialog.open) {
                     // Renova a revisão sem remontar o formulário aberto nem perder o rascunho.
                     const next = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById(form.id);
                     const revision = next?.elements?.namedItem('revision')?.value;
@@ -351,6 +356,11 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
                 } else {
                     applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined, automatic);
                 }
+            }
+            if (openerId) {
+                const focus = document.getElementById(openerId) ?? document.getElementById('cloudflare-include-account');
+                focus?.focus({ preventScroll: true });
+                if (focus) feedback.toFocus = focus;
             }
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);

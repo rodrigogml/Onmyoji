@@ -147,7 +147,8 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
 function submitCloudflare(string $root, string $section, string $action, array $form, ?array &$results): array
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
-    $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
+    $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
+        'save_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
         'rollback_publication'];
@@ -157,6 +158,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
     $accountReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];
     $accountCredentials = ['account_id', 'credential_mode', 'keepass_ticket', 'api_token'];
+    $savedAccountReference = ['credential_profile', 'credential_entry_path'];
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
@@ -165,6 +167,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'operation_status' => ['operation_id'],
         'validate_account_keepass' => ['revision', ...$accountReference],
         'save_account', 'test_account_credentials' => ['revision', ...$accountReference, ...$accountCredentials],
+        'test_saved_account' => ['revision', 'alias', ...$savedAccountReference],
+        'delete_account' => ['revision', 'alias'],
         'save_zone' => ['revision', 'alias', 'account', 'zone_id', 'domain', 'credential_profile', 'credential_entry_path'],
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
@@ -179,6 +183,9 @@ function submitCloudflare(string $root, string $section, string $action, array $
     };
     $input = [];
     foreach ($fields as $name) {
+        if ($action === 'test_saved_account' && in_array($name, $savedAccountReference, true) && !array_key_exists($name, $form)) {
+            continue;
+        }
         $value = $form[$name] ?? '';
         if (!is_string($value) || strlen($value) > 4096 || preg_match('/[\x00-\x1f\x7f]/', $value)) {
             throw new RuntimeException('Dados Cloudflare inválidos.');
@@ -203,7 +210,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
             $input[$name] = trim($value);
         }
     }
-    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'preview_route', 'operation_status', 'validate_account_keepass', 'test_account_credentials'], true)) {
+    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels',
+        'preview_route', 'operation_status', 'validate_account_keepass', 'test_account_credentials', 'test_saved_account'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
         }
@@ -211,6 +219,13 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
     if ($action === 'miniapps_bind' && ($form['register_hostname'] ?? null) === '1') {
         $input['register_hostname'] = true;
+    }
+    if ($action === 'delete_account') {
+        $deleteKeePass = $form['delete_keepass'] ?? '0';
+        if (!in_array($deleteKeePass, ['0', '1'], true)) {
+            throw new RuntimeException('Opção de exclusão do KeePass inválida.');
+        }
+        $input['delete_keepass'] = $deleteKeePass === '1';
     }
 
     $results ??= [];
@@ -259,20 +274,34 @@ function submitCloudflare(string $root, string $section, string $action, array $
             'accountKeepass' => ['ticket' => $ticket, 'alias' => $alias, 'entryPath' => $entryPath,
                 'hasValues' => $hasValues, 'canReuse' => $canReuse]];
     }
-    if ($action === 'test_account_credentials') {
+    if (in_array($action, ['test_account_credentials', 'test_saved_account'], true)) {
         if (($response['authenticated'] ?? false) !== true) {
             throw new RuntimeException('A Cloudflare não confirmou o acesso a esta conta.');
         }
         return ['action' => $action, 'kind' => 'success', 'text' => 'A Cloudflare confirmou o acesso a esta conta.'];
     }
-    if ($action === 'save_account' && isset($input['credential_mode'])) {
+    if ($action === 'save_account') {
         if (($response['saved'] ?? false) !== true) {
-            throw new RuntimeException('O catálogo Cloudflare não confirmou o cadastro da conta.');
+            throw new RuntimeException('O catálogo Cloudflare não confirmou que a conta foi salva.');
         }
         if (($response['verified'] ?? null) === false) {
             return ['action' => $action, 'kind' => 'warning', 'text' => 'Conta Cloudflare salva sem acesso validado.'];
         }
         return ['action' => $action, ...cloudflareCompletion($action, [])];
+    }
+    if ($action === 'delete_account') {
+        if (($response['deleted'] ?? false) !== true) {
+            throw new RuntimeException('O catálogo Cloudflare não confirmou a exclusão da conta.');
+        }
+        $entryRemoved = ($response['keepass_deleted'] ?? false) === true;
+        $text = $entryRemoved ? 'Conta Cloudflare e entrada KeePass excluídas.' : 'Conta Cloudflare excluída.';
+        if (isset($response['keepass_error'])) {
+            $reason = $response['keepass_error']['message'] ?? null;
+            $detail = is_string($reason) && strlen($reason) <= 800 && !preg_match('/[\x00-\x1f\x7f]/', $reason) ? ' ' . $reason : '';
+            return ['action' => $action, 'kind' => 'warning',
+                'text' => $text . ($entryRemoved ? '' : ' Verifique o resultado da remoção no KeePass.') . $detail];
+        }
+        return ['action' => $action, 'kind' => 'success', 'text' => $text];
     }
     if ($action === 'apply_route') {
         $response['requested_preview_id'] = $input['preview_id'];

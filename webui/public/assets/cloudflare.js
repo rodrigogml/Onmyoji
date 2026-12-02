@@ -249,6 +249,7 @@ import { showPortalNotification } from './portal-notifications.js';
         }
         const registration = dialog.querySelector(registrationSelector);
         if (registration) updateRegistration(registration);
+        dialog.querySelector('form[data-cloudflare-account-dialog-action]')?.reset();
         dialogTriggers.set(dialog, trigger);
         trigger.focus({ preventScroll: true });
         dialog.showModal();
@@ -270,6 +271,7 @@ import { showPortalNotification } from './portal-notifications.js';
     }, true);
 
     document.addEventListener('close', (event) => {
+        if (event.target instanceof HTMLDialogElement && event.target.open) return;
         const trigger = dialogTriggers.get(event.target);
         if (trigger?.isConnected) trigger.focus({ preventScroll: true });
         dialogTriggers.delete(event.target);

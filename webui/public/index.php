@@ -208,7 +208,7 @@ if ($method === 'POST' && $requestError === null) {
         if (isset($outcome['accountKeepass'])) {
             $portalResponse['accountKeepass'] = $outcome['accountKeepass'];
         }
-        if ($revisionConflict && in_array($operation, ['validate_account_keepass', 'test_account_credentials'], true)) {
+        if ($revisionConflict && in_array($operation, ['validate_account_keepass', 'test_account_credentials', 'test_saved_account'], true)) {
             $portalResponse['fragments'] = ['cloudflare-contas', 'cloudflare-tuneis'];
         }
         if ($settingsAction) {

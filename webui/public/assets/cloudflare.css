@@ -178,6 +178,62 @@
     grid-column: 1 / -1;
 }
 
+.cloudflare-account-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: start;
+}
+
+.cloudflare-account-table :is(th, td) {
+    padding: 0.5rem clamp(0.95rem, 1.65vw, 1.65rem);
+    border-top: 1px solid var(--border);
+}
+
+.cloudflare-account-table thead {
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+.cloudflare-account-table tr > :last-child {
+    text-align: end;
+}
+
+.cloudflare-account-table tbody th {
+    overflow-wrap: anywhere;
+    font-weight: 620;
+}
+
+.cloudflare-account-row-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.4rem;
+}
+
+.cloudflare-account-icon-button {
+    display: inline-grid;
+    place-items: center;
+    width: 2.75rem;
+    min-width: 2.75rem;
+    padding: 0;
+}
+
+.cloudflare-account-icon-button svg {
+    display: block;
+    width: 1.2rem;
+    height: 1.2rem;
+}
+
+.cloudflare-danger-button {
+    border-color: var(--danger-border);
+    background: var(--danger-subtle);
+    color: var(--danger-text);
+}
+
+.cloudflare-danger-button:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--danger-border);
+    background: var(--danger-hover);
+}
+
 .cloudflare-account-add {
     border-top: 1px solid var(--border);
 }

@@ -31,13 +31,19 @@ active_file = directory / 'active-version'
 catalog_file = directory / 'accounts.json'
 active = active_file.read_text(encoding='utf-8') if active_file.exists() else '2026.10.0'
 hostname = 'apps.exemplo.test'
-accounts = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else []
+catalog = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else {'revision': 3, 'accounts': []}
+accounts = catalog['accounts']
+revision = catalog['revision']
 account_entry_path = 'Shikigami/Serviço/Cloudflare:Conta:{alias}'
 fixture_api_token = 'browser-fixture-cloudflare-0123456789abcdef'
 fixture_keepass_ticket = '1893456000.' + 'd' * 64 + '.' + 'e' * 64
 paths = {version: str(directory / version / 'cloudflared.exe') for version in ('2026.9.1', '2026.10.0', '2026.11.0')}
+def write_accounts():
+    catalog['revision'] += 1
+    catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
+
 if action == 'status':
-    management = {'revision': 3 + len(accounts), 'gateway': {'hostname': hostname, 'reserved': True},
+    management = {'revision': revision, 'gateway': {'hostname': hostname, 'reserved': True},
                   'accounts': accounts}
     if accounts:
         management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
@@ -67,8 +73,35 @@ elif action == 'install_binary':
     assert data['confirm'] is True
     time.sleep(1)
     result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
+elif action in {'test_saved_account', 'delete_account'} or action == 'save_account' and 'credential_mode' not in data:
+    assert data['revision'] == revision and not data.get('account_id') and not data.get('api_token')
+    record = next(account for account in accounts if account['alias'] == data['alias'])
+    if action == 'test_saved_account':
+        assert 'confirm' not in data
+        if 'credential_profile' in data or 'credential_entry_path' in data:
+            assert data['credential_profile'] == 'local' and data['credential_entry_path'] == 'Equipe/Cloudflare:Atualizada'
+        result = {'authenticated': True, 'token_status': 'active'}
+    elif action == 'save_account':
+        assert data['confirm'] is True and record['alias'] == 'equipe-validada'
+        assert data['credential_profile'] == 'local'
+        if data['credential_entry_path'] == 'Equipe/Cloudflare:Indisponível':
+            print(json.dumps({'ok': False, 'error': {'code': 'invalid_entry_path', 'message': 'Entrada de teste indisponível.'}}))
+            raise SystemExit
+        assert data['credential_entry_path'] == 'Equipe/Cloudflare:Atualizada'
+        record.update({key: data[key] for key in ('credential_profile', 'credential_entry_path')})
+        write_accounts()
+        result = {'saved': True, 'revision': catalog['revision']}
+    else:
+        assert data['confirm'] is True
+        if record['alias'] == 'equipe-nova':
+            print(json.dumps({'ok': False, 'error': {'code': 'account_in_use', 'message': 'A conta de teste está em uso.'}}))
+            raise SystemExit
+        assert data['delete_keepass'] is (record['alias'] == 'equipe-validada')
+        accounts.remove(record)
+        write_accounts()
+        result = {'deleted': True, 'keepass_deleted': data['delete_keepass'], 'revision': catalog['revision']}
 elif action in {'validate_account_keepass', 'test_account_credentials', 'save_account'}:
-    assert data['revision'] == 3 + len(accounts)
+    assert data['revision'] == revision
     assert len(bytes.fromhex(data['confirmation_key'])) == 32
     assert data['credential_profile'] == 'equipe'
     occupied = data['alias'] in {'equipe-nova', 'equipe-do-cofre'}
@@ -104,7 +137,7 @@ elif action in {'validate_account_keepass', 'test_account_credentials', 'save_ac
             raise SystemExit
         result = {'alias': data['alias'], 'account_id': account_id, 'authenticated': True, 'token_status': 'active'}
     else:
-        assert data['confirm'] is True and data['revision'] == 3 + len(accounts)
+        assert data['confirm'] is True
         key = bytes.fromhex(data.pop('confirmation_key'))
         submitted_ticket = data.pop('confirmation_ticket', '')
         if not verified:
@@ -117,7 +150,7 @@ elif action in {'validate_account_keepass', 'test_account_credentials', 'save_ac
                 print(json.dumps({'ok': False, 'error': error}))
                 raise SystemExit
         accounts.append(account)
-        catalog_file.write_text(json.dumps(accounts), encoding='utf-8')
+        write_accounts()
         result = {'alias': data['alias'], 'account_id': account_id, 'saved': True, 'verified': verified}
 elif action == 'operation_status':
     identifier = data['operation_id']
@@ -149,6 +182,7 @@ PORTAL_CHECK = r"""
     const binaryRequests = new Map([['cloudflare:use_binary', 0], ['cloudflare:install_binary', 0]]);
     const accountSaves = [];
     const keepassRequests = [];
+    const accountActions = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
@@ -160,6 +194,9 @@ PORTAL_CHECK = r"""
         if (action === 'cloudflare:save_account') accountSaves.push(fields.has('confirmation_ticket'));
         if (['cloudflare:validate_account_keepass', 'cloudflare:test_account_credentials', 'cloudflare:save_account'].includes(action)) {
             keepassRequests.push([action, fields.get('credential_mode'), fields.has('account_id'), fields.has('api_token')]);
+        }
+        if (action === 'cloudflare:delete_account' || action === 'cloudflare:test_saved_account') {
+            accountActions.push([action, fields.get('alias'), fields.get('delete_keepass'), fields.get('credential_entry_path')]);
         }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
@@ -646,6 +683,102 @@ PORTAL_CHECK = r"""
             .some(([, mode, hasId, hasToken]) => mode || hasId || hasToken)) {
         throw new Error('Validar ou usar o KeePass enviou valores de credencial ao servidor.');
     }
+
+    const savedAccess = 'A Cloudflare confirmou o acesso a esta conta.';
+    const editTrigger = '#cloudflare-edit-account-equipe-validada';
+    const editDialog = '#cloudflare-edit-account-dialog-equipe-validada';
+    const editForm = '#cloudflare-edit-account-form-equipe-validada';
+    const editNotices = editDialog + '[open] [data-portal-notifications]';
+    const editCancel = editDialog + ' [data-portal-close-dialog]';
+    const editTest = editDialog + ' button[value="cloudflare:test_saved_account"]';
+    const editSave = editDialog + ' button[value="cloudflare:save_account"]';
+    await click('#cloudflare-test-account-equipe-validada');
+    await waitFor(hasNotification('success', savedAccess), 'Testar na linha não confirmou o acesso à conta salva.');
+
+    await click(editTrigger);
+    await waitFor(`document.querySelector('${editDialog}[open]')`, 'Editar na linha não abriu o diálogo.');
+    await evaluate(`window.editAccountForm = document.querySelector('${editForm}');
+        window.setEditedEntry = value => {
+            const field = editAccountForm.elements.credential_entry_path;
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+        };
+        setEditedEntry('Equipe/Cloudflare:Rascunho')`);
+    await click(editCancel);
+    await waitFor(`!document.querySelector('${editDialog}[open]') && document.activeElement.id === '${editTrigger.slice(1)}'`,
+        'Cancelar a edição não devolveu o foco ao ícone.');
+    await click(editTrigger);
+    if (!await evaluate(`editAccountForm.elements.credential_entry_path.value === 'Shikigami/Serviço/Cloudflare:Conta:equipe-validada'`)) {
+        throw new Error('Reabrir a edição preservou o rascunho que foi cancelado.');
+    }
+    await evaluate(`editAccountForm.elements.credential_profile.value = 'local'; setEditedEntry('Equipe/Cloudflare:Indisponível')`);
+    await click(editSave);
+    await waitFor(hasNotification('error', 'Entrada de teste indisponível.', editNotices), 'Salvar com erro fechou o diálogo ou deixou de informar a falha.');
+    if (!await evaluate(`editAccountForm.isConnected && editAccountForm.elements.credential_entry_path.value === 'Equipe/Cloudflare:Indisponível'`)) {
+        throw new Error('A falha de salvamento descartou o rascunho de edição.');
+    }
+    await evaluate(`setEditedEntry('Equipe/Cloudflare:Atualizada')`);
+    await click(editTest);
+    await waitFor(hasNotification('success', savedAccess, editNotices), 'Testar na edição não mostrou o acesso dentro do diálogo.');
+    if (!await evaluate(`editAccountForm.isConnected && editAccountForm.elements.credential_entry_path.value === 'Equipe/Cloudflare:Atualizada'`)) {
+        throw new Error('O teste de acesso desmontou os campos em edição.');
+    }
+    await click(editSave);
+    await waitFor(`!document.querySelector('${editDialog}[open]') && document.activeElement.id === '${editTrigger.slice(1)}'
+        && document.querySelector('${editForm}').elements.credential_entry_path.value === 'Equipe/Cloudflare:Atualizada'`,
+        'Salvar não atualizou o cadastro nem voltou o foco ao ícone Editar.');
+
+    const deleteDialog = alias => '#cloudflare-delete-account-dialog-' + alias;
+    const deleteButton = alias => deleteDialog(alias) + ' button[type=submit]:not([data-portal-close-dialog])';
+    const deleteKeePass = alias => '#cloudflare-delete-account-keepass-' + alias;
+    const openDelete = async alias => {
+        await click('#cloudflare-delete-account-' + alias);
+        await waitFor(`document.querySelector('${deleteDialog(alias)}[open]')`, 'O ícone Excluir não abriu a confirmação.');
+        if (await evaluate(`document.querySelector('${deleteKeePass(alias)}').checked`)) {
+            throw new Error('A exclusão da entrada KeePass não deve começar selecionada.');
+        }
+    };
+    await openDelete('equipe-do-cofre');
+    await click(deleteKeePass('equipe-do-cofre'));
+    await click(deleteDialog('equipe-do-cofre') + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${deleteDialog('equipe-do-cofre')}[open]')
+        && document.activeElement.id === 'cloudflare-delete-account-equipe-do-cofre'`, 'Cancelar a exclusão não devolveu o foco à linha.');
+    if (accountActions.some(([action]) => action === 'cloudflare:delete_account')) {
+        throw new Error('Cancelar a exclusão enviou uma solicitação ao servidor.');
+    }
+
+    await openDelete('equipe-nova');
+    await click(deleteButton('equipe-nova'));
+    await waitFor(hasNotification('error', 'A conta de teste está em uso.', deleteDialog('equipe-nova') + '[open] [data-portal-notifications]'),
+        'O bloqueio da exclusão não manteve o erro na confirmação.');
+    await click(deleteDialog('equipe-nova') + ' [data-portal-close-dialog]');
+
+    await openDelete('equipe-do-cofre');
+    await click(deleteButton('equipe-do-cofre'));
+    await waitFor(`!document.querySelector('#cloudflare-account-record-equipe-do-cofre')
+        && document.activeElement.id === 'cloudflare-include-account'`, 'Excluir a conta não atualizou a lista e o foco.');
+
+    await openDelete('equipe-validada');
+    await click(deleteKeePass('equipe-validada'));
+    await click(deleteButton('equipe-validada'));
+    await waitFor(`!document.querySelector('#cloudflare-account-record-equipe-validada') && window.testPageInstance === 'portal'`,
+        'Excluir a conta e a entrada KeePass recarregou o portal ou não atualizou a lista.');
+    if (JSON.stringify(accountActions) !== JSON.stringify([
+        ['cloudflare:test_saved_account', 'equipe-validada', null, null],
+        ['cloudflare:test_saved_account', 'equipe-validada', null, 'Equipe/Cloudflare:Atualizada'],
+        ['cloudflare:delete_account', 'equipe-nova', null, null],
+        ['cloudflare:delete_account', 'equipe-do-cofre', null, null],
+        ['cloudflare:delete_account', 'equipe-validada', '1', null],
+    ])) throw new Error('As ações da conta não transmitiram as referências e as confirmações esperadas.');
+
+    await click('#cloudflare-tab-tuneis');
+    await click('#cloudflare-tab-contas');
+    await click('#cloudflare-edit-account-equipe-nova');
+    await waitFor(`document.querySelector('#cloudflare-edit-account-dialog-equipe-nova[open]')`, 'A conta que permaneceu não abriu para edição.');
+    await evaluate('history.back()');
+    await waitFor(`new URLSearchParams(location.search).get('tab') === 'tuneis'
+        && !document.querySelector('#cloudflare-edit-account-dialog-equipe-nova[open]')`,
+        'Voltar pelo histórico deixou um diálogo da aba Contas aberto.');
     await click('#cloudflare-tab-tuneis');
     if (await evaluate(tunnelError)) throw new Error('A atualização dos fragmentos reapresentou o aviso de túnel dispensado.');
 

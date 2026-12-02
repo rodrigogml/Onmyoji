@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from ..instance import identity
 from ..mcp.configuration import McpConfiguration, McpConfigurationError
-from ..mcp.credentials import CredentialError, KeePassLogin
+from ..mcp.credentials import CredentialError, KeePassEntryRemoval, KeePassLogin
 from ..publication_diagnostics import diagnose
 from ..rpc import RpcError, call
 from ..setup_initial import InitialSetupError, initial_installation_lock, load_system
@@ -27,7 +27,7 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import CloudflareManagementCatalog
+from .management.catalog import CloudflareManagementCatalog, alias
 from .management.remote import ManagementCloudflareClient
 from .web_miniapps import miniapps_bind, miniapps_status
 
@@ -78,10 +78,12 @@ ACTIONS = {
     "save_account": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirm", "confirmation_key", "confirmation_ticket"),
     "test_account_credentials": (*CATALOG_FIELDS["save_account"], *ACCOUNT_CREDENTIAL_FIELDS, "revision", "confirmation_key"),
     "validate_account_keepass": (*ACCOUNT_REFERENCE_FIELDS, "revision", "confirmation_key"),
+    "test_saved_account": ("alias", "revision", "credential_profile", "credential_entry_path"),
+    "delete_account": ("alias", "revision", "confirm", "delete_keepass"),
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "validate_account_keepass",
-                                 "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status"}
+                                 "test_saved_account", "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
 MAX_BINARY = 256 * 1024 * 1024
@@ -774,13 +776,16 @@ class CloudflareWebSetup:
         messages = {
             "profile_not_found": "O perfil KeePass selecionado não existe na configuração da instância.",
             "vault_not_found": "O cofre associado ao perfil KeePass não foi encontrado.",
+            "vault_unavailable": "Não foi possível acessar o arquivo do cofre KeePass.",
             "secret_not_found": "A entrada KeePass selecionada não contém um API Token no campo Senha.",
+            "entry_not_unique": "Há mais de uma entrada KeePass com esse caminho ou título. Use um caminho de entrada único.",
             "auth_unavailable": "Não foi possível obter a senha mestra no provedor configurado para o KeePass.",
             "keepass_error": "O KeePassXC recusou o acesso ao cofre. Confira o perfil, o arquivo e a senha mestra configurados.",
             "cli_not_found": "O keepassxc-cli não foi encontrado. Confira a configuração do KeePass da instância.",
             "timeout": "O KeePass excedeu o tempo limite ao acessar o cofre.",
             "vault_busy": "Outra integração está atualizando o cofre KeePass. Tente novamente.",
             "vault_write_failed": "Não foi possível gravar a credencial no cofre KeePass.",
+            "vault_permissions": "Não foi possível confirmar as permissões do KeePass após alterar o cofre.",
         }
         if error.code in messages:
             return TunnelError(error.code, messages[error.code])
@@ -926,6 +931,85 @@ class CloudflareWebSetup:
         token_status = self._verify_account(entry, token)
         return {"alias": entry["alias"], "authenticated": True, "token_status": token_status}
 
+    def _test_saved_account(self, payload: dict[str, Any]) -> dict[str, Any]:
+        catalog = CloudflareManagementCatalog(self.root)
+        state = self._account_catalog_state(catalog, payload)
+        key = alias(payload, "alias")
+        account = catalog.require(state, "accounts", key)
+        reference = CloudflareManagementCatalog.credential_reference(
+            payload if {"credential_profile", "credential_entry_path"}.intersection(payload) else account,
+        )
+        try:
+            token = self.configuration.credentials.resolve(reference["credential_profile"], reference["credential_entry_path"], "password")
+        except CredentialError as error:
+            raise self._account_vault_error(error) from None
+        if not self._account_token_valid(token):
+            raise TunnelError("invalid_api_token", "A senha da entrada KeePass precisa conter um API Token Cloudflare válido.")
+        status = self._verify_account(account, token)
+        return {"alias": key, "authenticated": True, "token_status": status}
+
+    def _assert_account_entry_unused(self, catalog: CloudflareManagementCatalog, state: dict[str, Any], key: str, profile: str,
+                                     removal: KeePassEntryRemoval) -> None:
+        try:
+            profiles = McpConfiguration(self.root).cloudflare().get("profiles", {})
+            if not isinstance(profiles, dict) or any(not isinstance(item, dict) for item in profiles.values()):
+                raise McpConfigurationError("Configure os perfis do MCP Cloudflare.")
+        except McpConfigurationError:
+            raise TunnelError("keepass_reference_unverified", "Não foi possível verificar as referências ao KeePass nos perfis do MCP Cloudflare.") from None
+        references = [*catalog.other_credential_references(state, key),
+                      *((item.get("credential_profile", ""), item.get("credential_entry_path", "")) for item in profiles.values())]
+        selected = removal.entry_path.lstrip("/")
+        title = selected.rpartition("/")[2]
+        credentials = self.configuration.credentials
+        for other_profile, entry in references:
+            if not other_profile or not isinstance(entry, str):
+                continue
+            path = entry.strip()
+            if path.removeprefix("/") != selected and ("/" in path or path != title):
+                continue
+            try:
+                shares_database = other_profile == profile or credentials.database_path(other_profile) == removal.database
+            except CredentialError:
+                raise TunnelError("keepass_reference_unverified", "Não foi possível verificar se outro perfil usa a mesma entrada KeePass.") from None
+            if shares_database:
+                raise TunnelError("keepass_entry_in_use", "Outra conta, zona, publicação ou perfil MCP usa essa entrada KeePass. Desmarque a exclusão da entrada para remover apenas a conta.")
+
+    def _delete_account(self, payload: dict[str, Any]) -> dict[str, Any]:
+        revision = payload.get("revision")
+        delete_keepass = payload.get("delete_keepass", False)
+        if type(revision) is not int or revision < 0 or type(delete_keepass) is not bool:
+            raise TunnelError("invalid_arguments", "Confira a revisão e a opção de exclusão da conta.")
+        catalog = CloudflareManagementCatalog(self.root)
+        key = alias(payload, "alias")
+        credentials = self.configuration.credentials
+        removal = None
+        result: dict[str, Any] = {"alias": key, "deleted": True, "keepass_deleted": False}
+
+        def remove_keepass_entry() -> None:
+            if removal is None or not removal.entry_path:
+                return
+            try:
+                self._assert_account_entry_unused(catalog, state, key, profile, removal)
+                result["keepass_deleted"] = credentials.remove_entry(profile, removal)
+            except (CredentialError, TunnelError) as error:
+                sanitized = self._account_vault_error(error) if isinstance(error, CredentialError) else error
+                if isinstance(error, CredentialError) and error.code == "vault_permissions":
+                    result["keepass_deleted"] = True
+                result["keepass_error"] = {"code": sanitized.code, "message": str(sanitized)}
+
+        with catalog.transaction(revision, after_commit=remove_keepass_entry if delete_keepass else None) as state:
+            account = catalog.require_account_removable(state, key)
+            if delete_keepass:
+                profile, path = account["credential_profile"], account["credential_entry_path"]
+                try:
+                    removal = credentials.prepare_entry_removal(profile, path)
+                except CredentialError as error:
+                    raise self._account_vault_error(error) from None
+                if removal.entry_path:
+                    self._assert_account_entry_unused(catalog, state, key, profile, removal)
+            del state["accounts"][key]
+        return result
+
     def _save_new_account(self, payload: dict[str, Any], revision: int) -> dict[str, Any]:
         catalog = CloudflareManagementCatalog(self.root)
         credential_saved = False
@@ -995,6 +1079,10 @@ class CloudflareWebSetup:
             return self._validate_account_keepass(payload)
         if action == "test_account_credentials":
             return self._test_account(payload)
+        if action == "test_saved_account":
+            return self._test_saved_account(payload)
+        if action == "delete_account":
+            return self._delete_account(payload)
         if action in CATALOG_FIELDS:
             return self._save_catalog(action, payload)
         if action in MANAGEMENT_ACTIONS:

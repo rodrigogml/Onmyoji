@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 from dataclasses import dataclass
+import hashlib
 import hmac
 import importlib.util
 import json
@@ -41,6 +42,15 @@ class KeePassLogin:
     password: str = ""
 
 
+@dataclass(frozen=True)
+class KeePassEntryRemoval:
+    """Localiza a entrada exata em uma versão do KDBX criptografado."""
+
+    database: Path
+    entry_path: str
+    fingerprint: bytes
+
+
 def mcp_credentials_path(onmyoji_root: Path) -> Path:
     """Retorna o único local da configuração privada de credenciais MCP."""
     return onmyoji_root.resolve() / "configs" / "mcp" / "credentials.toml"
@@ -54,10 +64,10 @@ def _normalize_entry_path(value: str) -> str:
     return value.replace("\\", "/").strip("/")
 
 
-def _is_allowed_entry(entry_path: str, roots: list[str]) -> bool:
+def _is_allowed_entry(entry_path: str, roots: list[str], *, literal: bool = False) -> bool:
     if not roots:
         return True
-    entry = _normalize_entry_path(entry_path)
+    entry = entry_path.strip("/") if literal else _normalize_entry_path(entry_path)
     return any(entry == _normalize_entry_path(root) or entry.startswith(_normalize_entry_path(root) + "/") for root in roots)
 
 
@@ -209,6 +219,74 @@ class KeePassCredentialResolver:
             return self._login(vault, defaults, requested_entry, password, Path(database).resolve())
         finally:
             del password
+
+    def database_path(self, profile_name: str) -> Path:
+        """Identifica o KDBX compartilhado por perfis sem abrir suas credenciais."""
+        profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
+        defaults, _, vault = self._settings(profile_id)
+        _, database, _ = self._command_settings(vault, defaults)
+        return Path(database).resolve()
+
+    def prepare_entry_removal(self, profile_name: str, entry_path: str) -> KeePassEntryRemoval:
+        """Resolve a entrada para exclusão, recusando título ambíguo ou cofre alterado."""
+        profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
+        requested = _require_string(entry_path, "invalid_entry", "Entrada de credencial inválida.")
+        defaults, profile, vault = self._settings(profile_id)
+        self._require_allowed_entry(profile, requested, literal=True)
+        _, path, _ = self._command_settings(vault, defaults)
+        database = Path(path).resolve()
+        fingerprint = self._database_fingerprint(database)
+        password = self._master_password(profile)
+        try:
+            paths = self._entry_paths(vault, defaults, password)
+        finally:
+            del password
+        if self._database_fingerprint(database) != fingerprint:
+            raise CredentialError("entry_changed", "O cofre KeePass mudou desde a validação.")
+        normalized = requested.removeprefix("/")
+        matches = [path for path in paths if (path.rpartition("/")[2] if "/" not in requested else path) == normalized]
+        if len(matches) > 1:
+            raise CredentialError("entry_not_unique", "Mais de uma entrada KeePass corresponde ao caminho informado.")
+        selected = "/" + matches[0] if matches else ""
+        if selected:
+            self._require_allowed_entry(profile, selected, literal=True)
+        return KeePassEntryRemoval(database, selected, fingerprint)
+
+    def remove_entry(self, profile_name: str, expected: KeePassEntryRemoval) -> bool:
+        """Remove a entrada preparada sob o lock do cofre, sem alterar outra versão do KDBX."""
+        from .encrypted import database_lock
+
+        if not expected.entry_path:
+            return False
+        profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
+        defaults, profile, vault = self._settings(profile_id)
+        self._require_allowed_entry(profile, expected.entry_path, literal=True)
+        _, path, _ = self._command_settings(vault, defaults)
+        database = Path(path).resolve()
+        if database != expected.database:
+            raise CredentialError("entry_changed", "O cofre KeePass mudou desde a validação.")
+        password = self._master_password(profile)
+        try:
+            with database_lock(database):
+                if self._database_fingerprint(database) != expected.fingerprint:
+                    raise CredentialError("entry_changed", "O cofre KeePass mudou desde a validação.")
+                self._run_write_command(vault, defaults, ["rm", "-q", "--", "__DATABASE__", expected.entry_path],
+                                        password, modified_database=True)
+            return True
+        except OSError as error:
+            raise CredentialError("vault_write_failed", "Não foi possível bloquear o cofre para excluir a entrada.") from error
+        finally:
+            del password
+
+    @staticmethod
+    def _database_fingerprint(database: Path) -> bytes:
+        try:
+            with database.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").digest()
+        except FileNotFoundError as error:
+            raise CredentialError("vault_not_found", "O cofre KeePass não foi encontrado.") from error
+        except OSError as error:
+            raise CredentialError("vault_unavailable", "Não foi possível consultar o arquivo do cofre KeePass.") from error
 
     def save_password_with_username(self, profile_name: str, entry_path: str, username: str, token: str, *,
                                     expected: KeePassLogin | None = None, replace: bool = False) -> None:
@@ -417,11 +495,11 @@ class KeePassCredentialResolver:
             raise CredentialError("vault_write_failed", "Não foi possível persistir o consentimento no runtime MCP.")
 
     @staticmethod
-    def _require_allowed_entry(profile: dict[str, Any], entry_path: str) -> None:
+    def _require_allowed_entry(profile: dict[str, Any], entry_path: str, *, literal: bool = False) -> None:
         roots = profile.get("allowed_entry_roots", [])
         if not isinstance(roots, list) or not all(isinstance(item, str) and item.strip() for item in roots):
             raise CredentialError("invalid_config", "Raízes permitidas do perfil são inválidas.")
-        if not _is_allowed_entry(entry_path, roots):
+        if not _is_allowed_entry(entry_path, roots, literal=literal):
             raise CredentialError("entry_denied", "Entrada de credencial não permitida para este perfil.")
 
     def _master_password(self, profile: dict[str, Any]) -> str:
@@ -555,9 +633,13 @@ class KeePassCredentialResolver:
 
     @classmethod
     def _entry_exists(cls, vault: dict[str, Any], defaults: dict[str, Any], entry_path: str, password: str) -> bool:
-        output = cls._run_write_command(vault, defaults, ["ls", "-q", "-R", "-f", "__DATABASE__"], password)
         normalized = _normalize_entry_path(entry_path)
-        return any(_normalize_entry_path(line.rstrip("/")) == normalized and not line.endswith("/") for line in output.splitlines())
+        return any(_normalize_entry_path(path) == normalized for path in cls._entry_paths(vault, defaults, password))
+
+    @classmethod
+    def _entry_paths(cls, vault: dict[str, Any], defaults: dict[str, Any], password: str) -> list[str]:
+        output = cls._run_write_command(vault, defaults, ["ls", "-q", "-R", "-f", "__DATABASE__"], password)
+        return [line for line in output.splitlines() if line and not line.endswith("/")]
 
     @classmethod
     def _list_totp(cls, vault: dict[str, Any], defaults: dict[str, Any], password: str) -> list[str]:

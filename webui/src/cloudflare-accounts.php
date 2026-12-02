@@ -33,16 +33,15 @@ $renderVaultReference = static function (array $record, string $purpose) use ($v
     <p class="cloudflare-help"><?= $escape($purpose) ?></p>
 <?php };
 
-$renderProfile = static function (string $kind, array $record = []) use (
+$renderZone = static function (array $record = []) use (
     $accountsUrl, $catalogRevision, $accounts, $vaultProfiles, $renderVaultReference, $cloudflareForm, $escape
 ): void {
-    $isZone = $kind === 'zone';
     $alias = $record['alias'] ?? '';
-    $canSave = $catalogRevision !== '' && $vaultProfiles !== [] && (!$isZone || $accounts !== []);
+    $canSave = $catalogRevision !== '' && $vaultProfiles !== [] && $accounts !== [];
     ?>
-    <form class="cloudflare-action-form" id="cloudflare-<?= $escape($kind . '-' . ($alias === '' ? 'new' : 'edit-' . rawurlencode($alias))) ?>"
+    <form class="cloudflare-action-form" id="cloudflare-zone-<?= $escape($alias === '' ? 'new' : 'edit-' . rawurlencode($alias)) ?>"
           method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
-        <?php $cloudflareForm($isZone ? 'save_zone' : 'save_account', $catalogRevision); ?>
+        <?php $cloudflareForm('save_zone', $catalogRevision); ?>
         <input type="hidden" name="confirm" value="1">
         <div class="form-fields cloudflare-fields">
             <label class="cloudflare-field">
@@ -54,46 +53,38 @@ $renderProfile = static function (string $kind, array $record = []) use (
                     <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false">
                 <?php endif; ?>
             </label>
-            <?php if ($isZone) : ?>
-                <label class="cloudflare-field">
-                    <span>Conta</span>
-                    <select name="account" required>
-                        <option value="" disabled<?= empty($record['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
-                        <?php foreach ($accounts as $account) : ?>
-                            <option value="<?= $escape($account['alias']) ?>"<?= ($record['account'] ?? '') === $account['alias'] ? ' selected' : '' ?>><?= $escape($account['alias']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </label>
-                <label class="cloudflare-field">
-                    <span>Domínio</span>
-                    <input name="domain" value="<?= $escape($record['domain'] ?? '') ?>" placeholder="exemplo.com.br" required maxlength="253" autocomplete="off" spellcheck="false">
-                </label>
-            <?php endif; ?>
             <label class="cloudflare-field">
-                <span><?= $isZone ? 'Zone ID' : 'Account ID' ?></span>
-                <?php if ($isZone) : ?>
-                    <input name="zone_id" value="<?= $escape($record['zone_id'] ?? '') ?>" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
-                <?php else : ?>
-                    <input value="••••••••" disabled>
-                <?php endif; ?>
+                <span>Conta</span>
+                <select name="account" required>
+                    <option value="" disabled<?= empty($record['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
+                    <?php foreach ($accounts as $account) : ?>
+                        <option value="<?= $escape($account['alias']) ?>"<?= ($record['account'] ?? '') === $account['alias'] ? ' selected' : '' ?>><?= $escape($account['alias']) ?></option>
+                    <?php endforeach; ?>
+                </select>
             </label>
-            <?php $renderVaultReference($record, $isZone
-                ? 'Use a entrada do API Token com acesso de leitura da zona e permissões DNS na zona cadastrada.'
-                : 'Use a entrada do API Token com permissão de Cloudflare Tunnel para esta conta.'); ?>
+            <label class="cloudflare-field">
+                <span>Domínio</span>
+                <input name="domain" value="<?= $escape($record['domain'] ?? '') ?>" placeholder="exemplo.com.br" required maxlength="253" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="cloudflare-field">
+                <span>Zone ID</span>
+                <input name="zone_id" value="<?= $escape($record['zone_id'] ?? '') ?>" required maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
+            </label>
+            <?php $renderVaultReference($record, 'Use a entrada do API Token com acesso de leitura da zona e permissões DNS na zona cadastrada.'); ?>
             <?php if (!empty($record['gateway_only'])) : ?>
                 <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
             <?php endif; ?>
         </div>
         <footer class="form-footer">
-            <button class="primary-button" type="submit"<?= $canSave ? '' : ' disabled' ?>><?= $isZone ? 'Salvar zona' : 'Salvar conta' ?></button>
+            <button class="primary-button" type="submit"<?= $canSave ? '' : ' disabled' ?>>Salvar zona</button>
         </footer>
     </form>
 <?php };
 
-$testAccess = static function (string $kind, string $alias) use ($accountsUrl, $catalogRevision, $cloudflareForm, $daemonRunning, $escape): void { ?>
+$testZoneAccess = static function (string $alias) use ($accountsUrl, $catalogRevision, $cloudflareForm, $daemonRunning, $escape): void { ?>
     <form class="form-footer" method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
         <?php $cloudflareForm('diagnose_access', $catalogRevision); ?>
-        <input type="hidden" name="<?= $escape($kind) ?>" value="<?= $escape($alias) ?>">
+        <input type="hidden" name="zone" value="<?= $escape($alias) ?>">
         <button class="primary-button cloudflare-secondary-button" type="submit"
                 aria-label="Testar acesso a <?= $escape($alias) ?>"<?= $daemonRunning ? '' : ' disabled' ?>>Testar acesso</button>
     </form>
@@ -118,13 +109,45 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
             </a>
         </p>
     </div>
-    <?php foreach ($accounts as $account) : ?>
-        <details class="cloudflare-record" id="cloudflare-account-record-<?= $escape(rawurlencode($account['alias'])) ?>">
-            <summary><?= $escape($account['alias']) ?></summary>
-            <?php $renderProfile('account', $account); ?>
-            <?php $testAccess('account', $account['alias']); ?>
-        </details>
-    <?php endforeach; ?>
+    <?php if ($accounts !== []) : ?>
+        <table class="cloudflare-account-table" aria-labelledby="cloudflare-accounts-title">
+            <thead>
+                <tr><th scope="col">Alias</th><th scope="col">Ações</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($accounts as $account) : ?>
+                    <?php $accountKey = $escape(rawurlencode($account['alias'])); ?>
+                    <tr id="cloudflare-account-record-<?= $accountKey ?>">
+                        <th scope="row"><?= $escape($account['alias']) ?></th>
+                        <td>
+                            <div class="cloudflare-account-row-actions">
+                                <button class="primary-button cloudflare-secondary-button cloudflare-account-icon-button" type="button"
+                                        id="cloudflare-edit-account-<?= $accountKey ?>" aria-haspopup="dialog"
+                                        aria-controls="cloudflare-edit-account-dialog-<?= $accountKey ?>"
+                                        data-cloudflare-open-dialog="cloudflare-edit-account-dialog-<?= $accountKey ?>"
+                                        title="Editar conta" aria-label="Editar conta <?= $escape($account['alias']) ?>"><?= $icon('edit') ?></button>
+                                <form method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
+                                    <?php $cloudflareForm('test_saved_account', $catalogRevision); ?>
+                                    <input type="hidden" name="alias" value="<?= $escape($account['alias']) ?>">
+                                    <button class="primary-button cloudflare-secondary-button cloudflare-account-icon-button" type="submit"
+                                            id="cloudflare-test-account-<?= $accountKey ?>" data-portal-busy-button
+                                            title="Testar acesso" aria-label="Testar acesso da conta <?= $escape($account['alias']) ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>>
+                                        <span><?= $icon('check') ?></span>
+                                        <span data-portal-busy-label aria-hidden="true"></span>
+                                    </button>
+                                </form>
+                                <button class="primary-button cloudflare-account-icon-button cloudflare-danger-button" type="button"
+                                        id="cloudflare-delete-account-<?= $accountKey ?>" aria-haspopup="dialog"
+                                        aria-controls="cloudflare-delete-account-dialog-<?= $accountKey ?>"
+                                        data-cloudflare-open-dialog="cloudflare-delete-account-dialog-<?= $accountKey ?>"
+                                        title="Excluir conta" aria-label="Excluir conta <?= $escape($account['alias']) ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>><?= $icon('delete') ?></button>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php endif; ?>
     <footer class="form-footer cloudflare-account-add">
         <h3>Nova conta</h3>
         <button class="primary-button" id="cloudflare-include-account" type="button" aria-haspopup="dialog"
@@ -132,6 +155,71 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
                 data-cloudflare-open-dialog="cloudflare-include-account-dialog"<?= $canIncludeAccount ? '' : ' disabled' ?>>Incluir conta</button>
     </footer>
 </section>
+
+<?php foreach ($accounts as $account) : ?>
+    <?php $accountKey = $escape(rawurlencode($account['alias'])); ?>
+    <dialog class="cloudflare-dialog" id="cloudflare-edit-account-dialog-<?= $accountKey ?>" data-portal-dialog data-cloudflare-account-dialog
+            aria-labelledby="cloudflare-edit-account-title-<?= $accountKey ?>">
+        <header class="panel-header">
+            <?= $icon('edit') ?>
+            <h2 id="cloudflare-edit-account-title-<?= $accountKey ?>">Editar conta</h2>
+        </header>
+        <div class="portal-dialog-body">
+            <form class="form-fields cloudflare-fields" id="cloudflare-edit-account-form-<?= $accountKey ?>" method="post"
+                  action="<?= $escape($accountsUrl) ?>" data-portal-form data-cloudflare-account-dialog-action>
+                <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                <input type="hidden" name="revision" value="<?= $escape($catalogRevision) ?>">
+                <input type="hidden" name="confirm" value="1">
+                <input type="hidden" name="alias" value="<?= $escape($account['alias']) ?>">
+                <label class="cloudflare-field">
+                    <span>Alias</span>
+                    <input value="<?= $escape($account['alias']) ?>" disabled>
+                </label>
+                <label class="cloudflare-field">
+                    <span>Account ID</span>
+                    <input value="••••••••" disabled>
+                </label>
+                <?php $renderVaultReference($account, 'Use a entrada do API Token com permissão de Cloudflare Tunnel para esta conta.'); ?>
+                <?php if (!empty($account['gateway_only'])) : ?>
+                    <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
+                <?php endif; ?>
+            </form>
+        </div>
+        <footer class="form-footer">
+            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
+            <button class="primary-button cloudflare-secondary-button" type="submit" form="cloudflare-edit-account-form-<?= $accountKey ?>"
+                    name="action" value="cloudflare:test_saved_account" data-portal-pending="Testando acesso à conta…"<?= $canIncludeAccount ? '' : ' disabled' ?>>Testar</button>
+            <button class="primary-button" type="submit" form="cloudflare-edit-account-form-<?= $accountKey ?>"
+                    name="action" value="cloudflare:save_account" data-portal-pending="Salvando conta Cloudflare…"<?= $canIncludeAccount ? '' : ' disabled' ?>>Salvar</button>
+        </footer>
+    </dialog>
+
+    <dialog class="cloudflare-dialog" id="cloudflare-delete-account-dialog-<?= $accountKey ?>" data-portal-dialog data-cloudflare-account-dialog
+            aria-labelledby="cloudflare-delete-account-title-<?= $accountKey ?>">
+        <header class="panel-header">
+            <?= $icon('delete') ?>
+            <h2 id="cloudflare-delete-account-title-<?= $accountKey ?>">Excluir conta</h2>
+        </header>
+        <div class="portal-dialog-body">
+            <form class="form-fields" id="cloudflare-delete-account-form-<?= $accountKey ?>" method="post" action="<?= $escape($accountsUrl) ?>"
+                  data-portal-form data-cloudflare-account-dialog-action>
+                <?php $cloudflareForm('delete_account', $catalogRevision); ?>
+                <input type="hidden" name="alias" value="<?= $escape($account['alias']) ?>">
+                <input type="hidden" name="confirm" value="1">
+                <p class="cloudflare-help">Excluir a conta <strong><?= $escape($account['alias']) ?></strong> do catálogo do Onmyōji?</p>
+                <label class="cloudflare-confirmation">
+                    <input id="cloudflare-delete-account-keepass-<?= $accountKey ?>" type="checkbox" name="delete_keepass" value="1">
+                    <span>Remover também a entrada do KeePass</span>
+                </label>
+            </form>
+        </div>
+        <footer class="form-footer">
+            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button class="primary-button cloudflare-danger-button" type="submit" form="cloudflare-delete-account-form-<?= $accountKey ?>"
+                    data-portal-pending="Excluindo conta Cloudflare…"<?= $catalogRevision === '' ? ' disabled' : '' ?>>Excluir conta</button>
+        </footer>
+    </dialog>
+<?php endforeach; ?>
 
 <dialog class="cloudflare-dialog" id="cloudflare-include-account-dialog" data-portal-dialog data-cloudflare-account-dialog
         aria-labelledby="cloudflare-include-account-title">
@@ -233,14 +321,14 @@ $testAccess = static function (string $kind, string $alias) use ($accountsUrl, $
     <?php else : ?>
         <details class="cloudflare-record" id="cloudflare-zone-add"<?= $zones === [] ? ' open' : '' ?>>
             <summary>Nova zona</summary>
-            <?php $renderProfile('zone'); ?>
+            <?php $renderZone(); ?>
         </details>
     <?php endif; ?>
     <?php foreach ($zones as $zone) : ?>
         <details class="cloudflare-record" id="cloudflare-zone-record-<?= $escape(rawurlencode($zone['alias'])) ?>">
             <summary><?= $escape($zone['domain']) ?> <small><?= $escape($zone['account']) ?></small></summary>
-            <?php $renderProfile('zone', $zone); ?>
-            <?php $testAccess('zone', $zone['alias']); ?>
+            <?php $renderZone($zone); ?>
+            <?php $testZoneAccess($zone['alias']); ?>
         </details>
     <?php endforeach; ?>
 </section>

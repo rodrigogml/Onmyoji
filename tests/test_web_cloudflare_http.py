@@ -36,6 +36,8 @@ assert sys.argv[1] == '--home'
 request_path = Path(sys.argv[2]) / 'tmp' / 'request.json'
 accounts_path = request_path.with_name('accounts.json')
 accounts = json.loads(accounts_path.read_text(encoding='utf-8')) if accounts_path.exists() else []
+revision_path = accounts_path.with_suffix('.revision')
+catalog_revision = int(revision_path.read_text()) if revision_path.exists() else 3 + len(accounts)
 action = sys.argv[3]
 data = json.load(sys.stdin)
 if action in {'status', 'miniapps_status'}:
@@ -43,7 +45,7 @@ if action in {'status', 'miniapps_status'}:
               'vault_profiles': ['local'],
               'install_directory': str(Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin'),
               'account_entry_path_template': 'Shikigami/Serviço/Cloudflare:Conta:{alias}',
-              'management': {'revision': 3 + len(accounts), 'accounts': accounts},
+              'management': {'revision': catalog_revision, 'accounts': accounts},
               'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
               'tunnel': {'configured': True, 'cloudflared_available': True}, 'daemon_running': True}
     state_path = request_path.with_name('miniapps-status.json' if action == 'miniapps_status' else 'status.json')
@@ -58,7 +60,7 @@ else:
         request['received_session_key'] = len(bytes.fromhex(key)) == 32 and key != 'f' * 64
     request_path.write_text(json.dumps({'action': action, 'data': request}), encoding='utf-8')
     if action == 'validate_account_keepass':
-        assert data['revision'] == 3 + len(accounts) and 'api_token' not in data and 'account_id' not in data
+        assert data['revision'] == catalog_revision and 'api_token' not in data and 'account_id' not in data
         plain = ''.join(c for c in unicodedata.normalize('NFKD', data['alias']) if not unicodedata.category(c).startswith('M'))
         alias = re.sub(r'[^a-z0-9]+', '-', plain.lower()).strip('-')
         entry_path = data['credential_entry_path'] or 'Shikigami/Serviço/Cloudflare:Conta:' + alias
@@ -67,7 +69,7 @@ else:
                   'keepass_ticket': '1893456000.' + 'd' * 64 + '.' + 'e' * 64,
                   'account_id': '4' * 32, 'api_token': 'value-that-must-never-reach-the-browser'}
     elif action in {'test_account_credentials', 'save_account'} and data.get('credential_mode'):
-        assert data['revision'] == 3 + len(accounts)
+        assert data['revision'] == catalog_revision
         assert data.pop('keepass_ticket') == '1893456000.' + 'd' * 64 + '.' + 'e' * 64
         if data['credential_mode'] == 'existing':
             assert 'account_id' not in data and 'api_token' not in data
@@ -75,7 +77,7 @@ else:
         if action == 'test_account_credentials':
             print(json.dumps({'ok': True, 'data': {'authenticated': True, 'account_id': data['account_id'], 'api_token': data['api_token']}}))
             raise SystemExit
-        assert data['confirm'] is True and data['revision'] == 3 + len(accounts)
+        assert data['confirm'] is True
         key = bytes.fromhex(data.pop('confirmation_key'))
         submitted_ticket = data.pop('confirmation_ticket', '')
         verified = data['api_token'] == 'fixture-cloudflare-token-0123456789abcdef'
@@ -91,10 +93,23 @@ else:
                 raise SystemExit
         accounts.append({key: data[key] for key in ('alias', 'account_id', 'credential_profile', 'credential_entry_path')})
         accounts_path.write_text(json.dumps(accounts), encoding='utf-8')
+        revision_path.write_text(str(catalog_revision + 1))
         result = {'alias': data['alias'], 'account_id': data['account_id'], 'saved': True, 'verified': verified}
     elif action == 'save_account':
         assert 'account_id' not in data and any(account['alias'] == data['alias'] for account in accounts)
         result = {'alias': data['alias'], 'revision': 4, 'saved': True}
+    elif action == 'test_saved_account':
+        assert data['revision'] == catalog_revision
+        account = next(account for account in accounts if account['alias'] == data['alias'])
+        result = {'authenticated': True, 'account_id': account['account_id'], 'api_token': 'value-that-must-never-reach-the-browser'}
+    elif action == 'delete_account':
+        assert data['confirm'] is True and data['revision'] == catalog_revision
+        assert type(data['delete_keepass']) is bool and any(account['alias'] == data['alias'] for account in accounts)
+        accounts_path.write_text(json.dumps([account for account in accounts if account['alias'] != data['alias']]), encoding='utf-8')
+        revision_path.write_text(str(catalog_revision + 1))
+        result = {'deleted': True, 'keepass_deleted': data['delete_keepass']}
+        if data['alias'] == 'ja-existe' and data['delete_keepass']:
+            result.update(keepass_deleted=False, keepass_error={'code': 'vault_busy', 'message': 'Outra integração está atualizando o cofre KeePass.'})
     elif action == 'inspect_publication':
         result = {'operation_id': 'b' * 32, 'operation': 'inspect-publication', 'state': 'running'}
     elif action == 'operation_status':
@@ -296,6 +311,42 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             edit = {key: value for key, value in fields.items() if key != "account_id"} | {"revision": "6"}
             with browser.open(account_url, urllib.parse.urlencode({**edit, "csrf": parser.token}).encode(), timeout=5) as response:
                 assert response.url.endswith("section=cloudflare&tab=contas")
+
+            test_saved = {"action": "cloudflare:test_saved_account", "alias": "ja-existe", "revision": "6"}
+            row_test = post_json(account_url, test_saved | {"account_id": VAULT_ACCOUNT_ID, "api_token": API_TOKEN})
+            assert row_test["ok"] and row_test["fragments"] == [] and not row_test.get("markup")
+            assert VAULT_ACCOUNT_ID not in json.dumps(row_test) and "value-that-must-never-reach-the-browser" not in json.dumps(row_test)
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "test_saved_account", "data": {"alias": "ja-existe", "revision": 6},
+            }
+            reference = {"credential_profile": "local", "credential_entry_path": "Akuma/Serviço/Cloudflare:Nova entrada"}
+            edit_test = post_json(account_url, test_saved | reference | {"confirm": "1"})
+            assert edit_test["ok"] and edit_test["fragments"] == []
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "test_saved_account", "data": {"alias": "ja-existe", "revision": 6, **reference},
+            }
+
+            deletion = {"action": "cloudflare:delete_account", "alias": "principal", "revision": "6"}
+            previous_request = request_path.read_bytes()
+            for malformed in (deletion, deletion | {"confirm": "1", "delete_keepass": "sim"}):
+                refused = post_json(account_url, malformed, expected_status=422)
+                assert not refused["ok"] and request_path.read_bytes() == previous_request
+
+            deleted = post_json(account_url, deletion | {"confirm": "1", **reference})
+            assert deleted["ok"] and deleted["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert deleted["message"] == {"kind": "success", "text": "Conta Cloudflare excluída."}
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "delete_account", "data": {"alias": "principal", "revision": 6, "confirm": True, "delete_keepass": False},
+            }
+            deleted_both = post_json(account_url, deletion | {"alias": "segunda-conta", "revision": "7", "confirm": "1", "delete_keepass": "1"})
+            assert deleted_both["message"] == {"kind": "success", "text": "Conta Cloudflare e entrada KeePass excluídas."}
+            assert json.loads(request_path.read_text(encoding="utf-8"))["data"]["delete_keepass"] is True
+
+            partial = post_json(account_url, deletion | {"alias": "ja-existe", "revision": "8", "confirm": "1", "delete_keepass": "1"})
+            assert partial["ok"] and partial["message"] == {"kind": "warning", "text": (
+                "Conta Cloudflare excluída. Verifique o resultado da remoção no KeePass. Outra integração está atualizando o cofre KeePass."
+            )}
+            assert json.loads(accounts_path.read_text(encoding="utf-8")) == []
 
             mini_apps = f"http://{address}/?section=mini-apps"
             for action in ("inspect_publication", "operation_status"):
