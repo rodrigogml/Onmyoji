@@ -117,6 +117,16 @@ USAGE_CHECK = r"""
     await command('Page.navigate', {url:base + '/?section=visao-geral'});
     await waitFor("window.usageRequests === 1 && document.querySelector('[data-codex-usage-retry]:not([hidden]):enabled')", 'O card não ofereceu nova tentativa.');
     if (!await evaluate(`(() => {
+        const heading = document.querySelector('[data-portal-view="visao-geral"] .workspace-header');
+        const dashboard = heading.querySelector(':scope > svg');
+        const codex = document.querySelector('[data-codex-usage] .panel-header > svg');
+        const arrow = document.querySelector('.codex-usage-shortcut > svg');
+        const daemon = document.querySelector('.summary-card .summary-icon');
+        return !heading.querySelector('.section-icon') && dashboard?.getBoundingClientRect().width >= 40
+            && codex.getBoundingClientRect().width >= 28 && codex.getBoundingClientRect().width > arrow.getBoundingClientRect().width
+            && parseFloat(getComputedStyle(daemon).borderLeftWidth) > 0;
+    })()`)) throw Error('Os ícones da Visão geral ou do Codex estão pequenos ou o Daemon perdeu a moldura.');
+    if (!await evaluate(`(() => {
         const header = document.querySelector('[data-codex-usage] .panel-header');
         const menuIcon = document.querySelector('#settings-drawer a[href="?section=codex"] svg');
         const title = header.querySelector('h2');
@@ -149,6 +159,9 @@ USAGE_CHECK = r"""
     await evaluate("document.querySelector('a.codex-usage-shortcut').click()");
     await waitFor("document.querySelector('[data-portal-view=codex] h1')?.textContent.trim() === 'Codex CLI'"
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
+    if (!await evaluate("Boolean(document.querySelector('[data-portal-view=codex] .workspace-header > .section-icon'))")) {
+        throw Error('O título do Codex CLI perdeu a moldura do ícone.');
+    }
 """
 
 

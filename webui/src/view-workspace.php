@@ -17,7 +17,11 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
 <div class="workspace-header">
-    <span class="section-icon"><?= $icon($current['icon']) ?></span>
+    <?php if ($section === 'visao-geral') : ?>
+        <?= $icon($current['icon']) ?>
+    <?php else : ?>
+        <span class="section-icon"><?= $icon($current['icon']) ?></span>
+    <?php endif; ?>
     <h1><?= $escape($current['label']) ?></h1>
     <?php if (!$enabled) : ?>
         <span class="planned-status"><?= $icon('clock') ?>Planejado</span>
