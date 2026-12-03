@@ -68,9 +68,9 @@ $sections = [
     'mini-apps' => ['label' => 'Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
-    'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'update'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Configurações', 'icon' => 'code'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Configurações', 'icon' => 'globe'],
+    'git' => ['label' => 'Atualização do sistema', 'group' => 'Configurações', 'icon' => 'update'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'visao-geral';
