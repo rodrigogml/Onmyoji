@@ -60,10 +60,8 @@ require __DIR__ . '/../src/portal.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
-    'codex' => ['label' => 'Codex CLI', 'group' => 'Instância', 'icon' => 'code'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Integrações', 'icon' => 'vault'],
-    'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Integrações', 'icon' => 'globe'],
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
     'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
@@ -71,6 +69,8 @@ $sections = [
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'git'],
+    'codex' => ['label' => 'Codex CLI', 'group' => 'Configurações', 'icon' => 'code'],
+    'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Configurações', 'icon' => 'globe'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'visao-geral';
