@@ -90,6 +90,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
                   id="<?= $escape('form-' . $guideAction['id'] . '-controls') ?>" method="post"
                   action="<?= $escape($sectionUrl('git')) ?>" data-portal-form data-update-worktree-form
                   data-portal-pending="<?= $escape(match ($guideStage) {
+                      'gitignore' => 'Sincronizando exclusões…',
                       'local' => 'Preservando alterações locais…',
                       'publish' => 'Enviando o commit ao origin…',
                       'merge' => 'Preparando a atualização…',

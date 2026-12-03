@@ -6,6 +6,8 @@ Os serviços são registrados pelo código, iniciados como subprocessos locais e
 
 Web e Telegram compartilham o armazenamento nativo do Codex em `state/sessions/codex/`. Ao arquivar uma conversa, o App Server move o arquivo da thread de `sessions/` para `archived_sessions/` dentro dessa mesma área de estado. Consulte a [configuração do Codex no setup](setup.md#configuração-e-manutenção) para o layout e a recuperação das definições.
 
+Na inicialização, o supervisor verifica as exclusões do `.gitignore` e procura arquivos operacionais rastreados pelo Git. As pendências aparecem em `state/daemon/runtime/logs/supervisor.log` e a inicialização prossegue normalmente. A sincronização do bloco é responsabilidade do [atualizador](setup.md#configuração-e-manutenção).
+
 O menu **Daemon > Publicação externa** administra os serviços `gateway` e
 `cloudflare-tunnel`, independentes de Mini Apps. Consulte a documentação de
 [publicação externa e migração](../onmyoji-daemon/docs/publicacao-externa.md).

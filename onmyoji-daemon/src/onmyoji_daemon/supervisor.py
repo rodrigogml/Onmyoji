@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import hashlib
+import logging
 from pathlib import Path
 import secrets
 import socket
@@ -15,6 +16,7 @@ import tomllib
 import uuid
 from typing import Any
 
+from .gitignore_policy import GitignorePolicyError, validate_gitignore
 from .registry import SERVICES, ServiceSpec
 from .rpc import RpcError, RpcServer, call, disconnected
 from .supervision.component.process_group import ServiceProcessGroup
@@ -383,6 +385,23 @@ class Supervisor:
             except (OSError, RpcError):
                 pass
 
+    def _report_gitignore_diagnostics(self) -> None:
+        """Registra o diagnóstico no log operacional do supervisor."""
+        try:
+            issues = validate_gitignore(self.onmyoji_root)
+        except GitignorePolicyError as error:
+            issues = (str(error),)
+        if not issues or self.stop_event.is_set():
+            return
+
+        timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        try:
+            with (self.log_root / "supervisor.log").open("a", encoding="utf-8") as output:
+                for issue in issues:
+                    output.write(f"{timestamp} [WARNING] {issue}\n")
+        except OSError:
+            logging.getLogger(__name__).warning("Não foi possível gravar o diagnóstico do .gitignore no log do supervisor.")
+
     def run_forever(self) -> None:
         """Atende RPC enquanto os serviços habilitados ainda estão inicializando.
 
@@ -402,6 +421,7 @@ class Supervisor:
                 self.stop_event.set()
 
         rpc_thread = threading.Thread(target=serve_rpc, name="onmyoji-rpc", daemon=True)
+        gitignore_thread = threading.Thread(target=self._report_gitignore_diagnostics, name="onmyoji-gitignore", daemon=True)
         recovery_thread = threading.Thread(target=self._recover_enabled_services, name="onmyoji-recovery", daemon=True)
         publication_thread = threading.Thread(target=self._reconcile_publications, name="onmyoji-publications", daemon=True)
         started_threads: list[threading.Thread] = []
@@ -412,6 +432,8 @@ class Supervisor:
             self._endpoint(); self._save_state()
             rpc_thread.start()
             started_threads.append(rpc_thread)
+            if not self.stop_event.is_set():
+                gitignore_thread.start()
             for name, service in self.services.items():
                 if self.stop_event.is_set():
                     break

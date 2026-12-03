@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 import threading
 
 import pytest
 
+from onmyoji_daemon import supervisor as supervisor_module
 from onmyoji_daemon.rpc import call
 from onmyoji_daemon.supervisor import Supervisor, endpoint
 
@@ -100,6 +103,122 @@ def test_shutdown_during_initialization_does_not_start_later_services(tmp_path, 
     assert started == ["telegram"]
     assert all(service.state == "stopped" for service in supervisor.services.values())
     assert not supervisor.endpoint_file.exists()
+
+
+@pytest.mark.parametrize(("scenario", "expected_warning"), [
+    ("missing_rule", "archived_sessions"),
+    ("missing_git", "Git"),
+    ("no_repository", None),
+])
+def test_startup_gitignore_diagnostic_preserves_files_and_rpc(tmp_path, monkeypatch, scenario, expected_warning):
+    """Registra falhas do Git sem atrasar o RPC ou alterar o repositório."""
+    ignore = tmp_path / ".gitignore"
+    original = b"/configs/\r\n/state/\r\n/tmp/\r\n"
+    ignore.write_bytes(original)
+    git_metadata = {}
+    if scenario != "no_repository":
+        git = shutil.which("git")
+        if not git:
+            pytest.skip("Git indisponível para preparar o repositório de teste.")
+        subprocess.run([git, "init", "-q"], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run([git, "add", "--", ".gitignore"], cwd=tmp_path, check=True, capture_output=True)
+        for name in ("HEAD", "config", "index"):
+            path = tmp_path / ".git" / name
+            git_metadata[path] = path.read_bytes()
+    if scenario == "missing_git":
+        monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+
+    supervisor = Supervisor(tmp_path)
+    checking = threading.Event()
+    continue_check = threading.Event()
+    reported = threading.Event()
+    failures = []
+    validate = supervisor_module.validate_gitignore
+    report = supervisor._report_gitignore_diagnostics
+
+    def wait_before_validation(root):
+        checking.set()
+        assert continue_check.wait(5)
+        return validate(root)
+
+    def report_then_signal():
+        try:
+            report()
+        finally:
+            reported.set()
+
+    def run():
+        try:
+            supervisor.run_forever()
+        except Exception as error:
+            failures.append(error)
+
+    monkeypatch.setattr(supervisor_module, "validate_gitignore", wait_before_validation)
+    monkeypatch.setattr(supervisor, "_report_gitignore_diagnostics", report_then_signal)
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        assert checking.wait(2)
+        address = endpoint(tmp_path)
+        assert call(*address, "ping", timeout=1)["state"] == "running"
+        assert not reported.is_set()
+
+        continue_check.set()
+        assert reported.wait(6)
+        assert call(*address, "ping", timeout=1)["state"] == "running"
+        log = supervisor.log_root / "supervisor.log"
+        if expected_warning is None:
+            assert not log.exists()
+        else:
+            diagnostic = log.read_text(encoding="utf-8")
+            assert "[WARNING]" in diagnostic
+            assert expected_warning in diagnostic
+        assert ignore.read_bytes() == original
+        assert all(path.read_bytes() == contents for path, contents in git_metadata.items())
+        assert call(*address, "shutdown", timeout=1) == {"state": "stopping"}
+    finally:
+        continue_check.set()
+        supervisor.stop_event.set()
+        thread.join(6)
+    assert not thread.is_alive()
+    assert failures == []
+
+
+def test_shutdown_does_not_wait_for_gitignore_diagnostic(tmp_path, monkeypatch):
+    """A parada do daemon independe da disponibilidade do Git."""
+    supervisor = Supervisor(tmp_path)
+    checking = threading.Event()
+    release = threading.Event()
+    reported = threading.Event()
+    report = supervisor._report_gitignore_diagnostics
+
+    def pending_validation(_root):
+        checking.set()
+        assert release.wait(5)
+        return ("Diagnóstico concluído depois de a parada ter sido solicitada.",)
+
+    def report_then_signal():
+        try:
+            report()
+        finally:
+            reported.set()
+
+    monkeypatch.setattr(supervisor_module, "validate_gitignore", pending_validation)
+    monkeypatch.setattr(supervisor, "_report_gitignore_diagnostics", report_then_signal)
+    thread = threading.Thread(target=supervisor.run_forever, daemon=True)
+    thread.start()
+    try:
+        assert checking.wait(2)
+        assert call(*endpoint(tmp_path), "shutdown", timeout=1) == {"state": "stopping"}
+        thread.join(2)
+        assert not thread.is_alive()
+        assert not reported.is_set()
+    finally:
+        supervisor.stop_event.set()
+        release.set()
+        reported.wait(3)
+        thread.join(3)
+    assert not (supervisor.log_root / "supervisor.log").exists()
 
 
 def test_rpc_failure_stops_supervisor_and_removes_runtime_markers(tmp_path, monkeypatch):

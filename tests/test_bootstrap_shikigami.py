@@ -49,6 +49,18 @@ class BootstrapShikigamiTests(unittest.TestCase):
             self.assertEqual((destination / "README.md").read_text(encoding="utf-8"), "# Tsuki")
             self.assertEqual((destination / ".gitignore").read_text(encoding="utf-8"), "cache")
 
+    def test_instance_template_seeds_the_managed_gitignore_with_local_rules(self) -> None:
+        from onmyoji_daemon.gitignore_policy import BEGIN, END, synchronize_gitignore
+
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary)
+            MODULE.copy_template(SCRIPT.parent / MODULE.TEMPLATE_DIRECTORY, destination,
+                                 {"{{SHIKIGAMI_NAME}}": "Tsuki", "{{SHIKIGAMI_ID}}": "tsuki"})
+            saved = (destination / ".gitignore").read_bytes()
+            self.assertIn(b"!/Tsuki-files/", saved.split(BEGIN)[0])
+            self.assertTrue(saved.rstrip().endswith(END))
+            self.assertFalse(synchronize_gitignore(destination, template=(SCRIPT.parent / MODULE.TEMPLATE_DIRECTORY / ".gitignore").read_bytes()))
+
     def test_initial_configuration_preserves_the_shikigami_name_for_setup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repository = Path(temporary)

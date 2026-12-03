@@ -28,6 +28,10 @@ if str(DAEMON_SOURCE) not in sys.path:
     sys.path.insert(0, str(DAEMON_SOURCE))
 from onmyoji_daemon.codex_execution import CodexExecutionError, CodexLaunch
 from onmyoji_daemon.codex_capabilities import CapabilitySet, load_profile_capability
+from onmyoji_daemon.gitignore_policy import (
+    DATABASE_PATTERNS, OPERATIONAL_PATHS, GitignorePolicyError, prepare_gitignore_update,
+    read_gitignore_template, synchronize_gitignore, validate_gitignore,
+)
 from onmyoji_daemon.shikigami_agents import ShikigamiAgentMaterializationError, ShikigamiAgentMaterializer
 from onmyoji_daemon.instance import telegram_configuration_path
 from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
@@ -536,15 +540,8 @@ DEFAULT_UPDATE_COMMIT_MESSAGE = "Configurações do Shikigami"
 
 
 def _update_configuration_pathspec() -> list[str]:
-    from onmyoji_daemon.codex_storage import NATIVE_PATHS
-
-    exclusions = (
-        *NATIVE_PATHS, "state", "tmp", "venv", "configs/codex-cli", "configs/web-runtime",
-        "configs/daemon/services/gateway/tls", "configs/mcp/secrets", "configs/web-ui/admin-auth.json",
-        "configs/web-ui/tls",
-    )
-    return ["--", ".", *(f":(top,exclude,icase,literal){path}" for path in exclusions),
-            ":(top,exclude,icase,glob)*.sqlite", ":(top,exclude,icase,glob)*.sqlite-*"]
+    return ["--", ".", *(f":(top,exclude,icase,literal){path}" for path in OPERATIONAL_PATHS),
+            *(f":(top,exclude,icase,glob){pattern}" for pattern in DATABASE_PATTERNS)]
 
 
 def _git_detail(completed: subprocess.CompletedProcess[str]) -> str:
@@ -769,6 +766,8 @@ def update_upstream(root: Path) -> None:
     """Atualiza somente upstream/main e preserva alterações locais escolhidas pelo operador."""
     flow_heading("Atualizar Onmyōji", "Incorpora a main do upstream à branch atual")
     stash_id = ""
+    gitignore_update = None
+    cancelled = False
     restart_daemon = False
     use_sudo = False
     try:
@@ -785,12 +784,22 @@ def update_upstream(root: Path) -> None:
             path = Path(_git_output(root, ["rev-parse", "--git-path", name]))
             if (path if path.is_absolute() else root / path).exists():
                 raise GitSetupError("Existe um rebase em andamento. Conclua ou aborte-o antes de atualizar.")
+        note("Buscando somente a branch main do upstream.")
+        _git(root, ["fetch", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"], timeout=180)
+        revision = _git_output(root, ["rev-parse", "--verify", "refs/remotes/upstream/main"])
+        template = read_gitignore_template(root, revision)
+        gitignore_update = prepare_gitignore_update(root, template=template)
+        if gitignore_update is not None:
+            gitignore_update.apply()
+            note("Exclusões operacionais sincronizadas no .gitignore local para revisão.")
+        for warning in validate_gitignore(root):
+            alert(warning)
         pathspec = _update_configuration_pathspec()
-        status_args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", *pathspec]
+        status_args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
         staged = ["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "--no-renames", "-z"]
         if _git(root, [*staged, "--"]).stdout != _git(root, [*staged, *pathspec]).stdout:
             raise GitSetupError("Há dados de execução já preparados no Git. Retire esses caminhos da área de preparação antes de atualizar.")
-        status = _git(root, status_args).stdout
+        status = _git(root, [*status_args, *pathspec]).stdout
         records = status.split("\0")
         paths = []
         index = 0
@@ -800,6 +809,7 @@ def update_upstream(root: Path) -> None:
                 index += 1
                 if index < len(records): paths.append(records[index])
             index += 1
+        reviewed = [f":(top,literal){path}" for path in paths]
         origin = bool(_git_remote_url(root, "origin"))
         choice = None
         publish = False
@@ -810,29 +820,35 @@ def update_upstream(root: Path) -> None:
                 alert("Um push pode publicar também commits locais anteriores ainda ausentes no origin.")
             options = (["Salvar em commit e publicar no origin"] if origin else []) + ["Salvar apenas em commit", "Guardar temporariamente em stash"]
             choice = flow_choice("Alterações locais", options, "Guardar temporariamente em stash")
-            if choice is None: note("Atualização cancelada; alterações locais preservadas."); return
+            if choice is None:
+                cancelled = True
+                note("Atualização cancelada; alterações locais preservadas.")
+                return
             publish = "publicar" in choice
-        note("Buscando somente a branch main do upstream.")
-        _git(root, ["fetch", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"], timeout=180)
         if choice and "commit" in choice.casefold():
             message = prompt(f"Mensagem do commit [{DEFAULT_UPDATE_COMMIT_MESSAGE}] (X = cancelar): ").strip()
-            if message.casefold() == "x": note("Atualização cancelada; alterações locais preservadas."); return
+            if message.casefold() == "x":
+                cancelled = True
+                note("Atualização cancelada; alterações locais preservadas.")
+                return
             message = message or DEFAULT_UPDATE_COMMIT_MESSAGE
-            _git(root, ["add", "-A", *pathspec])
+            _git(root, ["add", "-A", "--", *reviewed])
             _git(root, ["commit", "-m", message], timeout=180)
             if publish:
                 _git(root, ["push", "origin", f"HEAD:refs/heads/{branch}"], timeout=180)
                 result(True, "Commit publicado no origin.")
         elif choice:
             previous = _git(root, ["rev-parse", "--verify", "refs/stash"], allow_failure=True).stdout.strip()
-            _git(root, ["stash", "push", "--include-untracked", "--message", "onmyoji-update-temporario", *pathspec], timeout=180)
+            _git(root, ["stash", "push", "--include-untracked", "--message", "onmyoji-update-temporario", "--", *reviewed], timeout=180)
             stash_id = _git_output(root, ["rev-parse", "--verify", "refs/stash"])
             if stash_id == previous:
                 raise GitSetupError("O Git não criou um novo stash; as alterações locais permanecem no lugar.")
-            if _git(root, status_args).stdout:
+            # O stash pode restaurar um .gitignore anterior e tornar visíveis
+            # arquivos transitórios que não participaram da revisão inicial.
+            if _git(root, [*status_args, "--", *reviewed]).stdout:
                 raise GitSetupError(f"Há alterações que não puderam ser guardadas, possivelmente em submódulos. O stash {stash_id} foi preservado; restaure-o manualmente antes de continuar.")
         note("Mesclando upstream/main na branch atual.")
-        merged = _git(root, ["merge", "--no-edit", "upstream/main"], allow_failure=True, timeout=180)
+        merged = _git(root, ["merge", "--no-edit", revision], allow_failure=True, timeout=180)
         if merged.returncode:
             detail = _git_detail(merged) or "O merge não foi concluído."
             raise GitSetupError(detail + " Confira o estado do Git antes de resolver ou abortar um eventual merge." + (" O stash temporário foi preservado; restaure-o após concluir o merge." if stash_id else ""))
@@ -842,6 +858,7 @@ def update_upstream(root: Path) -> None:
             restored = _git(root, ["stash", "pop", "--index"], allow_failure=True, timeout=180)
             if restored.returncode:
                 raise GitSetupError((_git_detail(restored) or "Não foi possível restaurar o stash.") + f" Resolva os conflitos; o stash {stash_id} foi preservado.")
+        synchronize_gitignore(root, template=template)
         if publish:
             _git(root, ["push", "origin", f"HEAD:refs/heads/{branch}"], timeout=180)
         result(True, "Atualização do Onmyōji concluída" + (" e alterações locais restauradas." if stash_id else "."))
@@ -867,12 +884,19 @@ def update_upstream(root: Path) -> None:
             note("Reiniciando o setup atualizado para verificar versões e concluir migrações.")
             _restart_updated_setup(root, executable, restart_daemon=restart_daemon, use_sudo=use_sudo)
         note("Execute a versão atualizada do setup para concluir a verificação de layout.")
-    except GitSetupError as error:
+    except (GitSetupError, GitignorePolicyError) as error:
         result(False, str(error))
         if restart_daemon:
             note("O daemon permanece parado. Reexecute o setup com o Python configurado para concluir a migração e inicie-o no menu Daemon.")
         if stash_id:
             note(f"Stash temporário: {stash_id}. Confira seu estado antes de restaurá-lo ou removê-lo.")
+    finally:
+        if cancelled and gitignore_update is not None:
+            try:
+                if not gitignore_update.revert():
+                    alert("O .gitignore mudou durante a revisão. O arquivo atual foi preservado.")
+            except GitignorePolicyError as error:
+                alert(str(error))
 
 
 def push_git_origin(root: Path) -> tuple[bool, str]:

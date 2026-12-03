@@ -35,13 +35,56 @@
 !/configs/
 !/configs/**
 
-# Runtime legado e conta operacional
-/configs/codex-cli/
-/configs/web-runtime/
+# Apenas a configuração declarativa do painel é versionável por padrão.
 /configs/web-ui/*
 !/configs/web-ui/conversations.toml
+
+# BEGIN ONMYOJI MANAGED GITIGNORE
+# Estado da instância, runtime e arquivos transitórios
+/state/
+/tmp/
+/venv/
+
+# Armazenamento nativo em instalações anteriores
+/sessions/
+/archived_sessions/
+/agents/
+/cache/
+/generated_images/
+/log/
+/memories/
+/packages/
+/plugins/
+/rules/
+/skills/
+/thread-writer-locks/
+/.sandbox/
+/.sandbox-bin/
+/.sandbox-secrets/
+/.sandbox_migration
+/.sqlite-maintenance.lock
+/.codex-global-state.json
+/.codex-global-state.json.bak
+/auth.json
+/config.toml
+/history.jsonl
+/history.jsonl.lock
+/installation_id
+/models_cache.json
+/session_index.jsonl
+/session_index.jsonl.lock
+/version.json
+/*.sqlite
+/*.sqlite-*
+/*.sqlite3
+/*.sqlite3-*
+
+# Estado e segredos locais em caminhos legados de configuração
+/configs/codex-cli/
+/configs/web-runtime/
+/configs/web-ui/admin-auth.json
+/configs/web-ui/tls/
 /configs/shikigami/linux-execution.json
 /configs/daemon/services/gateway/tls/
-
-# Segredos locais de desbloqueio nunca são versionáveis
 /configs/mcp/secrets/
+# END ONMYOJI MANAGED GITIGNORE

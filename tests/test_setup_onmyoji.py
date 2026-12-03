@@ -1568,6 +1568,87 @@ class SystemSetupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+@pytest.fixture
+def terminal_update_repository(tmp_path):
+    from onmyoji_daemon.gitignore_policy import BEGIN, END
+
+    seed, instance = tmp_path / "upstream", tmp_path / "instance"
+    seed.mkdir()
+
+    def git(root, *args):
+        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout
+
+    git(seed, "init", "-b", "main")
+    git(seed, "config", "user.name", "Teste")
+    git(seed, "config", "user.email", "teste@example.test")
+    template = seed / "shikigami-template" / ".gitignore"
+    template.parent.mkdir()
+    local = b"# regra particular \xe7\r\n/tmp/\r\n"
+    (seed / ".gitignore").write_bytes(local)
+    template.write_bytes(b"/tmp/\n")
+    git(seed, "add", ".")
+    git(seed, "commit", "-m", "Base")
+    git(tmp_path, "clone", "--origin", "upstream", str(seed), str(instance))
+    git(instance, "config", "user.name", "Teste")
+    git(instance, "config", "user.email", "teste@example.test")
+    original = (instance / ".gitignore").read_bytes()
+    managed = b"\n".join((BEGIN, b"/tmp/", b"/runtime-futuro-*/", END)) + b"\n"
+    template.write_bytes(managed)
+    git(seed, "add", ".")
+    git(seed, "commit", "-m", "Atualiza política")
+    return instance, git, original, managed
+
+
+def test_terminal_update_preserves_runtime_protected_only_by_the_fetched_policy(terminal_update_repository, monkeypatch):
+    root, git, original, managed = terminal_update_repository
+    protected = root / "runtime-futuro-42" / "fixture"
+    protected.parent.mkdir()
+    protected.write_text("operacional", encoding="utf-8")
+    (root / "local.toml").write_text("configuração", encoding="utf-8")
+    previous_git = MODULE._git
+    reviewed = []
+    captured = []
+
+    def run(instance, args, **kwargs):
+        result = previous_git(instance, args, **kwargs)
+        if args[:2] == ["stash", "push"]:
+            captured.extend(git(root, "ls-tree", "-r", "--name-only", "refs/stash^3").splitlines())
+        return result
+
+    results = []
+    monkeypatch.setattr(MODULE, "_git", run)
+    monkeypatch.setattr(MODULE, "flow_choice", lambda *_args: "Guardar temporariamente em stash")
+    monkeypatch.setattr(MODULE, "note", reviewed.append)
+    monkeypatch.setattr(MODULE, "result", lambda success, message: results.append((success, message)))
+
+    MODULE.update_upstream(root)
+
+    assert results and results[-1][0], results
+    assert captured == [b"local.toml"]
+    assert all("runtime-futuro-42" not in entry for entry in reviewed)
+    assert git(root, "rev-parse", "HEAD") == git(root, "rev-parse", "upstream/main")
+    assert protected.read_text(encoding="utf-8") == "operacional"
+    assert (root / "local.toml").read_text(encoding="utf-8") == "configuração"
+    eol = b"\r\n" if b"\r\n" in original else b"\n"
+    assert (root / ".gitignore").read_bytes() == original + managed.replace(b"\n", eol)
+    assert git(root, "stash", "list") == b""
+
+
+@pytest.mark.parametrize("choice", [None, "Salvar apenas em commit"])
+def test_terminal_update_cancellation_keeps_local_gitignore_and_commit(terminal_update_repository, monkeypatch, choice):
+    root, git, original, _ = terminal_update_repository
+    before_head = git(root, "rev-parse", "HEAD")
+    monkeypatch.setattr(MODULE, "flow_choice", lambda *_args: choice)
+    monkeypatch.setattr(MODULE, "prompt", lambda *_args: "X")
+
+    MODULE.update_upstream(root)
+
+    assert (root / ".gitignore").read_bytes() == original
+    assert git(root, "rev-parse", "HEAD") == before_head
+    assert git(root, "diff", "--cached", "--name-only") == b""
+    assert git(root, "stash", "list") == b""
+
+
 def test_agent_test_offers_repair_and_retries_missing_module(monkeypatch):
     from types import SimpleNamespace
     responses = iter([SimpleNamespace(returncode=1, stdout="Teste falhou: No module named 'jsonschema'", stderr=""), SimpleNamespace(returncode=0, stdout="Agente validado", stderr="")])

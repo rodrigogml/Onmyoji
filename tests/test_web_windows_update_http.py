@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -22,6 +23,13 @@ from webui import start
 
 
 ROOT = Path(__file__).resolve().parents[1]
+GITIGNORE_BLOCK = (
+    "# BEGIN ONMYOJI MANAGED GITIGNORE\n"
+    "/operacao-do-teste/\n"
+    "/state/\n"
+    "/tmp/\n"
+    "# END ONMYOJI MANAGED GITIGNORE\n"
+)
 BACKEND = """
 import json
 import sys
@@ -141,7 +149,7 @@ def git(root: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def update_preview(tmp_path, *, windows_layout):
+def update_preview(tmp_path, *, windows_layout, gitignore_policy=False):
     php = shutil.which("php")
     if php is None:
         pytest.skip("PHP CLI não disponível.")
@@ -156,7 +164,18 @@ def update_preview(tmp_path, *, windows_layout):
     (upstream / "observação & revisão.txt").write_text("base em revisão\n", encoding="utf-8")
     layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
     layout.parent.mkdir(parents=True)
-    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.8"\n', encoding="utf-8")
+    layout_source = 'LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.8"\n'
+    if gitignore_policy:
+        package = ROOT / "onmyoji-daemon/src/onmyoji_daemon"
+        shutil.copytree(package, layout.parent, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        layout_source = layout.read_text(encoding="utf-8")
+
+    def write_layout(version, setup_version):
+        source = re.sub(r"(?m)^LAYOUT_VERSION = \d+$", f"LAYOUT_VERSION = {version}", layout_source)
+        source = re.sub(r'^SETUP_VERSION = "[^"]+"$', f'SETUP_VERSION = "{setup_version}"', source, flags=re.MULTILINE)
+        layout.write_text(source, encoding="utf-8")
+
+    write_layout(2, "2026.11.29.8")
     git(upstream, "init", "-b", "main")
     git(upstream, "config", "user.name", "Teste")
     git(upstream, "config", "user.email", "teste@example.invalid")
@@ -178,7 +197,12 @@ def update_preview(tmp_path, *, windows_layout):
     state_path = instance / "tmp/fixture-service.json"
     state_path.write_text(json.dumps({"service": "running", "fail": None, "calls": []}), encoding="utf-8")
     version = 3 if windows_layout else 2
-    layout.write_text(f'LAYOUT_VERSION = {version}\nSETUP_VERSION = "2026.11.29.9"\n', encoding="utf-8")
+    write_layout(version, "2026.11.29.9")
+    if gitignore_policy:
+        template = upstream / "shikigami-template/.gitignore"
+        template.parent.mkdir()
+        template.write_text("# Regra fora do bloco do upstream\n" + GITIGNORE_BLOCK, encoding="utf-8")
+        git(upstream, "add", "--", "shikigami-template/.gitignore")
     git(upstream, "commit", "-qam", "Atualiza a base")
     target = git(upstream, "rev-parse", "HEAD")
     initial = git(instance, "rev-parse", "HEAD")
@@ -265,6 +289,11 @@ def windows_preview(tmp_path):
 @pytest.fixture
 def local_preview(tmp_path):
     yield from update_preview(tmp_path, windows_layout=False)
+
+
+@pytest.fixture
+def policy_preview(tmp_path):
+    yield from update_preview(tmp_path, windows_layout=False, gitignore_policy=True)
 
 
 def operations(state):
@@ -456,6 +485,98 @@ def add_shikigami_origin(root: Path) -> Path:
     git(root.parent, "init", "--bare", "-b", "main", str(origin))
     git(root, "remote", "add", "origin", str(origin))
     return origin
+
+
+def test_gitignore_policy_syncs_on_apply_and_requires_review_before_merge(policy_preview):
+    root, initial, target, web, fields, first, _, read_state = policy_preview
+    local = root / ".gitignore"
+    before = local.read_text(encoding="utf-8")
+    assert "update:apply" in UpdateForms(web(check=True)).forms
+    assert local.read_text(encoding="utf-8") == before
+
+    status, result = web(fields(first, "update:apply"), ajax=True)
+
+    assert status == 200 and result["ok"], result.get("message")
+    assert ".gitignore foram sincronizadas" in result["message"]["text"]
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert not operations(read_state())
+    assert local.read_text(encoding="utf-8") == before + GITIGNORE_BLOCK
+    assert UpdateChanges(web()).rows == {".gitignore": ["—", "Modificado"]}
+    assert "update:apply" not in UpdateForms(web()).forms
+
+    preserve_changes(web, fields, "commit")
+    finish_job(web, fields(web(), "update:apply"))
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert local.read_text(encoding="utf-8") == before + GITIGNORE_BLOCK
+
+
+def test_gitignore_policy_offers_repair_when_untracked_runtime_blocks_the_review(policy_preview):
+    root, _, _, web, fields, _, _, _ = policy_preview
+    local = root / ".gitignore"
+    legacy = "/configs/\n"
+    local.write_text(legacy, encoding="utf-8")
+    (root / "state").mkdir(exist_ok=True)
+    (root / "state/.gitkeep").touch()
+    git(root, "add", "--", ".gitignore", "state/.gitkeep")
+    git(root, "commit", "-qm", "Instância antiga sem exclusões de runtime")
+    previous = git(root, "rev-parse", "HEAD")
+    (root / "state/operacional.json").write_text("{}\n", encoding="utf-8")
+
+    page = web(check=True)
+    assert 'data-update-guide-stage="gitignore"' in page
+    assert "update:apply" not in UpdateForms(page).forms
+    assert local.read_text(encoding="utf-8") == legacy
+
+    status, result = web(fields(page, "update:synchronize-gitignore"), ajax=True)
+
+    assert status == 200 and result["ok"], result.get("message")
+    assert git(root, "rev-parse", "HEAD") == previous
+    assert not git(root, "stash", "list")
+    assert git(root, "ls-files", "--", "state") == "state/.gitkeep"
+    assert git(root, "check-ignore", "state/operacional.json", "tmp/fixture-service.json").splitlines() == [
+        "state/operacional.json", "tmp/fixture-service.json",
+    ]
+    assert local.read_text(encoding="utf-8") == legacy + GITIGNORE_BLOCK
+    page = web()
+    assert "update:synchronize-gitignore" not in UpdateForms(page).forms
+    assert "update:preserve-local" in UpdateForms(page).forms
+    assert UpdateChanges(page).rows == {".gitignore": ["—", "Modificado"]}
+
+
+@pytest.mark.parametrize("preservation", ["stash", "commit", "publish"])
+def test_gitignore_policy_invalidates_review_before_preserving_changes(policy_preview, preservation):
+    root, initial, target, web, fields, _, _, _ = policy_preview
+    origin = add_shikigami_origin(root) if preservation == "publish" else None
+    local = root / ".gitignore"
+    before = local.read_text(encoding="utf-8")
+    (root / "ajuste.toml").write_text("enabled = true\n", encoding="utf-8")
+    review = fields(web(), "update:preserve-local") | {"preservation": preservation}
+
+    status, result = web(review, ajax=True)
+
+    assert status == 200 and result["ok"], result.get("message")
+    assert ".gitignore foram sincronizadas" in result["message"]["text"]
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert not git(root, "stash", "list")
+    assert git(root, "check-ignore", "operacao-do-teste/estado") == "operacao-do-teste/estado"
+    assert UpdateChanges(web()).rows == {".gitignore": ["—", "Modificado"], "ajuste.toml": ["—", "Não rastreado"]}
+    if origin is not None:
+        assert not git(origin, "for-each-ref")
+
+    status, result = web(review, ajax=True)
+    assert status == 422 and not result["ok"], result.get("message")
+    preserve_changes(web, fields, preservation)
+    if preservation == "stash":
+        assert local.read_text(encoding="utf-8") == before
+        finish_job(web, fields(web(), "update:apply"))
+        git(root, "merge-base", "--is-ancestor", target, "HEAD")
+        assert not git(root, "stash", "list")
+        assert (root / "ajuste.toml").is_file()
+    else:
+        assert git(root, "show", "HEAD:ajuste.toml") == "enabled = true"
+        if origin is not None:
+            assert git(origin, "rev-parse", "refs/heads/main") == git(root, "rev-parse", "HEAD")
+    assert local.read_text(encoding="utf-8") == before + GITIGNORE_BLOCK
 
 
 def test_update_wizard_pushes_before_merge_and_returns_to_review_if_new_changes_appear(local_preview):

@@ -69,6 +69,13 @@ function buildUpdateGuide(array $update, ?array $job): array
         ] + $guide;
     }
 
+    if (!empty($update['gitignoreRevision'])) {
+        return [
+            'stage' => 'gitignore', 'dialogTitle' => 'Sincronizar o .gitignore', 'canOpen' => true, 'canRun' => true,
+            'detail' => 'Sincronize as exclusões gerenciadas para retirar os arquivos operacionais da revisão de alterações.',
+            'actions' => [['id' => 'update:synchronize-gitignore', 'label' => 'Sincronizar exclusões', 'revision' => $update['gitignoreRevision']]],
+        ] + $guide;
+    }
     if (!$available) {
         return ['detail' => $update['blocked'] ?? ''] + $guide;
     }

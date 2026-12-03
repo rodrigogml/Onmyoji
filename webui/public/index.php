@@ -136,6 +136,9 @@ if ($method === 'POST' && $requestError === null) {
             $settingsAction = true;
             refreshUpdate($root);
             $success = 'Consulta ao upstream concluída.';
+        } elseif ($section === 'git' && $action === 'update:synchronize-gitignore') {
+            $settingsAction = true;
+            $success = updateRepairGitignore($root, $revision);
         } elseif ($section === 'git' && in_array($action, ['update:preserve-local', 'update:publish-local', 'update:retry-push'], true)) {
             $settingsAction = true;
             ignore_user_abort(true);

@@ -10,6 +10,8 @@ require_once __DIR__ . '/update-job.php';
 
 const WEBUI_UPDATE_UPSTREAM = 'refs/remotes/upstream/main';
 const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';
+const WEBUI_UPDATE_GITIGNORE_TEMPLATE = 'shikigami-template/.gitignore';
+const WEBUI_UPDATE_GITIGNORE_REVIEW = 'As regras gerenciadas do .gitignore foram sincronizadas. Revise as alterações locais para continuar.';
 const WEBUI_UPDATE_CACHE_SECONDS = 1800;
 const WEBUI_UPDATE_DIRECTORY = 'tmp/web-ui/update';
 const WEBUI_UPDATE_MERGE_MESSAGE = 'Merge de atualização do Onmyōji';
@@ -110,7 +112,15 @@ function updateReadLocalState(string $root, array $state): array
         $state['localChanges'] = $snapshot['changes'];
         $state['localChangesCount'] = count($snapshot['changes']);
         if ($reason === null && ($state['status'] === 'available' || $snapshot['changes'] !== [])) {
-            $reason = updateWorktreeStructuralBlocker($root, $branch) ?? $snapshot['blocked'];
+            $reason = updateWorktreeStructuralBlocker($root, $branch);
+            if ($reason === null && array_filter($snapshot['changes'], static fn (array $change): bool =>
+                $change['untracked'] && updateLocalPrivatePath($change['path']))) {
+                $policy = updateGitignorePolicyRevision($root, $target);
+                if ($policy !== null && updatePendingPublish($root) === null) {
+                    $state['gitignoreRevision'] = updateGitignoreReviewRevision($root, $branch, $state['head'], $policy);
+                }
+            }
+            $reason ??= $snapshot['blocked'];
         }
         if ($reason === null && $snapshot['changes'] !== []) {
             $state['localRevision'] = updateLocalRevision($branch, $state['head'], $snapshot);
@@ -242,6 +252,9 @@ function applyUpdate(string $root, string $revision, bool $local = false, string
         }
         if ($ancestor['code'] !== 1) {
             throw new RuntimeException('Não foi possível conferir o histórico do upstream.');
+        }
+        if ($journal === null && updateSynchronizeGitignore($root, $target)) {
+            return WEBUI_UPDATE_GITIGNORE_REVIEW;
         }
 
         $progress?->__invoke('plan');
@@ -455,6 +468,84 @@ function updateBlob(string $root, string $object, string $path): ?string
 {
     $result = updateGit($root, ['cat-file', 'blob', $object . ':' . $path]);
     return $result['code'] === 0 ? $result['stdout'] : null;
+}
+
+/** Detecta se o commit oferece política, preservando o suporte a templates antigos sem Python. */
+function updateGitignorePolicyAvailable(string $root, ?string $revision): bool
+{
+    if ($revision === null) {
+        return false;
+    }
+    $template = updateBlob($root, $revision, WEBUI_UPDATE_GITIGNORE_TEMPLATE);
+    return $template !== null && (str_contains($template, '# BEGIN ONMYOJI MANAGED GITIGNORE')
+        || str_contains($template, '# END ONMYOJI MANAGED GITIGNORE'));
+}
+
+function updateGitignorePolicyRevision(string $root, ?string $target = null): ?string
+{
+    $target ??= updateCommit($root, WEBUI_UPDATE_UPSTREAM);
+    if (updateGitignorePolicyAvailable($root, $target)) {
+        return $target;
+    }
+    $head = updateCommit($root, 'HEAD');
+    return $head !== $target && updateGitignorePolicyAvailable($root, $head) ? $head : null;
+}
+
+/** A política usa o template de uma revisão imutável, sem executar código do upstream consultado. */
+function updateApplyGitignorePolicy(string $root, string $revision): bool
+{
+    $relative = 'webui/gitignore_update.py';
+    $helper = resolveOnmyojiPath($root, $relative);
+    $expected = realpath($root) . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+    if ($helper === null || !is_file($helper) || !updateSamePath($helper, $expected)) {
+        throw new RuntimeException('O componente local de sincronização do .gitignore está indisponível.');
+    }
+    $result = updateProcess($root, [updateWindowsPython($root), '-I', '-B', '-X', 'utf8', $helper, $revision], 20);
+    $response = json_decode($result['stdout'], true, 8);
+    if ($result['code'] === 0 && ($response['ok'] ?? null) === true && is_bool($response['changed'] ?? null)) {
+        return $response['changed'];
+    }
+    $message = $response['message'] ?? '';
+    if (is_string($message) && $message !== '' && strlen($message) <= 1000 && !preg_match('/[\x00-\x1f\x7f]/', $message)) {
+        throw new RuntimeException($message);
+    }
+    throw new RuntimeException('Não foi possível sincronizar as regras gerenciadas do .gitignore.');
+}
+
+function updateSynchronizeGitignore(string $root, ?string $target = null): bool
+{
+    $revision = updateGitignorePolicyRevision($root, $target);
+    return $revision !== null && updateApplyGitignorePolicy($root, $revision);
+}
+
+function updateGitignoreReviewRevision(string $root, string $branch, string $head, string $policy): string
+{
+    $name = $root . DIRECTORY_SEPARATOR . '.gitignore';
+    $local = file_exists($name) || is_link($name) ? updateLocalFingerprint($root, '.gitignore') : '';
+    return hash('sha256', implode("\0", ['gitignore-review', $branch, $head, $policy, $local]));
+}
+
+/** Repara a política antes da revisão normal quando o próprio estado impede abrir a atualização. */
+function updateRepairGitignore(string $root, string $revision): string
+{
+    return updateWithLock($root, static function () use ($root, $revision): string {
+        updateRequirePreservationReady($root);
+        if (updatePendingPublish($root) !== null) {
+            throw new RuntimeException('Conclua o envio pendente ao origin antes de sincronizar o .gitignore.');
+        }
+        $branch = updateBranch($root);
+        $blocker = updateWorktreeStructuralBlocker($root, $branch);
+        if ($blocker !== null) {
+            throw new RuntimeException($blocker);
+        }
+        $head = updateCommit($root, 'HEAD');
+        $policy = updateGitignorePolicyRevision($root);
+        if ($head === null || $policy === null || !hash_equals(updateGitignoreReviewRevision($root, $branch, $head, $policy), $revision)) {
+            throw new RuntimeException('A revisão do .gitignore mudou. Recarregue a página antes de sincronizar.');
+        }
+        return updateApplyGitignorePolicy($root, $policy) ? WEBUI_UPDATE_GITIGNORE_REVIEW
+            : 'As regras gerenciadas do .gitignore já estão atualizadas.';
+    });
 }
 
 function updateVersion(string $root, string $commit): string

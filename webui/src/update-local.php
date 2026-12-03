@@ -16,6 +16,7 @@ const WEBUI_UPDATE_LEGACY_CODEX = [
 const WEBUI_UPDATE_LEGACY_GATEWAY_TLS = 'configs/daemon/services/gateway/tls';
 const WEBUI_UPDATE_LEGACY_RUNTIME = [
     ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets', WEBUI_UPDATE_LEGACY_GATEWAY_TLS,
+    'configs/codex-cli', 'configs/web-runtime', 'configs/shikigami/linux-execution.json',
     'configs/web-ui/admin-auth.json', 'configs/web-ui/tls',
 ];
 const WEBUI_UPDATE_PROTECTED_SETUP = [
@@ -894,7 +895,7 @@ function updateHandleInterruptedLocalPreservation(string $root, RuntimeException
     throw $failure;
 }
 
-/** Preserva a revisão local sem consultar um remoto nem iniciar o merge. */
+/** Preserva a revisão local sem fazer uma nova consulta ao remoto nem iniciar o merge. */
 function preserveLocalUpdate(string $root, string $revision, string $preservation, string $commitMessage = ''): array
 {
     if (!in_array($preservation, ['commit', 'stash'], true)) {
@@ -902,12 +903,18 @@ function preserveLocalUpdate(string $root, string $revision, string $preservatio
     }
     return updateWithLock($root, static function () use ($root, $revision, $preservation, $commitMessage): array {
         updateRequirePreservationReady($root);
+        if (updatePendingPublish($root) !== null) {
+            throw new RuntimeException('Conclua o envio pendente ao origin antes de preservar outras alterações.');
+        }
         [$branch, $head, $snapshot] = updateReviewedLocalChanges($root);
         if (!hash_equals(updateLocalRevision($branch, $head, $snapshot), $revision)) {
             throw new RuntimeException('A revisão local mudou. Recarregue a página antes de preservar as alterações.');
         }
+        $message = $preservation === 'commit' ? updateLocalCommitMessage($commitMessage) : '';
+        if (updateSynchronizeGitignore($root)) {
+            return ['status' => 'review', 'message' => WEBUI_UPDATE_GITIGNORE_REVIEW];
+        }
         if ($preservation === 'commit') {
-            $message = updateLocalCommitMessage($commitMessage);
             $tree = updateBuildLocalCommitTree($root, $head, false);
         }
         try {
@@ -999,7 +1006,9 @@ function applyLocalUpdate(string $root, string $revision, string $commitMessage)
 {
     return updateWithLock($root, static function () use ($root, $revision, $commitMessage): array {
         updateRequirePreservationReady($root);
-        updateReadPendingPublish($root);
+        if (updatePendingPublish($root) !== null) {
+            throw new RuntimeException('Conclua o envio pendente ao origin antes de publicar outras alterações.');
+        }
         [$branch, $head, $snapshot] = updateReviewedLocalChanges($root);
         $blocker = updateLocalPublishPathBlocker($snapshot, $root);
         if ($blocker !== null) {
@@ -1010,6 +1019,9 @@ function applyLocalUpdate(string $root, string $revision, string $commitMessage)
             throw new RuntimeException('A revisão local ou o destino mudou. Recarregue a página antes de publicar.');
         }
         $message = updateLocalCommitMessage($commitMessage);
+        if (updateSynchronizeGitignore($root)) {
+            return ['status' => 'review', 'message' => WEBUI_UPDATE_GITIGNORE_REVIEW];
+        }
         if (updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_UPDATE_PUBLISH_STATE])['code'] !== 0
             || updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_UPDATE_DIRECTORY . '/check.json'])['code'] !== 0) {
             throw new RuntimeException('A área temporária e o registro local da publicação precisam ser ignorados pelo Git.');
