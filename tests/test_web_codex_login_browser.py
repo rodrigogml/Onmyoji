@@ -123,8 +123,14 @@ LOGIN_CHECK = r"""
             && link.relList.contains('noopener') && bounds.left >= 0 && bounds.right <= innerWidth;
     })()`)) throw Error('O diálogo ou o link de autorização não funciona em tela estreita.');
     await click('[data-codex-login-copy]');
-    await waitFor("window.copiedCode === 'CODE-1234' && document.querySelector('[data-codex-login-copy-status]').textContent === 'Código copiado.'",
-        'O código do dispositivo não pôde ser copiado.');
+    const copyNotice = `${authDialog}[open] [data-portal-notifications]:popover-open [data-portal-notification=success]`;
+    await waitFor(`window.copiedCode === 'CODE-1234'
+        && document.querySelector('${copyNotice} [role=status] p')?.textContent === 'Código copiado.'
+        && document.querySelector('[data-codex-login-copy-status]').textContent === ''`,
+    'A cópia do código precisa ser confirmada pela notificação do painel.');
+    await waitFor(`!document.querySelector('${copyNotice}') && document.querySelector('${authDialog}').open
+        && document.querySelector('[data-codex-login-code]').value === 'CODE-1234'`,
+    'A notificação de cópia precisa desaparecer automaticamente durante a autorização.');
 
     await evaluate('window.failPoll = true');
     await waitFor("document.querySelector('[data-codex-login-retry]:not([hidden])')?.textContent === 'Consultar andamento'"

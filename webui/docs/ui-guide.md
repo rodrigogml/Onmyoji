@@ -4,7 +4,7 @@
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
 
-**Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa, junto do workspace e das políticas de execução. Use **Fazer login** para vincular uma conta ou **Alterar** para entrar com outra. Copie o código temporário, abra o link da OpenAI em uma nova aba e informe o código para autorizar esta instância. A autorização pode ser concluída em outro dispositivo. Ao voltar ao portal, a conta e a franquia são atualizadas após a confirmação do Codex. A conta em uso fica conectada enquanto a nova autorização está pendente.
+**Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa, junto do workspace e das políticas de execução. Use **Fazer login** para vincular uma conta ou **Alterar** para entrar com outra. O botão **Copiar** confirma a cópia do código temporário com uma notificação que desaparece automaticamente. Abra o link da OpenAI em uma nova aba e informe o código para autorizar esta instância. A autorização pode ser concluída em outro dispositivo. Ao voltar ao portal, a conta e a franquia são atualizadas após a confirmação do Codex. A conta em uso fica conectada enquanto a nova autorização está pendente.
 
 O lançador HTTPS encaminha `/api/codex/` ao painel, que valida a rota e a sessão. Assim, operações adicionadas à API do Codex podem ser atendidas pelo lançador já em execução. Se a atualização alterar o próprio lançador, reabra o processo do painel para carregar a nova versão.
 

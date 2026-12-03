@@ -214,7 +214,10 @@ export function mountCodexLogin(view, refreshAccount) {
         if (!value) return;
         try {
             await navigator.clipboard.writeText(value);
-            if (code.value === value) copyStatus.textContent = 'Código copiado.';
+            if (!dialog.open || !dialog.isConnected || code.value !== value) return;
+            copyStatus.textContent = '';
+            showPortalNotification({ kind: 'success', text: 'Código copiado.' },
+                { dialog, key: 'codex-login-copy', toFocus: copy });
         } catch {
             if (code.value !== value) return;
             code.focus();
