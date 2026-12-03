@@ -69,6 +69,18 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 4. **Feedback no painel.** Compare a apresentação de carregamento, lista vazia, erro e sucesso nos fluxos de busca e consulta.
 5. **Diálogos de confirmação.** Compare os dados apresentados antes da confirmação, a ação que recebe o foco inicial e o retorno do foco ao fechar.
 
+## Abas com endereço próprio
+
+- Dê a cada aba um link direto com `section` e `tab`, como `?section=cloudflare&tab=contas`. A aba selecionada deve ser restaurada ao abrir ou recarregar o endereço e ao usar **Voltar** ou **Avançar**.
+- Use `data-portal-tabs` no grupo, `data-portal-tab` nos links e `data-portal-panel` nos painéis. Use `role="tablist"`, `role="tab"` e `role="tabpanel"`. Ligue cada aba ao painel com `aria-controls` e cada painel à aba com `aria-labelledby`. Indique a seleção com `aria-selected`.
+- O foco entra no grupo pela aba selecionada. As setas esquerda e direita, Home e End movem o foco. Enter ou Espaço ativa a aba e atualiza o endereço.
+
+## Links externos
+
+- Abra todo link para uma página externa em uma nova aba, com `target="_blank"` e `rel="noopener noreferrer"`.
+- Depois do texto do link, inclua o ícone de link externo. Marque o SVG com `aria-hidden="true"` e `focusable="false"`. Informe **abre em nova aba** no nome acessível do link.
+- Use o link **Localizar Account ID e Zone ID no painel da Cloudflare** como referência.
+
 ## Campos e formulários
 
 - Use `disabled` nos campos que a pessoa não pode editar. Isso inclui valores derivados automaticamente e campos que dependem de uma validação anterior. Habilite o controle assim que a edição ficar disponível.
