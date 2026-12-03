@@ -17,7 +17,7 @@ from .codex_storage import move_codex_storage
 
 
 LAYOUT_VERSION = 4
-SETUP_VERSION = "2026.12.03.6"
+SETUP_VERSION = "2026.12.03.7"
 
 
 class StateLayoutError(RuntimeError):

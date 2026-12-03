@@ -141,7 +141,10 @@ USAGE_CHECK = r"""
                 if (options.method !== 'POST' || payload.action !== 'discover') throw Error('Ação inesperada do Codex CLI.');
                 window.codexDiscovery = {revision:payload.revision, csrf:new Headers(options.headers).has('X-CSRF-Token')
                     && Boolean(new Headers(options.headers).get('X-CSRF-Token'))};
-                return Response.json({ok:true, candidates:[]});
+                if (!payload.job) return Response.json({ok:true, job:'fixture-job', candidates:[]}, {status:202});
+                return new Promise(resolve => {
+                    window.releaseCodexDiscovery = () => resolve(Response.json({ok:true, candidates:[]}));
+                });
             }
             if (pathname !== '/api/codex/usage') return fetchPanel(resource, options);
             if (options?.method && options.method !== 'GET') throw new Error('Método inesperado para a consulta de uso.');
@@ -294,8 +297,21 @@ USAGE_CHECK = r"""
             && discoverStyle.color !== saveStyle.color;
     })()`)) throw Error('Salvar padrões deveria habilitar após edição e ter aparência primária.');
     await evaluate("document.querySelector('[data-codex-discover]').click()");
+    await waitFor(`(() => {
+        const button = document.querySelector('[data-codex-discover]');
+        const indicator = button.querySelector('[data-portal-busy-label]');
+        return typeof window.releaseCodexDiscovery === 'function' && button.disabled
+            && button.getAttribute('aria-busy') === 'true' && button.innerText.trim() === 'Procurar'
+            && indicator.getBoundingClientRect().width > 0 && getComputedStyle(indicator).visibility === 'visible';
+    })()`, 'O indicador deve aparecer junto ao texto enquanto a procura estiver em andamento.');
+    await evaluate('window.releaseCodexDiscovery()');
     await waitFor("window.codexDiscovery?.revision === 'codex-revision' && window.codexDiscovery.csrf"
         + " && document.querySelector('[data-codex-discovery-status]').textContent.includes('Nenhum executável')", 'Procurar não enviou os dados necessários ou não mostrou o resultado.');
+    if (!await evaluate(`(() => {
+        const button = document.querySelector('[data-codex-discover]');
+        return !button.disabled && button.getAttribute('aria-busy') === 'false' && button.innerText.trim() === 'Procurar'
+            && getComputedStyle(button.querySelector('[data-portal-busy-label]')).display === 'none';
+    })()`)) throw Error('Ao concluir a procura, o botão deve voltar a exibir apenas Procurar.');
 """
 
 

@@ -59,7 +59,10 @@ function mountSettings(view, { signal }) {
     }
 
     function refreshControls() {
-        discover.disabled = pending || Boolean(discovery) || !settings?.revision;
+        const searching = Boolean(discovery);
+        discover.disabled = pending || searching || !settings?.revision;
+        discover.toggleAttribute('data-portal-busy', searching);
+        discover.setAttribute('aria-busy', String(searching));
         executables.disabled = pending || executables.options.length < 2;
         review.disabled = pending || !candidate || candidate.path === settings?.executable;
         model.disabled = pending || model.options.length < 2;
@@ -114,6 +117,7 @@ function mountSettings(view, { signal }) {
         discovery = undefined;
         discoveryStatus.textContent = '';
         clearCandidates('Procure os executáveis primeiro');
+        refreshControls();
     }
 
     function showDiscoveryResult(result) {

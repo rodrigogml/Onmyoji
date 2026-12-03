@@ -26,7 +26,9 @@ $renderContentPanel('codex-executable', 'terminal', 'Configuração do executáv
         <p class="codex-settings-status" data-codex-executable-status role="status"></p>
     </div>
     <footer class="form-footer">
-        <button class="primary-button secondary-button" type="button" data-codex-discover disabled>Procurar</button>
+        <button class="primary-button secondary-button" type="button" data-codex-discover data-portal-busy-button="keep-label" disabled>
+            <span data-portal-busy-label aria-hidden="true"></span>Procurar
+        </button>
         <button class="primary-button" type="button" data-codex-review aria-haspopup="dialog"
                 aria-controls="codex-executable-confirmation" disabled>Salvar</button>
     </footer>

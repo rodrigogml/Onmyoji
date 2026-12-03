@@ -68,6 +68,7 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 - Use `primary-button secondary-button` em ações auxiliares como **Procurar**, **Cancelar** e **Tentar novamente**. O botão usa fundo neutro, borda discreta e texto dourado.
 - Use o atributo nativo `disabled` enquanto a ação depender de um requisito ainda pendente. O botão mantém suas dimensões e apresenta fundo neutro e texto atenuado. Habilite-o assim que a ação estiver disponível.
 - Durante a execução, mostre o andamento no próprio botão com `data-portal-busy-button` e um rótulo `data-portal-busy-label`, ou em um estado local do painel com `role="status"`.
+- Use `data-portal-busy-button="keep-label"` com um `data-portal-busy-label` vazio quando o indicador deve aparecer ao lado do texto original, como em **Procurar** no Codex CLI.
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
 Ao migrar **Cloudflare** e **Atualização do sistema**, revise as classes locais de botões auxiliares, como `cloudflare-secondary-button` e `update-guide-secondary`, para adotar `secondary-button`.

@@ -157,6 +157,16 @@ button[aria-busy="true"][aria-disabled="true"] {
     grid-area: 1 / 1;
 }
 
+[data-portal-busy-button="keep-label"] {
+    display: inline-flex;
+    justify-content: center;
+    gap: 0.5rem;
+}
+
+[data-portal-busy-button="keep-label"]:not([data-portal-busy]) > [data-portal-busy-label] {
+    display: none;
+}
+
 [data-portal-busy-label] {
     display: inline-flex;
     align-items: center;
@@ -164,7 +174,7 @@ button[aria-busy="true"][aria-disabled="true"] {
     visibility: hidden;
 }
 
-[data-portal-busy] > span:first-child {
+[data-portal-busy]:not([data-portal-busy-button="keep-label"]) > span:first-child {
     visibility: hidden;
 }
 
