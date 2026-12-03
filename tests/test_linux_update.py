@@ -82,7 +82,7 @@ def test_local_absent_installed_and_running(instance, monkeypatch):
     monkeypatch.setattr(management, "start_background", start)
     assert linux_update.run(root, "stop") == {"ok": True}
     assert linux_update.run(root, "start") == {"ok": True}
-    start.assert_called_once_with(root)
+    start.assert_called_once_with(root, timeout=management.UPDATE_DAEMON_READY_TIMEOUT)
     linux_update.subprocess.run.assert_not_called()
 
 
@@ -131,9 +131,18 @@ def test_systemd_controls_fixed_unit_then_checks_rpc(instance, monkeypatch, scop
     status, pid = "active", 4062
     daemon.update(identity=identity(pid), live={pid})
     actions = []
+    elapsed = 0.0
+    ready_at = 0.0
+
+    def sleep(interval):
+        nonlocal elapsed
+        elapsed += interval
+
+    monkeypatch.setattr(linux_update, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+    monkeypatch.setattr(management, "_confirmed_daemon", lambda _root: daemon["identity"] if elapsed >= ready_at else None)
 
     def systemd(command, **kwargs):
-        nonlocal status, pid
+        nonlocal status, pid, elapsed, ready_at
         assert command[:4] == ["/usr/bin/systemctl", "--no-ask-password", "--no-pager", "--" + scope]
         assert command[-2:] == ["--", unit.name]
         assert kwargs["stdin"] == subprocess.DEVNULL
@@ -147,6 +156,9 @@ def test_systemd_controls_fixed_unit_then_checks_rpc(instance, monkeypatch, scop
             status, pid = "inactive", 0
             daemon.update(identity=None, live=set())
         else:
+            assert kwargs["timeout"] == management.UPDATE_DAEMON_READY_TIMEOUT
+            elapsed = 25.0
+            ready_at = 60.0
             status, pid = "active", 4063
             daemon.update(identity=identity(pid), live={pid})
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -157,6 +169,7 @@ def test_systemd_controls_fixed_unit_then_checks_rpc(instance, monkeypatch, scop
     assert linux_update.run(root, "inspect") == {"ok": True, "status": "stopped"}
     assert linux_update.run(root, "start") == {"ok": True}
     assert actions == ["stop", "start"]
+    assert elapsed == ready_at == 60.0
 
 
 @pytest.mark.parametrize(
@@ -249,10 +262,11 @@ def test_systemd_running_without_current_version_is_not_ready(instance, monkeypa
     active = manager_result(unit_properties(root, unit, state="active", pid=4062))
     systemd = Mock(return_value=subprocess.CompletedProcess([], 0, active, ""))
     monkeypatch.setattr(linux_update.subprocess, "run", systemd)
-    ticks = iter([0, 31])
+    ticks = iter([0, management.UPDATE_DAEMON_READY_TIMEOUT])
     monkeypatch.setattr(linux_update, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
 
     result = linux_update.run(root, "start")
 
     assert result["error"]["code"] == "service_readiness_failed"
+    assert str(management.UPDATE_DAEMON_READY_TIMEOUT) in result["error"]["message"]
     assert [call.args[0][-3] for call in systemd.call_args_list] == ["show", "show"]

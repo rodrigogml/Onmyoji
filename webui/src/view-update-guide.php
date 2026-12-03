@@ -32,7 +32,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
 }
 ?>
 <?php $renderContentPanel('update-guide', 'update', $updateGuide['title'] ?? 'Atualização do sistema', static function () use (
-    $guideBusy, $guideMessage, $updateGuide, $guideJob, $guideDialog, $sectionUrl, $csrf, $escape
+    $guideBusy, $guideMessage, $updateGuide, $guideJob, $guideDialog, $sectionUrl, $csrf, $escape, $icon
 ): void { ?>
     <?php if (!$guideBusy) : ?>
         <div class="form-fields update-guide-state">
@@ -42,6 +42,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
             <?php endif; ?>
         </div>
     <?php endif; ?>
+    <?php require __DIR__ . '/view-update-progress.php'; ?>
     <footer class="form-footer update-guide-footer">
         <form id="form-update:refresh-controls" method="post" action="<?= $escape($sectionUrl('git')) ?>" data-portal-form>
             <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
@@ -53,7 +54,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
                 <span data-portal-busy-label>Verificando…</span>
             </button>
         </form>
-        <button class="primary-button" id="update-guide-trigger" type="button"
+        <button class="primary-button" id="update-guide-trigger" type="button" data-portal-busy-button
                 <?php if (isset($guideJob['status'])) : ?>data-update-job="<?= $escape($guideJob['status']) ?>"<?php endif; ?>
                 <?php if (!$guideBusy && ($updateGuide['canOpen'] ?? false)) : ?>
                     data-portal-show-dialog="<?= $escape($guideDialog) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($guideDialog) ?>"
@@ -61,11 +62,13 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
                     disabled
                 <?php endif; ?>
                 <?php if ($guideBusy) : ?>
-                    aria-busy="true" data-portal-busy data-portal-busy-button
+                    aria-busy="true" data-portal-busy
                     data-update-step="<?= $escape($guideJob['step'] ?? '') ?>"
                 <?php endif; ?>
-        ><?php if ($guideBusy) : ?><span>Atualizar Shikigami</span>
-            <span data-portal-busy-label role="status"><?= $escape($guideMessage) ?></span><?php else : ?>Atualizar Shikigami<?php endif; ?></button>
+        >
+            <span>Atualizar Shikigami</span>
+            <span data-portal-busy-label>Atualizando…</span>
+        </button>
     </footer>
 <?php }, data: ['update-guide' => $guideStage]); ?>
 

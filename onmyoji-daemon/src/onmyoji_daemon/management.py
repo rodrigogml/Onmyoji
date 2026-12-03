@@ -31,6 +31,9 @@ from .linux_service import ServiceLimits, load_execution_profile, provision_acco
 from .config_publication import write_instance_text
 
 
+UPDATE_DAEMON_READY_TIMEOUT = 120
+
+
 def daemon_root(root: Path) -> Path: return root.resolve() / "configs" / "daemon"
 def manifest_path(root: Path) -> Path: return daemon_root(root) / "daemon.toml"
 def runtime_path(root: Path) -> Path: return daemon_runtime_path(root)
@@ -382,7 +385,9 @@ def daemon_action(root: Path, action: str, use_sudo: bool = False) -> tuple[bool
         return False, f"Não foi possível {operation} o daemon: {error}"
 
 
-def start_background(root: Path) -> tuple[bool, str]:
+def start_background(root: Path, *, timeout: float | None = None) -> tuple[bool, str]:
+    """Inicia o processo local. Um prazo explícito inclui a preparação do runtime."""
+    deadline = time.monotonic() + timeout if timeout is not None else None
     if not is_installed(root): return False, "Instale primeiro o daemon desta instância."
     if service_path(root).exists(): return False, "O serviço do sistema operacional está instalado; gerencie-o no submenu Serviço."
     if daemon_reachable(root) or running_process(root): return False, "Já existe um daemon em execução nesta instância."
@@ -395,7 +400,8 @@ def start_background(root: Path) -> tuple[bool, str]:
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
     with open(os.devnull, "w", encoding="utf-8") as sink:
         subprocess.Popen(command, cwd=str(root), env=environment, stdin=subprocess.DEVNULL, stdout=sink, stderr=sink, creationflags=flags, start_new_session=os.name != "nt")
-    return _wait_for_daemon(root, timeout=8)
+    remaining = 8 if deadline is None else max(0.0, deadline - time.monotonic())
+    return _wait_for_daemon(root, timeout=remaining)
 
 
 def _rpc(root: Path, method: str) -> tuple[bool, str]:

@@ -26,7 +26,7 @@ SERVICE_RUNNING = 4
 ERROR_ACCESS_DENIED = 5
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 COMMAND_TIMEOUT = 15
-READINESS_TIMEOUT = 30
+READINESS_TIMEOUT = management.UPDATE_DAEMON_READY_TIMEOUT
 STOP_READINESS_TIMEOUT = 120
 WEB_UPDATE_OPERATOR_VALUE = "OnmyojiWebUpdateOperatorSid"
 
@@ -481,7 +481,11 @@ def _wait_for_control(root: Path, name: str, action: str, exited: Callable[[], b
         time.sleep(min(0.25, remaining))
     if action == "stop":
         raise WindowsUpdateServiceError("service_readiness_failed", "A parada do serviço e do supervisor não foi confirmada. Consulte o estado do daemon.")
-    raise WindowsUpdateServiceError("service_readiness_failed", "O serviço não confirmou a prontidão do daemon com a versão e a configuração atuais.")
+    raise WindowsUpdateServiceError(
+        "service_readiness_failed",
+        f"O Serviço do Windows não confirmou o daemon com a versão e a configuração atuais em {timeout} segundos. "
+        "Consulte o diagnóstico do daemon antes de tentar novamente.",
+    )
 
 
 def control_service(root: Path, action: str) -> None:

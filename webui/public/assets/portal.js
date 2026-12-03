@@ -1,5 +1,6 @@
 import { clearPortalNotifications, showPortalNotification as notify, showRenderedNotifications } from './portal-notifications.js';
 import { openMobileChatList } from './chat-navigation.js';
+import { createUpdateProgress } from './update-progress.js';
 
 (() => {
     if (typeof fetch !== 'function') return;
@@ -14,6 +15,8 @@ import { openMobileChatList } from './chat-navigation.js';
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
+    const updateProgress = createUpdateProgress(main, (message) =>
+        notify({ kind: 'error', text: message }, { key: 'update:status', passive: true }));
     const sectionLoading = document.createElement('div');
     sectionLoading.setAttribute('data-portal-section-loading', '');
     sectionLoading.setAttribute('role', 'status');
@@ -26,12 +29,22 @@ import { openMobileChatList } from './chat-navigation.js';
     let deferredUpdatePanel;
     let continueUpdateGuide = false;
     let busyButtonId = null;
+    let ignoredUpdateResult = '';
 
     function setButtonBusy(button, busy) {
         button.disabled = busy;
         button.toggleAttribute('data-portal-busy', busy);
         if (busy) button.form?.setAttribute('aria-busy', 'true');
         else button.form?.removeAttribute('aria-busy');
+    }
+
+    function clearUpdateResult() {
+        const jobId = main.querySelector('[data-update-progress]')?.dataset.jobId;
+        if (jobId) {
+            ignoredUpdateResult = `update:job:${jobId}`;
+            notify(null, { key: ignoredUpdateResult });
+        }
+        notify(null, { key: 'update:status' });
     }
 
     function closeUpdateDialogForReplacement(dialog) {
@@ -162,6 +175,7 @@ import { openMobileChatList } from './chat-navigation.js';
             }
         }
         syncTabs(action, passive);
+        updateProgress.sync();
         reopenUpdateGuide();
     }
 
@@ -253,11 +267,13 @@ import { openMobileChatList } from './chat-navigation.js';
             if (previousDestination !== currentDestination()) {
                 deferredUpdatePanel = null;
                 continueUpdateGuide = false;
+                updateProgress.reset();
                 clearPortalNotifications();
                 reportedActions.clear();
             }
             document.dispatchEvent(new Event('portal:section'));
             syncTabs();
+            updateProgress.sync();
             initializeChat(next);
             main.focus({ preventScroll: true });
             window.scrollTo(0, 0);
@@ -280,6 +296,7 @@ import { openMobileChatList } from './chat-navigation.js';
         indicator.setAttribute('data-update-loading', '');
         const refreshButton = document.querySelector('#update-refresh-button:enabled');
         if (refreshButton) setButtonBusy(refreshButton, true);
+        const timeout = updateProgress.hasPendingJob() ? setTimeout(() => controller.abort(), 8000) : null;
         try {
             const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
             if (!reply.ok) throw new Error();
@@ -292,11 +309,12 @@ import { openMobileChatList } from './chat-navigation.js';
                 }
             }
         } catch {
-            if (updateCheck === controller && currentSection() === 'git') {
+            if (updateCheck === controller && currentSection() === 'git' && !updateProgress.transportFailure()) {
                 notify({ kind: 'error', text: 'Não foi possível consultar o upstream.' },
                     { key: 'update:refresh', retry: retryUpdateCheck, passive: true });
             }
         } finally {
+            clearTimeout(timeout);
             if (updateCheck === controller) updateCheck = null;
             indicator.removeAttribute('data-update-loading');
             if (refreshButton?.isConnected && busyButtonId !== refreshButton.id) setButtonBusy(refreshButton, false);
@@ -326,7 +344,8 @@ import { openMobileChatList } from './chat-navigation.js';
             }
         }
         const updateNotice = main.querySelector('[data-portal-notification-key^="update:job:"]');
-        if (updateNotice) {
+        if (updateNotice?.dataset.portalNotificationKey === ignoredUpdateResult) updateNotice.remove();
+        else if (updateNotice) {
             try {
                 const key = updateNotice.dataset.portalNotificationKey;
                 const storageKey = 'onmyoji.update-result';
@@ -356,7 +375,8 @@ import { openMobileChatList } from './chat-navigation.js';
     function schedulePoll() {
         clearTimeout(pollTimer);
         if (document.hidden || running || navigation || cloudflareCatalogDialogOpen()) return;
-        if (currentSection() === 'git' && main.querySelector('[data-update-job="queued"], [data-update-job="running"]')) {
+        if (currentSection() === 'git' && (updateProgress.hasPendingJob()
+            || main.querySelector('[data-update-job="queued"], [data-update-job="running"]'))) {
             pollTimer = setTimeout(() => checkForUpdates(true), 2500);
             return;
         }
@@ -385,6 +405,12 @@ import { openMobileChatList } from './chat-navigation.js';
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
+        const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
+        if (action === 'update:refresh') {
+            clearUpdateResult();
+            updateProgress.reset();
+        }
+        const updateRequest = updateProgress.begin(action, body.get('preservation'), updateGuide);
         const trigger = submitter ?? form.querySelector('button[type="submit"]:not([disabled])');
         const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
         const priorTunnelDiagnostic = action === 'cloudflare:test_registered_tunnel'
@@ -433,6 +459,10 @@ import { openMobileChatList } from './chat-navigation.js';
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentDestination() === destination;
+            if (staysInSection && updateRequest) {
+                updateProgress.finish(updateRequest, reply);
+                if (!reply.ok || reply.message?.kind === 'cancelled') continueUpdateGuide = false;
+            }
             if (automatic && reply.fragments?.some((name) =>
                 document.getElementById(name)?.querySelector(`${cloudflareCatalogDialogSelector}[open]`))) return;
             if (accountRegistration && dialog.open && staysInSection) {
@@ -458,7 +488,6 @@ import { openMobileChatList } from './chat-navigation.js';
             const catalogUpdated = catalogMutation && reply.ok;
             const closeSettingsDialog = dialog && form.hasAttribute('data-portal-refresh-dialog') && reply.markup;
             const replaceWorktreeDialog = worktreeUpdate && reply.markup && reply.fragments?.includes('portal-settings-panel');
-            const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
             const reopenLocalReview = replaceWorktreeDialog && !updateGuide && !reply.ok && dialog.open && staysInSection;
             const repairDiagnostic = dialog?.hasAttribute('data-cloudflare-repair-confirmation')
                 ? dialog.parentElement?.closest('dialog') : null;
@@ -517,8 +546,16 @@ import { openMobileChatList } from './chat-navigation.js';
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
-            if (report && currentDestination() === destination && (!dialog || dialog.open)) {
-                notify({ kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' }, { ...feedback, retry });
+            if (currentDestination() === destination) {
+                const message = { kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' };
+                const waitingForUpdate = updateRequest && updateProgress.transportFailure(updateRequest);
+                if (waitingForUpdate && dialog?.open) {
+                    continueUpdateGuide = false;
+                    closeUpdateDialogForReplacement(dialog);
+                } else if (!waitingForUpdate) {
+                    updateProgress.finish(updateRequest, { ok: false, message });
+                    if (report && (!dialog || dialog.open)) notify(message, { ...feedback, retry });
+                }
             }
             if (!identifier) reportedActions.delete(feedback.key);
         } finally {
@@ -559,6 +596,10 @@ import { openMobileChatList } from './chat-navigation.js';
             const dialog = document.getElementById(dialogButton.dataset.portalShowDialog);
             if (dialog instanceof HTMLDialogElement && !dialog.open) {
                 if (dialog.hasAttribute('data-update-local-dialog')) continueUpdateGuide = dialog.hasAttribute('data-update-guide-dialog');
+                if (dialog.hasAttribute('data-update-guide-dialog')) {
+                    clearUpdateResult();
+                    updateProgress.openGuide();
+                }
                 dialogTriggers.set(dialog, dialogButton);
                 dialog.showModal();
             }
@@ -643,6 +684,7 @@ import { openMobileChatList } from './chat-navigation.js';
     });
     document.addEventListener('visibilitychange', schedulePoll);
     syncTabs();
+    updateProgress.sync();
     schedulePoll();
     initializeChat(document.getElementById('portal-view'));
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(checkForUpdates));

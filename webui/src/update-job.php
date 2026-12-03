@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 const WEBUI_UPDATE_JOB_FILE = 'job.json';
+const WEBUI_UPDATE_DAEMON_WAIT_SECONDS = 120;
 const WEBUI_UPDATE_JOB_STEPS = [
     'queued' => 'Preparando atualização…',
     'validate' => 'Validando atualização…',
@@ -53,6 +54,15 @@ function updateWriteJob(string $root, array $job): void
 function updateJobInProgress(string $root): bool
 {
     return in_array(updateReadJob($root)['status'] ?? null, ['queued', 'running'], true);
+}
+
+/** Mantém a fase do daemon mesmo quando o worker volta a restaurar alterações ou verificar o resultado. */
+function updateJobPhase(array $job): string
+{
+    return ($job['phase'] ?? null) === 'daemon'
+        || ($job['operation'] ?? null) === 'daemon'
+        || in_array($job['step'] ?? null, ['stop', 'migrate', 'start'], true)
+        ? 'daemon' : 'pull';
 }
 
 function updateStartJob(string $root, string $revision, bool $local, string $preservation, string $message): string

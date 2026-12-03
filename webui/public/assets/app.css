@@ -408,11 +408,6 @@ svg {
     color: var(--gold);
 }
 
-.openai-blossom > path {
-    transform-origin: center;
-    transform: scale(1.5);
-}
-
 .planned-status {
     display: inline-flex;
     align-items: center;

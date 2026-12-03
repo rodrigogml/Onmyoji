@@ -14,13 +14,24 @@ if (!is_string($id) || preg_match('/\A[a-f0-9]{32}\z/', $id) !== 1 || $job === n
 $operation = $job['operation'] ?? 'merge';
 $job['status'] = 'running';
 $job['step'] = 'validate';
+$job['phase'] = updateJobPhase($job);
 $job['message'] = WEBUI_UPDATE_JOB_STEPS['validate'];
-$progress = static function (string $step) use ($root, &$job): void {
+$integrating = false;
+$restartStarted = false;
+$progress = static function (string $step) use ($root, &$job, &$integrating, &$restartStarted): void {
     if (($job['step'] ?? null) === $step) {
         return;
     }
     $job['step'] = $step;
+    $job['phase'] = updateJobPhase($job);
     $job['message'] = WEBUI_UPDATE_JOB_STEPS[$step];
+    if ($step === 'merge') {
+        $integrating = true;
+    }
+    if ($step === 'start') {
+        $restartStarted = true;
+        $job['deadline'] ??= time() + WEBUI_UPDATE_DAEMON_WAIT_SECONDS;
+    }
     try {
         updateWriteJob($root, $job);
     } catch (RuntimeException $error) {
@@ -28,6 +39,14 @@ $progress = static function (string $step) use ($root, &$job): void {
         error_log($error->getMessage());
     }
 };
+
+$headBefore = null;
+try {
+    $headBefore = $operation === 'daemon' ? (updateWindowsReadRecovery($root)['before'] ?? null) : updateCommit($root, 'HEAD');
+} catch (RuntimeException $error) {
+    error_log($error->getMessage());
+}
+
 try {
     updateWriteJob($root, $job);
     $result = match ($operation) {
@@ -38,6 +57,15 @@ try {
     };
     $job['status'] = 'success';
     $job['message'] = $result;
+    $job['restarted'] = $restartStarted;
+    if (($integrating || $operation === 'daemon') && $headBefore !== null) {
+        try {
+            $head = updateCommit($root, 'HEAD');
+            $job['reload'] = $head !== null && $head !== $headBefore;
+        } catch (RuntimeException $error) {
+            error_log($error->getMessage());
+        }
+    }
 } catch (Throwable $error) {
     $job['status'] = 'error';
     $job['kind'] = $error instanceof UpdateCancelled ? 'cancelled' : 'error';
@@ -45,5 +73,5 @@ try {
         : 'A atualização falhou. Confira o estado do serviço e a recuperação.';
 }
 $job['finished'] = time();
-unset($job['revision'], $job['local'], $job['preservation'], $job['commitMessage'], $job['step']);
+unset($job['revision'], $job['local'], $job['preservation'], $job['commitMessage']);
 updateWriteJob($root, $job);

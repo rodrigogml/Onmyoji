@@ -161,6 +161,11 @@ def test_start_requires_rpc_for_the_current_service_pid_and_revision(service_ins
     instance = service_instance
     instance.registry.state = service.SERVICE_STOPPED
     instance.registry.pid = 0
+    elapsed = 0.0
+
+    def sleep(interval):
+        nonlocal elapsed
+        elapsed += interval
 
     def start(_name, action):
         assert action == "start"
@@ -168,18 +173,20 @@ def test_start_requires_rpc_for_the_current_service_pid_and_revision(service_ins
         instance.registry.pid = 125
 
     monkeypatch.setattr(service, "_send_control", start)
-    monkeypatch.setattr(service, "READINESS_TIMEOUT", 0)
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
     monkeypatch.setattr(service.management, "configuration_revision", lambda _root: "current")
     monkeypatch.setattr(service.management, "_confirmed_daemon", lambda _root: {
         "pid": instance.registry.pid, "setup_version": version or service.management.SETUP_VERSION,
-        "configuration_revision": "current",
+        "configuration_revision": "current" if elapsed >= 35 else "previous",
     })
     if ready:
         service.control_service(instance.root, "start")
+        assert elapsed == 35
     else:
         with pytest.raises(service.WindowsUpdateServiceError) as error:
             service.control_service(instance.root, "start")
         assert error.value.code == "service_readiness_failed"
+        assert elapsed == service.READINESS_TIMEOUT
 
 
 @pytest.mark.parametrize("authorized", [True, False])

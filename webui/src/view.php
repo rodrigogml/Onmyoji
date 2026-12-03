@@ -17,19 +17,11 @@ $versionedAsset = static function (string $name): string {
 };
 
 $icon = static function (string $name): string {
-    if ($name === 'openai') {
-        static $blossom = null;
-        $blossom ??= @file_get_contents(__DIR__ . '/openai-blossom.svg');
-        if ($blossom !== false) {
-            return str_replace('<svg ', '<svg class="openai-blossom" aria-hidden="true" focusable="false" ', $blossom);
-        }
-        $name = 'code';
-    }
-
     $path = match ($name) {
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
         'instance' => '<path d="m12 3 8.5 4.7v8.6L12 21l-8.5-4.7V7.7L12 3Z"/><path d="m3.5 7.7 8.5 4.8 8.5-4.8M12 12.5V21m-4.2-15.6 8.4 4.7"/>',
         'code' => '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/>',
+        'agent' => '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 4v3M2 11v5m20-5v5m-12 1h4"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/>',
         'terminal' => '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
         'server' => '<rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.2h.1m0 9.6H7m4-9.6h6m-6 9.6h6"/>',
         'plug' => '<path d="M9 3.5v5m6-5v5M7 8.5h10V11a5 5 0 0 1-5 5h0a5 5 0 0 1-5-5Zm5 7.5v4.5M5 8.5h14"/>',

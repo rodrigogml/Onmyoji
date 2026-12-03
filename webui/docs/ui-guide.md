@@ -4,7 +4,7 @@
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
 
-O menu **Codex CLI** e o painel **Codex** usam o Blossom branco da OpenAI para identificar a integração. [Diretrizes de marca da OpenAI](https://openai.com/brand/)
+O menu **Codex CLI** e o painel **Codex** usam a cabeça de robô do catálogo do portal para identificar o agente, com a cor do contexto.
 
 **Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa. O workspace aparece para consulta e seu caminho é somente leitura nesta tela. Use **Fazer login** para vincular uma conta ou **Alterar** para entrar com outra. O botão **Copiar** confirma a cópia do código temporário com uma notificação que desaparece automaticamente. Abra o link da OpenAI em uma nova aba e informe o código para autorizar esta instância. A autorização pode ser concluída em outro dispositivo. Ao voltar ao portal, a conta e a franquia são atualizadas após a confirmação do Codex. A conta em uso fica conectada enquanto a nova autorização está pendente.
 
@@ -119,6 +119,8 @@ A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Ger
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
 Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal **Atualizar Shikigami**, no mesmo rodapé. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
+
+Durante a atualização, o botão mostra **Atualizando…** e o painel acompanha a preservação local, a integração do upstream, a retomada do daemon e a recarga da interface. O check marca as etapas concluídas e o X acompanha o motivo de uma falha. A retomada tem um contador de até dois minutos e uma perda temporária da conexão durante essa espera aparece no próprio painel. Quando a nova versão estiver pronta e o portal responder, o navegador recarrega a página e busca os recursos da nova versão. Consultar o upstream ou iniciar outra tentativa limpa o progresso anterior.
 
 Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
 

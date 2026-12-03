@@ -227,10 +227,11 @@ USAGE_CHECK = r"""
     if (!await evaluate(`(() => {
         const card = document.querySelector('#codex-usage');
         const header = card.querySelector('.panel-header');
-        const menuIcon = document.querySelector('#settings-drawer a[href="?section=codex"] svg.openai-blossom');
+        const menuIcon = document.querySelector('#settings-drawer a[href="?section=codex"] svg');
         const title = header.querySelector('h2');
         const shortcut = header.querySelector('a.panel-shortcut');
-        return title.textContent.trim() === 'Codex' && menuIcon?.querySelector('path[fill="white"]')
+        return title.textContent.trim() === 'Codex' && menuIcon?.querySelector('rect')
+            && menuIcon.querySelectorAll('circle').length === 2
             && header.querySelector('svg').isEqualNode(menuIcon)
             && title.id === card.getAttribute('aria-labelledby') && title.tabIndex === -1
             && !document.querySelector('[data-codex-account-email]')

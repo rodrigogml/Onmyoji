@@ -1684,17 +1684,39 @@ if ($job === null || $job['id'] !== $argv[1] || $job['operation'] !== 'merge') {
     exit(2);
 }
 $job['status'] = 'running';
+$job['phase'] = 'pull';
 $job['step'] = 'fetch';
 $job['message'] = WEBUI_UPDATE_JOB_STEPS[$job['step']];
 updateWriteJob($root, $job);
-usleep(4200000);
+$failPull = updateDirectory($root) . '/fixture-fail-pull';
+if (is_file($failPull)) {
+    unlink($failPull);
+    $job['status'] = 'error';
+    $job['message'] = 'O upstream mudou durante a revisão de teste.';
+    $job['finished'] = time();
+    updateWriteJob($root, $job);
+    exit;
+}
+usleep(3300000);
 $job['step'] = 'merge';
 $job['message'] = WEBUI_UPDATE_JOB_STEPS[$job['step']];
 updateWriteJob($root, $job);
-usleep(4200000);
 $result = updateGit($root, ['merge', '--no-ff', '-m', $job['commitMessage'], WEBUI_UPDATE_UPSTREAM], 15);
-$job['status'] = $result['code'] === 0 ? 'success' : 'error';
-$job['message'] = $job['status'] === 'success' ? 'Upstream integrado.' : 'O merge do teste falhou.';
+if ($result['code'] === 0) {
+    $job['phase'] = 'daemon';
+    $job['step'] = 'start';
+    $job['deadline'] = time() + 20;
+    $job['message'] = WEBUI_UPDATE_JOB_STEPS[$job['step']];
+    updateWriteJob($root, $job);
+    usleep(7000000);
+    $job['status'] = 'success';
+    $job['message'] = 'Upstream integrado e daemon retomado.';
+    $job['reload'] = true;
+    $job['restarted'] = true;
+} else {
+    $job['status'] = 'error';
+    $job['message'] = 'O merge do teste falhou.';
+}
 $job['finished'] = time();
 updateWriteJob($root, $job);
 """
@@ -1706,10 +1728,27 @@ UPDATE_GUIDE_CHECK = r"""
         const fetchPortal = window.fetch.bind(window);
         window.fetch = (resource, options) => {
             const query = new URL(resource, location.href).searchParams;
-            if (query.get('check-update') !== '1' || window.resumeInitialUpdateCheck) return fetchPortal(resource, options);
-            return new Promise((resolve, reject) => {
-                window.resumeInitialUpdateCheck = () => fetchPortal(resource, options).then(resolve, reject);
-            });
+            const action = options?.body?.get?.('action');
+            if (action === 'update:preserve-local') {
+                return new Promise((resolve, reject) => {
+                    window.resumePreservation = () => fetchPortal(resource, options).then(resolve, reject);
+                });
+            }
+            if (query.get('check-update') === '1') {
+                if (!sessionStorage.getItem('fixtureUpdateCheckStarted') && !window.resumeInitialUpdateCheck) {
+                    return new Promise((resolve, reject) => {
+                        window.resumeInitialUpdateCheck = () => {
+                            sessionStorage.setItem('fixtureUpdateCheckStarted', '1');
+                            return fetchPortal(resource, options).then(resolve, reject);
+                        };
+                    });
+                }
+                if (!window.failedDaemonPoll && document.querySelector('[data-update-phase=daemon][data-state=running]')) {
+                    window.failedDaemonPoll = true;
+                    return Promise.reject(new TypeError('O painel do teste está reiniciando.'));
+                }
+            }
+            return fetchPortal(resource, options);
         };
     })()`});
     await command('Page.navigate', {url: base + '/?section=visao-geral'});
@@ -1719,17 +1758,21 @@ UPDATE_GUIDE_CHECK = r"""
     const dialog = 'dialog[data-update-guide-dialog][open]';
     const newerVersion = '.kpi-increase[aria-label="Versão mais recente disponível"]';
     const systemKpi = '#portal-view[data-portal-view=visao-geral] #system-kpi';
+    const progress = 'ol[data-update-progress]';
+    const phase = name => `${progress} [data-update-phase="${name}"]`;
+    const phaseMatches = (name, state) => `document.querySelector('${phase(name)}[data-state="${state}"]')`;
     const openOverview = async () => {
+        const previousDocument = await evaluate('performance.timeOrigin');
         await evaluate(`(() => {
             const drawer = document.querySelector('#settings-drawer');
             if (drawer.inert) document.querySelector('[data-settings-toggle]').click();
             if (drawer.dataset.settingsView === 'settings') drawer.querySelector('[data-settings-back]').click();
             drawer.querySelector('a[href="?section=visao-geral"]').click();
         })()`);
-        await waitFor(`window.resumeInitialUpdateCheck && document.querySelector('${systemKpi}')`,
+        await waitFor(`performance.timeOrigin === ${previousDocument} && document.querySelector('${systemKpi}')`,
             'A Visão geral não mostrou o indicador do sistema pela navegação AJAX.');
     };
-    const checkSystemKpi = async (state, version) => {
+    const checkSystemKpi = async (state, version, daemonVersion = '2026.12.02.7') => {
         await waitFor(`(() => {
             const kpi = document.querySelector('${systemKpi}');
             const topbar = document.querySelector('#portal-update [data-update-indicator]');
@@ -1737,7 +1780,7 @@ UPDATE_GUIDE_CHECK = r"""
                 .find(card => card.querySelector('dt')?.textContent.trim() === 'Daemon');
             if (kpi?.querySelector('dt')?.textContent.trim() !== 'Sistema'
                 || kpi.querySelector('dd')?.innerText.trim() !== ${JSON.stringify(version)}
-                || daemon?.querySelector('dd')?.innerText.trim() !== 'Processo · 2026.12.02.7') return false;
+                || daemon?.querySelector('dd')?.innerText.trim() !== ${JSON.stringify('Processo · ' + daemonVersion)}) return false;
             const current = kpi.querySelector('[data-system-update=current]');
             const available = kpi.querySelector('[data-system-update=available]');
             const expected = ${JSON.stringify(state)};
@@ -1836,7 +1879,7 @@ UPDATE_GUIDE_CHECK = r"""
                 footer: footer.getBoundingClientRect().toJSON(),
                 divider: getComputedStyle(footer).borderBlockStartWidth,
                 fitsViewport: document.documentElement.scrollWidth <= innerWidth,
-                label: right.textContent.trim(), hasUac: card.textContent.includes('UAC')};
+                label: right.innerText.trim(), hasUac: card.textContent.includes('UAC')};
         })()`);
         const insideFooter = [controls.left, controls.right].every(button =>
             button.left >= controls.footer.left && button.right <= controls.footer.right);
@@ -1935,8 +1978,21 @@ UPDATE_GUIDE_CHECK = r"""
         return button.matches(':disabled[data-portal-busy][data-portal-busy-button="keep-label"]')
             && form.matches('[aria-busy="true"]') && button.innerText.trim() === 'Preservar alterações';
     })()`)) throw Error('A preservação deve usar o campo compartilhado e indicar a operação no botão.');
+    await waitForGuide(`(() => {
+        const marker = (${phaseMatches('preserve', 'running')})?.querySelector('.update-progress-marker');
+        return window.resumePreservation && document.querySelector('${progress}')?.getClientRects().length
+            && marker && getComputedStyle(marker, '::before').borderTopStyle === 'solid'
+            && ${phaseMatches('pull', 'waiting')} && ${phaseMatches('daemon', 'waiting')} && ${phaseMatches('reload', 'waiting')};
+    })()`,
+        'Preservar alterações deve ativar só a primeira etapa.');
+    await evaluate('window.resumePreservation()');
     await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] input[name=merge_message]')`,
         'A preservação não avançou para a confirmação do merge.');
+    await waitForGuide(`(() => {
+        const preserved = ${phaseMatches('preserve', 'done')};
+        return preserved?.querySelector('.update-progress-check')?.getClientRects().length
+            && getComputedStyle(preserved.querySelector('[data-update-label]')).textDecorationLine.includes('line-through');
+    })()`, 'A etapa concluída de preservação precisa aparecer riscada.');
     const currentMergeMessage = await evaluate(`document.querySelector('${dialog} input[name=merge_message]').value`);
     if (currentMergeMessage !== 'Merge de atualização do Onmyōji') throw new Error('A mensagem padrão de merge deve ser editável.');
 
@@ -1948,25 +2004,65 @@ UPDATE_GUIDE_CHECK = r"""
         'Uma nova consulta abriu o assistente mesmo depois de fechá-lo.');
     await evaluate(`document.querySelector('${trigger}').click()`);
     await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
-    await evaluate(`(() => {
+    const confirmMerge = () => evaluate(`(() => {
         const wizard = document.querySelector('${dialog}');
         wizard.querySelector('input[name=merge_message]').value = 'Integra a atualização de teste';
         wizard.querySelector('button[type=submit]').click();
     })()`);
-    for (const [step, label] of [['fetch', 'Consultando upstream…'], ['merge', 'Integrando upstream…']]) {
-        await waitForGuide(`document.querySelector('${trigger}:disabled[aria-busy="true"][data-portal-busy][data-update-step="${step}"] [data-portal-busy-label]')?.innerText === '${label}' &&
-            !document.querySelector('${dialog}') && document.querySelector('${refresh}:disabled')`,
-            'O botão não mostrou a etapa real: ' + step);
-    }
-    await waitForGuide(`document.querySelector('${guide}[data-update-guide=current]') &&
+
+    const {writeFile} = await import('node:fs/promises');
+    await writeFile('instance/tmp/web-ui/update/fixture-fail-pull', '1', 'utf8');
+    await confirmMerge();
+    await waitForGuide(`(() => {
+        const failed = ${phaseMatches('pull', 'failed')};
+        return failed?.querySelector('.update-progress-error')?.getClientRects().length
+            && failed.querySelector('[data-update-detail]').textContent.includes('O upstream mudou durante a revisão de teste.')
+            && ${phaseMatches('daemon', 'waiting')} && ${phaseMatches('reload', 'waiting')} && document.querySelector('${trigger}:enabled');
+    })()`,
+        'O erro do upstream precisa marcar a etapa que falhou, informar o motivo e liberar uma nova tentativa.');
+    await evaluate(`document.querySelector('${refresh}').click()`);
+    await waitForGuide(`!document.querySelector('${progress}:not([hidden])') && document.querySelector('${refresh}:enabled')`,
+        'Consultar upstream novamente precisa limpar o resultado da tentativa anterior.');
+
+    const originalDocument = await evaluate('performance.timeOrigin');
+    const originalStylesheet = await evaluate(`document.querySelector('link[href*="assets/app.css"]').href`);
+    await evaluate(`(() => {
+        const rememberReloadStep = () => {
+            if (${phaseMatches('pull', 'done')} && ${phaseMatches('daemon', 'done')}
+                && ${phaseMatches('reload', 'running')}) sessionStorage.setItem('fixtureReloadStep', '1');
+        };
+        const observer = new MutationObserver(rememberReloadStep);
+        observer.observe(document.querySelector('#portal-view'), {attributes: true, childList: true, subtree: true});
+    })()`);
+    await evaluate(`document.querySelector('${trigger}').click()`);
+    await confirmMerge();
+    await waitForGuide(`(() => {
+        const label = document.querySelector('${trigger}:disabled[aria-busy="true"][data-portal-busy] [data-portal-busy-label]');
+        if (label?.innerText !== 'Atualizando…' || !${phaseMatches('pull', 'running')}
+            || !${phaseMatches('daemon', 'waiting')} || !${phaseMatches('reload', 'waiting')}
+            || document.querySelector('${dialog}') || !document.querySelector('${refresh}:disabled')) return false;
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        return text.getClientRects().length === 1 && getComputedStyle(label, '::before').borderTopStyle === 'solid';
+    })()`, 'O botão deve usar o rótulo curto sem quebra enquanto a etapa do upstream roda.');
+    await waitForGuide(`(() => {
+        const countdown = (${phaseMatches('daemon', 'running')})?.querySelector('[data-update-countdown]');
+        return window.failedDaemonPoll && countdown?.textContent.trim() && ${phaseMatches('pull', 'done')}
+            && ${phaseMatches('reload', 'waiting')} && !document.querySelector('#portal-notifications [data-portal-notification=error]');
+    })()`, 'A perda temporária de comunicação durante a retomada precisa manter a espera sem notificar falha.');
+    await waitForGuide(`performance.timeOrigin > ${originalDocument}
+        && document.querySelector('link[href*="assets/app.css"]').href !== ${JSON.stringify(originalStylesheet)}
+        && sessionStorage.getItem('fixtureReloadStep') === '1' && !document.querySelector('${progress}:not([hidden])')
+        && document.querySelector('${guide}[data-update-guide=current]') &&
         !document.querySelector('.kpi-increase') &&
         [...document.querySelectorAll('#portal-view .summary-grid .kpi-card dd')].every(value => value.textContent.trim() === '2026.12.02.10') &&
-        !document.querySelector('${dialog}') && document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
-        [...document.querySelectorAll('#portal-notifications [data-portal-notification=success]')].some(notice => notice.textContent.includes('Upstream integrado.'))`,
-        'A notificação final não informou a versão atualizada.');
+        !document.querySelector('${dialog}') && document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled')`,
+        'Depois de retomar o daemon, a interface precisa recarregar os recursos novos e limpar a lista.');
+    await waitFor("document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')",
+        'O documento recarregado não verificou a versão instalada.');
     await checkUpdateIndicator('current', '--mint', 'Instância atualizada');
     await openOverview();
-    await checkSystemKpi('current', '2026.12.02.10');
+    await checkSystemKpi('current', '2026.12.02.10', '2026.12.02.10');
 """
 
 
@@ -2079,6 +2175,11 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
         git(tmp_path, "init", "--bare", str(origin))
         git(instance, "remote", "add", "origin", str(origin))
     layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.10"\n', encoding="utf-8")
+    (upstream / "webui/daemon_status.py").write_text(
+        'print(\'{"running": true, "mode": "process", "version": "2026.12.02.10"}\')\n', encoding="utf-8",
+    )
+    with (upstream / "webui/public/assets/app.css").open("a", encoding="utf-8", newline="\n") as stylesheet:
+        stylesheet.write("\n/* Estilo publicado com a versão .10 no teste. */\n")
     git(upstream, "commit", "-qam", "Publica a próxima versão")
     local_notes = instance / notes.name
     local_notes.write_text("Notas da instância.\n", encoding="utf-8")

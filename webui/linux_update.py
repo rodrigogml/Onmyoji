@@ -55,6 +55,14 @@ def mismatched_unit() -> LinuxUpdateError:
     return LinuxUpdateError("service_registration_mismatch", "O serviço registrado no systemd não corresponde à instância atual.")
 
 
+def start_not_confirmed(timeout: int) -> LinuxUpdateError:
+    return LinuxUpdateError(
+        "service_readiness_failed",
+        f"O systemd não confirmou o daemon com a versão e a configuração atuais em {timeout} segundos. "
+        "Consulte o diagnóstico do daemon antes de tentar novamente.",
+    )
+
+
 def read_record(path: Path, error: LinuxUpdateError) -> dict | None:
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
@@ -184,8 +192,7 @@ class LinuxLifecycle:
             raise unknown()
         return DaemonState("stopped" if self.management.is_installed(self.root) else "absent")
 
-    def _wait_systemd(self, unit: ServiceUnit, old_pid: int, action: str) -> None:
-        deadline = time.monotonic() + 30
+    def _wait_systemd(self, unit: ServiceUnit, old_pid: int, action: str, deadline: float) -> None:
         while True:
             if self._unit() != unit:
                 raise mismatched_unit()
@@ -204,6 +211,8 @@ class LinuxLifecycle:
                     return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if action == "start":
+                    raise start_not_confirmed(self.management.UPDATE_DAEMON_READY_TIMEOUT)
                 raise LinuxUpdateError("service_readiness_failed", "O systemd não confirmou o estado solicitado do daemon.")
             time.sleep(min(0.25, remaining))
 
@@ -213,27 +222,37 @@ class LinuxLifecycle:
             return
         if state.status == "absent":
             raise LinuxUpdateError("daemon_not_installed", "O daemon não está instalado nesta instância.")
+        start_timeout = self.management.UPDATE_DAEMON_READY_TIMEOUT
         if state.unit is None:
             if action == "stop":
                 ok, _ = self.management.stop_background(self.root)
                 ok = ok and self.inspect().status != "running"
+                error_message = "Não foi possível confirmar a parada do processo local do daemon."
             elif state.status == "running":
-                ok, _ = self.management._wait_for_daemon(self.root)
+                ok, error_message = self.management._wait_for_daemon(self.root, timeout=start_timeout)
             else:
-                ok, _ = self.management.start_background(self.root)
+                ok, _ = self.management.start_background(self.root, timeout=start_timeout)
+                error_message = (
+                    "O processo local não confirmou a partida do daemon com a versão e a configuração atuais. "
+                    "Consulte o diagnóstico do daemon antes de tentar novamente."
+                )
             if not ok:
-                raise LinuxUpdateError("service_readiness_failed", "Não foi possível confirmar a operação no processo local do daemon.")
+                raise LinuxUpdateError("service_readiness_failed", error_message)
             return
+        start_deadline = time.monotonic() + start_timeout if action == "start" else None
         if action != "start" or state.status != "running":
             try:
-                response = self._systemd(state.unit, action, timeout=75)
+                response = self._systemd(state.unit, action, timeout=start_timeout if action == "start" else 75)
             except subprocess.TimeoutExpired as error:
+                if action == "start":
+                    raise start_not_confirmed(start_timeout) from error
                 raise unknown() from error
             except (OSError, subprocess.SubprocessError) as error:
                 raise LinuxUpdateError("service_control_failed", "Não foi possível acionar o serviço no systemd.") from error
             if response.returncode:
                 raise LinuxUpdateError("service_control_failed", "O systemd recusou a operação. A conta do painel precisa ter autorização para controlar este serviço.")
-        self._wait_systemd(state.unit, state.pid, action)
+        deadline = start_deadline if start_deadline is not None else time.monotonic() + 30
+        self._wait_systemd(state.unit, state.pid, action, deadline)
 
 
 def failure(code: str, message: str) -> dict:

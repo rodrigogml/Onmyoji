@@ -302,10 +302,116 @@ dialog[data-portal-dialog][open] {
 .update-guide-footer > form > button { max-width: 100%; }
 .update-guide-footer > button { justify-self: end; }
 
-.update-guide-footer [data-update-step] > [data-portal-busy-label] {
-    min-width: 0;
+.update-guide-footer:has(#update-guide-trigger[data-portal-busy]) {
+    display: flex;
+    justify-content: space-between;
+}
+
+#update-guide-trigger[data-portal-busy] {
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
+#update-guide-trigger[data-portal-busy] > span:first-child {
+    display: none;
+}
+
+.update-progress:not([hidden]) {
+    display: grid;
+    gap: 0.55rem;
+    margin: 0;
+    padding: clamp(0.95rem, 1.65vw, 1.65rem);
+    list-style: none;
+}
+
+.update-guide-state + .update-progress:not([hidden]) {
+    padding-block-start: 0;
+}
+
+.update-progress > li {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    gap: 0.55rem;
     overflow-wrap: anywhere;
-    text-align: start;
+}
+
+.update-progress > [data-state="waiting"],
+.update-progress > [data-state="skipped"] {
+    color: var(--muted);
+}
+
+.update-progress > [data-state="done"] [data-update-label] {
+    color: var(--muted);
+    text-decoration: line-through;
+}
+
+.update-progress-marker {
+    display: grid;
+    place-items: center;
+    height: 1.5em;
+}
+
+.update-progress [data-state="waiting"] .update-progress-marker::before {
+    content: '';
+    width: 0.35rem;
+    height: 0.35rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.update-progress [data-state="running"] .update-progress-marker::before {
+    content: '';
+    width: 1rem;
+    height: 1rem;
+    border: 2px solid var(--border-strong);
+    border-block-start-color: var(--gold);
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .update-progress [data-state="running"] .update-progress-marker::before {
+        animation: update-spin 0.8s linear infinite;
+    }
+}
+
+.update-progress-marker > span {
+    display: none;
+}
+
+.update-progress-marker svg {
+    display: block;
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
+.update-progress :is([data-state="done"], [data-state="skipped"]) .update-progress-check,
+.update-progress [data-state="failed"] .update-progress-error {
+    display: block;
+}
+
+.update-progress [data-state="done"] .update-progress-check { color: var(--mint); }
+.update-progress [data-state="failed"] .update-progress-error { color: var(--red); }
+
+.update-progress [data-update-detail],
+.update-progress [data-update-countdown] {
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+.update-progress [data-update-detail] { margin: 0.15rem 0 0; }
+.update-progress [data-update-countdown] { margin-inline-start: 0.4rem; font-variant-numeric: tabular-nums; }
+
+.update-progress [data-state="failed"] [data-update-detail] {
+    color: var(--danger-text);
+}
+
+.update-progress [data-update-state-label] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
 }
 
 .update-local-form {
