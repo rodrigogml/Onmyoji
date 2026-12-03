@@ -8,6 +8,7 @@ import { showPortalNotification } from './portal-notifications.js';
     const keepassChoices = new WeakMap();
     const registrationSelector = 'form[data-cloudflare-account-form]';
     const zoneFormSelector = 'form[data-cloudflare-zone-form]';
+    const tunnelFormSelector = 'form[data-cloudflare-tunnel-form]';
     const credentialPathFormSelector = `${registrationSelector}, ${zoneFormSelector}`;
     const customizePathSelector = '[data-cloudflare-account-customize], [data-cloudflare-customize-entry-path]';
     const zoneSpecificTokenSelector = '[data-cloudflare-zone-specific-token]';
@@ -51,14 +52,35 @@ import { showPortalNotification } from './portal-notifications.js';
         updateCredentialPath(form);
     }
 
-    function resetZoneForm(form) {
+    function resetFormKeepingRevision(form) {
         const revision = form.elements.namedItem('revision');
         const currentRevision = revision.value;
         form.reset();
         revision.value = currentRevision;
+    }
+
+    function resetZoneForm(form) {
+        resetFormKeepingRevision(form);
         form.elements.namedItem('credential_entry_path').disabled = true;
         customCredentialPaths.delete(form);
         updateZoneCredentialSource(form);
+    }
+
+    function updateTunnelForm(form) {
+        const label = form.elements.namedItem('hostname_label').value.trim().toLowerCase();
+        const zone = form.elements.namedItem('zone').selectedOptions[0]?.dataset.cloudflareZoneDomain;
+        form.querySelector('[data-cloudflare-tunnel-hostname-preview]').value = label && zone ? `${label}.${zone}` : '';
+
+        const forwards = form.elements.namedItem('destination_type').value === 'forward';
+        const url = form.elements.namedItem('destination_url');
+        form.querySelector('[data-cloudflare-tunnel-destination-url]').hidden = !forwards;
+        url.disabled = !forwards;
+        url.required = forwards;
+    }
+
+    function resetTunnelForm(form) {
+        resetFormKeepingRevision(form);
+        updateTunnelForm(form);
     }
 
     function keepassReference(form) {
@@ -147,11 +169,22 @@ import { showPortalNotification } from './portal-notifications.js';
     document.addEventListener('input', updateCredentialPathFromEvent);
     document.addEventListener('change', updateCredentialPathFromEvent);
 
+    function updateTunnelFormFromEvent(event) {
+        const control = event.target;
+        if (!(control instanceof Element) || !control.matches('[name="hostname_label"], [name="zone"], [name="destination_type"]')) return;
+        const form = control.closest(tunnelFormSelector);
+        if (form) updateTunnelForm(form);
+    }
+
+    document.addEventListener('input', updateTunnelFormFromEvent);
+    document.addEventListener('change', updateTunnelFormFromEvent);
+
     document.addEventListener('submit', (event) => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement)) return;
-        if (form.matches(zoneFormSelector)) {
-            updateZoneCredentialSource(form);
+        if (form.matches(`${zoneFormSelector}, ${tunnelFormSelector}`)) {
+            if (form.matches(tunnelFormSelector)) updateTunnelForm(form);
+            else updateZoneCredentialSource(form);
             if (!form.reportValidity()) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -296,6 +329,8 @@ import { showPortalNotification } from './portal-notifications.js';
         dialog.querySelector('form[data-cloudflare-account-dialog-action]')?.reset();
         const zone = dialog.querySelector(zoneFormSelector);
         if (zone) resetZoneForm(zone);
+        const tunnel = dialog.querySelector(tunnelFormSelector);
+        if (tunnel) resetTunnelForm(tunnel);
         dialogTriggers.set(dialog, trigger);
         trigger.focus({ preventScroll: true });
         dialog.showModal();
@@ -324,6 +359,8 @@ import { showPortalNotification } from './portal-notifications.js';
         if (event.target instanceof HTMLDialogElement) {
             const zone = event.target.querySelector(zoneFormSelector);
             if (zone && !zone.elements.namedItem('alias')) resetZoneForm(zone);
+            const tunnel = event.target.querySelector(tunnelFormSelector);
+            if (tunnel) resetTunnelForm(tunnel);
             const registration = event.target.querySelector(registrationSelector);
             if (registration) {
                 registration.reset();

@@ -142,6 +142,19 @@ def test_link_refuses_hostname_already_used_by_external_route(publication):
     assert not setup.configuration.path.exists()
 
 
+def test_link_refuses_hostname_reserved_by_a_locally_registered_tunnel(publication):
+    setup, checked = publication
+    catalog = CloudflareManagementCatalog(setup.root)
+    catalog.register_tunnel({"hostname_label": "apps", "zone": "portal", "destination_type": "instance",
+                             "revision": catalog.read()["revision"], "confirm": True})
+    status = setup.perform("miniapps_status", {})
+    assert [item["hostname"] for item in status["miniapps_hostnames"]] == ["new.example.com"]
+    with pytest.raises(TunnelError) as failure:
+        setup.perform("miniapps_bind", {"zone_alias": "portal", "hostname": "apps.example.com", "revision": status["revision"], "confirm": True})
+    assert failure.value.code == "hostname_in_use"
+    assert not setup.configuration.path.exists() and not checked
+
+
 def test_gateway_scope_enforces_host_and_prefix_without_forwarded_headers(tmp_path):
     gateway = PublicGateway(tmp_path, tmp_path / "configs" / "daemon" / "services" / "gateway", "private", http_port=39390)
     try:

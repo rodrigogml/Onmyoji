@@ -180,6 +180,21 @@ def test_publish_edit_remove_and_rollback_only_owned_dns(configured):
                for path in service.catalog.root.rglob("*.json"))
 
 
+def test_local_registration_cannot_provision_a_tunnel_or_claim_its_hostname_via_legacy_actions(configured):
+    service, remote = configured
+    result = service.catalog.register_tunnel({"hostname_label": "painel", "zone": "main", "destination_type": "instance",
+                                              "revision": service.catalog.read()["revision"], "confirm": True})
+    for action in ("start-connector", "restart-connector", "stop-connector"):
+        refused = operation(service, action, tunnel=result["alias"], confirm=True, expected="failed")
+        assert refused["error_code"] == "tunnel_configuration_pending"
+    pending = operation(service, "preview-route", hostname=HOSTNAME, tunnel=result["alias"], origin="painel-lan", expected="failed")
+    assert pending["error_code"] == "tunnel_configuration_pending"
+    reserved = operation(service, "preview-route", hostname=HOSTNAME, tunnel="painel", origin="painel-lan", expected="failed")
+    assert reserved["error_code"] == "hostname_in_use"
+    service.connectors._reconcile()
+    assert not remote.calls and not service.connectors.workers
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_diagnose_and_publish_dns_with_the_linked_account_token(configured, legacy):
     service, remote = configured

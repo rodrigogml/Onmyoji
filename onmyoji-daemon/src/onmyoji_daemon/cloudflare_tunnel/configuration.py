@@ -270,8 +270,11 @@ class TunnelConfiguration:
 
     @staticmethod
     def _check_catalog_ownership(state: dict[str, Any], definition: TunnelDefinition) -> None:
+        from .management.catalog import CloudflareManagementCatalog
+
         if definition.hostname in state["routes"]:
             raise TunnelError("hostname_in_use", "O hostname pertence a uma rota externa do catálogo.")
+        CloudflareManagementCatalog.assert_tunnel_hostname_available(state, definition.hostname)
         for entry in state["tunnels"].values():
             account = state["accounts"].get(entry.get("account"), {})
             if account.get("account_id") != definition.account_id:

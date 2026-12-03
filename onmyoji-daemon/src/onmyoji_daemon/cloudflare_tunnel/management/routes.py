@@ -23,7 +23,7 @@ def provision_tunnel(catalog: CloudflareManagementCatalog, credentials: KeePassC
                      tunnel_key: str, progress) -> tuple[dict[str, Any], int]:
     """Valida a adoção ou cria um Tunnel remoto e salva seu UUID antes de avançar."""
     state = catalog.read()
-    tunnel = catalog.require(state, "tunnels", tunnel_key)
+    tunnel = catalog.require_operational_tunnel(state, tunnel_key)
     account = catalog.require(state, "accounts", tunnel["account"])
     if account.get("gateway_only"):
         raise TunnelError("gateway_only", "Confirme a credencial da conta para gestão externa no catálogo.")
@@ -70,9 +70,10 @@ class RouteOperations:
         return data
 
     def _resources(self, state: dict[str, Any], hostname: str, tunnel_key: str):
+        tunnel = self.catalog.require_operational_tunnel(state, tunnel_key)
         host = self.catalog.require(state, "hostnames", hostname)
         zone = self.catalog.require(state, "zones", host["zone"])
-        tunnel = self.catalog.require(state, "tunnels", tunnel_key)
+        self.catalog.assert_tunnel_hostname_available(state, hostname)
         if tunnel["account"] != zone["account"]:
             raise TunnelError("zone_account_mismatch", "Zona e Tunnel precisam pertencer à mesma conta Cloudflare.")
         account = self.catalog.require(state, "accounts", tunnel["account"])

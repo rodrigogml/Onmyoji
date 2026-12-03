@@ -25,10 +25,11 @@ def miniapps_status(setup: CloudflareWebSetup) -> dict[str, Any]:
         {key: zone[key] for key in ("alias", "domain", "account")}
         for _, zone in sorted(catalog["zones"].items())
     ]
+    reserved = {item.get("hostname") for item in catalog["tunnels"].values()}
     result["miniapps_hostnames"] = [
         {key: item[key] for key in ("hostname", "zone")}
         for name, item in sorted(catalog["hostnames"].items())
-        if name not in catalog["routes"]
+        if name not in catalog["routes"] and name not in reserved
     ]
     return result
 
@@ -49,6 +50,7 @@ def miniapps_bind(setup: CloudflareWebSetup, payload: dict[str, Any]) -> dict[st
         raise TunnelError("zone_mismatch", "O hostname não pertence ao domínio da zona selecionada.")
     if hostname in state["routes"]:
         raise TunnelError("hostname_in_use", "O hostname já pertence a uma rota externa do catálogo.")
+    catalog.assert_tunnel_hostname_available(state, hostname)
     publication_exists = bool(current.get("tunnel_id"))
     identity = {"account_id": account["account_id"], "zone_id": zone["zone_id"], "hostname": hostname}
     if publication_exists and any(current.get(key) != value for key, value in identity.items()):

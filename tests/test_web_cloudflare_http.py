@@ -119,6 +119,9 @@ else:
     elif action == 'delete_zone':
         assert data == {'alias': 'portal_interno', 'revision': catalog_revision, 'confirm': True}
         result = {'deleted': True}
+    elif action == 'register_tunnel':
+        assert data['revision'] == catalog_revision and data['confirm'] is True
+        result = {'registered': True, 'alias': data['hostname_label'], 'hostname': data['hostname_label'] + '.exemplo.test'}
     elif action == 'delete_account':
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert type(data['delete_keepass']) is bool and any(account['alias'] == data['alias'] for account in accounts)
@@ -482,6 +485,30 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "Conta Cloudflare excluída. Verifique o resultado da remoção no KeePass. Outra integração está atualizando o cofre KeePass."
             )}
             assert json.loads(accounts_path.read_text(encoding="utf-8")) == []
+
+            tunnel_url = url + "&tab=tuneis"
+            tunnel = {"action": "cloudflare:register_tunnel", "revision": "9", "confirm": "1",
+                      "hostname_label": "painel", "zone": "exemplo", "destination_type": "instance"}
+            registration = {"revision": 9, "confirm": True, "hostname_label": "painel", "zone": "exemplo",
+                            "destination_type": "instance"}
+            unconfirmed = {key: value for key, value in tunnel.items() if key != "confirm"}
+            previous_request = request_path.read_bytes()
+            assert not post_json(tunnel_url, unconfirmed, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            saved_tunnel = post_json(tunnel_url, tunnel | {
+                "destination_url": "https://origem.exemplo.test:8443", "hostname": "forjado.exemplo.test",
+                "account": "outra-conta", "enabled": "1",
+            })
+            assert saved_tunnel["ok"] and saved_tunnel["message"] == {"kind": "success", "text": "Túnel cadastrado."}
+            assert saved_tunnel["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "register_tunnel", "data": registration,
+            }
+            destination = {"destination_type": "forward", "destination_url": "http://192.0.2.15:8080"}
+            assert post_json(tunnel_url, tunnel | destination)["ok"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "register_tunnel", "data": registration | destination,
+            }
 
             mini_apps = f"http://{address}/?section=mini-apps"
             for action in ("inspect_publication", "operation_status"):

@@ -130,7 +130,7 @@ class CloudflareManagementService:
         return self.catalog.import_gateway(source, domain, account_reference, zone_reference)
 
     def _change_connector(self, action, tunnel_alias, progress):
-        tunnel = self.catalog.require(self.catalog.read(), "tunnels", tunnel_alias)
+        tunnel = self.catalog.require_operational_tunnel(self.catalog.read(), tunnel_alias)
         if action == "stop-connector":
             progress("desabilitando a retomada local deste conector")
             with self.catalog.transaction() as state:

@@ -26,7 +26,7 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
+from .management.catalog import TUNNEL_REGISTRATION_FIELDS, CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
 from .management.remote import ManagementCloudflareClient, zone_api_token
 from .recovery import publication_backup_files
 from .web_miniapps import miniapps_bind, miniapps_status
@@ -83,6 +83,7 @@ ACTIONS = {
     "test_saved_account": ("alias", "revision", "credential_profile", "credential_entry_path"),
     "delete_account": ("alias", "revision", "confirm", "delete_keepass"),
     "delete_zone": ("alias", "revision", "confirm"),
+    "register_tunnel": TUNNEL_REGISTRATION_FIELDS,
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
@@ -1142,6 +1143,8 @@ class CloudflareWebSetup:
             return self._delete_account(payload)
         if action == "delete_zone":
             return self._delete_zone(payload)
+        if action == "register_tunnel":
+            return CloudflareManagementCatalog(self.root).register_tunnel(payload)
         if action in CATALOG_FIELDS:
             return self._save_catalog(action, payload)
         if action in MANAGEMENT_ACTIONS:

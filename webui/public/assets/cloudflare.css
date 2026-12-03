@@ -78,6 +78,59 @@
     grid-column: 1 / -1;
 }
 
+.cloudflare-tunnels-panel {
+    grid-column: 1 / -1;
+}
+
+.cloudflare-tunnel-table :is(thead, tbody) tr > :nth-child(-n + 3) {
+    text-align: start;
+}
+
+.cloudflare-tunnel-table tr > :nth-child(-n + 2) {
+    overflow-wrap: anywhere;
+}
+
+.cloudflare-tunnel-table thead th:nth-child(3) {
+    width: 22%;
+    min-width: 11rem;
+    white-space: normal;
+}
+
+.cloudflare-tunnel-table tbody th small {
+    display: block;
+}
+
+.cloudflare-tunnel-mobile-meta {
+    display: none;
+}
+
+@media (max-width: 540px) {
+    .cloudflare-tunnel-table :is(th, td) {
+        padding-inline: 0.85rem;
+    }
+
+    .cloudflare-tunnel-detail-column {
+        display: none;
+    }
+
+    .cloudflare-tunnel-mobile-meta {
+        display: grid;
+        gap: 0.15rem;
+        margin-block-start: 0.15rem;
+        color: var(--muted);
+        font-size: 0.875rem;
+        font-weight: 400;
+    }
+
+    .cloudflare-tunnel-mobile-meta > :last-child {
+        overflow-wrap: normal;
+    }
+}
+
+[data-cloudflare-tunnel-destination-url][hidden] {
+    display: none;
+}
+
 .cloudflare-binary-path {
     margin: 0.25rem 0 0;
     color: var(--text);

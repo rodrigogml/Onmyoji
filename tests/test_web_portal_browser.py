@@ -35,24 +35,29 @@ hostname = 'apps.exemplo.test'
 catalog = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else {'revision': 3, 'accounts': [], 'zones': []}
 accounts = catalog['accounts']
 zones = catalog['zones']
+tunnels = catalog.get('tunnels', [])
 revision = catalog['revision']
 account_entry_path = 'Shikigami/Serviço/Cloudflare:Conta:{alias}'
 zone_entry_path = 'Shikigami/Serviço/Cloudflare:Zona:{domain}'
 fixture_api_token = 'browser-fixture-cloudflare-0123456789abcdef'
 fixture_keepass_ticket = '1893456000.' + 'd' * 64 + '.' + 'e' * 64
 paths = {version: str(directory / version / 'cloudflared.exe') for version in ('2026.9.1', '2026.10.0', '2026.11.0')}
+route_zones = [
+    {'alias': alias, 'domain': domain, 'account': 'equipe-nova', 'zone_id': digit * 32, 'credential_source': 'account'}
+    for alias, domain, digit in [('zona-tuneis', 'tuneis.exemplo.test', '7'), ('zona-hospedagem', 'hospedagem.exemplo.test', '8')]
+] if any(account['alias'] == 'equipe-nova' for account in accounts) else []
 def write_catalog():
     catalog['revision'] += 1
     catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
 
 if action == 'status':
-    accounts_with_zones = {zone['account'] for zone in zones}
+    accounts_with_zones = {zone['account'] for zone in [*zones, *route_zones]}
     management = {'revision': revision, 'gateway': {'hostname': hostname, 'reserved': True},
                   'accounts': [record | {'can_delete': record['alias'] not in accounts_with_zones} for record in accounts],
-                  'zones': zones}
+                  'zones': [*zones, *route_zones], 'tunnels': tunnels}
     if accounts:
         management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
-                                  'last_error': 'O conector perdeu a conexão de teste.'}]
+                                  'last_error': 'O conector perdeu a conexão de teste.'}, *tunnels]
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local', 'equipe'],
               'account_entry_path_template': account_entry_path, 'zone_entry_path_template': zone_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
@@ -133,6 +138,29 @@ elif action == 'delete_zone':
     zones.clear()
     write_catalog()
     result = {'alias': data['alias'], 'deleted': True, 'revision': catalog['revision']}
+elif action == 'register_tunnel':
+    assert data['revision'] == revision and data['confirm'] is True
+    zone = next(zone for zone in route_zones if zone['alias'] == data['zone'])
+    destination = data['destination_type']
+    if destination == 'forward':
+        assert data['destination_url'] == 'http://origem.exemplo.test:8080'
+        conflict = directory / 'tunnel-revision-changed'
+        if not conflict.exists():
+            conflict.touch()
+            write_catalog()
+            print(json.dumps({'ok': False, 'error': {'code': 'stale_catalog', 'message': 'O catálogo mudou durante o cadastro.'}}))
+            raise SystemExit
+    else:
+        assert destination == 'instance' and 'destination_url' not in data
+    hostname = data['hostname_label'] + '.' + zone['domain']
+    tunnel = {'alias': hostname.replace('.', '-'), 'name': hostname, 'hostname': hostname, 'zone': zone['alias'],
+              'account': zone['account'], 'destination_type': destination, 'configuration_pending': True,
+              'tunnel_id': '', 'enabled': False}
+    if destination == 'forward':
+        tunnel['destination_url'] = data['destination_url']
+    catalog['tunnels'] = [*tunnels, tunnel]
+    write_catalog()
+    result = {'registered': True, 'alias': tunnel['alias'], 'hostname': hostname}
 elif action in {'test_saved_account', 'delete_account'} or action == 'save_account' and 'credential_mode' not in data:
     assert data['revision'] == revision and not data.get('account_id') and not data.get('api_token')
     record = next(account for account in accounts if account['alias'] == data['alias'])
@@ -249,6 +277,7 @@ PORTAL_CHECK = r"""
     const accountActions = [];
     const zoneDeletions = [];
     const zoneCredentialActions = [];
+    const tunnelRegistrations = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
@@ -268,6 +297,10 @@ PORTAL_CHECK = r"""
         if (action === 'cloudflare:test_zone_credentials' || action === 'cloudflare:save_zone') {
             zoneCredentialActions.push([action, fields.get('credential_source'), fields.get('credential_profile'),
                 fields.get('credential_path_mode'), fields.get('credential_entry_path')]);
+        }
+        if (action === 'cloudflare:register_tunnel') {
+            tunnelRegistrations.push(['revision', 'confirm', 'hostname_label', 'zone', 'destination_type', 'destination_url']
+                .map(name => fields.get(name)));
         }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
@@ -1142,6 +1175,105 @@ PORTAL_CHECK = r"""
         'Voltar pelo histórico deixou um diálogo da aba Contas aberto.');
     await click('#cloudflare-tab-tuneis');
     if (await evaluate(tunnelError)) throw new Error('A atualização dos fragmentos reapresentou o aviso de túnel dispensado.');
+    const legacyTunnelDialog = '#cloudflare-manage-tunnel-dialog-teste';
+    await click('#cloudflare-manage-tunnel-teste');
+    await waitFor(`document.querySelector('${legacyTunnelDialog}[open] form [name=action][value="cloudflare:save_tunnel"]')`,
+        'A ação da linha legada deixou de abrir a administração do túnel.');
+    await click(legacyTunnelDialog + ' [data-portal-close-dialog]');
+
+    const tunnelDialog = '#cloudflare-include-tunnel-dialog';
+    const newTunnel = '#cloudflare-tunnel-new';
+    const tunnelPreview = '[data-cloudflare-tunnel-hostname-preview]';
+    const openTunnelDialog = async () => {
+        await click('#cloudflare-include-tunnel');
+        await waitFor(`document.querySelector('${tunnelDialog}[open]') && ${zoneDialogFits(tunnelDialog)}`,
+            'O cadastro de túnel não abriu com os controles visíveis no diálogo.');
+    };
+    const fillTunnel = (values) => evaluate(`(() => {
+        const form = document.querySelector('${newTunnel}');
+        for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
+            const field = form.elements.namedItem(name);
+            field.value = value;
+            field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', {bubbles:true}));
+        }
+    })()`);
+    const tunnelDns = (hostname) => `(() => {
+        const preview = document.querySelector('${newTunnel} ${tunnelPreview}');
+        return preview.disabled && preview.value === ${JSON.stringify(hostname)};
+    })()`;
+    const tunnelDestination = (mode) => `(() => {
+        const form = document.querySelector('${newTunnel}');
+        const url = form.elements.destination_url;
+        const forwards = ${mode === 'forward'};
+        return form.elements.destination_type.value === '${mode}' && url.disabled === !forwards && url.required === forwards
+            && url.closest('[data-cloudflare-tunnel-destination-url]').hidden === !forwards
+            && new FormData(form).has('destination_url') === forwards;
+    })()`;
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 700, deviceScaleFactor: 1, mobile: true});
+    await openTunnelDialog();
+    if (!await evaluate(`${tunnelDns('')} && ${tunnelDestination('instance')}`)) {
+        throw new Error('O cadastro de túnel deve começar sem DNS e com destino na instância.');
+    }
+    await fillTunnel({ zone: 'zona-tuneis', hostname_label: 'painel' });
+    await waitFor(tunnelDns('painel.tuneis.exemplo.test'), 'Digitar o host não compôs o DNS completo.');
+    await fillTunnel({ zone: 'zona-hospedagem', destination_type: 'forward' });
+    await waitFor(`${tunnelDns('painel.hospedagem.exemplo.test')} && ${tunnelDestination('forward')}`,
+        'Trocar a zona ou selecionar redirecionamento não atualizou os campos derivados.');
+    const saveTunnel = tunnelDialog + ' button[type=submit]';
+    await click(saveTunnel);
+    if (tunnelRegistrations.length || await evaluate(`document.querySelector('${newTunnel}').elements.destination_url.validity.valid`)) {
+        throw new Error('O redirecionamento aceitou o cadastro sem URL de destino.');
+    }
+    const externalOrigin = 'http://origem.exemplo.test:8080';
+    await fillTunnel({ destination_url: externalOrigin });
+    await click(tunnelDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${tunnelDialog}[open]') && document.activeElement.id === 'cloudflare-include-tunnel'`,
+        'Cancelar o cadastro de túnel não fechou o diálogo e devolveu o foco.');
+    await openTunnelDialog();
+    if (tunnelRegistrations.length !== 0 || !await evaluate(`
+        !document.querySelector('${newTunnel}').elements.hostname_label.value
+        && !document.querySelector('${newTunnel}').elements.destination_url.value
+        && ${tunnelDns('')} && ${tunnelDestination('instance')}`)) {
+        throw new Error('Cancelar enviou a operação ou manteve o rascunho do túnel.');
+    }
+
+    await fillTunnel({ hostname_label: 'painel', zone: 'zona-hospedagem', destination_type: 'forward', destination_url: externalOrigin });
+    const startingRevision = await evaluate(`window.tunnelDraft = document.querySelector('${newTunnel}'); tunnelDraft.elements.revision.value`);
+    await click(saveTunnel);
+    await waitFor(hasNotification('error', 'O catálogo mudou durante o cadastro.', tunnelDialog + '[open] [data-portal-notifications]'),
+        'O conflito de revisão do túnel não foi informado no diálogo.');
+    const retryRevision = String(Number(startingRevision) + 1);
+    if (!await evaluate(`tunnelDraft.isConnected && tunnelDraft.elements.revision.value === '${retryRevision}'
+        && tunnelDraft.elements.hostname_label.value === 'painel' && tunnelDraft.elements.zone.value === 'zona-hospedagem'
+        && tunnelDraft.elements.destination_url.value === '${externalOrigin}'
+        && ${tunnelDns('painel.hospedagem.exemplo.test')} && ${tunnelDestination('forward')}`)) {
+        throw new Error('A tentativa com erro recriou o formulário ou descartou o destino informado.');
+    }
+    await click(saveTunnel);
+    const forwardRow = '#cloudflare-tunnel-table #cloudflare-tunnel-record-painel-hospedagem-exemplo-test';
+    await waitFor(`!document.querySelector('${tunnelDialog}[open]') && document.activeElement.id === 'cloudflare-include-tunnel'
+        && document.querySelector('${forwardRow} th')?.textContent.includes('painel.hospedagem.exemplo.test')
+        && document.querySelector('${forwardRow} td')?.textContent.includes('${externalOrigin}')
+        && document.querySelector('${forwardRow}')?.textContent.includes('Aguardando validação')
+        && window.testPageInstance === 'portal'`, 'Salvar o túnel não fechou o diálogo nem atualizou a tabela via AJAX.');
+    await waitFor(hasNotification('success', 'Túnel cadastrado.'), 'O cadastro não notificou o sucesso.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+    await openTunnelDialog();
+    await fillTunnel({ hostname_label: 'portal', zone: 'zona-tuneis', destination_type: 'forward', destination_url: externalOrigin });
+    await fillTunnel({ destination_type: 'instance' });
+    if (!await evaluate(`${tunnelDns('portal.tuneis.exemplo.test')} && ${tunnelDestination('instance')}`)) {
+        throw new Error('Selecionar a instância não ocultou e desativou a URL preenchida.');
+    }
+    const instanceRevision = await evaluate(`document.querySelector('${newTunnel}').elements.revision.value`);
+    await click(saveTunnel);
+    await waitFor(`!document.querySelector('${tunnelDialog}[open]') && window.testPageInstance === 'portal'
+        && document.querySelector('#cloudflare-tunnel-table #cloudflare-tunnel-record-portal-tuneis-exemplo-test')?.textContent.includes('portal.tuneis.exemplo.test')`,
+        'Salvar um túnel para a instância não atualizou a tabela via AJAX.');
+    if (JSON.stringify(tunnelRegistrations) !== JSON.stringify([
+        [startingRevision, '1', 'painel', 'zona-hospedagem', 'forward', externalOrigin],
+        [retryRevision, '1', 'painel', 'zona-hospedagem', 'forward', externalOrigin],
+        [instanceRevision, '1', 'portal', 'zona-tuneis', 'instance', null],
+    ])) throw new Error('O formulário enviou campos incompatíveis com as opções de túnel.');
 
     await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
         args[0] === 'field-sizing' ? false : supports(...args);

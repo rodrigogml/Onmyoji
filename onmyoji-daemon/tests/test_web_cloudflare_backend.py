@@ -29,6 +29,145 @@ def zone_values(**values):
             "credential_profile": "vault", "revision": 1, "confirm": True, **values}
 
 
+@pytest.fixture
+def tunnel_registration(zone_setup, monkeypatch):
+    setup, catalog = zone_setup
+    setup.perform("save_zone", zone_values(credential_source="account"))
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("O cadastro deve funcionar sem Daemon, KeePass, Cloudflare ou resolução de DNS.")
+
+    monkeypatch.setattr(setup, "_call", unexpected)
+    monkeypatch.setattr(setup, "_service", unexpected)
+    monkeypatch.setattr(setup.configuration.credentials, "resolve", unexpected)
+    monkeypatch.setattr(web.ManagementCloudflareClient, "_call", unexpected)
+    monkeypatch.setattr("socket.getaddrinfo", unexpected)
+    return setup, catalog
+
+
+def tunnel_values(**values):
+    return {"hostname_label": "Apps", "zone": "example-com", "destination_type": "instance", "revision": 2,
+            "confirm": True, **values}
+
+
+@pytest.mark.parametrize(("destination", "supplied", "expected"), [
+    ("instance", "", None),
+    ("forward", "HTTPS://Servidor.Example:8443/", "https://servidor.example:8443"),
+    ("forward", "http://192.168.0.12:8080", "http://192.168.0.12:8080"),
+    ("forward", "http://127.0.0.1:8200", "http://127.0.0.1:8200"),
+    ("forward", "http://[::1]:8000/", "http://[::1]:8000"),
+    ("forward", "https://server.example", "https://server.example"),
+])
+def test_register_tunnel_saves_only_a_local_definition(tunnel_registration, destination, supplied, expected):
+    setup, catalog = tunnel_registration
+    payload = tunnel_values(destination_type=destination)
+    if supplied:
+        payload["destination_url"] = supplied
+    result = setup.perform("register_tunnel", payload)
+    assert result == {"registered": True, "alias": "apps-example-com", "hostname": "apps.example.com"}
+    state = catalog.read()
+    assert state["revision"] == 3
+    assert not any(state[name] for name in ("hostnames", "routes", "origins"))
+    expected_tunnel = {"alias": "apps-example-com", "name": "apps-example-com", "hostname": "apps.example.com",
+                       "zone": "example-com", "account": "principal", "tunnel_id": "", "enabled": False,
+                       "configuration_pending": True, "destination_type": destination}
+    if expected is not None:
+        expected_tunnel["destination_url"] = expected
+    assert state["tunnels"]["apps-example-com"] == expected_tunnel
+    assert catalog.status()["tunnels"] == [expected_tunnel]
+
+
+@pytest.mark.parametrize(("change", "error"), [
+    ({"hostname_label": ""}, "invalid_hostname_label"),
+    ({"hostname_label": "a" * 64}, "invalid_hostname_label"),
+    ({"hostname_label": "a.b"}, "invalid_hostname_label"),
+    ({"hostname_label": "A_B"}, "invalid_hostname_label"),
+    ({"hostname_label": "-app"}, "invalid_hostname_label"),
+    ({"hostname_label": "app-"}, "invalid_hostname_label"),
+    ({"hostname_label": "K"}, "invalid_hostname_label"),
+    ({"zone": "missing"}, "unknown_resource"),
+    ({"destination_type": "unknown"}, "invalid_destination_type"),
+    ({"destination_type": "forward"}, "invalid_destination_url"),
+    ({"destination_url": "http://server:8080"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "ftp://server"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://user:password@server"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server/path"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server?key=value"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server#key"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server:0"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server:65536"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server:"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://[::1]suffix"}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://server.."}, "invalid_destination_url"),
+    ({"destination_type": "forward", "destination_url": "http://192.168.0.256"}, "invalid_destination_url"),
+    ({"account": "forged"}, "invalid_arguments"),
+    ({"confirm": False}, "confirmation_required"),
+    ({"revision": 1}, "stale_config"),
+])
+def test_register_tunnel_refuses_an_invalid_definition_without_changing_the_catalog(tunnel_registration, change, error):
+    setup, catalog = tunnel_registration
+    before = catalog.read()
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("register_tunnel", tunnel_values(**change))
+    assert caught.value.code == error
+    assert catalog.read() == before
+
+
+def test_register_tunnel_coexists_with_catalog_hostname_but_rejects_duplicate_tunnels_and_legacy_overwrite(tunnel_registration):
+    setup, catalog = tunnel_registration
+    catalog.save("hostname", {"hostname": "apps.example.com", "zone": "example-com", "confirm": True})
+    original_hostnames = catalog.read()["hostnames"]
+    result = setup.perform("register_tunnel", tunnel_values(revision=3))
+    before = catalog.read()
+    assert before["hostnames"] == original_hostnames
+    with pytest.raises(web.TunnelError) as duplicate:
+        setup.perform("register_tunnel", tunnel_values(hostname_label="apps", revision=4))
+    assert duplicate.value.code == "hostname_in_use"
+    with pytest.raises(web.TunnelError) as overwrite:
+        catalog.save("tunnel", {"alias": result["alias"], "account": "principal", "name": "De outro cliente", "confirm": True})
+    assert overwrite.value.code == "tunnel_configuration_pending"
+    assert catalog.read() == before
+
+
+def test_tunnel_registration_derives_an_available_alias_and_protects_its_zone(tunnel_registration):
+    setup, catalog = tunnel_registration
+    catalog.save("tunnel", {"alias": "apps-example-com", "account": "principal", "name": "Legado", "confirm": True})
+    result = setup.perform("register_tunnel", tunnel_values(revision=3))
+    assert result["alias"].startswith("tunnel-") and len(result["alias"]) <= 64
+    assert catalog.read()["tunnels"]["apps-example-com"]["name"] == "Legado"
+    assert catalog.status()["zones"][0]["can_delete"] is False
+
+    with pytest.raises(web.TunnelError) as deletion:
+        setup.perform("delete_zone", {"alias": "example-com", "revision": 4, "confirm": True})
+    assert deletion.value.code == "zone_in_use" and "túneis" in str(deletion.value)
+    with pytest.raises(web.TunnelError) as editing:
+        setup.perform("save_zone", zone_values(alias="example-com", revision=4, domain="other.example.com", credential_source="account"))
+    assert editing.value.code == "zone_in_use"
+
+
+@pytest.mark.parametrize(("reservation", "error"), [("route", "hostname_in_use"), ("gateway", "gateway_reserved"),
+                                                     ("other_zone", "hostname_in_use")])
+def test_tunnel_registration_rejects_hostname_conflicts(tunnel_registration, reservation, error):
+    setup, catalog = tunnel_registration
+    payload = tunnel_values()
+    if reservation == "gateway":
+        setup.configuration.configure({"account_id": "a" * 32, "zone_id": "b" * 32, "hostname": "apps.example.com",
+                                       "credential_profile": "vault", "credential_entry_path": "legacy"}, validate_credentials=False)
+    elif reservation == "route":
+        with catalog.transaction() as state:
+            state["routes"]["apps.example.com"] = {"zone": "example-com"}
+        payload["revision"] = 3
+    else:
+        catalog.save("zone", zone_values(alias="nested-example-com", zone_id="c" * 32, revision=2,
+                                        domain="nested.example.com", credential_source="account"))
+        catalog.save("hostname", {"hostname": "apps.nested.example.com", "zone": "example-com", "confirm": True})
+        payload.update(zone="nested-example-com", revision=4)
+    with pytest.raises(web.TunnelError) as caught:
+        setup.perform("register_tunnel", payload)
+    assert caught.value.code == error
+    assert not catalog.read()["tunnels"]
+
+
 @pytest.mark.parametrize("submitted_path", [{}, {"credential_entry_path": "Caminho/Forjado"}])
 def test_standard_zone_uses_server_keepass_path_and_domain_without_submitted_alias(zone_setup, submitted_path):
     setup, catalog = zone_setup

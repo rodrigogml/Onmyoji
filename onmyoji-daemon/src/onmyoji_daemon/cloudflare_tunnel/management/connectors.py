@@ -75,7 +75,8 @@ class Connectors:
 
     def _reconcile(self) -> None:
         state = self.catalog.read()
-        desired = {key: entry for key, entry in state["tunnels"].items() if entry["enabled"] and entry["tunnel_id"]}
+        desired = {key: entry for key, entry in state["tunnels"].items()
+                   if not entry.get("configuration_pending") and entry["enabled"] and entry["tunnel_id"]}
         status = executable_status(self.catalog)
         with self.lock:
             obsolete = set(self.workers) - set(desired)

@@ -38,6 +38,7 @@ DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 NUMERIC_HOST_PART = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)")
 NO_CONTROL = re.compile(r"[^\x00-\x1f\x7f]+")
 BLOCKED_ORIGIN_PORTS = {39390, 39391, 39392, 8200}
+TUNNEL_REGISTRATION_FIELDS = ("hostname_label", "zone", "destination_type", "destination_url", "revision", "confirm")
 
 
 def field(values: dict[str, Any], key: str, maximum: int = 256, *, optional: bool = False) -> str:
@@ -104,13 +105,15 @@ def origin_address_allowed(address: ipaddress.IPv4Address | ipaddress.IPv6Addres
                 or address in ipaddress.ip_network("100.100.100.200/32") or address in ipaddress.ip_network("fd00:ec2::254/128"))
 
 
-def _origin_url(value: str) -> str:
+def _origin_url(value: str, *, for_connection: bool = True) -> str:
+    """Normaliza o endereço HTTP(S) e aplica as restrições de uma origem operacional."""
     try:
         parsed = urlsplit(value)
         host = parsed.hostname or ""
         if (parsed.scheme not in {"http", "https"} or not host or not NO_CONTROL.fullmatch(value)
                 or any(char in value for char in " \\%#?") or parsed.username is not None or parsed.password is not None
-                or parsed.path not in {"", "/"} or parsed.port == 0 or parsed.port in BLOCKED_ORIGIN_PORTS):
+                or parsed.path not in {"", "/"} or parsed.port == 0
+                or (for_connection and parsed.port in BLOCKED_ORIGIN_PORTS)):
             raise ValueError
         try:
             address = ipaddress.ip_address(host)
@@ -118,14 +121,26 @@ def _origin_url(value: str) -> str:
             host = host.rstrip(".")
             labels = host.split(".")
             if (len(host) > 253 or not all(DNS_LABEL.fullmatch(label) for label in labels)
-                    or host in {"metadata.google.internal", "metadata"} or all(NUMERIC_HOST_PART.fullmatch(label) for label in labels)):
+                    or all(NUMERIC_HOST_PART.fullmatch(label) for label in labels)
+                    or (for_connection and host in {"metadata.google.internal", "metadata"})):
                 raise ValueError
         else:
-            if not origin_address_allowed(address):
+            if for_connection and not origin_address_allowed(address):
                 raise ValueError
         return f"{parsed.scheme}://{parsed.netloc.lower()}"
     except (ValueError, TunnelError) as error:
         raise TunnelError("invalid_origin", "Informe a origem HTTP ou HTTPS autorizada, usando apenas host e porta.") from error
+
+
+def _forward_destination(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        if (not re.fullmatch(r"(?:\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::[0-9]+)?", parsed.netloc)
+                or (parsed.hostname or "").endswith("..")):
+            raise ValueError
+        return _origin_url(value, for_connection=False)
+    except (ValueError, TunnelError) as error:
+        raise TunnelError("invalid_destination_url", "Informe o endereço HTTP ou HTTPS do servidor de destino, com host e porta opcional.") from error
 
 
 class CloudflareManagementCatalog:
@@ -194,6 +209,7 @@ class CloudflareManagementCatalog:
         with self.transaction() as state:
             if self.gateway_source() != source:
                 raise TunnelError("stale_config", "A publicação integrada mudou após a consulta de identidade.")
+            self.assert_tunnel_hostname_available(state, hostname)
             account_key = next((key for key, item in state["accounts"].items() if item["account_id"] == account_id), None)
             if account_key is None:
                 account_key = self._import_alias(state["accounts"], "gateway-account", account_id)
@@ -279,6 +295,19 @@ class CloudflareManagementCatalog:
         return item
 
     @staticmethod
+    def require_operational_tunnel(state: dict[str, Any], key: str) -> dict[str, Any]:
+        entry = CloudflareManagementCatalog.require(state, "tunnels", key)
+        if entry.get("configuration_pending"):
+            raise TunnelError("tunnel_configuration_pending", "Este túnel está apenas cadastrado. A publicação e o conector ainda não foram configurados.")
+        return entry
+
+    @staticmethod
+    def assert_tunnel_hostname_available(state: dict[str, Any], hostname: str, *, allow_zone: str | None = None) -> None:
+        if any(item.get("hostname") == hostname and (allow_zone is None or item.get("zone") != allow_zone)
+               for item in state["tunnels"].values()):
+            raise TunnelError("hostname_in_use", "O hostname já está vinculado a outro cadastro de túnel Cloudflare.")
+
+    @staticmethod
     def bound_zone(state: dict[str, Any], settings: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Obtém a zona e a conta vinculadas à mesma identidade da publicação integrada."""
         zone = CloudflareManagementCatalog.require(state, "zones", settings["catalog_zone_alias"])
@@ -310,6 +339,60 @@ class CloudflareManagementCatalog:
             key, entry = getattr(self, f"_save_{kind}")(state, params)
             state[GROUPS[kind]][key] = entry
         return self.status()
+
+    def register_tunnel(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Reserva o hostname e guarda a definição local sem criar DNS ou conector."""
+        if not isinstance(params, dict) or set(params) - set(TUNNEL_REGISTRATION_FIELDS):
+            raise TunnelError("invalid_arguments", "Parâmetros de cadastro de túnel inválidos.")
+        if params.get("confirm") is not True:
+            raise TunnelError("confirmation_required", "Confirme o cadastro do túnel Cloudflare.")
+        if type(revision := params.get("revision")) is not int or revision < 0:
+            raise TunnelError("invalid_arguments", "Atualize a aba antes de cadastrar o túnel.")
+        label = field(params, "hostname_label", optional=True)
+        if not label.isascii() or not DNS_LABEL.fullmatch(label.lower()):
+            raise TunnelError("invalid_hostname_label", "Informe um rótulo DNS com 1 a 63 letras ASCII, números ou hífens, sem hífen nas extremidades.")
+        zone_key = alias(params, "zone")
+        destination = params.get("destination_type")
+        if destination not in ("instance", "forward"):
+            raise TunnelError("invalid_destination_type", "Escolha a instância ou o redirecionamento como destino do túnel.")
+        target = field(params, "destination_url", 2048, optional=True)
+        if destination == "forward":
+            target = _forward_destination(target)
+        elif target:
+            raise TunnelError("invalid_destination_url", "O endereço de destino se aplica ao redirecionamento para outro servidor.")
+
+        with self.transaction(revision) as state:
+            zone = self.require(state, "zones", zone_key)
+            account_key = zone["account"]
+            account = self.require(state, "accounts", account_key)
+            hostname = dns_name(f"{label.lower()}.{_saved_zone_domain(zone)}")
+            self.assert_tunnel_hostname_available(state, hostname)
+            host = state["hostnames"].get(hostname)
+            if hostname in state["routes"] or (host and (host.get("reserved") or host.get("zone") != zone_key)):
+                raise TunnelError("hostname_in_use", "O hostname já pertence a uma rota, a uma publicação ou a outra zona Cloudflare.")
+            self.assert_unreserved(hostname=hostname)
+            key = self._new_tunnel_key(state, hostname, zone_key, account_key, account["account_id"])
+            entry = {"alias": key, "name": key, "account": account_key, "zone": zone_key, "hostname": hostname,
+                     "destination_type": destination, "configuration_pending": True, "tunnel_id": "", "enabled": False}
+            if target:
+                entry["destination_url"] = target
+            state["tunnels"][key] = entry
+        return {"registered": True, "alias": key, "hostname": hostname}
+
+    def _new_tunnel_key(self, state: dict[str, Any], hostname: str, zone: str, account: str, account_id: str) -> str:
+        reserved = {key.casefold() for key in state["tunnels"]}
+        reserved.update(item["name"].casefold() for item in state["tunnels"].values() if item["account"] == account)
+        reserved.update(str(item.get("tunnel_name") or "onmyoji-gateway").casefold() for item in self._gateway_settings()
+                        if str(item.get("account_id") or "").lower() == account_id.lower())
+        key = hostname.replace(".", "-")
+        if len(key) <= 64 and key not in reserved:
+            return key
+        digest = sha256(f"{zone}/{hostname}".encode("ascii")).hexdigest()
+        for length in (16, 32, 57):
+            key = "tunnel-" + digest[:length]
+            if key not in reserved:
+                return key
+        raise TunnelError("tunnel_key_conflict", "O hostname não pôde receber uma chave interna disponível no catálogo.")
 
     def prepare_new_account(self, state: dict[str, Any], params: dict[str, Any]) -> tuple[str, dict[str, str]]:
         """Valida a inclusão antes de verificar ou gravar a credencial no cofre."""
@@ -353,6 +436,8 @@ class CloudflareManagementCatalog:
                               gateway_settings: list[dict[str, Any]] | None = None) -> str | None:
         if any(item.get("zone") == key for group in ("hostnames", "routes") for item in state[group].values()):
             return "A zona está vinculada a hostnames ou rotas. Remova esses vínculos antes de excluí-la."
+        if any(item.get("zone") == key for item in state["tunnels"].values()):
+            return "A zona está vinculada a túneis. Remova esses vínculos antes de excluí-la."
         zone_id = str(zone.get("zone_id") or "").lower()
         settings = self._gateway_settings() if gateway_settings is None else gateway_settings
         if any(item.get("catalog_zone_alias") == key or (zone_id and str(item.get("zone_id") or "").lower() == zone_id)
@@ -455,15 +540,16 @@ class CloudflareManagementCatalog:
         if previous_domain != domain and any(_saved_zone_domain(item) == domain for item in state["zones"].values()):
             raise TunnelError("duplicate_zone_domain", "O domínio já está cadastrado no catálogo Cloudflare.")
         if previous and (previous_domain != domain or any(previous[name] != entry[name] for name in ("account", "zone_id"))):
-            if (any(item["zone"] == key for item in state["hostnames"].values())
+            if (any(item.get("zone") == key for group in ("hostnames", "routes", "tunnels") for item in state[group].values())
                     or any(settings.get("catalog_zone_alias") == key for settings in self._gateway_settings())):
-                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames ou à publicação integrada. Desvincule esses recursos antes de alterar o domínio, o Zone ID ou a conta.")
+                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames, rotas, túneis ou à publicação integrada. Desvincule esses recursos antes de alterar o domínio, o Zone ID ou a conta.")
         return key, entry
 
     def _save_hostname(self, state, params):
         hostname, zone = dns_name(field(params, "hostname", 254)), alias(params, "zone")
         entry = self.require(state, "zones", zone)
         self.assert_unreserved(hostname=hostname)
+        self.assert_tunnel_hostname_available(state, hostname, allow_zone=zone)
         if not within_zone(hostname, entry["domain"]):
             raise TunnelError("zone_mismatch", "O hostname informado está fora do domínio da zona cadastrada.")
         previous = state["hostnames"].get(hostname)
@@ -484,6 +570,8 @@ class CloudflareManagementCatalog:
         account_data = self.require(state, "accounts", account)
         name = field(params, "name", 100)
         previous = state["tunnels"].get(key, {})
+        if previous.get("configuration_pending"):
+            raise TunnelError("tunnel_configuration_pending", "Este túnel pertence ao novo cadastro de túneis Cloudflare.")
         tunnel_id = field(params, "tunnel_id", 36, optional=True).lower() or previous.get("tunnel_id", "")
         if tunnel_id and not TUNNEL_ID.fullmatch(tunnel_id):
             raise TunnelError("invalid_tunnel_id", "Tunnel ID deve ser um UUID Cloudflare.")

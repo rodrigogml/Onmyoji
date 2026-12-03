@@ -48,6 +48,10 @@ Quando uma zona antiga referencia a entrada padrão por domínio e essa entrada 
 
 A lixeira na tabela pede confirmação para excluir a zona do catálogo local. A operação preserva o KeePass e a zona no Cloudflare. Retire os vínculos com hostnames e publicações da instância antes de excluir a zona.
 
-Em **Túneis e rotas**, cadastre uma origem HTTP(S) alcançável pelo conector, escolha ou crie um túnel na conta da zona e vincule um hostname. A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
+Em **Túneis e rotas > Incluir túnel**, informe o nome curto do host e selecione um domínio do catálogo. O painel mostra o DNS completo antes de salvar. O nome curto aceita letras, números e hífens internos. Para apontar à interface web da instância, selecione o nome exibido da instância. Em **Redirecionamento**, informe o endereço HTTP(S) do servidor de destino, com IP ou nome DNS e porta opcional.
+
+O cadastro local aceita um destino ainda desligado. O túnel aparece como **Aguardando validação**. A publicação na Cloudflare, a conexão e a verificação do destino são etapas posteriores.
+
+Para operar as rotas existentes, use o respectivo hostname, túnel e origem HTTP(S). A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
 
 O agente pode consultar o catálogo e operar hostnames, túneis, conectores e rotas externas pelos comandos `cloudflare_management.*`. Inicie o serviço `cloudflare-management` antes das operações MCP e habilite-o para retomada após reinício. Acompanhe as ações de rede por `operation_status` e conserve o `preview_id` para aplicar ou restaurar mudanças. As origens e referências KeePass são cadastradas pelo operador. A publicação integrada do Gateway é administrada em **Serviços > Mini Apps**. [Publicação integrada](publicacao-externa.md)

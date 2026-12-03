@@ -5,7 +5,7 @@ import { openMobileChatList } from './chat-navigation.js';
     if (typeof fetch !== 'function') return;
 
     const formSelector = 'form[data-portal-form]';
-    const cloudflareCatalogDialogSelector = 'dialog:is([data-cloudflare-account-dialog], [data-cloudflare-zone-dialog])';
+    const cloudflareCatalogDialogSelector = 'dialog:is([data-cloudflare-account-dialog], [data-cloudflare-zone-dialog], [data-cloudflare-tunnel-dialog])';
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
     const replacedUpdateDialogs = new WeakSet();
@@ -366,8 +366,11 @@ import { openMobileChatList } from './chat-navigation.js';
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
         const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));
         const zoneDialogForm = dialog?.hasAttribute('data-cloudflare-zone-dialog');
+        const tunnelDialogForm = dialog?.hasAttribute('data-cloudflare-tunnel-dialog');
+        const cloudflareCatalogForm = accountDialogForm || zoneDialogForm || tunnelDialogForm;
         const catalogMutation = (accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action))
-            || (zoneDialogForm && ['cloudflare:save_zone', 'cloudflare:delete_zone'].includes(action));
+            || (zoneDialogForm && ['cloudflare:save_zone', 'cloudflare:delete_zone'].includes(action))
+            || (tunnelDialogForm && action === 'cloudflare:register_tunnel');
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const startsUpdateJob = worktreeUpdate && ['update:apply', 'update:resume'].includes(action);
         const feedback = {
@@ -398,7 +401,8 @@ import { openMobileChatList } from './chat-navigation.js';
         try {
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentDestination() === destination;
-            if (automatic && cloudflareCatalogDialogOpen() && reply.fragments?.includes('cloudflare-contas')) return;
+            if (automatic && reply.fragments?.some((name) =>
+                document.getElementById(name)?.querySelector(`${cloudflareCatalogDialogSelector}[open]`))) return;
             if (accountRegistration && dialog.open && staysInSection) {
                 if (action === 'cloudflare:validate_account_keepass' && reply.accountKeepass) {
                     const accepted = form.dispatchEvent(new CustomEvent('cloudflare:account-keepass-validated', {
@@ -434,7 +438,7 @@ import { openMobileChatList } from './chat-navigation.js';
                 else dialog.close();
             }
             if (reply.markup && staysInSection) {
-                if ((accountDialogForm || zoneDialogForm) && !closeReview && dialog.open) {
+                if (cloudflareCatalogForm && !closeReview && dialog.open) {
                     // Renova a revisão sem remontar o formulário aberto nem perder o rascunho.
                     const next = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById(form.id);
                     const revision = next?.elements?.namedItem('revision')?.value;
@@ -454,7 +458,8 @@ import { openMobileChatList } from './chat-navigation.js';
                 }
             }
             if (openerId) {
-                const fallback = zoneDialogForm ? 'cloudflare-include-zone' : 'cloudflare-include-account';
+                const fallback = tunnelDialogForm ? 'cloudflare-include-tunnel'
+                    : zoneDialogForm ? 'cloudflare-include-zone' : 'cloudflare-include-account';
                 const focus = document.getElementById(openerId) ?? document.getElementById(fallback);
                 focus?.focus({ preventScroll: true });
                 if (focus) feedback.toFocus = focus;

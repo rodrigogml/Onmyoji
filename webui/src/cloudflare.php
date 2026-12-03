@@ -46,7 +46,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
-        'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
+        'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'register_tunnel',
+        'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
         'rollback_publication'];
@@ -73,6 +74,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
         'save_tunnel' => ['revision', 'alias', 'account', 'name', 'tunnel_id'],
+        'register_tunnel' => ['revision', 'hostname_label', 'zone', 'destination_type',
+            ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url'] : [])],
         'diagnose_access' => ['account', 'zone'],
         'diagnose_route' => ['hostname'],
         'list_tunnels' => ['account'],
@@ -222,6 +225,12 @@ function submitCloudflare(string $root, string $section, string $action, array $
             throw new RuntimeException('O catálogo Cloudflare não confirmou a exclusão da zona.');
         }
         return ['action' => $action, 'kind' => 'success', 'text' => 'Zona Cloudflare excluída do catálogo.'];
+    }
+    if ($action === 'register_tunnel') {
+        if (($response['registered'] ?? false) !== true) {
+            throw new RuntimeException('O catálogo Cloudflare não confirmou o cadastro do túnel.');
+        }
+        return ['action' => $action, 'kind' => 'success', 'text' => 'Túnel cadastrado.'];
     }
     if ($action === 'apply_route') {
         $response['requested_preview_id'] = $input['preview_id'];
