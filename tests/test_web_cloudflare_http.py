@@ -173,6 +173,31 @@ class PortalMessages(HTMLParser):
             self.content.append(text)
 
 
+class CloudflareLayout(HTMLParser):
+    def __init__(self, markup: str) -> None:
+        super().__init__()
+        self.page_header = False
+        self.panel_titles: set[str | None] = set()
+        self.panel_fragments: dict[str, str | None] = {}
+        self.catalogue_titles: set[str | None] = set()
+        self.compact_details = False
+        self.feed(markup)
+
+    def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
+        fields = dict(attributes)
+        classes = (fields.get("class") or "").split()
+        if tag == "header" and {"workspace-header", "page-header"}.issubset(classes):
+            self.page_header = True
+        if tag == "section" and "content-panel" in classes:
+            self.panel_titles.add(fields.get("aria-labelledby"))
+            if fragment := fields.get("data-portal-fragment"):
+                self.panel_fragments[fragment] = fields.get("id")
+        if tag == "table" and "catalog-table" in classes:
+            self.catalogue_titles.add(fields.get("aria-labelledby"))
+        if tag == "dl" and {"detail-list", "detail-list-plain"}.issubset(classes):
+            self.compact_details = True
+
+
 def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(tmp_path: Path) -> None:
     php = shutil.which("php")
     if not php:
@@ -212,8 +237,17 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 updated_page = response.read().decode("utf-8")
             assert f'"assets/cloudflare.js?v={sha256(updated_script).hexdigest()[:16]}"' in updated_page
 
-            assert page.index('href="?section=keepass"') < page.index('href="?section=cloudflare"') < page.index('href="?section=mcp"')
+            assert page.index('href="?section=keepass"') < page.index('href="?section=mcp"')
+            assert page.index('href="?section=mcp"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
+            layout = CloudflareLayout(page)
+            assert layout.page_header and layout.compact_details
+            assert layout.panel_fragments == {
+                f"cloudflare-executable-{part}": f"cloudflare-executable-{part}"
+                for part in ("current", "selection", "install")
+            }
+            assert {"cloudflare-accounts-title", "cloudflare-zones-title", "cloudflare-tunnels-title",
+                    "cloudflare-routes-title"}.issubset(layout.panel_titles)
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
             assert escape(str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin")) in page
             assert 'Importar publicação atual' not in page and 'value="cloudflare:import_gateway"' not in page
@@ -280,6 +314,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             saved = post_json(account_url, {"action": "cloudflare:save_account", **account, "revision": "3",
                                             "confirm": "1", "api_token": API_TOKEN, "confirmation_key": "f" * 64})
             assert saved["ok"] and "cloudflare-contas" in saved["fragments"]
+            assert "cloudflare-accounts-title" in CloudflareLayout(saved["markup"]).catalogue_titles
             assert saved["message"] == {"kind": "success", "text": "Conta Cloudflare salva."}
             assert API_TOKEN not in json.dumps(saved)
             assert json.loads(request_path.read_text(encoding="utf-8")) == {

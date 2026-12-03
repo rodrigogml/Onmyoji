@@ -120,8 +120,8 @@ $renderZoneDialog = static function (array $record = []) use (
             </form>
         </div>
         <footer class="form-footer">
-            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-            <button class="primary-button cloudflare-secondary-button" type="submit" form="<?= $escape($formId) ?>"
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
+            <button class="primary-button secondary-button" type="submit" form="<?= $escape($formId) ?>"
                     name="action" value="cloudflare:test_zone_credentials" data-portal-pending="Testando acesso à zona…"<?= $canIncludeZone ? '' : ' disabled' ?>>Testar acesso</button>
             <button class="primary-button" type="submit" form="<?= $escape($formId) ?>"
                     name="action" value="cloudflare:save_zone" data-portal-pending="Salvando zona Cloudflare…"<?= $canIncludeZone ? '' : ' disabled' ?>>Salvar zona</button>
@@ -129,11 +129,8 @@ $renderZoneDialog = static function (array $record = []) use (
     </dialog>
 <?php }; ?>
 
-<section class="panel cloudflare-panel" aria-labelledby="cloudflare-accounts-title">
-    <header class="panel-header">
-        <?= $icon('vault') ?>
-        <h2 id="cloudflare-accounts-title">Contas</h2>
-    </header>
+<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-accounts-title">
+    <?php $renderPanelHeading('cloudflare-accounts-title', 'vault', 'Contas'); ?>
     <div class="cloudflare-block">
         <p class="cloudflare-help">
             <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"
@@ -149,8 +146,7 @@ $renderZoneDialog = static function (array $record = []) use (
         </p>
     </div>
     <?php if ($accounts !== []) : ?>
-        <?php // Uma aba aberta pode receber este fragmento por AJAX com a folha anterior ainda carregada. ?>
-        <table class="cloudflare-catalog-table cloudflare-account-table" aria-labelledby="cloudflare-accounts-title">
+        <table class="catalog-table" aria-labelledby="cloudflare-accounts-title">
             <thead>
                 <tr><th scope="col">Alias</th><th scope="col">Ações</th></tr>
             </thead>
@@ -160,8 +156,8 @@ $renderZoneDialog = static function (array $record = []) use (
                     <tr id="cloudflare-account-record-<?= $accountKey ?>">
                         <th scope="row"><?= $escape($account['alias']) ?></th>
                         <td>
-                            <div class="cloudflare-catalog-row-actions cloudflare-account-row-actions">
-                                <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button cloudflare-account-icon-button" type="button"
+                            <div class="catalog-row-actions">
+                                <button class="primary-button secondary-button catalog-icon-button" type="button"
                                         id="cloudflare-edit-account-<?= $accountKey ?>" aria-haspopup="dialog"
                                         aria-controls="cloudflare-edit-account-dialog-<?= $accountKey ?>"
                                         data-cloudflare-open-dialog="cloudflare-edit-account-dialog-<?= $accountKey ?>"
@@ -169,14 +165,14 @@ $renderZoneDialog = static function (array $record = []) use (
                                 <form method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
                                     <?php $cloudflareForm('test_saved_account', $catalogRevision); ?>
                                     <input type="hidden" name="alias" value="<?= $escape($account['alias']) ?>">
-                                    <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button cloudflare-account-icon-button" type="submit"
+                                    <button class="primary-button secondary-button catalog-icon-button" type="submit"
                                             id="cloudflare-test-account-<?= $accountKey ?>" data-portal-busy-button
                                             title="Testar acesso" aria-label="Testar acesso da conta <?= $escape($account['alias']) ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>>
                                         <span><?= $icon('check') ?></span>
                                         <span data-portal-busy-label aria-hidden="true"></span>
                                     </button>
                                 </form>
-                                <button class="primary-button cloudflare-catalog-icon-button cloudflare-account-icon-button cloudflare-danger-button" type="button"
+                                <button class="primary-button catalog-icon-button danger-button" type="button"
                                         id="cloudflare-delete-account-<?= $accountKey ?>" aria-haspopup="dialog"
                                         aria-controls="cloudflare-delete-account-dialog-<?= $accountKey ?>"
                                         data-cloudflare-open-dialog="cloudflare-delete-account-dialog-<?= $accountKey ?>"
@@ -188,7 +184,7 @@ $renderZoneDialog = static function (array $record = []) use (
             </tbody>
         </table>
     <?php endif; ?>
-    <footer class="form-footer cloudflare-catalog-add">
+    <footer class="form-footer catalog-footer">
         <button class="primary-button" id="cloudflare-include-account" type="button" aria-haspopup="dialog"
                 aria-controls="cloudflare-include-account-dialog"
                 data-cloudflare-open-dialog="cloudflare-include-account-dialog"<?= $canIncludeAccount ? '' : ' disabled' ?>>Incluir conta</button>
@@ -231,8 +227,8 @@ $renderZoneDialog = static function (array $record = []) use (
             </form>
         </div>
         <footer class="form-footer">
-            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-            <button class="primary-button cloudflare-secondary-button" type="submit" form="cloudflare-edit-account-form-<?= $accountKey ?>"
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
+            <button class="primary-button secondary-button" type="submit" form="cloudflare-edit-account-form-<?= $accountKey ?>"
                     name="action" value="cloudflare:test_saved_account" data-portal-pending="Testando acesso à conta…"<?= $canIncludeAccount ? '' : ' disabled' ?>>Testar</button>
             <button class="primary-button" type="submit" form="cloudflare-edit-account-form-<?= $accountKey ?>"
                     name="action" value="cloudflare:save_account" data-portal-pending="Salvando conta Cloudflare…"<?= $canIncludeAccount ? '' : ' disabled' ?>>Salvar</button>
@@ -259,8 +255,8 @@ $renderZoneDialog = static function (array $record = []) use (
             </form>
         </div>
         <footer class="form-footer">
-            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
-            <button class="primary-button cloudflare-danger-button" type="submit" form="cloudflare-delete-account-form-<?= $accountKey ?>"
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button class="primary-button danger-button" type="submit" form="cloudflare-delete-account-form-<?= $accountKey ?>"
                     data-portal-pending="Excluindo conta Cloudflare…"<?= $catalogRevision === '' ? ' disabled' : '' ?>>Excluir conta</button>
         </footer>
     </dialog>
@@ -309,7 +305,7 @@ $renderZoneDialog = static function (array $record = []) use (
                        required disabled maxlength="512" autocomplete="off" spellcheck="false">
             </label>
             <div class="cloudflare-field-wide cloudflare-account-validate">
-                <button class="primary-button cloudflare-secondary-button" id="cloudflare-validate-account-keepass"
+                <button class="primary-button secondary-button" id="cloudflare-validate-account-keepass"
                         type="submit" name="action" value="cloudflare:validate_account_keepass" formnovalidate
                         data-portal-pending="Validando a entrada no KeePass…">Validar KeePass</button>
             </div>
@@ -336,9 +332,9 @@ $renderZoneDialog = static function (array $record = []) use (
     </div>
     <footer class="form-footer" data-cloudflare-account-actions>
         <form method="dialog">
-            <button class="primary-button cloudflare-secondary-button" type="submit" data-portal-close-dialog>Cancelar</button>
+            <button class="primary-button secondary-button" type="submit" data-portal-close-dialog>Cancelar</button>
         </form>
-        <button class="primary-button cloudflare-secondary-button" type="submit" form="cloudflare-account-registration"
+        <button class="primary-button secondary-button" type="submit" form="cloudflare-account-registration"
                 name="action" value="cloudflare:test_account_credentials" data-cloudflare-account-credential-action
                 data-portal-pending="Testando acesso à conta…" disabled>Testar acesso</button>
         <button class="primary-button" type="submit" form="cloudflare-account-registration"
@@ -346,27 +342,24 @@ $renderZoneDialog = static function (array $record = []) use (
                 data-portal-pending="Salvando conta Cloudflare…" disabled>Salvar conta</button>
     </footer>
     <footer class="form-footer" data-cloudflare-account-vault-choice-actions hidden>
-        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-vault-cancel>Voltar</button>
-        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-vault-mode="replace">Substituir credenciais</button>
+        <button class="primary-button secondary-button" type="button" data-cloudflare-account-vault-cancel>Voltar</button>
+        <button class="primary-button secondary-button" type="button" data-cloudflare-account-vault-mode="replace">Substituir credenciais</button>
         <button class="primary-button" type="button" data-cloudflare-account-vault-mode="existing">Usar valores existentes</button>
     </footer>
     <footer class="form-footer" data-cloudflare-account-override-actions hidden>
-        <button class="primary-button cloudflare-secondary-button" type="button" data-cloudflare-account-override-cancel>Cancelar</button>
+        <button class="primary-button secondary-button" type="button" data-cloudflare-account-override-cancel>Cancelar</button>
         <button class="primary-button" type="button" data-cloudflare-account-override-submit>Salvar mesmo assim</button>
     </footer>
 </dialog>
 
-<section class="panel cloudflare-panel" aria-labelledby="cloudflare-zones-title">
-    <header class="panel-header">
-        <?= $icon('globe') ?>
-        <h2 id="cloudflare-zones-title">Zonas</h2>
-    </header>
+<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-zones-title">
+    <?php $renderPanelHeading('cloudflare-zones-title', 'globe', 'Zonas'); ?>
     <?php $cloudflareOperations('contas', ['diagnose_access' => 'Testando acesso à zona…']); ?>
     <?php if ($accounts === []) : ?>
         <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta para adicionar uma zona.</p></div>
     <?php endif; ?>
     <?php if ($zones !== []) : ?>
-        <table class="cloudflare-catalog-table" aria-labelledby="cloudflare-zones-title">
+        <table class="catalog-table" aria-labelledby="cloudflare-zones-title">
             <thead>
                 <tr><th scope="col">Domínio</th><th scope="col">Ações</th></tr>
             </thead>
@@ -376,8 +369,8 @@ $renderZoneDialog = static function (array $record = []) use (
                     <tr id="cloudflare-zone-record-<?= $zoneKey ?>">
                         <th scope="row"><?= $escape($zone['domain']) ?></th>
                         <td>
-                            <div class="cloudflare-catalog-row-actions">
-                                <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button" type="button"
+                            <div class="catalog-row-actions">
+                                <button class="primary-button secondary-button catalog-icon-button" type="button"
                                         id="cloudflare-edit-zone-<?= $zoneKey ?>" aria-haspopup="dialog"
                                         aria-controls="cloudflare-edit-zone-dialog-<?= $zoneKey ?>"
                                         data-cloudflare-open-dialog="cloudflare-edit-zone-dialog-<?= $zoneKey ?>"
@@ -385,14 +378,14 @@ $renderZoneDialog = static function (array $record = []) use (
                                 <form method="post" action="<?= $escape($accountsUrl) ?>" data-portal-form>
                                     <?php $cloudflareForm('test_zone_credentials', $catalogRevision); ?>
                                     <input type="hidden" name="alias" value="<?= $escape($zone['alias']) ?>">
-                                    <button class="primary-button cloudflare-secondary-button cloudflare-catalog-icon-button" type="submit"
+                                    <button class="primary-button secondary-button catalog-icon-button" type="submit"
                                             id="cloudflare-test-zone-<?= $zoneKey ?>" data-portal-busy-button
                                             title="Testar acesso" aria-label="Testar acesso à zona <?= $escape($zone['domain']) ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>>
                                         <span><?= $icon('check') ?></span>
                                         <span data-portal-busy-label aria-hidden="true"></span>
                                     </button>
                                 </form>
-                                <button class="primary-button cloudflare-catalog-icon-button cloudflare-danger-button" type="button"
+                                <button class="primary-button catalog-icon-button danger-button" type="button"
                                         id="cloudflare-delete-zone-<?= $zoneKey ?>" aria-haspopup="dialog"
                                         aria-controls="cloudflare-delete-zone-dialog-<?= $zoneKey ?>"
                                         data-cloudflare-open-dialog="cloudflare-delete-zone-dialog-<?= $zoneKey ?>"
@@ -404,7 +397,7 @@ $renderZoneDialog = static function (array $record = []) use (
             </tbody>
         </table>
     <?php endif; ?>
-    <footer class="form-footer cloudflare-catalog-add">
+    <footer class="form-footer catalog-footer">
         <button class="primary-button" id="cloudflare-include-zone" type="button" aria-haspopup="dialog"
                 aria-controls="cloudflare-include-zone-dialog"
                 data-cloudflare-open-dialog="cloudflare-include-zone-dialog"<?= $canIncludeZone ? '' : ' disabled' ?>>Incluir zona</button>
@@ -434,20 +427,17 @@ $renderZoneDialog = static function (array $record = []) use (
             </form>
         </div>
         <footer class="form-footer">
-            <button class="primary-button cloudflare-secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
-            <button class="primary-button cloudflare-danger-button" type="submit" form="cloudflare-delete-zone-form-<?= $zoneKey ?>"
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button class="primary-button danger-button" type="submit" form="cloudflare-delete-zone-form-<?= $zoneKey ?>"
                     data-portal-pending="Excluindo zona Cloudflare…"<?= $catalogRevision === '' ? ' disabled' : '' ?>>Excluir zona</button>
         </footer>
     </dialog>
 <?php endforeach; ?>
 
-<section class="panel cloudflare-panel" aria-labelledby="cloudflare-hostnames-title">
-    <header class="panel-header">
-        <?= $icon('layers') ?>
-        <h2 id="cloudflare-hostnames-title">Hostnames</h2>
-    </header>
+<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-hostnames-title">
+    <?php $renderPanelHeading('cloudflare-hostnames-title', 'layers', 'Hostnames'); ?>
     <?php if ($hostnames !== [] || $gatewayHostname !== '') : ?>
-        <dl class="detail-list">
+        <dl class="detail-list detail-list-plain">
             <?php foreach ($hostnames as $item) : ?>
                 <?php
                 $hostname = $item['hostname'];
@@ -484,12 +474,9 @@ $renderZoneDialog = static function (array $record = []) use (
 </section>
 
 <?php if ($accessChecks !== []) : ?>
-    <section class="panel cloudflare-panel" aria-labelledby="cloudflare-access-title">
-        <header class="panel-header">
-            <?= $icon('check') ?>
-            <h2 id="cloudflare-access-title">Último teste de acesso</h2>
-        </header>
-        <dl class="detail-list" aria-live="polite">
+    <section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-access-title">
+        <?php $renderPanelHeading('cloudflare-access-title', 'check', 'Último teste de acesso'); ?>
+        <dl class="detail-list detail-list-plain" aria-live="polite">
             <?php foreach ($accessChecks as $check) : ?>
                 <div class="detail-row">
                     <dt><?= $escape($check['label']) ?></dt>

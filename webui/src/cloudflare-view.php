@@ -47,7 +47,7 @@ $cloudflareHostnameForm = static function (string $tab, string $revision, array 
 <?php };
 
 $cloudflareDetails = static function (array $rows) use ($escape): void { ?>
-    <dl class="detail-list">
+    <dl class="detail-list detail-list-plain">
         <?php foreach ($rows as $label => $value) : ?>
             <div class="detail-row">
                 <dt><?= $escape($label) ?></dt>
@@ -107,7 +107,7 @@ $cloudflareOperations = static function (string $tab, array $actions) use (
         <?php $isCurrentTab = $cloudflareTab === $tab; ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
              data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $isCurrentTab ? '' : ' hidden' ?>>
-            <div class="cloudflare-tab-content" id="cloudflare-<?= $escape($tab) ?>" data-portal-fragment="cloudflare-<?= $escape($tab) ?>">
+            <div class="workspace-panels" id="cloudflare-<?= $escape($tab) ?>" data-portal-fragment="cloudflare-<?= $escape($tab) ?>">
                 <?php
                 if ($tab === 'contas' || $tab === 'tuneis') {
                     if (!empty($management['error']) || $catalogRevision === '') {

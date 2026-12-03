@@ -955,9 +955,14 @@ PORTAL_CHECK = r"""
         && document.activeElement.id === 'cloudflare-include-zone'`, 'Salvar a zona não atualizou a lista e devolveu o foco.');
 
     const zoneRow = '#cloudflare-zone-record-zona-exemplo-test';
-    if (!await evaluate(`document.querySelector('${zoneRow} th').textContent.trim() === 'zona.exemplo.test'`)) {
-        throw new Error('A lista de zonas não começou pelo domínio cadastrado.');
-    }
+    if (!await evaluate(`(() => {
+        const row = document.querySelector('${zoneRow}');
+        return row.querySelector('th[scope=row]')?.textContent.trim() === 'zona.exemplo.test'
+            && row.closest('table.catalog-table[aria-labelledby=cloudflare-zones-title]')
+            && row.querySelector('.catalog-row-actions .catalog-icon-button.secondary-button')
+            && row.querySelector('.catalog-row-actions .catalog-icon-button.danger-button')
+            && document.querySelector('#cloudflare-contas .catalog-table[aria-labelledby=cloudflare-accounts-title]');
+    })()`)) throw new Error('Contas e Zonas perderam o padrão de catálogo ou o domínio da linha.');
     await click('#cloudflare-test-zone-zona-exemplo-test');
     await waitFor(hasNotification('success', accountZoneTestResult), 'Testar a zona na lista não confirmou a leitura do DNS com a conta da zona salva.');
 

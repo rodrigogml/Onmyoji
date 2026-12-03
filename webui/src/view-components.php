@@ -21,30 +21,42 @@ $renderKpiCard = static function (string $iconName, string $title, string $value
 };
 
 /**
- * O corpo é renderizado pela tela. O atalho opcional informa a seção e seu nome acessível.
+ * A seção informa o identificador do título e o destino opcional do atalho.
  *
  * @param array{section: string, label: string}|null $shortcut
  */
+$renderPanelHeading = static function (
+    string $headingId,
+    string $iconName,
+    string $title,
+    ?array $shortcut = null,
+) use ($icon, $escape, $sectionUrl): void {
+    ?>
+    <header class="panel-header">
+        <?= $icon($iconName) ?>
+        <h2 id="<?= $escape($headingId) ?>" tabindex="-1"><?= $escape($title) ?></h2>
+        <?php if ($shortcut !== null) : ?>
+            <a class="panel-shortcut" href="<?= $escape($sectionUrl($shortcut['section'])) ?>"
+               aria-label="<?= $escape($shortcut['label']) ?>" title="<?= $escape($shortcut['label']) ?>">
+                <?= $icon('arrow-right') ?>
+            </a>
+        <?php endif; ?>
+    </header>
+    <?php
+};
+
+/** O corpo do painel é renderizado pela tela. */
 $renderContentPanel = static function (
     string $id,
     string $iconName,
     string $title,
     callable $renderBody,
     ?array $shortcut = null,
-) use ($icon, $escape, $sectionUrl): void {
-    $headingId = $escape($id . '-title');
+) use ($escape, $renderPanelHeading): void {
+    $headingId = $id . '-title';
     ?>
-    <section class="panel content-panel" id="<?= $escape($id) ?>" aria-labelledby="<?= $headingId ?>">
-        <header class="panel-header">
-            <?= $icon($iconName) ?>
-            <h2 id="<?= $headingId ?>" tabindex="-1"><?= $escape($title) ?></h2>
-            <?php if ($shortcut !== null) : ?>
-                <a class="panel-shortcut" href="<?= $escape($sectionUrl($shortcut['section'])) ?>"
-                   aria-label="<?= $escape($shortcut['label']) ?>" title="<?= $escape($shortcut['label']) ?>">
-                    <?= $icon('arrow-right') ?>
-                </a>
-            <?php endif; ?>
-        </header>
+    <section class="panel content-panel" id="<?= $escape($id) ?>" aria-labelledby="<?= $escape($headingId) ?>">
+        <?php $renderPanelHeading($headingId, $iconName, $title, $shortcut); ?>
         <?php $renderBody(); ?>
     </section>
     <?php

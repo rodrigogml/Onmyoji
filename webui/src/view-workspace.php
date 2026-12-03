@@ -16,7 +16,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'codex'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'codex', 'cloudflare'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">

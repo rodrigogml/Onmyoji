@@ -63,13 +63,6 @@
     }
 }
 
-.cloudflare-tab-content {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
-    align-items: start;
-    gap: 1rem;
-}
-
 .cloudflare-tab-note {
     grid-column: 1 / -1;
 }
@@ -286,7 +279,7 @@
     padding-top: 0;
 }
 
-:is(.cloudflare-panel, .cloudflare-dialog) button:disabled {
+[data-portal-view="mini-apps"] :is(.cloudflare-panel, .cloudflare-dialog) button:disabled {
     border-color: var(--border-strong);
     background: var(--field);
     color: var(--muted);
