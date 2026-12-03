@@ -16,13 +16,17 @@ $renderKpiCard = static function (
     string $title,
     string $value,
     ?string $increaseLabel = null,
+    ?callable $renderStatus = null,
+    ?string $id = null,
 ) use ($icon, $escape): void {
     ?>
-    <div class="summary-card kpi-card">
+    <div class="summary-card kpi-card"<?php if ($id !== null) : ?> id="<?= $escape($id) ?>"<?php endif; ?>>
         <dt><?= $icon($iconName) ?><?= $escape($title) ?></dt>
         <dd><?= $escape($value) ?><?php if ($increaseLabel !== null) : ?>
             <span class="kpi-increase" role="img" aria-label="<?= $escape($increaseLabel) ?>"
                   title="<?= $escape($increaseLabel) ?>"><?= $icon('arrow-up') ?></span>
+        <?php endif; ?><?php if ($renderStatus !== null) : ?>
+            <?php $renderStatus(); ?>
         <?php endif; ?></dd>
     </div>
     <?php

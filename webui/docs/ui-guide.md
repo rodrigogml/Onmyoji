@@ -46,7 +46,7 @@ Os componentes de `webui/src/view-components.php` estão disponíveis nas telas 
 `app.css` reúne os tokens visuais e a aparência dos componentes reutilizáveis, incluindo os botões. `portal.css` define os estilos de navegação, progresso e diálogos. `codex-settings.css` cuida da disposição dos campos e dos estados específicos do Codex CLI.
 
 - `$renderPageHeader($icon, $title)` renderiza o cabeçalho da página com ícone e título `h1`. Use uma vez por tela.
-- `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores. Use `increaseLabel` para acrescentar uma seta verde à direita do valor com uma descrição acessível. Em **Atualização do sistema**, a seta sinaliza que a versão disponível no upstream é superior à instalada.
+- `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre títulos e valores. Os cartões dividem o espaço livre da linha e quebram conforme a largura disponível. Use `increaseLabel` para indicar um aumento com uma seta verde ou `renderStatus` para incluir um estado acessível ao lado do valor.
 - `$renderContentPanel($id, $icon, $title, $renderBody, $shortcut = null)` renderiza a superfície completa, o cabeçalho e a linha única de 2 px abaixo do título. A tela informa um ID estável e injeta o conteúdo com `$renderBody`, uma função sem argumentos. O atalho opcional recebe `section` com a seção interna e `label` com o nome acessível. Agrupe os painéis em `.workspace-panels` para usar o espaçamento compartilhado.
 - Use os argumentos nomeados `classes` para acrescentar classes de composição, `headingId` para preservar um ID de título existente e `fragment: true` para usar o ID do painel em `data-portal-fragment`. Por padrão, o ID do título recebe o sufixo `-title`. Para integrar um comportamento do portal, passe os atributos `data-*` em `data` com os nomes sem o prefixo, como `data: ['update-guide' => $stage]`.
 
@@ -123,6 +123,8 @@ Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à
 Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
 
 Na barra superior, as setas circulares ficam verdes quando a instância está atualizada e amarelas quando uma atualização está disponível. O texto do controle informa o estado e a consulta em andamento tem um indicador próprio.
+
+Na **Visão geral**, **Sistema** exibe a versão instalada e usa o resultado da consulta do cabeçalho. O check verde confirma que a versão está atualizada. A exclamação amarela abre **Atualização do sistema** quando há uma atualização disponível. Na tela de atualização, a seta verde no indicador do upstream sinaliza que a versão disponível é superior à instalada.
 
 O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 

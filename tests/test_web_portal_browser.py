@@ -1642,12 +1642,58 @@ updateWriteJob($root, $job);
 
 
 UPDATE_GUIDE_CHECK = r"""
-    await command('Page.navigate', {url: base + '/?section=git'});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const fetchPortal = window.fetch.bind(window);
+        window.fetch = (resource, options) => {
+            const query = new URL(resource, location.href).searchParams;
+            if (query.get('check-update') !== '1' || window.resumeInitialUpdateCheck) return fetchPortal(resource, options);
+            return new Promise((resolve, reject) => {
+                window.resumeInitialUpdateCheck = () => fetchPortal(resource, options).then(resolve, reject);
+            });
+        };
+    })()`});
+    await command('Page.navigate', {url: base + '/?section=visao-geral'});
     const guide = '[data-update-guide]';
     const trigger = '#update-guide-trigger';
     const refresh = '#update-refresh-button';
     const dialog = 'dialog[data-update-guide-dialog][open]';
     const newerVersion = '.kpi-increase[aria-label="Versão mais recente disponível"]';
+    const systemKpi = '#portal-view[data-portal-view=visao-geral] #system-kpi';
+    const openOverview = async () => {
+        await evaluate(`(() => {
+            const drawer = document.querySelector('#settings-drawer');
+            if (drawer.inert) document.querySelector('[data-settings-toggle]').click();
+            if (drawer.dataset.settingsView === 'settings') drawer.querySelector('[data-settings-back]').click();
+            drawer.querySelector('a[href="?section=visao-geral"]').click();
+        })()`);
+        await waitFor(`window.resumeInitialUpdateCheck && document.querySelector('${systemKpi}')`,
+            'A Visão geral não mostrou o indicador do sistema pela navegação AJAX.');
+    };
+    const checkSystemKpi = async (state, version) => {
+        await waitFor(`(() => {
+            const kpi = document.querySelector('${systemKpi}');
+            const topbar = document.querySelector('#portal-update [data-update-indicator]');
+            const daemon = [...document.querySelectorAll('.summary-grid > .kpi-card')]
+                .find(card => card.querySelector('dt')?.textContent.trim() === 'Daemon');
+            if (kpi?.querySelector('dt')?.textContent.trim() !== 'Sistema'
+                || kpi.querySelector('dd')?.innerText.trim() !== ${JSON.stringify(version)}
+                || daemon?.querySelector('dd')?.innerText.trim() !== 'Processo · 2026.12.02.7') return false;
+            const current = kpi.querySelector('[data-system-update=current]');
+            const available = kpi.querySelector('[data-system-update=available]');
+            const expected = ${JSON.stringify(state)};
+            if (Boolean(current?.getClientRects().length) !== (expected === 'current')
+                || Boolean(available?.getClientRects().length) !== (expected === 'available')) return false;
+            if (expected === 'pending') return true;
+            const visible = expected === 'current' ? current : available;
+            return topbar.dataset.updateState === expected
+                && getComputedStyle(visible).color === getComputedStyle(topbar).color
+                && (expected === 'current'
+                    ? current.getAttribute('aria-label') === 'Sistema atualizado'
+                    : available.matches('a[href="?section=git"][title="Atualização disponível"]')
+                        && available.getAttribute('aria-label') === 'Atualização disponível. Abrir atualização do sistema');
+        })()`, 'O indicador do sistema não mostrou a versão instalada e o estado esperado: ' + state + '.');
+    };
     const checkUpdateIndicator = async (kind, token, label) => {
         if (!await evaluate(`(() => {
             const indicator = document.querySelector('#portal-update [data-update-indicator]');
@@ -1680,6 +1726,11 @@ UPDATE_GUIDE_CHECK = r"""
             throw new Error(error.message + ' ' + JSON.stringify(state));
         }
     };
+    await waitFor("typeof window.resumeInitialUpdateCheck === 'function'", 'A Visão geral não iniciou a consulta existente.');
+    await checkSystemKpi('pending', '2026.12.02.9');
+    await evaluate('window.resumeInitialUpdateCheck()');
+    await checkSystemKpi('current', '2026.12.02.9');
+    await evaluate("document.querySelector('[data-update-indicator]').click()");
     await waitFor(`document.querySelector('${guide}[data-update-guide=current]') &&
         document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
         document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')`,
@@ -1752,6 +1803,12 @@ UPDATE_GUIDE_CHECK = r"""
         document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled:not([data-portal-busy])')`,
         'A consulta não liberou a atualização no próprio cartão.');
     await checkUpdateIndicator('available', '--gold', 'Atualização disponível');
+    await openOverview();
+    await checkSystemKpi('available', '2026.12.02.9');
+    await evaluate(`document.querySelector('${systemKpi} [data-system-update=available]').click()`);
+    await waitFor(`window.resumeInitialUpdateCheck && location.search === '?section=git'
+        && document.querySelector('${guide}[data-update-guide=local]') && document.querySelector('${refresh}:enabled')`,
+        'O alerta de atualização do KPI não abriu a tela de atualização sem recarregar a página.');
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
     if (!await evaluate(`(() => {
         const [installed, upstream] = document.querySelectorAll('#portal-view .summary-grid .kpi-card');
@@ -1849,6 +1906,8 @@ UPDATE_GUIDE_CHECK = r"""
         [...document.querySelectorAll('#portal-notifications [data-portal-notification=success]')].some(notice => notice.textContent.includes('Upstream integrado.'))`,
         'A notificação final não informou a versão atualizada.');
     await checkUpdateIndicator('current', '--mint', 'Instância atualizada');
+    await openOverview();
+    await checkSystemKpi('current', '2026.12.02.10');
 """
 
 
@@ -1939,6 +1998,9 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
     shutil.copytree(ROOT / "webui", upstream / "webui")
     # A integração real do worker e a recuperação do daemon têm uma suíte HTTP própria.
     (upstream / "webui/update_worker.php").write_text(UPDATE_GUIDE_WORKER, encoding="utf-8")
+    (upstream / "webui/daemon_status.py").write_text(
+        'print(\'{"running": true, "mode": "process", "version": "2026.12.02.7"}\')\n', encoding="utf-8",
+    )
     (upstream / ".gitignore").write_text("/configs/\n/state/\n/tmp/\n", encoding="utf-8")
     notes = upstream / "notas.txt"
     notes.write_text("Notas originais.\n", encoding="utf-8")
@@ -1964,6 +2026,9 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
     config = instance / "configs/onmyoji-system.toml"
     config.parent.mkdir()
     config.write_text(f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8")
+    daemon_endpoint = instance / "state/daemon/runtime/endpoint.json"
+    daemon_endpoint.parent.mkdir(parents=True)
+    daemon_endpoint.write_text("{}", encoding="utf-8")
     cache = instance / "tmp/web-ui/update/check.json"
     cache.parent.mkdir(parents=True)
     cache.write_text(json.dumps({"time": int(time.time()), "ok": True}), encoding="utf-8")

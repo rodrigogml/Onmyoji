@@ -187,10 +187,40 @@ USAGE_CHECK = r"""
             && daemonSize.right < daemonTitle.getBoundingClientRect().left && daemonSize.right < daemonValue?.getBoundingClientRect().left
             && arrowSize?.width < dashboardSize.width;
     })()`;
+    const kpiLayout = `(() => {
+        const summary = document.querySelector('[data-portal-view="visao-geral"] .summary-grid');
+        const cards = [...summary.querySelectorAll(':scope > .kpi-card')];
+        const system = document.getElementById('system-kpi')?.closest('.kpi-card');
+        const daemon = cards.find(card => card.querySelector('dt').textContent.trim() === 'Daemon');
+        if (cards.length !== 2 || !daemon || !cards.includes(system)
+            || system.querySelector('dt').textContent.trim() !== 'Sistema') return false;
+
+        const close = (first, second) => Math.abs(first - second) < 1;
+        const row = summary.getBoundingClientRect();
+        const fillsRow = bounds => close(bounds.left, row.left) && close(bounds.right, row.right);
+        const daemonBounds = daemon.getBoundingClientRect();
+        const systemBounds = system.getBoundingClientRect();
+        if (innerWidth === 320) {
+            return daemonBounds.bottom < systemBounds.top && fillsRow(daemonBounds) && fillsRow(systemBounds);
+        }
+
+        if (!close(daemonBounds.top, systemBounds.top) || !close(daemonBounds.width, systemBounds.width)
+            || daemonBounds.right >= systemBounds.left || !close(daemonBounds.left, row.left)
+            || !close(systemBounds.right, row.right)) return false;
+
+        const next = system.nextSibling;
+        system.remove();
+        try {
+            return fillsRow(daemon.getBoundingClientRect());
+        } finally {
+            summary.insertBefore(system, next);
+        }
+    })()`;
     for (const width of [320, 1440]) {
         await command('Emulation.setDeviceMetricsOverride', {width, height:568, deviceScaleFactor:1, mobile:false});
         await waitFor(`innerWidth === ${width}`, `A tela não passou para ${width} px.`);
         if (!await evaluate(iconLayout)) throw Error(`Os ícones da Visão geral, do Daemon e do Codex estão desalinhados em ${width} px.`);
+        if (!await evaluate(kpiLayout)) throw Error(`Os indicadores Daemon e Sistema não se ajustaram à largura em ${width} px.`);
     }
     await command('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
     await waitFor('innerWidth === 320', 'A tela não voltou para 320 px.');

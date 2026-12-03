@@ -432,17 +432,18 @@ svg {
 }
 
 .summary-grid, .workspace-panels {
-    display: grid;
     gap: clamp(0.85rem, 1.25vw, 1.6rem);
 }
 
 .summary-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    display: flex;
+    flex-wrap: wrap;
     margin: 0 0 clamp(1rem, 1.95vw, 2rem);
 }
 
 .summary-card {
     --summary-card-padding: clamp(0.9rem, 1.2vw, 1.4rem);
+    flex: 1 1 min(100%, 15rem);
     position: relative;
     display: grid;
     align-content: center;
@@ -510,7 +511,42 @@ svg {
     height: 1.1rem;
 }
 
+#system-kpi > dd {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.kpi-system-status {
+    display: none;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--button-radius);
+}
+
+.app-shell:has([data-update-indicator][data-update-state="current"]) [data-system-update="current"] {
+    display: inline-grid;
+    color: var(--mint);
+}
+
+.app-shell:has([data-update-indicator][data-update-state="available"]) [data-system-update="available"] {
+    display: inline-grid;
+    color: var(--gold);
+}
+
+a.kpi-system-status:hover {
+    background: var(--surface-hover);
+}
+
+.kpi-system-status svg {
+    width: 1.35rem;
+    height: 1.35rem;
+}
+
 .workspace-panels {
+    display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));
     align-items: start;
 }

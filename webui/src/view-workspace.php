@@ -54,6 +54,21 @@ if ($message !== null && $message['kind'] !== 'pending') {
                 </div>
             <?php endif; ?>
         <?php endforeach; ?>
+        <?php if ($section === 'visao-geral') : ?>
+            <?php $renderKpiCard(
+                'update',
+                'Sistema',
+                $version ?: 'Indisponível',
+                renderStatus: static function () use ($icon, $escape, $sectionUrl): void { ?>
+                    <span class="kpi-system-status" data-system-update="current" role="img" aria-label="Sistema atualizado"
+                          title="Sistema atualizado"><?= $icon('check') ?></span>
+                    <a class="kpi-system-status" data-system-update="available" href="<?= $escape($sectionUrl('git')) ?>"
+                       aria-label="Atualização disponível. Abrir atualização do sistema"
+                       title="Atualização disponível"><?= $icon('alert') ?></a>
+                <?php },
+                id: 'system-kpi',
+            ); ?>
+        <?php endif; ?>
     </dl>
 <?php endif; ?>
 
