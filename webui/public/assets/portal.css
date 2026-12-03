@@ -87,6 +87,13 @@
     overflow-wrap: anywhere;
 }
 
+.catalog-row-detail {
+    display: block;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
 .data-table thead th {
     background: var(--field);
     font-weight: 620;

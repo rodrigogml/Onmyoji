@@ -47,24 +47,20 @@ $renderOriginField = static function (array $record = []) use ($origins, $escape
     </label>
 <?php };
 
-$renderTunnelForm = static function (array $record = []) use (
+$renderTunnelForm = static function (array $record) use (
     $routeUrl, $catalogRevision, $accounts, $cloudflareForm, $escape
 ): void {
-    $alias = $record['alias'] ?? '';
+    $alias = $record['alias'];
     ?>
-    <form class="cloudflare-action-form" id="cloudflare-tunnel-form-<?= $escape($alias === '' ? 'new' : 'edit-' . rawurlencode($alias)) ?>"
+    <form class="cloudflare-action-form" id="cloudflare-tunnel-form-edit-<?= $escape(rawurlencode($alias)) ?>"
           method="post" action="<?= $escape($routeUrl) ?>" data-portal-form data-portal-refresh-dialog>
         <?php $cloudflareForm('save_tunnel', $catalogRevision); ?>
         <input type="hidden" name="confirm" value="1">
         <div class="form-fields cloudflare-fields">
             <label class="cloudflare-field">
                 <span>Alias</span>
-                <?php if ($alias === '') : ?>
-                    <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false">
-                <?php else : ?>
-                    <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
-                    <input value="<?= $escape($alias) ?>" disabled>
-                <?php endif; ?>
+                <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+                <input value="<?= $escape($alias) ?>" disabled>
             </label>
             <label class="cloudflare-field">
                 <span>Conta</span>
@@ -131,8 +127,8 @@ $connectorAction = static function (string $action, string $alias, string $label
 <?php }; ?>
 
 <?php $renderContentPanel('cloudflare-tunnels', 'server', 'Túneis e conectores', static function () use (
-    $cloudflareOperations, $accounts, $catalogTunnels, $tunnels, $zonesByAlias, $renderTunnelForm, $escape,
-    $icon, $instanceName, $canRegisterTunnel, $isCurrentTab, $gatewayHostname, $sectionUrl
+    $cloudflareOperations, $accounts, $catalogTunnels, $tunnels, $zonesByAlias, $renderCatalogTable,
+    $escape, $icon, $instanceName, $canRegisterTunnel, $isCurrentTab
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'start_connector' => 'Iniciando o conector…', 'stop_connector' => 'Parando o conector…',
@@ -152,82 +148,48 @@ $connectorAction = static function (string $action, string $alias, string $label
             <?php renderPortalMessage('error', $tunnel['name'] . ' · ' . $tunnel['last_error'], 'cloudflare-tunnel-error-' . $tunnel['alias'], fallback: $isCurrentTab); ?>
         <?php endif; ?>
     <?php endforeach; ?>
-    <?php if ($catalogTunnels !== []) : ?>
-        <table class="catalog-table cloudflare-tunnel-table" id="cloudflare-tunnel-table" aria-labelledby="cloudflare-tunnels-title">
-            <thead>
-                <tr>
-                    <th scope="col">Hostname ou túnel</th>
-                    <th scope="col" class="cloudflare-tunnel-detail-column">Destino</th>
-                    <th scope="col" class="cloudflare-tunnel-detail-column">Estado</th>
-                    <?php if ($tunnels !== []) : ?><th scope="col">Ações</th><?php endif; ?>
-                </tr>
-            </thead>
-            <tbody>
-                <?php foreach ($catalogTunnels as $tunnel) : ?>
-                    <?php
-                    $key = $escape(rawurlencode($tunnel['alias']));
-                    $registered = isset($tunnel['destination_type']);
-                    $status = match (true) {
-                        $registered && !empty($tunnel['configuration_pending']) => 'Aguardando validação',
-                        $registered => 'Cadastrado',
-                        !empty($tunnel['connected']) => 'Conectado',
-                        !empty($tunnel['running']) => 'Conectando',
-                        empty($tunnel['tunnel_id']) => 'A criar',
-                        default => 'Parado',
-                    };
-                    if (!empty($tunnel['restart_pending'])) {
-                        $status .= ' · Reinício pendente';
-                    }
-                    $destination = match ($tunnel['destination_type'] ?? '') {
-                        'instance' => $instanceName,
-                        'forward' => $tunnel['destination_url'] ?? '',
-                        default => '—',
-                    };
-                    ?>
-                    <tr id="cloudflare-tunnel-record-<?= $key ?>">
-                        <th scope="row">
-                            <?= $escape($registered ? $tunnel['hostname'] : $tunnel['name']) ?>
-                            <?php if (!$registered) : ?><small class="cloudflare-help"><?= $escape($tunnel['account']) ?></small><?php endif; ?>
-                            <span class="cloudflare-tunnel-mobile-meta">
-                                <?php if ($registered) : ?><span><?= $escape($destination) ?></span><?php endif; ?>
-                                <span><?= $escape($status) ?></span>
-                            </span>
-                        </th>
-                        <td class="cloudflare-tunnel-detail-column"><?= $escape($destination) ?></td>
-                        <td class="cloudflare-tunnel-detail-column"><?= $escape($status) ?></td>
-                        <?php if ($tunnels !== []) : ?>
-                            <td>
-                                <?php if (!$registered) : ?>
-                                    <div class="catalog-row-actions">
-                                        <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-tunnel-<?= $key ?>" type="button"
-                                                aria-haspopup="dialog" aria-controls="cloudflare-manage-tunnel-dialog-<?= $key ?>"
-                                                data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
-                                                title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($tunnel['name']) ?>"><?= $icon('sliders') ?></button>
-                                    </div>
-                                <?php endif; ?>
-                            </td>
-                        <?php endif; ?>
-                    </tr>
-                <?php endforeach; ?>
-            </tbody>
-        </table>
-    <?php endif; ?>
-    <?php if ($accounts !== []) : ?>
-        <details class="cloudflare-record" id="cloudflare-tunnel-add">
-            <summary>Vincular túnel existente</summary>
-            <?php $renderTunnelForm(); ?>
-        </details>
-    <?php endif; ?>
-    <?php if ($gatewayHostname !== '') : ?>
-        <div class="cloudflare-block"><p class="cloudflare-help">
-            <?= $escape($gatewayHostname) ?> está vinculado à <a href="<?= $escape($sectionUrl('mini-apps')) ?>">publicação de Mini Apps</a>.
-        </p></div>
-    <?php endif; ?>
+    <?php
+    $rows = array_map(static function (array $tunnel) use ($instanceName): array {
+        $registered = isset($tunnel['destination_type']);
+        $status = match (true) {
+            $registered && !empty($tunnel['configuration_pending']) => 'Aguardando validação',
+            $registered => 'Cadastrado',
+            !empty($tunnel['connected']) => 'Conectado',
+            !empty($tunnel['running']) => 'Conectando',
+            empty($tunnel['tunnel_id']) => 'A criar',
+            default => 'Parado',
+        };
+        $reference = match ($tunnel['destination_type'] ?? '') {
+            'instance' => $instanceName,
+            'forward' => $tunnel['destination_url'],
+            default => $tunnel['account'],
+        };
+        return [
+            'id' => 'cloudflare-tunnel-record-' . rawurlencode($tunnel['alias']),
+            'label' => $registered ? $tunnel['hostname'] : $tunnel['name'],
+            'details' => [$reference, $status . (!empty($tunnel['restart_pending']) ? ' · Reinício pendente' : '')],
+            'legacy' => !$registered,
+            'alias' => $tunnel['alias'],
+        ];
+    }, $catalogTunnels);
+    $renderTunnelActions = $tunnels === [] ? null : static function (array $row) use ($escape, $icon): void {
+        if (!$row['legacy']) {
+            return;
+        }
+        $key = $escape(rawurlencode($row['alias']));
+        ?>
+        <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-tunnel-<?= $key ?>" type="button"
+                aria-haspopup="dialog" aria-controls="cloudflare-manage-tunnel-dialog-<?= $key ?>"
+                data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
+                title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?></button>
+    <?php };
+    $renderCatalogTable('cloudflare-tunnels-title', 'Hostname ou túnel', $rows, $renderTunnelActions, tableId: 'cloudflare-tunnel-table');
+    ?>
     <footer class="form-footer catalog-footer">
         <button class="primary-button" id="cloudflare-include-tunnel" type="button" aria-haspopup="dialog"
                 aria-controls="cloudflare-include-tunnel-dialog" data-cloudflare-open-dialog="cloudflare-include-tunnel-dialog"<?= $canRegisterTunnel ? '' : ' disabled' ?>>Incluir túnel</button>
     </footer>
-<?php }, classes: 'cloudflare-panel cloudflare-tunnels-panel'); ?>
+<?php }, classes: 'cloudflare-panel catalog-panel cloudflare-tunnels-panel'); ?>
 
 <dialog class="cloudflare-dialog" id="cloudflare-include-tunnel-dialog" data-portal-dialog data-cloudflare-tunnel-dialog
         aria-labelledby="cloudflare-include-tunnel-title">
@@ -240,12 +202,12 @@ $connectorAction = static function (string $action, string $alias, string $label
               data-portal-form data-cloudflare-tunnel-form>
             <?php $cloudflareForm('register_tunnel', $catalogRevision); ?>
             <input type="hidden" name="confirm" value="1">
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Hostname</span>
-                <input name="hostname_label" required maxlength="63" pattern="[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
+                <input type="text" name="hostname_label" required maxlength="63" pattern="[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
                        placeholder="painel" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Domínio</span>
                 <select name="zone" required>
                     <option value="" selected disabled>Selecione um domínio</option>
@@ -254,18 +216,22 @@ $connectorAction = static function (string $action, string $alias, string $label
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label class="cloudflare-field cloudflare-field-wide">
+            <label class="form-field cloudflare-field-wide">
                 <span>DNS completo</span>
-                <input data-cloudflare-tunnel-hostname-preview disabled>
+                <input type="text" data-cloudflare-tunnel-hostname-preview disabled>
             </label>
-            <label class="cloudflare-field cloudflare-field-wide">
-                <span>Tipo</span>
-                <select name="destination_type" aria-controls="cloudflare-tunnel-destination-url">
-                    <option value="instance" selected><?= $escape($instanceName) ?></option>
-                    <option value="forward">Redirecionamento</option>
-                </select>
-            </label>
-            <label class="cloudflare-field cloudflare-field-wide" id="cloudflare-tunnel-destination-url" data-cloudflare-tunnel-destination-url hidden>
+            <fieldset class="form-field cloudflare-field-wide cloudflare-tunnel-types">
+                <legend>Tipo</legend>
+                <label class="cloudflare-confirmation">
+                    <input type="radio" name="destination_type" value="instance" checked>
+                    <span>Apontar para a interface web de <?= $escape($instanceName) ?></span>
+                </label>
+                <label class="cloudflare-confirmation">
+                    <input type="radio" name="destination_type" value="forward" aria-controls="cloudflare-tunnel-destination-url">
+                    <span>Túnel de redirecionamento</span>
+                </label>
+            </fieldset>
+            <label class="form-field cloudflare-field cloudflare-field-wide" id="cloudflare-tunnel-destination-url" data-cloudflare-tunnel-destination-url hidden>
                 <span>URL de destino</span>
                 <input type="url" name="destination_url" maxlength="1024" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false" disabled>
             </label>

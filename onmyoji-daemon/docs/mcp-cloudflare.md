@@ -48,9 +48,9 @@ Quando uma zona antiga referencia a entrada padrão por domínio e essa entrada 
 
 A lixeira na tabela pede confirmação para excluir a zona do catálogo local. A operação preserva o KeePass e a zona no Cloudflare. Retire os vínculos com hostnames e publicações da instância antes de excluir a zona.
 
-Em **Túneis e rotas > Incluir túnel**, informe o nome curto do host e selecione um domínio do catálogo. O painel mostra o DNS completo antes de salvar. O nome curto aceita letras, números e hífens internos. Para apontar à interface web da instância, selecione o nome exibido da instância. Em **Redirecionamento**, informe o endereço HTTP(S) do servidor de destino, com IP ou nome DNS e porta opcional.
+Em **Túneis e rotas > Incluir túnel**, informe o nome curto do host e selecione um domínio do catálogo. O painel mostra o DNS completo antes de salvar. O nome curto aceita letras, números e hífens internos. Para usar a interface web da instância, escolha **Apontar para a interface web de** seguido do nome da instância. Em **Túnel de redirecionamento**, informe o endereço HTTP(S) do servidor de destino, com IP ou nome DNS e porta opcional.
 
-O cadastro local aceita um destino ainda desligado. O túnel aparece como **Aguardando validação**. A publicação na Cloudflare, a conexão e a verificação do destino são etapas posteriores.
+O salvamento valida o hostname, a zona e o formato do destino. Cada hostname completo pode ter uma única definição de túnel, incluindo nomes que só diferem em maiúsculas ou minúsculas. O cadastro local aceita um destino ainda desligado e aparece como **Aguardando validação**. A publicação na Cloudflare, a conexão e a verificação do destino são etapas posteriores.
 
 Para operar as rotas existentes, use o respectivo hostname, túnel e origem HTTP(S). A confirmação aplica a prévia de ingress e DNS. Inicie o conector local no inventário de túneis para encaminhar o tráfego pela instância. **Testar rota** separa a configuração remota, o conector, a origem e o HTTPS público. Parar o conector local conserva a rota. Para retirar a publicação, confirme a prévia de retirada da rota.
 

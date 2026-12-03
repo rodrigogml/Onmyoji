@@ -1,7 +1,9 @@
 """Contratos do canal privado de configuração Cloudflare do setup Web."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+from threading import Barrier
 import time
 
 import pytest
@@ -126,6 +128,65 @@ def test_register_tunnel_coexists_with_catalog_hostname_but_rejects_duplicate_tu
     with pytest.raises(web.TunnelError) as overwrite:
         catalog.save("tunnel", {"alias": result["alias"], "account": "principal", "name": "De outro cliente", "confirm": True})
     assert overwrite.value.code == "tunnel_configuration_pending"
+    assert catalog.read() == before
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_register_tunnel_rejects_duplicate_hostname_across_destination_types(tunnel_registration, reverse):
+    setup, catalog = tunnel_registration
+    default = tunnel_values(hostname_label="PaInEl")
+    forward = {**default, "destination_type": "forward", "destination_url": "https://servidor.example"}
+    first, second = (forward, default) if reverse else (default, forward)
+    setup.perform("register_tunnel", first)
+    before = catalog.read()
+
+    with pytest.raises(web.TunnelError) as duplicate:
+        setup.perform("register_tunnel", {**second, "hostname_label": "PAINEL", "revision": before["revision"]})
+    assert duplicate.value.code == "hostname_in_use"
+    assert catalog.read() == before
+
+
+def test_register_tunnel_serializes_concurrent_requests_for_the_same_hostname(tunnel_registration):
+    setup, catalog = tunnel_registration
+    start = Barrier(2)
+
+    def register(payload):
+        start.wait(timeout=5)
+        try:
+            return setup.perform("register_tunnel", payload)
+        except web.TunnelError as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        default = executor.submit(register, tunnel_values(hostname_label="APPS"))
+        forward = executor.submit(register, tunnel_values(hostname_label="apps", destination_type="forward",
+                                                           destination_url="https://servidor.example"))
+        results = [default.result(timeout=10), forward.result(timeout=10)]
+
+    assert sum(isinstance(result, dict) and result["registered"] is True for result in results) == 1
+    assert [result for result in results if isinstance(result, str)][0] in {"operation_in_progress", "stale_config"}
+    state = catalog.read()
+    assert state["revision"] == 3
+    assert list(state["tunnels"]) == ["apps-example-com"]
+
+
+@pytest.mark.parametrize("group", ["tunnels", "routes", "hostnames"])
+def test_register_tunnel_refuses_noncanonical_hostname_in_saved_catalog(tunnel_registration, group):
+    setup, catalog = tunnel_registration
+    with catalog.transaction() as state:
+        if group == "tunnels":
+            state[group]["legacy-tunnel"] = {"alias": "legacy-tunnel", "name": "Túnel anterior", "account": "principal",
+                                              "zone": "example-com", "hostname": "Apps.Example.COM.", "tunnel_id": "",
+                                              "enabled": False}
+        elif group == "routes":
+            state[group]["Apps.Example.COM."] = {"zone": "example-com"}
+        else:
+            state[group]["Apps.Example.COM."] = {"zone": "example-com", "reserved": True}
+    before = catalog.read()
+
+    with pytest.raises(web.TunnelError) as duplicate:
+        setup.perform("register_tunnel", tunnel_values(revision=before["revision"]))
+    assert duplicate.value.code == "hostname_in_use"
     assert catalog.read() == before
 
 

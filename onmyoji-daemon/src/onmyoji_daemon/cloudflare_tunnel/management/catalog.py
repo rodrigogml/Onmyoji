@@ -89,6 +89,10 @@ def dns_name(value: str) -> str:
     return value
 
 
+def _hostname_key(value: Any) -> str:
+    return value.strip().lower().rstrip(".") if isinstance(value, str) else ""
+
+
 def _saved_zone_domain(zone: dict[str, Any]) -> str:
     return str(zone.get("domain", "")).strip().lower().removesuffix(".")
 
@@ -235,10 +239,11 @@ class CloudflareManagementCatalog:
                 "tunnel_id": str(source.get("tunnel_id") or ""), "imported": imported}
 
     def assert_unreserved(self, *, hostname: str = "", account_id: str = "", tunnel_id: str = "", tunnel_name: str = "") -> None:
+        hostname = _hostname_key(hostname)
         for entry in self._gateway_settings():
-            gateway_host = str(entry.get("hostname") or "").lower().rstrip(".")
+            gateway_host = _hostname_key(entry.get("hostname"))
             same_account = bool(account_id) and str(entry.get("account_id") or "").lower() == account_id.lower()
-            if (hostname and hostname.lower().rstrip(".") == gateway_host
+            if (hostname and hostname == gateway_host
                     or tunnel_id and tunnel_id.lower() == str(entry.get("tunnel_id") or "").lower()
                     or same_account and tunnel_name and tunnel_name.casefold() == str(entry.get("tunnel_name") or "onmyoji-gateway").casefold()):
                 raise TunnelError("gateway_reserved", "A publicação integrada do Gateway usa este hostname ou Tunnel.")
@@ -303,8 +308,9 @@ class CloudflareManagementCatalog:
 
     @staticmethod
     def assert_tunnel_hostname_available(state: dict[str, Any], hostname: str, *, allow_zone: str | None = None) -> None:
-        if any(item.get("hostname") == hostname and (allow_zone is None or item.get("zone") != allow_zone)
-               for item in state["tunnels"].values()):
+        hostname = _hostname_key(hostname)
+        if hostname and any(_hostname_key(item.get("hostname")) == hostname and (allow_zone is None or item.get("zone") != allow_zone)
+                            for item in state["tunnels"].values()):
             raise TunnelError("hostname_in_use", "O hostname já está vinculado a outro cadastro de túnel Cloudflare.")
 
     @staticmethod
@@ -367,8 +373,11 @@ class CloudflareManagementCatalog:
             account = self.require(state, "accounts", account_key)
             hostname = dns_name(f"{label.lower()}.{_saved_zone_domain(zone)}")
             self.assert_tunnel_hostname_available(state, hostname)
-            host = state["hostnames"].get(hostname)
-            if hostname in state["routes"] or (host and (host.get("reserved") or host.get("zone") != zone_key)):
+            routes = state["routes"]
+            conflicting_hosts = (host for key, host in state["hostnames"].items()
+                                 if hostname in (_hostname_key(key), _hostname_key(host.get("hostname"))))
+            if (any(hostname in (_hostname_key(key), _hostname_key(route.get("hostname"))) for key, route in routes.items())
+                    or any(host.get("reserved") or host.get("zone") != zone_key for host in conflicting_hosts)):
                 raise TunnelError("hostname_in_use", "O hostname já pertence a uma rota, a uma publicação ou a outra zona Cloudflare.")
             self.assert_unreserved(hostname=hostname)
             key = self._new_tunnel_key(state, hostname, zone_key, account_key, account["account_id"])
