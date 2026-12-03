@@ -46,10 +46,12 @@ $icon = static function (string $name): string {
         'test' => '<path d="M9 3h6m-5 0v7l-4.7 7.4A2.3 2.3 0 0 0 7.2 21h9.6a2.3 2.3 0 0 0 1.9-3.6L14 10V3M8 14h8m-5 4h.1"/>',
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
+        'settings' => '<path d="M10.2 1.75h3.6l.55 2.1 1.75.72 1.88-1.1 2.55 2.55-1.1 1.88.72 1.75 2.1.55v3.6l-2.1.55-.72 1.75 1.1 1.88-2.55 2.55-1.88-1.1-1.75.72-.55 2.1h-3.6l-.55-2.1-1.75-.72-1.88 1.1-2.55-2.55 1.1-1.88-.72-1.75-2.1-.55v-3.6l2.1-.55.72-1.75-1.1-1.88 2.55-2.55 1.88 1.1 1.75-.72z"/><circle cx="12" cy="12" r="3"/>',
         'check' => '<circle cx="12" cy="12" r="9"/><path d="m8.4 12 2.4 2.4 4.8-4.8"/>',
         'alert' => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
         'error' => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
         'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
+        'arrow-left' => '<path d="M20 12H4m6-6-6 6 6 6"/>',
         'arrow-right' => '<path d="M4 12h15m-6-6 6 6-6 6"/>',
         'arrow-up' => '<path d="M12 20V4m-6 6 6-6 6 6"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
@@ -71,15 +73,15 @@ $updateIcon = match ($headerUpdate['kind']) {
     'error' => 'error',
     default => 'clock',
 };
-$navigationGroups = [];
+$navigationGroups = ['main' => [], 'settings' => []];
 foreach ($sections as $id => $item) {
     if ($id !== 'conversas') {
-        $navigationGroups[$item['group']][] = [$id, $item];
+        $navigationGroups[$item['menu'] ?? 'main'][$item['group']][] = [$id, $item];
     }
 }
 
-$renderNavigation = static function () use ($navigationGroups, $section, $escape, $sectionUrl, $icon): void {
-    foreach ($navigationGroups as $group => $items) : ?>
+$renderNavigation = static function (array $groups) use ($section, $escape, $sectionUrl, $icon): void {
+    foreach ($groups as $group => $items) : ?>
         <div class="navigation-group">
             <p><?= $escape($group) ?></p>
             <ul>
@@ -119,6 +121,9 @@ if ($portalResponse !== null) {
     }
     portalJson($portalResponse, $portalResponse['ok'] ? 200 : (!empty($portalResponse['conflict']) ? 409 : 422));
 }
+$showSettingsMenu = ($_GET['menu'] ?? null) === 'settings';
+$menuUrl = static fn (string $menu): string => '?menu=' . $menu . '&' . substr($returnToSection, 1);
+$settingsTitle = 'Configurações';
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -130,7 +135,7 @@ if ($portalResponse !== null) {
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
-    <script src="assets/settings-drawer.js" defer></script>
+    <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
     <link rel="stylesheet" href="assets/chat.css">
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('cloudflare.css')) ?>">
@@ -147,7 +152,7 @@ if ($portalResponse !== null) {
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
 <div class="app-shell<?= $isChat ? ' chat-shell' : '' ?>" data-settings-shell>
     <header class="topbar">
-        <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($brandName . ' · Menu de configurações') ?>" title="Menu de configurações" disabled>
+        <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($brandName . ' · Menu principal') ?>" title="Menu principal" disabled>
             <img src="?asset=logo" alt="" width="56" height="56">
             <span class="brand-name"><?= $escape($brandName) ?></span>
         </button>
@@ -155,24 +160,38 @@ if ($portalResponse !== null) {
     </header>
 
     <div class="workspace">
-        <aside class="sidebar" id="settings-drawer" data-settings-drawer aria-labelledby="settings-drawer-title">
+        <aside class="sidebar" id="settings-drawer" data-settings-drawer data-settings-view="<?= $showSettingsMenu ? 'settings' : 'main' ?>" aria-labelledby="settings-drawer-title">
             <div class="sidebar-header">
-                <h2 class="sidebar-title" id="settings-drawer-title">Configurações</h2>
-                <button class="sidebar-close" type="button" data-settings-close aria-label="Recolher menu de configurações" title="Recolher menu de configurações" hidden>
+                <div class="sidebar-heading">
+                    <a class="sidebar-back" href="<?= $escape($menuUrl('main')) ?>" data-settings-back data-drawer-view="settings"
+                       aria-label="Voltar ao menu principal" title="Voltar ao menu principal"<?= $showSettingsMenu ? '' : ' hidden' ?>><?= $icon('arrow-left') ?></a>
+                    <h2 class="sidebar-title" id="settings-drawer-title" data-settings-title data-settings-main-title="<?= $escape($brandName) ?>"
+                        data-settings-secondary-title="<?= $escape($settingsTitle) ?>"><?= $escape($showSettingsMenu ? $settingsTitle : $brandName) ?></h2>
+                </div>
+                <button class="sidebar-close" type="button" data-settings-close aria-label="Recolher menu" title="Recolher menu" hidden>
                     <?= $icon('close') ?>
                 </button>
             </div>
-            <nav class="sidebar-scroll" aria-label="Navegação principal">
+            <nav class="sidebar-scroll" aria-label="Navegação principal" data-drawer-view="main"<?= $showSettingsMenu ? ' hidden' : '' ?>>
                 <a class="section-link conversations-link" href="<?= $escape($sectionUrl('conversas')) ?>"<?= $isChat ? ' aria-current="page"' : '' ?>>
                     <?= $icon('chat') ?>
                     <span>Conversas</span>
                 </a>
-                <?php $renderNavigation(); ?>
+                <?php $renderNavigation($navigationGroups['main']); ?>
             </nav>
-            <form class="admin-logout" method="post" action="/?auth=sair">
-                <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                <button type="submit">Sair deste dispositivo</button>
-            </form>
+            <nav class="sidebar-scroll" aria-label="<?= $escape($settingsTitle) ?>" data-drawer-view="settings"<?= $showSettingsMenu ? '' : ' hidden' ?>>
+                <?php $renderNavigation($navigationGroups['settings']); ?>
+            </nav>
+            <div class="sidebar-footer" data-drawer-view="main"<?= $showSettingsMenu ? ' hidden' : '' ?>>
+                <a class="sidebar-settings-link" href="<?= $escape($menuUrl('settings')) ?>" data-settings-next>
+                    <?= $icon('settings') ?>
+                    <span><?= $escape($settingsTitle) ?></span>
+                </a>
+                <form class="admin-logout" method="post" action="/?auth=sair">
+                    <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+                    <button type="submit">Sair deste dispositivo</button>
+                </form>
+            </div>
         </aside>
         <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 

@@ -76,6 +76,12 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 4. **Feedback no painel.** Compare a apresentação de carregamento, lista vazia, erro e sucesso nos fluxos de busca e consulta.
 5. **Diálogos de confirmação.** Compare os dados apresentados antes da confirmação, a ação que recebe o foco inicial e o retorno do foco ao fechar.
 
+## Menu lateral
+
+O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do Shikigami como título. A área dos links rola enquanto **Configurações** e **Sair deste dispositivo** ficam no rodapé.
+
+A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** reúne **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
+
 ## Abas com endereço próprio
 
 - Dê a cada aba um link direto com `section` e `tab`, como `?section=cloudflare&tab=contas`. A aba selecionada deve ser restaurada ao abrir ou recarregar o endereço e ao usar **Voltar** ou **Avançar**.

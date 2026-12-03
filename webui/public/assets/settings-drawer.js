@@ -6,16 +6,21 @@
     const toggle = shell.querySelector('[data-settings-toggle]');
     const close = drawer?.querySelector('[data-settings-close]');
     const backdrop = shell.querySelector('[data-settings-backdrop]');
-    if (!drawer || !toggle || !close || !backdrop) return;
+    const title = drawer?.querySelector('[data-settings-title]');
+    const next = drawer?.querySelector('[data-settings-next]');
+    const back = drawer?.querySelector('[data-settings-back]');
+    if (!drawer || !toggle || !close || !backdrop || !title || !next || !back) return;
 
     const mobile = window.matchMedia('(max-width: 820px)');
+    const views = [...drawer.querySelectorAll('[data-drawer-view]')];
+    const initialView = drawer.dataset.settingsView === 'settings' ? 'settings' : 'main';
     let chat = shell.classList.contains('chat-shell');
     const preference = () => chat ? 'onmyoji.settings-drawer.desktop.chat' : 'onmyoji.settings-drawer.desktop';
     const background = [shell.querySelector('.topbar'), shell.querySelector('#main-content'), document.querySelector('.skip-link')]
         .filter(Boolean);
     const previousInert = new Map();
-    let desktopOpen = readPreference(!chat);
-    let mobileOpen = false;
+    let desktopOpen = initialView === 'settings' || readPreference(!chat);
+    let mobileOpen = initialView === 'settings';
     let modal = false;
 
     function readPreference(fallback) {
@@ -47,12 +52,28 @@
 
     function focusableControls() {
         return [...drawer.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
-            .filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length
-                && window.getComputedStyle(element).visibility === 'visible');
+            .filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && !element.closest('[hidden]')
+                && element.getClientRects().length && window.getComputedStyle(element).visibility === 'visible');
     }
 
     function focusDrawer() {
         (focusableControls()[0] ?? drawer).focus({ preventScroll: true });
+    }
+
+    function setView(view, moveFocus = false) {
+        const settings = view === 'settings';
+        drawer.dataset.settingsView = view;
+        title.textContent = settings ? title.dataset.settingsSecondaryTitle : title.dataset.settingsMainTitle;
+        for (const element of views) element.hidden = element.dataset.drawerView !== view;
+        if (moveFocus) (settings ? back : next).focus({ preventScroll: true });
+    }
+
+    function bindView(link, view) {
+        link.addEventListener('click', (event) => {
+            if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            setView(view, true);
+        });
     }
 
     function render() {
@@ -92,12 +113,24 @@
         }
     }
 
-    toggle.addEventListener('click', () => setOpen(!isOpen()));
+    bindView(next, 'settings');
+    bindView(back, 'main');
+    toggle.addEventListener('click', () => {
+        if (!isOpen()) {
+            setView('main');
+            setOpen(true);
+        } else if (drawer.dataset.settingsView === 'settings') {
+            setView('main', true);
+        } else {
+            setOpen(false);
+        }
+    });
     document.addEventListener('portal:section', () => {
         const nextChat = shell.classList.contains('chat-shell');
         if (nextChat !== chat) {
+            const keepSettingsOpen = !nextChat && !mobile.matches && desktopOpen && drawer.dataset.settingsView === 'settings';
             chat = nextChat;
-            desktopOpen = readPreference(!chat);
+            desktopOpen = keepSettingsOpen || readPreference(!chat);
         }
         mobileOpen = false;
         render();
@@ -142,6 +175,7 @@
     drawer.tabIndex = -1;
     close.hidden = false;
     toggle.disabled = false;
+    setView(initialView);
     render();
     shell.setAttribute('data-settings-ready', '');
 })();

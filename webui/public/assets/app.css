@@ -244,6 +244,13 @@ svg {
     border-bottom: 1px solid var(--border);
 }
 
+.sidebar-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
 .sidebar-title {
     margin: 0;
     font-size: 1.125rem;
@@ -256,6 +263,7 @@ svg {
     display: none;
 }
 
+.sidebar-back:not([hidden]),
 .app-shell[data-settings-ready] .sidebar-close:not([hidden]) {
     display: grid;
     flex: 0 0 auto;
@@ -270,12 +278,12 @@ svg {
     cursor: pointer;
 }
 
-.sidebar-close svg {
+:is(.sidebar-close, .sidebar-back) svg {
     width: 1.15rem;
     height: 1.15rem;
 }
 
-.app-shell[data-settings-ready] .sidebar-close:hover, .section-link:hover {
+:is(.sidebar-close, .sidebar-back, .section-link, .sidebar-settings-link):hover {
     background: var(--surface-hover);
     color: var(--text);
 }
@@ -289,6 +297,10 @@ svg {
     scrollbar-width: thin;
     scrollbar-color: var(--border-strong) transparent;
     scrollbar-gutter: stable;
+}
+
+.sidebar [data-drawer-view][hidden] {
+    display: none;
 }
 
 .conversations-link {
@@ -314,7 +326,7 @@ svg {
     list-style: none;
 }
 
-.section-link {
+:is(.section-link, .sidebar-settings-link) {
     display: flex;
     align-items: center;
     gap: 0.625rem;
@@ -328,7 +340,7 @@ svg {
     overflow-wrap: anywhere;
 }
 
-.section-link svg {
+:is(.section-link, .sidebar-settings-link) svg {
     width: 1.125rem;
     height: 1.125rem;
 }
@@ -1217,10 +1229,13 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
     accent-color: var(--gold);
 }
 
-.admin-logout {
-    margin-top: auto;
+.sidebar-footer {
     padding: 0.6rem 0.7rem;
     border-top: 1px solid var(--border);
+}
+
+.sidebar-settings-link {
+    margin-bottom: 0.2rem;
 }
 
 .admin-logout button {

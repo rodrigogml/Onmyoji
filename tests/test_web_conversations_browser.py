@@ -150,6 +150,13 @@ DRAWER_CHECK = r"""
     const select = selector => `document.querySelector(${JSON.stringify(selector)})`;
     const click = selector => evaluate(`${select(selector)}.click()`);
     const drawer = select('[data-settings-drawer]');
+    const brand = '[data-settings-toggle]';
+    const next = '[data-settings-next]';
+    const back = '[data-settings-back]';
+    const title = select('[data-settings-title]');
+    const mainMenu = select('nav[data-drawer-view=main]');
+    const settingsMenu = select('nav[data-drawer-view=settings]');
+    const footer = select('.sidebar-footer');
     const chat = select('[data-chat-live]');
     const input = select('[data-chat-input]');
     const activeTitle = `${select('[data-chat-title]')}?.textContent === 'Conversa escolhida'`;
@@ -158,9 +165,31 @@ DRAWER_CHECK = r"""
         && ${drawer}.inert && !${select('[data-chat-region=threads]')}.inert
         && ${select('[data-chat-region=messages]')}.inert && document.querySelectorAll('[data-chat-thread]').length === 2`;
 
+    const showsMain = `${drawer}.dataset.settingsView === 'main' && !${mainMenu}.hidden
+        && ${settingsMenu}.hidden && !${footer}.hidden
+        && ${title}.textContent.trim() === ${select('.brand-name')}.textContent.trim()`;
+    const showsSettings = `${drawer}.dataset.settingsView === 'settings' && ${mainMenu}.hidden
+        && !${settingsMenu}.hidden && ${footer}.hidden && ${title}.textContent.trim() === 'Configurações'`;
+
+    async function openDrawer() {
+        if (await evaluate(`${drawer}.inert`)) await click(brand);
+        await waitFor(`!${drawer}.inert && getComputedStyle(${drawer}).visibility === 'visible'`, 'O menu do Shikigami não abriu.');
+    }
+
+    async function showSettings() {
+        await openDrawer();
+        if (await evaluate(`!${mainMenu}.hidden`)) await click(next);
+        await waitFor(`(${showsSettings}) && ${settingsMenu}.getClientRects().length && !${mainMenu}.getClientRects().length`,
+            'Configurações precisa substituir o menu principal.');
+    }
+
     async function openSection(section) {
-        if (await evaluate(`${drawer}.inert`)) await click('[data-settings-toggle]');
-        await waitFor(`!${drawer}.inert`, 'O menu de configurações não abriu.');
+        if (section === 'codex') await showSettings();
+        else {
+            await openDrawer();
+            if (await evaluate(`!${settingsMenu}.hidden`)) await click(back);
+            await waitFor(showsMain, 'O menu principal não abriu.');
+        }
         await click(`[data-settings-drawer] a[href="?section=${section}"]`);
         await waitFor(`${select(`[data-portal-view="${section}"]:not([aria-busy=true])`)}`,
             'O menu não abriu ' + section + '.');
@@ -172,6 +201,28 @@ DRAWER_CHECK = r"""
         'A lista inicial não carregou.');
     await click(selectedRow);
     await waitFor(activeTitle, 'A conversa escolhida não abriu no desktop.');
+    await openDrawer();
+    await waitFor(showsMain, 'O logotipo precisa abrir o menu com o nome do Shikigami.');
+    await evaluate(`window.initialDrawer = ${drawer}; window.initialDestination = location.href`);
+    if (!await evaluate(`(() => {
+        const gear = ${select(next)};
+        const logout = ${select('.sidebar-footer .admin-logout')};
+        return gear.closest('.sidebar-footer') === ${footer} && !gear.closest('.sidebar-scroll')
+            && gear.textContent.trim() === 'Configurações' && gear.querySelector('svg')
+            && Boolean(gear.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING);
+    })()`)) throw Error('A engrenagem precisa ficar no rodapé acima da ação de sair.');
+    await showSettings();
+    if (!await evaluate(`(() => {
+        const links = Array.from(${settingsMenu}.querySelectorAll('.section-link'));
+        const sections = links.map(link => new URL(link.href).searchParams.get('section'));
+        return ${drawer} === window.initialDrawer && location.href === window.initialDestination
+            && document.activeElement === ${select(back)} && !${footer}.getClientRects().length
+            && ${settingsMenu}.querySelector('.navigation-group p').textContent.trim() === 'Geral'
+            && sections.join(',') === 'codex,cloudflare,git';
+    })()`)) throw Error('O menu de configurações precisa abrir Geral, focalizar Voltar e usar o mesmo painel.');
+    await click(back);
+    await waitFor(`(${showsMain}) && document.activeElement === ${select(next)}`, 'Voltar precisa devolver o foco à engrenagem.');
+    await click(brand);
 
     await resize(360, 740);
     await waitFor(`${chat}.dataset.chatPanel === 'messages' && ${drawer}.inert && ${select('[data-chat-region=threads]')}.inert`,
@@ -183,8 +234,17 @@ DRAWER_CHECK = r"""
     await waitFor(`${chat}.dataset.chatPanel === 'messages' && ${activeTitle} && ${input}.value === 'Rascunho de navegação'`,
         'Voltar à lista no chat móvel descartou o rascunho da conversa escolhida.');
 
-    await openSection('skills');
-    await waitFor(`!${chat} && ${drawer}.inert`, 'Abrir configurações não retirou o chat da tela.');
+    await showSettings();
+    await waitFor(`${drawer}.getAttribute('aria-modal') === 'true' && document.activeElement === ${select(back)}`,
+        'Configurações no celular precisa manter o menu modal e focalizar Voltar.');
+    await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    await command('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    await waitFor(`${drawer}.inert && document.activeElement === ${select(brand)}`, 'Escape precisa fechar Configurações e devolver o foco ao logotipo.');
+    await openDrawer();
+    await waitFor(showsMain, 'Reabrir pelo logotipo deve mostrar o menu principal.');
+    await openSection('codex');
+    await waitFor(`!${chat} && ${drawer}.inert && ${drawer} === window.initialDrawer`,
+        'Abrir Codex no celular precisa trocar a seção e fechar o mesmo menu.');
     await openSection('conversas');
     await waitFor(mobileList, 'Voltar das configurações ao chat móvel não abriu a lista.');
     await click(selectedRow);

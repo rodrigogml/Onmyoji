@@ -362,6 +362,13 @@ def test_overview_retries_and_displays_zero_resets_on_mobile(tmp_path, monkeypat
 
 RESET_CHECK = r"""
     const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const openSection = async (section, view) => {
+        if (await evaluate("document.querySelector('[data-settings-drawer]').inert")) await click('[data-settings-toggle]');
+        if (!await evaluate(`document.querySelector('[data-settings-view="${view}"]') !== null`)) {
+            await click(view === 'settings' ? '[data-settings-next]' : '[data-settings-back]');
+        }
+        await click(`nav[data-drawer-view="${view}"]:not([hidden]) .section-link[href="?section=${section}"]`);
+    };
     await command('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
     await command('Page.enable');
     await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
@@ -425,17 +432,17 @@ RESET_CHECK = r"""
     })()`)) throw Error('Os cupons, a ordem por vencimento ou o aviso não correspondem ao layout esperado.');
 
     await evaluate('window.exhausted = true; window.missingFirstRef = true');
-    await click('.section-link[href="?section=visao-geral"]');
+    await openSection('visao-geral', 'main');
     await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Não foi possível navegar à Visão geral.');
     if (await evaluate("Boolean(document.querySelector('[data-codex-reset-list]'))")) throw Error('Os cupons foram exibidos na Visão geral.');
-    await click('.section-link[href="?section=codex"]');
+    await openSection('codex', 'settings');
     await waitFor("detailReads === 2 && document.querySelector('[data-codex-reset-use]:not([hidden]):disabled')"
         + " && document.querySelector('[data-codex-reset-reason]').textContent.includes('primeiro cupom')",
     'O primeiro cupom sem referência precisa continuar bloqueado e mostrar o motivo.');
     await evaluate('window.missingFirstRef = false');
-    await click('.section-link[href="?section=visao-geral"]');
+    await openSection('visao-geral', 'main');
     await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Não foi possível voltar à Visão geral.');
-    await click('.section-link[href="?section=codex"]');
+    await openSection('codex', 'settings');
     await waitFor("detailReads === 3 && document.querySelector('[data-codex-reset-use]:not([hidden]):enabled')"
         + " && document.querySelector('[data-codex-reset-reason]').hidden", 'A janela esgotada não habilitou o cupom elegível.');
     await click('[data-codex-reset-use]:enabled');

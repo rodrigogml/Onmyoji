@@ -15,21 +15,31 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SECTIONS = (
+MAIN_SECTIONS = (
     "conversas", "visao-geral", "skills", "keepass", "mcp", "daemon", "telegram",
-    "mini-apps", "agendamentos", "python", "codex", "cloudflare", "git",
+    "mini-apps", "agendamentos", "python",
 )
+SETTINGS_SECTIONS = ("codex", "cloudflare", "git")
+SECTIONS = MAIN_SECTIONS + SETTINGS_SECTIONS
 
 
 class Navigation(HTMLParser):
     def __init__(self, html: str) -> None:
         super().__init__()
         self.drawers = 0
+        self.view: str | None = None
         self.toggles: list[tuple[str, bool, str | None]] = []
-        self.links: list[tuple[str, str | None]] = []
+        self.links: dict[str | None, list[tuple[str, str | None]]] = {}
+        self.hidden: dict[str | None, bool] = {}
+        self.labels: dict[str | None, str | None] = {}
+        self.menu_links: dict[str, dict[str, str]] = {}
+        self.footer_hidden: bool | None = None
+        self.footer_actions: list[str] = []
+        self.general_heading = ""
         self.has_legacy_menu = False
         self.in_drawer = False
-        self.in_navigation = False
+        self.navigation: str | None = None
+        self.reading_general_heading = False
         self.feed(html)
 
     def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
@@ -38,13 +48,31 @@ class Navigation(HTMLParser):
         if tag == "aside" and attrs.get("id") == "settings-drawer":
             self.drawers += 1
             self.in_drawer = True
+            self.view = attrs.get("data-settings-view")
         elif tag == "nav" and self.in_drawer:
-            self.in_navigation = True
-        elif tag == "a" and self.in_navigation:
+            self.navigation = attrs.get("data-drawer-view")
+            self.links[self.navigation] = []
+            self.hidden[self.navigation] = "hidden" in attrs
+            self.labels[self.navigation] = attrs.get("aria-label")
+        elif tag == "a" and self.navigation is not None:
             href = urllib.parse.urlsplit(attrs.get("href") or "")
             section = dict(urllib.parse.parse_qsl(href.query)).get("section")
             if section and not href.netloc and not href.scheme:
-                self.links.append((section, attrs.get("aria-current")))
+                self.links[self.navigation].append((section, attrs.get("aria-current")))
+        elif tag == "p" and self.navigation == "settings":
+            self.reading_general_heading = True
+
+        if self.in_drawer and "sidebar-footer" in classes:
+            self.footer_hidden = "hidden" in attrs
+        if self.in_drawer and tag == "form" and "admin-logout" in classes:
+            self.footer_actions.append("logout")
+        if self.in_drawer and tag == "a":
+            for direction in ("next", "back"):
+                if "data-settings-" + direction in attrs:
+                    query = urllib.parse.urlsplit(attrs.get("href") or "").query
+                    self.menu_links[direction] = dict(urllib.parse.parse_qsl(query))
+                    if direction == "next":
+                        self.footer_actions.append(direction)
 
         if "data-settings-toggle" in attrs:
             self.toggles.append((tag, "brand" in classes, attrs.get("aria-controls")))
@@ -53,9 +81,18 @@ class Navigation(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "nav":
-            self.in_navigation = False
+            self.navigation = None
         elif tag == "aside":
             self.in_drawer = False
+        elif tag == "p":
+            self.reading_general_heading = False
+
+    def handle_data(self, data: str) -> None:
+        if self.reading_general_heading:
+            self.general_heading += data
+
+    def active_routes(self) -> list[tuple[str, str | None]]:
+        return [(route, current) for links in self.links.values() for route, current in links if current not in (None, "false")]
 
 
 def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
@@ -72,8 +109,11 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
     environment.pop("ONMYOJI_WEBUI_PROXY_TOKEN", None)
     browser, _ = new_browser()
 
-    def read_section(section: str) -> Navigation:
-        with browser.open(f"http://{address}/?section={section}", timeout=5) as response:
+    def read_section(section: str, menu: str | None = None) -> Navigation:
+        query = {"section": section}
+        if menu is not None:
+            query["menu"] = menu
+        with browser.open(f"http://{address}/?{urllib.parse.urlencode(query)}", timeout=5) as response:
             return Navigation(response.read().decode("utf-8"))
 
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
@@ -81,17 +121,28 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
         try:
             sign_in(browser, f"http://{address}", server=server)
             conversations = read_section("conversas")
+            assert conversations.view == "main"
+            assert conversations.hidden == {"main": False, "settings": True}
+            assert conversations.footer_hidden is False
+            assert conversations.footer_actions == ["next", "logout"]
+            assert conversations.menu_links["next"]["menu"] == "settings"
 
-            expected_routes = [section for section, _ in conversations.links]
-            assert expected_routes == list(SECTIONS)
+            settings = read_section("conversas", "settings")
+            assert settings.view == "settings"
+            assert settings.hidden == {"main": True, "settings": False}
+            assert settings.footer_hidden is True
+            assert settings.menu_links["back"]["menu"] == "main"
+
             for section in SECTIONS:
                 navigation = conversations if section == "conversas" else read_section(section)
                 assert navigation.drawers == 1, section
                 assert navigation.toggles == [("button", True, "settings-drawer")], section
                 assert not navigation.has_legacy_menu, section
-                assert [route for route, _ in navigation.links] == expected_routes, section
-                active = [(route, current) for route, current in navigation.links if current not in (None, "false")]
-                assert active == [(section, "page")]
-            assert [(route, current) for route, current in read_section("publicacao").links if current == "page"] == [("mini-apps", "page")]
+                assert navigation.labels == {"main": "Navegação principal", "settings": "Configurações"}, section
+                assert navigation.general_heading.strip() == "Geral", section
+                assert [route for route, _ in navigation.links["main"]] == list(MAIN_SECTIONS), section
+                assert [route for route, _ in navigation.links["settings"]] == list(SETTINGS_SECTIONS), section
+                assert navigation.active_routes() == [(section, "page")], section
+            assert read_section("publicacao").active_routes() == [("mini-apps", "page")]
         finally:
             server.terminate()
