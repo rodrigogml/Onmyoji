@@ -48,19 +48,7 @@
     padding: 0 1.65rem 0.85rem;
 }
 
-.codex-settings-secondary {
-    color: var(--gold);
-    border-color: var(--border-strong);
-    background: var(--field);
-}
-
-.codex-settings-secondary:not(:disabled):hover {
-    color: var(--gold);
-    border-color: var(--gold);
-    background: var(--surface-hover);
-}
-
-.codex-settings-panels :is(button, select):disabled {
+.codex-settings-field select:disabled {
     color: var(--muted);
     border-color: var(--border-strong);
     background: var(--field);

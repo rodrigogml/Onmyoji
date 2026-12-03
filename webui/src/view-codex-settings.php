@@ -2,12 +2,9 @@
 
 declare(strict_types=1);
 
-?>
-<section class="panel" id="codex-executable" aria-labelledby="codex-executable-title" data-codex-csrf="<?= $escape($csrf) ?>">
-    <header class="panel-header">
-        <?= $icon('terminal') ?>
-        <h2 id="codex-executable-title">Configuração do executável</h2>
-    </header>
+$renderContentPanel('codex-executable', 'terminal', 'Configuração do executável', static function () use ($csrf, $escape, $icon, $instance): void {
+    ?>
+    <input type="hidden" data-codex-csrf value="<?= $escape($csrf) ?>">
     <dl class="detail-list">
         <div class="detail-row">
             <dt>Executável configurado</dt>
@@ -29,7 +26,7 @@ declare(strict_types=1);
         <p class="codex-settings-status" data-codex-executable-status role="status"></p>
     </div>
     <footer class="form-footer">
-        <button class="primary-button codex-settings-secondary" type="button" data-codex-discover disabled>Procurar</button>
+        <button class="primary-button secondary-button" type="button" data-codex-discover disabled>Procurar</button>
         <button class="primary-button" type="button" data-codex-review aria-haspopup="dialog"
                 aria-controls="codex-executable-confirmation" disabled>Salvar</button>
     </footer>
@@ -52,17 +49,15 @@ declare(strict_types=1);
             <p class="codex-settings-status codex-confirm-status" data-codex-confirm-status role="status"></p>
         </div>
         <form class="form-footer" method="dialog">
-            <button class="primary-button codex-settings-secondary" value="cancel" type="submit" autofocus>Cancelar</button>
+            <button class="primary-button secondary-button" value="cancel" type="submit" autofocus>Cancelar</button>
             <button class="primary-button" value="save" type="submit">Confirmar e salvar</button>
         </form>
     </dialog>
-</section>
+    <?php
+});
 
-<section class="panel" id="codex-defaults" aria-labelledby="codex-defaults-title">
-    <header class="panel-header">
-        <?= $icon('sliders') ?>
-        <h2 id="codex-defaults-title">Padrões para novas conversas</h2>
-    </header>
+$renderContentPanel('codex-defaults', 'sliders', 'Padrões para novas conversas', static function (): void {
+    ?>
     <form data-codex-defaults>
         <div class="form-fields codex-settings-fields codex-defaults-fields">
             <label class="codex-settings-field">
@@ -80,8 +75,9 @@ declare(strict_types=1);
             <p class="codex-settings-status" data-codex-defaults-status role="status">Consultando modelos e esforços…</p>
         </div>
         <footer class="form-footer">
-            <button class="primary-button codex-settings-secondary" type="button" data-codex-retry hidden>Tentar novamente</button>
+            <button class="primary-button secondary-button" type="button" data-codex-retry hidden>Tentar novamente</button>
             <button class="primary-button" type="submit" disabled>Salvar padrões</button>
         </footer>
     </form>
-</section>
+    <?php
+});

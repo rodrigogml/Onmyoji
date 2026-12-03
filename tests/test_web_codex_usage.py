@@ -126,7 +126,24 @@ USAGE_CHECK = r"""
         const fetchPanel = window.fetch.bind(window);
         window.usageRequests = 0;
         window.fetch = async (resource, options) => {
-            if (new URL(resource, location.href).pathname !== '/api/codex/usage') return fetchPanel(resource, options);
+            const pathname = new URL(resource, location.href).pathname;
+            if (pathname === '/api/codex/settings') {
+                if (!options?.method || options.method === 'GET') {
+                    return new Promise(resolve => {
+                        window.releaseCodexSettings = () => resolve(Response.json({ok:true, settings:{
+                            revision:'codex-revision', executable:'fixture/codex', version:'1.0.0',
+                            model:'', reasoning_effort:'', default_model:'modelo-teste',
+                            models:[{id:'modelo-teste', label:'Modelo de teste', efforts:[]}]
+                        }}));
+                    });
+                }
+                const payload = JSON.parse(options.body);
+                if (options.method !== 'POST' || payload.action !== 'discover') throw Error('Ação inesperada do Codex CLI.');
+                window.codexDiscovery = {revision:payload.revision, csrf:new Headers(options.headers).has('X-CSRF-Token')
+                    && Boolean(new Headers(options.headers).get('X-CSRF-Token'))};
+                return Response.json({ok:true, candidates:[]});
+            }
+            if (pathname !== '/api/codex/usage') return fetchPanel(resource, options);
             if (options?.method && options.method !== 'GET') throw new Error('Método inesperado para a consulta de uso.');
             window.usageRequests++;
             if ([1, 3].includes(window.usageRequests)) return Response.json({status:'unavailable'});
@@ -200,9 +217,48 @@ USAGE_CHECK = r"""
     await evaluate("document.querySelector('#codex-usage a.panel-shortcut').click()");
     await waitFor("document.querySelector('[data-portal-view=codex] h1')?.textContent.trim() === 'Codex CLI'"
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
-    if (!await evaluate("Boolean(document.querySelector('[data-portal-view=codex] .workspace-header > .section-icon'))")) {
-        throw Error('O título do Codex CLI perdeu a moldura do ícone.');
-    }
+    await waitFor("typeof window.releaseCodexSettings === 'function'", 'O Codex CLI não iniciou a leitura das configurações.');
+    if (!await evaluate(`(() => {
+        const view = document.querySelector('[data-portal-view=codex]');
+        const heading = view.querySelector('.workspace-header.page-header');
+        const panels = ['details', 'codex-executable', 'codex-defaults'].map(id => view.querySelector('#' + id));
+        return heading?.querySelector(':scope > svg') && !heading.querySelector('.section-icon')
+            && panels.every(panel => panel?.matches('.content-panel') && !panel.querySelector('.panel-shortcut'));
+    })()`)) throw Error('O Codex CLI não reutilizou o cabeçalho e os painéis da interface.');
+    if (!await evaluate(`(() => {
+        const discover = document.querySelector('[data-codex-discover]');
+        const saveDefaults = document.querySelector('[data-codex-defaults] button[type=submit]');
+        const secondary = [discover, document.querySelector('[data-codex-retry]'),
+            document.querySelector('#codex-executable-confirmation button[value=cancel]')];
+        const primary = [saveDefaults, document.querySelector('[data-codex-review]'),
+            document.querySelector('#codex-executable-confirmation button[value=save]')];
+        const disabledDiscover = getComputedStyle(discover);
+        const disabledSave = getComputedStyle(saveDefaults);
+        return secondary.every(button => button?.matches('.primary-button.secondary-button'))
+            && primary.every(button => button?.matches('.primary-button:not(.secondary-button)'))
+            && discover.matches(':disabled') && saveDefaults.matches(':disabled')
+            && disabledDiscover.cursor === 'default' && disabledSave.cursor === 'default'
+            && disabledDiscover.backgroundColor === disabledSave.backgroundColor
+            && disabledDiscover.borderTopColor === disabledSave.borderTopColor
+            && disabledDiscover.color === disabledSave.color;
+    })()`)) throw Error('As ações do Codex CLI não respeitam a hierarquia e o estado desabilitado.');
+    await evaluate('window.releaseCodexSettings()');
+    await waitFor("document.querySelector('[data-codex-discover]:enabled')"
+        + " && document.querySelector('[data-codex-defaults] select[name=model]:enabled')"
+        + " && document.querySelector('[data-codex-defaults] button[type=submit]:disabled')", 'A leitura inicial habilitou as ações erradas.');
+    if (!await evaluate(`(() => {
+        const model = document.querySelector('[data-codex-defaults] select[name=model]');
+        const save = document.querySelector('[data-codex-defaults] button[type=submit]');
+        model.value = 'modelo-teste';
+        model.dispatchEvent(new Event('change', {bubbles:true}));
+        const discoverStyle = getComputedStyle(document.querySelector('[data-codex-discover]'));
+        const saveStyle = getComputedStyle(save);
+        return !save.disabled && discoverStyle.backgroundColor !== saveStyle.backgroundColor
+            && discoverStyle.color !== saveStyle.color;
+    })()`)) throw Error('Salvar padrões deveria habilitar após edição e ter aparência primária.');
+    await evaluate("document.querySelector('[data-codex-discover]').click()");
+    await waitFor("window.codexDiscovery?.revision === 'codex-revision' && window.codexDiscovery.csrf"
+        + " && document.querySelector('[data-codex-discovery-status]').textContent.includes('Nenhum executável')", 'Procurar não enviou os dados necessários ou não mostrou o resultado.');
 """
 
 

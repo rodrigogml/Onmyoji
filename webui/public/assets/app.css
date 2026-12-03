@@ -830,6 +830,24 @@ svg {
     background: var(--primary-hover);
 }
 
+.secondary-button {
+    border-color: var(--border-strong);
+    background: var(--field);
+    color: var(--gold);
+}
+
+.secondary-button:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--gold);
+    background: var(--surface-hover);
+}
+
+button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
+    border-color: var(--border-strong);
+    background: var(--field);
+    color: var(--muted);
+    cursor: default;
+}
+
 @media (min-width: 1500px) {
     .panel:only-child .detail-list {
         display: grid;

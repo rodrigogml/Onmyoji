@@ -117,13 +117,13 @@ if ($portalResponse !== null) {
     <meta name="theme-color" content="#0b101c">
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
-    <link rel="stylesheet" href="assets/app.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
     <script src="assets/settings-drawer.js" defer></script>
     <link rel="stylesheet" href="assets/chat.css">
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('cloudflare.css')) ?>">
     <link rel="stylesheet" href="assets/keepass.css">
-    <link rel="stylesheet" href="assets/portal.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('portal.css')) ?>">
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>

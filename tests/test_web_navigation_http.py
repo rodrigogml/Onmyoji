@@ -16,8 +16,8 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = (
-    "conversas", "visao-geral", "codex", "skills", "keepass", "cloudflare", "mcp",
-    "daemon", "telegram", "mini-apps", "agendamentos", "python", "git",
+    "conversas", "visao-geral", "skills", "keepass", "mcp", "daemon", "telegram",
+    "mini-apps", "agendamentos", "python", "git", "codex", "cloudflare",
 )
 
 

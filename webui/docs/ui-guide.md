@@ -2,6 +2,8 @@
 
 ## Codex CLI
 
+A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
+
 Em **Codex CLI**, o painel **Estado atual** mostra o workspace da instância e as políticas de execução. Com o Gateway em execução, use **Procurar** no painel de configuração do executável. No Windows, a pesquisa percorre os discos locais fixos acessíveis ao serviço. A lista inclui instalações que respondem à consulta de versão e que já são reconhecidas pela instância ou têm assinatura válida da OpenAI. Selecione uma instalação, confira o caminho e a versão e confirme a troca em **Salvar**.
 
 O painel de padrões consulta `model/list` no App Server do executável configurado. Cada modelo oferece seus próprios esforços de raciocínio. A opção **Padrão do Codex** usa a escolha anunciada pelo executável. Ao trocar de binário, o painel mantém as escolhas compatíveis e usa os padrões anunciados para as opções que deixaram de existir.
@@ -11,6 +13,8 @@ Os padrões salvos valem para novas conversas. Cada conversa mantém sua própri
 ## Componentes de tela
 
 Os componentes de `webui/src/view-components.php` estão disponíveis nas telas e nos fragmentos renderizados por `view.php`. Use os nomes do catálogo de ícones. A escala responsiva, a tipografia, o espaçamento, as bordas e o foco usam os estilos compartilhados do portal.
+
+`app.css` reúne os tokens visuais e a aparência dos componentes reutilizáveis, incluindo os botões. `portal.css` define os estilos de navegação, progresso e diálogos. `codex-settings.css` cuida da disposição dos campos e dos estados específicos do Codex CLI.
 
 - `$renderPageHeader($icon, $title)` renderiza o cabeçalho da página com ícone e título `h1`. Use uma vez por tela.
 - `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores.
@@ -38,17 +42,35 @@ $renderContentPanel(
 
 ### Adoção nas telas existentes
 
-1. Use a Visão geral como referência de alinhamento, escala dos ícones e uso do atalho.
-2. Aplique os componentes a **Estado atual**, **Daemon** e **Atualização do sistema**, mantendo os destinos, estados e ações de cada tela.
+1. Use a **Visão geral** e o **Codex CLI** como referências de alinhamento e escala dos ícones. A **Visão geral** exemplifica o atalho de painel.
+2. Aplique os componentes a **Daemon** e **Atualização do sistema**, mantendo os destinos, estados e ações de cada tela.
 3. Migre **Cloudflare**, **KeePass** e **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
 
 Em cada migração, verifique a renderização em 320 px e em desktop, a ordem das ações por teclado, o destino e o nome acessível do atalho e a atualização no lugar dos fragmentos. Exercite também o painel com o atalho desativado.
+
+### Próximos componentes a revisar
+
+1. **Campos e dependências.** Compare rótulos, seletores, textos de ajuda e estados desabilitados no Codex CLI, Cloudflare e KeePass. Use a relação entre modelo e esforço como exemplo de habilitação dependente.
+2. **Composição de formulários.** Compare o agrupamento dos campos, a quebra em telas estreitas e a relação entre o formulário e seu rodapé.
+3. **Listas de detalhes.** Compare a apresentação de rótulos e valores, caminhos longos e estados como **Não configurado** e **Indisponível** em **Estado atual** e na configuração do executável.
+4. **Feedback no painel.** Compare a apresentação de carregamento, lista vazia, erro e sucesso nos fluxos de busca e consulta.
+5. **Diálogos de confirmação.** Compare os dados apresentados antes da confirmação, a ação que recebe o foco inicial e o retorno do foco ao fechar.
 
 ## Campos e formulários
 
 - Use `disabled` nos campos que a pessoa não pode editar. Isso inclui valores derivados automaticamente e campos que dependem de uma validação anterior. Habilite o controle assim que a edição ficar disponível.
 - Mantenha as dependências na ordem em que serão usadas. Deixe a ação de validação junto aos dados que ela verifica e habilite a próxima etapa após a confirmação do servidor.
 - Campos desabilitados ficam fora da submissão. O servidor deve recuperar valores protegidos da configuração ou do cofre. Para indicar que uma credencial já existe, use uma máscara fixa em um campo desabilitado, com o valor real mantido no servidor.
+
+## Botões
+
+- Use `primary-button` na ação principal do painel ou do diálogo, como **Salvar**, **Salvar padrões** e **Confirmar e salvar**. O preenchimento dourado indica a ação em destaque.
+- Use `primary-button secondary-button` em ações auxiliares como **Procurar**, **Cancelar** e **Tentar novamente**. O botão usa fundo neutro, borda discreta e texto dourado.
+- Use o atributo nativo `disabled` enquanto a ação depender de um requisito ainda pendente. O botão mantém suas dimensões e apresenta fundo neutro e texto atenuado. Habilite-o assim que a ação estiver disponível.
+- Durante a execução, mostre o andamento no próprio botão com `data-portal-busy-button` e um rótulo `data-portal-busy-label`, ou em um estado local do painel com `role="status"`.
+- Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
+
+Ao migrar **Cloudflare** e **Atualização do sistema**, revise as classes locais de botões auxiliares, como `cloudflare-secondary-button` e `update-guide-secondary`, para adotar `secondary-button`.
 
 ## Painéis e ações
 

@@ -61,12 +61,12 @@
     border-block-start: 1px solid var(--border);
 }
 
-:is(.secondary-button, .cloudflare-secondary-button) {
+.cloudflare-secondary-button {
     background: var(--field);
     color: var(--gold);
 }
 
-:is(.secondary-button, .cloudflare-secondary-button):not(:disabled):not([aria-disabled="true"]):hover {
+.cloudflare-secondary-button:not(:disabled):not([aria-disabled="true"]):hover {
     background: var(--gold-deep);
 }
 

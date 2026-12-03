@@ -6,7 +6,7 @@ let viewLifetime;
 
 function mountSettings(view, { signal }) {
     const executable = view.querySelector('#codex-executable');
-    const csrf = executable.dataset.codexCsrf;
+    const csrf = executable.querySelector('[data-codex-csrf]').value;
     const activePath = executable.querySelector('[data-codex-active-path]');
     const activeVersion = executable.querySelector('[data-codex-active-version]');
     const executables = executable.querySelector('[data-codex-executables]');

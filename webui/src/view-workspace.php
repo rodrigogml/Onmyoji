@@ -16,7 +16,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
-<?php if ($section === 'visao-geral') : ?>
+<?php if (in_array($section, ['visao-geral', 'codex'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -65,12 +65,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php elseif ($section === 'mini-apps') : ?>
         <?php require __DIR__ . '/miniapps-view.php'; ?>
     <?php endif; ?>
-    <?php if ($details !== []) : ?>
-        <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
-            <header class="panel-header">
-                <?= $icon($enabled ? 'file' : 'layers') ?>
-                <h2 id="details-title"><?= $enabled ? 'Estado atual' : 'Operações previstas' ?></h2>
-            </header>
+    <?php if ($details !== []) :
+        $renderDetails = static function () use ($details, $enabled, $escape): void { ?>
             <?php if ($enabled) : ?>
                 <dl class="detail-list">
                     <?php foreach ($details as $entry) : ?>
@@ -87,7 +83,18 @@ if ($message !== null && $message['kind'] !== 'pending') {
                     <?php endforeach; ?>
                 </ul>
             <?php endif; ?>
-        </section>
+        <?php };
+        if ($section === 'codex') : ?>
+            <?php $renderContentPanel('details', 'file', 'Estado atual', $renderDetails); ?>
+        <?php else : ?>
+            <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
+                <header class="panel-header">
+                    <?= $icon($enabled ? 'file' : 'layers') ?>
+                    <h2 id="details-title"><?= $enabled ? 'Estado atual' : 'Operações previstas' ?></h2>
+                </header>
+                <?php $renderDetails(); ?>
+            </section>
+        <?php endif; ?>
     <?php endif; ?>
 
     <?php if ($section === 'visao-geral') : ?>
