@@ -27,6 +27,8 @@ _MESSAGES = {
     "validating": "Confirmando a conta conectada ao Codex…",
     "cancelling": "Cancelando a autorização do Codex…",
     "connected": "Conta ChatGPT conectada ao Codex.",
+    "signing_out": "Saindo da conta ChatGPT no Codex…",
+    "signed_out": "Conta ChatGPT desconectada do Codex.",
     "failed": "Não foi possível concluir a autorização do Codex. Confira o login por dispositivo e tente novamente.",
     "cancelled": "Autorização do Codex cancelada.",
     "expired": "O prazo para autorizar o Codex terminou. Inicie um novo login.",
@@ -91,14 +93,20 @@ class WebCodexLogin:
             return job.public()
 
     def start(self, owner):
+        return self._start_job(owner, "starting", self._run)
+
+    def logout(self, owner):
+        return self._start_job(owner, "signing_out", self._run_logout)
+
+    def _start_job(self, owner, status, run):
         with self.lock:
             if self.closed:
                 raise WebConversationError("login_unavailable", _ADMISSION["login_unavailable"])
-            job = _LoginJob(owner)
+            job = _LoginJob(owner, status=status)
             if reason := self.gateway._reserve_device_login(job.session):
                 raise WebConversationError(reason, _ADMISSION[reason])
             self.job = job
-            self.worker = threading.Thread(target=self._run, args=(job,), daemon=True, name="web-codex-login")
+            self.worker = threading.Thread(target=run, args=(job,), daemon=True, name="web-codex-login")
             try:
                 self.worker.start()
             except RuntimeError:
@@ -141,6 +149,49 @@ class WebCodexLogin:
                 self.gateway._login_release(job.session)
                 job.status, job.error, job.challenge = status, error, None
                 job.completed_at = time.monotonic()
+
+    def _account_status(self, client, epoch):
+        account = client.request("account/read", {"refreshToken": False}, timeout=8, process_epoch=epoch)
+        if self.gateway.app_server is client and client.running() and client.process_epoch == epoch:
+            return project_account(account)[0]
+        return "unavailable"
+
+    def _run_logout(self, job):
+        status = "failed"
+        error = "O Codex não confirmou a saída. Confira a conta atual antes de tentar novamente."
+        try:
+            if outcome := self._interruption(job):
+                status, error = outcome, ""
+                return
+            client = self.gateway._app_client()
+            epoch = client.process_epoch
+            if not isinstance(epoch, str) or not epoch:
+                return
+            with self.gateway._login_lock:
+                job.session["epoch"] = epoch
+            account_status = self._account_status(client, epoch)
+            if account_status == "signed_out":
+                status, error = "signed_out", ""
+                return
+            if account_status != "connected":
+                error = "O Codex não confirmou uma conta ChatGPT para desconectar."
+                return
+            if outcome := self._interruption(job):
+                status, error = outcome, ""
+                return
+            try:
+                client.request("account/logout", {}, timeout=25, process_epoch=epoch)
+            except CodexProtocolError as failure:
+                if not failure.acceptance_unknown:
+                    raise
+            # Consulte a mesma instância mesmo se o retorno da saída se perder.
+            # Repetir a mutação poderia encerrar outra conta após um novo login.
+            if self._account_status(client, epoch) == "signed_out":
+                status, error = "signed_out", ""
+        except _LOGIN_FAILURES:
+            pass  # A resposta privada do App Server não entra em logs ou mensagens.
+        finally:
+            self._finish(job, status, error)
 
     @staticmethod
     def _completion(job, epoch, login_id, timeout):
@@ -222,11 +273,9 @@ class WebCodexLogin:
                 return
             with self.lock:
                 job.status, job.challenge = "validating", None
-            account = client.request("account/read", {"refreshToken": False}, timeout=8, process_epoch=epoch)
-            if self.gateway.app_server is client and client.running() and client.process_epoch == epoch:
-                if project_account(account)[0] == "connected":
-                    status = "connected"
-                    return
+            if self._account_status(client, epoch) == "connected":
+                status = "connected"
+                return
             error = "O Codex não confirmou a conta ChatGPT depois da autorização."
         except _LOGIN_FAILURES:
             pass  # A resposta privada do App Server não entra em logs ou mensagens.

@@ -168,9 +168,11 @@ class _ExecutionOptions:
         settings = self.gateway.settings
         result = {
             "editable": True, "available": catalogue is not None,
-            "defaults": {"model": settings.model, "reasoning_effort": settings.effort},
-            "models": [{"id": model, "reasoning_efforts": efforts, "default_reasoning_effort": default}
-                       for model, (efforts, default) in (catalogue or {}).items()],
+            "defaults": {"model": settings.model, "reasoning_effort": settings.effort,
+                         "service_tier": settings.service_tier},
+            "models": [{"id": model, "reasoning_efforts": efforts, "default_reasoning_effort": default,
+                        "service_tiers": tiers}
+                       for model, (efforts, default, tiers) in (catalogue or {}).items()],
         }
         if loading:
             result["loading"] = True
@@ -179,12 +181,13 @@ class _ExecutionOptions:
     def _resolver(self, catalogue, *, may_fetch, defaults=None):
         if defaults is None:
             settings = self.gateway.settings
-            defaults = (settings.model, settings.effort)
-        default_model, default_effort = defaults
+            defaults = (settings.model, settings.effort, settings.service_tier)
+        default_model, default_effort, default_speed = defaults
 
-        def resolve(model, reasoning_effort):
-            if model is None and reasoning_effort is None:
-                return defaults
+        def with_speed(model, reasoning_effort, service_tier, *, strict_speed=False):
+            speed = default_speed if service_tier is None else service_tier
+            if model is None and reasoning_effort is None and speed in ("", "default"):
+                return default_model, default_effort, speed
             with self.lock:
                 current = catalogue is not None and catalogue is self.catalogue and self._current()
             if not current:
@@ -194,16 +197,26 @@ class _ExecutionOptions:
             selected = model if model is not None else default_model
             if selected not in catalogue:
                 raise WebConversationError("invalid_execution_preferences", "O modelo selecionado não está disponível.")
-            efforts, default = catalogue[selected]
+            efforts, default, tiers = catalogue[selected]
             if reasoning_effort is not None and reasoning_effort not in efforts:
                 raise WebConversationError("invalid_execution_preferences", "O esforço não é compatível com o modelo selecionado.")
             if reasoning_effort is None:
                 reasoning_effort = default_effort if default_effort in efforts else default
-            return selected, reasoning_effort
+            if speed not in ("", "default") and not any(tier["id"] == speed for tier in tiers):
+                if strict_speed:
+                    raise WebConversationError("invalid_execution_preferences", "A velocidade não é compatível com o modelo selecionado.")
+                speed = "default"
+            return selected, reasoning_effort, speed
+
+        def resolve(model, reasoning_effort):
+            return with_speed(model, reasoning_effort, None)[:2]
 
         resolve.defaults = defaults
-        resolve.model_defaults = catalogue or {}
-        resolve.for_defaults = lambda model, effort: self._resolver(catalogue, may_fetch=may_fetch, defaults=(model, effort))
+        resolve.model_defaults = {model: values[:2] for model, values in (catalogue or {}).items()}
+        resolve.model_tiers = {model: {tier["id"] for tier in values[2]} for model, values in (catalogue or {}).items()}
+        resolve.tier_labels = {tier["id"]: tier["label"] for _, _, tiers in (catalogue or {}).values() for tier in tiers}
+        resolve.with_speed = with_speed
+        resolve.for_defaults = lambda model, effort, speed: self._resolver(catalogue, may_fetch=may_fetch, defaults=(model, effort, speed))
         return resolve
 
     def resolve_for(self, operation):
@@ -421,6 +434,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return 200, login.public(owner)
             fields = self._json()
             action = fields.get("action")
+            if fields.keys() == {"action", "confirm"} and action == "logout" and fields["confirm"] is True:
+                return 202, login.logout(owner)
             if fields.keys() == {"action"} and action in ("start", "replace"):
                 return 202, login.start(owner)
             identifier = fields.get("job")
@@ -429,9 +444,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return 202, login.cancel(owner, identifier)
             raise ValueError
         if path == CODEX_SETTINGS_PATH:
+            configuration = self.server.codex_configuration
+            if self.command == "GET" and query == {"diagnostics": "1"}:
+                return 200, configuration.diagnostics()
             if query:
                 raise ValueError
-            configuration = self.server.codex_configuration
             if self.command == "GET":
                 return 200, configuration.public()
             fields = self._json()
@@ -478,7 +495,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             with store.lock:
                 settings = gateway.settings
-                return 201, {"conversation": store.web_create(owner, defaults=(settings.model, settings.effort), **fields)}
+                return 201, {"conversation": store.web_create(owner, defaults=(settings.model, settings.effort, settings.service_tier), **fields)}
         fork = FORK_PATH.fullmatch(path)
         if fork:
             if query:
@@ -513,11 +530,11 @@ class _Handler(BaseHTTPRequestHandler):
                 store.web_delete(owner, resource[1], revision=revision)
                 self.server.lifecycle.wake.set()
                 return 200, {"deleted": True}
-            if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "show_activity", "archived"}
+            if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "service_tier", "show_activity", "archived"}
                     or "title" in fields and not isinstance(fields["title"], str)
                     or any(field in fields and type(fields[field]) is not bool for field in ("pinned", "show_activity", "archived"))
                     or any(field in fields and fields[field] is not None and not isinstance(fields[field], str)
-                           for field in ("model", "reasoning_effort"))):
+                           for field in ("model", "reasoning_effort", "service_tier"))):
                 raise ValueError
             conversation = self.server.options.resolve_for(
                 lambda resolve: store.web_update_preferences(owner, resource[1], revision=revision, resolve_options=resolve, **fields)
@@ -612,7 +629,7 @@ class _Handler(BaseHTTPRequestHandler):
                 status = 409
             elif error.code == "update_job_missing":
                 status = 404
-            elif error.code in {"invalid_executable", "invalid_execution_preferences"}:
+            elif error.code in {"invalid_executable", "invalid_execution_preferences", "invalid_execution_permissions"}:
                 status = 400
             else:
                 status = 503

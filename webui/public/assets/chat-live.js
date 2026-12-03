@@ -465,7 +465,7 @@ export function initializeChat(chat) {
                     node.className = 'chat-model-change';
                     node.dataset.chatSequence = item.sequence;
                     node.dataset.chatMessage = item.id;
-                    node.title = 'Alteração de modelo / reasoning';
+                    node.title = 'Alteração das preferências de execução';
                     node.textContent = item.text;
                     entry = { node, turn: node };
                     thread.messageNodes.set(item.id, entry);
@@ -1117,7 +1117,7 @@ export function initializeChat(chat) {
         try {
             const { conversation } = await request(conversationEndpoint(thread.id), { revision, ...fields }, 'PATCH');
             register(conversation);
-            if ('model' in fields || 'reasoning_effort' in fields) {
+            if ('model' in fields || 'reasoning_effort' in fields || 'service_tier' in fields) {
                 thread.pollAfter = 0;
                 void refreshHistory(thread, { retrying: true });
             }

@@ -173,12 +173,12 @@ def migrate_web_model_changes(database: sqlite3.Connection) -> None:
 
 
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
-                   "show_activity", "preview", "archived", "sync_pending")
+                   "show_activity", "preview", "archived", "sync_pending", "service_tier")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' ORDER BY m.sequence DESC LIMIT 1),
-    w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id)"""
+    w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),w.service_tier"""
 _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
     m.voice_state,i.turn_context,
@@ -326,17 +326,19 @@ class WebConversationRepository:
             result["last_message_state"] = _public_message(latest[:-3])["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant'""", (result["id"],)).fetchone()[0]
-            defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort
+            defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,'')
                 FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
                 WHERE w.id=?""", (result["id"],)).fetchone()
             if defaults and defaults[0] is not None:
-                result["execution_defaults"] = dict(zip(("model", "reasoning_effort"), defaults))
+                result["execution_defaults"] = dict(zip(("model", "reasoning_effort", "service_tier"), defaults))
         return result
 
     @staticmethod
     def _resolve_with_defaults(resolve, conversation):
         defaults = conversation.get("execution_defaults")
         if defaults and hasattr(resolve, "for_defaults"):
+            if hasattr(resolve, "with_speed"):
+                return resolve.for_defaults(defaults["model"], defaults["reasoning_effort"], defaults["service_tier"])
             return resolve.for_defaults(defaults["model"], defaults["reasoning_effort"])
         return resolve
 
@@ -459,7 +461,8 @@ class WebConversationRepository:
             self.db.execute("""UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,
                 instruction_baseline_hash=NULL WHERE chat_id=?""", (gateway_id,))
 
-    def create(self, owner: str, title: str | None, *, defaults: tuple[str, str] | None = None) -> dict[str, Any]:
+    def create(self, owner: str, title: str | None, *,
+               defaults: tuple[str, str] | tuple[str, str, str] | None = None) -> dict[str, Any]:
         _validate_owner(owner)
         auto_title = title is None
         if title is None:
@@ -470,13 +473,12 @@ class WebConversationRepository:
         identifier, now = secrets.token_urlsafe(18), time.time()
         gateway_id = "web:" + identifier
         with self._write():
-            self.db.execute(
-                "INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort) VALUES (?,0,?,?,?)",
-                (gateway_id, now, *(defaults if defaults is not None else (None, None))),
-            )
+            model, effort, speed = (*defaults, "")[:3] if defaults is not None else (None, None, None)
+            self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort,initial_service_tier)
+                VALUES (?,0,?,?,?,?)""", (gateway_id, now, model, effort, speed))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,auto_title)
                 VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title))
-        return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None, False, False))
+        return self._conversation((identifier, title, now, now, 0, 1, None, None, False, None, False, False, None))
 
     def fork_source(self, owner: str, conversation: str, message: str) -> tuple[str, str, str]:
         """Valida um ponto concluído do histórico e devolve gateway, thread e turno Codex."""
@@ -516,13 +518,13 @@ class WebConversationRepository:
             new_id, now = secrets.token_urlsafe(18), time.time()
             title = _short_text(title.strip(), MAX_TITLE) if isinstance(title, str) and title.strip() else _short_text("Fork: " + owned[1], MAX_TITLE)
             gateway_id = "web:" + new_id
-            self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,initial_model,initial_effort)
-                SELECT ?,0,?,?,initial_model,initial_effort FROM conversations WHERE chat_id=?""",
+            self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,initial_model,initial_effort,initial_service_tier)
+                SELECT ?,0,?,?,initial_model,initial_effort,initial_service_tier FROM conversations WHERE chat_id=?""",
                 (gateway_id, now, thread, source_gateway))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
-                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived)
-                VALUES (?,?,?,?,?,?,?,0,1,0,?,?,?,0)""",
-                (new_id, owner, gateway_id, title, _search_key(title), now, now, owned[6], owned[7], owned[8]))
+                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived,service_tier)
+                VALUES (?,?,?,?,?,?,?,0,1,0,?,?,?,0,?)""",
+                (new_id, owner, gateway_id, title, _search_key(title), now, now, owned[6], owned[7], owned[8], owned[-4]))
             rows = self.db.execute(f"""SELECT m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
                 m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN},m.sequence
                 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
@@ -549,7 +551,7 @@ class WebConversationRepository:
                     WHERE conversation_id=? AND sequence<=? ORDER BY sequence""", (source, target[0])).fetchall():
                 self.db.execute("INSERT INTO web_model_changes VALUES (?,?,?,?,?)",
                                 (new_id, sequence, secrets.token_urlsafe(18), text, created))
-        result = self._conversation((new_id, title, now, now, 0, 1, owned[6], owned[7], owned[8], None, False, False))
+        result = self._conversation((new_id, title, now, now, 0, 1, owned[6], owned[7], owned[8], None, False, False, owned[-4]))
         return result
 
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool) -> dict[str, Any]:
@@ -579,14 +581,15 @@ class WebConversationRepository:
 
     def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,
                            model: object, reasoning_effort: object, show_activity: object, archived: object,
-                           resolve_options: ExecutionOptions | None) -> dict[str, Any]:
+                           resolve_options: ExecutionOptions | None, service_tier: object = OMITTED) -> dict[str, Any]:
         if (type(revision) is not int or not 1 <= revision <= MAX_CURSOR
                 or (pinned is not None and type(pinned) is not bool)
                 or any(value is not OMITTED and type(value) is not bool for value in (show_activity, archived))
-                or (title is None and pinned is None and all(value is OMITTED for value in (model, reasoning_effort, show_activity, archived)))):
+                or (title is None and pinned is None and all(value is OMITTED for value in (model, reasoning_effort, service_tier, show_activity, archived)))):
             raise WebConversationError("invalid_request", "Preferências ou revisão inválidas.")
         _validate_option(model, "Modelo")
         _validate_option(reasoning_effort, "Esforço de raciocínio")
+        _validate_option(service_tier, "Velocidade")
         if title is not None:
             _validate_text(title, MAX_TITLE, "Título")
             title = title.strip()
@@ -602,23 +605,37 @@ class WebConversationRepository:
                 "pinned": current["pinned"] if pinned is None else pinned,
                 "model": current["model"] if model is OMITTED else model,
                 "reasoning_effort": current["reasoning_effort"] if reasoning_effort is OMITTED else reasoning_effort,
+                "service_tier": current["service_tier"] if service_tier is OMITTED else service_tier,
                 "show_activity": current["show_activity"] if show_activity is OMITTED else show_activity,
                 "archived": current["archived"] if archived is OMITTED else archived,
             }
             model_changed = (values["model"], values["reasoning_effort"]) != (current["model"], current["reasoning_effort"])
-            if (model_changed
-                    and (values["model"] is not None or values["reasoning_effort"] is not None)):
+            speed_changed = values["service_tier"] != current["service_tier"]
+            if ((model_changed or speed_changed)
+                    and any(values[key] is not None for key in ("model", "reasoning_effort", "service_tier"))):
                 if resolve_options is None:
                     raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
-                resolve_options(values["model"], values["reasoning_effort"])
-            if model_changed:
+                if hasattr(resolve_options, "with_speed"):
+                    resolved = resolve_options.with_speed(values["model"], values["reasoning_effort"], values["service_tier"],
+                                                          strict_speed=speed_changed)
+                    if values["service_tier"] not in (None, "default") and resolved[2] == "default":
+                        values["service_tier"], speed_changed = "default", True
+                else:
+                    resolve_options(values["model"], values["reasoning_effort"])
+            if model_changed or speed_changed:
                 def label(preferences):
                     model, effort = preferences["model"], preferences["reasoning_effort"]
                     defaults = getattr(resolve_options, "defaults", (None, None))
                     model = model or defaults[0]
                     efforts, default = getattr(resolve_options, "model_defaults", {}).get(model, ((), defaults[1]))
                     effort = effort if effort is not None else defaults[1] if defaults[1] in efforts else default
-                    return f"{model or 'Padrão da instância'} / {effort or 'padrão'}"
+                    speed = preferences["service_tier"] or (defaults[2] if len(defaults) > 2 else "")
+                    tiers = getattr(resolve_options, "model_tiers", {}).get(model)
+                    if speed and tiers is not None and speed not in tiers:
+                        speed = "default"
+                    speed_label = getattr(resolve_options, "tier_labels", {}).get(speed, speed)
+                    suffix = f" / {speed_label if speed not in ('', 'default') else 'Velocidade padrão'}" if speed or speed_changed else ""
+                    return f"{model or 'Padrão da instância'} / {effort or 'padrão'}{suffix}"
 
                 previous, selected = label(current), label(values)
                 if previous != selected:
@@ -628,7 +645,8 @@ class WebConversationRepository:
             auto_title = previous_auto_title and title is None
             if auto_title != previous_auto_title or any(value != current[key] for key, value in values.items()):
                 self.db.execute("""UPDATE web_conversations SET title=:title,title_search=:title_search,pinned=:pinned,
-                    auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,show_activity=:show_activity,archived=:archived,
+                    auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,service_tier=:service_tier,
+                    show_activity=:show_activity,archived=:archived,
                     revision=revision+1 WHERE id=:id""", {**values, "title_search": _search_key(values["title"]),
                     "auto_title": auto_title, "id": conversation})
                 if values["archived"] != current["archived"]:
@@ -774,17 +792,23 @@ class WebConversationRepository:
             self._check_writable(preferences)
             resolve_options = self._resolve_with_defaults(resolve_options, preferences)
             self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit, voice_notes=notes)
-            model, effort = preferences["model"], preferences["reasoning_effort"]
+            model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}
             if notes:
                 context["voice_note_ids"] = notes
             if reply_mode == "audio":
                 context["web_voice_reply"] = True
             if resolve_options is not None:
-                actual_model, actual_effort = resolve_options(model, effort)
+                if hasattr(resolve_options, "with_speed"):
+                    actual_model, actual_effort, actual_speed = resolve_options.with_speed(model, effort, speed)
+                else:
+                    actual_model, actual_effort = resolve_options(model, effort)
+                    actual_speed = ""
                 context["web_execution"] = {"model": actual_model, "reasoning_effort": actual_effort,
                                             "show_activity": preferences["show_activity"]}
-            elif model is not None or effort is not None:
+                if actual_speed:
+                    context["web_execution"]["service_tier"] = actual_speed
+            elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
             try:
                 inbox = self.store._enqueue(gateway_id, generation, text, identifiers, context,

@@ -64,6 +64,8 @@ $renderContentPanel('codex-usage', $sections['codex']['icon'], $usageTitle, stat
         <div class="codex-usage-bucket">
             <h3 data-codex-usage-name></h3>
             <div class="codex-usage-windows" data-codex-usage-windows></div>
+            <p class="codex-usage-status codex-usage-note" data-codex-bucket-block hidden></p>
+            <p class="codex-usage-status codex-usage-note" data-codex-bucket-credits hidden></p>
         </div>
     </template>
     <template data-codex-usage-window>

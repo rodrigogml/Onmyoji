@@ -7,9 +7,10 @@ participam da resposta pública.
 from __future__ import annotations
 
 from datetime import datetime, timezone as datetime_timezone, tzinfo
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import math
 import re
+import time
 from typing import Any
 
 from .codex_reset import format_reset_credits, reset_credit_count
@@ -37,6 +38,7 @@ _BALANCE = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,16})?\Z")
 _MAX_WEB_BUCKETS = 20
 _MAX_WEB_WINDOW_MINUTES = 10 * 365 * 24 * 60
 _MAX_WEB_RESET_TIMESTAMP = 253_402_300_799  # 31/12/9999 23:59:59 UTC
+_WEEK_MINUTES = 7 * 24 * 60
 
 
 def _number(value: Any) -> int | float | None:
@@ -102,25 +104,31 @@ def _window(name: str, value: Any, zone: tzinfo | None) -> list[str]:
     return [f"{heading}: {summary}.", f"Renovação: {_reset(value.get('resetsAt'), zone)}."]
 
 
+def _project_credits(value: Any) -> dict[str, bool | str | None]:
+    has_credits = unlimited = balance = None
+    if isinstance(value, dict):
+        has_credits = value.get("hasCredits") if type(value.get("hasCredits")) is bool else None
+        unlimited = value.get("unlimited") if type(value.get("unlimited")) is bool else None
+        amount = value.get("balance")
+        if (has_credits is not None and unlimited is False and isinstance(amount, str)
+                and _BALANCE.fullmatch(amount) and (has_credits or Decimal(amount) == 0)):
+            balance = amount
+    return {"has_credits": has_credits, "unlimited_credits": unlimited, "credit_balance": balance}
+
+
 def _credits(value: Any) -> str | None:
-    if not isinstance(value, dict):
-        return None
-    has_credits, unlimited = value.get("hasCredits"), value.get("unlimited")
-    if not isinstance(has_credits, bool) or not isinstance(unlimited, bool):
+    projected = _project_credits(value)
+    has_credits, unlimited = projected["has_credits"], projected["unlimited_credits"]
+    if has_credits is None or unlimited is None:
         return None
     if unlimited:
         return "Créditos adicionais: ilimitados."
-    balance = value.get("balance")
-    if isinstance(balance, str) and _BALANCE.fullmatch(balance):
-        try:
-            amount = Decimal(balance)
-        except InvalidOperation:
-            amount = None
-        if amount is not None and (has_credits or amount == 0):
-            text = format(amount, "f")
-            if "." in text:
-                text = text.rstrip("0").rstrip(".")
-            return f"Saldo de créditos adicionais: {text.replace('.', ',')}."
+    balance = projected["credit_balance"]
+    if isinstance(balance, str):
+        text = format(Decimal(balance), "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return f"Saldo de créditos adicionais: {text.replace('.', ',')}."
     if has_credits:
         return "Créditos adicionais disponíveis; saldo não informado."
     return "Créditos adicionais: não disponíveis."
@@ -137,9 +145,27 @@ def _buckets(response: dict[str, Any]) -> list[tuple[str | None, dict[str, Any]]
     return [(None, legacy)] if isinstance(legacy, dict) and _BUCKET_FIELDS.intersection(legacy) else []
 
 
-def project_rate_limits(response: Any) -> dict[str, Any]:
+def _block_reason(bucket, windows, ordinary_allowed, now):
+    if bucket.get("spendControlReached") is True:
+        return "spend_control"
+    state = bucket.get("rateLimitReachedType")
+    if state is not None and (not isinstance(state, str) or state not in _LIMIT_STATES):
+        return None
+    if state is not None and state != "rate_limit_reached":
+        return state
+    exhausted = [window["duration_minutes"] for window in windows
+                 if window["used_percent"] is not None and window["used_percent"] >= 100
+                 and window["resets_at"] is not None and window["resets_at"] > now]
+    if state == "rate_limit_reached" or (ordinary_allowed is False and exhausted):
+        return "weekly_limit" if exhausted == [_WEEK_MINUTES] else "window_limit"
+    return None
+
+
+def project_rate_limits(response: Any, *, now: float | None = None) -> dict[str, Any]:
     """Projeta somente a franquia de exibição. IDs de cupons e dados da conta ficam no daemon."""
     response = response if isinstance(response, dict) else {}
+    now = time.time() if now is None else now
+    allowed = response.get("ordinaryUsageAllowed")
     projected = []
     for index, (key, bucket) in enumerate(_buckets(response)[:_MAX_WEB_BUCKETS], 1):
         windows = []
@@ -160,12 +186,18 @@ def project_rate_limits(response: Any) -> dict[str, Any]:
             "name": _label(bucket.get("limitName")) or _label(bucket.get("limitId")) or _label(key) or f"Limite {index}",
             "plan": _PLANS.get(plan) if isinstance(plan, str) else None,
             "windows": windows,
+            **_project_credits(bucket.get("credits")),
+            "block_reason": _block_reason(bucket, windows, allowed, now),
         })
-    allowed = response.get("ordinaryUsageAllowed")
+    block_reason = None
+    if allowed is False:
+        reasons = {bucket["block_reason"] for bucket in projected if bucket["block_reason"] is not None}
+        block_reason = reasons.pop() if len(reasons) == 1 else "unknown"
     return {
         "buckets": projected,
         "available_reset_credits": reset_credit_count(response),
         "ordinary_usage_allowed": allowed if type(allowed) is bool else None,
+        "ordinary_usage_block_reason": block_reason,
     }
 
 

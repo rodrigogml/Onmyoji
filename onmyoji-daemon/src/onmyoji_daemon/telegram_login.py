@@ -126,7 +126,7 @@ class TelegramLogin:
             return "Nenhuma conta está conectada ao Codex."
         mode = account.get("type")
         names = {"chatgpt": "ChatGPT", "apiKey": "Chave de API", "amazonBedrock": "Amazon Bedrock"}
-        result = "Autenticação: " + names.get(mode, "Outro provedor")
+        result = "Autenticação: " + names.get(mode if isinstance(mode, str) else "", "Outro provedor")
         if mode == "chatgpt":
             plan = account.get("planType")
             if isinstance(plan, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,24}", plan):

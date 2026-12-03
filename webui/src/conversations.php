@@ -159,6 +159,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         || (str_contains($path, '/messages/') && preg_match('/\Aactivity_before=[1-9][0-9]{0,15}\z/D', $query) === 1)
         || ($path === '/api/conversations/options' && $query === 'refresh=1')
         || ($usage && $query === 'details=1')
+        || ($codexSettings && $query === 'diagnostics=1')
     );
     if ($query !== '' && ((!$upload && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
         || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1

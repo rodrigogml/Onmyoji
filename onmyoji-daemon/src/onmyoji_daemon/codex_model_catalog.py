@@ -1,10 +1,32 @@
 """Catálogo de modelos anunciado pelo App Server do Codex."""
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 
 from .codex_app_server import CodexProtocolError
+
+
+def valid_service_tier(value: object) -> bool:
+    """Valida o identificador de velocidade aceito na configuração da instância."""
+    return isinstance(value, str) and (not value or re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", value) is not None)
+
+
+def service_tiers_for_model(model: dict[str, object]) -> list[dict[str, str]]:
+    """Projeta as velocidades anunciadas, além da opção padrão da interface."""
+    values = model.get("serviceTiers")
+    if not isinstance(values, list):
+        return []
+    tiers = {}
+    for entry in values:
+        if not isinstance(entry, dict):
+            continue
+        identifier, name = entry.get("id"), entry.get("name")
+        if valid_service_tier(identifier) and identifier not in ("", "default"):
+            label = name.strip() if isinstance(name, str) and 0 < len(name.strip()) <= 80 and name.isprintable() else identifier
+            tiers.setdefault(identifier, {"id": identifier, "label": label})
+    return list(tiers.values())
 
 
 def model_identifier(model: dict[str, object]) -> str:

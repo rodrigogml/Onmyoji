@@ -313,12 +313,7 @@ switch ($section) {
     case 'codex':
         $details = [
             ['label' => 'Workspace', 'value' => $instance['workspace'] ?: 'Não configurado'],
-            ['label' => 'Sandbox', 'value' => $instance['sandbox'] ?: 'Não configurado'],
-            ['label' => 'Política de aprovação', 'value' => $instance['approval'] ?: 'Não configurada'],
         ];
-        foreach ($instance['writableDirectories'] as $directory) {
-            $details[] = ['label' => 'Diretório adicional de escrita', 'value' => $directory];
-        }
         if (isset($instance['error'])) {
             $message ??= ['kind' => 'error', 'text' => $instance['error']];
         }

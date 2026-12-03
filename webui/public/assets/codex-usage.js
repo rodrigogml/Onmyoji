@@ -4,6 +4,16 @@ import { mountCodexLogin } from './codex-login.js';
 const usageUrl = '/api/codex/usage';
 const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
 const localTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const blockReasons = new Map([
+    ['spend_control', 'O limite de gastos do Codex foi atingido.'],
+    ['weekly_limit', 'A janela semanal do Codex está esgotada.'],
+    ['window_limit', 'Uma janela de uso do Codex está esgotada.'],
+    ['workspace_owner_credits_depleted', 'Os créditos do workspace se esgotaram.'],
+    ['workspace_member_credits_depleted', 'Os créditos do membro do workspace se esgotaram.'],
+    ['workspace_owner_usage_limit_reached', 'O limite de uso do workspace foi atingido.'],
+    ['workspace_member_usage_limit_reached', 'O limite de uso do membro do workspace foi atingido.'],
+    ['unknown', 'O Codex informou um bloqueio sem especificar o motivo.'],
+]);
 const resetSelections = new WeakMap();
 let openCard;
 let request;
@@ -185,9 +195,13 @@ function mountResetDialog(card) {
 function renderAccount(account, usage) {
     if (!account) return;
     const state = usage?.account_status || usage?.status;
-    const action = account.parentElement.querySelector('[data-codex-account-action]');
+    const details = account.parentElement;
+    const action = details.querySelector('[data-codex-account-action]');
+    const disconnect = details.querySelector('[data-codex-account-disconnect]');
     action.hidden = state !== 'connected' && state !== 'signed_out';
     action.disabled = action.hidden;
+    disconnect.hidden = state !== 'connected';
+    disconnect.disabled = disconnect.hidden;
     if (!action.hidden) {
         action.dataset.codexAccountAction = state === 'connected' ? 'replace' : 'start';
         action.textContent = state === 'connected' ? 'Alterar' : 'Fazer login';
@@ -207,11 +221,23 @@ function renderAccount(account, usage) {
     }
 }
 
+function creditLabel(bucket) {
+    if (bucket.unlimited_credits === true) return 'Créditos adicionais ilimitados.';
+    if (typeof bucket.credit_balance === 'string') {
+        return `Saldo de créditos adicionais ${bucket.credit_balance.replace('.', ',')}.`;
+    }
+    if (bucket.has_credits === true) return 'Créditos adicionais disponíveis. Saldo não informado.';
+    return bucket.has_credits === false ? 'Sem créditos adicionais disponíveis.' : '';
+}
+
 function renderUsage(card, usage) {
     const limits = card.querySelector('[data-codex-usage-limits]');
     const bucketTemplate = card.querySelector('[data-codex-usage-bucket]');
     const windowTemplate = card.querySelector('[data-codex-usage-window]');
-    const buckets = usage.buckets.filter((bucket) => bucket.windows.length);
+    const summary = card.querySelector('[data-codex-usage-summary]');
+    const overallBlock = summary ? '' : blockReasons.get(usage.ordinary_usage_block_reason) || '';
+    const buckets = usage.buckets.filter((bucket) => bucket.windows.length
+        || (!summary && (creditLabel(bucket) || blockReasons.has(bucket.block_reason))));
     limits.replaceChildren();
     for (const bucket of buckets) {
         const group = bucketTemplate.content.cloneNode(true);
@@ -219,10 +245,18 @@ function renderUsage(card, usage) {
         title.textContent = [bucket.name, bucket.plan].filter(Boolean).join(' · ');
         title.hidden = !title.textContent || (buckets.length === 1 && title.textContent === 'Codex');
         group.querySelector('[data-codex-usage-windows]').append(...bucket.windows.map((window) => renderWindow(windowTemplate, window)));
+        if (!summary) {
+            const block = group.querySelector('[data-codex-bucket-block]');
+            const bucketBlock = blockReasons.get(bucket.block_reason) || '';
+            block.textContent = bucketBlock;
+            block.hidden = !bucketBlock || bucketBlock === overallBlock;
+            const credits = group.querySelector('[data-codex-bucket-credits]');
+            credits.textContent = creditLabel(bucket);
+            credits.hidden = !credits.textContent;
+        }
         limits.append(group);
     }
     limits.hidden = !buckets.length;
-    const summary = card.querySelector('[data-codex-usage-summary]');
     if (summary) {
         const credits = usage.available_reset_credits;
         summary.querySelector('[data-codex-usage-credits]').textContent = Number.isInteger(credits) ? String(credits) : 'Não informado';
@@ -230,7 +264,7 @@ function renderUsage(card, usage) {
     } else {
         renderResetCredits(card, usage);
     }
-    if (usage.ordinary_usage_allowed === false) return 'Uso regular indisponível.';
+    if (usage.ordinary_usage_allowed === false) return overallBlock || 'Uso regular indisponível.';
     return buckets.length ? '' : 'O Codex não informou janelas de uso.';
 }
 
@@ -260,6 +294,7 @@ async function readUsage(card, explicit = false) {
     if (account) {
         account.textContent = 'Consultando…';
         account.parentElement.querySelector('[data-codex-account-action]').disabled = true;
+        account.parentElement.querySelector('[data-codex-account-disconnect]').disabled = true;
     }
     body.setAttribute('aria-busy', 'true');
     try {

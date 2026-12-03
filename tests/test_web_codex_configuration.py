@@ -71,10 +71,16 @@ def test_settings_require_authenticated_discovery_and_save_compatible_defaults(t
     guest, _ = new_browser(HTTPSHandler(context=client_context))
     api = start_web_conversations(gateway)
     assert api is not None
+    report = {"ok": True, "checks": [{"id": "binary", "label": "Executável", "status": "ok", "detail": "1.0.0"}]}
+    monkeypatch.setattr(api.server.codex_configuration, "diagnostics", lambda: report)
     with (closing(gateway.database), closing(api),
           panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process)):
         assert request(guest, url, CODEX_SETTINGS_PATH)[0] == 401
+        diagnostic_path = CODEX_SETTINGS_PATH + "?diagnostics=1"
+        assert request(guest, url, diagnostic_path)[0] == 401
         csrf = csrf_from(sign_in(browser, url, server=process))
+        assert request(browser, url, diagnostic_path) == (200, report)
+        assert request(browser, url, diagnostic_path, {}, csrf=csrf)[0] == 400
         assert request(browser, url, CODEX_SETTINGS_PATH + "?extra=1")[0] == 400
         assert request(browser, url, CODEX_SETTINGS_PATH, {}, method="PATCH", csrf=csrf)[0] == 405
         status, result = request(browser, url, CODEX_SETTINGS_PATH)
@@ -119,6 +125,12 @@ def test_settings_require_authenticated_discovery_and_save_compatible_defaults(t
         status, result = act("save_defaults", model="automatic", reasoning_effort="")
         assert status == 200, result
         assert result["settings"]["reasoning_effort"] == ""
+        revision = result["settings"]["revision"]
+        changes = {"sandbox_mode": "read-only", "approval_policy": "never", "additional_writable_directories": []}
+        assert act("save_permissions", **{**changes, "sandbox_mode": "unknown"})[0] == 400
+        status, result = act("save_permissions", **changes)
+        assert status == 200, result
+        assert all(result["settings"]["permissions"][key] == value for key, value in changes.items())
 
     system = tomllib.loads(system_path.read_text(encoding="utf-8"))["codex"]
     codex = tomllib.loads(codex_path.read_text(encoding="utf-8"))
@@ -126,5 +138,7 @@ def test_settings_require_authenticated_discovery_and_save_compatible_defaults(t
     assert system["model"] == codex["model"] == "automatic"
     assert system["model_reasoning_effort"] == ""
     assert "model_reasoning_effort" not in codex
+    assert system["sandbox_mode"] == codex["sandbox_mode"] == "read-only"
+    assert system["approval_policy"] == codex["approval_policy"] == "never"
     assert codex["mcp_servers"] == {"fixture": {"command": "fixture"}}
     assert all(Path(path) in (old, new) for path in probed)

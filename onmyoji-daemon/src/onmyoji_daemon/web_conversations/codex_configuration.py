@@ -13,11 +13,14 @@ from ..codex_cli_configuration import (
     CodexCliConfigurationError,
     cli_model_catalog,
     compatible_defaults,
+    compatible_service_tier,
     discover_executables,
     probe_executable,
 )
-from ..setup_initial import config_path, load_system, save_system, system_path
+from ..codex_execution import CodexMaintenanceError
+from ..setup_initial import APPROVALS, SANDBOXES, config_path, load_system, resolve_writable_directory, save_system, system_path, writable_directory_relation
 from ..telegram_process import ProcessRecoveryError, authorize_executable_switch
+from .codex_diagnostics import collect_diagnostics
 from .codex_updates import WebCodexUpdates
 
 
@@ -27,10 +30,22 @@ _ACTIONS = {
     "validate": frozenset({"path"}),
     "save_executable": frozenset({"path", "version"}),
     "save_defaults": frozenset({"model", "reasoning_effort"}),
+    "save_permissions": frozenset({"sandbox_mode", "approval_policy", "additional_writable_directories"}),
     "update_plan": frozenset(),
     "update_start": frozenset({"plan"}),
     "update_status": frozenset({"job"}),
 }
+_OPTIONAL_FIELDS = {"discover": {"job"}, "save_defaults": {"service_tier"}}
+
+
+def _permission_settings(data):
+    return {"sandbox_mode": data["sandbox_mode"], "approval_policy": data["approval_policy"],
+            "additional_writable_directories": data["additional_writable_directories"],
+            "allowed_sandbox_modes": SANDBOXES, "allowed_approval_policies": APPROVALS}
+
+
+def _field_text(value):
+    return isinstance(value, str) and len(value) <= 4096 and all(ord(char) >= 32 for char in value)
 
 
 class WebCodexConfiguration:
@@ -89,6 +104,7 @@ class WebCodexConfiguration:
         return {"ok": True, "settings": {
             "revision": revision, "executable": data["executable"], "version": version,
             "model": data["model"], "reasoning_effort": data["model_reasoning_effort"],
+            "service_tier": data.get("service_tier", ""), "permissions": _permission_settings(data),
             "models": models, "default_model": default_model, **errors,
         }}
 
@@ -96,6 +112,16 @@ class WebCodexConfiguration:
         """Expõe a instalação ativa mesmo se a consulta aos modelos falhar."""
         with self.lock:
             return self._public()
+
+    def diagnostics(self):
+        """Consulta as verificações locais da instalação sem iniciar execução."""
+        if not self.lock.acquire(blocking=False):
+            raise CodexCliConfigurationError("configuration_busy", "Aguarde a operação atual terminar.")
+        try:
+            data, _ = self._configuration()
+            return collect_diagnostics(self.gateway, data, updating=self.updates.active()[0] is not None)
+        finally:
+            self.lock.release()
 
     def _public(self):
         data, revision = self._configuration()
@@ -208,15 +234,44 @@ class WebCodexConfiguration:
             self._check_revision(actual, revision)
             if data == previous:
                 return actual
+            defaults_changed = any(data.get(key) != previous.get(key) for key in ("model", "model_reasoning_effort", "service_tier"))
             with self._prepare_switch(str(previous["executable"]), str(data["executable"])):
-                if any(data[key] != previous[key] for key in ("model", "model_reasoning_effort")):
+                if defaults_changed:
                     settings = self.gateway.settings
-                    self.gateway.store.capture_conversation_defaults(settings.model, settings.effort)
+                    self.gateway.store.capture_conversation_defaults(settings.model, settings.effort, settings.service_tier)
                 saved, _ = save_system(self.root, data)
                 if not saved:
                     raise CodexCliConfigurationError("configuration_unavailable", "Não foi possível salvar a configuração do Codex.")
-            self.gateway.apply_codex_defaults(str(data["model"]), str(data["model_reasoning_effort"]))
+            if defaults_changed:
+                self.gateway.apply_codex_defaults(str(data["model"]), str(data["model_reasoning_effort"]), str(data.get("service_tier", "")))
             return self._configuration()[1]
+
+    def _save_permissions(self, current, revision, fields):
+        sandbox, approval = fields["sandbox_mode"], fields["approval_policy"]
+        directories = fields["additional_writable_directories"]
+        if sandbox not in SANDBOXES or approval not in APPROVALS:
+            raise CodexCliConfigurationError("invalid_execution_permissions", "Selecione um modo de sandbox e uma política de aprovação disponíveis.")
+        directories = [value.strip() for value in directories]
+        try:
+            for index, directory in enumerate(directories):
+                resolved = resolve_writable_directory(current, directory) if directory else None
+                if resolved is None or not resolved.is_dir():
+                    raise ValueError
+                allowed, _ = writable_directory_relation(self.root, current, resolved,
+                                                         directories[:index] + directories[index + 1:])
+                if not allowed:
+                    raise ValueError
+        except (OSError, ValueError, RuntimeError) as error:
+            raise CodexCliConfigurationError("invalid_execution_permissions", "Use diretórios existentes e distintos que não abranjam a instância ou o workspace.") from error
+        data = {**current, "sandbox_mode": sandbox, "approval_policy": approval, "additional_writable_directories": directories}
+        if data != current:
+            try:
+                with self.gateway.codex_permission_change():
+                    revision = self._save(current, data, revision)
+                    self.gateway.apply_codex_permissions(sandbox, approval)
+            except CodexMaintenanceError as error:
+                raise CodexCliConfigurationError(error.code, str(error)) from error
+        return 200, {"ok": True, "settings": {"revision": revision, "permissions": _permission_settings(data)}}
 
     def execute(self, fields):
         """Valida o pedido e grava somente pares compatíveis com o CLI escolhido."""
@@ -224,12 +279,16 @@ class WebCodexConfiguration:
         if not isinstance(action, str) or action not in _ACTIONS:
             raise ValueError
         required = _ACTIONS[action] | {"action", "revision"}
-        optional = {"job"} if action == "discover" else set()
+        optional = _OPTIONAL_FIELDS.get(action, set())
         if not required <= fields.keys() or fields.keys() - required - optional:
             raise ValueError
-        if any(not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 for c in value)
-               for value in fields.values()) or re.fullmatch(r"[a-f0-9]{64}", revision) is None:
+        if (not all(_field_text(value) for key, value in fields.items() if key != "additional_writable_directories")
+                or re.fullmatch(r"[a-f0-9]{64}", revision) is None):
             raise ValueError
+        if action == "save_permissions":
+            directories = fields["additional_writable_directories"]
+            if not isinstance(directories, list) or not all(_field_text(path) for path in directories):
+                raise ValueError
         if action == "update_status":
             return self.updates.status(fields["job"])
 
@@ -240,6 +299,8 @@ class WebCodexConfiguration:
                 raise CodexCliConfigurationError("configuration_busy", "Aguarde a atualização do Codex terminar.")
             current, actual = self._configuration()
             self._check_revision(actual, revision)
+            if action == "save_permissions":
+                return self._save_permissions(current, revision, fields)
             active = str(current["executable"])
             if action == "discover":
                 return self._discovery(active, fields.get("job"))
@@ -262,7 +323,11 @@ class WebCodexConfiguration:
                 model, effort = compatible_defaults(models, selected, fields["reasoning_effort"])
                 if fields["model"] not in ("", model) or fields["reasoning_effort"] not in ("", effort):
                     raise CodexCliConfigurationError("invalid_execution_preferences", "Selecione um modelo e um esforço oferecidos pelo Codex.")
-            data = {**current, "model": model, "model_reasoning_effort": effort}
+            requested_tier = fields.get("service_tier", current.get("service_tier", ""))
+            tier = compatible_service_tier(models, model, str(requested_tier))
+            if "service_tier" in fields and requested_tier != tier:
+                raise CodexCliConfigurationError("invalid_execution_preferences", "Selecione uma velocidade oferecida pelo Codex para este modelo.")
+            data = {**current, "model": model, "model_reasoning_effort": effort, "service_tier": tier}
             if action == "save_executable":
                 data["executable"] = candidate["path"]
             revision = self._save(current, data, revision)

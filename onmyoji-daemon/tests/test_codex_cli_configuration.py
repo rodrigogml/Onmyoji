@@ -84,7 +84,7 @@ def test_version_probe_rejects_non_codex_output(tmp_path, monkeypatch, returncod
         configuration.probe_executable(tmp_path, str(executable), active=str(executable))
 
 
-def test_catalog_projects_only_reported_efforts_and_defaults(tmp_path, monkeypatch):
+def test_catalog_projects_only_reported_efforts_and_service_tiers(tmp_path, monkeypatch):
     version = {"path": "selected", "version": "1.2.3"}
     catalog = [
         {
@@ -94,6 +94,8 @@ def test_catalog_projects_only_reported_efforts_and_defaults(tmp_path, monkeypat
             "supportedReasoningEfforts": [{"reasoningEffort": "medium"}, {"reasoningEffort": "future"}],
             "defaultReasoningEffort": "future",
             "isDefault": True,
+            "serviceTiers": [{"id": "default", "name": "Padrão"}, {"id": "fast", "name": "Rápida"},
+                             {"id": "fast", "name": "Duplicada"}, {"id": "invalid space", "name": "Inválida"}],
         },
         {
             "id": "other",
@@ -113,15 +115,19 @@ def test_catalog_projects_only_reported_efforts_and_defaults(tmp_path, monkeypat
     models = configuration.cli_model_catalog(tmp_path, version)
 
     assert models == [
-        {"id": "chosen", "label": "Modelo anunciado", "efforts": [{"id": "medium", "label": "Médio"}, {"id": "future", "label": "future"}], "default_effort": "future", "is_default": True},
-        {"id": "other", "label": "other", "efforts": [{"id": "low", "label": "Baixo"}], "default_effort": "low", "is_default": False},
-        {"id": "no-adjustment", "label": "no-adjustment", "efforts": [], "default_effort": "", "is_default": False},
+        {"id": "chosen", "label": "Modelo anunciado", "efforts": [{"id": "medium", "label": "Médio"}, {"id": "future", "label": "future"}],
+         "default_effort": "future", "is_default": True, "service_tiers": [{"id": "fast", "label": "Rápida"}]},
+        {"id": "other", "label": "other", "efforts": [{"id": "low", "label": "Baixo"}], "default_effort": "low", "is_default": False, "service_tiers": []},
+        {"id": "no-adjustment", "label": "no-adjustment", "efforts": [], "default_effort": "", "is_default": False, "service_tiers": []},
     ]
     assert configuration.compatible_defaults(models, "other", "low") == ("other", "low")
     assert configuration.compatible_defaults(models, "other", "future") == ("other", "low")
     assert configuration.compatible_defaults(models, "removed", "medium") == ("chosen", "future")
     assert configuration.compatible_defaults(models, "", "") == ("chosen", "future")
     assert configuration.compatible_defaults(models, "no-adjustment", "medium") == ("no-adjustment", "")
+    assert configuration.compatible_service_tier(models, "chosen", "fast") == "fast"
+    assert configuration.compatible_service_tier(models, "other", "fast") == ""
+    assert configuration.compatible_service_tier(models, "removed", "fast") == ""
 
 
 def test_catalog_failure_does_not_hide_the_executable_version(tmp_path, monkeypatch):

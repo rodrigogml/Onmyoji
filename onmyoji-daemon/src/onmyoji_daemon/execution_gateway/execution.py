@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -820,6 +821,8 @@ class ExecutionGateway(ExecutionRecovery):
                 params["effort"] = effort
             if web:
                 params["summary"] = "none"
+            service_tier = options.get("service_tier") if web else self._conversation_service_tier(conversation)
+            params["serviceTierForTurn"] = service_tier or "default"
             if system_result:
                 if not self.settings.post_turn_results or not self.capabilities.supports("post_turn"):
                     raise CodexProtocolError("Continuação de resultado não está disponível.", kind="not_sent")
@@ -1348,6 +1351,32 @@ class ExecutionGateway(ExecutionRecovery):
             return False
 
     @contextmanager
+    def codex_permission_change(self) -> Iterator[None]:
+        """Publica políticas entre turnos sem interromper reservas nem autorizações."""
+        busy = "Aguarde as execuções e operações do Codex terminarem para salvar as permissões."
+        with self.store.lock:
+            if self._codex_update_pending.is_set() or not self._login_lock.acquire(blocking=False):
+                raise CodexMaintenanceError("configuration_busy", busy)
+            try:
+                if self._login_session is not None or not self._client_start_lock.acquire(blocking=False):
+                    raise CodexMaintenanceError("configuration_busy", busy)
+                try:
+                    with self.app_server_lock:
+                        client = self.app_server
+                        active = self.app_turns or any(not slot.done.is_set() for slot in self._slots.values())
+                    if active or self._has_uncertain_runtime() or self.related_work.has_pending(str(getattr(client, "process_epoch", ""))):
+                        raise CodexMaintenanceError("configuration_busy", busy)
+                    yield
+                finally:
+                    self._client_start_lock.release()
+            finally:
+                self._login_lock.release()
+
+    def apply_codex_permissions(self, sandbox: str, approval: str) -> None:
+        """Aplica ao Gateway residente as permissões publicadas na instância."""
+        self.settings = replace(self.settings, sandbox=sandbox, approval=approval)
+
+    @contextmanager
     def codex_binary_maintenance(self, cancelled: Callable[[], bool], *, timeout: float) -> Iterator[None]:
         """Reserva a troca até concluir os turnos e comprovar o término do processo.
 
@@ -1539,8 +1568,9 @@ class ExecutionGateway(ExecutionRecovery):
                     self.database.execute("DELETE FROM telegram_external_messages WHERE conversation_id=?", (conversation,))
                 self.database.execute("""UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,
                     instruction_baseline_hash=NULL,owner_model=NULL,owner_effort=NULL,context_compaction_message_count=0,
-                    initial_model=?,initial_effort=?,share_thoughts=?,delete_thoughts=?,updated_at=? WHERE chat_id=?""",
-                    (self.settings.model, self.settings.effort, self.settings.default_share_thoughts, self.settings.default_delete_thoughts,
+                    initial_model=?,initial_effort=?,initial_service_tier=?,share_thoughts=?,delete_thoughts=?,updated_at=? WHERE chat_id=?""",
+                    (self.settings.model, self.settings.effort, self.settings.service_tier,
+                     self.settings.default_share_thoughts, self.settings.default_delete_thoughts,
                      time.time(), conversation))
         if old or conversation in self._slots:
             self._generation_cleanup.add((conversation, generation))

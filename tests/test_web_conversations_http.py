@@ -81,7 +81,7 @@ def install_model_catalog(gateway, monkeypatch):
             {"model": "fixture", "defaultReasoningEffort": "medium",
              "supportedReasoningEfforts": [{"reasoningEffort": "medium"}, {"reasoningEffort": "high"}]},
             {"model": "rapido", "defaultReasoningEffort": "low",
-             "supportedReasoningEfforts": [{"reasoningEffort": "low"}]},
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}], "serviceTiers": [{"id": "fast", "name": "Fast"}]},
             {"model": "indisponivel", "hidden": True, "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]},
         ]}
 
@@ -175,11 +175,12 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             assert status == 200
             assert execution_options == {
                 "editable": True, "available": True,
-                "defaults": {"model": "fixture", "reasoning_effort": gateway.settings.effort},
+                "defaults": {"model": "fixture", "reasoning_effort": gateway.settings.effort, "service_tier": ""},
                 "models": [
-                    {"id": "fixture", "reasoning_efforts": ["medium", "high"], "default_reasoning_effort": "medium"},
-                    {"id": "rapido", "reasoning_efforts": ["low"], "default_reasoning_effort": "low"},
-                    {"id": "sem-esforco", "reasoning_efforts": [], "default_reasoning_effort": ""},
+                    {"id": "fixture", "reasoning_efforts": ["medium", "high"], "default_reasoning_effort": "medium", "service_tiers": []},
+                    {"id": "rapido", "reasoning_efforts": ["low"], "default_reasoning_effort": "low",
+                     "service_tiers": [{"id": "fast", "label": "Fast"}]},
+                    {"id": "sem-esforco", "reasoning_efforts": [], "default_reasoning_effort": "", "service_tiers": []},
                 ],
             }
             assert request(browser, url, options) == (200, execution_options)
@@ -188,13 +189,16 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             resource = f"{catalog}/{first['id']}"
             assert first["model"] is None and first["reasoning_effort"] is None and first["show_activity"] is False
             preferences = {"revision": first["revision"], "title": "Decisão técnica", "pinned": True,
-                           "model": "rapido", "reasoning_effort": "low", "show_activity": True}
+                           "model": "rapido", "reasoning_effort": "low", "service_tier": "fast", "show_activity": True}
             assert request(guest, url, resource, preferences, method="PATCH", csrf=csrf)[0] == 401
             assert request(browser, url, resource, preferences, method="PATCH")[0] == 403
             assert request(browser, url, resource, preferences, method="PATCH", csrf=csrf,
                            headers={"Origin": "https://outro.exemplo"})[0] == 403
             assert request(browser, url, resource, dict(preferences, pinned=1), method="PATCH", csrf=csrf)[0] == 400
             assert request(browser, url, resource, dict(preferences, reasoning_effort="high"), method="PATCH", csrf=csrf) == (
+                400, {"error": {"code": "invalid_execution_preferences"}},
+            )
+            assert request(browser, url, resource, dict(preferences, service_tier="ultrafast"), method="PATCH", csrf=csrf) == (
                 400, {"error": {"code": "invalid_execution_preferences"}},
             )
             assert request(browser, url, resource)[0] == 405
@@ -204,6 +208,7 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             current = body["conversation"]
             assert current["pinned"] is True and current["title"] == preferences["title"]
             assert current["model"] == "rapido" and current["reasoning_effort"] == "low" and current["show_activity"] is True
+            assert current["service_tier"] == "fast" and second["service_tier"] is None
             assert current["revision"] == first["revision"] + 1
             assert request(browser, url, resource, preferences, method="PATCH", csrf=csrf) == (
                 409, {"error": {"code": "revision_conflict"}, "conversation": current},
@@ -231,7 +236,7 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             older = request(browser, url, f"{history}?before={latest['previous_cursor']}")[1]
             assert older["messages"][1:] == messages[:1] and older["previous_cursor"] is None
             assert older["messages"][0]["role"] == "model_change"
-            assert older["messages"][0]["text"] == "fixture / medium → rapido / low"
+            assert older["messages"][0]["text"] == "fixture / medium / Velocidade padrão → rapido / low / Fast"
             assert older["has_older"] is False and older["has_newer"] is True
             incremental = request(browser, url, f"{history}?after={older['next_cursor']}&limit=1")[1]
             assert incremental["messages"] == messages[1:2]
@@ -245,14 +250,16 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             assert empty["has_older"] is False and empty["has_newer"] is False
             assert request(browser, url, f"{history}?after=1&before=2")[0] == 400
 
-            reset = {"revision": current["revision"], "model": None, "reasoning_effort": None, "show_activity": False}
+            reset = {"revision": current["revision"], "model": None, "reasoning_effort": None,
+                     "service_tier": None, "show_activity": False}
             status, reset_body = request(browser, url, resource, reset, method="PATCH", csrf=csrf)
             assert status == 200
             restored = reset_body["conversation"]
             assert restored["model"] is None and restored["reasoning_effort"] is None and restored["show_activity"] is False
+            assert restored["service_tier"] is None
             queued = gateway.store.next_input("web:" + first["id"], 0)
             assert json.loads(queued["turn_context"])["web_execution"] == {
-                "model": "rapido", "reasoning_effort": "low", "show_activity": True,
+                "model": "rapido", "reasoning_effort": "low", "service_tier": "fast", "show_activity": True,
             }
 
             assert request(browser, url, catalog, {"title": None}, csrf=csrf)[0] == 400

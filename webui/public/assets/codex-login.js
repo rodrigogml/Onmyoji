@@ -1,13 +1,14 @@
 import { showPortalNotification } from './portal-notifications.js';
 
 const loginUrl = '/api/codex/login';
-const activeStates = new Set(['starting', 'awaiting_authorization', 'validating', 'cancelling']);
-const terminalStates = new Set(['idle', 'connected', 'failed', 'cancelled', 'expired']);
+const activeStates = new Set(['starting', 'awaiting_authorization', 'validating', 'cancelling', 'signing_out']);
+const terminalStates = new Set(['idle', 'connected', 'failed', 'cancelled', 'expired', 'signed_out']);
 const progressMessages = {
     starting: 'Solicitando o código de autorização…',
     awaiting_authorization: 'Aguardando autorização na OpenAI…',
     validating: 'Verificando a conta do Codex…',
     cancelling: 'Cancelando a autorização…',
+    signing_out: 'Desconectando a conta do Codex…',
 };
 
 function responseError(response, result) {
@@ -41,6 +42,94 @@ function deviceChallenge(state) {
         // Um desafio sem endereço válido não fornece um link.
     }
     return null;
+}
+
+function mountLogout(view, request, refreshAccount) {
+    const action = view.querySelector('[data-codex-account-disconnect]');
+    const dialog = view.querySelector('#codex-account-logout');
+    const form = dialog.querySelector('form');
+    const confirm = form.querySelector('[data-codex-logout-confirm]');
+    const cancel = form.querySelector('[data-codex-logout-cancel]');
+    const check = form.querySelector('[data-codex-logout-check]');
+    const status = dialog.querySelector('[data-codex-logout-status]');
+    const error = dialog.querySelector('[data-codex-logout-error]');
+    const heading = view.querySelector('#details-title');
+    let pending;
+    let previousJob;
+    let logoutJob;
+
+    async function observe(start) {
+        if (pending) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        pending = controller;
+        confirm.disabled = cancel.disabled = true;
+        confirm.toggleAttribute('data-portal-busy', true);
+        confirm.setAttribute('aria-busy', 'true');
+        check.hidden = error.hidden = true;
+        status.textContent = start ? progressMessages.signing_out : 'Consultando a desconexão da conta…';
+        try {
+            let state = await request(signal);
+            if (start && state.status !== 'signing_out') {
+                previousJob = state.job;
+                state = await request(signal, { action: 'logout', confirm: true });
+            } else if (!start && !logoutJob && state.job === previousJob && state.status !== 'signing_out') {
+                state = { status: 'idle' };
+            }
+            while (state.status === 'signing_out') {
+                logoutJob = state.job;
+                status.textContent = state.message || progressMessages.signing_out;
+                await new Promise((resolve) => setTimeout(resolve, 1200));
+                signal.throwIfAborted();
+                state = await request(signal);
+            }
+            if (state.status === 'signed_out') {
+                dialog.close();
+                refreshAccount();
+                showPortalNotification({ kind: 'success', text: state.message || 'Conta do Codex desconectada.' }, { toFocus: heading });
+                return;
+            }
+            error.textContent = state.status === 'failed' && state.message ? state.message : 'Não foi possível confirmar a desconexão. Confira a conta atual no painel.';
+            error.hidden = false;
+            refreshAccount();
+        } catch (cause) {
+            if (!signal.aborted) {
+                error.textContent = cause instanceof TypeError || cause.name === 'TimeoutError'
+                    ? 'O Codex não respondeu. Consulte o andamento da desconexão.' : cause.message;
+                error.hidden = false;
+                check.hidden = false;
+                check.focus({ preventScroll: true });
+            }
+        } finally {
+            pending = undefined;
+            cancel.disabled = false;
+            cancel.textContent = 'Fechar';
+            status.textContent = '';
+            confirm.removeAttribute('data-portal-busy');
+            confirm.removeAttribute('aria-busy');
+        }
+    }
+
+    action.addEventListener('click', () => {
+        previousJob = logoutJob = undefined;
+        confirm.disabled = check.disabled = false;
+        check.hidden = error.hidden = true;
+        cancel.textContent = 'Cancelar';
+        dialog.showModal();
+    });
+    form.addEventListener('submit', (event) => {
+        if (event.submitter !== confirm) return;
+        event.preventDefault();
+        if (!confirm.disabled) void observe(true);
+    });
+    check.addEventListener('click', () => { void observe(false); });
+    dialog.addEventListener('cancel', (event) => {
+        if (pending) event.preventDefault();
+    });
+    dialog.addEventListener('close', () => {
+        (action.disabled || action.hidden ? heading : action).focus({ preventScroll: true });
+    });
+    return () => pending?.abort();
 }
 
 export function mountCodexLogin(view, refreshAccount) {
@@ -84,6 +173,8 @@ export function mountCodexLogin(view, refreshAccount) {
         }
         return result;
     }
+
+    const closeLogout = mountLogout(view, request, refreshAccount);
 
     function writeStatus(message) {
         if (status.textContent !== message) status.textContent = message;
@@ -135,7 +226,7 @@ export function mountCodexLogin(view, refreshAccount) {
                     report('O Codex retornou um endereço ou código de autorização inválido. Consulte o andamento ou cancele a autorização.', true);
                     return;
                 }
-                showCancel(Boolean(job), cancelling || state.status === 'validating' || state.status === 'cancelling');
+                showCancel(Boolean(job) && state.status !== 'signing_out', cancelling || state.status === 'validating' || state.status === 'cancelling');
                 writeStatus(state.status === 'awaiting_authorization'
                     ? progressMessages.awaiting_authorization : state.message || progressMessages[state.status]);
                 await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -157,7 +248,7 @@ export function mountCodexLogin(view, refreshAccount) {
                 return;
             }
             report(state.message || 'A autorização terminou. Gere um novo código para continuar.', false);
-            if (['failed', 'cancelled', 'expired'].includes(state.status)) refreshAccount();
+            if (['failed', 'cancelled', 'expired', 'signed_out'].includes(state.status)) refreshAccount();
         } catch (cause) {
             if (!signal.aborted) {
                 const message = cause.name === 'TimeoutError' || cause instanceof TypeError
@@ -241,6 +332,7 @@ export function mountCodexLogin(view, refreshAccount) {
     });
     return () => {
         monitoring?.abort();
+        closeLogout();
         showDevice(null);
     };
 }

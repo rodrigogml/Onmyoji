@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.telegram_login import TelegramLogin
 from onmyoji_daemon.web_conversations import account_login
 from onmyoji_daemon.web_conversations.repository import WebConversationError
@@ -27,6 +28,7 @@ class Client:
         self.code = "TEST-1234"
         self.start_hook = lambda: None
         self.cancel_hook = lambda: None
+        self.logout_hook = lambda: setattr(self, "account", None)
         self.cancel_status = "canceled"
         self.account = {"type": "chatgpt", "email": "previous@example.test"}
 
@@ -47,8 +49,11 @@ class Client:
         if method == "account/login/cancel":
             self.cancel_hook()
             return {"status": self.cancel_status}
+        if method == "account/logout":
+            self.logout_hook()
+            return {}
         assert method == "account/read"
-        return {"account": self.account}
+        return {"account": self.account, "requiresOpenaiAuth": True}
 
 
 class Gateway(TelegramLogin):
@@ -218,3 +223,84 @@ def test_start_cannot_race_an_existing_login_execution_or_pending_switch(fixture
     with pytest.raises(WebConversationError) as updating:
         login.start(OWNER)
     assert updating.value.code == "login_updating" and client.calls == []
+
+
+def test_logout_reserves_the_shared_account_until_read_back_verification(fixture):
+    gateway, client, login, revisions = fixture
+    entered, release = threading.Event(), threading.Event()
+
+    def disconnect():
+        entered.set()
+        assert release.wait(timeout=2)
+        client.account = None
+
+    client.logout_hook = disconnect
+    result = login.logout(OWNER)
+    try:
+        assert result["status"] == "signing_out" and entered.wait(timeout=2)
+        assert gateway._login_pending() and login.public(OTHER)["status"] == "idle"
+        with pytest.raises(WebConversationError) as blocked:
+            login.start(OTHER)
+        assert blocked.value.code == "login_busy"
+        assert login.cancel(OWNER, result["job"])["status"] == "signing_out"
+    finally:
+        release.set()
+    accepted = wait_status(login, "signed_out")
+    assert accepted["job"] == result["job"]
+    assert client.calls == [("account/read", {"refreshToken": False}, EPOCH), ("account/logout", {}, EPOCH),
+                            ("account/read", {"refreshToken": False}, EPOCH)]
+    assert not gateway._login_pending() and revisions == ["invalidate"]
+
+
+def test_logout_blocks_without_mutation_during_a_turn_or_coupon_redemption(fixture):
+    gateway, client, login, revisions = fixture
+    gateway.app_turns["active"] = object()
+    with pytest.raises(WebConversationError) as turn:
+        login.logout(OWNER)
+    assert turn.value.code == "login_runtime_busy"
+    gateway.app_turns.clear()
+    gateway._reset_usage_inflight = True
+    with pytest.raises(WebConversationError) as coupon:
+        login.logout(OWNER)
+    assert coupon.value.code == "login_runtime_busy"
+    assert client.calls == [] and not gateway._login_pending() and revisions == []
+
+
+@pytest.mark.parametrize(("account", "outcome"), [(None, "signed_out"), ({"type": "apiKey"}, "failed")])
+def test_logout_never_mutates_an_already_signed_out_or_non_chatgpt_account(fixture, account, outcome):
+    gateway, client, login, _revisions = fixture
+    client.account = account
+    login.logout(OWNER)
+    wait_status(login, outcome)
+    assert [method for method, *_ in client.calls] == ["account/read"]
+    assert not gateway._login_pending()
+
+
+@pytest.mark.parametrize(("disconnect", "outcome"), [(True, "signed_out"), (False, "failed")])
+def test_uncertain_logout_checks_the_active_account_without_retrying(fixture, disconnect, outcome):
+    gateway, client, login, revisions = fixture
+
+    def timeout():
+        if disconnect:
+            client.account = None
+        raise CodexProtocolError("internal-private-details", kind="uncertain")
+
+    client.logout_hook = timeout
+    login.logout(OWNER)
+    assert "internal-private-details" not in wait_status(login, outcome)["message"]
+    assert [method for method, *_ in client.calls] == ["account/read", "account/logout", "account/read"]
+    assert not gateway._login_pending() and revisions == ["invalidate"]
+
+
+def test_logout_does_not_report_success_from_an_obsolete_process(fixture):
+    gateway, client, login, _revisions = fixture
+
+    def replace_process():
+        client.account = None
+        gateway.app_server = Client(gateway)
+
+    client.logout_hook = replace_process
+    login.logout(OWNER)
+    wait_status(login, "failed")
+    assert gateway.app_server.calls == []
+    assert not gateway._login_pending()

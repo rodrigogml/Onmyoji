@@ -1,4 +1,5 @@
 import { showPortalNotification } from './portal-notifications.js';
+import { mountCodexAdministration } from './codex-administration.js';
 
 const settingsUrl = '/api/codex/settings';
 let currentView;
@@ -28,6 +29,8 @@ function mountSettings(view, { signal }) {
     const defaults = view.querySelector('[data-codex-defaults]');
     const model = defaults.elements.namedItem('model');
     const effort = defaults.elements.namedItem('reasoning_effort');
+    const speed = defaults.elements.namedItem('service_tier');
+    const speedNote = defaults.querySelector('[data-codex-speed-note]');
     const saveDefaults = defaults.querySelector('button[type="submit"]');
     const retry = defaults.querySelector('[data-codex-retry]');
     const defaultsStatus = defaults.querySelector('[data-codex-defaults-status]');
@@ -40,6 +43,13 @@ function mountSettings(view, { signal }) {
     let pending = false;
     let catalogAvailable = false;
     const verifiedPaths = new Set();
+    const administration = mountCodexAdministration(view, {
+        request, run, signal,
+        onPermissions(next) {
+            settings = { ...settings, ...next };
+            administration.render(settings.permissions);
+        },
+    });
 
     async function request(action, data, requestSignal) {
         const options = {
@@ -94,9 +104,13 @@ function mountSettings(view, { signal }) {
         review.disabled = busy || !candidate || candidate.path === configured;
         model.disabled = busy || !catalogAvailable;
         effort.disabled = model.disabled || effort.options.length < 2;
+        speed.disabled = model.disabled || speed.options.length < 2;
+        speedNote.hidden = !speed.value;
+        administration.setBusy(busy);
         retry.disabled = busy;
         saveDefaults.disabled = model.disabled
-            || (model.value === (settings?.model || '') && effort.value === (settings?.reasoning_effort || ''));
+            || (model.value === (settings?.model || '') && effort.value === (settings?.reasoning_effort || '')
+                && speed.value === (settings?.service_tier || ''));
         for (const button of dialogForm.querySelectorAll('button')) button.disabled = busy;
     }
 
@@ -113,12 +127,18 @@ function mountSettings(view, { signal }) {
         addOptions(effort, label, options, selected);
     }
 
+    function renderSpeed(selected) {
+        const active = settings?.models.find(({ id }) => id === (model.value || settings.default_model));
+        addOptions(speed, 'Padrão', active?.service_tiers ?? [], selected);
+    }
+
     function renderSettings(next) {
         const changed = !settings || settings.revision !== next.revision
             || configuredPath(settings) !== configuredPath(next) || settings.version !== next.version;
         catalogAvailable = !next.update_job && !next.catalog_error && next.models.length > 0;
         const catalog = !changed && !next.models.length ? settings : next;
         settings = { ...next, models: catalog.models, default_model: catalog.default_model };
+        administration.render(settings.permissions);
         if (changed) {
             resetDiscovery();
             if (dialog.open) dialog.close();
@@ -132,6 +152,7 @@ function mountSettings(view, { signal }) {
         const label = recommended ? `Padrão do Codex CLI (${recommended.label || recommended.id})` : 'Padrão do Codex CLI';
         addOptions(model, label, settings.models, settings.model);
         renderEfforts(settings.reasoning_effort);
+        renderSpeed(settings.service_tier);
         defaultsStatus.textContent = settings.update_job ? '' : settings.catalog_error
             || (!catalogAvailable ? 'O Codex CLI não retornou modelos disponíveis.' : '');
         retry.hidden = !defaultsStatus.textContent;
@@ -425,14 +446,18 @@ function mountSettings(view, { signal }) {
 
     model.addEventListener('change', () => {
         renderEfforts();
+        renderSpeed(speed.value);
         refreshControls();
     });
     effort.addEventListener('change', refreshControls);
+    speed.addEventListener('change', refreshControls);
     defaults.addEventListener('submit', (event) => {
         event.preventDefault();
         if (saveDefaults.disabled) return;
         void run(defaultsStatus, 'Salvando padrões das novas conversas…', async (requestSignal) => {
-            const result = await request('save_defaults', { model: model.value, reasoning_effort: effort.value }, requestSignal);
+            const result = await request('save_defaults', {
+                model: model.value, reasoning_effort: effort.value, service_tier: speed.value,
+            }, requestSignal);
             renderSettings(result.settings);
             showPortalNotification(result.message ?? { kind: 'success', text: 'Padrões das novas conversas salvos.' });
         });

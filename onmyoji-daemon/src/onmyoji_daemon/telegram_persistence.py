@@ -28,7 +28,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -151,6 +151,14 @@ class GatewayStore:
                         if name not in columns:
                             self.db.execute(f"ALTER TABLE conversations ADD COLUMN {name} TEXT")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (16,?)", (time.time(),))
+            if version <= 16:
+                columns = {row[1] for row in self.db.execute("PRAGMA table_info(web_conversations)")}
+                if "service_tier" not in columns:
+                    self.db.execute("ALTER TABLE web_conversations ADD COLUMN service_tier TEXT")
+                columns = {row[1] for row in self.db.execute("PRAGMA table_info(conversations)")}
+                if columns and "initial_service_tier" not in columns:
+                    self.db.execute("ALTER TABLE conversations ADD COLUMN initial_service_tier TEXT")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (17,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -434,16 +442,18 @@ class GatewayStore:
             self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **receipt}, ensure_ascii=False)))
         return identifier
 
-    def capture_conversation_defaults(self, model: str, effort: str) -> None:
+    def capture_conversation_defaults(self, model: str, effort: str, service_tier: str = "") -> None:
         """Fixa os padrões das conversas anteriores antes de publicar novos valores."""
         with self.lock, self.db:
             self.db.execute(
-                "UPDATE conversations SET initial_model=?,initial_effort=? WHERE initial_model IS NULL",
-                (model, effort),
+                """UPDATE conversations SET initial_effort=CASE WHEN initial_model IS NULL THEN ? ELSE initial_effort END,
+                    initial_model=COALESCE(initial_model,?),initial_service_tier=COALESCE(initial_service_tier,?)
+                    WHERE initial_model IS NULL OR initial_service_tier IS NULL""",
+                (effort, model, service_tier),
             )
 
     def web_create(self, owner: str, title: str | None = None,
-                   *, defaults: tuple[str, str] | None = None) -> dict[str, Any]:
+                   *, defaults: tuple[str, str] | tuple[str, str, str] | None = None) -> dict[str, Any]:
         return self.web.create(owner, title, defaults=defaults)
 
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -456,10 +466,11 @@ class GatewayStore:
     def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
                                title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
                                reasoning_effort: object = OMITTED, show_activity: object = OMITTED,
-                               archived: object = OMITTED, resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
+                               archived: object = OMITTED, service_tier: object = OMITTED,
+                               resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
         return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned, model=model,
                                            reasoning_effort=reasoning_effort, show_activity=show_activity, archived=archived,
-                                           resolve_options=resolve_options)
+                                           service_tier=service_tier, resolve_options=resolve_options)
 
     def web_delete(self, owner: str, conversation: str, *, revision: int) -> None:
         self.web.delete(owner, conversation, revision=revision)

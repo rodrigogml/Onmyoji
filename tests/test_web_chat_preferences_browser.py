@@ -22,6 +22,17 @@ PREFERENCES_CHECK = r"""
         select.value = ${JSON.stringify(value)};
         select.dispatchEvent(new Event('change', {bubbles:true}));
     })()`);
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const portalFetch = window.fetch.bind(window);
+        window.preferenceWrites = [];
+        window.fetch = (resource, options) => {
+            if (options?.method === 'PATCH' && new URL(resource, location.href).pathname.startsWith('/api/conversations/')) {
+                window.preferenceWrites.push(JSON.parse(options.body));
+            }
+            return portalFetch(resource, options);
+        };
+    })()`});
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile:false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Primeira' && !document.querySelector('[data-chat-input]').disabled", 'O chat não abriu.');
@@ -69,15 +80,34 @@ PREFERENCES_CHECK = r"""
         && catalogRequests.slice(1).every(value => value === null)
         && JSON.stringify([...document.querySelector('[data-chat-model-select]').options].map(option => option.value))
             === JSON.stringify(['', 'fixture', 'rapido', 'sem-esforco'])`)) throw Error('A abertura deve renovar o catálogo, consultar todas as páginas e manter os modelos visíveis em ordem.');
+    if (!await evaluate(`(() => {
+        const speed = document.querySelector('[data-chat-speed-select]');
+        const options = [...speed.options].map(option => [option.value, option.textContent]);
+        return !speed.disabled && speed.value === '' && JSON.stringify(options) === JSON.stringify([
+            ['', 'Herdar padrão (Rápida)'], ['default', 'Padrão'], ['standard', 'Normal'], ['fast', 'Rápida'],
+        ]);
+    })()`)) throw Error('A conversa deve mostrar a velocidade herdada e as velocidades anunciadas pelo modelo.');
+    await choose('[data-chat-speed-select]', 'standard');
     await choose('[data-chat-model-select]', 'sem-esforco');
     if (!await evaluate("document.querySelector('[data-chat-effort-select]').options.length === 1")) throw Error('Um modelo sem esforços anunciados deve usar o padrão.');
+    if (!await evaluate(`(() => {
+        const speed = document.querySelector('[data-chat-speed-select]');
+        return speed.disabled && speed.value === '' && [...speed.options].every(option => !['fast', 'standard'].includes(option.value));
+    })()`)) throw Error('Trocar para um modelo sem velocidades deve descartar a escolha incompatível.');
     await choose('[data-chat-model-select]', 'rapido');
     if (!await evaluate(`[...document.querySelector('[data-chat-effort-select]').options].some(o => o.value === 'low')
         && ![...document.querySelector('[data-chat-effort-select]').options].some(o => o.value === 'high')`)) throw Error('O esforço não acompanhou a escolha do modelo.');
     await choose('[data-chat-effort-select]', 'low');
     await click('[data-chat-model-save]');
     await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'As escolhas não foram salvas.');
-    await waitFor("document.querySelector('.chat-model-change')?.textContent.includes('fixture / medium → rapido / low')", 'A troca deve aparecer no histórico como cápsula.');
+    if (!await evaluate("preferenceWrites.length === 1 && preferenceWrites[0].service_tier === null")) {
+        throw Error('O ajuste incompatível deve voltar à herança no pedido de gravação.');
+    }
+    await waitFor(`(() => {
+        const history = document.querySelector('.chat-model-change')?.textContent ?? '';
+        const [previous, selected] = history.split(' → ');
+        return previous.includes('fixture / medium') && selected?.includes('rapido / low');
+    })()`, 'A troca deve aparecer no histórico como cápsula.');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-model-settings]');
     await waitFor("window.catalogRequests.at(-1) === '1' && document.querySelector('[data-chat-model-save]:enabled')", 'Reabrir o diálogo deve consultar o catálogo novamente.');
@@ -92,6 +122,26 @@ PREFERENCES_CHECK = r"""
     await click('[data-chat-model-settings]');
     await waitFor("document.querySelector('[data-chat-model-select]').value === 'rapido' && document.querySelector('[data-chat-effort-select]').value === 'low'", 'As preferências não sobreviveram à recarga.');
     await waitFor("document.querySelectorAll('.chat-model-change').length === 1", 'A cápsula deve persistir sem duplicação após a recarga.');
+    await waitFor("!document.querySelector('[data-chat-model-loading]:not([hidden])')", 'O catálogo não concluiu a leitura.');
+    await choose('[data-chat-model-select]', 'fixture');
+    await choose('[data-chat-speed-select]', 'fast');
+    await click('[data-chat-model-save]');
+    await waitFor("!document.querySelector('[data-chat-model-dialog]').open && preferenceWrites[0]?.service_tier === 'fast'",
+        'A gravação precisa enviar a velocidade rápida anunciada.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-model-settings]');
+    await waitFor("document.querySelector('[data-chat-speed-select]:enabled')?.value === 'fast'", 'A velocidade explícita não reapareceu.');
+    await choose('[data-chat-speed-select]', 'default');
+    await click('[data-chat-model-save]');
+    await waitFor("!document.querySelector('[data-chat-model-dialog]').open && preferenceWrites[1]?.service_tier === 'default'",
+        'Selecionar Padrão precisa substituir explicitamente o Fast da instância.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-model-settings]');
+    await waitFor("document.querySelector('[data-chat-speed-select]:enabled')?.value === 'default'", 'A escolha explícita Padrão não reapareceu.');
+    await choose('[data-chat-speed-select]', '');
+    await click('[data-chat-model-save]');
+    await waitFor("!document.querySelector('[data-chat-model-dialog]').open && preferenceWrites[2]?.service_tier === null",
+        'Voltar a herdar precisa limpar a velocidade explícita.');
 """
 
 
@@ -106,6 +156,19 @@ def test_composer_and_per_conversation_menu_on_mobile(tmp_path: Path, monkeypatc
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     gateway = gateway_for(tmp_path)
     install_model_catalog(gateway, monkeypatch)
+    gateway.apply_codex_defaults("fixture", "medium", "fast")
+    catalog_client = gateway._app_client()
+    model_list = catalog_client.request
+
+    def model_list_with_speeds(*args, **kwargs):
+        catalog = model_list(*args, **kwargs)
+        for model in catalog["data"]:
+            if model["model"] == "fixture":
+                model["serviceTiers"] = [{"id": "standard", "name": "Normal"}, {"id": "fast", "name": "Rápida"}]
+        return catalog
+
+    monkeypatch.setattr(catalog_client, "request", model_list_with_speeds)
+    monkeypatch.setattr(gateway, "_app_client", lambda: catalog_client)
     with closing(gateway.database):
         gateway.store.web_create(owner, "Segunda")
         first = gateway.store.web_create(owner, "Primeira")

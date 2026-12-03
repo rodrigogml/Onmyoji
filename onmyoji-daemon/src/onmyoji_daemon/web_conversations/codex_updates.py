@@ -11,7 +11,7 @@ import time
 from .. import codex_external_package as external_packages
 from ..codex_capabilities import executable_digest
 from ..codex_cli_configuration import (
-    CodexCliConfigurationError, CodexExecutable, cli_model_catalog, compatible_defaults, probe_executable,
+    CodexCliConfigurationError, CodexExecutable, cli_model_catalog, compatible_defaults, compatible_service_tier, probe_executable,
 )
 from ..codex_execution import CodexMaintenanceError
 from ..codex_external_update import ExternalCodexUpdater, external_codex_updater
@@ -156,7 +156,8 @@ class WebCodexUpdates:
         if self._cancelled():
             raise CodexCliConfigurationError("update_interrupted", "A atualização do Codex CLI foi interrompida.")
         model, effort = compatible_defaults(models, str(data["model"]), str(data["model_reasoning_effort"]))
-        updated = {**data, "executable": target, "model": model, "model_reasoning_effort": effort}
+        speed = compatible_service_tier(models, model, str(data.get("service_tier", "")))
+        updated = {**data, "executable": target, "model": model, "model_reasoning_effort": effort, "service_tier": speed}
         revision = configuration._save(data, updated, plan.revision)
         return configuration._settings(updated, revision, candidate["version"], models,
                                        resolved_executable=candidate["path"])["settings"]

@@ -113,7 +113,14 @@ $renderContentPanel('codex-defaults', 'sliders', 'Padrões para novas conversas'
                     <option value="">Padrão do modelo</option>
                 </select>
             </label>
-            <p class="codex-settings-status" data-codex-defaults-status role="status">Consultando modelos e esforços…</p>
+            <label class="form-field">
+                <span>Velocidade padrão</span>
+                <select name="service_tier" disabled>
+                    <option value="">Padrão</option>
+                </select>
+                <small data-codex-speed-note hidden>Velocidades mais altas podem usar mais franquia.</small>
+            </label>
+            <p class="codex-settings-status" data-codex-defaults-status role="status">Consultando modelos…</p>
         </div>
         <footer class="form-footer">
             <button class="primary-button secondary-button" type="button" data-codex-retry hidden>Tentar novamente</button>

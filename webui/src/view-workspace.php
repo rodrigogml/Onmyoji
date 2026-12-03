@@ -74,8 +74,13 @@ if ($message !== null && $message['kind'] !== 'pending') {
                             <dt>Conta do Codex</dt>
                             <dd class="codex-account-details">
                                 <span data-codex-account-email aria-live="polite">Consultando…</span>
-                                <button class="primary-button secondary-button" type="button" data-codex-account-action
-                                        aria-haspopup="dialog" aria-controls="codex-account-login" hidden>Fazer login</button>
+                                <span class="codex-account-actions">
+                                    <button class="primary-button secondary-button" type="button" data-codex-account-action
+                                            aria-haspopup="dialog" aria-controls="codex-account-login" hidden>Fazer login</button>
+                                    <button class="primary-button danger-button" type="button" data-codex-account-disconnect
+                                            aria-label="Desconectar conta do Codex" aria-haspopup="dialog"
+                                            aria-controls="codex-account-logout" hidden>Desconectar</button>
+                                </span>
                             </dd>
                         </div>
                     <?php endif; ?>
@@ -87,6 +92,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
                     <?php endforeach; ?>
                 </dl>
                 <?php if ($section === 'codex') : ?>
+                    <?php require __DIR__ . '/view-codex-diagnostics.php'; ?>
                     <?php require __DIR__ . '/view-codex-login.php'; ?>
                 <?php endif; ?>
             <?php else : ?>
@@ -115,6 +121,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php endif; ?>
     <?php if ($section === 'codex') : ?>
         <?php require __DIR__ . '/view-codex-settings.php'; ?>
+        <?php require __DIR__ . '/view-codex-permissions.php'; ?>
     <?php endif; ?>
 
     <?php if ($isGit && isset($updateGuide)) : ?>

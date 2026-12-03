@@ -47,28 +47,62 @@ def test_public_projection_keeps_buckets_and_limits_without_account_and_coupon_f
         "rateLimitResetCredits": {"availableCount": 0, "credits": [{"id": "cupom privado"}]},
         "ordinaryUsageAllowed": False,
         "account": {"email": "conta privada"},
-    })
+    }, now=RESET - 60)
 
     assert snapshot == {
         "buckets": [
             {"name": "Codex", "plan": "Pro", "windows": [
                 {"kind": "primary", "used_percent": 0, "duration_minutes": 300, "resets_at": RESET},
                 {"kind": "secondary", "used_percent": 110, "duration_minutes": 10080, "resets_at": RESET},
-            ]},
+            ], "has_credits": None, "unlimited_credits": None, "credit_balance": None, "block_reason": "weekly_limit"},
             {"name": "Limite 2", "plan": None, "windows": [
                 {"kind": "primary", "used_percent": None, "duration_minutes": None, "resets_at": None},
                 {"kind": "secondary", "used_percent": None, "duration_minutes": None, "resets_at": None},
-            ]},
+            ], "has_credits": None, "unlimited_credits": None, "credit_balance": None, "block_reason": "spend_control"},
         ],
         "available_reset_credits": 0,
         "ordinary_usage_allowed": False,
+        "ordinary_usage_block_reason": "unknown",
     }
 
 
 def test_public_projection_preserves_unreported_data_as_missing():
     assert project_rate_limits({"rateLimitResetCredits": {"availableCount": True}, "ordinaryUsageAllowed": 0}) == {
-        "buckets": [], "available_reset_credits": None, "ordinary_usage_allowed": None,
+        "buckets": [], "available_reset_credits": None, "ordinary_usage_allowed": None, "ordinary_usage_block_reason": None,
     }
+
+
+@pytest.mark.parametrize(("credits", "fields"), [
+    ({"hasCredits": True, "unlimited": False, "balance": "0.0000000000000001"}, (True, False, "0.0000000000000001")),
+    ({"hasCredits": False, "unlimited": False, "balance": "0"}, (False, False, "0")),
+    ({"hasCredits": False, "unlimited": False, "balance": "1"}, (False, False, None)),
+    ({"hasCredits": True, "unlimited": True, "balance": "5.0"}, (True, True, None)),
+    ({"hasCredits": True, "unlimited": False, "balance": "private-value"}, (True, False, None)),
+    ({"hasCredits": True, "unlimited": 0, "balance": "12.5"}, (True, None, None)),
+])
+def test_web_projects_actual_credit_balance_independently_of_reset_coupons(credits, fields):
+    view = project_rate_limits({"rateLimits": {"credits": credits}, "rateLimitResetCredits": {"availableCount": 1}})
+    bucket = view["buckets"][0]
+    assert (bucket["has_credits"], bucket["unlimited_credits"], bucket["credit_balance"]) == fields
+    assert view["available_reset_credits"] == 1
+
+
+@pytest.mark.parametrize(("allowed", "bucket", "reason", "summary"), [
+    (False, {"spendControlReached": True, "secondary": window(100, 10080)}, "spend_control", "spend_control"),
+    (True, {"spendControlReached": True}, "spend_control", None),
+    (False, {"rateLimitReachedType": "workspace_member_usage_limit_reached"},
+     "workspace_member_usage_limit_reached", "workspace_member_usage_limit_reached"),
+    (False, {"rateLimitReachedType": "rate_limit_reached", "secondary": window(100, 10080)}, "weekly_limit", "weekly_limit"),
+    (False, {"primary": window(100), "secondary": window(100, 10080)}, "window_limit", "window_limit"),
+    (False, {"secondary": window(100, 10080, RESET - 61)}, None, "unknown"),
+    (False, {"secondary": window(20, 10080)}, None, "unknown"),
+    (False, {"rateLimitReachedType": "private-value", "secondary": window(100, 10080)}, None, "unknown"),
+    (None, {"secondary": window(100, 10080)}, None, None),
+])
+def test_web_only_labels_a_confirmed_block_using_known_provider_evidence(allowed, bucket, reason, summary):
+    view = project_rate_limits({"ordinaryUsageAllowed": allowed, "rateLimits": bucket}, now=RESET - 60)
+    assert view["buckets"][0]["block_reason"] == reason
+    assert view["ordinary_usage_block_reason"] == summary
 
 
 @pytest.mark.parametrize("modern", [None, {}, [], {"codex": None}, {"codex": {"unexpected": "secret"}}])

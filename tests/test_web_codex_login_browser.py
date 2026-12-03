@@ -31,6 +31,10 @@ LOGIN_CHECK = r"""
             account = 'outra@example.test';
             phase = 'connected';
         };
+        window.finishLogout = () => {
+            account = null;
+            phase = 'signed_out';
+        };
         window.fetch = async (resource, options) => {
             const {pathname, search} = new URL(resource, location.href);
             if (pathname === '/api/codex/usage') {
@@ -53,6 +57,11 @@ LOGIN_CHECK = r"""
                 if (payload.action === 'cancel' && payload.job === job) {
                     phase = 'cancelled';
                     return Response.json({status:'cancelling', job}, {status:202});
+                }
+                if (payload.action === 'logout' && payload.confirm === true && account) {
+                    job = 'logout-job';
+                    phase = 'signing_out';
+                    return Response.json({status:phase, job}, {status:202});
                 }
                 if (payload.action === 'replace' && window.failReplace) {
                     window.failReplace = false;
@@ -172,6 +181,24 @@ LOGIN_CHECK = r"""
         && loginPosts[3].job === 'login-replace'
         && document.querySelector('[data-codex-account-email]').textContent === 'outra@example.test'`,
     'O cancelamento explícito não preservou a conta conectada.');
+    await click('[data-codex-account-disconnect]');
+    await waitFor("document.querySelector('#codex-account-logout').open && loginPosts.length === 4"
+        + " && document.querySelector('#codex-account-logout').textContent.includes('Telegram')",
+    'A desconexão precisa informar o escopo e aguardar confirmação.');
+    await click('[data-codex-logout-cancel]');
+    await waitFor("!document.querySelector('#codex-account-logout').open && loginPosts.length === 4", 'Cancelar desconectou a conta.');
+    await click('[data-codex-account-disconnect]');
+    await click('[data-codex-logout-confirm]');
+    await waitFor("loginPosts[4]?.action === 'logout' && loginPosts[4]?.confirm === true"
+        + " && document.querySelector('[data-codex-logout-confirm]').disabled",
+    'A confirmação da desconexão não iniciou a operação.');
+    await evaluate('window.finishLogout()');
+    await waitFor(`!document.querySelector('#codex-account-logout').open && loginPosts.length === 5
+        && document.querySelector('[data-codex-account-email]').textContent === 'Não conectada'
+        && document.querySelector('[data-codex-account-action]').textContent === 'Fazer login'
+        && document.querySelector('[data-codex-account-disconnect]').hidden
+        && document.querySelector('[data-codex-usage-limits]').hidden`,
+    'A conclusão da desconexão não atualizou a conta e a franquia.');
 """
 
 

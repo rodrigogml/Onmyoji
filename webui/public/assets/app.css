@@ -647,6 +647,10 @@ svg {
     overflow-wrap: anywhere;
 }
 
+.codex-usage-note {
+    margin-top: 0.45rem;
+}
+
 .codex-usage-windows {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
@@ -774,6 +778,46 @@ svg {
     white-space: normal;
 }
 
+.codex-account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.codex-permissions-directories {
+    grid-column: 1 / -1;
+}
+
+.codex-permissions-directories textarea {
+    font-family: monospace;
+    resize: vertical;
+}
+
+.codex-permissions-directories small {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.codex-diagnostics-list dd {
+    display: grid;
+    gap: 0.15rem;
+}
+
+.codex-diagnostics-list dd > span:last-child {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+[data-codex-diagnostics-state="ok"] { color: var(--mint); }
+[data-codex-diagnostics-state="warning"] { color: var(--gold); }
+[data-codex-diagnostics-state="error"] { color: var(--red); }
+
+.codex-diagnostics-error {
+    margin: 0;
+    padding: 0.45rem clamp(0.95rem, 1.65vw, 1.65rem) 0.85rem;
+    color: var(--red);
+}
+
 .codex-login-body {
     padding: 0.85rem clamp(0.95rem, 1.65vw, 1.65rem);
 }
@@ -856,7 +900,7 @@ svg {
     font-weight: 620;
 }
 
-.form-field > :is(input[type="text"], select) {
+.form-field > :is(input[type="text"], select, textarea) {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.45rem 0.7rem;
@@ -868,7 +912,7 @@ svg {
     text-overflow: ellipsis;
 }
 
-.form-field > :is(input[type="text"], select):disabled {
+.form-field > :is(input[type="text"], select, textarea):disabled {
     color: var(--muted);
     cursor: default;
 }

@@ -17,6 +17,7 @@ import pytest
 
 from onmyoji_daemon.telegram_persistence import GatewayStore, SCHEMA_VERSION
 from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.web_conversations import repository
 from onmyoji_daemon.web_conversations import attachments as attachment_storage
 from onmyoji_daemon.web_conversations.repository import (
@@ -84,6 +85,7 @@ def remove_v11_schema(db):
 
 
 def remove_v12_schema(db):
+    remove_v17_schema(db)
     for name in ("initial_model", "initial_effort"):
         db.execute(f"ALTER TABLE conversations DROP COLUMN {name}")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version>=14")
@@ -95,11 +97,17 @@ def remove_v12_schema(db):
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=12")
 
 
+def remove_v17_schema(db):
+    db.execute("ALTER TABLE web_conversations DROP COLUMN service_tier")
+    db.execute("ALTER TABLE conversations DROP COLUMN initial_service_tier")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=17")
+
+
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     conversation = store.web_create(OWNER, "Revisão")
     identifier = conversation["id"]
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
-                                 "model", "reasoning_effort", "show_activity", "archived", "sync_pending",
+                                 "model", "reasoning_effort", "service_tier", "show_activity", "archived", "sync_pending",
                                  "last_message_state", "last_reply_sequence"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
@@ -215,7 +223,7 @@ def test_catalog_tracks_execution_without_opening_history_and_retains_last_reply
 
 
 def test_fork_copies_web_projection_through_completed_assistant_turn(store):
-    parent = store.web_create(OWNER, "Projeto")
+    parent = store.web_create(OWNER, "Projeto", defaults=("fixture", "medium", "fast"))
     identifier = parent["id"]
     submitted = store.web_submit(OWNER, identifier, CLIENT_ID, "Pergunta")
     inbox, execution = reserve_message(store, identifier)
@@ -235,6 +243,8 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store):
     assert store.web.fork_source(OWNER, identifier, assistant["id"]) == ("web:" + identifier, "parent-thread", "parent-turn")
     child = store.web.create_fork(OWNER, identifier, assistant["id"], "forked-thread")
     assert child["title"] == "Fork: Projeto"
+    assert child["service_tier"] is None
+    assert child["execution_defaults"] == {"model": "fixture", "reasoning_effort": "medium", "service_tier": "fast"}
     assert store.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", ("web:" + child["id"],)).fetchone() == ("forked-thread",)
     history = store.web_history(OWNER, child["id"])["messages"]
     assert [(item["role"], item["text"], item["state"]) for item in history] == [
@@ -267,6 +277,7 @@ def test_fork_boundary_migration_repairs_legacy_web_history_origin(store):
         store.db.execute("UPDATE inbox_items SET state='done' WHERE id=?", (telegram,))
         store.db.execute("ALTER TABLE web_messages DROP COLUMN inherited_thread_id")
         store.db.execute("ALTER TABLE web_messages DROP COLUMN inherited_turn_id")
+        remove_v17_schema(store.db)
         store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=14")
 
     migrated = GatewayStore(store.db, store.lock)
@@ -443,6 +454,22 @@ def test_v9_migration_defaults_to_inherited_execution_and_activity_opt_in(tmp_pa
     finally:
         db.close()
     assert path.with_name("gateway-before-delegation-v8.sqlite3").is_file()
+
+
+def test_v17_migration_preserves_old_defaults_and_queued_turns(store):
+    conversation = store.web_create(OWNER, "Configuração anterior", defaults=("fixture", "medium"))
+    identifier = conversation["id"]
+    store.web_submit(OWNER, identifier, CLIENT_ID, "Turno admitido antes da velocidade", resolve_options=lambda _model, _effort: ("fixture", "medium"))
+    inbox = store.next_input("web:" + identifier, 0)
+    with store.db:
+        remove_v17_schema(store.db)
+
+    migrated = GatewayStore(store.db, store.lock)
+    history = migrated.web_history(OWNER, identifier)
+    assert history["conversation"]["service_tier"] is None
+    assert history["conversation"]["execution_defaults"] == {"model": "fixture", "reasoning_effort": "medium", "service_tier": ""}
+    assert migrated.next_input("web:" + identifier, 0) == inbox
+    assert store.db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)
 
 
 def test_catalog_pages_pinned_then_activity_with_stable_tiebreak_and_previews(store):
@@ -1106,8 +1133,8 @@ def test_web_thread_delete_reconciles_lost_ack_after_restart(tmp_path):
     try:
         store = GatewayStore(db, threading.RLock())
         calls = []
-        sessions = tmp_path / "sessions"
-        sessions.mkdir()
+        sessions = codex_home(tmp_path) / "sessions"
+        sessions.mkdir(parents=True)
         rollout = sessions / "synthetic.jsonl"
         rollout.write_text("", encoding="utf-8")
 
@@ -1129,7 +1156,8 @@ def test_web_thread_delete_reconciles_lost_ack_after_restart(tmp_path):
 
 
 def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store):
-    gateway = SimpleNamespace(store=store, stop_event=threading.Event(), settings=SimpleNamespace(model="fixture", effort="medium"))
+    gateway = SimpleNamespace(store=store, stop_event=threading.Event(),
+                              settings=SimpleNamespace(model="fixture", effort="medium", service_tier=""))
     with _LocalServer(gateway, conversations_enabled=True) as server:
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
@@ -1321,7 +1349,7 @@ def test_attachment_migration_preserves_text_only_replay(tmp_path):
 
 
 def test_private_upload_download_and_discard_are_owner_scoped(store, tmp_path, web_attachment_files):
-    settings = SimpleNamespace(root=tmp_path, project=web_attachment_files.workspace, model="fixture", effort="medium",
+    settings = SimpleNamespace(root=tmp_path, project=web_attachment_files.workspace, model="fixture", effort="medium", service_tier="",
                                max_attachment_bytes=32, max_batch_attachment_bytes=40, max_retained_attachment_bytes=80,
                                max_pending_items=10)
     gateway = SimpleNamespace(store=store, stop_event=threading.Event(), settings=settings, _wake_worker=lambda _chat: None)

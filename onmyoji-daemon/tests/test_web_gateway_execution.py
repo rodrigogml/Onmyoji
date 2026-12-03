@@ -46,9 +46,10 @@ class AppServer:
             if params.get("cursor") == "next-page":
                 return {"data": [{"model": "no-effort", "supportedReasoningEfforts": []}], "nextCursor": None}
             return {"data": [
-                {"model": "probe", "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]},
+                {"model": "probe", "supportedReasoningEfforts": [{"reasoningEffort": "medium"}],
+                 "serviceTiers": [{"id": "fast", "name": "Fast"}]},
                 {"model": "alternate", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}],
-                 "defaultReasoningEffort": "high"},
+                 "defaultReasoningEffort": "high", "serviceTiers": [{"id": "fast", "name": "Fast"}]},
                 {"model": "hidden-model", "hidden": True, "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]},
             ], "nextCursor": "next-page"}
         if method == "thread/start":
@@ -205,11 +206,13 @@ def test_web_catalog_uses_all_visible_models_and_compatible_efforts(web_gateway)
     options = service.public()
     assert options == {
         "editable": True, "available": True,
-        "defaults": {"model": "probe", "reasoning_effort": "medium"},
+        "defaults": {"model": "probe", "reasoning_effort": "medium", "service_tier": ""},
         "models": [
-            {"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium"},
-            {"id": "alternate", "reasoning_efforts": ("low", "high"), "default_reasoning_effort": "high"},
-            {"id": "no-effort", "reasoning_efforts": (), "default_reasoning_effort": ""},
+            {"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium",
+             "service_tiers": [{"id": "fast", "label": "Fast"}]},
+            {"id": "alternate", "reasoning_efforts": ("low", "high"), "default_reasoning_effort": "high",
+             "service_tiers": [{"id": "fast", "label": "Fast"}]},
+            {"id": "no-effort", "reasoning_efforts": (), "default_reasoning_effort": "", "service_tiers": []},
         ],
     }
     assert app.calls == [("model/list", {"limit": 100, "includeHidden": False}),
@@ -232,7 +235,7 @@ def test_web_catalogue_signals_loading_until_a_shared_refresh_finishes(web_gatew
         started.set()
         if not release.wait(5):
             raise CodexProtocolError("O teste não liberou a consulta do catálogo.")
-        return {"probe": (("medium",), "medium")}
+        return {"probe": (("medium",), "medium", [])}
 
     monkeypatch.setattr(gateway, "_execution_model_catalog", catalogue)
     monkeypatch.setattr("onmyoji_daemon.web_conversations.service._OPTIONS_WAIT", 0)
@@ -249,7 +252,7 @@ def test_web_catalogue_signals_loading_until_a_shared_refresh_finishes(web_gatew
     assert pending.wait(2)
     ready = service.public()
     assert ready["available"] is True and "loading" not in ready
-    assert ready["models"] == [{"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium"}]
+    assert ready["models"] == [{"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium", "service_tiers": []}]
 
 
 def test_web_catalogue_refresh_reloads_and_validates_efforts_from_the_current_process(web_gateway, monkeypatch):
@@ -258,7 +261,7 @@ def test_web_catalogue_refresh_reloads_and_validates_efforts_from_the_current_pr
     monkeypatch.setattr(gateway, "app_server", client)
     reads = []
     catalogue = {
-        "previous": (("low",), "low"),
+        "previous": (("low",), "low", []),
     }
 
     def models(**_kwargs):
@@ -270,16 +273,18 @@ def test_web_catalogue_refresh_reloads_and_validates_efforts_from_the_current_pr
 
     assert [item["id"] for item in service.public()["models"]] == ["previous"]
     catalogue.clear()
-    catalogue["current"] = (("none", "medium", "xhigh", "max"), "medium")
+    catalogue["current"] = (("none", "medium", "xhigh", "max"), "medium", [{"id": "fast", "label": "Fast"}])
     assert [item["id"] for item in service.public()["models"]] == ["previous"]
     assert service.public(refresh=True)["models"] == [
-        {"id": "current", "reasoning_efforts": ("none", "medium", "xhigh", "max"), "default_reasoning_effort": "medium"},
+        {"id": "current", "reasoning_efforts": ("none", "medium", "xhigh", "max"), "default_reasoning_effort": "medium",
+         "service_tiers": [{"id": "fast", "label": "Fast"}]},
     ]
     assert service.resolve_for(lambda resolve: resolve("current", "max")) == ("current", "max")
+    assert service.resolve_for(lambda resolve: resolve.with_speed("current", "max", "fast", strict_speed=True)) == ("current", "max", "fast")
 
     client.process_epoch = "second"
     catalogue.clear()
-    catalogue["another"] = (("high",), "high")
+    catalogue["another"] = (("high",), "high", [])
     with pytest.raises(WebConversationError) as old_selection:
         service.resolve_for(lambda resolve: resolve("current", "max"))
     assert old_selection.value.code == "invalid_execution_preferences"
@@ -298,8 +303,8 @@ def test_web_catalogue_discards_an_inflight_snapshot_on_account_change(web_gatew
         if len(reads) == 1:
             started.set()
             assert release.wait(5)
-            return {"old-account-model": (("medium",), "medium")}
-        return {"new-account-model": (("high",), "high")}
+            return {"old-account-model": (("medium",), "medium", [])}
+        return {"new-account-model": (("high",), "high", [])}
 
     monkeypatch.setattr(gateway, "_execution_model_catalog", models)
     monkeypatch.setattr(gateway, "_web_conversations", SimpleNamespace(invalidate_options=service.invalidate), raising=False)
@@ -356,11 +361,15 @@ def test_web_uses_admitted_preferences_on_start_and_resume(web_gateway):
     def submit(token, text):
         return service.resolve_for(lambda resolve: gateway.store.web_submit(owner, identifier, token, text, resolve_options=resolve))
 
-    first = update(conversation["revision"], model="alternate", reasoning_effort="low", show_activity=True)
+    first = update(conversation["revision"], model="alternate", reasoning_effort="low", service_tier="fast", show_activity=True)
     submit("1" * 16, "Preferência original")
     second = update(first["revision"], model="no-effort", reasoning_effort=None, show_activity=False)
+    assert second["service_tier"] == "default"
+    with pytest.raises(WebConversationError) as unsupported_speed:
+        update(second["revision"], service_tier="fast")
+    assert unsupported_speed.value.code == "invalid_execution_preferences"
     submit("2" * 16, "Modelo sem esforço")
-    update(second["revision"], model=None, reasoning_effort=None)
+    update(second["revision"], model=None, reasoning_effort=None, service_tier=None)
     submit("3" * 16, "Padrão da instância")
     gateway._wake_worker("web:" + identifier)
     wait_idle(gateway)
@@ -372,6 +381,10 @@ def test_web_uses_admitted_preferences_on_start_and_resume(web_gateway):
         ("alternate", "low", "none"), ("no-effort", None, "none"), ("probe", "medium", "none"),
     ]
     assert "effort" not in turns[1]
+    assert [turn["serviceTierForTurn"] for turn in turns] == ["fast", "default", "default"]
+    assert all("serviceTier" not in turn for turn in turns)
+    assert all("serviceTier" not in params and "serviceTierForTurn" not in params
+               for method, params in app.calls if method in ("thread/start", "thread/resume"))
 
 
 def test_web_does_not_downgrade_saved_choices_when_catalogue_is_unavailable(web_gateway):
@@ -398,7 +411,8 @@ def test_web_does_not_downgrade_saved_choices_when_catalogue_is_unavailable(web_
     assert unavailable.value.code == "execution_options_unavailable"
     options = unavailable_service.public()
     assert options["available"] is False and "loading" not in options
-    assert len(gateway.store.web_history(owner, identifier)["messages"]) == 1
+    history = gateway.store.web_history(owner, identifier)["messages"]
+    assert [item["id"] for item in history if item["role"] == "user"] == [message["id"]]
     restored = unavailable_service.resolve_for(lambda resolve: gateway.store.web_update_preferences(
         owner, identifier, revision=selected["revision"], model=None, reasoning_effort=None, resolve_options=resolve,
     ))
@@ -412,12 +426,14 @@ def test_web_does_not_downgrade_saved_choices_when_catalogue_is_unavailable(web_
 def test_new_web_conversation_uses_saved_defaults_without_changing_existing_conversation(web_gateway):
     gateway, app = web_gateway
     owner = "e" * 64
+    gateway.apply_codex_defaults("probe", "medium", "fast")
     previous = gateway.store.web_create(owner, "Antes da configuração")
     with gateway.store.lock:
-        gateway.store.capture_conversation_defaults(gateway.settings.model, gateway.settings.effort)
-        gateway.apply_codex_defaults("no-effort", "")
-    assert (gateway.settings.model, gateway.settings.effort) == ("no-effort", "")
-    current = gateway.store.web_create(owner, "Depois da configuração", defaults=(gateway.settings.model, gateway.settings.effort))
+        gateway.store.capture_conversation_defaults(gateway.settings.model, gateway.settings.effort, gateway.settings.service_tier)
+        gateway.apply_codex_defaults("no-effort", "", "")
+    settings = gateway.settings
+    assert (settings.model, settings.effort, settings.service_tier) == ("no-effort", "", "")
+    current = gateway.store.web_create(owner, "Depois da configuração", defaults=(settings.model, settings.effort, settings.service_tier))
     assert current["model"] is None and current["reasoning_effort"] is None
 
     options = _ExecutionOptions(gateway)
@@ -430,7 +446,9 @@ def test_new_web_conversation_uses_saved_defaults_without_changing_existing_conv
         wait_idle(gateway)
 
     turns = [params for method, params in app.calls if method == "turn/start"]
-    assert [(turn["model"], turn.get("effort")) for turn in turns] == [("probe", "medium"), ("no-effort", None)]
+    assert [(turn["model"], turn.get("effort"), turn["serviceTierForTurn"]) for turn in turns] == [
+        ("probe", "medium", "fast"), ("no-effort", None, "default"),
+    ]
 
 
 def test_web_activity_admits_only_correlated_public_items_while_running(web_gateway):

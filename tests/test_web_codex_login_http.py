@@ -34,14 +34,20 @@ def test_panel_authorizes_codex_and_refreshes_account_without_live_conversations
     current_email = None
     login_ids = []
     cancelled = []
+    logouts = []
 
     def app_request(method, params, **options):
+        nonlocal current_email
         if method == "account/read":
             assert params == {"refreshToken": False}
             account = {"type": "chatgpt", "email": current_email} if current_email else None
             return {"account": account, "requiresOpenaiAuth": True}
         if method == "account/rateLimits/read":
-            return {"rateLimits": {"primary": {"usedPercent": 42, "windowDurationMins": 300}}}
+            return {"ordinaryUsageAllowed": False, "rateLimits": {
+                "primary": {"usedPercent": 42, "windowDurationMins": 300},
+                "credits": {"hasCredits": True, "unlimited": False, "balance": "12.5000"},
+                "spendControlReached": True,
+            }}
         assert options.get("process_epoch") == epoch
         if method == "account/login/start":
             assert params == {"type": "chatgptDeviceCode"}
@@ -52,6 +58,11 @@ def test_panel_authorizes_codex_and_refreshes_account_without_live_conversations
         if method == "account/login/cancel":
             cancelled.append(params["loginId"])
             return {"status": "canceled"}
+        if method == "account/logout":
+            assert params == {}
+            logouts.append(current_email)
+            current_email = None
+            return {}
         pytest.fail(f"RPC inesperado: {method}")
 
     client = SimpleNamespace(request=app_request, running=lambda: True, process_epoch=epoch)
@@ -113,6 +124,7 @@ def test_panel_authorizes_codex_and_refreshes_account_without_live_conversations
         assert "code" not in result and "url" not in result
         usage = wait_for(USAGE, "available")
         assert usage["account_email"] == current_email and usage["buckets"][0]["windows"][0]["used_percent"] == 42
+        assert usage["buckets"][0]["credit_balance"] == "12.5000" and usage["ordinary_usage_block_reason"] == "spend_control"
 
         assert action({"action": "replace"})[0] == 202
         replacement = wait_for(LOGIN, "awaiting_authorization")
@@ -123,3 +135,16 @@ def test_panel_authorizes_codex_and_refreshes_account_without_live_conversations
         assert "code" not in result and "url" not in result
         assert cancelled == [login_ids[1]]
         assert wait_for(USAGE, "available")["account_email"] == current_email
+
+        disconnect = {"action": "logout", "confirm": True}
+        assert request(guest, url, LOGIN, disconnect)[0] == 401
+        assert request(browser, url, LOGIN, disconnect)[0] == 403
+        assert action({"action": "logout"})[0] == 400
+        assert action({"action": "logout", "confirm": 1})[0] == 400
+        assert logouts == []
+        status, accepted = action(disconnect)
+        assert status == 202 and accepted["status"] == "signing_out"
+        disconnected = wait_for(LOGIN, "signed_out")
+        assert disconnected["job"] == accepted["job"] and logouts == ["nova-conta@example.test"]
+        refreshed = wait_for(USAGE, "signed_out")
+        assert refreshed["account_email"] is None and refreshed["buckets"] == []

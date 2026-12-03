@@ -151,7 +151,8 @@ USAGE_CHECK = r"""
             if (options?.method && options.method !== 'GET') throw new Error('Método inesperado para a consulta de uso.');
             if (search === '?details=1') return Response.json({
                 status:'available', account_email:'codex@example.test', available_reset_credits:1,
-                account_status:'connected', reset_credits:null, ordinary_usage_allowed:true, buckets:[{name:'Codex', plan:'Pro', windows:[
+                account_status:'connected', reset_credits:null, ordinary_usage_allowed:false, ordinary_usage_block_reason:'spend_control',
+                buckets:[{name:'Codex', plan:'Pro', has_credits:true, credit_balance:'12345678901234567890.125', block_reason:'spend_control', windows:[
                     {kind:'primary', used_percent:42, duration_minutes:300, resets_at:1800000000}
                 ]}],
             });
@@ -231,6 +232,9 @@ USAGE_CHECK = r"""
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
     await waitFor(`document.querySelector('#details [data-codex-account-email]')?.textContent === 'codex@example.test'
         && document.querySelector('#codex-usage [data-codex-usage-stat]')?.textContent.includes('42%')
+        && document.querySelector('[data-codex-usage-status]').textContent.includes('limite de gastos')
+        && document.querySelector('[data-codex-bucket-credits]:not([hidden])').textContent.includes('12345678901234567890,125')
+        && document.querySelector('[data-codex-bucket-block]').hidden
         && document.querySelector('[data-codex-reset-count]:not([hidden])')?.textContent === 'O Codex informou 1 cupom sem detalhes individuais.'
         && !document.querySelector('[data-codex-usage-summary]')
         && document.querySelector('[data-codex-reset-credits]').hidden && !document.querySelector('[data-codex-reset-use]:enabled')`,
@@ -245,11 +249,11 @@ USAGE_CHECK = r"""
         const panels = [...view.querySelector('.codex-settings-panels').children];
         const ids = panels.map(panel => panel.id).join(',');
         return heading?.querySelector(':scope > svg') && !heading.querySelector('.section-icon')
-            && ids === 'details,codex-usage,codex-executable,codex-defaults'
+            && ids === 'details,codex-usage,codex-executable,codex-defaults,codex-permissions'
             && panels.every(panel => panel?.matches('.content-panel') && !panel.querySelector('.panel-shortcut'));
     })()`)) throw Error('O Codex CLI não reutilizou o cabeçalho e os painéis da interface.');
     await evaluate(`(() => {
-        const panels = ['details', 'codex-usage', 'codex-executable', 'codex-defaults'].map(id => document.getElementById(id));
+        const panels = ['details', 'codex-usage', 'codex-executable', 'codex-defaults', 'codex-permissions'].map(id => document.getElementById(id));
         for (const panel of panels) {
             const header = panel.querySelector(':scope > .panel-header');
             const panelBounds = panel.getBoundingClientRect();

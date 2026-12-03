@@ -48,6 +48,7 @@ def test_modes_without_chatgpt_quota_skip_rate_limit_request(account, expected):
     snapshot = _read_usage(client)
     assert snapshot.public == {
         "status": expected, "buckets": [], "available_reset_credits": None, "ordinary_usage_allowed": None,
+        "ordinary_usage_block_reason": None,
     }
     assert snapshot.account_status == expected
     assert client.calls == [("account/read", {"refreshToken": False})]

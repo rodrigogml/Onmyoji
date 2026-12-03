@@ -244,6 +244,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     const form = dialog.querySelector('[data-chat-model-form]');
     const modelSelect = dialog.querySelector('[data-chat-model-select]');
     const effortSelect = dialog.querySelector('[data-chat-effort-select]');
+    const speedSelect = dialog.querySelector('[data-chat-speed-select]');
     const loadingStatus = dialog.querySelector('[data-chat-model-loading]');
     const retry = dialog.querySelector('[data-chat-model-retry]');
     const cancel = dialog.querySelector('[data-chat-model-cancel]');
@@ -281,17 +282,24 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         const defaults = target.thread.record.execution_defaults ?? catalog?.defaults;
         const selectedModel = models.find(({ id }) => id === (model || defaults?.model));
         const efforts = selectedModel?.reasoning_efforts ?? [];
+        const speeds = selectedModel?.service_tiers ?? [];
         if (resetEffort && !efforts.includes(target.effort)) target.effort = '';
+        if (resetEffort && target.speed !== 'default' && !speeds.some(({ id }) => id === target.speed)) target.speed = '';
         setChoices(modelSelect, [['', inherited(defaults?.model)], ...models.map(({ id }) => [id, id])], model);
         const instanceEffort = defaults?.reasoning_effort;
         const defaultEffort = selectedModel && !efforts.includes(instanceEffort) ? selectedModel.default_reasoning_effort : instanceEffort;
         setChoices(effortSelect, [['', inherited(effortLabel(defaultEffort))], ...efforts.map((id) => [id, effortLabel(id)])], target.effort);
+        const defaultSpeed = speeds.find(({ id }) => id === defaults?.service_tier);
+        setChoices(speedSelect, [['', inherited(defaultSpeed?.label || 'Padrão')], ['default', 'Padrão'],
+            ...speeds.map(({ id, label }) => [id, label || id])], target.speed);
         const editable = catalog?.editable === true;
-        const canReset = Boolean(target.thread.record.model || target.thread.record.reasoning_effort);
-        const inheritedValues = !model && !target.effort;
+        const canReset = Boolean(target.thread.record.model || target.thread.record.reasoning_effort || target.thread.record.service_tier);
+        const inheritedValues = !model && !target.effort && !target.speed;
+        const validSpeed = !target.speed || target.speed === 'default' || speeds.some(({ id }) => id === target.speed);
         const valid = inheritedValues ? editable || canReset
-            : editable && (!model || selectedModel) && (!target.effort || efforts.includes(target.effort));
+            : editable && (!model || selectedModel) && (!target.effort || efforts.includes(target.effort)) && validSpeed;
         modelSelect.disabled = effortSelect.disabled = loading || saving || (!editable && !canReset);
+        speedSelect.disabled = modelSelect.disabled || (!speeds.length && !target.speed);
         submit.disabled = loading || saving || !valid;
         cancel.disabled = saving;
         retry.hidden = loading || saving || !target.retry;
@@ -339,6 +347,10 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         target.effort = effortSelect.value;
         render();
     });
+    speedSelect.addEventListener('change', () => {
+        target.speed = speedSelect.value;
+        render();
+    });
     cancel.addEventListener('click', () => dialog.close());
     retry.addEventListener('click', loadCatalog);
     dialog.addEventListener('close', () => {
@@ -355,7 +367,9 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         notice();
         render();
         try {
-            await save(request.thread, { model: request.model || null, reasoning_effort: request.effort || null }, request.revision);
+            await save(request.thread, {
+                model: request.model || null, reasoning_effort: request.effort || null, service_tier: request.speed || null,
+            }, request.revision);
             if (target === request) {
                 dialog.close();
                 notifyChat(chat.querySelector('[data-chat-conversation-menu]'), { kind: 'success', text: 'Preferências de execução salvas.' }, { key: 'chat-model' });
@@ -380,8 +394,8 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     });
 
     return (thread) => {
-        const { revision, model, reasoning_effort: effort } = thread.record;
-        target = { thread, revision, model: model ?? '', effort: effort ?? '', loading: false, saving: false };
+        const { revision, model, reasoning_effort: effort, service_tier: speed } = thread.record;
+        target = { thread, revision, model: model ?? '', effort: effort ?? '', speed: speed ?? '', loading: false, saving: false };
         render();
         dialog.showModal();
         void loadCatalog();

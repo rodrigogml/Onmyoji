@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .codex_app_server import CodexProtocolError
-from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model
+from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model, valid_service_tier
 from .config_publication import write_instance_text
 from .linux_service import execution_profile_path, load_execution_profile, save_execution_profile
 from .mcp.reconciliation import McpReconciliation, McpReconciliationError
@@ -96,6 +96,7 @@ def default_system() -> dict[str, object]:
         "executable": "",
         "model": "gpt-6.1-sol",
         "model_reasoning_effort": "medium",
+        "service_tier": "",
         "project_directory": "",
         "sandbox_mode": "workspace-write",
         "approval_policy": "on-request",
@@ -335,6 +336,7 @@ def load_system(root: Path) -> dict[str, object]:
 
 def render_system(data: dict[str, object]) -> str:
     codex_keys = tuple(key for key in default_system() if not key.startswith(("shikigami_", "python_")))
+    data = {"service_tier": "", **data}
     mode = data.get("python_mode", "isolated")
     base = data.get("python_base_executable", "") if mode == "isolated" else ""
     executable = data.get("python_executable", "") if mode == "global" else ""
@@ -374,6 +376,8 @@ def render_codex_system(data: dict[str, object]) -> str:
     for key in ("model", "model_reasoning_effort", "approval_policy", "sandbox_mode"):
         if key != "model_reasoning_effort" or data[key]:
             lines.append(f"{key} = {json.dumps(data[key], ensure_ascii=False)}")
+    if data.get("service_tier"):
+        lines.append(f"service_tier = {json.dumps(data['service_tier'], ensure_ascii=False)}")
     lines.extend(["", "[sandbox_workspace_write]", f"writable_roots = {json.dumps(data['additional_writable_directories'], ensure_ascii=False)}"])
     lines.append(SYSTEM_END)
     return "\n".join(lines)
@@ -442,6 +446,7 @@ def validate_system(data: dict[str, object], require_ready: bool = False, root: 
     if data["shikigami_installed"] and not str(data["shikigami_identity"]).strip(): return False, "Informe o nome do Shikigami antes de concluir a instalação."
     if not isinstance(data.get("model"), str) or not data["model"].strip(): return False, "Informe um modelo do Codex."
     if not isinstance(data.get("model_reasoning_effort"), str) or data["model_reasoning_effort"] and not data["model_reasoning_effort"].strip(): return False, "Esforço de raciocínio do Codex inválido."
+    if not valid_service_tier(data.get("service_tier", "")): return False, "Velocidade do Codex inválida."
     if data["sandbox_mode"] not in SANDBOXES: return False, "Modo de sandbox inválido."
     if data["approval_policy"] not in APPROVALS: return False, "Política de aprovação inválida."
     executable = str(data["executable"])

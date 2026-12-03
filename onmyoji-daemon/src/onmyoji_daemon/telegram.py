@@ -44,7 +44,7 @@ from .telegram_login import TelegramLogin
 from .instructions import InstructionComposer, TelegramTurnContext
 from .instance import identity, telegram_configuration_path
 from .codex_execution import CodexExecutionError, CodexLaunch
-from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model
+from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model, service_tiers_for_model, valid_service_tier
 from .mcp.credentials import CredentialError, KeePassCredentialResolver
 from .mcp.eccovox import EccoVoxError, EccoVoxService
 from .mcp.reconciliation import mcp_reconciliation_pending
@@ -127,6 +127,7 @@ class Settings:
     interrupt_grace_seconds: float = 15.0
     post_turn_results: bool = False
     user_roles_enabled: bool = False
+    service_tier: str = ""
 
     @property
     def state_dir(self) -> Path:
@@ -188,7 +189,10 @@ class Settings:
         if type(user_roles_enabled) is not bool:
             raise ValueError("user_roles_enabled deve ser booleano.")
         policy = str(agent.get("busy_input_policy") or "queue")
-        return replace(value, busy_input_policy=policy if policy in {"queue", "steer"} else "queue", preparation_workers=max(1, min(16, int(limits.get("preparation_workers") or 4))), interrupt_grace_seconds=max(0.1, min(60.0, float(agent.get("interrupt_grace_seconds", 15)))), post_turn_results=bool(agent.get("post_turn_results", False)), user_roles_enabled=user_roles_enabled)
+        service_tier = system.get("service_tier", "")
+        if not valid_service_tier(service_tier):
+            raise ValueError("Velocidade configurada para o Codex inválida.")
+        return replace(value, busy_input_policy=policy if policy in {"queue", "steer"} else "queue", preparation_workers=max(1, min(16, int(limits.get("preparation_workers") or 4))), interrupt_grace_seconds=max(0.1, min(60.0, float(agent.get("interrupt_grace_seconds", 15)))), post_turn_results=bool(agent.get("post_turn_results", False)), user_roles_enabled=user_roles_enabled, service_tier=service_tier)
 
 
 from .codex_app_server import CodexAppServer, CodexProtocolError
@@ -1357,8 +1361,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         roots = [str(self.settings.project)]
         try:
             system = tomllib.loads((self.settings.root / "configs" / "onmyoji-system.toml").read_text(encoding="utf-8")); extra = system.get("codex", {}).get("additional_writable_directories", [])
-            roots.extend(str(Path(value).resolve()) for value in extra if isinstance(value, str))
-        except (OSError, tomllib.TOMLDecodeError, AttributeError): pass
+            roots.extend(str((self.settings.project / Path(value).expanduser()).resolve()) for value in extra if isinstance(value, str))
+        except (OSError, ValueError, RuntimeError, AttributeError): pass
         return {"type": "workspaceWrite", "writableRoots": list(dict.fromkeys(roots)), "networkAccess": False}
 
     def _voice_transcription(self, path: Path, conversation_id: str) -> dict[str, Any]:
@@ -1997,23 +2001,28 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._record_error(f"Não foi possível excluir a mensagem de comando: {error}")
 
 
-    def apply_codex_defaults(self, model: str, effort: str) -> None:
+    def apply_codex_defaults(self, model: str, effort: str, service_tier: str | None = None) -> None:
         """Aplica padrões já publicados às novas conversas do Gateway residente."""
-        self.settings = replace(self.settings, model=model, effort=effort)
+        self.settings = replace(self.settings, model=model, effort=effort,
+                                service_tier=self.settings.service_tier if service_tier is None else service_tier)
 
     def _conversation_settings(self, chat_id: int) -> dict[str, Any]:
         with self.database_lock:
             with self.database:
                 self.database.execute("INSERT OR IGNORE INTO conversations(chat_id, updated_at, share_thoughts, delete_thoughts) VALUES (?, ?, ?, ?)", (str(chat_id), time.time(), self.settings.default_share_thoughts, self.settings.default_delete_thoughts))
-                share, delete, mode, expires, model, effort, initial_model, initial_effort = self.database.execute(
+                share, delete, mode, expires, model, effort, initial_model, initial_effort, initial_speed = self.database.execute(
                     """SELECT share_thoughts,delete_thoughts,reply_mode,voice_expires_at,owner_model,owner_effort,
-                       initial_model,initial_effort FROM conversations WHERE chat_id=?""", (str(chat_id),),
+                       initial_model,initial_effort,initial_service_tier FROM conversations WHERE chat_id=?""", (str(chat_id),),
                 ).fetchone()
+                capture = initial_model is None or initial_speed is None
                 if initial_model is None:
                     initial_model, initial_effort = self.settings.model, self.settings.effort
+                if initial_speed is None:
+                    initial_speed = self.settings.service_tier
+                if capture:
                     self.database.execute(
-                        "UPDATE conversations SET initial_model=?,initial_effort=? WHERE chat_id=?",
-                        (initial_model, initial_effort, str(chat_id)),
+                        "UPDATE conversations SET initial_model=?,initial_effort=?,initial_service_tier=? WHERE chat_id=?",
+                        (initial_model, initial_effort, initial_speed, str(chat_id)),
                     )
         return {"share_thoughts": bool(share), "delete_thoughts": bool(delete), "reply_mode": mode or "text",
                 "voice_expires_at": expires, "owner_model": model or "", "owner_effort": effort,
@@ -2025,13 +2034,22 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         effort = settings["initial_effort"] if settings["owner_effort"] is None else settings["owner_effort"]
         return model, effort
 
+    def _conversation_service_tier(self, chat_id: str) -> str:
+        """Mantém a velocidade inicial, usando a padrão se o modelo mudou no Telegram."""
+        with self.database_lock:
+            row = self.database.execute("""SELECT initial_model,owner_model,initial_service_tier
+                FROM conversations WHERE chat_id=?""", (chat_id,)).fetchone()
+        if row is None or row[2] is None:
+            return self.settings.service_tier
+        return "" if row[1] and row[0] != row[1] else row[2]
+
     def _config_execution_choices(self, session: dict[str, Any], settings: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Seleciona os esforços que o Codex anunciou para o modelo vigente."""
         model = settings["owner_model"] or settings["initial_model"]
         return session.get("models", ()), session.get("efforts_by_model", {}).get(model, ())
 
-    def _execution_model_catalog(self, *, timeout: float = 25) -> dict[str, tuple[tuple[str, ...], str]]:
-        """Obtém todos os modelos visíveis e os esforços anunciados pelo App Server atual."""
+    def _execution_model_catalog(self, *, timeout: float = 25) -> dict[str, tuple[tuple[str, ...], str, list[dict[str, str]]]]:
+        """Obtém os modelos, esforços e velocidades anunciados pelo App Server atual."""
         client = self._app_client()
         epoch = getattr(client, "process_epoch", None)
 
@@ -2041,7 +2059,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 raise CodexProtocolError("O Codex foi reiniciado durante a consulta de modelos.")
             return response
 
-        return {model_identifier(model): (tuple(reasoning_efforts_for_model(model)), preferred_reasoning_effort(model))
+        return {model_identifier(model): (tuple(reasoning_efforts_for_model(model)), preferred_reasoning_effort(model), service_tiers_for_model(model))
                 for model in fetch_models(request, timeout=timeout)}
 
     def _refresh_config_model_catalog(self, session: dict[str, Any]) -> None:
@@ -2050,8 +2068,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if not catalogue:
             raise CodexProtocolError("Nenhum modelo visível está disponível para a conta atual do Codex.")
         session["models"] = tuple(catalogue)
-        session["efforts_by_model"] = {model: efforts for model, (efforts, _default) in catalogue.items()}
-        session["default_efforts_by_model"] = {model: default for model, (_efforts, default) in catalogue.items()}
+        session["efforts_by_model"] = {model: options[0] for model, options in catalogue.items()}
+        session["default_efforts_by_model"] = {model: options[1] for model, options in catalogue.items()}
 
     def _render_config(self, chat_id: int, token: str, session: dict[str, Any], settings: dict[str, Any], page: str | bool) -> None:
         """Renderiza somente o controle da geração vigente, sem I/O sob mutex DB."""

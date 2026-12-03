@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TypedDict
 
-from .codex_model_catalog import model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model
+from .codex_model_catalog import model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model, service_tiers_for_model
 from .setup_codex_install import managed_codex_executables
 from .setup_initial import codex_setup_directory, fetch_codex_model_catalog
 
@@ -63,6 +63,7 @@ class CodexModelOption(TypedDict):
     efforts: list[_Effort]
     default_effort: str
     is_default: bool
+    service_tiers: list[dict[str, str]]
 
 
 def _fixed_drive(path: Path) -> bool:
@@ -270,6 +271,7 @@ def cli_model_catalog(root: Path, binary: CodexExecutable) -> list[CodexModelOpt
             "efforts": [{"id": effort, "label": _EFFORT_LABELS.get(effort, effort)} for effort in reasoning_efforts_for_model(model)],
             "default_effort": preferred_reasoning_effort(model),
             "is_default": model.get("isDefault") is True,
+            "service_tiers": service_tiers_for_model(model),
         })
     return options
 
@@ -284,3 +286,11 @@ def compatible_defaults(models: list[CodexModelOption], model: str, effort: str)
     if selected["id"] != model or effort not in efforts:
         effort = selected["default_effort"]
     return selected["id"], effort
+
+
+def compatible_service_tier(models: list[CodexModelOption], model: str, service_tier: str) -> str:
+    """Conserva a velocidade anunciada pelo modelo, com fallback para o padrão."""
+    selected = next((option for option in models if option["id"] == model), None)
+    if selected and any(tier["id"] == service_tier for tier in selected.get("service_tiers", [])):
+        return service_tier
+    return ""
