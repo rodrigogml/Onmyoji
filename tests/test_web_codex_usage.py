@@ -257,9 +257,9 @@ USAGE_CHECK = r"""
             const panelStyle = getComputedStyle(panel);
             const left = panelBounds.left + parseFloat(panelStyle.borderLeftWidth);
             const right = panelBounds.right - parseFloat(panelStyle.borderRightWidth);
-            if (parseFloat(getComputedStyle(header).borderBlockEndWidth) === 0
+            if (getComputedStyle(header).borderBlockEndWidth !== '2px'
                 || Math.abs(headerBounds.left - left) > 0.5 || Math.abs(headerBounds.right - right) > 0.5) {
-                throw Error('A linha do título precisa ocupar toda a largura interna de ' + panel.id + '.');
+                throw Error('A linha de 2px do título precisa ocupar toda a largura interna de ' + panel.id + '.');
             }
         }
 

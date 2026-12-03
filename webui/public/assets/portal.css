@@ -61,17 +61,13 @@
     border-block-start: 1px solid var(--border);
 }
 
-.catalog-panel > .panel-header {
-    border-block-end-width: 2px;
-}
-
 .catalog-panel > .catalog-footer {
     border-block-start: 0;
 }
 
 .catalog-table-frame {
     margin-block-start: 0.65rem;
-    padding-inline: clamp(0.95rem, 1.65vw, 1.65rem);
+    padding-inline: clamp(0.25rem, 0.55vw, 0.5rem);
 }
 
 .catalog-table-frame > .catalog-table {

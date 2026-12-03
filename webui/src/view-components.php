@@ -45,17 +45,22 @@ $renderPanelHeading = static function (
     <?php
 };
 
-/** O corpo do painel é renderizado pela tela. */
+/** O corpo do painel é renderizado pela tela. Um fragmento usa o próprio ID do painel. */
 $renderContentPanel = static function (
     string $id,
     string $iconName,
     string $title,
     callable $renderBody,
     ?array $shortcut = null,
+    string $classes = '',
+    ?string $headingId = null,
+    bool $fragment = false,
 ) use ($escape, $renderPanelHeading): void {
-    $headingId = $id . '-title';
+    $headingId ??= $id . '-title';
+    $classes = trim('panel content-panel ' . $classes);
     ?>
-    <section class="panel content-panel" id="<?= $escape($id) ?>" aria-labelledby="<?= $escape($headingId) ?>">
+    <section class="<?= $escape($classes) ?>" id="<?= $escape($id) ?>" aria-labelledby="<?= $escape($headingId) ?>"
+             <?php if ($fragment) : ?>data-portal-fragment="<?= $escape($id) ?>"<?php endif; ?>>
         <?php $renderPanelHeading($headingId, $iconName, $title, $shortcut); ?>
         <?php $renderBody(); ?>
     </section>

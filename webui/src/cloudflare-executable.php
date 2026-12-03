@@ -79,10 +79,10 @@ $renderBinaryConfirmation = static function (
 
 ?>
 <?php if ($wantBinaryFragment('current')) : ?>
-<section class="panel content-panel cloudflare-panel cloudflare-binary-current" id="cloudflare-executable-current"
-         data-portal-fragment="cloudflare-executable-current" aria-labelledby="cloudflare-binary-title">
-    <?php $renderPanelHeading('cloudflare-binary-title', 'terminal', 'Instalação atual'); ?>
-    <?php
+<?php $renderContentPanel('cloudflare-executable-current', 'terminal', 'Instalação atual', static function () use (
+    $binaryAvailable, $activeBinary, $activeVersion, $binarySource, $binarySourceLabel,
+    $cloudflareDetails, $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision
+): void {
     $binaryRows = ['Executável' => $binaryAvailable && $activeBinary !== ''
         ? basename(str_replace('\\', '/', $activeBinary))
         : 'Não localizado'];
@@ -105,13 +105,15 @@ $renderBinaryConfirmation = static function (
                     data-portal-open-dialog="cloudflare-executable-dialog">Executar diagnóstico</button>
         </form>
     </footer>
-</section>
+<?php }, classes: 'cloudflare-panel cloudflare-binary-current', headingId: 'cloudflare-binary-title', fragment: true); ?>
 <?php endif; ?>
 
 <?php if ($wantBinaryFragment('selection')) : ?>
-<section class="panel content-panel cloudflare-panel" id="cloudflare-executable-selection" data-portal-fragment="cloudflare-executable-selection"
-         aria-labelledby="cloudflare-binary-selection-title">
-    <?php $renderPanelHeading('cloudflare-binary-selection-title', 'sliders', 'Selecionar executável'); ?>
+<?php $renderContentPanel('cloudflare-executable-selection', 'sliders', 'Selecionar executável', static function () use (
+    $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $selectable,
+    $binarySourceLabel, $activeBinary, $canChangeBinary, $cloudflareOperations,
+    $binaryInspection, $renderBinaryConfirmation
+): void { ?>
     <form id="cloudflare-discover-binary" method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form
           data-portal-pending="Localizando executáveis…">
         <?php $cloudflareForm('inspect_binary', $cloudflareRevision); ?>
@@ -181,14 +183,14 @@ $renderBinaryConfirmation = static function (
         'cloudflare-use-binary-confirmation', 'cloudflare-select-binary',
         'Selecionar executável', 'Confirmar seleção', 'Ativar o executável selecionado.', true,
     );
-    ?>
-</section>
+}, classes: 'cloudflare-panel', headingId: 'cloudflare-binary-selection-title', fragment: true); ?>
 <?php endif; ?>
 
 <?php if ($wantBinaryFragment('install')) : ?>
-<section class="panel content-panel cloudflare-panel" id="cloudflare-executable-install" data-portal-fragment="cloudflare-executable-install"
-         aria-labelledby="cloudflare-binary-install-title">
-    <?php $renderPanelHeading('cloudflare-binary-install-title', 'file', 'Instalação gerenciada'); ?>
+<?php $renderContentPanel('cloudflare-executable-install', 'file', 'Instalação gerenciada', static function () use (
+    $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $installDirectory,
+    $binaryInspection, $canChangeBinary, $cloudflareOperations, $renderBinaryConfirmation
+): void { ?>
     <form class="cloudflare-action-form" id="cloudflare-install-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
           data-cloudflare-binary-confirmation="cloudflare-install-binary-confirmation"
           data-portal-pending="Instalando cloudflared…">
@@ -215,7 +217,7 @@ $renderBinaryConfirmation = static function (
         'cloudflare-install-binary-confirmation', 'cloudflare-install-binary',
         'Instalar cloudflared', 'Confirmar instalação', 'Baixar e ativar a versão estável oficial.',
     ); ?>
-</section>
+<?php }, classes: 'cloudflare-panel', headingId: 'cloudflare-binary-install-title', fragment: true); ?>
 <?php endif; ?>
 
 <?php if ($wantBinaryFragment('diagnostic')) : ?>

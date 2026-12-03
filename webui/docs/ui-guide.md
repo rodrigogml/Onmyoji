@@ -27,7 +27,8 @@ Os componentes de `webui/src/view-components.php` estão disponíveis nas telas 
 
 - `$renderPageHeader($icon, $title)` renderiza o cabeçalho da página com ícone e título `h1`. Use uma vez por tela.
 - `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores.
-- `$renderContentPanel($id, $icon, $title, $renderBody, $shortcut = null)` renderiza a superfície e o cabeçalho de um painel de conteúdo livre. Use um identificador único e estável. O ID do título `h2` recebe o sufixo `-title`. O callback recebe zero argumentos e imprime o conteúdo. Com `null` ou sem o último argumento, o painel fica sem atalho. Para ativá-lo, informe `section` com a seção interna e `label` com o nome acessível que descreve o destino. O painel fornece a seta e os estilos de foco. Agrupe os painéis em `.workspace-panels` para usar o espaçamento compartilhado.
+- `$renderContentPanel($id, $icon, $title, $renderBody, $shortcut = null)` renderiza a superfície completa, o cabeçalho e a linha única de 2 px abaixo do título. A tela informa um ID estável e injeta o conteúdo com `$renderBody`, uma função sem argumentos. O atalho opcional recebe `section` com a seção interna e `label` com o nome acessível. Agrupe os painéis em `.workspace-panels` para usar o espaçamento compartilhado.
+- Use os argumentos nomeados `classes` para acrescentar classes de composição, `headingId` para preservar um ID de título existente e `fragment: true` para usar o ID do painel em `data-portal-fragment`. Por padrão, o ID do título recebe o sufixo `-title`.
 
 Os componentes escapam os títulos, o valor textual e os atributos do atalho. No corpo do painel, use `$escape()` para dados dinâmicos. O corpo pode incluir listas, controles, formulários ou estados de carregamento.
 
@@ -51,9 +52,9 @@ $renderContentPanel(
 
 ### Adoção nas telas existentes
 
-1. Use a **Visão geral** e o **Codex CLI** como referências de alinhamento e escala dos ícones. A **Visão geral** exemplifica o atalho de painel.
+1. Use a **Visão geral**, o **Codex CLI** e o **Cloudflare** como referências para os painéis compartilhados. A **Visão geral** exemplifica o atalho e o **Cloudflare** exemplifica painéis atualizados por fragmentos.
 2. Aplique os componentes a **Daemon** e **Atualização do sistema**, mantendo os destinos, estados e ações de cada tela.
-3. Migre **Cloudflare**, **KeePass** e **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
+3. Migre **KeePass** e **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
 
 Em cada migração, verifique a renderização em 320 px e em desktop, a ordem das ações por teclado, o destino e o nome acessível do atalho e a atualização no lugar dos fragmentos. Exercite também o painel com o atalho desativado.
 
@@ -127,8 +128,9 @@ Enquanto o botão sinaliza que a ação está em execução, o painel pode anunc
 
 Use **Contas** e **Zonas** do Cloudflare como referência para tabelas de cadastro. O template `$renderCatalogTable($headingId, $identifierTitle, $rows, $renderActions)` recebe o ID do título do painel, o título da primeira coluna, as linhas com `id` e `label` e a função que renderiza as ações de cada linha.
 
-- Use `catalog-panel` no painel. A linha única de 2 px separa o título do conteúdo. O recuo lateral e o fundo discreto do cabeçalho delimitam a tabela. Use espaçamento entre os itens e antes do rodapé.
+- Use o template de painel com a classe `catalog-panel`. A tabela fica próxima às bordas do painel e seu cabeçalho usa um fundo discreto. Use espaçamento entre os itens e antes do rodapé.
 - O identificador usa a largura disponível, fica alinhado à esquerda e é marcado com `th scope="row"`. A coluna **Ações** ocupa a largura necessária ao conteúdo, com título e botões centralizados.
 - Inclua apenas ações que se aplicam ao item. Use `primary-button secondary-button catalog-icon-button` para **Editar** com o lápis e **Testar** com o frasco. Use `primary-button catalog-icon-button danger-button` para **Excluir** com a lixeira. Reserve o check para indicar resultados.
 - Abra a edição em um diálogo modal e peça confirmação em um diálogo antes da exclusão. Inclua `title` e um `aria-label` que identifique a ação e o item em cada botão de ícone. Durante o teste, use o estado de botão em execução.
+- Em **Contas** e **Zonas**, mantenha a lixeira visível e deixe o servidor validar os vínculos ao confirmar a exclusão.
 - Use `form-footer catalog-footer` para as ações do catálogo, como **Incluir**. Deixe a ação principal à direita e mantenha a ordem visual dos controles na navegação por teclado.

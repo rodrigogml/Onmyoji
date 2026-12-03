@@ -143,7 +143,6 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
         'id' => "cloudflare-{$kind}-record-" . rawurlencode($item['alias']),
         'label' => $item[$labelKey],
         'alias' => $item['alias'],
-        'can_delete' => ($item['can_delete'] ?? true) === true,
     ], $items);
     $renderCatalogTable("cloudflare-{$kind}s-title", $isAccount ? 'Alias' : 'Domínio', $rows, static function (array $row) use (
         $kind, $kindLabel, $testAction, $testLabel, $disabled, $accountsUrl, $catalogRevision, $cloudflareForm, $escape, $icon
@@ -166,18 +165,17 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                 <span data-portal-busy-label aria-hidden="true"></span>
             </button>
         </form>
-        <?php if ($row['can_delete']) : ?>
-            <button class="primary-button catalog-icon-button danger-button" type="button"
-                    id="<?= $escape("cloudflare-delete-{$kind}-$key") ?>" aria-haspopup="dialog"
-                    aria-controls="<?= $deleteDialog ?>" data-cloudflare-open-dialog="<?= $deleteDialog ?>"
-                    title="Excluir <?= $kindLabel ?>" aria-label="<?= $escape("Excluir $kindLabel " . $row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?></button>
-        <?php endif; ?>
+        <button class="primary-button catalog-icon-button danger-button" type="button"
+                id="<?= $escape("cloudflare-delete-{$kind}-$key") ?>" aria-haspopup="dialog"
+                aria-controls="<?= $deleteDialog ?>" data-cloudflare-open-dialog="<?= $deleteDialog ?>"
+                title="Excluir <?= $kindLabel ?>" aria-label="<?= $escape("Excluir $kindLabel " . $row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?></button>
     <?php });
 };
 ?>
 
-<section class="panel content-panel cloudflare-panel catalog-panel" aria-labelledby="cloudflare-accounts-title">
-    <?php $renderPanelHeading('cloudflare-accounts-title', 'vault', 'Contas'); ?>
+<?php $renderContentPanel('cloudflare-accounts', 'vault', 'Contas', static function () use (
+    $renderCloudflareCatalog, $accounts, $canIncludeAccount
+): void { ?>
     <div class="cloudflare-block">
         <p class="cloudflare-help">
             <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"
@@ -198,7 +196,7 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                 aria-controls="cloudflare-include-account-dialog"
                 data-cloudflare-open-dialog="cloudflare-include-account-dialog"<?= $canIncludeAccount ? '' : ' disabled' ?>>Incluir conta</button>
     </footer>
-</section>
+<?php }, classes: 'cloudflare-panel catalog-panel'); ?>
 
 <?php foreach ($accounts as $account) : ?>
     <?php $accountKey = $escape(rawurlencode($account['alias'])); ?>
@@ -244,7 +242,6 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
         </footer>
     </dialog>
 
-    <?php if (($account['can_delete'] ?? true) !== true) { continue; } ?>
     <dialog class="cloudflare-dialog" id="cloudflare-delete-account-dialog-<?= $accountKey ?>" data-portal-dialog data-cloudflare-account-dialog
             aria-labelledby="cloudflare-delete-account-title-<?= $accountKey ?>">
         <header class="panel-header">
@@ -362,8 +359,9 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
     </footer>
 </dialog>
 
-<section class="panel content-panel cloudflare-panel catalog-panel" aria-labelledby="cloudflare-zones-title">
-    <?php $renderPanelHeading('cloudflare-zones-title', 'globe', 'Zonas'); ?>
+<?php $renderContentPanel('cloudflare-zones', 'globe', 'Zonas', static function () use (
+    $cloudflareOperations, $accounts, $renderCloudflareCatalog, $zones, $canIncludeZone
+): void { ?>
     <?php $cloudflareOperations('contas', ['diagnose_access' => 'Testando acesso à zona…']); ?>
     <?php if ($accounts === []) : ?>
         <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta para adicionar uma zona.</p></div>
@@ -374,12 +372,11 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                 aria-controls="cloudflare-include-zone-dialog"
                 data-cloudflare-open-dialog="cloudflare-include-zone-dialog"<?= $canIncludeZone ? '' : ' disabled' ?>>Incluir zona</button>
     </footer>
-</section>
+<?php }, classes: 'cloudflare-panel catalog-panel'); ?>
 
 <?php $renderZoneDialog(); ?>
 <?php foreach ($zones as $zone) : ?>
     <?php $renderZoneDialog($zone); ?>
-    <?php if (($zone['can_delete'] ?? true) !== true) { continue; } ?>
     <?php $zoneKey = $escape(rawurlencode($zone['alias'])); ?>
     <dialog class="cloudflare-dialog" id="cloudflare-delete-zone-dialog-<?= $zoneKey ?>" data-portal-dialog data-cloudflare-zone-dialog
             aria-labelledby="cloudflare-delete-zone-title-<?= $zoneKey ?>"
@@ -407,8 +404,10 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
     </dialog>
 <?php endforeach; ?>
 
-<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-hostnames-title">
-    <?php $renderPanelHeading('cloudflare-hostnames-title', 'layers', 'Hostnames'); ?>
+<?php $renderContentPanel('cloudflare-hostnames', 'layers', 'Hostnames', static function () use (
+    $hostnames, $gatewayHostname, $routesByHostname, $zonesByAlias, $sectionUrl, $zones,
+    $cloudflareHostnameForm, $catalogRevision, $escape
+): void { ?>
     <?php if ($hostnames !== [] || $gatewayHostname !== '') : ?>
         <dl class="detail-list detail-list-plain">
             <?php foreach ($hostnames as $item) : ?>
@@ -444,11 +443,12 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
     <?php else : ?>
         <?php $cloudflareHostnameForm('contas', $catalogRevision, $zones); ?>
     <?php endif; ?>
-</section>
+<?php }, classes: 'cloudflare-panel'); ?>
 
 <?php if ($accessChecks !== []) : ?>
-    <section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-access-title">
-        <?php $renderPanelHeading('cloudflare-access-title', 'check', 'Último teste de acesso'); ?>
+    <?php $renderContentPanel('cloudflare-access', 'check', 'Último teste de acesso', static function () use (
+        $accessChecks, $cloudflareStateLabel, $escape
+    ): void { ?>
         <dl class="detail-list detail-list-plain" aria-live="polite">
             <?php foreach ($accessChecks as $check) : ?>
                 <div class="detail-row">
@@ -459,5 +459,5 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                 </div>
             <?php endforeach; ?>
         </dl>
-    </section>
+    <?php }, classes: 'cloudflare-panel'); ?>
 <?php endif; ?>

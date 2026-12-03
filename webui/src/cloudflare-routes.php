@@ -127,8 +127,10 @@ $connectorAction = static function (string $action, string $alias, string $label
     </form>
 <?php }; ?>
 
-<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-tunnels-title">
-    <?php $renderPanelHeading('cloudflare-tunnels-title', 'server', 'Túneis e conectores'); ?>
+<?php $renderContentPanel('cloudflare-tunnels', 'server', 'Túneis e conectores', static function () use (
+    $cloudflareOperations, $accounts, $tunnels, $renderTunnelForm, $escape,
+    $isCurrentTab, $connectorAction, $gatewayHostname, $sectionUrl
+): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'start_connector' => 'Iniciando o conector…', 'stop_connector' => 'Parando o conector…',
         'restart_connector' => 'Reiniciando o conector…',
@@ -170,11 +172,13 @@ $connectorAction = static function (string $action, string $alias, string $label
             <?= $escape($gatewayHostname) ?> está vinculado à <a href="<?= $escape($sectionUrl('mini-apps')) ?>">publicação de Mini Apps</a>.
         </p></div>
     <?php endif; ?>
-</section>
+<?php }, classes: 'cloudflare-panel'); ?>
 
 <?php if ($accounts !== []) : ?>
-    <section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-remote-tunnels-title">
-        <?php $renderPanelHeading('cloudflare-remote-tunnels-title', 'globe', 'Túneis na Cloudflare'); ?>
+    <?php $renderContentPanel('cloudflare-remote-tunnels', 'globe', 'Túneis na Cloudflare', static function () use (
+        $cloudflareOperations, $routeUrl, $escape, $cloudflareForm,
+        $catalogRevision, $remoteTunnels, $accounts, $daemonRunning
+    ): void { ?>
         <?php $cloudflareOperations('tuneis', ['list_tunnels' => 'Consultando túneis na Cloudflare…']); ?>
         <form class="cloudflare-action-form" method="post" action="<?= $escape($routeUrl) ?>" data-portal-form
               data-portal-pending="Consultando túneis na Cloudflare…">
@@ -217,11 +221,12 @@ $connectorAction = static function (string $action, string $alias, string $label
                 </dl>
             </div>
         <?php endif; ?>
-    </section>
+    <?php }, classes: 'cloudflare-panel'); ?>
 <?php endif; ?>
 
-<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-origins-title">
-    <?php $renderPanelHeading('cloudflare-origins-title', 'layers', 'Origens autorizadas'); ?>
+<?php $renderContentPanel('cloudflare-origins', 'layers', 'Origens autorizadas', static function () use (
+    $origins, $renderOriginForm, $escape, $boundOrigins
+): void { ?>
     <details class="cloudflare-record" id="cloudflare-origin-add"<?= $origins === [] ? ' open' : '' ?>>
         <summary>Nova origem</summary>
         <?php $renderOriginForm(); ?>
@@ -236,10 +241,13 @@ $connectorAction = static function (string $action, string $alias, string $label
             <?php endif; ?>
         </details>
     <?php endforeach; ?>
-</section>
+<?php }, classes: 'cloudflare-panel'); ?>
 
-<section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-routes-title">
-    <?php $renderPanelHeading('cloudflare-routes-title', 'globe', 'Rotas externas'); ?>
+<?php $renderContentPanel('cloudflare-routes', 'globe', 'Rotas externas', static function () use (
+    $cloudflareOperations, $zonesByAlias, $cloudflareHostnameForm, $catalogRevision,
+    $availableHostnames, $tunnels, $origins, $routeUrl, $escape, $cloudflareForm, $renderOriginField,
+    $daemonRunning, $routes, $cloudflareDetails, $tunnelsByAlias, $originsByAlias
+): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'diagnose_route' => 'Testando a rota…', 'preview_route' => 'Preparando a rota…',
         'apply_route' => 'Aplicando a mudança na rota…', 'rollback_route' => 'Restaurando a rota…',
@@ -315,12 +323,13 @@ $connectorAction = static function (string $action, string $alias, string $label
             </form>
         </details>
     <?php endforeach; ?>
-</section>
+<?php }, classes: 'cloudflare-panel'); ?>
 
 <?php $routeDiagnostic = $cloudflareResults['diagnose_route']['result'] ?? []; ?>
 <?php if (!empty($routeDiagnostic['checks'])) : ?>
-    <section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-route-diagnostic-title">
-        <?php $renderPanelHeading('cloudflare-route-diagnostic-title', 'activity', 'Diagnóstico de ' . ($routeDiagnostic['hostname'] ?? '')); ?>
+    <?php $renderContentPanel(
+        'cloudflare-route-diagnostic', 'activity', 'Diagnóstico de ' . ($routeDiagnostic['hostname'] ?? ''),
+        static function () use ($routeDiagnostic, $escape, $cloudflareStateLabel): void { ?>
         <dl class="detail-list detail-list-plain" aria-live="polite">
             <?php foreach ($routeDiagnostic['checks'] as $check) : ?>
                 <div class="detail-row">
@@ -329,7 +338,7 @@ $connectorAction = static function (string $action, string $alias, string $label
                 </div>
             <?php endforeach; ?>
         </dl>
-    </section>
+    <?php }, classes: 'cloudflare-panel'); ?>
 <?php endif; ?>
 
 <?php if (($routePreview['preview_id'] ?? '') !== '') : ?>
@@ -339,8 +348,10 @@ $connectorAction = static function (string $action, string $alias, string $label
     $previewTunnel = $tunnelsByAlias[$routePreview['tunnel'] ?? ''] ?? [];
     $existingRoute = in_array($routePreview['hostname'] ?? '', $boundHostnames, true);
     ?>
-    <section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-route-preview-title">
-        <?php $renderPanelHeading('cloudflare-route-preview-title', 'check', $willRemove ? 'Prévia de retirada' : 'Prévia de publicação'); ?>
+    <?php $renderContentPanel('cloudflare-route-preview', 'check', $willRemove ? 'Prévia de retirada' : 'Prévia de publicação', static function () use (
+        $cloudflareDetails, $routePreview, $previewZone, $previewTunnel, $originsByAlias, $willRemove,
+        $existingRoute, $routeUrl, $escape, $cloudflareForm, $catalogRevision, $daemonRunning
+    ): void { ?>
         <?php $cloudflareDetails([
             'Hostname' => $routePreview['hostname'] ?? '',
             'Conta' => $previewZone['account'] ?? $previewTunnel['account'] ?? '',
@@ -373,12 +384,13 @@ $connectorAction = static function (string $action, string $alias, string $label
                 <button class="primary-button" type="submit"<?= $daemonRunning ? '' : ' disabled' ?>><?= $willRemove ? 'Retirar rota' : 'Publicar rota' ?></button>
             </footer>
         </form>
-    </section>
+    <?php }, classes: 'cloudflare-panel'); ?>
 <?php endif; ?>
 
 <?php if ($rollbackRoute !== '' && $rollbackRoute !== $lastRestoredPreview) : ?>
-    <section class="panel content-panel cloudflare-panel" aria-labelledby="cloudflare-route-rollback-title">
-        <?php $renderPanelHeading('cloudflare-route-rollback-title', 'clock', 'Restaurar mudança de rota'); ?>
+    <?php $renderContentPanel('cloudflare-route-rollback', 'clock', 'Restaurar mudança de rota', static function () use (
+        $routeUrl, $escape, $cloudflareForm, $catalogRevision, $rollbackRoute, $daemonRunning
+    ): void { ?>
         <form class="cloudflare-action-form" method="post" action="<?= $escape($routeUrl) ?>" data-portal-form>
             <?php $cloudflareForm('rollback_route', $catalogRevision); ?>
             <input type="hidden" name="preview_id" value="<?= $escape($rollbackRoute) ?>">
@@ -392,5 +404,5 @@ $connectorAction = static function (string $action, string $alias, string $label
                 <button class="primary-button secondary-button" type="submit"<?= $daemonRunning ? '' : ' disabled' ?>>Restaurar rota</button>
             </footer>
         </form>
-    </section>
+    <?php }, classes: 'cloudflare-panel'); ?>
 <?php endif; ?>

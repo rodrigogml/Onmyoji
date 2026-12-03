@@ -293,6 +293,12 @@ PORTAL_CHECK = r"""
     await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=cloudflare&tab=executavel'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-run-executable-diagnostic')", 'A aba Executável não foi aberta.');
+    if (!await evaluate(`['current', 'selection', 'install'].every(name => {
+        const header = document.querySelector('#cloudflare-executable-' + name + ' > .panel-header');
+        return header && getComputedStyle(header).borderBlockEndWidth === '2px';
+    })`)) {
+        throw new Error('Os títulos da aba Executável precisam usar a mesma linha dos painéis de cadastro.');
+    }
     if (await evaluate("document.querySelector('#portal-notifications [data-portal-notification]') !== null"
         + " || document.querySelector('#cloudflare-executavel').innerText.includes(" + JSON.stringify(binaryImpact) + ")")) {
         throw new Error('Abrir Cloudflare com um conector em execução apresentou um aviso de alteração do executável.');
@@ -614,6 +620,14 @@ PORTAL_CHECK = r"""
             const footer = panel.querySelector(':scope > footer');
             const [identifierHeading, actionsHeading] = table.tHead.rows[0].cells;
             const [identifierCell, actionsCell] = row.cells;
+            const tableBox = table.getBoundingClientRect();
+            const panelBox = panel.getBoundingClientRect();
+            const panelStyle = getComputedStyle(panel);
+            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+            const tableInsets = [
+                tableBox.left - panelBox.left - parseFloat(panelStyle.borderLeftWidth),
+                panelBox.right - tableBox.right - parseFloat(panelStyle.borderRightWidth),
+            ];
             const buttons = [...actionsCell.querySelectorAll('.catalog-row-actions .catalog-icon-button')];
             const [edit, test, remove] = buttons;
             const first = buttons[0].getBoundingClientRect();
@@ -625,7 +639,7 @@ PORTAL_CHECK = r"""
             const closeEnough = (left, right) => Math.abs(left - right) < 2;
             const center = box => (box.left + box.right) / 2;
             return {
-                framed: table.getBoundingClientRect().left > panel.getBoundingClientRect().left + 1
+                framed: tableInsets.every(inset => inset >= 0.25 * rem - 0.5 && inset <= 0.5 * rem + 0.5)
                     && document.documentElement.scrollWidth <= innerWidth,
                 separators: getComputedStyle(header).borderBottomWidth === '2px'
                     && getComputedStyle(footer).borderTopWidth === '0px'
@@ -1004,11 +1018,15 @@ PORTAL_CHECK = r"""
 
     const zoneRow = '#cloudflare-zone-record-zona-exemplo-test';
     await checkCatalogTable(zoneRow, 'zona.exemplo.test');
-    if (!await evaluate(`document.querySelector('#cloudflare-edit-account-equipe-nova')
-        && document.querySelector('#cloudflare-test-account-equipe-nova')
-        && !document.querySelector('#cloudflare-delete-account-equipe-nova')`)) {
-        throw new Error('A conta vinculada deveria oferecer apenas edição e teste.');
-    }
+    await checkCatalogTable(unverifiedAccount, 'equipe-nova');
+    await openDelete('equipe-nova');
+    await click(deleteButton('equipe-nova'));
+    await waitFor(hasNotification('error', 'A conta de teste está em uso.', deleteDialog('equipe-nova') + '[open] [data-portal-notifications]'),
+        'A exclusão da conta vinculada deveria mostrar o erro na confirmação.');
+    await click(deleteDialog('equipe-nova') + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${deleteDialog('equipe-nova')}[open]') && document.querySelector('${unverifiedAccount}')
+        && document.querySelector('${zoneRow}') && document.activeElement.id === 'cloudflare-delete-account-equipe-nova'`,
+        'A conta e a zona vinculada precisam permanecer na tabela após a recusa da exclusão.');
     await click('#cloudflare-test-zone-zona-exemplo-test');
     await waitFor(hasNotification('success', accountZoneTestResult), 'Testar a zona na lista não confirmou a leitura do DNS com a conta da zona salva.');
 
