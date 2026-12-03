@@ -33,7 +33,8 @@ def dispatch(gateway) -> None:
                     # A prioridade é decidida depois da capacidade, sob o mutex
                     # do enqueue, nunca a partir de um snapshot anterior à espera.
                     with gateway.database_lock:
-                        paused = gateway._codex_update_pending.is_set() or gateway._codex_switch_pending(gateway.app_server)
+                        paused = (gateway._login_session is not None or gateway._codex_update_pending.is_set()
+                                  or gateway._codex_switch_pending(gateway.app_server))
                         candidates = () if paused else gateway.store.candidates()
                         for destination in candidates:
                             if destination in active or gateway.store.blocked(destination):

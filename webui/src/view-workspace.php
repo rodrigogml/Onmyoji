@@ -66,13 +66,17 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/miniapps-view.php'; ?>
     <?php endif; ?>
     <?php if ($details !== []) :
-        $renderDetails = static function () use ($details, $enabled, $escape, $section): void { ?>
+        $renderDetails = static function () use ($details, $enabled, $escape, $section, $csrf, $icon): void { ?>
             <?php if ($enabled) : ?>
                 <dl class="detail-list<?= $section === 'codex' ? ' detail-list-plain' : '' ?>">
                     <?php if ($section === 'codex') : ?>
                         <div class="detail-row">
                             <dt>Conta do Codex</dt>
-                            <dd data-codex-account-email aria-live="polite">Consultando…</dd>
+                            <dd class="codex-account-details">
+                                <span data-codex-account-email aria-live="polite">Consultando…</span>
+                                <button class="primary-button secondary-button" type="button" data-codex-account-action
+                                        aria-haspopup="dialog" aria-controls="codex-account-login" hidden>Fazer login</button>
+                            </dd>
                         </div>
                     <?php endif; ?>
                     <?php foreach ($details as $entry) : ?>
@@ -82,6 +86,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
                         </div>
                     <?php endforeach; ?>
                 </dl>
+                <?php if ($section === 'codex') : ?>
+                    <?php require __DIR__ . '/view-codex-login.php'; ?>
+                <?php endif; ?>
             <?php else : ?>
                 <ul class="detail-list operation-list">
                     <?php foreach ($details as $entry) : ?>

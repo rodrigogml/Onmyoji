@@ -1519,12 +1519,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 valid = bool(pending and pending.get("phase") == "confirm"
                              and pending["generation"] == generation and pending["expires_at"] >= time.time()
                              and secrets.compare_digest(pending["token"], values[1]))
-                busy = self._reset_usage_inflight
+                logging_in = self._login_session is not None
+                busy = self._reset_usage_inflight or logging_in
                 if valid and not busy:
                     self._reset_usage_pending.pop(conversation_id, None)
                     self._reset_usage_inflight = True
             if busy:
-                reply("Já existe um resgate em andamento. Consulte /usage antes de iniciar outro.")
+                reply("Aguarde a autenticação Codex terminar." if logging_in
+                      else "Já existe um resgate em andamento. Consulte /usage antes de iniciar outro.")
                 return
             if not valid:
                 reply("Confirmação inválida ou expirada. Envie /resetusage para começar novamente.")

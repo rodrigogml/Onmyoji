@@ -1,4 +1,5 @@
 import { showPortalNotification } from './portal-notifications.js';
+import { mountCodexLogin } from './codex-login.js';
 
 const usageUrl = '/api/codex/usage';
 const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
@@ -7,6 +8,14 @@ const resetSelections = new WeakMap();
 let openCard;
 let request;
 let redeeming = false;
+let closeLogin;
+
+function refreshUsage() {
+    if (!openCard?.isConnected) return;
+    request?.abort();
+    request = undefined;
+    void readUsage(openCard);
+}
 
 function durationLabel(window) {
     const minutes = window.duration_minutes;
@@ -168,23 +177,28 @@ function mountResetDialog(card) {
                 heading.focus({ preventScroll: true });
                 showPortalNotification(outcome, { toFocus: heading });
             }
-            if (openCard?.isConnected) {
-                request?.abort();
-                request = undefined;
-                void readUsage(openCard);
-            }
+            refreshUsage();
         }
     });
 }
 
 function renderAccount(account, usage) {
     if (!account) return;
+    const state = usage?.account_status || usage?.status;
+    const action = account.parentElement.querySelector('[data-codex-account-action]');
+    action.hidden = state !== 'connected' && state !== 'signed_out';
+    action.disabled = action.hidden;
+    if (!action.hidden) {
+        action.dataset.codexAccountAction = state === 'connected' ? 'replace' : 'start';
+        action.textContent = state === 'connected' ? 'Alterar' : 'Fazer login';
+        action.setAttribute('aria-label', state === 'connected' ? 'Alterar conta do Codex' : 'Fazer login no Codex');
+    }
     const email = usage?.account_email;
     if (typeof email === 'string' && email.trim()) {
         account.textContent = email;
         return;
     }
-    switch (usage?.account_status || usage?.status) {
+    switch (state) {
         case 'signed_out': account.textContent = 'Não conectada'; break;
         case 'connected':
         case 'available':
@@ -243,7 +257,10 @@ async function readUsage(card, explicit = false) {
     const resetCredits = card.querySelector('[data-codex-reset-credits]');
     if (resetCredits) resetCredits.hidden = true;
     if (resetCount) resetCount.hidden = true;
-    if (account) account.textContent = 'Consultando…';
+    if (account) {
+        account.textContent = 'Consultando…';
+        account.parentElement.querySelector('[data-codex-account-action]').disabled = true;
+    }
     body.setAttribute('aria-busy', 'true');
     try {
         while (!signal.aborted) {
@@ -297,8 +314,12 @@ function openUsageCard() {
     if (card === openCard) return;
     request?.abort();
     request = undefined;
+    closeLogin?.();
+    closeLogin = undefined;
     openCard = card;
     if (card) {
+        const view = card.closest('[data-portal-view="codex"]');
+        if (view) closeLogin = mountCodexLogin(view, refreshUsage);
         mountResetDialog(card);
         card.querySelector('[data-codex-usage-retry]').addEventListener('click', () => { void readUsage(card, true); });
         void readUsage(card);

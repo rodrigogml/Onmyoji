@@ -18,7 +18,7 @@ from .test_telegram_gateway_async import FakeCodex, lab
     "thread/tokenUsage/updated", "thread/status/changed", "account/updated",
     "codex/event/exec_command_output_delta", "codex/event/agent_message_delta",
 ])
-def test_unused_notifications_never_bind_a_turn_or_query_persistent_state(lab, method):
+def test_notifications_outside_the_turn_never_bind_it_or_query_persistent_state(lab, method):
     gateway = lab.gateway
     active = AppServerTurn(9, "thread", threading.Event(), process_epoch="epoch")
     gateway.app_turns[active.thread_id] = active
@@ -130,5 +130,5 @@ def test_gateway_selects_only_consumed_remote_notifications(lab, monkeypatch):
     gateway._app_client()
 
     assert created == [(gateway.settings, {"notification_methods": frozenset({
-        "account/login/completed", "turn/started", "turn/completed", "item/completed",
+        "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed",
     })})]

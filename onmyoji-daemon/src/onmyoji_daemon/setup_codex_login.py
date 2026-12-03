@@ -27,7 +27,8 @@ class CodexLoginError(RuntimeError):
         self.code = code
 
 
-def _challenge(response: dict[str, object]) -> tuple[str, str]:
+def device_login_challenge(response: dict[str, object]) -> tuple[str, str]:
+    """Valida o endereço e o código que podem ser mostrados ao operador."""
     url, code = response.get("verificationUrl"), response.get("userCode")
     if (
         response.get("type") != "chatgptDeviceCode"
@@ -115,7 +116,7 @@ def login_codex(
         if not isinstance(received_id, str) or not received_id or len(received_id) > 256:
             raise ValueError("Identificador de login inválido.")
         login_id = received_id
-        url, code = _challenge(response)
+        url, code = device_login_challenge(response)
         client.wait_events(epoch, timeout=0.25)
         completed = _completion(events, epoch, login_id, 0)
         if completed is None:

@@ -141,6 +141,33 @@ def test_shared_scheduler_is_fifo_inside_each_priority_class(lab):
     assert gateway.store.candidates() == ["telegram-first", "telegram-second", "event-first", "event-second"]
 
 
+def test_shared_scheduler_keeps_turn_queued_until_codex_login_is_released(lab, monkeypatch):
+    gateway = lab.gateway
+    checked = threading.Event()
+    original = gateway.store.candidates
+
+    def candidates():
+        result = original()
+        if "9" in result:
+            checked.set()
+        return result
+
+    monkeypatch.setattr(gateway.store, "candidates", candidates)
+    session = {"state": "pending"}
+    assert gateway._reserve_device_login(session) is None
+    try:
+        submit(lab, "Mensagem durante o login")
+        assert checked.wait(3)
+        with gateway.database_lock:
+            assert gateway.database.execute("SELECT state FROM inbox_items WHERE chat_id='9'").fetchone() == ("pending",)
+        assert not any(method == "turn/start" for method, _ in lab.client.calls)
+    finally:
+        gateway._login_release(session)
+
+    turn = lab.client.wait_calls("turn/start")[0]
+    lab.client.complete(turn["threadId"])
+
+
 def test_invalid_destination_does_not_start_agent_and_disabled_rejects(lab):
     with pytest.raises(RpcError) as caught:
         lab.gateway.handle("notification.submit", event())

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings)|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -129,13 +129,14 @@ function handleWebConversations(string $root, string $path, string $method, bool
     header('Content-Type: application/json; charset=UTF-8');
     $usage = $path === '/api/codex/usage';
     $codexSettings = $path === '/api/codex/settings';
+    $codexLogin = $path === '/api/codex/login';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
-        $collection || $codexSettings || $usage => ['GET', 'POST'],
+        $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
         $fork => ['POST'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
@@ -195,7 +196,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
     }
 
-    if (!$usage && !$codexSettings && !webConversationsConfigured($root)) {
+    if (!$usage && !$codexSettings && !$codexLogin && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {

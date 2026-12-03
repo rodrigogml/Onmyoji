@@ -753,6 +753,53 @@ svg {
     padding: 0.4rem clamp(0.95rem, 1.65vw, 1.65rem) 0.85rem;
 }
 
+.detail-row .codex-account-details {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.45rem 0.8rem;
+    white-space: normal;
+}
+
+.codex-login-body {
+    padding: 0.85rem clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
+.codex-login-code {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+}
+
+.codex-login-code input {
+    width: min(100%, 14rem);
+    min-height: 2.75rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--button-radius);
+    background: var(--field);
+    color: var(--text);
+    font-family: monospace;
+    font-weight: 700;
+}
+
+.codex-login-copy-status:not(:empty) {
+    margin-top: 0.45rem;
+}
+
+.codex-login-link {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 0.8rem;
+}
+
+.codex-login-error {
+    margin: 0.65rem 0 0;
+    color: var(--red);
+}
+
 @media (prefers-reduced-motion: reduce) {
     .codex-usage-body[aria-busy="true"] .codex-usage-status::before {
         animation: none;

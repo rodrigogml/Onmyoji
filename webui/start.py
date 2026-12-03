@@ -135,7 +135,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         self.close_connection = True
         path = self.path.split("?", 1)[0]
-        gateway_path = path in {"/api/codex/usage", "/api/codex/settings"} or CONVERSATION_PATTERN.fullmatch(path)
+        gateway_path = path in {"/api/codex/usage", "/api/codex/settings", "/api/codex/login"} or CONVERSATION_PATTERN.fullmatch(path)
         if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not gateway_path:
             self.send_error(404)
             return

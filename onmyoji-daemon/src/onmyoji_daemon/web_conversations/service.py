@@ -19,6 +19,7 @@ from ..codex_cli_configuration import CodexCliConfigurationError
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..state_layout import codex_home
 from ..config_publication import write_instance_text
+from .account_login import WebCodexLogin
 from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
@@ -37,6 +38,7 @@ MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
 USAGE_PATH = "/api/codex/usage"
+CODEX_LOGIN_PATH = "/api/codex/login"
 CODEX_SETTINGS_PATH = "/api/codex/settings"
 _OPTIONS_WAIT = 0.9
 _OPTIONS_TTL = 30
@@ -56,6 +58,10 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
 RESET_ERROR_STATUS = {
     "reset_selection_stale": 409, "reset_not_eligible": 409, "reset_credit_unavailable": 409, "reset_busy": 409,
     "reset_unsupported": 503, "reset_unavailable": 503, "reset_failed": 503, "reset_uncertain": 503,
+}
+LOGIN_ERROR_STATUS = {
+    "login_unavailable": 503, "login_busy": 409, "login_runtime_busy": 409,
+    "login_updating": 409, "login_job_missing": 404,
 }
 
 
@@ -219,6 +225,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
         self.usage = WebCodexUsage(gateway)
+        self.codex_login = WebCodexLogin(gateway, self.invalidate_codex_state)
         self.codex_configuration = WebCodexConfiguration(gateway, self.invalidate_codex_state)
         self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.token = secrets.token_urlsafe(32)
@@ -406,6 +413,21 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
     def _dispatch(self, owner, path, query):
+        if path == CODEX_LOGIN_PATH:
+            if query:
+                raise ValueError
+            login = self.server.codex_login
+            if self.command == "GET":
+                return 200, login.public(owner)
+            fields = self._json()
+            action = fields.get("action")
+            if fields.keys() == {"action"} and action in ("start", "replace"):
+                return 202, login.start(owner)
+            identifier = fields.get("job")
+            if (fields.keys() == {"action", "job"} and action == "cancel"
+                    and isinstance(identifier, str) and re.fullmatch(IDENTIFIER, identifier)):
+                return 202, login.cancel(owner, identifier)
+            raise ValueError
         if path == CODEX_SETTINGS_PATH:
             if query:
                 raise ValueError
@@ -557,7 +579,7 @@ class _Handler(BaseHTTPRequestHandler):
             if (target.scheme or target.netloc or target.fragment or len(target.query) > MAX_QUERY
                     or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
-            if not self.server.conversations_enabled and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH):
+            if not self.server.conversations_enabled and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, CODEX_LOGIN_PATH):
                 self._error(404, "not_found")
                 return
             allowed = None
@@ -566,7 +588,7 @@ class _Handler(BaseHTTPRequestHandler):
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif FORK_PATH.fullmatch(target.path):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH, USAGE_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"
@@ -598,6 +620,8 @@ class _Handler(BaseHTTPRequestHandler):
         except WebConversationError as error:
             if error.code in RESET_ERROR_STATUS:
                 status, result = RESET_ERROR_STATUS[error.code], {"error": {"code": error.code, "message": str(error)}}
+            elif error.code in LOGIN_ERROR_STATUS:
+                status, result = LOGIN_ERROR_STATUS[error.code], {"error": {"code": error.code, "message": str(error)}}
             else:
                 status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
                 if error.code == "revision_conflict":
@@ -726,6 +750,7 @@ class WebConversationsServer:
                     pass
             finally:
                 self.server.codex_configuration.updates.close()
+                self.server.codex_login.close()
                 if self.thread.ident is not None:
                     self.server.shutdown()
                     self.thread.join(timeout=2)

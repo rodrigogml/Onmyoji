@@ -189,6 +189,8 @@ class WebCodexConfiguration:
         if previous == executable:
             yield
             return
+        if getattr(self.gateway, "_login_session", None) is not None:
+            raise CodexCliConfigurationError("configuration_busy", "Aguarde a autorização do Codex terminar.")
         client_lock = self.gateway._client_start_lock
         if not client_lock.acquire(blocking=False):
             raise CodexCliConfigurationError("configuration_busy", "Aguarde a operação atual do Codex terminar.")

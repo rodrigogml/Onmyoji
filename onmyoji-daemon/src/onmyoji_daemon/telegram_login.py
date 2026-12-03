@@ -46,6 +46,33 @@ class TelegramLogin:
             self.workers_changed.notify_all()
         return True
 
+    def _reserve_device_login(self, session: dict[str, Any]) -> str | None:
+        """Exclui outra autenticação ou execução antes de reservar a conta."""
+        if not self.settings.app_server_enabled or self.stop_event.is_set():
+            return "login_unavailable"
+        with self.database_lock:
+            if not self._login_lock.acquire(blocking=False):
+                return "login_busy"
+            try:
+                if self._codex_update_pending.is_set():
+                    return "login_updating"
+                if self._login_session is not None:
+                    return "login_busy"
+                with self.app_server_lock:
+                    client = self.app_server
+                    busy = bool(self.app_turns or any(not slot.done.is_set() for slot in self._slots.values()))
+                if self._codex_switch_pending(client):
+                    return "login_updating"
+                if busy or self._has_uncertain_runtime() or self.related_work.has_pending(str(getattr(client, "process_epoch", ""))):
+                    return "login_runtime_busy"
+                with self._reset_usage_lock:
+                    if self._reset_usage_inflight:
+                        return "login_runtime_busy"
+                    self._login_session = session
+                return None
+            finally:
+                self._login_lock.release()
+
     def _login_event(self, method: str, params: dict[str, Any],
                      event: dict[str, Any] | None = None) -> None:
         if method not in {"account/login/completed", "transport/lost"}:
@@ -56,6 +83,9 @@ class TelegramLogin:
                 return
             epoch = str((event or {}).get("process_epoch") or "")
             if session.get("epoch") and epoch != session["epoch"]:
+                return
+            if (observer := session.get("observer")) is not None:
+                observer(method, params, epoch)
                 return
             if method == "transport/lost":
                 if not session.get("epoch"):
@@ -280,6 +310,9 @@ class TelegramLogin:
             if not session:
                 self._login_reply(conversation, "Não há autenticação Codex em andamento.")
                 return
+            if session.get("observer") is not None:
+                self._login_reply(conversation, "A autenticação foi iniciada no painel. Use o painel para cancelá-la.")
+                return
             login_id = session.get("login_id")
             if not isinstance(login_id, str) or session["state"] in {"starting", "publishing"}:
                 self._login_reply(conversation, "A autenticação ainda está iniciando. Abra /login e escolha Cancelar login após receber o código.")
@@ -302,24 +335,15 @@ class TelegramLogin:
             self._diagnostic("codex_login.cancelled")
 
     def _login_start(self, conversation: str) -> None:
-        if not self.settings.app_server_enabled:
-            self._login_reply(conversation, "O login remoto exige o Codex App Server habilitado no setup do daemon.")
+        session: dict[str, Any] = {"state": "starting", "conversation": conversation, "epoch": None, "login_id": None}
+        if reason := self._reserve_device_login(session):
+            self._login_reply(conversation, {
+                "login_unavailable": "O login remoto exige o Codex App Server habilitado no setup do daemon.",
+                "login_updating": "Aguarde a atualização do Codex para iniciar o login.",
+                "login_busy": "Já existe uma autenticação Codex em andamento. Abra /login para consultar ou cancelar.",
+                "login_runtime_busy": "Há execuções ou operações pendentes no Codex. Conclua ou reconcilie essas operações antes de trocar a conta.",
+            }[reason])
             return
-        with self._login_lock:
-            if self._codex_update_pending.is_set():
-                self._login_reply(conversation, "Aguarde a atualização do Codex para iniciar o login.")
-                return
-            if self._login_session is not None:
-                self._login_reply(conversation, "Já existe uma autenticação Codex em andamento. Abra /login para consultar ou cancelar.")
-                return
-            with self.app_server_lock:
-                busy = bool(self.app_turns or any(not slot.done.is_set() for slot in self._slots.values()))
-                client = self.app_server
-            if busy or self._has_uncertain_runtime() or self.related_work.has_pending(str(getattr(client, "process_epoch", ""))):
-                self._login_reply(conversation, "Há execuções ou operações pendentes no Codex. Conclua ou reconcilie essas operações antes de trocar a conta.")
-                return
-            session: dict[str, Any] = {"state": "starting", "conversation": conversation, "epoch": None, "login_id": None}
-            self._login_session = session
         try:
             client = self._app_client()
             with self._login_lock:
