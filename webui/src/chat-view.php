@@ -250,7 +250,7 @@ if ($chatLive ?? false) : ?>
                         <div class="chat-message-actions" role="group" aria-label="Ações da resposta">
                             <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar resposta" title="Copiar resposta"><?= $chatIcon('copy') ?></button>
                             <button class="chat-message-action" type="button" data-chat-message-action="read" aria-label="Ler resposta em voz alta" title="Ler resposta em voz alta"><?= $chatIcon('speaker') ?></button>
-                            <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $icon('git') ?></button>
+                            <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $icon('fork') ?></button>
                         </div>
                         <p class="chat-feedback chat-fork-feedback" data-chat-fork-status role="status"></p>
                     <?php endif; ?>

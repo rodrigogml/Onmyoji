@@ -1471,6 +1471,12 @@ UPDATE_GUIDE_CHECK = r"""
     await evaluate(`document.querySelector('#update-local-changes-review-trigger').click()`);
     await waitFor("document.querySelector('#update-local-changes-review[open] [data-update-local-path]')",
         'A revisão de alterações locais não permaneceu independente.');
+    if (!await evaluate(`(() => {
+        const logo = '.panel-header > svg[aria-hidden="true"] > path[fill="#f03c2e"]';
+        const panel = document.querySelector('#update-local-changes-panel > ' + logo);
+        const review = document.querySelector('#update-local-changes-review[open] > ' + logo);
+        return panel && review && panel.getAttribute('d') === review.getAttribute('d');
+    })()`)) throw Error('O painel e a revisão de alterações locais devem usar a logomarca do Git.');
     const checkReviewDialog = async selector => {
         if (!await evaluate(`(() => {
             const modal = document.querySelector(${JSON.stringify(selector)});
