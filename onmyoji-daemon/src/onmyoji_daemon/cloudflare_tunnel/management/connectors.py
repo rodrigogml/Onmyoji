@@ -70,6 +70,31 @@ class Connectors:
             self.stop(tunnel)
         self.wake.set()
 
+    def repair_snapshot(self, tunnel: str, identifier: str) -> tuple[Connector | None, TunnelProcess | None] | None:
+        """Obtém a referência do conector supervisionado, sem procurar processos pelo PID."""
+        with self.lock:
+            if not self.activated.is_set() or self.stopped.is_set() or self.registered_ready.get(tunnel) != identifier:
+                return None
+            item = self.workers.get(tunnel)
+            return (item, item.process if item else None)
+
+    def restart_registered(self, tunnel: str, identifier: str, snapshot: tuple[Connector | None, TunnelProcess | None]) -> None:
+        """Reinicia apenas o conector diagnosticado, mesmo que seu PID já tenha sido reutilizado."""
+        with self.lock:
+            current = self.repair_snapshot(tunnel, identifier)
+            if current is None:
+                raise TunnelError("stale_repair", "O conector deixou de ser elegível para a correção. Execute o diagnóstico novamente.")
+            observed = self.status(tunnel)
+            if observed["connected"] and not observed["restart_pending"] and not observed["last_error"]:
+                return
+            if any(previous is not live for previous, live in zip(snapshot, current, strict=True)):
+                raise TunnelError("stale_repair", "O conector mudou depois do diagnóstico. Execute o diagnóstico novamente.")
+            _item, process = current
+            if process is not None:
+                process.stop()
+            self.workers.pop(tunnel, None)
+        self.wake.set()
+
     def _monitor(self) -> None:
         parent = os.environ.get("ONMYOJI_SUPERVISOR_PID", "")
         while not self.stopped.is_set():

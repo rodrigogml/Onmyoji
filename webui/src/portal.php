@@ -28,6 +28,7 @@ function portalPublicationFragments(string $section, string $action): array
     return ['cloudflare-notice', ...match ($action) {
         'diagnose_executable' => ['cloudflare-executable-diagnostic'],
         'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
+        'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', 'cloudflare-tunnels', 'cloudflare-tunnel-editors'],
         'inspect_binary', 'use_binary', 'install_binary', 'rollback_binary' => [
             'cloudflare-executable-current', 'cloudflare-executable-selection', 'cloudflare-executable-install',
         ],

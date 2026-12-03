@@ -168,7 +168,7 @@ elif action == 'register_tunnel':
     catalog['tunnels'] = [*tunnels, tunnel]
     write_catalog()
     result = {'registered': True, 'alias': tunnel['alias'], 'hostname': hostname}
-elif action in {'update_tunnel', 'set_tunnel_active', 'test_registered_tunnel', 'delete_registered_tunnel'}:
+elif action in {'update_tunnel', 'set_tunnel_active', 'test_registered_tunnel', 'repair_registered_tunnel', 'delete_registered_tunnel'}:
     assert data['revision'] == revision and data['alias'] == 'painel-hospedagem-exemplo-test'
     assert any(tunnel['alias'] == data['alias'] for tunnel in tunnels)
     if action == 'test_registered_tunnel':
@@ -180,8 +180,10 @@ elif action in {'update_tunnel', 'set_tunnel_active', 'test_registered_tunnel', 
         if action == 'update_tunnel':
             assert data['hostname_label'] == 'painel-equipe' and data['zone'] == 'zona-tuneis'
             assert data['destination_type'] == 'forward' and data['destination_url'] == 'http://nova-origem.exemplo.test:9090'
+        if action == 'repair_registered_tunnel':
+            assert data.keys() == {'alias', 'revision', 'confirm', 'repair_id'} and data['repair_id'] == 'c' * 32
     operation = {'update_tunnel': '2', 'set_tunnel_active': '3' if data.get('active') else '4',
-                 'test_registered_tunnel': '5', 'delete_registered_tunnel': '6'}[action] * 32
+                 'test_registered_tunnel': '5', 'delete_registered_tunnel': '6', 'repair_registered_tunnel': '7'}[action] * 32
     tunnel_operation_file.write_text(json.dumps({'operation_id': operation, 'action': action, 'params': data}), encoding='utf-8')
     result = {'operation_id': operation, 'state': 'queued', 'progress': 'Operação de túnel em andamento'}
 elif action == 'management_operation_status':
@@ -196,13 +198,22 @@ elif action == 'management_operation_status':
             tunnel_operation_file.write_text(json.dumps(operation), encoding='utf-8')
             result = {'operation_id': data['operation_id'], 'state': 'running', 'progress': 'Verificando a origem e o DNS'}
         else:
-            result['result'] = {'alias': tunnel['alias'], 'hostname': tunnel['hostname'], 'checks': [
+            result['result'] = {'alias': tunnel['alias'], 'hostname': tunnel['hostname'], 'revision': revision, 'checks': [
                 {'label': 'Origem HTTP(S)', 'state': 'ok', 'detail': 'A origem de teste respondeu.'},
                 {'label': 'Ingress e DNS', 'state': 'ok', 'detail': 'Ingress e CNAME confirmados.'},
-                {'label': 'HTTPS público', 'state': 'pending', 'detail': 'Aguardando HTTPS público.'},
+                {'label': 'HTTPS público', 'state': 'pending', 'detail': 'Aguardando HTTPS público.',
+                 'repairs': [{'repair_id': 'c' * 32, 'label': 'Reiniciar conector',
+                              'detail': 'Reinicia apenas o conector do hostname selecionado.'}]},
             ]}
             tunnel.update(operational_state='degraded', operational_error='A origem de teste está instável.')
             catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
+    elif operation['action'] == 'repair_registered_tunnel':
+        tunnel.update(operational_state='active')
+        tunnel.pop('operational_error', None)
+        write_catalog()
+        result['result'] = {'alias': tunnel['alias'], 'hostname': tunnel['hostname'], 'revision': catalog['revision'], 'checks': [
+            {'label': 'HTTPS público', 'state': 'ok', 'detail': 'HTTPS confirmado após reiniciar o conector.'},
+        ]}
     else:
         if operation['action'] == 'update_tunnel':
             zone = next(zone for zone in route_zones if zone['alias'] == params['zone'])
@@ -363,11 +374,11 @@ PORTAL_CHECK = r"""
                 .map(name => fields.get(name)));
         }
         if (['cloudflare:update_tunnel', 'cloudflare:set_tunnel_active', 'cloudflare:test_registered_tunnel',
-            'cloudflare:delete_registered_tunnel'].includes(action)) {
-            tunnelActions.push([action, ...['revision', 'alias', 'confirm', 'active', 'hostname_label', 'zone', 'destination_type', 'destination_url']
+            'cloudflare:delete_registered_tunnel', 'cloudflare:repair_registered_tunnel'].includes(action)) {
+            tunnelActions.push([action, ...['revision', 'alias', 'confirm', 'active', 'hostname_label', 'zone', 'destination_type', 'destination_url', 'repair_id']
                 .map(name => fields.get(name))]);
         }
-        if (action === 'cloudflare:operation_status' && /^[2-6]{32}$/.test(fields.get('operation_id') ?? '')) {
+        if (action === 'cloudflare:operation_status' && /^[2-7]{32}$/.test(fields.get('operation_id') ?? '')) {
             tunnelPolls.push(fields.get('operation_id'));
         }
     });
@@ -1440,6 +1451,9 @@ PORTAL_CHECK = r"""
     const activationDialog = '#cloudflare-activate-tunnel-dialog-' + tunnelAlias;
     const testTunnelDialog = '#cloudflare-registered-tunnel-diagnostic-dialog';
     const diagnosticFragment = '#cloudflare-registered-tunnel-diagnostic';
+    const repairTrigger = diagnosticFragment + ' [data-cloudflare-registered-tunnel-test-result]:not([hidden]) button[data-portal-show-dialog]';
+    const repairToken = 'c'.repeat(32);
+    const repairDialog = '#cloudflare-tunnel-repair-' + repairToken;
     const deleteTunnelDialog = '#cloudflare-delete-tunnel-dialog-' + tunnelAlias;
     const tunnelRevision = () => evaluate(`document.querySelector('${editTunnelForm}').elements.revision.value`);
     const tunnelStatus = (active, health) => `document.querySelector('${activeSwitch}[role=switch][aria-checked=${active}]')
@@ -1448,13 +1462,19 @@ PORTAL_CHECK = r"""
         await click(trigger);
         await waitFor(`document.querySelector('${dialog}[open]')`, 'A ação de túnel não abriu o diálogo esperado: ' + dialog);
     };
-    if (!await evaluate(`${tunnelStatus(false, 'pending')}
-        && ['${editTunnel}', '${testTunnel}', '${deleteTunnel}'].every(selector => {
-            const button = document.querySelector('${forwardRow} .catalog-row-actions ' + selector);
-            return button?.querySelector('svg') && button.getAttribute('aria-label').includes('painel.hospedagem.exemplo.test');
-        })`)) {
-        throw new Error('A linha do túnel não apresentou o status e os três botões de ação.');
+    if (!await evaluate(`${tunnelStatus(false, 'pending')} && (() => {
+        const row = document.querySelector('${forwardRow}');
+        const buttons = [...row.querySelectorAll('.catalog-row-actions button')];
+        const controls = ['${editTunnel}', '${testTunnel}', '${activeSwitch}', '${deleteTunnel}'];
+        return !row.cells[1].querySelector('button') && buttons.length === controls.length
+            && buttons.every((button, index) => button.matches(controls[index])
+                && button.getAttribute('aria-label').includes('painel.hospedagem.exemplo.test'))
+            && buttons[2].classList.contains('catalog-icon-button') && !buttons[2].textContent.trim()
+            && row.querySelector('${activeSwitch} .cloudflare-tunnel-switch-track');
+    })()`)) {
+        throw new Error('Status deve mostrar só a saúde. O switch deve estar entre Testar e Excluir, sem texto.');
     }
+    const inactiveSwitchColor = await evaluate(`getComputedStyle(document.querySelector('${activeSwitch}')).color`);
     await openRegisteredTunnelDialog(editTunnel, editTunnelDialog);
     if (!await evaluate(`(() => {
         const form = document.querySelector('${editTunnelForm}');
@@ -1490,6 +1510,9 @@ PORTAL_CHECK = r"""
         && document.querySelector('${tunnelHealth}').textContent.includes('Conectado')`,
         'Confirmar a ativação não mudou o switch e a saúde operacional.');
     await waitFor(hasNotification('success', 'Túnel marcado como ativo.'), 'A ativação do túnel não foi confirmada.');
+    if (await evaluate(`getComputedStyle(document.querySelector('${activeSwitch}')).color`) === inactiveSwitchColor) {
+        throw new Error('O ícone de ativação conservou a cor do estado inativo.');
+    }
 
     const checkRevision = await tunnelRevision();
     await evaluate(`window.originalTunnelRow = document.querySelector('${forwardRow}');
@@ -1510,7 +1533,7 @@ PORTAL_CHECK = r"""
     if (!await evaluate(`${tunnelStatus(true, 'active')} && originalTunnelTestDialog.open && originalTunnelHealth.isConnected`)) {
         throw new Error('A consulta periódica alterou o status ou fechou o diálogo durante o diagnóstico.');
     }
-    await click(testTunnelDialog + ' [data-portal-close-dialog]');
+    await click(testTunnelDialog + ' > .form-footer > [data-portal-close-dialog]');
     await waitFor(`!document.querySelector('${testTunnelDialog}[open]') && document.activeElement.id === '${testTunnel.slice(1)}'`,
         'Fechar o diagnóstico não devolveu o foco ao botão da linha.');
     await evaluate('testRefreshTunnelHealth()');
@@ -1522,6 +1545,40 @@ PORTAL_CHECK = r"""
         && document.activeElement.id === '${testTunnel.slice(1)}'`)) {
         throw new Error('A consulta periódica não atualizou somente a saúde do túnel preservando a página, a linha e o foco.');
     }
+
+    const repeatedCheckRevision = await tunnelRevision();
+    await openRegisteredTunnelDialog(testTunnel, testTunnelDialog);
+    await waitFor(`document.querySelector('${repairTrigger}:enabled')`, 'O diagnóstico não ofereceu a correção do conector.');
+    await openRegisteredTunnelDialog(repairTrigger, repairDialog);
+    if (!await evaluate(`document.querySelector('${repairDialog}[open]').textContent.includes('Reinicia apenas o conector')`)) {
+        throw new Error('A confirmação de correção não explicou qual recurso será alterado.');
+    }
+    await click(repairDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${repairDialog}[open]') && document.querySelector('${testTunnelDialog}[open]')`,
+        'Cancelar a correção fechou o diagnóstico.');
+    if (tunnelActions.some(([action]) => action === 'cloudflare:repair_registered_tunnel')) {
+        throw new Error('A correção foi enviada sem confirmação.');
+    }
+    await openRegisteredTunnelDialog(repairTrigger, repairDialog);
+    const repairRevision = await tunnelRevision();
+    await click(repairDialog + ' button[type=submit]');
+    try {
+        await waitFor(`originalTunnelTestDialog.open && !document.querySelector('${repairDialog}[open]')
+            && document.querySelector('${diagnosticFragment}').textContent.includes('HTTPS confirmado após reiniciar o conector.')
+            && !document.querySelector('${repairTrigger}') && ${tunnelStatus(true, 'active')}
+            && window.testPageInstance === 'portal'`, 'A correção não atualizou o diagnóstico e a saúde da tabela por AJAX.');
+    } catch (error) {
+        const state = await evaluate(`({
+            diagnostic: document.querySelector('${diagnosticFragment}')?.innerText,
+            health: document.querySelector('${tunnelHealth}')?.innerText,
+            dialogs: [...document.querySelectorAll('dialog[open]')].map(dialog => dialog.id),
+            notifications: [...document.querySelectorAll('[data-portal-notification]')].map(notice => notice.textContent.trim()),
+        })`);
+        throw new Error(error.message + ' ' + JSON.stringify({state, tunnelActions, tunnelPolls}));
+    }
+    await click(testTunnelDialog + ' > .form-footer > [data-portal-close-dialog]');
+    await waitFor(`!originalTunnelTestDialog.open && document.activeElement.id === '${testTunnel.slice(1)}'`,
+        'O diagnóstico atualizado não devolveu o foco ao novo botão da linha.');
 
     const deactivateRevision = await tunnelRevision();
     await click(activeSwitch);
@@ -1537,7 +1594,7 @@ PORTAL_CHECK = r"""
     await click(deleteTunnelDialog + ' [data-portal-close-dialog]');
     await waitFor(`!document.querySelector('${deleteTunnelDialog}[open]') && document.querySelector('${forwardRow}')`,
         'Cancelar a exclusão alterou a lista de túneis.');
-    if (tunnelActions.length !== 4) throw new Error('A exclusão foi enviada sem confirmação.');
+    if (tunnelActions.length !== 6) throw new Error('A exclusão foi enviada sem confirmação.');
     await openRegisteredTunnelDialog(deleteTunnel, deleteTunnelDialog);
     const removeRevision = await tunnelRevision();
     await click(deleteTunnelDialog + ' button[type=submit]');
@@ -1547,12 +1604,14 @@ PORTAL_CHECK = r"""
     await waitFor(hasNotification('success', 'Túnel excluído.'), 'A exclusão do túnel não foi confirmada.');
 
     if (JSON.stringify(tunnelActions) !== JSON.stringify([
-        ['cloudflare:update_tunnel', editRevision, tunnelAlias, '1', null, 'painel-equipe', 'zona-tuneis', 'forward', changedOrigin],
-        ['cloudflare:set_tunnel_active', activateRevision, tunnelAlias, '1', '1', null, null, null, null],
-        ['cloudflare:test_registered_tunnel', checkRevision, tunnelAlias, null, null, null, null, null, null],
-        ['cloudflare:set_tunnel_active', deactivateRevision, tunnelAlias, '1', '0', null, null, null, null],
-        ['cloudflare:delete_registered_tunnel', removeRevision, tunnelAlias, '1', null, null, null, null, null],
-    ]) || tunnelPolls.join() !== ['2', '3', '5', '5', '4', '6'].map(digit => digit.repeat(32)).join()) {
+        ['cloudflare:update_tunnel', editRevision, tunnelAlias, '1', null, 'painel-equipe', 'zona-tuneis', 'forward', changedOrigin, null],
+        ['cloudflare:set_tunnel_active', activateRevision, tunnelAlias, '1', '1', null, null, null, null, null],
+        ['cloudflare:test_registered_tunnel', checkRevision, tunnelAlias, null, null, null, null, null, null, null],
+        ['cloudflare:test_registered_tunnel', repeatedCheckRevision, tunnelAlias, null, null, null, null, null, null, null],
+        ['cloudflare:repair_registered_tunnel', repairRevision, tunnelAlias, '1', null, null, null, null, null, repairToken],
+        ['cloudflare:set_tunnel_active', deactivateRevision, tunnelAlias, '1', '0', null, null, null, null, null],
+        ['cloudflare:delete_registered_tunnel', removeRevision, tunnelAlias, '1', null, null, null, null, null, null],
+    ]) || tunnelPolls.join() !== ['2', '3', '5', '5', '5', '5', '7', '4', '6'].map(digit => digit.repeat(32)).join()) {
         throw new Error('As ações de túnel não enviaram confirmação, revisão e consultas da operação como esperado.');
     }
 

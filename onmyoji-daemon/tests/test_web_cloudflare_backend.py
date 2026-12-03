@@ -304,6 +304,8 @@ def test_prepare_tunnel_update_can_change_account_only_before_a_remote_tunnel_is
     ("delete_registered_tunnel", "delete-registered-tunnel", {"alias": "apps-example-com", "revision": 2, "confirm": True}),
     ("test_registered_tunnel", "test-registered-tunnel", {"alias": "apps-example-com"}),
     ("test_registered_tunnel", "test-registered-tunnel", {"alias": "apps-example-com", "revision": 2}),
+    ("repair_registered_tunnel", "repair-registered-tunnel", {"alias": "apps-example-com", "revision": 2,
+                                                               "repair_id": "c" * 32, "confirm": True}),
 ])
 def test_web_dispatches_registered_tunnel_actions_to_the_daemon(zone_setup, monkeypatch, action, method, payload):
     setup, _ = zone_setup
@@ -327,6 +329,9 @@ def test_web_dispatches_registered_tunnel_actions_to_the_daemon(zone_setup, monk
     ("set_tunnel_active", {"active": "false", "revision": 2, "confirm": True}, "invalid_arguments"),
     ("test_registered_tunnel", {"revision": True}, "invalid_arguments"),
     ("test_registered_tunnel", {"alias": "invalid/alias"}, "invalid_alias"),
+    ("repair_registered_tunnel", {"revision": 2, "repair_id": "c" * 32}, "confirmation_required"),
+    ("repair_registered_tunnel", {"revision": 2, "repair_id": "forged", "confirm": True}, "invalid_repair"),
+    ("repair_registered_tunnel", {"revision": 2, "repair_id": True, "confirm": True}, "invalid_repair"),
 ])
 def test_web_refuses_invalid_tunnel_operations_before_asking_the_daemon(zone_setup, monkeypatch, action, values, code):
     setup, _ = zone_setup

@@ -47,7 +47,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
         'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'register_tunnel',
-        'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel', 'test_registered_tunnel',
+        'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel', 'test_registered_tunnel', 'repair_registered_tunnel',
         'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
@@ -81,6 +81,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'update_tunnel' => ['alias', ...$tunnelDefinition],
         'set_tunnel_active' => ['revision', 'alias', 'active'],
         'delete_registered_tunnel', 'test_registered_tunnel' => ['revision', 'alias'],
+        'repair_registered_tunnel' => ['revision', 'alias', 'repair_id'],
         'diagnose_access' => ['account', 'zone'],
         'diagnose_route' => ['hostname'],
         'list_tunnels' => ['account'],
@@ -145,6 +146,9 @@ function submitCloudflare(string $root, string $section, string $action, array $
             throw new RuntimeException('Informe se o túnel deve ficar ativo ou inativo.');
         }
         $input['active'] = $input['active'] === '1';
+    }
+    if ($action === 'repair_registered_tunnel' && !preg_match('/\A[a-f0-9]{32}\z/', $input['repair_id'])) {
+        throw new RuntimeException('Faça um novo diagnóstico e selecione uma correção disponível.');
     }
 
     $results ??= [];
@@ -248,6 +252,15 @@ function submitCloudflare(string $root, string $section, string $action, array $
     } elseif ($action === 'operation_status' && isset($results[$resultKey]['requested_preview_id'])) {
         $response['requested_preview_id'] = $results[$resultKey]['requested_preview_id'];
     }
+    if (in_array($resultKey, ['test_registered_tunnel', 'repair_registered_tunnel'], true)) {
+        $response['requested_tunnel_alias'] = $input['alias'] ?? ($results[$resultKey]['requested_tunnel_alias'] ?? '');
+        if ($action === 'test_registered_tunnel') {
+            unset($results['repair_registered_tunnel']);
+        }
+        if ($resultKey === 'repair_registered_tunnel') {
+            $response['requested_repair_id'] = $input['repair_id'] ?? ($results[$resultKey]['requested_repair_id'] ?? '');
+        }
+    }
     $identifier = $response['operation_id'] ?? null;
     if (is_string($identifier)) {
         $results['_operations'] ??= [];
@@ -256,6 +269,12 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
     if ($action !== 'operation_status' || ($results[$resultKey]['operation_id'] ?? null) === $identifier) {
         $results[$resultKey] = $response;
+        if ($resultKey === 'repair_registered_tunnel' && ($response['state'] ?? null) === 'succeeded'
+            && ($response['result']['alias'] ?? null) === $response['requested_tunnel_alias']) {
+            $results['test_registered_tunnel'] = [
+                'state' => 'succeeded', 'result' => $response['result'], 'requested_tunnel_alias' => $response['requested_tunnel_alias'],
+            ];
+        }
     }
     if ($action === 'operation_status') {
         $state = $response['state'] ?? '';
@@ -284,6 +303,12 @@ function cloudflareCompletion(string $action, array $result): array
     if ($action === 'import_gateway' && ($result['imported'] ?? true) === false) {
         return ['kind' => 'info', 'text' => 'A publicação atual já está cadastrada no catálogo Cloudflare.'];
     }
+    if ($action === 'repair_registered_tunnel') {
+        $reason = $result['followup_error'] ?? null;
+        if (is_string($reason) && $reason !== '' && strlen($reason) <= 800 && !preg_match('/[\x00-\x1f\x7f]/', $reason)) {
+            return ['kind' => 'warning', 'text' => 'O diagnóstico encontrou outra pendência após a correção. ' . $reason];
+        }
+    }
     $version = $result['version'] ?? '';
     $binary = is_string($version) && $version !== '' ? 'cloudflared ' . $version : 'cloudflared';
     $text = match ($action) {
@@ -291,6 +316,7 @@ function cloudflareCompletion(string $action, array $result): array
         'inspect_binary' => 'Verificação do executável concluída.',
         'diagnose_executable' => '',
         'test_registered_tunnel' => '',
+        'repair_registered_tunnel' => 'Verificação após a correção concluída.',
         'diagnose' => 'Diagnóstico concluído.',
         'install_binary' => $binary . ' instalado e selecionado.',
         'use_binary' => $binary . ' selecionado.',

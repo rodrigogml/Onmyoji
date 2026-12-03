@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import threading
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,9 +32,10 @@ ACTIONS = {
     "set-registered-tunnel-active": {"alias", "revision", "confirm", "active"},
     "delete-registered-tunnel": {"alias", "revision", "confirm"},
     "test-registered-tunnel": {"alias", "revision", "confirm"},
+    "repair-registered-tunnel": {"alias", "revision", "repair_id", "confirm"},
 }
 
-REGISTERED_MUTATIONS = {"update-registered-tunnel", "set-registered-tunnel-active", "delete-registered-tunnel"}
+REGISTERED_MUTATIONS = {"update-registered-tunnel", "set-registered-tunnel-active", "delete-registered-tunnel", "repair-registered-tunnel"}
 
 
 class CloudflareManagementService:
@@ -252,6 +254,11 @@ class CloudflareManagementService:
                     raise TunnelError("invalid_arguments", "Informe se o túnel deve ficar ativo.")
                 if action == "test-registered-tunnel":
                     return self.operations.start(action, lambda progress: self.registered.test(key, revision, progress))
+                if action == "repair-registered-tunnel":
+                    repair_id = field(params, "repair_id", 32)
+                    if not re.fullmatch(r"[a-f0-9]{32}", repair_id):
+                        raise TunnelError("invalid_repair", "Selecione uma correção oferecida por um diagnóstico recente.")
+                    return self.operations.start(action, lambda progress: self.registered.repair(key, revision, repair_id, progress))
                 return self.operations.start(action, lambda progress: self.registered.change(action, key, params, progress))
             tunnel = alias(params, "tunnel")
             return self.operations.start(action, lambda progress: self._change_connector(action, tunnel, progress))

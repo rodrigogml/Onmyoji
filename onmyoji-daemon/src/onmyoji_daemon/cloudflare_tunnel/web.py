@@ -50,6 +50,7 @@ REGISTERED_TUNNEL_ACTIONS = {
     "set_tunnel_active": ("set-registered-tunnel-active", ("alias", "revision", "active", "confirm")),
     "delete_registered_tunnel": ("delete-registered-tunnel", ("alias", "revision", "confirm")),
     "test_registered_tunnel": ("test-registered-tunnel", ("alias", "revision")),
+    "repair_registered_tunnel": ("repair-registered-tunnel", ("alias", "revision", "repair_id", "confirm")),
 }
 MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
@@ -710,6 +711,10 @@ class CloudflareWebSetup:
                     raise TunnelError("invalid_arguments", "Atualize a aba antes de executar esta ação sobre o túnel.")
             if action == "set_tunnel_active" and type(payload.get("active")) is not bool:
                 raise TunnelError("invalid_arguments", "Informe se o túnel deve ficar ativo ou inativo.")
+            if action == "repair_registered_tunnel":
+                repair_id = payload.get("repair_id")
+                if not isinstance(repair_id, str) or not ID.fullmatch(repair_id):
+                    raise TunnelError("invalid_repair", "Faça um novo diagnóstico e selecione uma correção disponível.")
         if action == "preview_route" and "route_action" in params:
             params["action"] = params.pop("route_action")
         try:

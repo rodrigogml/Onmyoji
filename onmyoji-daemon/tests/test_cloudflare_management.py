@@ -43,6 +43,7 @@ class Cloudflare:
         self.add_dns_then_timeout = False
         self.add_ingress_then_timeout = False
         self.refuse_tunnel_delete = False
+        self.null_tunnel_details = set()
         self.calls = []
         monkeypatch.setattr(ManagementCloudflareClient, "_call", lambda client, *args, **kwargs: self.request(client.token, *args, **kwargs))
 
@@ -66,9 +67,12 @@ class Cloudflare:
                 if self.add_dns_then_timeout:
                     raise TunnelError("cloudflare_unavailable", "Cloudflare não informou o resultado.")
                 return deepcopy(record)
-            assert method == "DELETE" and len(pieces) == 4
+            assert method in {"DELETE", "PATCH"} and len(pieces) == 4
             identifier = pieces[3]
             [(key, _)] = [(key, record) for key, record in self.dns.items() if record["id"] == identifier]
+            if method == "PATCH":
+                self.dns[key].update(body)
+                return deepcopy(self.dns[key])
             self.dns.pop(key)
             return {"id": identifier}
         assert token == "fake-tunnel-token"
@@ -84,6 +88,8 @@ class Cloudflare:
                     and (not query.get("name") or item["name"] == query["name"][0])]
         identifier = pieces[3]
         if len(pieces) == 4:
+            if method == "GET" and identifier in self.null_tunnel_details:
+                return None
             if method == "DELETE":
                 if self.refuse_tunnel_delete:
                     raise TunnelError("remote_connections_active", "Ainda há conexões no túnel remoto.")
@@ -382,6 +388,148 @@ def test_registered_check_advances_reconciliation_after_detecting_changed_ingres
     assert checks["Ingress Cloudflare"]["error_code"] == "ingress_conflict"
     assert service.registered.observed[key].next_attempt < scheduled
     assert remote.configurations[identifier]["ingress"][0]["service"] == "http://elsewhere.example.com"
+
+
+def _finding(diagnostic, label):
+    return next(check for check in diagnostic["checks"] if check["label"] == label)
+
+
+def _accept_repair(service, diagnostic, label, *, expected="succeeded"):
+    [action] = _finding(diagnostic, label)["repairs"]
+    return operation(service, "repair-registered-tunnel", alias=diagnostic["alias"], revision=diagnostic["revision"],
+                     repair_id=action["repair_id"], confirm=True, expected=expected)
+
+
+def test_registered_diagnostic_repair_confirmed_ingress_keeps_remote_scope_and_one_use(available_connector):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service)
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    [identifier] = remote.tunnels
+    config = remote.configurations[identifier]
+    config["ingress"][0]["service"] = "http://another.example.com"
+    config["ingress"][-1]["originRequest"] = {}
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+    [action] = _finding(diagnostic, "Ingress Cloudflare")["repairs"]
+
+    with pytest.raises(TunnelError, match="Confirme"):
+        rpc(service, "repair-registered-tunnel", alias=tunnel["alias"], revision=diagnostic["revision"], repair_id=action["repair_id"])
+    result = _accept_repair(service, diagnostic, "Ingress Cloudflare")
+
+    assert _finding(result, "Ingress Cloudflare")["state"] == "ok"
+    assert remote.configurations[identifier]["ingress"][0]["service"] == "http://127.0.0.1:3000"
+    assert remote.configurations[identifier]["ingress"][-1] == {"service": "http_status:404", "originRequest": {}}
+    invalid = _accept_repair(service, diagnostic, "Ingress Cloudflare", expected="failed")
+    assert invalid["error_code"] == "stale_repair"
+
+
+def test_registered_diagnostic_does_not_offer_to_overwrite_shared_ingress(available_connector):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service)
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    [identifier] = remote.tunnels
+    remote.configurations[identifier]["ingress"].insert(0, {"hostname": "other.example.com", "service": "http://elsewhere.example.com"})
+
+    check = _finding(operation(service, "test-registered-tunnel", alias=tunnel["alias"]), "Ingress Cloudflare")
+
+    assert check["error_code"] == "ingress_conflict"
+    assert check["guidance"] and "repairs" not in check
+
+
+def test_registered_diagnostic_restores_missing_owned_cname(available_connector):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service)
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    record = remote.dns.pop(tunnel["hostname"])
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+
+    repaired = _accept_repair(service, diagnostic, "CNAME Cloudflare")
+
+    assert _finding(repaired, "CNAME Cloudflare")["state"] == "ok"
+    assert remote.dns[tunnel["hostname"]] == record
+
+
+@pytest.mark.parametrize("changed_after_diagnosis", [False, True])
+def test_registered_diagnostic_replace_one_cname_to_known_tunnel(available_connector, changed_after_diagnosis):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service)
+    key, hostname = tunnel["alias"], tunnel["hostname"]
+    previous_id = str(UUID(int=987))
+    remote.tunnels[previous_id] = {"id": previous_id, "name": "apply-externally", "account_tag": ACCOUNT, "config_src": "cloudflare"}
+    record = {"id": "f" * 32, "name": hostname, "type": "CNAME", "content": previous_id + ".cfargotunnel.com",
+              "proxied": True, "ttl": 1, "tags": ["owner:custom"]}
+    remote.dns[hostname] = record
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True, expected="failed")
+    diagnostic = operation(service, "test-registered-tunnel", alias=key)
+    assert _finding(diagnostic, "CNAME Cloudflare")["error_code"] == "dns_conflict"
+    if changed_after_diagnosis:
+        remote.dns[hostname]["tags"] = ["owner:changed"]
+        failed = _accept_repair(service, diagnostic, "CNAME Cloudflare", expected="failed")
+        assert failed["error_code"] == "stale_repair"
+        assert remote.dns[hostname]["content"] == previous_id + ".cfargotunnel.com"
+        assert list(remote.tunnels) == [previous_id]
+        return
+
+    repaired = _accept_repair(service, diagnostic, "CNAME Cloudflare")
+
+    identifier = service.catalog.read()["tunnels"][key]["tunnel_id"]
+    assert _finding(repaired, "CNAME Cloudflare")["state"] == "ok"
+    assert remote.dns[hostname]["content"] == identifier + ".cfargotunnel.com"
+    assert remote.dns[hostname]["id"] == "f" * 32 and remote.dns[hostname]["tags"] == ["owner:custom"]
+    assert not remote.tunnels[previous_id].get("deleted_at")
+    assert not any(method == "DELETE" for _token, method, _path in remote.calls)
+
+
+def test_registered_diagnostic_new_name_preserves_conflicting_tunnel(available_connector):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service)
+    previous_id = str(UUID(int=987))
+    remote.tunnels[previous_id] = {"id": previous_id, "name": tunnel["alias"], "config_src": "cloudflare"}
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True, expected="failed")
+
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+    result = _accept_repair(service, diagnostic, "Ingress Cloudflare")
+
+    assert _finding(result, "Ingress Cloudflare")["state"] == "ok"
+    assert remote.tunnels[previous_id]["name"] == tunnel["alias"]
+    assert service.catalog.read()["tunnels"][tunnel["alias"]]["name"] != tunnel["alias"]
+    assert len(remote.tunnels) == 2
+
+
+@pytest.mark.parametrize("null_details", [False, True])
+def test_registered_diagnostic_refuses_cname_without_confirmed_same_account(available_connector, null_details):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service)
+    hostname = tunnel["hostname"]
+    previous_id = str(UUID(int=987))
+    remote.tunnels[previous_id] = {"id": previous_id, "name": "external", "account_tag": OTHER_ACCOUNT, "config_src": "cloudflare"}
+    if null_details:
+        remote.null_tunnel_details.add(previous_id)
+    remote.dns[hostname] = {"id": "f" * 32, "name": hostname, "type": "CNAME", "proxied": True,
+                            "content": previous_id + ".cfargotunnel.com"}
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True, expected="failed")
+
+    check = _finding(operation(service, "test-registered-tunnel", alias=tunnel["alias"]), "CNAME Cloudflare")
+
+    assert check["error_code"] == "dns_conflict"
+    assert check["guidance"] and "repairs" not in check
+
+
+def test_registered_diagnostic_restarts_only_supervised_connector(available_connector):
+    service, remote, process = available_connector
+    tunnel = registered_forward(service)
+    key = tunnel["alias"]
+    process.status.return_value = {"running": True, "connected": False, "pid": 100, "last_error": "Falha de transporte"}
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    rpc(service, "activate")
+    wait_until(lambda: service.connectors.status(key)["last_error"] == "Falha de transporte")
+    diagnostic = operation(service, "test-registered-tunnel", alias=key)
+    before_writes = [call for call in remote.calls if call[1] != "GET"]
+
+    _accept_repair(service, diagnostic, "Conector local")
+    wait_until(lambda: process.start.call_count >= 2)
+
+    process.stop.assert_called_once()
+    assert [call for call in remote.calls if call[1] != "GET"] == before_writes
 
 
 @pytest.mark.parametrize("legacy", [False, True])

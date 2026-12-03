@@ -147,11 +147,21 @@ class ManagementCloudflareClient(CloudflareClient):
             return False
 
     def _check_tunnel_identity(self, account_id: str, tunnel_id: str, name: str) -> bool:
+        result = self._managed_tunnel_details(account_id, tunnel_id)
+        if result.get("name") != name:
+            raise TunnelError("unsupported_remote_tunnel", "O nome do Tunnel remoto mudou na conta selecionada.")
+        return not bool(result.get("deleted_at"))
+
+    def managed_tunnel_available(self, account_id: str, tunnel_id: str) -> bool:
+        """Confirma um túnel por ID no escopo da conta, sem usar seu nome como prova."""
+        return not bool(self._managed_tunnel_details(account_id, tunnel_id).get("deleted_at"))
+
+    def _managed_tunnel_details(self, account_id: str, tunnel_id: str) -> dict[str, Any]:
         result = self._call("GET", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
         if (not isinstance(result, dict) or result.get("id") != tunnel_id or result.get("account_tag", account_id) != account_id
-                or result.get("config_src") != "cloudflare" or result.get("name") != name):
+                or result.get("config_src") != "cloudflare"):
             raise TunnelError("unsupported_remote_tunnel", "A identidade do Tunnel remoto mudou ou não pertence à conta selecionada.")
-        return not bool(result.get("deleted_at"))
+        return result
 
     def delete_managed_tunnel(self, account_id: str, tunnel_id: str) -> None:
         # Cloudflare recusa a exclusão se houver conectores ativos. Nenhuma conexão é forçada a sair.
@@ -191,6 +201,30 @@ class ManagementCloudflareClient(CloudflareClient):
             raise TunnelError("dns_conflict", "O registro DNS mudou de proprietário antes da remoção.")
         self._call("DELETE", f"/zones/{definition.zone_id}/dns_records/{record['id']}")
 
+    def exact_cname(self, definition: TunnelDefinition) -> dict[str, Any] | None:
+        """Aceita para correção apenas um CNAME individual do hostname exato."""
+        records = self.dns_records(definition)
+        if len(records) != 1:
+            return None
+        record = records[0]
+        if (record.get("type") != "CNAME" or record.get("name") != definition.hostname
+                or not isinstance(record.get("content"), str) or not isinstance(record.get("id"), str)
+                or not CF_ID.fullmatch(record["id"])):
+            return None
+        return record
+
+    def replace_route_cname(self, definition: TunnelDefinition, observed: dict[str, Any], marker: str) -> dict[str, Any]:
+        """Altera o destino do CNAME confirmado, preservando o ID e demais atributos DNS."""
+        if self.exact_cname(definition) != observed:
+            raise TunnelError("stale_repair", "O CNAME mudou após o diagnóstico. Execute o diagnóstico novamente.")
+        changes = {"content": f"{definition.tunnel_id}.cfargotunnel.com", "proxied": True, "comment": marker}
+        result = self._call("PATCH", f"/zones/{definition.zone_id}/dns_records/{observed['id']}", changes)
+        expected = {"id": observed["id"], "managed_marker": marker}
+        if dns_snapshot(result) != expected:
+            raise TunnelError("remote_verification_failed", "A Cloudflare não confirmou o CNAME atualizado.")
+        confirm_dns(self, definition, expected)
+        return expected
+
 
 def signature(configuration: dict[str, Any]) -> str:
     return sha256(json.dumps(_normalized_config({"config": configuration}), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -219,7 +253,7 @@ def change_route(configuration: dict[str, Any], hostname: str, before: dict[str,
     """Muda só a regra exata. Recusa ingress ambíguo, curinga conflitante ou drift de proprietário."""
     result = deepcopy(configuration)
     ingress = validated_ingress(result)
-    if not ingress or ingress[-1] != FALLBACK:
+    if not ingress or not rule_matches(FALLBACK, ingress[-1]):
         raise TunnelError("ingress_conflict", "O Tunnel precisa terminar com um fallback 404 exclusivo.")
     positions = []
     for index, rule in enumerate(ingress[:-1]):

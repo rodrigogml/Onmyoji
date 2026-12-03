@@ -387,6 +387,11 @@ import { openMobileChatList } from './chat-navigation.js';
         const action = body.get('action');
         const trigger = submitter ?? form.querySelector('button[type="submit"]:not([disabled])');
         const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
+        const priorTunnelDiagnostic = action === 'cloudflare:test_registered_tunnel'
+            ? dialog?.querySelector('[data-cloudflare-registered-tunnel-test-result]') : null;
+        const restoreTunnelDiagnostic = priorTunnelDiagnostic && !priorTunnelDiagnostic.hidden
+            && priorTunnelDiagnostic.dataset.cloudflareRegisteredTunnelTestResult === body.get('alias');
+        if (priorTunnelDiagnostic) priorTunnelDiagnostic.hidden = true;
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
         const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));
@@ -414,6 +419,7 @@ import { openMobileChatList } from './chat-navigation.js';
             restoreButtonFocus = document.activeElement === busyButton;
             busyButtonId = busyButton.id;
             setButtonBusy(busyButton, true);
+            if (priorTunnelDiagnostic) progress = showFormProgress(form, trigger, dialog);
         } else {
             form.setAttribute('data-portal-form-busy', '');
             trigger?.setAttribute('aria-busy', 'true');
@@ -454,7 +460,10 @@ import { openMobileChatList } from './chat-navigation.js';
             const replaceWorktreeDialog = worktreeUpdate && reply.markup && reply.fragments?.includes('portal-settings-panel');
             const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
             const reopenLocalReview = replaceWorktreeDialog && !updateGuide && !reply.ok && dialog.open && staysInSection;
-            const closeReview = catalogUpdated || closeSettingsDialog || replaceWorktreeDialog;
+            const repairDiagnostic = dialog?.hasAttribute('data-cloudflare-repair-confirmation')
+                ? dialog.parentElement?.closest('dialog') : null;
+            const closeRepairConfirmation = repairDiagnostic?.open && reply.fragments?.includes('cloudflare-registered-tunnel-diagnostic');
+            const closeReview = catalogUpdated || closeSettingsDialog || replaceWorktreeDialog || closeRepairConfirmation;
             const openerId = catalogUpdated && dialog.open && staysInSection
                 ? main.querySelector(`[data-cloudflare-open-dialog="${CSS.escape(dialog.id)}"]`)?.id : null;
             if (closeReview && dialog.open) {
@@ -490,6 +499,10 @@ import { openMobileChatList } from './chat-navigation.js';
                 focus?.focus({ preventScroll: true });
                 if (focus) feedback.toFocus = focus;
             }
+            if (closeRepairConfirmation) {
+                feedback.toFocus = repairDiagnostic.querySelector(':scope > .form-footer [data-portal-close-dialog]');
+                feedback.toFocus?.focus({ preventScroll: true });
+            }
             if (identifier) {
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
@@ -498,7 +511,7 @@ import { openMobileChatList } from './chat-navigation.js';
                 const result = reply.message?.kind === 'pending' ? null : reply.message;
                 const nextGuide = updateGuide
                     ? main.querySelector('dialog[data-update-guide-dialog][open]') : null;
-                notify(result, { ...feedback, dialog: nextLocalReview ?? nextGuide ?? (closeReview ? null : dialog),
+                notify(result, { ...feedback, dialog: nextLocalReview ?? nextGuide ?? (closeReview ? repairDiagnostic : dialog),
                     retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
@@ -510,6 +523,7 @@ import { openMobileChatList } from './chat-navigation.js';
             if (!identifier) reportedActions.delete(feedback.key);
         } finally {
             progress?.remove();
+            if (restoreTunnelDiagnostic && priorTunnelDiagnostic.isConnected) priorTunnelDiagnostic.hidden = false;
             if (form.hasAttribute('data-portal-refresh-dialog')) {
                 for (const input of form.querySelectorAll('input[type="password"]')) input.value = '';
             }

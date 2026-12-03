@@ -128,11 +128,21 @@ else:
     elif action == 'test_registered_tunnel':
         assert data['revision'] == catalog_revision and 'confirm' not in data
         result = {'operation_id': 'c' * 32, 'state': 'running', 'progress': 'Verificando o túnel Cloudflare.'}
+    elif action == 'repair_registered_tunnel':
+        assert data == {'alias': 'painel', 'revision': catalog_revision, 'repair_id': 'd' * 32, 'confirm': True}
+        result = {'operation_id': 'e' * 32, 'state': 'queued', 'progress': 'Corrigindo o CNAME.'}
     elif action == 'management_operation_status':
-        assert data == {'operation_id': 'c' * 32}
-        result = {'operation_id': 'c' * 32, 'state': 'succeeded',
+        operation_id = data['operation_id']
+        assert data == {'operation_id': operation_id} and operation_id in {'c' * 32, 'e' * 32}
+        read = operation_id == 'c' * 32
+        checks = ([{'state': 'error', 'label': 'CNAME Cloudflare', 'detail': 'O registro CNAME está apontando para outro túnel.',
+                    'repairs': [{'repair_id': 'd' * 32, 'label': 'Corrigir CNAME', 'detail': 'Atualiza o CNAME deste hostname.'}]}]
+                  if read else [{'state': 'ok', 'label': 'HTTPS público', 'detail': 'O destino respondeu HTTP 200.'}])
+        result = {'operation_id': operation_id, 'state': 'succeeded',
                   'result': {'alias': 'painel', 'hostname': 'painel.exemplo.test',
-                             'checks': [{'state': 'ok', 'label': 'HTTPS público', 'detail': 'O destino respondeu HTTP 200.'}]}}
+                             'revision': catalog_revision, 'checks': checks}}
+        if not read:
+            result['result']['followup_error'] = 'A verificação de HTTP público ainda está pendente.'
     elif action == 'delete_account':
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert type(data['delete_keepass']) is bool and any(account['alias'] == data['alias'] for account in accounts)
@@ -256,10 +266,11 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
             layout = CloudflareLayout(page)
             assert layout.page_header and layout.compact_details
-            assert layout.panel_fragments == {
+            executable_fragments = {
                 f"cloudflare-executable-{part}": f"cloudflare-executable-{part}"
                 for part in ("current", "selection", "install")
             }
+            assert layout.panel_fragments == executable_fragments | {"cloudflare-tunnels": "cloudflare-tunnels"}
             assert {"cloudflare-accounts-title", "cloudflare-zones-title", "cloudflare-tunnels-title",
                     "cloudflare-routes-title"}.issubset(layout.panel_titles)
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
@@ -544,7 +555,28 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             completed = post_json(tunnel_url, {"action": "cloudflare:operation_status", "operation_id": "c" * 32,
                                                "revision": "a" * 64})
             assert completed["ok"] and completed["fragments"] == diagnostic["fragments"]
-            assert "O destino respondeu HTTP 200." in completed["markup"]
+            assert "O registro CNAME está apontando para outro túnel." in completed["markup"]
+            assert 'value="cloudflare:repair_registered_tunnel"' in completed["markup"]
+            repair = tunnel_ref | {"action": "cloudflare:repair_registered_tunnel", "repair_id": "d" * 32}
+            previous_request = request_path.read_bytes()
+            assert not post_json(tunnel_url, repair, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, repair | {"repair_id": "other", "confirm": "1"}, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            curing = post_json(tunnel_url, repair | {"confirm": "1", "tunnel_id": "foreign", "zone": "forged"})
+            assert curing["ok"] and curing["message"]["kind"] == "pending"
+            assert curing["fragments"] == [*diagnostic["fragments"], "cloudflare-tunnels", "cloudflare-tunnel-editors"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "repair_registered_tunnel", "data": {
+                    "alias": "painel", "revision": 9, "repair_id": "d" * 32, "confirm": True,
+                },
+            }
+            repaired = post_json(tunnel_url, {"action": "cloudflare:operation_status", "operation_id": "e" * 32,
+                                              "revision": "a" * 64})
+            assert repaired["ok"] and repaired["fragments"] == curing["fragments"]
+            assert "O destino respondeu HTTP 200." in repaired["markup"]
+            assert 'value="cloudflare:repair_registered_tunnel"' not in repaired["markup"]
+            assert repaired["message"]["kind"] == "warning"
+            assert "verificação de HTTP público ainda está pendente" in repaired["message"]["text"]
             deletion = tunnel_ref | {"action": "cloudflare:delete_registered_tunnel"}
             previous_request = request_path.read_bytes()
             assert not post_json(tunnel_url, deletion, expected_status=422)["ok"]
