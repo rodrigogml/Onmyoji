@@ -29,6 +29,14 @@ class CodexExecutionError(RuntimeError):
     """Indica que não é seguro iniciar o Codex com a configuração atual."""
 
 
+class CodexMaintenanceError(RuntimeError):
+    """Interrompe a atualização antes de mudar arquivos em uso pelo Gateway."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 @dataclass(frozen=True)
 class CodexLaunch:
     """Especificação normalizada usada por todas as aberturas do Codex.

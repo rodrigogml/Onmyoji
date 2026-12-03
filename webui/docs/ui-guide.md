@@ -6,6 +6,19 @@ A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários
 
 Em **Codex CLI**, o painel **Estado atual** mostra o workspace da instância e as políticas de execução. Com o Gateway em execução, use **Procurar** no painel de configuração do executável. No Windows, a pesquisa percorre os discos locais fixos acessíveis ao serviço. A lista inclui instalações que respondem à consulta de versão e que já são reconhecidas pela instância ou têm assinatura válida da OpenAI. Selecione uma instalação, confira o caminho e a versão e confirme a troca em **Salvar**.
 
+Use **Atualizar Codex CLI** para atualizar a instalação configurada nesse painel. Confira o caminho e a versão em uso e confirme a atualização. O painel acompanha a operação em segundo plano. O Gateway deixa os turnos em andamento terminarem antes de reabrir o App Server com a versão atualizada e retoma os turnos enfileirados em seguida.
+
+- **Instalação gerenciada pelo Onmyōji.** A atualização usa a versão estável oficial. O novo pacote é instalado e validado em `state/codex-cli/bin/versions/` antes da ativação. As versões anteriores ficam disponíveis em **Procurar**.
+- **Instalação externa.** O Gateway executa o procedimento autorizado pelo administrador em `configs/codex-cli-update.toml`, sob sua própria conta. Configure o caminho absoluto do executável e o comando do instalador que administra aquela cópia. Em uma instalação que suporta `codex update`, o comando pode ser o caminho absoluto do CLI seguido de `update`.
+
+```toml
+schema_version = 1
+executable = "/opt/codex/bin/codex"
+command = ["/usr/local/sbin/atualizar-codex-opt"]
+```
+
+O caminho externo deve apontar para o binário atualmente configurado. Para uma instalação versionada, ele também pode ser o caminho estável que o atualizador local redireciona para a nova versão. O comando precisa ter as permissões de escrita correspondentes, aguardar a instalação terminar e preservar a versão anterior quando a publicação falhar. O painel verifica a versão nesse caminho após o comando. Se a instalação for compartilhada entre instâncias, o procedimento externo coordena o acesso ao pacote compartilhado.
+
 O painel de padrões consulta `model/list` no App Server do executável configurado. Cada modelo oferece seus próprios esforços de raciocínio. A opção **Padrão do Codex** usa a escolha anunciada pelo executável. Ao trocar de binário, o painel mantém as escolhas compatíveis e usa os padrões anunciados para as opções que deixaram de existir.
 
 Os padrões salvos valem para novas conversas. Cada conversa mantém sua própria configuração de execução e continua permitindo ajustes nos controles de conversa. Se o App Server estiver ocupado durante a troca do executável, ele adota a seleção assim que puder encerrar o processo atual com segurança.

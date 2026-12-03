@@ -47,7 +47,9 @@ python -B webui/start_setup.py
 
 Use o primeiro comando para o console ou o segundo para o navegador. O wizard web usa a conta atual e o Python que iniciou o servidor. Ele valida o runtime, o Codex autenticado nessa instância, a combinação de modelo e raciocínio, o sandbox e a política de aprovação. Para preparar uma conta Linux dedicada, siga pelo terminal.
 
-Use **Instalar Codex CLI** para baixar o pacote nativo oficial para Windows ou Linux x64 ou ARM64. O assistente verifica o SHA-256 publicado, testa o binário e guarda o pacote em `configs/codex-cli/` na instância. A instalação usa rede HTTPS e a conta atual, sem depender de npm ou alterar o PATH do sistema.
+Use **Instalar Codex CLI** para baixar o pacote nativo oficial para Windows ou Linux x64 ou ARM64. O assistente verifica o SHA-256 publicado, testa o binário e guarda cada versão completa em `state/codex-cli/bin/versions/` na instância. A instalação usa rede HTTPS e a conta atual, sem depender de npm ou alterar o PATH do sistema.
+
+Ao atualizar uma instância antiga, feche o Codex aberto fora do daemon antes da migração. O setup move os pacotes gerenciados completos de `configs/codex-cli/` para `state/` com o daemon parado. Se a configuração apontar para um desses pacotes, o setup valida o executável no destino antes de registrar o novo caminho em `configs/onmyoji-system.toml`. Instalações externas, como as compartilhadas em `/opt`, são administradas pelo sistema.
 
 Selecione o executável e clique em **Entrar no Codex**. Abra o endereço oficial da OpenAI que o assistente mostrar e informe o código temporário. O wizard acompanha a autorização, confirma o login no `CODEX_HOME` da instância e permite consultar os modelos da conta. Você pode cancelar a operação e tentar novamente pelo próprio wizard. Consulte a [instalação pelo navegador](../draft/instalacao-web.md) para acompanhar as fases restantes.
 

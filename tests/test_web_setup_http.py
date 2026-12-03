@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from onmyoji_daemon.setup_codex_jobs import CodexJobSupervisor
-from onmyoji_daemon.state_layout import codex_home
+from onmyoji_daemon.state_layout import codex_bin_path, codex_home
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,6 +125,8 @@ import os
 import shutil
 from pathlib import Path
 
+from .state_layout import codex_bin_path
+
 
 class CodexInstallError(RuntimeError):
     pass
@@ -136,7 +138,7 @@ def codex_install_supported():
 
 def destination(root):
     source = Path(os.environ["ONMYOJI_TEST_CODEX_SOURCE"])
-    return root / "configs" / "codex-cli" / "fixture" / "bin" / source.name
+    return codex_bin_path(root) / "fixture" / "bin" / source.name
 
 
 def managed_codex_executables(root):
@@ -151,6 +153,10 @@ def install_codex(root, report, cancelled):
     path = destination(root)
     shutil.copytree(Path(os.environ["ONMYOJI_TEST_CODEX_SOURCE"]).parent, path.parent)
     return path
+
+
+def migrate_managed_codex_packages(root):
+    return []
 """
 
 
@@ -231,7 +237,7 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
             ONMYOJI_TEST_AUTHORIZATION=str(authorization),
             ONMYOJI_TEST_CODEX_SOURCE=str(codex),
         )
-        codex = root / "configs" / "codex-cli" / "fixture" / "bin" / codex.name
+        codex = codex_bin_path(root) / "fixture" / "bin" / codex.name
     supervisor = CodexJobSupervisor(root, server_directory, environment)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

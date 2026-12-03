@@ -14,17 +14,25 @@ import subprocess
 import tarfile
 import tempfile
 import time
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .config_publication import write_instance_text
+from .state_layout import StateLayoutError, _move_private_directory, codex_bin_path, legacy_codex_bin_path
 
 OPENAI_RELEASES = "https://releases.openai.com/codex"
 GITHUB_RELEASES = "https://github.com/openai/codex/releases"
 GITHUB_LATEST = "https://api.github.com/repos/openai/codex/releases/latest"
 VERSION = r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}"
+_PACKAGE_DIRECTORY = re.compile(f"({VERSION})-((?:x86_64|aarch64)-(?:pc-windows-msvc|unknown-linux-musl))")
+_EXECUTABLE_VALUE = re.compile(
+    r"""(?m)^[ \t]*(?:executable|"executable"|'executable')[ \t]*=[ \t]*"""
+    r"""("(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?(?=\r?$)""",
+)
 MIB = 1024 * 1024
 MAX_METADATA = 2 * MIB
 MAX_DOWNLOAD = 512 * MIB
@@ -45,8 +53,11 @@ class CodexInstallError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class _Release:
+class CodexRelease:
+    """Pacote estável publicado para a plataforma da instância."""
+
     version: str
+    target: str
     sha256: str
     size: int | None
     urls: tuple[str, ...]
@@ -94,7 +105,7 @@ def _check_cancelled(cancelled: Callable[[], bool]) -> None:
         raise CodexInstallError("cancelled", "Instalação do Codex CLI cancelada.")
 
 
-def _release_metadata(url: str, target: str) -> _Release:
+def _release_metadata(url: str, target: str) -> CodexRelease:
     try:
         with _open(url) as response:
             raw = response.read(MAX_METADATA + 1)
@@ -122,10 +133,13 @@ def _release_metadata(url: str, target: str) -> _Release:
     # O endereço é derivado dos nomes conhecidos, sem confiar no campo de URL da resposta.
     github_url = f"{GITHUB_RELEASES}/download/rust-v{version}/{name}"
     urls = (github_url,) if url == GITHUB_LATEST else (f"{OPENAI_RELEASES}/releases/{version}/{name}", github_url)
-    return _Release(version, digest[1].lower(), size, urls)
+    return CodexRelease(version, target, digest[1].lower(), size, urls)
 
 
-def _latest_release(target: str, cancelled: Callable[[], bool]) -> _Release:
+def latest_codex_release(cancelled: Callable[[], bool]) -> CodexRelease:
+    """Consulta os metadados oficiais para confirmar a versão antes de instalar."""
+    _check_cancelled(cancelled)
+    target = _target()
     try:
         return _release_metadata(f"{OPENAI_RELEASES}/channels/latest", target)
     except CodexInstallError as error:
@@ -135,7 +149,7 @@ def _latest_release(target: str, cancelled: Callable[[], bool]) -> _Release:
         return _release_metadata(GITHUB_LATEST, target)
 
 
-def _download(release: _Release, destination: Path, report: Callable[[dict], None], cancelled: Callable[[], bool]) -> None:
+def _download(release: CodexRelease, destination: Path, report: Callable[[dict], None], cancelled: Callable[[], bool]) -> None:
     last_error = None
     for url in release.urls:
         _check_cancelled(cancelled)
@@ -211,10 +225,6 @@ def _unpack(archive: Path, package: Path, cancelled: Callable[[], bool]) -> None
         raise CodexInstallError("invalid_package", "O arquivo compactado não contém um pacote íntegro do Codex CLI.") from error
 
 
-def _base_directory(root: Path) -> Path:
-    return root / "configs" / "codex-cli"
-
-
 def _regular_file(path: Path) -> bool:
     return path.resolve() == path and path.is_file()
 
@@ -251,7 +261,7 @@ def managed_codex_executables(root: Path) -> list[Path]:
     """Lista pacotes locais completos em ordem de versão, sem buscar na rede."""
     try:
         target = _target()
-        base = _base_directory(root.resolve())
+        base = codex_bin_path(root)
         packages = list(base.iterdir()) if base.resolve() == base else []
     except (CodexInstallError, OSError, RuntimeError):
         return []
@@ -270,7 +280,7 @@ def _private_directory(path: Path) -> None:
 
 
 def _keep_managed_files_untracked(base: Path) -> None:
-    # Instâncias antigas podem liberar configs/** no .gitignore herdado do template.
+    # Instâncias antigas podem ter regras locais que liberam a árvore de estado.
     ignore = base / ".gitignore"
     if ignore.resolve() != ignore or (ignore.exists() and not ignore.is_file()):
         raise CodexInstallError("unsafe_install_directory", "A proteção local do diretório do Codex CLI deve ser um arquivo regular.")
@@ -302,7 +312,7 @@ def _publish_package(
     package: Path, destination: Path, version: str, target: str, work: Path, cancelled: Callable[[], bool],
 ) -> None:
     # No Windows, um verificador de arquivos pode deixar o executável temporariamente aberto.
-    attempts = 6 if "-windows-" in target else 1
+    attempts = 6
     for attempt in range(attempts):
         _check_cancelled(cancelled)
         try:
@@ -313,12 +323,20 @@ def _publish_package(
             if existing is not None:
                 _probe(existing, version, work)
                 return
-            if not isinstance(error, PermissionError) or attempt + 1 == attempts:
+            if getattr(error, "winerror", None) not in {5, 32, 33} or attempt + 1 == attempts:
                 raise
             time.sleep(0.15)
 
 
-def install_codex(root: Path, report: Callable[[dict], None], cancelled: Callable[[], bool]) -> Path:
+def managed_codex_release_executable(root: Path, release: CodexRelease) -> Path:
+    """Retorna o caminho que o instalador reservará para este pacote oficial."""
+    suffix = ".exe" if "-windows-" in release.target else ""
+    return codex_bin_path(root) / f"{release.version}-{release.target}" / "bin" / f"codex{suffix}"
+
+
+def install_codex(
+    root: Path, report: Callable[[dict], None], cancelled: Callable[[], bool], *, release: CodexRelease | None = None,
+) -> Path:
     """Instala a versão oficial estável e verifica o executável antes de publicá-lo.
 
     Usa apenas Python e rede HTTPS sob a conta atual. Preserva pacotes
@@ -326,12 +344,15 @@ def install_codex(root: Path, report: Callable[[dict], None], cancelled: Callabl
     """
     _check_cancelled(cancelled)
     root = root.resolve()
-    target = _target()
-    report({"message": "Consultando a distribuição oficial do Codex CLI."})
-    release = _latest_release(target, cancelled)
+    if release is None:
+        report({"message": "Consultando a distribuição oficial do Codex CLI."})
+        release = latest_codex_release(cancelled)
+    elif release.target != _target():
+        raise CodexInstallError("unsupported_platform", "O pacote selecionado não corresponde à plataforma da instância.")
+    target = release.target
     _check_cancelled(cancelled)
-    base = _base_directory(root)
-    destination = base / f"{release.version}-{target}"
+    base = codex_bin_path(root)
+    destination = managed_codex_release_executable(root, release).parents[1]
     temporary = root / "tmp"
     try:
         _private_directory(temporary)
@@ -365,4 +386,97 @@ def install_codex(root: Path, report: Callable[[dict], None], cancelled: Callabl
     except CodexInstallError:
         raise
     except (OSError, RuntimeError) as error:
-        raise CodexInstallError("install_location_unavailable", "Não foi possível gravar o Codex CLI na configuração da instância.") from error
+        raise CodexInstallError("install_location_unavailable", "Não foi possível gravar o Codex CLI no estado da instância.") from error
+
+
+def _relocated_configuration(root: Path, legacy: Path, destination: Path) -> tuple[Path, bytes, str, Path, str] | None:
+    """Prepara a gravação de uma referência a um pacote completo movido ou ainda legado."""
+    system = root / "configs" / "onmyoji-system.toml"
+    if not os.path.lexists(system):
+        return None
+    if not _regular_file(system):
+        raise StateLayoutError("A migração do Codex CLI exige uma configuração de instância regular.")
+    previous = system.read_bytes()
+    content = previous.decode("utf-8")
+    document = tomllib.loads(content)
+    options = document.get("codex")
+    executable = options.get("executable") if isinstance(options, dict) else None
+    if not isinstance(executable, str) or not executable:
+        return None
+    path = Path(executable)
+    if not path.is_absolute():
+        return None
+    try:
+        relative = path.relative_to(legacy)
+    except ValueError:
+        return None
+    if len(relative.parts) != 3 or (package := _PACKAGE_DIRECTORY.fullmatch(relative.parts[0])) is None:
+        return None
+    source = legacy / relative.parts[0]
+    target = destination / relative.parts[0]
+    # Quando a operação anterior parou entre mover e salvar a configuração,
+    # o pacote completo já está em state e a mesma referência pode ser reparada.
+    present = source if os.path.lexists(source) else target
+    version, platform_target = package.groups()
+    if _package_executable(present, version, platform_target) != present / Path(*relative.parts[1:]):
+        return None
+    relocated = destination / relative
+    options["executable"] = str(relocated)
+    for match in _EXECUTABLE_VALUE.finditer(content):
+        start, end = match.span(1)
+        updated = content[:start] + json.dumps(str(relocated), ensure_ascii=False) + content[end:]
+        if tomllib.loads(updated) == document:
+            return system, previous, updated, relocated, version
+    raise StateLayoutError("A referência legada ao Codex CLI não pôde ser atualizada sem alterar a configuração da instância.")
+
+
+def migrate_managed_codex_packages(root: Path) -> list[str]:
+    """Move pacotes nativos completos e preserva a seleção da instância.
+
+    A migração é chamada com o daemon parado. Um conflito ou erro de
+    validação impede a alteração da seleção e reverte os pacotes movidos
+    nesta tentativa. Caminhos sem pacote reconhecido permanecem locais.
+    """
+    root = root.resolve()
+    legacy, destination = legacy_codex_bin_path(root), codex_bin_path(root)
+    if not os.path.lexists(legacy) and not os.path.lexists(destination):
+        return []
+    try:
+        if legacy.resolve() != legacy or destination.resolve() != destination:
+            raise StateLayoutError("A migração do Codex CLI exige diretórios sem redirecionamentos.")
+        packages = []
+        if legacy.is_dir():
+            for package in sorted(legacy.iterdir()):
+                version_target = _PACKAGE_DIRECTORY.fullmatch(package.name)
+                if version_target and _package_executable(package, *version_target.groups()) is not None:
+                    target = destination / package.name
+                    if os.path.lexists(target):
+                        raise StateLayoutError(f"A migração preservou os dois pacotes do Codex CLI em {package} e {target}.")
+                    packages.append((package, target))
+        reference = _relocated_configuration(root, legacy, destination)
+        if not packages and reference is None:
+            return []
+        _private_directory(destination)
+        _keep_managed_files_untracked(destination)
+    except (CodexInstallError, OSError, ValueError) as error:
+        raise StateLayoutError("Não foi possível preparar a migração dos pacotes do Codex CLI.") from error
+
+    moved = []
+    try:
+        for source, target in packages:
+            if _move_private_directory(source, target, "pacotes do Codex CLI", atomic=True):
+                moved.append((source, target))
+        if reference is not None:
+            system, previous, updated, executable, version = reference
+            temporary = root / "tmp"
+            _private_directory(temporary)
+            with tempfile.TemporaryDirectory(prefix="codex-migrate-", dir=temporary) as work:
+                _probe(executable, version, Path(work))
+            if system.read_bytes() != previous:
+                raise StateLayoutError("A configuração do Codex CLI mudou durante a migração.")
+            write_instance_text(root, system, updated)
+    except (CodexInstallError, OSError, StateLayoutError) as error:
+        for source, target in reversed(moved):
+            _move_private_directory(target, source, "pacotes do Codex CLI", atomic=True)
+        raise StateLayoutError("Não foi possível concluir a migração dos pacotes do Codex CLI.") from error
+    return [str(source.relative_to(root)) for source, _ in moved]

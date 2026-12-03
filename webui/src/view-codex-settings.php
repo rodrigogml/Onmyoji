@@ -24,8 +24,13 @@ $renderContentPanel('codex-executable', 'terminal', 'Configuração do executáv
         </label>
         <p class="codex-settings-status" data-codex-discovery-status role="status"></p>
         <p class="codex-settings-status" data-codex-executable-status role="status"></p>
+        <p class="codex-settings-status" data-codex-update-progress role="status"></p>
     </div>
     <footer class="form-footer">
+        <button class="primary-button secondary-button" type="button" data-codex-update
+                data-portal-busy-button="keep-label" aria-haspopup="dialog" aria-controls="codex-update-confirmation" disabled>
+            <span data-portal-busy-label aria-hidden="true"></span>Atualizar Codex CLI
+        </button>
         <button class="primary-button secondary-button" type="button" data-codex-discover data-portal-busy-button="keep-label" disabled>
             <span data-portal-busy-label aria-hidden="true"></span>Procurar
         </button>
@@ -53,6 +58,40 @@ $renderContentPanel('codex-executable', 'terminal', 'Configuração do executáv
         <form class="form-footer" method="dialog">
             <button class="primary-button secondary-button" value="cancel" type="submit" autofocus>Cancelar</button>
             <button class="primary-button" value="save" type="submit">Confirmar e salvar</button>
+        </form>
+    </dialog>
+    <dialog id="codex-update-confirmation" data-portal-dialog aria-labelledby="codex-update-confirmation-title">
+        <header class="panel-header">
+            <?= $icon('terminal') ?>
+            <h2 id="codex-update-confirmation-title">Atualizar Codex CLI</h2>
+        </header>
+        <div class="portal-dialog-body">
+            <dl class="detail-list" data-codex-update-plan hidden>
+                <div class="detail-row" data-codex-update-row="current_path" hidden>
+                    <dt>Executável configurado</dt>
+                    <dd></dd>
+                </div>
+                <div class="detail-row" data-codex-update-row="current_version" hidden>
+                    <dt>Versão configurada</dt>
+                    <dd></dd>
+                </div>
+                <div class="detail-row" data-codex-update-row="target_path" hidden>
+                    <dt>Executável após a atualização</dt>
+                    <dd></dd>
+                </div>
+                <div class="detail-row" data-codex-update-row="target_version" hidden>
+                    <dt>Versão disponível</dt>
+                    <dd></dd>
+                </div>
+            </dl>
+            <p class="codex-settings-status codex-confirm-status" data-codex-update-status role="status"></p>
+        </div>
+        <form class="form-footer" method="dialog">
+            <button class="primary-button secondary-button" value="cancel" type="submit" autofocus>Cancelar</button>
+            <button class="primary-button" value="update" type="submit" data-codex-update-submit
+                    data-portal-busy-button="keep-label" disabled>
+                <span data-portal-busy-label aria-hidden="true"></span>Confirmar atualização
+            </button>
         </form>
     </dialog>
     <?php

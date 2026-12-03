@@ -143,6 +143,7 @@ class CodexAppServer:
         self._runtime: _Runtime | None = None
         self._runtimes: dict[str, _Runtime] = {}
         self._starting: threading.Event | None = None
+        self._retired = False
         self._start_error: CodexProtocolError | None = None
         self.event_limit, self.request_limit = event_limit, request_limit
         self.event_workers = min(event_workers, event_limit)
@@ -196,6 +197,8 @@ class CodexAppServer:
 
     def start(self) -> None:
         with self._lifecycle:
+            if self._retired:
+                raise CodexProtocolError("Codex App Server foi encerrado para atualização.", kind="not_sent")
             if self.state == "initialized" and self.running():
                 return
             if self.state == "draining":
@@ -280,13 +283,22 @@ class CodexAppServer:
             else:
                 self.state = "lost"
 
+    def retire_if_idle(self) -> bool:
+        """Fecha novas chamadas neste cliente antes de substituir seu executável."""
+        with self._lifecycle:
+            if self._starting is not None or self.busy:
+                return False
+            self._retired = True
+            return True
+
     def _enqueue(self, runtime: _Runtime, outbound: _Outbound) -> None:
-        if runtime.closed.is_set() or self._runtime is not runtime:
-            raise CodexProtocolError("Codex App Server está indisponível", kind="not_sent", method=outbound.method, process_epoch=runtime.epoch)
-        try:
-            runtime.outgoing.put_nowait(outbound)
-        except queue.Full as error:
-            raise CodexProtocolError("Fila de escrita do App Server está cheia", kind="not_sent", method=outbound.method, process_epoch=runtime.epoch) from error
+        with self._lifecycle:
+            if self._retired or runtime.closed.is_set() or self._runtime is not runtime:
+                raise CodexProtocolError("Codex App Server está indisponível", kind="not_sent", method=outbound.method, process_epoch=runtime.epoch)
+            try:
+                runtime.outgoing.put_nowait(outbound)
+            except queue.Full as error:
+                raise CodexProtocolError("Fila de escrita do App Server está cheia", kind="not_sent", method=outbound.method, process_epoch=runtime.epoch) from error
 
     def _send_runtime(self, runtime: _Runtime, payload: dict[str, Any], timeout: float = 45) -> None:
         outbound = _Outbound(payload, payload.get("method"))

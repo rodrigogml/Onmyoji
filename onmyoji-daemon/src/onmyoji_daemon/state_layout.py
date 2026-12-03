@@ -16,8 +16,8 @@ from pathlib import Path
 from .codex_storage import move_codex_storage
 
 
-LAYOUT_VERSION = 4
-SETUP_VERSION = "2026.12.03.9"
+LAYOUT_VERSION = 5
+SETUP_VERSION = "2026.12.03.10"
 
 
 class StateLayoutError(RuntimeError):
@@ -34,6 +34,16 @@ def state_path(root: Path, *parts: str) -> Path:
 
 def codex_home(root: Path) -> Path:
     return state_path(root, "sessions", "codex")
+
+
+def codex_bin_path(root: Path) -> Path:
+    """Retorna a pasta de versões gerenciadas do pacote nativo do Codex CLI."""
+    return state_path(root, "codex-cli", "bin", "versions")
+
+
+def legacy_codex_bin_path(root: Path) -> Path:
+    """Identifica a pasta usada pelo assistente antes do layout de estado v5."""
+    return root.resolve() / "configs" / "codex-cli"
 
 
 def gateway_tls_path(root: Path) -> Path:
@@ -97,7 +107,7 @@ def _active(root: Path) -> bool:
     return False
 
 
-def _move(source: Path, destination: Path) -> bool:
+def _move(source: Path, destination: Path, *, atomic: bool = False) -> bool:
     if not source.exists():
         return False
     if destination.exists():
@@ -105,7 +115,9 @@ def _move(source: Path, destination: Path) -> bool:
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.replace(source, destination)
-    except OSError:
+    except OSError as error:
+        if atomic:
+            raise StateLayoutError(f"Não foi possível mover {source} em uma única operação.") from error
         try:
             shutil.move(str(source), str(destination))
         except OSError as error:
@@ -113,7 +125,7 @@ def _move(source: Path, destination: Path) -> bool:
     return True
 
 
-def _move_private_directory(source: Path, destination: Path, resource: str) -> bool:
+def _move_private_directory(source: Path, destination: Path, resource: str, *, atomic: bool = False) -> bool:
     try:
         if not os.path.lexists(source):
             return False
@@ -129,7 +141,7 @@ def _move_private_directory(source: Path, destination: Path, resource: str) -> b
             if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
                     or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise StateLayoutError(f"O diretório legado de {resource} contém um caminho que não pode ser migrado: {path}.")
-        return _move(source, destination)
+        return _move(source, destination, atomic=atomic)
     except OSError as error:
         raise StateLayoutError(f"Não foi possível verificar os diretórios legados de {resource}.") from error
 
@@ -180,6 +192,10 @@ def migrate(root: Path) -> list[str]:
             moved.extend(move_codex_storage(root, codex_home(root)))
         except (OSError, ValueError) as error:
             raise StateLayoutError(str(error)) from error
+    if version < 5 and any(os.path.lexists(directory) for directory in (legacy_codex_bin_path(root), codex_bin_path(root))):
+        from .setup_codex_install import migrate_managed_codex_packages
+
+        moved.extend(migrate_managed_codex_packages(root))
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

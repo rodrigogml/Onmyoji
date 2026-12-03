@@ -498,6 +498,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self._reset_usage_pending: dict[str, dict[str, Any]] = {}
         self._reset_usage_inflight = False
         self._client_start_lock = threading.RLock()
+        self._codex_update_pending = threading.Event()
+        self._codex_update_mutating = threading.Event()
         self._commands_sync_lock = threading.Lock()
         self._commands_refresh_needed = threading.Event()
         self._commands_next_sync = 0.0

@@ -17,6 +17,14 @@ function mountSettings(view, { signal }) {
     const dialog = executable.querySelector('#codex-executable-confirmation');
     const dialogForm = dialog.querySelector('form');
     const dialogStatus = dialog.querySelector('[data-codex-confirm-status]');
+    const update = executable.querySelector('[data-codex-update]');
+    const updateProgress = executable.querySelector('[data-codex-update-progress]');
+    const updateDialog = executable.querySelector('#codex-update-confirmation');
+    const updateForm = updateDialog.querySelector('form');
+    const updateDetails = updateDialog.querySelector('[data-codex-update-plan]');
+    const updateStatus = updateDialog.querySelector('[data-codex-update-status]');
+    const updateConfirm = updateForm.querySelector('[data-codex-update-submit]');
+    const updateDismiss = updateForm.querySelector('button[value="cancel"]');
     const defaults = view.querySelector('[data-codex-defaults]');
     const model = defaults.elements.namedItem('model');
     const effort = defaults.elements.namedItem('reasoning_effort');
@@ -26,6 +34,9 @@ function mountSettings(view, { signal }) {
     let settings;
     let candidate;
     let discovery;
+    let updateCheck;
+    let updatePlan;
+    let updating = false;
     let pending = false;
     const verifiedPaths = new Set();
 
@@ -58,19 +69,28 @@ function mountSettings(view, { signal }) {
         return body;
     }
 
+    function showButtonBusy(button, busy) {
+        button.toggleAttribute('data-portal-busy', busy);
+        button.setAttribute('aria-busy', String(busy));
+    }
+
     function refreshControls() {
         const searching = Boolean(discovery);
-        discover.disabled = pending || searching || !settings?.revision;
-        discover.toggleAttribute('data-portal-busy', searching);
-        discover.setAttribute('aria-busy', String(searching));
-        executables.disabled = pending || executables.options.length < 2;
-        review.disabled = pending || !candidate || candidate.path === settings?.executable;
-        model.disabled = pending || model.options.length < 2;
-        effort.disabled = pending || effort.options.length < 2;
-        retry.disabled = pending;
+        const busy = pending || updating;
+        discover.disabled = busy || searching || !settings?.revision;
+        showButtonBusy(discover, searching);
+        update.disabled = busy || Boolean(updateCheck) || !settings?.revision || !settings.executable;
+        showButtonBusy(update, Boolean(updateCheck) || updating);
+        updateConfirm.disabled = busy || Boolean(updateCheck) || !updatePlan?.can_update || !updatePlan.id;
+        showButtonBusy(updateConfirm, updating);
+        executables.disabled = busy || executables.options.length < 2;
+        review.disabled = busy || !candidate || candidate.path === settings?.executable;
+        model.disabled = busy || model.options.length < 2;
+        effort.disabled = busy || effort.options.length < 2;
+        retry.disabled = busy;
         saveDefaults.disabled = model.disabled
             || (model.value === (settings?.model || '') && effort.value === (settings?.reasoning_effort || ''));
-        for (const button of dialogForm.querySelectorAll('button')) button.disabled = pending;
+        for (const button of dialogForm.querySelectorAll('button')) button.disabled = busy;
     }
 
     function addOptions(select, placeholder, options, selected = '') {
@@ -101,7 +121,7 @@ function mountSettings(view, { signal }) {
         const label = recommended ? `Padrão do Codex CLI (${recommended.label || recommended.id})` : 'Padrão do Codex CLI';
         addOptions(model, label, settings.models, settings.model);
         renderEfforts(settings.reasoning_effort);
-        defaultsStatus.textContent = settings.catalog_error
+        defaultsStatus.textContent = settings.update_job ? '' : settings.catalog_error
             || (!settings.models.length ? 'O Codex CLI não retornou modelos disponíveis.' : '');
         retry.hidden = !defaultsStatus.textContent;
     }
@@ -185,7 +205,11 @@ function mountSettings(view, { signal }) {
 
     function loadSettings() {
         void run(defaultsStatus, 'Consultando modelos e esforços…', async (requestSignal) => {
-            renderSettings((await request(null, null, requestSignal)).settings);
+            const result = await request(null, null, requestSignal);
+            renderSettings(result.settings);
+            if (result.settings.update_job?.state === 'running') {
+                void trackUpdate(() => result.settings.update_job);
+            }
         }, {
             onError(message) {
                 defaultsStatus.textContent = message;
@@ -195,7 +219,7 @@ function mountSettings(view, { signal }) {
     }
 
     async function discoverExecutables() {
-        if (discovery || pending || !settings?.revision) return;
+        if (discover.disabled) return;
         discovery = new AbortController();
         const current = discovery;
         const discoverySignal = AbortSignal.any([signal, current.signal]);
@@ -226,6 +250,107 @@ function mountSettings(view, { signal }) {
     }
 
     discover.addEventListener('click', () => { void discoverExecutables(); });
+
+    function renderUpdatePlan(plan) {
+        updatePlan = plan;
+        updateDetails.hidden = !plan;
+        for (const row of updateDetails.querySelectorAll('[data-codex-update-row]')) {
+            const field = row.dataset.codexUpdateRow;
+            const value = plan?.[field] || '';
+            row.hidden = !value;
+            row.querySelector('dd').textContent = value;
+        }
+    }
+
+    function showUpdateProgress(text) {
+        const status = updateDialog.open ? updateStatus : updateProgress;
+        if (status.textContent !== text) status.textContent = text;
+    }
+
+    function reportUpdateError(text) {
+        if (updateDialog.open) {
+            updateDismiss.textContent = 'Fechar';
+            updateStatus.textContent = text;
+        } else {
+            updateProgress.textContent = '';
+            showPortalNotification({ kind: 'error', text }, { toFocus: update });
+        }
+    }
+
+    async function trackUpdate(start) {
+        if (updating) return;
+        updating = true;
+        resetDiscovery();
+        updateDismiss.textContent = 'Fechar';
+        refreshControls();
+        showUpdateProgress('Atualizando Codex CLI…');
+        try {
+            let result = await start();
+            while (result.state === 'running') {
+                showUpdateProgress(result.message || 'Atualizando Codex CLI…');
+                await new Promise((resolve) => setTimeout(resolve, 900));
+                signal.throwIfAborted();
+                result = await request('update_status', { job: result.job }, signal);
+            }
+            if (result.state !== 'succeeded') {
+                reportUpdateError(result.message || 'Não foi possível atualizar o Codex CLI.');
+                try {
+                    renderSettings((await request(null, null, signal)).settings);
+                } catch {
+                    // Mantém a falha da atualização visível se a nova leitura também falhar.
+                }
+                return;
+            }
+            renderSettings(result.settings ?? (await request(null, null, signal)).settings);
+            if (updateDialog.open) updateDialog.close();
+            updateProgress.textContent = '';
+            showPortalNotification({ kind: 'success', text: result.message || 'Codex CLI atualizado.' }, { toFocus: update });
+        } catch (error) {
+            if (signal.aborted) return;
+            reportUpdateError(failureMessage(error));
+            if (error.code === 'revision_conflict') loadSettings();
+        } finally {
+            updating = false;
+            refreshControls();
+        }
+    }
+
+    update.addEventListener('click', () => {
+        if (update.disabled) return;
+        renderUpdatePlan(null);
+        updateDismiss.textContent = 'Cancelar';
+        updateDialog.showModal();
+        const check = new AbortController();
+        updateCheck = check;
+        void run(updateStatus, 'Consultando a atualização do Codex CLI…', async (requestSignal) => {
+            const result = await request('update_plan', {}, AbortSignal.any([requestSignal, check.signal]));
+            renderUpdatePlan(result.plan);
+            updateStatus.textContent = result.plan.message || '';
+            if (!result.plan.can_update) updateDismiss.textContent = 'Fechar';
+        }, {
+            onError(message) {
+                if (!check.signal.aborted) reportUpdateError(message);
+            },
+        }).finally(() => {
+            updateCheck = undefined;
+            refreshControls();
+            if (!updateDialog.open && !signal.aborted) update.focus({ preventScroll: true });
+        });
+    });
+    updateDialog.addEventListener('close', () => {
+        updateCheck?.abort();
+        if (updating) updateProgress.textContent = updateStatus.textContent;
+        updateStatus.textContent = '';
+        if (!update.disabled) update.focus({ preventScroll: true });
+    });
+    updateForm.addEventListener('submit', (event) => {
+        if (event.submitter !== updateConfirm) return;
+        event.preventDefault();
+        if (updateConfirm.disabled) return;
+        const plan = updatePlan.id;
+        updatePlan = undefined;
+        void trackUpdate(() => request('update_start', { plan }, signal));
+    });
 
     executables.addEventListener('change', () => {
         candidate = undefined;

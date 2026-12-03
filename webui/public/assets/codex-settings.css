@@ -48,6 +48,14 @@
     padding: 0 1.65rem 0.85rem;
 }
 
+[data-codex-update-row][hidden] {
+    display: none;
+}
+
+[data-codex-update-plan][hidden] + .codex-confirm-status:not(:empty) {
+    padding-top: 0.85rem;
+}
+
 .codex-settings-field select:disabled {
     color: var(--muted);
     border-color: var(--border-strong);

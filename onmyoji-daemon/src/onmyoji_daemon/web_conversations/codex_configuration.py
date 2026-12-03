@@ -18,6 +18,7 @@ from ..codex_cli_configuration import (
 )
 from ..setup_initial import config_path, load_system, save_system, system_path
 from ..telegram_process import ProcessRecoveryError, authorize_executable_switch
+from .codex_updates import WebCodexUpdates
 
 
 _DISCOVERY_TTL = 600
@@ -26,6 +27,9 @@ _ACTIONS = {
     "validate": frozenset({"path"}),
     "save_executable": frozenset({"path", "version"}),
     "save_defaults": frozenset({"model", "reasoning_effort"}),
+    "update_plan": frozenset(),
+    "update_start": frozenset({"plan"}),
+    "update_status": frozenset({"job"}),
 }
 
 
@@ -36,7 +40,7 @@ class WebCodexConfiguration:
     A pesquisa roda fora da requisição para liberar o servidor PHP no Windows.
     """
 
-    def __init__(self, gateway):
+    def __init__(self, gateway, invalidate=lambda: None):
         self.gateway = gateway
         self.lock = threading.Lock()
         self.discovery_lock = threading.Lock()
@@ -45,6 +49,10 @@ class WebCodexConfiguration:
         self.discovery_expires = 0.0
         self.candidates = {}
         self.discovery_error = None
+        self.discovery_stop = threading.Event()
+        self.discovery_done = threading.Event()
+        self.discovery_done.set()
+        self.updates = WebCodexUpdates(self, invalidate)
 
     @property
     def root(self):
@@ -86,7 +94,14 @@ class WebCodexConfiguration:
 
     def public(self):
         """Expõe a instalação ativa mesmo se a consulta aos modelos falhar."""
+        with self.lock:
+            return self._public()
+
+    def _public(self):
         data, revision = self._configuration()
+        job, version = self.updates.active()
+        if job is not None:
+            return self._settings(data, revision, version, [], update_job=job)
         executable = str(data["executable"])
         if not executable:
             return self._settings(data, revision, "", [])
@@ -107,14 +122,22 @@ class WebCodexConfiguration:
 
         error = None
         try:
-            discover_executables(self.root, active, cancelled=self.gateway.stop_event.is_set, on_found=found)
+            discover_executables(
+                self.root, active,
+                cancelled=lambda: self.discovery_stop.is_set() or self.gateway.stop_event.is_set(),
+                on_found=found,
+            )
         except (CodexCliConfigurationError, OSError, RuntimeError, ValueError):
             error = "Não foi possível procurar executáveis do Codex neste computador."
         finally:
             with self.discovery_lock:
+                if self.discovery_stop.is_set():
+                    self.discovery_job = ""
+                    self.candidates.clear()
                 self.discovery_error = error
                 self.discovery_expires = time.monotonic() + _DISCOVERY_TTL
                 self.discovery_running = False
+                self.discovery_done.set()
 
     def _discovery(self, active, job):
         with self.discovery_lock:
@@ -129,12 +152,25 @@ class WebCodexConfiguration:
                 self.discovery_running = True
                 self.candidates.clear()
                 self.discovery_error = None
+                self.discovery_stop.clear()
+                self.discovery_done.clear()
                 threading.Thread(target=self._discover, args=(active,), daemon=True, name="web-codex-discovery").start()
             candidates = [{"path": path, "version": version} for path, version in self.candidates.items()]
             result = {"ok": True, "candidates": candidates}
             if self.discovery_running:
                 return 202, {**result, "job": self.discovery_job}
             return 200, result
+
+    def stop_discovery(self, cancelled):
+        """Libera arquivos sondados e descarta o inventário anterior à atualização."""
+        with self.discovery_lock:
+            self.discovery_stop.set()
+            self.discovery_job = ""
+            self.candidates.clear()
+        deadline = time.monotonic() + 30
+        while not self.discovery_done.wait(timeout=0.25):
+            if cancelled() or time.monotonic() >= deadline:
+                raise CodexCliConfigurationError("configuration_busy", "A pesquisa de executáveis ainda está encerrando.")
 
     def _candidate(self, active, path):
         with self.discovery_lock:
@@ -191,17 +227,23 @@ class WebCodexConfiguration:
         if any(not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 for c in value)
                for value in fields.values()) or re.fullmatch(r"[a-f0-9]{64}", revision) is None:
             raise ValueError
-        if action == "discover":
-            data, actual = self._configuration()
-            self._check_revision(actual, revision)
-            return self._discovery(str(data["executable"]), fields.get("job"))
+        if action == "update_status":
+            return self.updates.status(fields["job"])
 
         if not self.lock.acquire(blocking=False):
             raise CodexCliConfigurationError("configuration_busy", "Aguarde a operação atual terminar.")
         try:
+            if self.updates.active()[0] is not None:
+                raise CodexCliConfigurationError("configuration_busy", "Aguarde a atualização do Codex terminar.")
             current, actual = self._configuration()
             self._check_revision(actual, revision)
             active = str(current["executable"])
+            if action == "discover":
+                return self._discovery(active, fields.get("job"))
+            if action == "update_plan":
+                return 200, {"ok": True, "plan": self.updates.prepare(current, revision)}
+            if action == "update_start":
+                return 202, self.updates.start(current, revision, fields["plan"])
             if action == "validate":
                 return 200, {"ok": True, "candidate": self._candidate(active, fields["path"])}
             if action == "save_executable":

@@ -191,6 +191,8 @@ class TelegramLogin:
         if not self.settings.app_server_enabled:
             return "O login remoto exige o Codex App Server habilitado no setup do daemon."
         with self._login_lock:
+            if self._codex_update_pending.is_set():
+                return "Aguarde a atualização do Codex para sair da conta."
             if self._login_session is not None:
                 return "Existe um login em andamento. Cancele-o antes de sair da conta."
             with self.app_server_lock:
@@ -304,6 +306,9 @@ class TelegramLogin:
             self._login_reply(conversation, "O login remoto exige o Codex App Server habilitado no setup do daemon.")
             return
         with self._login_lock:
+            if self._codex_update_pending.is_set():
+                self._login_reply(conversation, "Aguarde a atualização do Codex para iniciar o login.")
+                return
             if self._login_session is not None:
                 self._login_reply(conversation, "Já existe uma autenticação Codex em andamento. Abra /login para consultar ou cancelar.")
                 return

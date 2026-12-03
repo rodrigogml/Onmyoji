@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 from onmyoji_daemon import telegram_execution
+from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.codex_execution import CodexMaintenanceError
 from onmyoji_daemon.telegram import Gateway, Settings
 
 
@@ -42,12 +44,15 @@ class ResourceClient:
         self.alive, self.busy = True, False
         self.starts, self.stops = 0, 0
         self.process_epoch = "resource-epoch-0"
+        self.process = None
+        self.retired = False
         self.event_handler = None
         self.turn_ready = threading.Event()
 
     def running(self): return self.alive
 
     def start(self):
+        assert not self.retired
         if not self.alive:
             self.starts += 1
             self.process_epoch = f"resource-epoch-{self.starts}"
@@ -56,6 +61,12 @@ class ResourceClient:
     def stop(self):
         self.stops += 1
         self.alive = False
+
+    def retire_if_idle(self):
+        if self.busy:
+            return False
+        self.retired = True
+        return True
 
     def emit(self, method, params):
         assert self.event_handler is not None
@@ -275,3 +286,101 @@ def test_saved_executable_waits_for_active_turn_before_opening_new_web_conversat
     assert client.stops == client.starts == 1
     assert records == ["fixture-codex", "new-codex"]
     client.complete(second["threadId"])
+
+
+def test_in_place_update_waits_for_active_turn_and_starts_new_process_at_same_path(resource_gateway, monkeypatch):
+    gateway, client = resource_gateway.gateway, resource_gateway.client
+    gateway.work = threading.BoundedSemaphore(2)
+    executable = gateway.settings.root / "codex.exe"
+    executable.write_bytes(b"before")
+    client.launch_executable = str(executable)
+    config = gateway.settings.root / "configs" / "onmyoji-system.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace('"fixture-codex"', json.dumps(str(executable))),
+        encoding="utf-8",
+    )
+    replacement = ResourceClient()
+    replacement.launch_executable = client.launch_executable
+    replacement.process_epoch = "updated-epoch"
+    monkeypatch.setattr(telegram_execution, "CodexAppServer", lambda *_args, **_kwargs: replacement)
+    monkeypatch.setattr(telegram_execution, "mcp_reconciliation_pending", lambda _root: False)
+    checkpoints = []
+    monkeypatch.setattr(telegram_execution, "record_process", lambda *_args: checkpoints.append(executable.read_bytes()))
+    monkeypatch.setattr(telegram_execution, "mark_stopped", lambda _store, epoch: checkpoints.append(epoch))
+
+    gateway._receive_update(incoming(1, "Inicie o turno atual"))
+    first = client.wait_calls("turn/start")[0]
+    assert client.turn_ready.wait(2)
+    owner = "d" * 64
+    ready_to_update = threading.Event()
+    finish_update = threading.Event()
+
+    def update():
+        with gateway.codex_binary_maintenance(lambda: False, timeout=3):
+            ready_to_update.set()
+            assert finish_update.wait(3)
+            executable.write_bytes(b"after")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(update)
+        try:
+            assert gateway._codex_update_pending.wait(2)
+            identifier = gateway.store.web_create(owner)["id"]
+            gateway.store.web_submit(owner, identifier, "1" * 16, "Aguarde a atualização")
+            gateway._wake_worker("web:" + identifier)
+            assert not ready_to_update.is_set() and client.stops == 0
+
+            client.complete(first["threadId"])
+            assert ready_to_update.wait(2)
+            assert client.retired and client.stops == 1
+            assert checkpoints == [b"before", "resource-epoch-0"]
+            with gateway.app_server_lock:
+                assert "web:" + identifier not in gateway._slots
+            with pytest.raises(CodexProtocolError, match="está sendo atualizado"):
+                gateway._app_client()
+            with pytest.raises(CodexMaintenanceError) as failure:
+                with gateway.codex_binary_maintenance(lambda: False, timeout=3):
+                    pytest.fail("uma segunda atualização não pode adquirir a mesma reserva")
+            assert failure.value.code == "codex_update_busy"
+        finally:
+            finish_update.set()
+        result.result(timeout=3)
+
+    second = replacement.wait_calls("turn/start")[0]
+    assert gateway.app_server is replacement
+    assert checkpoints == [b"before", "resource-epoch-0", b"after"]
+    replacement.complete(second["threadId"])
+
+
+def test_in_place_update_does_not_mutate_if_previous_process_did_not_exit(resource_gateway, monkeypatch):
+    gateway, client = resource_gateway.gateway, resource_gateway.client
+    client.process = SimpleNamespace(poll=lambda: None)
+    monkeypatch.setattr(telegram_execution, "mcp_reconciliation_pending", lambda _root: False)
+    with pytest.raises(CodexMaintenanceError) as failure:
+        with gateway.codex_binary_maintenance(lambda: False, timeout=3):
+            pytest.fail("o executável deve permanecer intacto enquanto o processo anterior estiver vivo")
+    assert failure.value.code == "codex_stop_unconfirmed"
+    assert not gateway._codex_update_pending.is_set()
+
+
+def test_cancelled_update_preserves_busy_app_server_and_releases_admission(resource_gateway):
+    gateway, client = resource_gateway.gateway, resource_gateway.client
+    client.busy = True
+    cancelled = threading.Event()
+
+    def update():
+        with gateway.codex_binary_maintenance(cancelled.is_set, timeout=3):
+            pytest.fail("uma atualização cancelada não pode modificar o executável")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(update)
+        try:
+            assert gateway._codex_update_pending.wait(2)
+        finally:
+            cancelled.set()
+        with pytest.raises(CodexMaintenanceError) as failure:
+            result.result(timeout=3)
+
+    assert failure.value.code == "codex_update_cancelled"
+    assert gateway.app_server is client and client.running() and not client.retired
+    assert not gateway._codex_update_pending.is_set()

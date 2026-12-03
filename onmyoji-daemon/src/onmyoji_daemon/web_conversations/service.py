@@ -215,12 +215,16 @@ class _LocalServer(ThreadingHTTPServer):
         self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
         self.usage = WebCodexUsage(gateway)
-        self.codex_configuration = WebCodexConfiguration(gateway)
+        self.codex_configuration = WebCodexConfiguration(gateway, self.invalidate_codex_state)
         self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         self.thumbnail_lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), _Handler)
+
+    def invalidate_codex_state(self):
+        self.options.invalidate()
+        self.usage.invalidate()
 
     @property
     def attachment_files(self):
@@ -569,8 +573,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_download(result)
                 return
         except CodexCliConfigurationError as error:
-            if error.code in {"revision_conflict", "discovery_required", "configuration_busy"}:
+            if error.code in {"revision_conflict", "discovery_required", "configuration_busy", "update_plan_expired"}:
                 status = 409
+            elif error.code == "update_job_missing":
+                status = 404
             elif error.code in {"invalid_executable", "invalid_execution_preferences"}:
                 status = 400
             else:
@@ -688,8 +694,7 @@ class WebConversationsServer:
 
     def invalidate_options(self):
         """Invalida o catálogo e a franquia quando o Codex muda de conta."""
-        self.server.options.invalidate()
-        self.server.usage.invalidate()
+        self.server.invalidate_codex_state()
 
     def close(self):
         with self.lock:
@@ -704,6 +709,7 @@ class WebConversationsServer:
                 except (AttributeError, OSError, ValueError):
                     pass
             finally:
+                self.server.codex_configuration.updates.close()
                 if self.thread.ident is not None:
                     self.server.shutdown()
                     self.thread.join(timeout=2)

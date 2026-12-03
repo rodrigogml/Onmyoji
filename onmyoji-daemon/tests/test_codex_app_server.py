@@ -108,6 +108,14 @@ def test_handshake_and_rpc_correlate_without_restarting_process(connected):
     assert [m["method"] for m in process.messages].count("initialize") == 1
 
 
+def test_retired_client_does_not_restart_through_an_existing_reference(tmp_path):
+    client = CodexAppServer(SimpleNamespace(root=tmp_path))
+    assert client.retire_if_idle()
+    with pytest.raises(CodexProtocolError, match="encerrado para atualização") as failure:
+        client.request("model/list")
+    assert failure.value.kind == "not_sent"
+
+
 def test_menu_request_cannot_block_notifications_or_rpc_acknowledgements(connected):
     client, process = connected
     entered, release, same_thread, other_thread = [threading.Event() for _ in range(4)]

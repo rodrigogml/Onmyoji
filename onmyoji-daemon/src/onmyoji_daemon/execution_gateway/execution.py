@@ -5,6 +5,8 @@ de um turno pertence ao executor, nunca ao polling nem ao leitor do protocolo.
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -17,7 +19,7 @@ from typing import Any
 
 from ..codex_app_server import CodexAppServer, CodexProtocolError
 from ..codex_capabilities import CapabilitySet
-from ..codex_execution import CodexExecutionError, CodexLaunch
+from ..codex_execution import CodexExecutionError, CodexLaunch, CodexMaintenanceError
 from ..instructions import TelegramTurnContext
 from ..mcp.reconciliation import mcp_reconciliation_pending
 from ..rpc import RpcError
@@ -1345,10 +1347,95 @@ class ExecutionGateway(ExecutionRecovery):
         except CodexExecutionError:
             return False
 
+    @contextmanager
+    def codex_binary_maintenance(self, cancelled: Callable[[], bool], *, timeout: float) -> Iterator[None]:
+        """Reserva a troca até concluir os turnos e comprovar o término do processo.
+
+        O chamador deve sair deste contexto somente depois de validar a instalação
+        ou concluir sua recuperação. O Gateway reabre o binário na próxima chamada.
+        """
+        with self.store.lock:
+            if self._codex_update_pending.is_set():
+                raise CodexMaintenanceError("codex_update_busy", "Já existe uma atualização do Codex em andamento.")
+            self._codex_update_pending.set()
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                if cancelled() or self.stop_event.is_set():
+                    raise CodexMaintenanceError("codex_update_cancelled", "A atualização do Codex foi cancelada.")
+                if self._begin_codex_binary_maintenance():
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CodexMaintenanceError(
+                        "codex_update_timeout", "O Codex ainda possui execuções ou operações aguardando conclusão.",
+                    )
+                self.stop_event.wait(min(0.1, remaining))
+            self._stop_codex_for_maintenance()
+            if cancelled() or self.stop_event.is_set():
+                raise CodexMaintenanceError("codex_update_cancelled", "A atualização do Codex foi cancelada.")
+            yield
+        finally:
+            with self.store.lock:
+                self._codex_update_mutating.clear()
+                self._codex_update_pending.clear()
+            with self.workers_changed:
+                self.workers_changed.notify_all()
+
+    def _begin_codex_binary_maintenance(self) -> bool:
+        with self.store.lock:
+            if not self._login_lock.acquire(blocking=False):
+                return False
+            try:
+                if self._login_session is not None or not self._client_start_lock.acquire(blocking=False):
+                    return False
+                try:
+                    with self.app_server_lock:
+                        client = self.app_server
+                        if self.app_turns or any(not slot.done.is_set() for slot in self._slots.values()):
+                            return False
+                    if self._has_uncertain_runtime() or self.related_work.has_pending(str(getattr(client, "process_epoch", ""))):
+                        return False
+                    if client is not None and not client.retire_if_idle():
+                        return False
+                    self._codex_update_mutating.set()
+                    return True
+                finally:
+                    self._client_start_lock.release()
+            finally:
+                self._login_lock.release()
+
+    def _stop_codex_for_maintenance(self) -> None:
+        client = self.app_server
+        executable = getattr(client, "launch_executable", None)
+        if not executable:
+            try:
+                executable = CodexLaunch.from_system(self.settings.root).executable
+            except CodexExecutionError:
+                executable = self.settings.executable
+        try:
+            if client is not None:
+                process = client.process
+                client.stop()
+                if process is not None and process.poll() is None:
+                    raise ProcessRecoveryError("process_still_running")
+                mark_stopped(self.store, str(client.process_epoch or ""))
+            recover_process(self.store, self.settings.root, executable)
+        except (OSError, ProcessRecoveryError) as error:
+            raise CodexMaintenanceError(
+                "codex_stop_unconfirmed", "Não foi possível confirmar que o processo anterior do Codex encerrou.",
+            ) from error
+        finally:
+            with self.app_server_lock:
+                self.app_server = None
+                self._recorded_process_epoch = None
+
     def _app_client(self) -> CodexAppServer:
         with self._client_start_lock:
             if self.stop_event.is_set():
                 raise CodexProtocolError("O Gateway de execução está encerrando.", kind="not_sent")
+            if self._codex_update_mutating.is_set():
+                raise CodexProtocolError("O Codex está sendo atualizado.", kind="not_sent")
             existing = self.app_server
             if not existing or not existing.running():
                 executable = getattr(existing, "launch_executable", None) or self.settings.executable
@@ -1404,6 +1491,8 @@ class ExecutionGateway(ExecutionRecovery):
 
     def _app_server_idle_watch(self) -> None:
         while not self.stop_event.wait(5):
+            if self._codex_update_pending.is_set():
+                continue
             if not self._client_start_lock.acquire(blocking=False):
                 continue
             try:
