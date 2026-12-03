@@ -225,6 +225,42 @@ USAGE_CHECK = r"""
         return heading?.querySelector(':scope > svg') && !heading.querySelector('.section-icon')
             && panels.every(panel => panel?.matches('.content-panel') && !panel.querySelector('.panel-shortcut'));
     })()`)) throw Error('O Codex CLI não reutilizou o cabeçalho e os painéis da interface.');
+    await evaluate(`(() => {
+        const panels = ['details', 'codex-executable', 'codex-defaults'].map(id => document.getElementById(id));
+        for (const panel of panels) {
+            const header = panel.querySelector(':scope > .panel-header');
+            const panelBounds = panel.getBoundingClientRect();
+            const headerBounds = header.getBoundingClientRect();
+            const panelStyle = getComputedStyle(panel);
+            const left = panelBounds.left + parseFloat(panelStyle.borderLeftWidth);
+            const right = panelBounds.right - parseFloat(panelStyle.borderRightWidth);
+            if (parseFloat(getComputedStyle(header).borderBlockEndWidth) === 0
+                || Math.abs(headerBounds.left - left) > 0.5 || Math.abs(headerBounds.right - right) > 0.5) {
+                throw Error('A linha do título precisa ocupar toda a largura interna de ' + panel.id + '.');
+            }
+        }
+
+        const footers = ['#codex-executable > .form-footer', '#codex-defaults > form > .form-footer'];
+        for (const selector of footers) {
+            const footer = document.querySelector(selector);
+            if (!footer || parseFloat(getComputedStyle(footer).borderBlockStartWidth) !== 0) {
+                throw Error('O rodapé de ações deve usar espaçamento em ' + selector + '.');
+            }
+        }
+
+        const details = [...document.querySelectorAll('#details > .detail-list > .detail-row')];
+        if (details.length < 2 || details.some(row => parseFloat(getComputedStyle(row).borderBlockStartWidth) !== 0)) {
+            throw Error('Os itens de Estado atual devem usar espaçamento entre si.');
+        }
+
+        const executableHeader = document.querySelector('#codex-executable > .panel-header').getBoundingClientRect();
+        const executableRow = document.querySelector('#codex-executable > .detail-list > .detail-row + .detail-row');
+        const rowBounds = executableRow?.getBoundingClientRect();
+        if (!rowBounds || !(parseFloat(getComputedStyle(executableRow).borderBlockStartWidth) > 0)
+            || rowBounds.left <= executableHeader.left || rowBounds.right >= executableHeader.right) {
+            throw Error('O separador entre caminho e versão deve ficar recuado no painel do executável.');
+        }
+    })()`);
     if (!await evaluate(`(() => {
         const discover = document.querySelector('[data-codex-discover]');
         const saveDefaults = document.querySelector('[data-codex-defaults] button[type=submit]');

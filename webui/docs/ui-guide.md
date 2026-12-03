@@ -80,6 +80,12 @@ Ao migrar **Cloudflare** e **Atualização do sistema**, revise as classes locai
 - Durante uma ação, mostre o andamento no controle acionado ou perto do conteúdo alterado. Em tarefas que continuam no servidor, mantenha o estado junto da operação entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
 - Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.
 
+### Separadores
+
+- Reserve a linha de margem a margem para a borda abaixo do título e para dividir seções com funções distintas dentro do mesmo painel.
+- Separe os campos e os botões da mesma seção com espaçamento. No template de painel, o rodapé do formulário acompanha a seção sem uma linha inteira acima.
+- Quando a leitura pedir separação entre itens, alinhe as linhas recuadas às margens do conteúdo. Use `detail-list detail-list-plain` quando o espaçamento for suficiente, como em **Estado atual** do Codex CLI.
+
 ## Cadastros e listagens
 
 Use os painéis **Contas** e **Zonas** do Cloudflare e **Cofres cadastrados** do KeePass como referência para coleções de itens. O cabeçalho do painel reúne ícone e título. A tabela apresenta o identificador do item à esquerda e as ações à direita. Coloque os detalhes necessários à manutenção no formulário de edição. O rodapé recebe as ações que afetam o catálogo, como incluir e associar.

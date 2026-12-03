@@ -66,9 +66,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/miniapps-view.php'; ?>
     <?php endif; ?>
     <?php if ($details !== []) :
-        $renderDetails = static function () use ($details, $enabled, $escape): void { ?>
+        $renderDetails = static function () use ($details, $enabled, $escape, $section): void { ?>
             <?php if ($enabled) : ?>
-                <dl class="detail-list">
+                <dl class="detail-list<?= $section === 'codex' ? ' detail-list-plain' : '' ?>">
                     <?php foreach ($details as $entry) : ?>
                         <div class="detail-row">
                             <dt><?= $escape($entry['label']) ?></dt>
