@@ -94,10 +94,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             hostname = str(ipaddress.ip_address(hostname))
         except ValueError:
             pass
-        if hostname not in self.server.allowed_hosts or authority.port not in {None, self.server.server_port}:
+        client = ipaddress.ip_address(self.client_address[0].split("%", 1)[0])
+        if not self.server.accepts_host(hostname, authority.port, client):
             raise ValueError("Host não habilitado para o painel.")
         headers["X-Onmyoji-Proxy-Token"] = self.server.proxy_token
-        headers["X-Onmyoji-Client"] = str(ipaddress.ip_address(self.client_address[0].split("%", 1)[0]))
+        headers["X-Onmyoji-Client"] = str(client)
         headers["Connection"] = "close"
         return headers
 
@@ -211,6 +212,7 @@ class _TlsProxy(ThreadingHTTPServer):
         self.backend_port = backend_port
         self.proxy_token = proxy_token
         self.allowed_hosts = {address[0], hostname}
+        self.tunnel_origin = None
         self._slots = threading.BoundedSemaphore(16)
         super().__init__(address, _ProxyHandler)
         try:
@@ -218,6 +220,12 @@ class _TlsProxy(ThreadingHTTPServer):
         except BaseException:
             self.server_close()
             raise
+
+    def accepts_host(self, hostname: str, port: int | None, client: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        if hostname in self.allowed_hosts:
+            return port in {None, self.server_port}
+        return (self.tunnel_origin is not None and (client.is_loopback or str(client) == self.server_address[0])
+                and port in {None, 443} and self.tunnel_origin.allows_public_hostname(hostname))
 
     def process_request(self, request, client_address):
         client = ipaddress.ip_address(client_address[0].split("%", 1)[0])
@@ -290,7 +298,21 @@ def _tls_context(certificate: Path, key: Path) -> ssl.SSLContext:
     return context
 
 
-def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int, context: ssl.SSLContext | None, hostname: str | None) -> None:
+def _register_tunnel_origin(host: str, port: int, certificate: Path, hostname: str | None):
+    source = str(ROOT / "onmyoji-daemon" / "src")
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    try:
+        from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import PanelOriginRegistration
+
+        return PanelOriginRegistration(ROOT, host, port, certificate, hostname)
+    except (ImportError, OSError, ValueError):
+        print("A origem HTTPS do painel não pôde ser registrada para o Cloudflare Tunnel.", file=sys.stderr, flush=True)
+        return None
+
+
+def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int, context: ssl.SSLContext | None,
+           hostname: str | None, certificate: Path | None = None) -> None:
     host = str(listen)
     ready = secrets.token_urlsafe(32)
     process = None
@@ -314,10 +336,24 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                 raise PanelLaunchError("Não foi possível iniciar o PHP em uma porta local para o proxy HTTPS.")
             try:
                 with _TlsProxy((host, port), context, backend_port, proxy_token, hostname) as proxy:
+                    registration = _register_tunnel_origin(host, port, certificate, hostname) if certificate else None
+                    proxy.tunnel_origin = registration
                     print(f"Painel Onmyōji em https://{_authority(hostname or host, port)}/", flush=True)
                     print("Ctrl+C encerra o painel.", flush=True)
-                    while process.poll() is None:
-                        proxy.handle_request()
+                    try:
+                        while process.poll() is None:
+                            if registration is not None:
+                                try:
+                                    registration.refresh()
+                                except OSError:
+                                    pass  # Mantém o painel acessível e repete no próximo heartbeat.
+                            proxy.handle_request()
+                    finally:
+                        if registration is not None:
+                            try:
+                                registration.close()
+                            except OSError:
+                                pass  # O daemon descarta registros que deixarem de receber heartbeats.
             except OSError as error:
                 raise PanelLaunchError("Não foi possível abrir o endereço informado para o painel HTTPS.") from error
         raise PanelLaunchError("O servidor PHP encerrou durante a execução do painel.")
@@ -363,7 +399,7 @@ def main() -> int:
         php = find_php(ROOT)
         if php is None:
             raise PanelLaunchError("PHP CLI compatível não encontrado. Use PHP 8.1 ou superior com sessões, proc_open e hash de senhas.")
-        _serve(php, listen, port, context, hostname)
+        _serve(php, listen, port, context, hostname, arguments.cert)
     except KeyboardInterrupt:
         return 0
     except (PanelLaunchError, OSError) as error:

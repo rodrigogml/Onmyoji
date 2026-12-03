@@ -47,6 +47,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
         'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'register_tunnel',
+        'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel', 'test_registered_tunnel',
         'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
         'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
@@ -60,6 +61,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $savedAccountReference = ['credential_profile', 'credential_entry_path'];
     $zoneAction = in_array($action, ['save_zone', 'test_zone_credentials'], true);
     $zoneReference = ($form['credential_source'] ?? null) === 'account' ? ['alias'] : $credentialReference;
+    $tunnelDefinition = ['revision', 'hostname_label', 'zone', 'destination_type',
+        ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url'] : [])];
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
@@ -74,8 +77,10 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'save_hostname' => ['revision', 'hostname', 'zone'],
         'save_origin' => ['revision', 'alias', 'url'],
         'save_tunnel' => ['revision', 'alias', 'account', 'name', 'tunnel_id'],
-        'register_tunnel' => ['revision', 'hostname_label', 'zone', 'destination_type',
-            ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url'] : [])],
+        'register_tunnel' => $tunnelDefinition,
+        'update_tunnel' => ['alias', ...$tunnelDefinition],
+        'set_tunnel_active' => ['revision', 'alias', 'active'],
+        'delete_registered_tunnel', 'test_registered_tunnel' => ['revision', 'alias'],
         'diagnose_access' => ['account', 'zone'],
         'diagnose_route' => ['hostname'],
         'list_tunnels' => ['account'],
@@ -118,7 +123,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
             $input[$name] = trim($value);
         }
     }
-    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels',
+    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'diagnose_route', 'list_tunnels', 'test_registered_tunnel',
         'preview_route', 'operation_status', 'validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
@@ -134,6 +139,12 @@ function submitCloudflare(string $root, string $section, string $action, array $
             throw new RuntimeException('Opção de exclusão do KeePass inválida.');
         }
         $input['delete_keepass'] = $deleteKeePass === '1';
+    }
+    if ($action === 'set_tunnel_active') {
+        if (!in_array($input['active'], ['0', '1'], true)) {
+            throw new RuntimeException('Informe se o túnel deve ficar ativo ou inativo.');
+        }
+        $input['active'] = $input['active'] === '1';
     }
 
     $results ??= [];
@@ -279,12 +290,16 @@ function cloudflareCompletion(string $action, array $result): array
         'configure', 'miniapps_bind' => 'Configuração da publicação salva.',
         'inspect_binary' => 'Verificação do executável concluída.',
         'diagnose_executable' => '',
+        'test_registered_tunnel' => '',
         'diagnose' => 'Diagnóstico concluído.',
         'install_binary' => $binary . ' instalado e selecionado.',
         'use_binary' => $binary . ' selecionado.',
         'inspect_publication' => 'Consulta da publicação concluída.',
         'import_gateway' => 'Publicação atual importada para o catálogo Cloudflare.',
         'save_account' => 'Conta Cloudflare salva.',
+        'update_tunnel' => 'Configuração do túnel salva.',
+        'delete_registered_tunnel' => 'Túnel excluído.',
+        'set_tunnel_active' => ($result['active'] ?? false) === true ? 'Túnel marcado como ativo.' : 'Túnel desativado.',
         'save_zone', 'save_hostname', 'save_origin', 'save_tunnel' => 'Configuração salva.',
         default => 'Operação concluída.',
     };

@@ -122,6 +122,17 @@ else:
     elif action == 'register_tunnel':
         assert data['revision'] == catalog_revision and data['confirm'] is True
         result = {'registered': True, 'alias': data['hostname_label'], 'hostname': data['hostname_label'] + '.exemplo.test'}
+    elif action in {'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel'}:
+        assert data['revision'] == catalog_revision and data['confirm'] is True
+        result = {'updated': True, 'deleted': True, 'active': data.get('active') is True}
+    elif action == 'test_registered_tunnel':
+        assert data['revision'] == catalog_revision and 'confirm' not in data
+        result = {'operation_id': 'c' * 32, 'state': 'running', 'progress': 'Verificando o túnel Cloudflare.'}
+    elif action == 'management_operation_status':
+        assert data == {'operation_id': 'c' * 32}
+        result = {'operation_id': 'c' * 32, 'state': 'succeeded',
+                  'result': {'alias': 'painel', 'hostname': 'painel.exemplo.test',
+                             'checks': [{'state': 'ok', 'label': 'HTTPS público', 'detail': 'O destino respondeu HTTP 200.'}]}}
     elif action == 'delete_account':
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert type(data['delete_keepass']) is bool and any(account['alias'] == data['alias'] for account in accounts)
@@ -509,6 +520,36 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "register_tunnel", "data": registration | destination,
             }
+
+            tunnel_ref = {"alias": "painel", "revision": "9"}
+            edited_tunnel = tunnel | destination | tunnel_ref | {"action": "cloudflare:update_tunnel"}
+            assert post_json(tunnel_url, edited_tunnel)["message"]["text"] == "Configuração do túnel salva."
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "update_tunnel", "data": registration | destination | {"alias": "painel"},
+            }
+            toggle = tunnel_ref | {"action": "cloudflare:set_tunnel_active", "confirm": "1"}
+            previous_request = request_path.read_bytes()
+            assert not post_json(tunnel_url, toggle | {"active": "true"}, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            for raw_value, active, message in (
+                ("1", True, "Túnel marcado como ativo."), ("0", False, "Túnel desativado."),
+            ):
+                assert post_json(tunnel_url, toggle | {"active": raw_value})["message"]["text"] == message
+                assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                    "action": "set_tunnel_active", "data": {"alias": "painel", "revision": 9, "active": active, "confirm": True},
+                }
+            diagnostic = post_json(tunnel_url, tunnel_ref | {"action": "cloudflare:test_registered_tunnel"})
+            assert diagnostic["ok"] and diagnostic["message"]["kind"] == "pending"
+            assert diagnostic["fragments"] == ["cloudflare-notice", "cloudflare-registered-tunnel-diagnostic"]
+            completed = post_json(tunnel_url, {"action": "cloudflare:operation_status", "operation_id": "c" * 32,
+                                               "revision": "a" * 64})
+            assert completed["ok"] and completed["fragments"] == diagnostic["fragments"]
+            assert "O destino respondeu HTTP 200." in completed["markup"]
+            deletion = tunnel_ref | {"action": "cloudflare:delete_registered_tunnel"}
+            previous_request = request_path.read_bytes()
+            assert not post_json(tunnel_url, deletion, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            assert post_json(tunnel_url, deletion | {"confirm": "1"})["message"]["text"] == "Túnel excluído."
 
             mini_apps = f"http://{address}/?section=mini-apps"
             for action in ("inspect_publication", "operation_status"):

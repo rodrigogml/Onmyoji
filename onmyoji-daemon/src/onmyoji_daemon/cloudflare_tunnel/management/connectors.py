@@ -43,6 +43,7 @@ class Connectors:
         self.wake = threading.Event()
         self.activated = threading.Event()
         self.workers: dict[str, Connector] = {}
+        self.registered_ready: dict[str, str] = {}
         self.worker = threading.Thread(target=self._monitor, daemon=True, name="onmyoji-cloudflare-connectors")
         self.worker.start()
 
@@ -58,6 +59,16 @@ class Connectors:
             item = self.workers.pop(tunnel, None)
         if item and item.process is not None:
             item.process.stop()
+
+    def set_registered_ready(self, tunnel: str, identifier: str = "") -> None:
+        with self.lock:
+            if identifier:
+                self.registered_ready[tunnel] = identifier
+            else:
+                self.registered_ready.pop(tunnel, None)
+        if not identifier:
+            self.stop(tunnel)
+        self.wake.set()
 
     def _monitor(self) -> None:
         parent = os.environ.get("ONMYOJI_SUPERVISOR_PID", "")
@@ -75,8 +86,10 @@ class Connectors:
 
     def _reconcile(self) -> None:
         state = self.catalog.read()
-        desired = {key: entry for key, entry in state["tunnels"].items()
-                   if not entry.get("configuration_pending") and entry["enabled"] and entry["tunnel_id"]}
+        with self.lock:
+            desired = {key: entry for key, entry in state["tunnels"].items()
+                       if not entry.get("configuration_pending") and entry["enabled"] and entry["tunnel_id"]
+                       and (not entry.get("destination_type") or self.registered_ready.get(key) == entry["tunnel_id"])}
         status = executable_status(self.catalog)
         with self.lock:
             obsolete = set(self.workers) - set(desired)
@@ -100,7 +113,8 @@ class Connectors:
             process = item.process
         observed = process.status() if process is not None else None
         with self.lock:
-            if self.workers.get(key) is not item or self.stopped.is_set():
+            if (self.workers.get(key) is not item or self.stopped.is_set()
+                    or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
                 return
             if observed is not None:
                 item.observed = {**observed, "executable": item.executable,
@@ -133,7 +147,8 @@ class Connectors:
             client = credential_client(self.credentials, account)
             token = client.tunnel_token(account["account_id"], entry["tunnel_id"])
             with self.lock:
-                if self.stopped.is_set() or self.workers.get(key) is not item:
+                if (self.stopped.is_set() or self.workers.get(key) is not item
+                        or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
                     return
                 self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
                 process = TunnelProcess(executable, token)

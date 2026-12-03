@@ -9,6 +9,9 @@ $origins = $management['origins'] ?? [];
 $originsByAlias = array_column($origins, null, 'alias');
 $catalogTunnels = $management['tunnels'] ?? [];
 $tunnels = array_filter($catalogTunnels, static fn (array $record): bool => !isset($record['destination_type']));
+$registeredTunnels = array_filter($catalogTunnels, static fn (array $record): bool => isset($record['destination_type']));
+$requiresTunnelActivationConfirmation = static fn (array $tunnel): bool => ($tunnel['active'] ?? $tunnel['enabled'] ?? false) !== true
+    && empty($tunnel['delete_pending']) && (empty($tunnel['tunnel_id']) || !empty($tunnel['configuration_pending']));
 $tunnelsByAlias = array_column($tunnels, null, 'alias');
 $routes = $management['routes'] ?? [];
 $boundOrigins = array_column($routes, 'origin');
@@ -126,13 +129,24 @@ $connectorAction = static function (string $action, string $alias, string $label
     </form>
 <?php }; ?>
 
+<?php $registeredTunnelAction = static function (string $action, string $alias, bool $confirm = true) use (
+    $catalogRevision, $cloudflareForm, $escape
+): void { ?>
+    <?php $cloudflareForm($action, $catalogRevision); ?>
+    <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+    <?php if ($confirm) : ?><input type="hidden" name="confirm" value="1"><?php endif; ?>
+<?php }; ?>
+
 <?php $renderContentPanel('cloudflare-tunnels', 'server', 'Túneis e conectores', static function () use (
     $cloudflareOperations, $accounts, $catalogTunnels, $tunnels, $zonesByAlias, $renderCatalogTable,
-    $escape, $icon, $instanceName, $canRegisterTunnel, $isCurrentTab
+    $escape, $icon, $instanceName, $canRegisterTunnel, $isCurrentTab, $catalogRevision, $routeUrl, $registeredTunnelAction,
+    $requiresTunnelActivationConfirmation
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'start_connector' => 'Iniciando o conector…', 'stop_connector' => 'Parando o conector…',
         'restart_connector' => 'Reiniciando o conector…',
+        'set_tunnel_active' => 'Atualizando a ativação do túnel…',
+        'update_tunnel' => 'Salvando túnel…', 'delete_registered_tunnel' => 'Excluindo túnel…',
         ...($accounts === [] ? ['list_tunnels' => 'Consultando túneis na Cloudflare…'] : []),
     ]); ?>
     <?php if ($accounts === []) : ?>
@@ -149,41 +163,110 @@ $connectorAction = static function (string $action, string $alias, string $label
         <?php endif; ?>
     <?php endforeach; ?>
     <?php
-    $rows = array_map(static function (array $tunnel) use ($instanceName): array {
+    $rows = array_map(static function (array $tunnel) use ($instanceName, $requiresTunnelActivationConfirmation): array {
         $registered = isset($tunnel['destination_type']);
-        $status = match (true) {
-            $registered && !empty($tunnel['configuration_pending']) => 'Aguardando validação',
-            $registered => 'Cadastrado',
+        $active = ($tunnel['active'] ?? $tunnel['enabled'] ?? false) === true;
+        $legacyStatus = match (true) {
             !empty($tunnel['connected']) => 'Conectado',
             !empty($tunnel['running']) => 'Conectando',
             empty($tunnel['tunnel_id']) => 'A criar',
             default => 'Parado',
         };
+        $health = $tunnel['operational_state'] ?? (empty($tunnel['configuration_pending']) ? 'inactive' : 'pending');
+        $healthLabel = match ($health) {
+            'active' => 'Conectado',
+            'degraded' => 'Conexão instável',
+            'error' => 'Falha operacional',
+            'pending' => !empty($tunnel['configuration_pending']) ? 'Aguardando validação' : 'Aguardando conexão',
+            default => !empty($tunnel['configuration_pending']) ? 'Aguardando validação' : 'Conector parado',
+        };
         $reference = match ($tunnel['destination_type'] ?? '') {
-            'instance' => $instanceName,
+            'instance' => ($tunnel['origin_url'] ?? '') ?: $instanceName,
             'forward' => $tunnel['destination_url'],
             default => $tunnel['account'],
         };
         return [
             'id' => 'cloudflare-tunnel-record-' . rawurlencode($tunnel['alias']),
             'label' => $registered ? $tunnel['hostname'] : $tunnel['name'],
-            'details' => [$reference, $status . (!empty($tunnel['restart_pending']) ? ' · Reinício pendente' : '')],
+            'details' => [$reference],
             'legacy' => !$registered,
             'alias' => $tunnel['alias'],
+            'active' => $active,
+            'delete_pending' => !empty($tunnel['delete_pending']),
+            'first_activation' => $registered && $requiresTunnelActivationConfirmation($tunnel),
+            'health' => $health,
+            'health_label' => $registered
+                ? (!empty($tunnel['delete_pending']) ? 'Exclusão pendente' : $healthLabel)
+                : $legacyStatus . (!empty($tunnel['restart_pending']) ? ' · Reinício pendente' : ''),
+            'health_error' => $tunnel['operational_error'] ?? '',
         ];
     }, $catalogTunnels);
-    $renderTunnelActions = $tunnels === [] ? null : static function (array $row) use ($escape, $icon): void {
-        if (!$row['legacy']) {
-            return;
-        }
+    $disabled = $catalogRevision === '' ? ' disabled' : '';
+    $renderTunnelStatus = static function (array $row) use ($registeredTunnelAction, $routeUrl, $escape, $disabled): void {
+        $key = $escape(rawurlencode($row['alias']));
+        $active = $row['active'];
+        $confirmation = $row['first_activation'];
+        ?>
+        <div class="cloudflare-tunnel-status">
+            <?php if (!$row['legacy']) : ?>
+                <?php if (!$confirmation) : ?>
+                    <form method="post" action="<?= $escape($routeUrl) ?>" id="cloudflare-tunnel-active-form-<?= $key ?>"
+                          data-portal-form data-cloudflare-tunnel-active-form>
+                        <?php $registeredTunnelAction('set_tunnel_active', $row['alias']); ?>
+                        <input type="hidden" name="active" value="<?= $active ? '0' : '1' ?>">
+                <?php endif; ?>
+                <button class="primary-button secondary-button cloudflare-tunnel-switch" id="cloudflare-tunnel-active-<?= $key ?>"
+                        type="<?= $confirmation ? 'button' : 'submit' ?>" role="switch" aria-checked="<?= $active ? 'true' : 'false' ?>"
+                        aria-label="Ativação do túnel <?= $escape($row['label']) ?>" title="<?= $active ? 'Desativar túnel' : 'Ativar túnel' ?>"
+                        data-portal-pending="<?= $active ? 'Desativando túnel…' : 'Ativando túnel…' ?>"
+                        <?php if ($confirmation) : ?>aria-haspopup="dialog" aria-controls="cloudflare-activate-tunnel-dialog-<?= $key ?>"
+                        data-cloudflare-open-dialog="cloudflare-activate-tunnel-dialog-<?= $key ?>"<?php endif; ?><?= $row['delete_pending'] ? ' disabled' : $disabled ?>>
+                    <span class="cloudflare-tunnel-switch-track" aria-hidden="true"></span>
+                    <span><?= $active ? 'Ativo' : 'Inativo' ?></span>
+                </button>
+                <?php if (!$confirmation) : ?></form><?php endif; ?>
+            <?php endif; ?>
+            <span class="cloudflare-tunnel-health" data-cloudflare-tunnel-live-status="<?= $escape($row['alias']) ?>"
+                  data-tunnel-health="<?= $escape($row['legacy'] ? '' : $row['health']) ?>" aria-live="polite"
+                  <?php if ($row['health_error'] !== '') : ?>title="<?= $escape($row['health_error']) ?>"<?php endif; ?>>
+                <?= $escape($row['health_label']) ?>
+                <?php if ($row['health_error'] !== '') : ?>
+                    <span class="cloudflare-tunnel-health-detail"> · <?= $escape($row['health_error']) ?></span>
+                <?php endif; ?>
+            </span>
+        </div>
+    <?php };
+    $renderTunnelActions = static function (array $row) use ($registeredTunnelAction, $routeUrl, $escape, $icon, $disabled): void {
         $key = $escape(rawurlencode($row['alias']));
         ?>
-        <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-tunnel-<?= $key ?>" type="button"
-                aria-haspopup="dialog" aria-controls="cloudflare-manage-tunnel-dialog-<?= $key ?>"
-                data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
-                title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?></button>
+        <?php if ($row['legacy']) : ?>
+            <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-tunnel-<?= $key ?>" type="button"
+                    aria-haspopup="dialog" aria-controls="cloudflare-manage-tunnel-dialog-<?= $key ?>"
+                    data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
+                    title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?></button>
+        <?php else : ?>
+            <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-edit-tunnel-<?= $key ?>" type="button"
+                    aria-haspopup="dialog" aria-controls="cloudflare-edit-tunnel-dialog-<?= $key ?>"
+                    data-cloudflare-open-dialog="cloudflare-edit-tunnel-dialog-<?= $key ?>"
+                    title="Editar túnel" aria-label="Editar túnel <?= $escape($row['label']) ?>"<?= $row['delete_pending'] ? ' disabled' : $disabled ?>><?= $icon('edit') ?></button>
+            <form method="post" action="<?= $escape($routeUrl) ?>" data-portal-form>
+                <?php $registeredTunnelAction('test_registered_tunnel', $row['alias'], false); ?>
+                <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-test-tunnel-<?= $key ?>" type="submit"
+                        data-portal-open-dialog="cloudflare-registered-tunnel-diagnostic-dialog" data-portal-pending="Testando túnel…"
+                        data-portal-busy-button aria-haspopup="dialog" aria-controls="cloudflare-registered-tunnel-diagnostic-dialog"
+                        title="Testar túnel" aria-label="Testar túnel <?= $escape($row['label']) ?>"<?= $disabled ?>>
+                    <span><?= $icon('test') ?></span>
+                    <span data-portal-busy-label aria-hidden="true"></span>
+                </button>
+            </form>
+            <button class="primary-button catalog-icon-button danger-button" id="cloudflare-delete-tunnel-<?= $key ?>" type="button"
+                    aria-haspopup="dialog" aria-controls="cloudflare-delete-tunnel-dialog-<?= $key ?>"
+                    data-cloudflare-open-dialog="cloudflare-delete-tunnel-dialog-<?= $key ?>"
+                    title="Excluir túnel" aria-label="Excluir túnel <?= $escape($row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?></button>
+        <?php endif; ?>
     <?php };
-    $renderCatalogTable('cloudflare-tunnels-title', 'Hostname ou túnel', $rows, $renderTunnelActions, tableId: 'cloudflare-tunnel-table');
+    $renderCatalogTable('cloudflare-tunnels-title', 'Hostname', $rows, $renderTunnelActions,
+        tableId: 'cloudflare-tunnel-table', renderStatus: $renderTunnelStatus);
     ?>
     <footer class="form-footer catalog-footer">
         <button class="primary-button" id="cloudflare-include-tunnel" type="button" aria-haspopup="dialog"
@@ -191,55 +274,157 @@ $connectorAction = static function (string $action, string $alias, string $label
     </footer>
 <?php }, classes: 'cloudflare-panel catalog-panel cloudflare-tunnels-panel'); ?>
 
-<dialog class="cloudflare-dialog" id="cloudflare-include-tunnel-dialog" data-portal-dialog data-cloudflare-tunnel-dialog
-        aria-labelledby="cloudflare-include-tunnel-title">
+<?php $renderRegisteredTunnelEditor = static function (array $record = []) use (
+    $escape, $icon, $routeUrl, $cloudflareForm, $catalogRevision, $zonesByAlias, $instanceName, $canRegisterTunnel
+): void {
+    $alias = $record['alias'] ?? '';
+    $editing = $alias !== '';
+    $key = rawurlencode($alias);
+    $dialogId = $editing ? 'cloudflare-edit-tunnel-dialog-' . $key : 'cloudflare-include-tunnel-dialog';
+    $formId = $editing ? 'cloudflare-tunnel-edit-' . $key : 'cloudflare-tunnel-new';
+    $urlFieldId = $editing ? 'cloudflare-tunnel-destination-url-' . $key : 'cloudflare-tunnel-destination-url';
+    $zoneAlias = $record['zone'] ?? '';
+    $hostname = $record['hostname'] ?? '';
+    $hostnameLabel = $record['hostname_label'] ?? explode('.', $hostname, 2)[0];
+    $forwards = ($record['destination_type'] ?? 'instance') === 'forward';
+    $canSave = $canRegisterTunnel && empty($record['delete_pending']);
+    ?>
+<dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-tunnel-dialog
+        aria-labelledby="<?= $escape($dialogId) ?>-title">
     <header class="panel-header">
-        <?= $icon('server') ?>
-        <h2 id="cloudflare-include-tunnel-title">Incluir túnel</h2>
+        <?= $icon($editing ? 'edit' : 'server') ?>
+        <h2 id="<?= $escape($dialogId) ?>-title"><?= $editing ? 'Editar túnel' : 'Incluir túnel' ?></h2>
     </header>
     <div class="portal-dialog-body">
-        <form class="form-fields cloudflare-fields" id="cloudflare-tunnel-new" method="post" action="<?= $escape($routeUrl) ?>"
+        <form class="form-fields cloudflare-fields" id="<?= $escape($formId) ?>" method="post" action="<?= $escape($routeUrl) ?>"
               data-portal-form data-cloudflare-tunnel-form>
-            <?php $cloudflareForm('register_tunnel', $catalogRevision); ?>
+            <?php $cloudflareForm($editing ? 'update_tunnel' : 'register_tunnel', $catalogRevision); ?>
             <input type="hidden" name="confirm" value="1">
+            <?php if ($editing) : ?><input type="hidden" name="alias" value="<?= $escape($alias) ?>"><?php endif; ?>
             <label class="form-field">
                 <span>Hostname</span>
                 <input type="text" name="hostname_label" required maxlength="63" pattern="[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
-                       placeholder="painel" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
+                       value="<?= $escape($hostnameLabel) ?>" placeholder="painel" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
             </label>
             <label class="form-field">
                 <span>Domínio</span>
                 <select name="zone" required>
-                    <option value="" selected disabled>Selecione um domínio</option>
+                    <option value=""<?= isset($zonesByAlias[$zoneAlias]) ? '' : ' selected' ?> disabled>Selecione um domínio</option>
                     <?php foreach ($zonesByAlias as $zone) : ?>
-                        <option value="<?= $escape($zone['alias']) ?>" data-cloudflare-zone-domain="<?= $escape($zone['domain']) ?>"><?= $escape($zone['domain']) ?></option>
+                        <option value="<?= $escape($zone['alias']) ?>"<?= $zone['alias'] === $zoneAlias ? ' selected' : '' ?>
+                                data-cloudflare-zone-domain="<?= $escape($zone['domain']) ?>"><?= $escape($zone['domain']) ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>
             <label class="form-field cloudflare-field-wide">
                 <span>DNS completo</span>
-                <input type="text" data-cloudflare-tunnel-hostname-preview disabled>
+                <input type="text" value="<?= $escape($hostname) ?>" data-cloudflare-tunnel-hostname-preview disabled>
             </label>
             <fieldset class="form-field cloudflare-field-wide cloudflare-tunnel-types">
                 <legend>Tipo</legend>
                 <label class="cloudflare-confirmation">
-                    <input type="radio" name="destination_type" value="instance" checked>
+                    <input type="radio" name="destination_type" value="instance"<?= $forwards ? '' : ' checked' ?>>
                     <span>Apontar para a interface web de <?= $escape($instanceName) ?></span>
                 </label>
                 <label class="cloudflare-confirmation">
-                    <input type="radio" name="destination_type" value="forward" aria-controls="cloudflare-tunnel-destination-url">
+                    <input type="radio" name="destination_type" value="forward" aria-controls="<?= $escape($urlFieldId) ?>"<?= $forwards ? ' checked' : '' ?>>
                     <span>Túnel de redirecionamento</span>
                 </label>
             </fieldset>
-            <label class="form-field cloudflare-field cloudflare-field-wide" id="cloudflare-tunnel-destination-url" data-cloudflare-tunnel-destination-url hidden>
+            <label class="form-field cloudflare-field cloudflare-field-wide" id="<?= $escape($urlFieldId) ?>" data-cloudflare-tunnel-destination-url<?= $forwards ? '' : ' hidden' ?>>
                 <span>URL de destino</span>
-                <input type="url" name="destination_url" maxlength="1024" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false" disabled>
+                <input type="url" name="destination_url" maxlength="1024" value="<?= $escape($record['destination_url'] ?? '') ?>"
+                       placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"<?= $forwards ? ' required' : ' disabled' ?>>
             </label>
         </form>
     </div>
     <footer class="form-footer">
         <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-        <button class="primary-button" type="submit" form="cloudflare-tunnel-new" data-portal-pending="Cadastrando túnel…"<?= $canRegisterTunnel ? '' : ' disabled' ?>>Salvar túnel</button>
+        <button class="primary-button" type="submit" form="<?= $escape($formId) ?>"
+                data-portal-pending="<?= $editing ? 'Salvando túnel…' : 'Cadastrando túnel…' ?>"<?= $canSave ? '' : ' disabled' ?>>Salvar túnel</button>
+    </footer>
+</dialog>
+<?php }; ?>
+
+<?php $renderRegisteredTunnelConfirmation = static function (array $record, bool $activate) use (
+    $icon, $escape, $routeUrl, $registeredTunnelAction, $catalogRevision
+): void {
+    $key = rawurlencode($record['alias']);
+    $dialogId = ($activate ? 'cloudflare-activate-tunnel-dialog-' : 'cloudflare-delete-tunnel-dialog-') . $key;
+    $formId = ($activate ? 'cloudflare-tunnel-active-form-' : 'cloudflare-delete-tunnel-form-') . $key;
+    $label = $activate ? 'Ativar túnel' : 'Excluir túnel';
+    ?>
+    <dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-tunnel-dialog
+            aria-labelledby="<?= $escape($dialogId) ?>-title" aria-describedby="<?= $escape($dialogId) ?>-description">
+        <header class="panel-header">
+            <?= $icon($activate ? 'server' : 'delete') ?>
+            <h2 id="<?= $escape($dialogId) ?>-title"><?= $label ?></h2>
+        </header>
+        <div class="portal-dialog-body">
+            <form class="form-fields" id="<?= $escape($formId) ?>" method="post" action="<?= $escape($routeUrl) ?>" data-portal-form
+                  <?= $activate ? 'data-cloudflare-tunnel-active-form' : 'data-cloudflare-tunnel-delete-form' ?>>
+                <?php $registeredTunnelAction($activate ? 'set_tunnel_active' : 'delete_registered_tunnel', $record['alias']); ?>
+                <?php if ($activate) : ?><input type="hidden" name="active" value="1"><?php endif; ?>
+                <p class="cloudflare-help" id="<?= $escape($dialogId) ?>-description">
+                    <?php if ($activate) : ?>
+                        Ativar o túnel de <strong><?= $escape($record['hostname']) ?></strong> publica esse endereço na Cloudflare e inicia o conector.
+                    <?php elseif (empty($record['tunnel_id'])) : ?>
+                        Remover o cadastro de <strong><?= $escape($record['hostname']) ?></strong>?
+                    <?php else : ?>
+                        Esta ação desativa a publicação de <strong><?= $escape($record['hostname']) ?></strong> e exclui o túnel gerenciado desta instância e da Cloudflare.
+                    <?php endif; ?>
+                </p>
+            </form>
+        </div>
+        <footer class="form-footer">
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button class="primary-button<?= $activate ? '' : ' danger-button' ?>" type="submit" form="<?= $escape($formId) ?>"
+                    data-portal-pending="<?= $activate ? 'Ativando túnel…' : 'Excluindo túnel…' ?>"<?= $catalogRevision === '' ? ' disabled' : '' ?>><?= $label ?></button>
+        </footer>
+    </dialog>
+<?php }; ?>
+
+<?php $renderRegisteredTunnelEditor(); ?>
+<?php foreach ($registeredTunnels as $tunnel) : ?>
+    <?php $renderRegisteredTunnelEditor($tunnel); ?>
+    <?php if ($requiresTunnelActivationConfirmation($tunnel)) : ?>
+        <?php $renderRegisteredTunnelConfirmation($tunnel, true); ?>
+    <?php endif; ?>
+    <?php $renderRegisteredTunnelConfirmation($tunnel, false); ?>
+<?php endforeach; ?>
+
+<dialog class="cloudflare-dialog" id="cloudflare-registered-tunnel-diagnostic-dialog" data-portal-dialog
+        aria-labelledby="cloudflare-registered-tunnel-diagnostic-title">
+    <header class="panel-header">
+        <?= $icon('activity') ?>
+        <h2 id="cloudflare-registered-tunnel-diagnostic-title">Diagnóstico do túnel</h2>
+    </header>
+    <div class="portal-dialog-body">
+        <div id="cloudflare-registered-tunnel-diagnostic" data-portal-fragment="cloudflare-registered-tunnel-diagnostic" aria-live="polite">
+            <?php $cloudflareOperations('tuneis', ['test_registered_tunnel' => 'Testando túnel…']); ?>
+            <div data-cloudflare-registered-tunnel-test-result>
+                <?php $diagnostic = $cloudflareResults['test_registered_tunnel']['result'] ?? []; ?>
+                <?php if (!empty($diagnostic['hostname'])) : ?>
+                    <div class="cloudflare-block"><p class="cloudflare-help"><?= $escape($diagnostic['hostname']) ?></p></div>
+                <?php endif; ?>
+                <?php if (!empty($diagnostic['checks'])) : ?>
+                    <dl class="cloudflare-diagnostic-checks">
+                        <?php foreach ($diagnostic['checks'] as $check) : ?>
+                            <div class="cloudflare-diagnostic-check">
+                                <dt>
+                                    <span><?= $escape($check['label']) ?></span>
+                                    <span class="cloudflare-diagnostic-state" data-check-state="<?= $escape($check['state']) ?>"><?= $escape($cloudflareStateLabel($check['state'])) ?></span>
+                                </dt>
+                                <dd><?= $escape($check['detail']) ?></dd>
+                            </div>
+                        <?php endforeach; ?>
+                    </dl>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+    <footer class="form-footer">
+        <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Fechar</button>
     </footer>
 </dialog>
 

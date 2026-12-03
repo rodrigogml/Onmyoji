@@ -103,7 +103,8 @@ $cloudflareOperations = static function (string $tab, array $actions) use (
     </div>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
         <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)
-                  && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))) { continue; } ?>
+                  && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))
+                  && ($tab !== 'tuneis' || !in_array('cloudflare-registered-tunnel-diagnostic', $cloudflareFragments, true))) { continue; } ?>
         <?php $isCurrentTab = $cloudflareTab === $tab; ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
              data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $isCurrentTab ? '' : ' hidden' ?>>

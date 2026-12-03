@@ -135,10 +135,27 @@ class ManagementCloudflareClient(CloudflareClient):
         return identifier
 
     def check_tunnel(self, account_id: str, tunnel_id: str, name: str) -> None:
-        result = self._call("GET", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
-        if (not isinstance(result, dict) or result.get("id") != tunnel_id or result.get("deleted_at")
-                or result.get("config_src") != "cloudflare" or result.get("name") != name):
+        if not self._check_tunnel_identity(account_id, tunnel_id, name):
             raise TunnelError("unsupported_remote_tunnel", "O ID e o nome precisam corresponder a um Tunnel remoto ativo da conta.")
+
+    def tunnel_exists(self, account_id: str, tunnel_id: str, name: str) -> bool:
+        try:
+            return self._check_tunnel_identity(account_id, tunnel_id, name)
+        except CloudflareHTTPError as error:
+            if error.http_status != 404 or any(item["tunnel_id"] == tunnel_id for item in self.tunnels(account_id)):
+                raise
+            return False
+
+    def _check_tunnel_identity(self, account_id: str, tunnel_id: str, name: str) -> bool:
+        result = self._call("GET", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
+        if (not isinstance(result, dict) or result.get("id") != tunnel_id or result.get("account_tag", account_id) != account_id
+                or result.get("config_src") != "cloudflare" or result.get("name") != name):
+            raise TunnelError("unsupported_remote_tunnel", "A identidade do Tunnel remoto mudou ou não pertence à conta selecionada.")
+        return not bool(result.get("deleted_at"))
+
+    def delete_managed_tunnel(self, account_id: str, tunnel_id: str) -> None:
+        # Cloudflare recusa a exclusão se houver conectores ativos. Nenhuma conexão é forçada a sair.
+        self._call("DELETE", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
 
     def check_zone(self, zone: dict[str, Any], account_id: str) -> None:
         if self.zone_domain(zone["zone_id"], account_id) != zone["domain"]:

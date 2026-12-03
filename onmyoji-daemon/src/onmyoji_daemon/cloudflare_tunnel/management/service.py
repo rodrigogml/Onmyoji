@@ -13,6 +13,7 @@ from ..operations import TunnelOperations
 from .catalog import CF_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
 from .connectors import Connectors, executable_status
 from .health import check_http
+from .registered import RegisteredTunnels
 from .remote import ManagementCloudflareClient, credential_client, zone_api_token
 from .routes import RouteOperations, provision_tunnel
 
@@ -26,7 +27,13 @@ ACTIONS = {
     "apply-route": {"preview_id", "confirm"}, "rollback-route": {"preview_id", "confirm"},
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
     "restart-connector": {"tunnel", "confirm"},
+    "update-registered-tunnel": {"alias", "revision", "confirm", "hostname_label", "zone", "destination_type", "destination_url"},
+    "set-registered-tunnel-active": {"alias", "revision", "confirm", "active"},
+    "delete-registered-tunnel": {"alias", "revision", "confirm"},
+    "test-registered-tunnel": {"alias", "revision", "confirm"},
 }
+
+REGISTERED_MUTATIONS = {"update-registered-tunnel", "set-registered-tunnel-active", "delete-registered-tunnel"}
 
 
 class CloudflareManagementService:
@@ -41,11 +48,18 @@ class CloudflareManagementService:
         self.routes = RouteOperations(self.catalog, self.credentials, directory, self._assert_origin)
         self.stopped = threading.Event()
         self.connectors = Connectors(self.catalog, self.credentials, self.stopped)
+        self.registered = RegisteredTunnels(self.catalog, self.routes, self.connectors, directory, self.stopped,
+                                            busy=lambda: self.operations.busy)
         self.lock = threading.RLock()
 
     def status(self) -> dict[str, Any]:
         state = self.catalog.status()
-        state["tunnels"] = [{**entry, **self.connectors.status(entry["alias"])} for entry in state["tunnels"]]
+        tunnels = []
+        for entry in state["tunnels"]:
+            connector = self.connectors.status(entry["alias"])
+            registered = self.registered.status(entry, connector) if entry.get("destination_type") else {}
+            tunnels.append({**entry, **connector, **registered})
+        state["tunnels"] = tunnels
         return {**state, **executable_status(self.catalog), "activated": self.connectors.activated.is_set()}
 
     def _diagnose(self, params, progress):
@@ -207,10 +221,11 @@ class CloudflareManagementService:
             self.administrative_ports = set(ports)
             self.connectors.activated.set()
             self.connectors.wake.set()
+            self.registered.wake.set()
             return {"activated": True}
         if action == "operations.status":
             return self.operations.status(field(params, "operation_id", 32))
-        if "confirm" in ACTIONS[action] and params.get("confirm") is not True:
+        if "confirm" in ACTIONS[action] and action != "test-registered-tunnel" and params.get("confirm") is not True:
             raise TunnelError("confirmation_required", "Confirme a operação Cloudflare antes de continuar.")
         with self.lock:
             if action == "diagnose":
@@ -228,10 +243,21 @@ class CloudflareManagementService:
                 identifier = field(params, "preview_id", 32)
                 callback = self._apply_route if action == "apply-route" else self.routes.rollback
                 return self.operations.start(action, lambda progress: callback(identifier, progress))
+            if action in REGISTERED_MUTATIONS or action == "test-registered-tunnel":
+                key = alias(params, "alias")
+                revision = params.get("revision")
+                if ("revision" in params or action in REGISTERED_MUTATIONS) and (type(revision) is not int or revision < 0):
+                    raise TunnelError("invalid_arguments", "Atualize a aba antes de operar este túnel Cloudflare.")
+                if action == "set-registered-tunnel-active" and type(params.get("active")) is not bool:
+                    raise TunnelError("invalid_arguments", "Informe se o túnel deve ficar ativo.")
+                if action == "test-registered-tunnel":
+                    return self.operations.start(action, lambda progress: self.registered.test(key, revision, progress))
+                return self.operations.start(action, lambda progress: self.registered.change(action, key, params, progress))
             tunnel = alias(params, "tunnel")
             return self.operations.start(action, lambda progress: self._change_connector(action, tunnel, progress))
 
     def close(self) -> None:
         self.stopped.set()
         self.operations.close()
+        self.registered.close()
         self.connectors.close()

@@ -26,7 +26,7 @@ from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import TUNNEL_REGISTRATION_FIELDS, CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
+from .management.catalog import TUNNEL_REGISTRATION_FIELDS, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
 from .management.remote import ManagementCloudflareClient, zone_api_token
 from .recovery import publication_backup_files
 from .web_miniapps import miniapps_bind, miniapps_status
@@ -45,6 +45,12 @@ ACCOUNT_CREDENTIAL_FIELDS = ("credential_mode", "credential_path_mode", "api_tok
 ACCOUNT_CONFIRMATION_TTL = 300
 ACCOUNT_KEEPASS_TTL = 600
 ACCOUNT_REMOTE_ERRORS = {"cloudflare_http_error", "cloudflare_rejected", "cloudflare_unavailable", "cloudflare_token_inactive", "invalid_response"}
+REGISTERED_TUNNEL_ACTIONS = {
+    "update_tunnel": ("update-registered-tunnel", TUNNEL_UPDATE_FIELDS),
+    "set_tunnel_active": ("set-registered-tunnel-active", ("alias", "revision", "active", "confirm")),
+    "delete_registered_tunnel": ("delete-registered-tunnel", ("alias", "revision", "confirm")),
+    "test_registered_tunnel": ("test-registered-tunnel", ("alias", "revision")),
+}
 MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
     "list_tunnels": ("list-tunnels", ("account",)),
@@ -57,6 +63,7 @@ MANAGEMENT_ACTIONS = {
     "stop_connector": ("stop-connector", ("tunnel", "confirm")),
     "restart_connector": ("restart-connector", ("tunnel", "confirm")),
     "management_operation_status": ("operations.status", ("operation_id",)),
+    **REGISTERED_TUNNEL_ACTIONS,
 }
 ACTIONS = {
     "status": (),
@@ -87,7 +94,8 @@ ACTIONS = {
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
-                                 "test_saved_account", "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status"}
+                                 "test_saved_account", "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status",
+                                 "test_registered_tunnel"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
 MAX_BINARY = 256 * 1024 * 1024
@@ -695,12 +703,19 @@ class CloudflareWebSetup:
         """Preserva as falhas do serviço e reconhece respostas de Supervisores anteriores."""
         method, _ = MANAGEMENT_ACTIONS[action]
         params = {key: value for key, value in payload.items() if value != ""}
+        if action in REGISTERED_TUNNEL_ACTIONS:
+            params["alias"] = alias(payload, "alias")
+            if action != "test_registered_tunnel" or "revision" in payload:
+                if type(revision := payload.get("revision")) is not int or revision < 0:
+                    raise TunnelError("invalid_arguments", "Atualize a aba antes de executar esta ação sobre o túnel.")
+            if action == "set_tunnel_active" and type(payload.get("active")) is not bool:
+                raise TunnelError("invalid_arguments", "Informe se o túnel deve ficar ativo ou inativo.")
         if action == "preview_route" and "route_action" in params:
             params["action"] = params.pop("route_action")
         try:
             if action != "management_operation_status":
                 self._service("cloudflare-management", start=True)
-            if action in {"start_connector", "restart_connector"}:
+            if action in {"start_connector", "restart_connector"} or (action == "set_tunnel_active" and params["active"]):
                 self._call("enable", {"service": "cloudflare-management"})
             return self._call("cloudflare-management." + method, params)
         except RpcError as error:

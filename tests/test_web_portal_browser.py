@@ -30,6 +30,7 @@ data = json.load(sys.stdin)
 directory = root / 'tmp'
 active_file = directory / 'active-version'
 catalog_file = directory / 'accounts.json'
+tunnel_operation_file = directory / 'tunnel-operation.json'
 active = active_file.read_text(encoding='utf-8') if active_file.exists() else '2026.10.0'
 hostname = 'apps.exemplo.test'
 catalog = json.loads(catalog_file.read_text(encoding='utf-8')) if catalog_file.exists() else {'revision': 3, 'accounts': [], 'zones': []}
@@ -158,14 +159,66 @@ elif action == 'register_tunnel':
             raise SystemExit
     else:
         assert destination == 'instance' and 'destination_url' not in data
-    tunnel = {'alias': hostname.replace('.', '-'), 'name': hostname, 'hostname': hostname, 'zone': zone['alias'],
+    tunnel = {'alias': hostname.replace('.', '-'), 'name': hostname, 'hostname': hostname,
+              'hostname_label': data['hostname_label'].lower(), 'zone': zone['alias'],
               'account': zone['account'], 'destination_type': destination, 'configuration_pending': True,
-              'tunnel_id': '', 'enabled': False}
+              'tunnel_id': '', 'enabled': False, 'active': False, 'operational_state': 'pending'}
     if destination == 'forward':
         tunnel['destination_url'] = data['destination_url']
     catalog['tunnels'] = [*tunnels, tunnel]
     write_catalog()
     result = {'registered': True, 'alias': tunnel['alias'], 'hostname': hostname}
+elif action in {'update_tunnel', 'set_tunnel_active', 'test_registered_tunnel', 'delete_registered_tunnel'}:
+    assert data['revision'] == revision and data['alias'] == 'painel-hospedagem-exemplo-test'
+    assert any(tunnel['alias'] == data['alias'] for tunnel in tunnels)
+    if action == 'test_registered_tunnel':
+        assert data.keys() == {'alias', 'revision'}
+    else:
+        assert data['confirm'] is True
+        if action == 'set_tunnel_active':
+            assert type(data['active']) is bool
+        if action == 'update_tunnel':
+            assert data['hostname_label'] == 'painel-equipe' and data['zone'] == 'zona-tuneis'
+            assert data['destination_type'] == 'forward' and data['destination_url'] == 'http://nova-origem.exemplo.test:9090'
+    operation = {'update_tunnel': '2', 'set_tunnel_active': '3' if data.get('active') else '4',
+                 'test_registered_tunnel': '5', 'delete_registered_tunnel': '6'}[action] * 32
+    tunnel_operation_file.write_text(json.dumps({'operation_id': operation, 'action': action, 'params': data}), encoding='utf-8')
+    result = {'operation_id': operation, 'state': 'queued', 'progress': 'Operação de túnel em andamento'}
+elif action == 'management_operation_status':
+    operation = json.loads(tunnel_operation_file.read_text(encoding='utf-8'))
+    assert data == {'operation_id': operation['operation_id']}
+    params = operation['params']
+    tunnel = next(tunnel for tunnel in tunnels if tunnel['alias'] == params['alias'])
+    result = {'operation_id': data['operation_id'], 'state': 'succeeded'}
+    if operation['action'] == 'test_registered_tunnel':
+        if not operation.get('running'):
+            operation['running'] = True
+            tunnel_operation_file.write_text(json.dumps(operation), encoding='utf-8')
+            result = {'operation_id': data['operation_id'], 'state': 'running', 'progress': 'Verificando a origem e o DNS'}
+        else:
+            result['result'] = {'alias': tunnel['alias'], 'hostname': tunnel['hostname'], 'checks': [
+                {'label': 'Origem HTTP(S)', 'state': 'ok', 'detail': 'A origem de teste respondeu.'},
+                {'label': 'Ingress e DNS', 'state': 'ok', 'detail': 'Ingress e CNAME confirmados.'},
+                {'label': 'HTTPS público', 'state': 'pending', 'detail': 'Aguardando HTTPS público.'},
+            ]}
+            tunnel.update(operational_state='degraded', operational_error='A origem de teste está instável.')
+            catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
+    else:
+        if operation['action'] == 'update_tunnel':
+            zone = next(zone for zone in route_zones if zone['alias'] == params['zone'])
+            tunnel.update(hostname=params['hostname_label'] + '.' + zone['domain'], hostname_label=params['hostname_label'],
+                          zone=zone['alias'], destination_type=params['destination_type'], destination_url=params['destination_url'])
+        elif operation['action'] == 'set_tunnel_active':
+            active = params['active']
+            tunnel.update(active=active, enabled=active, operational_state='active' if active else 'inactive',
+                          configuration_pending=False, tunnel_id='d' * 32)
+            tunnel.pop('operational_error', None)
+        else:
+            tunnels.remove(tunnel)
+        catalog['tunnels'] = tunnels
+        write_catalog()
+        result['result'] = {'alias': tunnel['alias'], 'hostname': tunnel['hostname'], 'active': tunnel['active'],
+                            'deleted': operation['action'] == 'delete_registered_tunnel'}
 elif action in {'test_saved_account', 'delete_account'} or action == 'save_account' and 'credential_mode' not in data:
     assert data['revision'] == revision and not data.get('account_id') and not data.get('api_token')
     record = next(account for account in accounts if account['alias'] == data['alias'])
@@ -283,6 +336,8 @@ PORTAL_CHECK = r"""
     const zoneDeletions = [];
     const zoneCredentialActions = [];
     const tunnelRegistrations = [];
+    const tunnelActions = [];
+    const tunnelPolls = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
@@ -307,6 +362,14 @@ PORTAL_CHECK = r"""
             tunnelRegistrations.push(['revision', 'confirm', 'hostname_label', 'zone', 'destination_type', 'destination_url']
                 .map(name => fields.get(name)));
         }
+        if (['cloudflare:update_tunnel', 'cloudflare:set_tunnel_active', 'cloudflare:test_registered_tunnel',
+            'cloudflare:delete_registered_tunnel'].includes(action)) {
+            tunnelActions.push([action, ...['revision', 'alias', 'confirm', 'active', 'hostname_label', 'zone', 'destination_type', 'destination_url']
+                .map(name => fields.get(name))]);
+        }
+        if (action === 'cloudflare:operation_status' && /^[2-6]{32}$/.test(fields.get('operation_id') ?? '')) {
+            tunnelPolls.push(fields.get('operation_id'));
+        }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
     const confirmBinaryChange = async (form, dialog, action) => {
@@ -328,9 +391,23 @@ PORTAL_CHECK = r"""
         await waitFor('document.querySelector(' + opened + ')', 'A confirmação não voltou a abrir.');
         await evaluate('document.querySelector(' + submit + ').click()');
     };
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const schedule = window.setInterval.bind(window);
+        window.setInterval = (callback, delay, ...args) => {
+            if (delay === 20000 && callback?.name === 'refreshTunnelHealth') {
+                window.testRefreshTunnelHealth = callback;
+                return schedule(callback, 120000, ...args);
+            }
+            return schedule(callback, delay, ...args);
+        };
+    })()`});
     await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=cloudflare&tab=executavel'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-run-executable-diagnostic')", 'A aba Executável não foi aberta.');
+    if (!await evaluate("typeof testRefreshTunnelHealth === 'function'")) {
+        throw new Error('A consulta periódica de saúde dos túneis não foi agendada.');
+    }
     if (!await evaluate(`['current', 'selection', 'install'].every(name => {
         const header = document.querySelector('#cloudflare-executable-' + name + ' > .panel-header');
         return header && getComputedStyle(header).borderBlockEndWidth === '2px';
@@ -1211,8 +1288,8 @@ PORTAL_CHECK = r"""
             return {
                 insidePanel: tableBox.left >= panelBox.left && tableBox.right <= panelBox.right
                     && panelBox.right <= innerWidth + 1 && frame.scrollWidth <= frame.clientWidth + 1,
-                standardRows: [...table.tBodies[0].rows].every(row => row.cells[0].matches('th[scope=row]'))
-                    && table.tHead.rows[0].cells[1]?.textContent.trim() === 'Ações',
+                standardRows: [...table.tBodies[0].rows].every(row => row.cells[0].matches('th[scope=row]') && row.cells.length === 3)
+                    && [...table.tHead.rows[0].cells].map(cell => cell.textContent.trim()).join(',') === 'Hostname,Status,Ações',
                 separators: getComputedStyle(header).borderBottomWidth === '2px'
                     && footerStyle.borderTopWidth === '0px',
                 footer: Math.abs(buttonRight - footerContentRight) <= 2,
@@ -1229,8 +1306,8 @@ PORTAL_CHECK = r"""
         await waitFor(`document.querySelector('${tunnelDialog}[open]') && ${zoneDialogFits(tunnelDialog)}`,
             'O cadastro de túnel não abriu com os controles visíveis no diálogo.');
     };
-    const fillTunnel = (values) => evaluate(`(() => {
-        const form = document.querySelector('${newTunnel}');
+    const fillTunnel = (values, selector = newTunnel) => evaluate(`(() => {
+        const form = document.querySelector('${selector}');
         for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
             if (name === 'destination_type') {
                 const option = [...form.querySelectorAll('[name="destination_type"]')].find(radio => radio.value === value);
@@ -1351,6 +1428,133 @@ PORTAL_CHECK = r"""
         [instanceRevision, '1', 'Host-App', 'zona-tuneis', 'instance', null],
         [duplicateRevision, '1', 'host-app', 'zona-tuneis', 'forward', externalOrigin],
     ])) throw new Error('O formulário enviou campos incompatíveis com as opções de túnel.');
+
+    const tunnelAlias = 'painel-hospedagem-exemplo-test';
+    const editTunnel = '#cloudflare-edit-tunnel-' + tunnelAlias;
+    const testTunnel = '#cloudflare-test-tunnel-' + tunnelAlias;
+    const deleteTunnel = '#cloudflare-delete-tunnel-' + tunnelAlias;
+    const activeSwitch = '#cloudflare-tunnel-active-' + tunnelAlias;
+    const tunnelHealth = forwardRow + ' [data-cloudflare-tunnel-live-status]';
+    const editTunnelDialog = '#cloudflare-edit-tunnel-dialog-' + tunnelAlias;
+    const editTunnelForm = '#cloudflare-tunnel-edit-' + tunnelAlias;
+    const activationDialog = '#cloudflare-activate-tunnel-dialog-' + tunnelAlias;
+    const testTunnelDialog = '#cloudflare-registered-tunnel-diagnostic-dialog';
+    const diagnosticFragment = '#cloudflare-registered-tunnel-diagnostic';
+    const deleteTunnelDialog = '#cloudflare-delete-tunnel-dialog-' + tunnelAlias;
+    const tunnelRevision = () => evaluate(`document.querySelector('${editTunnelForm}').elements.revision.value`);
+    const tunnelStatus = (active, health) => `document.querySelector('${activeSwitch}[role=switch][aria-checked=${active}]')
+        && document.querySelector('${tunnelHealth}[data-tunnel-health=${health}]')`;
+    const openRegisteredTunnelDialog = async (trigger, dialog) => {
+        await click(trigger);
+        await waitFor(`document.querySelector('${dialog}[open]')`, 'A ação de túnel não abriu o diálogo esperado: ' + dialog);
+    };
+    if (!await evaluate(`${tunnelStatus(false, 'pending')}
+        && ['${editTunnel}', '${testTunnel}', '${deleteTunnel}'].every(selector => {
+            const button = document.querySelector('${forwardRow} .catalog-row-actions ' + selector);
+            return button?.querySelector('svg') && button.getAttribute('aria-label').includes('painel.hospedagem.exemplo.test');
+        })`)) {
+        throw new Error('A linha do túnel não apresentou o status e os três botões de ação.');
+    }
+    await openRegisteredTunnelDialog(editTunnel, editTunnelDialog);
+    if (!await evaluate(`(() => {
+        const form = document.querySelector('${editTunnelForm}');
+        return form.elements.hostname_label.value === 'painel' && form.elements.zone.value === 'zona-hospedagem'
+            && form.elements.destination_url.value === '${externalOrigin}'
+            && form.querySelector('${tunnelPreview}').value === 'painel.hospedagem.exemplo.test';
+    })()`)) throw new Error('Editar túnel não carregou os dados salvos.');
+    const changedOrigin = 'http://nova-origem.exemplo.test:9090';
+    const changedHostname = 'painel-equipe.tuneis.exemplo.test';
+    await fillTunnel({ hostname_label: 'painel-equipe', zone: 'zona-tuneis', destination_url: changedOrigin }, editTunnelForm);
+    await waitFor(`document.querySelector('${editTunnelForm} ${tunnelPreview}').value === '${changedHostname}'`,
+        'Editar hostname e zona não recalculou o DNS completo.');
+    const editRevision = await tunnelRevision();
+    await click(editTunnelDialog + ' button[type=submit]');
+    await waitFor(`!document.querySelector('${editTunnelDialog}[open]')
+        && document.querySelector('${forwardRow}')?.textContent.includes('${changedHostname}')
+        && document.querySelector('${forwardRow}')?.textContent.includes('${changedOrigin}')
+        && window.testPageInstance === 'portal'`, 'O término da edição não atualizou a linha via AJAX.');
+    await waitFor(hasNotification('success', 'Configuração do túnel salva.'), 'A edição do túnel não foi confirmada.');
+
+    await openRegisteredTunnelDialog(activeSwitch, activationDialog);
+    if (!await evaluate(`document.querySelector('${activationDialog}[open]').textContent.includes('${changedHostname}')`)) {
+        throw new Error('A confirmação de primeira ativação não identificou o hostname.');
+    }
+    await click(activationDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${activationDialog}[open]') && ${tunnelStatus(false, 'pending')}`,
+        'Cancelar a ativação alterou o status do túnel.');
+    if (tunnelActions.length !== 1) throw new Error('A ativação foi enviada sem confirmação.');
+    await openRegisteredTunnelDialog(activeSwitch, activationDialog);
+    const activateRevision = await tunnelRevision();
+    await click(activationDialog + ' button[type=submit]');
+    await waitFor(`!document.querySelector('${activationDialog}[open]') && ${tunnelStatus(true, 'active')}
+        && document.querySelector('${tunnelHealth}').textContent.includes('Conectado')`,
+        'Confirmar a ativação não mudou o switch e a saúde operacional.');
+    await waitFor(hasNotification('success', 'Túnel marcado como ativo.'), 'A ativação do túnel não foi confirmada.');
+
+    const checkRevision = await tunnelRevision();
+    await evaluate(`window.originalTunnelRow = document.querySelector('${forwardRow}');
+        window.originalTunnelHealth = document.querySelector('${tunnelHealth}');
+        window.originalTunnelTestDialog = document.querySelector('${testTunnelDialog}');
+        window.originalTunnelDiagnostic = document.querySelector('${diagnosticFragment}')`);
+    await openRegisteredTunnelDialog(testTunnel, testTunnelDialog);
+    await waitFor(`document.querySelector('${testTunnelDialog}[open] ${diagnosticFragment} form[data-portal-poll]')`,
+        'O diagnóstico de túnel não iniciou o acompanhamento da operação.');
+    await waitFor(`document.querySelector('${testTunnelDialog}[open] ${diagnosticFragment}').textContent.includes('${changedHostname}')
+        && document.querySelectorAll('${diagnosticFragment} .cloudflare-diagnostic-check').length === 3
+        && document.querySelector('${diagnosticFragment} [data-check-state=ok]')
+        && document.querySelector('${diagnosticFragment} [data-check-state=pending]')
+        && document.querySelector('${diagnosticFragment}').textContent.includes('Ingress e CNAME confirmados.')
+        && originalTunnelTestDialog.isConnected && !originalTunnelDiagnostic.isConnected && originalTunnelRow.isConnected
+        && window.testPageInstance === 'portal'`, 'O diagnóstico não atualizou apenas as verificações dentro do diálogo aberto.');
+    await evaluate('testRefreshTunnelHealth()');
+    if (!await evaluate(`${tunnelStatus(true, 'active')} && originalTunnelTestDialog.open && originalTunnelHealth.isConnected`)) {
+        throw new Error('A consulta periódica alterou o status ou fechou o diálogo durante o diagnóstico.');
+    }
+    await click(testTunnelDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${testTunnelDialog}[open]') && document.activeElement.id === '${testTunnel.slice(1)}'`,
+        'Fechar o diagnóstico não devolveu o foco ao botão da linha.');
+    await evaluate('testRefreshTunnelHealth()');
+    if (!await evaluate(`${tunnelStatus(true, 'degraded')}
+        && originalTunnelHealth.title === 'A origem de teste está instável.'
+        && originalTunnelHealth.textContent.includes('Conexão instável')
+        && originalTunnelRow.isSameNode(document.querySelector('${forwardRow}')) && originalTunnelHealth.isConnected
+        && originalTunnelTestDialog.isConnected && !originalTunnelTestDialog.open && window.testPageInstance === 'portal'
+        && document.activeElement.id === '${testTunnel.slice(1)}'`)) {
+        throw new Error('A consulta periódica não atualizou somente a saúde do túnel preservando a página, a linha e o foco.');
+    }
+
+    const deactivateRevision = await tunnelRevision();
+    await click(activeSwitch);
+    await waitFor(`${tunnelStatus(false, 'inactive')} && !document.querySelector('${activationDialog}[open]')
+        && document.querySelector('${tunnelHealth}').textContent.includes('Conector parado')`,
+        'Desativar o túnel não atualizou o switch da linha.');
+    await waitFor(hasNotification('success', 'Túnel desativado.'), 'A desativação do túnel não foi confirmada.');
+
+    await openRegisteredTunnelDialog(deleteTunnel, deleteTunnelDialog);
+    if (!await evaluate(`document.querySelector('${deleteTunnelDialog}[open]').textContent.includes('${changedHostname}')`)) {
+        throw new Error('A confirmação de exclusão não identificou o hostname.');
+    }
+    await click(deleteTunnelDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${deleteTunnelDialog}[open]') && document.querySelector('${forwardRow}')`,
+        'Cancelar a exclusão alterou a lista de túneis.');
+    if (tunnelActions.length !== 4) throw new Error('A exclusão foi enviada sem confirmação.');
+    await openRegisteredTunnelDialog(deleteTunnel, deleteTunnelDialog);
+    const removeRevision = await tunnelRevision();
+    await click(deleteTunnelDialog + ' button[type=submit]');
+    await waitFor(`!document.querySelector('${deleteTunnelDialog}[open]') && !document.querySelector('${forwardRow}')
+        && document.querySelector('${instanceRow}') && window.testPageInstance === 'portal'`,
+        'Confirmar a exclusão não removeu somente a linha selecionada por AJAX.');
+    await waitFor(hasNotification('success', 'Túnel excluído.'), 'A exclusão do túnel não foi confirmada.');
+
+    if (JSON.stringify(tunnelActions) !== JSON.stringify([
+        ['cloudflare:update_tunnel', editRevision, tunnelAlias, '1', null, 'painel-equipe', 'zona-tuneis', 'forward', changedOrigin],
+        ['cloudflare:set_tunnel_active', activateRevision, tunnelAlias, '1', '1', null, null, null, null],
+        ['cloudflare:test_registered_tunnel', checkRevision, tunnelAlias, null, null, null, null, null, null],
+        ['cloudflare:set_tunnel_active', deactivateRevision, tunnelAlias, '1', '0', null, null, null, null],
+        ['cloudflare:delete_registered_tunnel', removeRevision, tunnelAlias, '1', null, null, null, null, null],
+    ]) || tunnelPolls.join() !== ['2', '3', '5', '5', '4', '6'].map(digit => digit.repeat(32)).join()) {
+        throw new Error('As ações de túnel não enviaram confirmação, revisão e consultas da operação como esperado.');
+    }
 
     await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
         args[0] === 'field-sizing' ? false : supports(...args);

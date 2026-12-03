@@ -82,6 +82,112 @@
     grid-column: 1 / -1;
 }
 
+.cloudflare-tunnel-status {
+    display: grid;
+    justify-items: center;
+    gap: 0.35rem;
+}
+
+.cloudflare-tunnel-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding-inline: 0.55rem;
+    font-size: 0.875rem;
+    white-space: nowrap;
+}
+
+.cloudflare-tunnel-switch-track {
+    display: flex;
+    align-items: center;
+    inline-size: 1.35rem;
+    block-size: 0.85rem;
+    padding-inline: 0.12rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 1rem;
+    background: var(--field);
+}
+
+.cloudflare-tunnel-switch-track::after {
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: var(--muted);
+    content: '';
+}
+
+.cloudflare-tunnel-switch[aria-checked="true"] .cloudflare-tunnel-switch-track {
+    justify-content: flex-end;
+    border-color: var(--gold);
+}
+
+.cloudflare-tunnel-switch[aria-checked="true"] .cloudflare-tunnel-switch-track::after {
+    background: var(--gold);
+}
+
+.cloudflare-tunnel-health {
+    color: var(--muted);
+    font-size: 0.825rem;
+}
+
+.cloudflare-tunnel-health[data-tunnel-health="active"] {
+    color: var(--mint, var(--text));
+}
+
+.cloudflare-tunnel-health[data-tunnel-health="degraded"] {
+    color: var(--gold);
+}
+
+.cloudflare-tunnel-health[data-tunnel-health="error"] {
+    color: var(--red);
+}
+
+.cloudflare-tunnel-health-detail {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (max-width: 540px) {
+    #cloudflare-tunnel-table {
+        table-layout: fixed;
+    }
+
+    #cloudflare-tunnel-table :is(th, td) {
+        padding-inline: 0.25rem;
+    }
+
+    #cloudflare-tunnel-table tbody :is(th, td) {
+        vertical-align: top;
+    }
+
+    #cloudflare-tunnel-table thead th:nth-child(2) {
+        width: 5.25rem;
+    }
+
+    #cloudflare-tunnel-table thead th:last-child {
+        width: 3.25rem;
+    }
+
+    .cloudflare-tunnel-switch {
+        gap: 0.25rem;
+        padding-inline: 0.25rem;
+        font-size: 0.8rem;
+    }
+
+    .cloudflare-tunnel-switch-track {
+        inline-size: 1.15rem;
+    }
+
+    #cloudflare-tunnel-table .catalog-row-actions {
+        flex-direction: column;
+        gap: 0.35rem;
+    }
+}
+
 .cloudflare-tunnel-types {
     gap: 0.65rem;
     margin: 0;

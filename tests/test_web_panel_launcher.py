@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
 import shutil
 import ssl
@@ -13,11 +14,44 @@ from pathlib import Path
 
 import pytest
 
+from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
+from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import read_panel_origin
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from webui import start
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_path, monkeypatch):
+    monkeypatch.setattr(start, "ROOT", tmp_path)
+    certificate, private_key = tls_certificate(tmp_path)
+    bundle = tmp_path / "bundle.pem"
+    bundle.write_bytes(certificate.read_bytes() + private_key.read_bytes())
+    registration = start._register_tunnel_origin("192.168.4.8", 8443, bundle, "painel.lan")
+    assert registration is not None
+    try:
+        origin = read_panel_origin(tmp_path)
+        assert origin["url"] == "https://192.168.4.8:8443"
+        assert origin["host_header"] == "192.168.4.8:8443"
+        assert origin["server_name"] == "painel.lan"
+        published = Path(origin["ca_file"])
+        assert published.is_relative_to(tmp_path / "state/web-ui/panel-origins")
+        assert published.read_text(encoding="ascii") == certificate.read_text(encoding="ascii")
+        ssl.create_default_context(cafile=origin["ca_file"])
+
+        value = json.loads(registration.path.read_text(encoding="utf-8"))
+        registration.path.write_text(json.dumps({**value, "observed_at": 0}), encoding="utf-8")
+        with pytest.raises(TunnelError, match="Inicie o painel web"):
+            read_panel_origin(tmp_path)
+        registration.next_heartbeat = 0
+        registration.refresh()
+        assert read_panel_origin(tmp_path) == origin
+    finally:
+        registration.close()
+    with pytest.raises(TunnelError, match="Inicie o painel web"):
+        read_panel_origin(tmp_path)
 
 
 def _request(port, path="/", *, method="GET", context=None, headers=None, body=None):
@@ -148,6 +182,40 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
             finally:
                 proxy.shutdown()
                 worker.join(timeout=5)
+
+
+def test_tls_proxy_accepts_only_active_instance_tunnel_host_from_its_own_machine(panel_root):
+    certificate, private_key = tls_certificate(panel_root)
+    server = start._tls_context(certificate, private_key)
+    client = ssl.create_default_context(cafile=str(certificate))
+    token = "backend-authorization-for-tunnel-test"
+    hostname = "panel.example.test"
+    catalog = CloudflareManagementCatalog(panel_root)
+    with catalog.transaction() as state:
+        state["tunnels"]["panel"] = {"hostname": hostname, "destination_type": "instance", "enabled": True,
+                                    "configuration_pending": False, "tunnel_id": "a" * 32}
+
+    with _php_server(token) as upstream, start._TlsProxy(("127.0.0.1", 0), server, upstream, token) as proxy:
+        proxy.tunnel_origin = start._register_tunnel_origin("127.0.0.1", proxy.server_port, certificate, None)
+        assert proxy.tunnel_origin is not None
+        worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+        worker.start()
+        try:
+            headers = {"Host": hostname, "Origin": f"https://{hostname}", "X-CSRF-Token": "fixture"}
+            status, data, _ = _request(proxy.server_port, "/api/conversations", method="POST", context=client,
+                                       headers=headers, body="{}")
+            assert status == 200
+            assert json.loads(data)["host"] == hostname
+            assert json.loads(data)["csrf"] == "fixture"
+            assert not proxy.accepts_host(hostname, None, ipaddress.ip_address("192.168.4.15"))
+            assert _request(proxy.server_port, context=client, headers={"Host": "other.example.test"})[0] == 400
+            with catalog.transaction() as state:
+                state["tunnels"]["panel"]["enabled"] = False
+            assert _request(proxy.server_port, context=client, headers=headers)[0] == 400
+        finally:
+            proxy.shutdown()
+            worker.join(timeout=5)
+            proxy.tunnel_origin.close()
 
 
 def test_admin_devices_keep_separate_secure_logins_over_tls(tmp_path, monkeypatch):

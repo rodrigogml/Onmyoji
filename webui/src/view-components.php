@@ -133,7 +133,7 @@ $renderDataTable = static function (
 };
 
 /**
- * Renderiza os identificadores e seus detalhes com uma coluna opcional de ações.
+ * Renderiza os identificadores e seus detalhes com colunas opcionais de status e ações.
  *
  * @param list<array{id: string, label: string, details?: list<string>}> $rows
  */
@@ -143,13 +143,21 @@ $renderCatalogTable = static function (
     array $rows,
     ?callable $renderActions = null,
     ?string $tableId = null,
+    ?callable $renderStatus = null,
 ) use ($escape, $renderDataTable): void {
     if ($rows === []) {
         return;
     }
+    $headings = [$identifierTitle];
+    if ($renderStatus !== null) {
+        $headings[] = 'Status';
+    }
+    if ($renderActions !== null) {
+        $headings[] = 'Ações';
+    }
     $renderDataTable(
-        $renderActions === null ? [$identifierTitle] : [$identifierTitle, 'Ações'],
-        static function () use ($rows, $renderActions, $escape): void { ?>
+        $headings,
+        static function () use ($rows, $renderActions, $renderStatus, $escape): void { ?>
             <?php foreach ($rows as $row) : ?>
                 <tr id="<?= $escape($row['id']) ?>">
                     <th scope="row">
@@ -158,6 +166,9 @@ $renderCatalogTable = static function (
                             <small class="catalog-row-detail"><?= $escape($detail) ?></small>
                         <?php endforeach; ?>
                     </th>
+                    <?php if ($renderStatus !== null) : ?>
+                        <td><?php $renderStatus($row); ?></td>
+                    <?php endif; ?>
                     <?php if ($renderActions !== null) : ?>
                         <td><div class="catalog-row-actions"><?php $renderActions($row); ?></div></td>
                     <?php endif; ?>

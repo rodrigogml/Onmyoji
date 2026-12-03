@@ -73,6 +73,31 @@ import { openMobileChatList } from './chat-navigation.js';
         }).then((response) => response.json());
     }
 
+    const tunnelHealthSelector = '[data-cloudflare-tunnel-live-status]';
+    async function refreshTunnelHealth() {
+        const panel = document.getElementById('cloudflare-panel-tuneis');
+        const records = panel?.querySelector('#cloudflare-tuneis');
+        if (document.hidden || !panel || panel.hidden || panel.querySelector('dialog[open]')
+            || !records?.querySelector(tunnelHealthSelector)) return;
+        try {
+            const reply = await fetchPortal('?section=cloudflare&tab=tuneis', { signal: AbortSignal.timeout(8000) });
+            if (!reply.ok || !reply.markup || !records.isConnected || panel.hidden || panel.querySelector('dialog[open]')) return;
+            const next = new DOMParser().parseFromString(reply.markup, 'text/html');
+            for (const current of records.querySelectorAll(tunnelHealthSelector)) {
+                const row = current.closest('tr[id]');
+                const health = row && next.getElementById(row.id)?.querySelector(tunnelHealthSelector);
+                if (!health) continue;
+                current.dataset.tunnelHealth = health.dataset.tunnelHealth;
+                if (health.hasAttribute('title')) current.title = health.title;
+                else current.removeAttribute('title');
+                if (current.innerHTML !== health.innerHTML) current.replaceChildren(...health.childNodes);
+            }
+        } catch {
+            // A próxima consulta atualiza o indicador de saúde.
+        }
+    }
+    window.setInterval(refreshTunnelHealth, 20000);
+
     function fieldKey(element) {
         if (!element.name || element.type === 'hidden' || !element.form) return '';
         const form = element.form;
@@ -370,7 +395,8 @@ import { openMobileChatList } from './chat-navigation.js';
         const cloudflareCatalogForm = accountDialogForm || zoneDialogForm || tunnelDialogForm;
         const catalogMutation = (accountDialogForm && ['cloudflare:save_account', 'cloudflare:delete_account'].includes(action))
             || (zoneDialogForm && ['cloudflare:save_zone', 'cloudflare:delete_zone'].includes(action))
-            || (tunnelDialogForm && action === 'cloudflare:register_tunnel');
+            || (tunnelDialogForm && ['cloudflare:register_tunnel', 'cloudflare:update_tunnel',
+                'cloudflare:set_tunnel_active', 'cloudflare:delete_registered_tunnel'].includes(action));
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const startsUpdateJob = worktreeUpdate && ['update:apply', 'update:resume'].includes(action);
         const feedback = {

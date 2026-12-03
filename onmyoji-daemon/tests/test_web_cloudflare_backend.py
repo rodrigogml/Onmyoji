@@ -229,6 +229,115 @@ def test_tunnel_registration_rejects_hostname_conflicts(tunnel_registration, res
     assert not catalog.read()["tunnels"]
 
 
+def test_prepare_tunnel_update_preserves_identity_and_operational_data_without_writing(tunnel_registration):
+    setup, catalog = tunnel_registration
+    result = setup.perform("register_tunnel", tunnel_values(destination_type="forward", destination_url="http://server:8080"))
+    key = result["alias"]
+    with catalog.transaction() as state:
+        state["tunnels"][key].update(tunnel_id="4dd04348-065d-40fb-81e2-38e2677abe19", enabled=True,
+                                    configuration_pending=False, operational_state="connected")
+    before = catalog.read()
+    previous = before["tunnels"][key]
+
+    same_hostname = catalog.prepare_registered_tunnel_update(before, tunnel_values(alias=key, hostname_label="APPS"))
+    changed_hostname = catalog.prepare_registered_tunnel_update(before, tunnel_values(alias=key, hostname_label="novo"))
+
+    assert same_hostname["hostname"] == previous["hostname"]
+    assert changed_hostname["hostname"] == "novo.example.com"
+    for definition in (same_hostname, changed_hostname):
+        assert definition["destination_type"] == "instance" and "destination_url" not in definition
+        assert all(definition[field] == previous[field] for field in
+                   ("alias", "name", "tunnel_id", "enabled", "configuration_pending", "operational_state"))
+    assert previous["destination_url"] == "http://server:8080"
+    assert catalog.read() == before
+
+
+def test_prepare_tunnel_update_checks_duplicate_hostname_and_legacy_ownership(tunnel_registration):
+    setup, catalog = tunnel_registration
+    first = setup.perform("register_tunnel", tunnel_values())
+    second = setup.perform("register_tunnel", tunnel_values(hostname_label="outro", revision=3))
+    catalog.save("tunnel", {"alias": "legacy", "account": "principal", "name": "Legado", "confirm": True})
+    with catalog.transaction() as state:
+        state["tunnels"][first["alias"]]["configuration_pending"] = False
+    before = catalog.read()
+
+    with pytest.raises(web.TunnelError) as duplicate:
+        catalog.prepare_registered_tunnel_update(before, tunnel_values(alias=second["alias"], hostname_label="APPS"))
+    assert duplicate.value.code == "hostname_in_use"
+    with pytest.raises(web.TunnelError) as legacy:
+        catalog.prepare_registered_tunnel_update(before, tunnel_values(alias="legacy"))
+    assert legacy.value.code == "legacy_tunnel"
+    with pytest.raises(web.TunnelError) as overwrite:
+        catalog.save("tunnel", {"alias": first["alias"], "account": "principal", "name": "Test overwrite", "confirm": True})
+    assert overwrite.value.code == "managed_tunnel"
+    with pytest.raises(web.TunnelError) as legacy_route:
+        catalog.require_operational_tunnel(before, first["alias"])
+    assert legacy_route.value.code == "managed_tunnel"
+    assert catalog.read() == before
+
+
+def test_prepare_tunnel_update_can_change_account_only_before_a_remote_tunnel_is_allocated(tunnel_registration):
+    setup, catalog = tunnel_registration
+    result = setup.perform("register_tunnel", tunnel_values())
+    key = result["alias"]
+    catalog.save("account", {"alias": "alternate", "account_id": "c" * 32, "credential_profile": "vault",
+                             "credential_entry_path": "Contas/Alternativa", "confirm": True})
+    catalog.save("zone", {"alias": "alternate-zone", "account": "alternate", "zone_id": "d" * 32,
+                          "domain": "example.net", "credential_source": "account", "confirm": True})
+    request = tunnel_values(alias=key, zone="alternate-zone")
+
+    candidate = catalog.prepare_registered_tunnel_update(catalog.read(), request)
+    assert (candidate["account"], candidate["zone"], candidate["hostname"]) == ("alternate", "alternate-zone", "apps.example.net")
+    assert (candidate["alias"], candidate["name"]) == (key, key)
+
+    with catalog.transaction() as state:
+        state["tunnels"][key]["tunnel_id"] = "4dd04348-065d-40fb-81e2-38e2677abe19"
+    with pytest.raises(web.TunnelError) as change:
+        catalog.prepare_registered_tunnel_update(catalog.read(), request)
+    assert change.value.code == "tunnel_account_in_use"
+
+
+@pytest.mark.parametrize(("action", "method", "payload"), [
+    ("update_tunnel", "update-registered-tunnel", tunnel_values(alias="apps-example-com")),
+    ("set_tunnel_active", "set-registered-tunnel-active", {"alias": "apps-example-com", "revision": 2, "active": True, "confirm": True}),
+    ("set_tunnel_active", "set-registered-tunnel-active", {"alias": "apps-example-com", "revision": 2, "active": False, "confirm": True}),
+    ("delete_registered_tunnel", "delete-registered-tunnel", {"alias": "apps-example-com", "revision": 2, "confirm": True}),
+    ("test_registered_tunnel", "test-registered-tunnel", {"alias": "apps-example-com"}),
+    ("test_registered_tunnel", "test-registered-tunnel", {"alias": "apps-example-com", "revision": 2}),
+])
+def test_web_dispatches_registered_tunnel_actions_to_the_daemon(zone_setup, monkeypatch, action, method, payload):
+    setup, _ = zone_setup
+    calls = []
+    monkeypatch.setattr(setup, "_service", lambda name, start: calls.append((name, start)))
+    monkeypatch.setattr(setup, "_call", lambda name, params: calls.append((name, params)) or {"operation_id": "e" * 32})
+
+    result = setup.perform(action, payload)
+
+    expected = [("cloudflare-management", True)]
+    if action == "set_tunnel_active" and payload["active"]:
+        expected.append(("enable", {"service": "cloudflare-management"}))
+    assert calls == [*expected, (f"cloudflare-management.{method}", payload)]
+    assert result == {"operation_id": "e" * 32}
+
+
+@pytest.mark.parametrize(("action", "values", "code"), [
+    ("update_tunnel", {"revision": 2}, "confirmation_required"),
+    ("delete_registered_tunnel", {"revision": 2}, "confirmation_required"),
+    ("set_tunnel_active", {"active": True, "confirm": True}, "invalid_arguments"),
+    ("set_tunnel_active", {"active": "false", "revision": 2, "confirm": True}, "invalid_arguments"),
+    ("test_registered_tunnel", {"revision": True}, "invalid_arguments"),
+    ("test_registered_tunnel", {"alias": "invalid/alias"}, "invalid_alias"),
+])
+def test_web_refuses_invalid_tunnel_operations_before_asking_the_daemon(zone_setup, monkeypatch, action, values, code):
+    setup, _ = zone_setup
+    monkeypatch.setattr(setup, "_service", lambda *_args, **_kwargs: pytest.fail("O Daemon não deve ser consultado."))
+
+    with pytest.raises(web.TunnelError) as error:
+        setup.perform(action, {"alias": "apps-example-com", **values})
+
+    assert error.value.code == code
+
+
 @pytest.mark.parametrize("submitted_path", [{}, {"credential_entry_path": "Caminho/Forjado"}])
 def test_standard_zone_uses_server_keepass_path_and_domain_without_submitted_alias(zone_setup, submitted_path):
     setup, catalog = zone_setup
