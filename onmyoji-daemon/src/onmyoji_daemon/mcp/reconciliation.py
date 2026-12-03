@@ -10,6 +10,7 @@ import time
 from typing import Callable, Iterator, Protocol
 
 from ..config_publication import write_instance_text
+from ..state_layout import codex_home
 
 
 REGISTRATION_SCHEMA_VERSION = 2
@@ -54,7 +55,7 @@ def mcp_reconciliation_pending(root: Path) -> bool:
     # O marcador local não é suficiente: atualizações ou restaurações podem
     # regravar config.toml sem sua seção MCP. Esta checagem não inicia o Codex.
     try:
-        config = (root / "config.toml").read_text(encoding="utf-8")
+        config = (codex_home(root) / "config.toml").read_text(encoding="utf-8")
     except OSError:
         return True
     return re.search(r"(?m)^\[mcp_servers\.onmyoji\]\s*$", config) is None

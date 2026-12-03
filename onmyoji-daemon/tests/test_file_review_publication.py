@@ -54,7 +54,7 @@ def test_review_claim_draft_preview_partial_application_and_revocation_through_h
         base = created["publication"]["public_url"].replace(public_origin, proxy_origin)
 
         async def verify():
-            context = ssl.create_default_context(cafile=str(gateway.data_dir / "tls/ca.pem"))
+            context = ssl.create_default_context(cafile=gateway.status()["ca_file"])
             async with ClientSession(connector=TCPConnector(ssl=context), cookie_jar=CookieJar(unsafe=True)) as client:
                 client.headers["Host"] = "reviews.example.test"
                 async with client.get(base + "api/review") as response:

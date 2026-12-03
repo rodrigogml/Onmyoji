@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from onmyoji_daemon import codex_execution
+from onmyoji_daemon.state_layout import codex_home
 
 
 def data(workspace: Path) -> dict[str, object]:
@@ -22,6 +24,7 @@ def data(workspace: Path) -> dict[str, object]:
 
 
 def test_direct_cli_and_app_server_share_instance_context(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("CODEX_SQLITE_HOME", str(tmp_path / "old-sqlite-home"))
     workspace = tmp_path / "workspace"; workspace.mkdir()
     launch = codex_execution.CodexLaunch.from_data(tmp_path, data(workspace))
     reconciled = []
@@ -37,10 +40,49 @@ def test_direct_cli_and_app_server_share_instance_context(tmp_path: Path, monkey
     assert direct_cwd == cwd and direct_environment["CODEX_HOME"] == environment["CODEX_HOME"]
     assert command == ["codex", "--config", "check_for_update_on_startup=false", "app-server", "--stdio"]
     assert cwd == workspace.resolve()
-    assert environment["CODEX_HOME"] == str(tmp_path.resolve())
+    assert environment["CODEX_HOME"] == str(codex_home(tmp_path))
+    assert environment["CODEX_SQLITE_HOME"] == environment["CODEX_HOME"]
+    assert environment["ONMYOJI_ROOT"] == str(tmp_path.resolve())
     assert launch.model == "gpt-test" and launch.effort == "medium"
     assert launch.sandbox == "workspace-write" and launch.approval == "never"
     assert len(reconciled) == 2
+
+
+def test_launch_rebuilds_missing_native_configuration_from_the_instance(tmp_path: Path, monkeypatch) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    system = tmp_path / "configs" / "onmyoji-system.toml"
+    system.parent.mkdir()
+    original = (
+        '[codex]\n'
+        f'project_directory = "{workspace.as_posix()}"\n'
+        'executable = "codex"\n'
+        'model = "gpt-recovered"\n'
+        'model_reasoning_effort = "high"\n'
+        'approval_policy = "never"\n'
+        'additional_writable_directories = ["reports"]\n'
+    ).encode("utf-8")
+    system.write_bytes(original)
+    native_config = codex_home(tmp_path) / "config.toml"
+    configs_seen = []
+
+    def observe_config(_self, _registration):
+        configs_seen.append(tomllib.loads(native_config.read_text(encoding="utf-8")))
+        return False
+
+    monkeypatch.setattr(codex_execution.McpReconciliation, "reconcile_if_pending", observe_config)
+    launch = codex_execution.CodexLaunch.from_system(tmp_path)
+    launch.app_server_launch()
+
+    assert configs_seen[0]["model"] == "gpt-recovered"
+    assert configs_seen[0]["model_reasoning_effort"] == "high"
+    assert configs_seen[0]["sandbox_workspace_write"]["writable_roots"] == ["reports"]
+    assert system.read_bytes() == original
+
+    local_config = '[mcp_servers.fixture]\ncommand = "local"\n'
+    native_config.write_text(local_config, encoding="utf-8")
+    launch.direct_launch()
+    assert native_config.read_text(encoding="utf-8") == local_config
 
 
 def test_all_codex_entrypoints_synchronize_shikigami_skills(tmp_path: Path, monkeypatch) -> None:
@@ -126,5 +168,7 @@ def test_interactive_launcher_uses_selected_daemon_runtime(tmp_path: Path, monke
 
     assert command == [str(runtime), "-m", "onmyoji_daemon.cli", "--onmyoji-root", str(tmp_path.resolve()), "interactive"]
     assert cwd == workspace.resolve()
-    assert environment["CODEX_HOME"] == str(tmp_path.resolve())
+    assert environment["CODEX_HOME"] == str(codex_home(tmp_path))
+    assert environment["CODEX_SQLITE_HOME"] == environment["CODEX_HOME"]
+    assert environment["ONMYOJI_ROOT"] == str(tmp_path.resolve())
     assert environment["PYTHONPATH"].split(";")[0].endswith("onmyoji-daemon\\src")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from onmyoji_daemon.mcp.reconciliation import McpReconciliation, McpReconciliationError, mcp_reconciliation_pending
+from onmyoji_daemon.state_layout import codex_home
 
 
 class Registration:
@@ -19,7 +20,9 @@ class Registration:
 
 
 def configured(root):
-    (root / "config.toml").write_text("[mcp_servers.onmyoji]\ncommand = 'python'\n", encoding="utf-8")
+    path = codex_home(root) / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[mcp_servers.onmyoji]\ncommand = 'python'\n", encoding="utf-8")
 
 
 def test_pending_state_is_consumed_only_after_successful_reconciliation(tmp_path):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -119,16 +120,40 @@ def test_stop_waits_for_the_old_pid_and_local_rpc_to_clear(service_instance, mon
         instance.registry.state = service.SERVICE_STOPPED
         instance.registry.pid = 0
 
-    def pid_alive(pid):
+    def probe(pid):
         assert pid == previous_pid
-        return next(observations)
+        assert not command
+        return nullcontext(lambda: not next(observations))
 
     monkeypatch.setattr(service, "_send_control", stop)
-    monkeypatch.setattr(service, "_pid_alive", pid_alive)
+    monkeypatch.setattr(service, "_process_exit_probe", probe)
     monkeypatch.setattr(service.management, "daemon_reachable", lambda _root: next(reachable))
     monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: 0, sleep=lambda _time: None))
     service.control_service(instance.root, "stop")
     assert command == [(instance.name, "stop")]
+
+
+def test_stop_accepts_a_slow_shutdown_when_the_process_is_inaccessible(service_instance, monkeypatch):
+    instance = service_instance
+    elapsed = 0.0
+
+    def poll(_name):
+        if elapsed >= 35:
+            return service._ServiceStatus(service.SERVICE_STOPPED, 0)
+        return service._ServiceStatus(service.SERVICE_RUNNING, instance.registry.pid)
+
+    def sleep(interval):
+        nonlocal elapsed
+        elapsed += interval
+
+    monkeypatch.setattr(service, "_query_status", poll)
+    monkeypatch.setattr(service, "_send_control", lambda *_args: None)
+    monkeypatch.setattr(service, "_process_exit_probe", lambda _pid: nullcontext(None))
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+
+    service.control_service(instance.root, "stop")
+
+    assert elapsed == 35
 
 
 @pytest.mark.parametrize(("version", "ready"), [("anterior", False), (None, True)])

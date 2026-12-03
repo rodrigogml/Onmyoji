@@ -984,6 +984,23 @@ class SystemSetupTests(unittest.TestCase):
             parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=root, text=True, capture_output=True, check=True).stdout.split()
             self.assertEqual(len(parents), 3)
 
+    def test_update_configuration_excludes_legacy_session_and_tls_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True, capture_output=True)
+            setting = "configs/onmyoji-system.toml"
+            for name in (setting, "archived_sessions/session.jsonl", "sessions/session.jsonl",
+                         "configs/daemon/services/gateway/tls/key.pem", "state_5.sqlite-wal", "state/runtime.json"):
+                file = root / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("test fixture", encoding="utf-8")
+
+            subprocess.run(["git", "add", "-A", *MODULE._update_configuration_pathspec()],
+                           cwd=root, check=True, capture_output=True)
+
+            staged = subprocess.check_output(["git", "ls-files"], cwd=root, text=True)
+            self.assertEqual(staged.splitlines(), [setting])
+
     def test_execution_diagnostics_runs_as_the_validated_dedicated_account(self) -> None:
         profile = {"mode": "dedicated", "account": "shikigami-tsuki", "home": "/home/shikigami-tsuki", "setup_python": "/usr/bin/python3", "validated": True}
         expected = [{"state": "ok", "label": "Identidade", "detail": "shikigami-tsuki"}]
@@ -1157,7 +1174,7 @@ class SystemSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.object(MODULE.subprocess, "run", side_effect=[version, status]) as run:
             self.assertTrue(MODULE.validate_codex_login(Path(temporary), MODULE.default_system() | {"executable": "codex"})[0])
         self.assertEqual(run.call_args.args[0], ["codex", "login", "status"])
-        self.assertEqual(run.call_args.kwargs["env"]["CODEX_HOME"], temporary)
+        self.assertEqual(run.call_args.kwargs["env"]["CODEX_HOME"], str(MODULE.codex_home(Path(temporary))))
         self.assertEqual(run.call_args.kwargs["cwd"], str(Path(temporary) / "tmp" / "codex-cli"))
 
     def test_initial_codex_configuration_requires_login_before_catalog(self) -> None:
@@ -1337,7 +1354,7 @@ class SystemSetupTests(unittest.TestCase):
             self.assertEqual(command[-2:], ["--add-dir", str(extra)])
             self.assertEqual(run.call_args.kwargs["cwd"], str(project))
             environment = run.call_args.kwargs["env"]
-            self.assertEqual(environment["CODEX_HOME"], str(root))
+            self.assertEqual(environment["CODEX_HOME"], str(MODULE.codex_home(root)))
 
     def test_telegram_setup_uses_only_the_mcp_vault_profile(self) -> None:
         source = Path(MODULE.__file__).read_text(encoding="utf-8")
@@ -1501,7 +1518,7 @@ class SystemSetupTests(unittest.TestCase):
                 MODULE.agent_profiles_menu(root)
             self.assertTrue(MODULE.ShikigamiAgentMaterializer(root).configuration()["reviewer"]["enabled"])
             self.assertFalse((workspace / ".codex").exists())
-            self.assertFalse((root / "config.toml").exists())
+            self.assertFalse((MODULE.codex_home(root) / "config.toml").exists())
 
     def test_gateway_execution_flow_defaults_and_no_new_screen(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

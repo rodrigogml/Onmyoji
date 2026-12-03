@@ -1,7 +1,6 @@
 """Autorização do Codex por dispositivo durante a instalação local."""
 from __future__ import annotations
 
-import os
 import queue
 import re
 import time
@@ -12,7 +11,8 @@ from urllib.parse import urlsplit
 
 from .codex_app_server import CodexAppServer, CodexProtocolError
 from .codex_execution import APP_SERVER_ARGUMENTS
-from .setup_initial import codex_setup_directory, validate_codex_login
+from .mcp.reconciliation import McpReconciliationError
+from .setup_initial import codex_setup_directory, codex_setup_environment, validate_codex_login
 
 LOGIN_TIMEOUT_SECONDS = 600
 LOGIN_COMPLETED = "account/login/completed"
@@ -94,7 +94,7 @@ def login_codex(
             events.put_nowait((method, params.get("loginId"), params.get("success") is True, context.get("process_epoch")))
 
     def launch() -> tuple[list[str], Path, dict[str, str]]:
-        return [executable, *APP_SERVER_ARGUMENTS], codex_setup_directory(root), {**os.environ, "CODEX_HOME": str(root)}
+        return [executable, *APP_SERVER_ARGUMENTS], codex_setup_directory(root), codex_setup_environment(root)
 
     client = CodexAppServer(
         SimpleNamespace(root=root), launch=launch, event_workers=1,
@@ -133,7 +133,7 @@ def login_codex(
         authenticated, _ = validate_codex_login(root, {"executable": executable})
         if not authenticated:
             raise CodexLoginError("codex_login_failed", "O Codex não confirmou a conta para esta instância.")
-    except (OSError, ValueError, CodexProtocolError):
+    except (OSError, ValueError, CodexProtocolError, McpReconciliationError):
         _remaining(deadline, cancelled)
         code = "codex_login_failed" if login_id else "codex_login_unavailable"
         raise CodexLoginError(code, "Não foi possível autorizar o Codex por dispositivo. Confira a instalação e a permissão de login por dispositivo.") from None

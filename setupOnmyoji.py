@@ -31,6 +31,7 @@ from onmyoji_daemon.codex_capabilities import CapabilitySet, load_profile_capabi
 from onmyoji_daemon.shikigami_agents import ShikigamiAgentMaterializationError, ShikigamiAgentMaterializer
 from onmyoji_daemon.instance import telegram_configuration_path
 from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
+from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon import runtime as python_runtime
@@ -45,7 +46,7 @@ from onmyoji_daemon.cloudflare_tunnel.installer import inspect_cloudflared_direc
 from onmyoji_daemon.cloudflare_tunnel.recovery import publication_backup_files
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime, mcp_runtime_python, mcp_runtime_ready
 from onmyoji_daemon.mcp.ocr.runtime import DocumentError, install_runtime as install_document_runtime
-from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path
+from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path, codex_home
 from onmyoji_daemon.telegram_commands import command_sync_is_current
 from onmyoji_daemon.setup_initial import (
     APPROVALS, SANDBOXES, InitialSetupError, Skill, catalog_model, codex_model_catalog,
@@ -59,7 +60,7 @@ from onmyoji_daemon.setup_initial import (
     resolve_writable_directory, save_enabled, save_system, skill_state_path,
     system_path, validate_codex_executable, validate_codex_login,
     validate_codex_selection, validate_setup_python, validate_system,
-    verify_state_layout, workspace_directory, writable_directory_relation,
+    codex_setup_environment, verify_state_layout, workspace_directory, writable_directory_relation,
 )
 PYTHON_COMPONENTS = (
     ("aiohttp", "Daemon", "Daemon, Telegram e Mini Apps"),
@@ -324,7 +325,8 @@ def choose_sandbox(root: Path, workspace: Path, current: str, flow: bool = False
     root, workspace = root.resolve(), workspace.resolve()
     (flow_heading if flow else screen)("Sandbox", "Limites técnicos dos comandos gerados pelo Codex")
     note("O sistema operacional continua sendo a autoridade final sobre permissões.")
-    print(f"\n  Instância / CODEX_HOME: {root}")
+    print(f"\n  Instância do Onmyōji:  {root}")
+    print(f"  CODEX_HOME:            {codex_home(root)}")
     print(f"  Workspace de trabalho:  {workspace}\n")
     print("  read-only")
     print(f"    Pode inspecionar arquivos, mas não editar nem executar comandos sem aprovação. Use")
@@ -351,7 +353,8 @@ def choose_approval_policy(root: Path, workspace: Path, sandbox: str, current: s
     root, workspace = root.resolve(), workspace.resolve()
     (flow_heading if flow else screen)("Política de aprovação", "Quando o Codex-CLI deve interromper a execução para pedir confirmação")
     note("A política não amplia o sandbox; ela apenas define como tratar ações que exigem aprovação.")
-    print(f"\n  Instância / CODEX_HOME: {root}")
+    print(f"\n  Instância do Onmyōji:  {root}")
+    print(f"  CODEX_HOME:            {codex_home(root)}")
     print(f"  Workspace de trabalho:  {workspace}")
     print(f"  Sandbox selecionado:    {sandbox}\n")
     print("  on-request  (recomendado)")
@@ -465,7 +468,7 @@ def install_linux_packages(purpose: str, packages: dict[str, list[str]]) -> bool
 def dedicated_command_check(root: Path, profile: dict[str, object], arguments: list[str]) -> tuple[bool, str]:
     """Executa uma verificação com HOME e PATH da conta dedicada."""
     account, home = str(profile["account"]), Path(str(profile["home"]))
-    environment = {"CODEX_HOME": str(root.resolve()), "PATH": dedicated_path(home)}
+    environment = {"CODEX_HOME": str(codex_home(root)), "ONMYOJI_ROOT": str(root.resolve()), "PATH": dedicated_path(home)}
     try:
         delegated = account_command(account, home, ["/usr/bin/env", *arguments], environment)
         completed = subprocess.run(delegated, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=30, check=False)
@@ -530,6 +533,18 @@ class GitSetupError(RuntimeError):
 
 
 DEFAULT_UPDATE_COMMIT_MESSAGE = "Configurações do Shikigami"
+
+
+def _update_configuration_pathspec() -> list[str]:
+    from onmyoji_daemon.codex_storage import NATIVE_PATHS
+
+    exclusions = (
+        *NATIVE_PATHS, "state", "tmp", "venv", "configs/codex-cli", "configs/web-runtime",
+        "configs/daemon/services/gateway/tls", "configs/mcp/secrets", "configs/web-ui/admin-auth.json",
+        "configs/web-ui/tls",
+    )
+    return ["--", ".", *(f":(top,exclude,icase,literal){path}" for path in exclusions),
+            ":(top,exclude,icase,glob)*.sqlite", ":(top,exclude,icase,glob)*.sqlite-*"]
 
 
 def _git_detail(completed: subprocess.CompletedProcess[str]) -> str:
@@ -770,7 +785,12 @@ def update_upstream(root: Path) -> None:
             path = Path(_git_output(root, ["rev-parse", "--git-path", name]))
             if (path if path.is_absolute() else root / path).exists():
                 raise GitSetupError("Existe um rebase em andamento. Conclua ou aborte-o antes de atualizar.")
-        status = _git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).stdout
+        pathspec = _update_configuration_pathspec()
+        status_args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", *pathspec]
+        staged = ["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "--no-renames", "-z"]
+        if _git(root, [*staged, "--"]).stdout != _git(root, [*staged, *pathspec]).stdout:
+            raise GitSetupError("Há dados de execução já preparados no Git. Retire esses caminhos da área de preparação antes de atualizar.")
+        status = _git(root, status_args).stdout
         records = status.split("\0")
         paths = []
         index = 0
@@ -798,18 +818,18 @@ def update_upstream(root: Path) -> None:
             message = prompt(f"Mensagem do commit [{DEFAULT_UPDATE_COMMIT_MESSAGE}] (X = cancelar): ").strip()
             if message.casefold() == "x": note("Atualização cancelada; alterações locais preservadas."); return
             message = message or DEFAULT_UPDATE_COMMIT_MESSAGE
-            _git(root, ["add", "-A"])
+            _git(root, ["add", "-A", *pathspec])
             _git(root, ["commit", "-m", message], timeout=180)
             if publish:
                 _git(root, ["push", "origin", f"HEAD:refs/heads/{branch}"], timeout=180)
                 result(True, "Commit publicado no origin.")
         elif choice:
             previous = _git(root, ["rev-parse", "--verify", "refs/stash"], allow_failure=True).stdout.strip()
-            _git(root, ["stash", "push", "--include-untracked", "--message", "onmyoji-update-temporario"], timeout=180)
+            _git(root, ["stash", "push", "--include-untracked", "--message", "onmyoji-update-temporario", *pathspec], timeout=180)
             stash_id = _git_output(root, ["rev-parse", "--verify", "refs/stash"])
             if stash_id == previous:
                 raise GitSetupError("O Git não criou um novo stash; as alterações locais permanecem no lugar.")
-            if _git(root, ["status", "--porcelain=v1", "--untracked-files=all"]).stdout:
+            if _git(root, status_args).stdout:
                 raise GitSetupError(f"Há alterações que não puderam ser guardadas, possivelmente em submódulos. O stash {stash_id} foi preservado; restaure-o manualmente antes de continuar.")
         note("Mesclando upstream/main na branch atual.")
         merged = _git(root, ["merge", "--no-edit", "upstream/main"], allow_failure=True, timeout=180)
@@ -959,7 +979,7 @@ def validate_dedicated_environment(root: Path, data: dict[str, object]) -> bool:
 
 def launch_dedicated_setup(root: Path, profile: dict[str, object]) -> bool:
     account, home = str(profile["account"]), Path(str(profile["home"]))
-    environment = {"CODEX_HOME": str(root.resolve()), DEDICATED_SETUP_ENVIRONMENT: "1", "PYTHONDONTWRITEBYTECODE": "1", "PATH": dedicated_path(home)}
+    environment = {"CODEX_HOME": str(codex_home(root)), "ONMYOJI_ROOT": str(root.resolve()), DEDICATED_SETUP_ENVIRONMENT: "1", "PYTHONDONTWRITEBYTECODE": "1", "PATH": dedicated_path(home)}
     candidates = [Path(sys.executable), Path("/usr/bin/python3")]
     discovered = shutil.which("python3")
     if discovered: candidates.append(Path(discovered))
@@ -994,7 +1014,7 @@ def run_dedicated_menu(root: Path, destination: str) -> bool:
     if linux_current_user() == account:
         return False
     python = Path(str(profile.get("setup_python") or "/usr/bin/python3"))
-    environment = {"CODEX_HOME": str(root.resolve()), DEDICATED_SETUP_ENVIRONMENT: "1", "PYTHONDONTWRITEBYTECODE": "1", "PATH": dedicated_path(home)}
+    environment = {"CODEX_HOME": str(codex_home(root)), "ONMYOJI_ROOT": str(root.resolve()), DEDICATED_SETUP_ENVIRONMENT: "1", "PYTHONDONTWRITEBYTECODE": "1", "PATH": dedicated_path(home)}
     try: command = account_command(account, home, [str(python), "-B", str(root / "setupOnmyoji.py"), "--dedicated-menu", destination], environment)
     except (RuntimeError, ValueError) as error: result(False, str(error)); return True
     try: completed = subprocess.run(command, check=False)
@@ -1092,7 +1112,7 @@ def execution_diagnostics(root: Path, progress=None) -> list[dict[str, str]]:
         progress(f"Executando verificações como {profile.get('account')}...")
     account, home = str(profile.get("account") or ""), Path(str(profile.get("home") or ""))
     python = Path(str(profile.get("setup_python") or "/usr/bin/python3"))
-    environment = {"CODEX_HOME": str(root.resolve()), DEDICATED_SETUP_ENVIRONMENT: "1", "PYTHONDONTWRITEBYTECODE": "1", "PATH": dedicated_path(home)}
+    environment = {"CODEX_HOME": str(codex_home(root)), "ONMYOJI_ROOT": str(root.resolve()), DEDICATED_SETUP_ENVIRONMENT: "1", "PYTHONDONTWRITEBYTECODE": "1", "PATH": dedicated_path(home)}
     try:
         command = account_command(account, home, [str(python), "-B", str(root / "setupOnmyoji.py"), "--dedicated-checks"], environment)
         completed = subprocess.run(command, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=180, check=False)
@@ -1586,10 +1606,10 @@ def configure_codex_login(root: Path, data: dict[str, object], device_auth: bool
         result(False, executable_detail)
         return False
     command = [str(data["executable"]), "login", *(["--device-auth"] if device_auth else [])]
-    environment = dict(os.environ); environment["CODEX_HOME"] = str(root)
     try:
+        environment = codex_setup_environment(root)
         completed = subprocess.run(command, cwd=str(codex_setup_directory(root)), env=environment, check=False)
-    except OSError as error:
+    except (OSError, McpReconciliationError) as error:
         result(False, f"Não foi possível iniciar o login do Codex-CLI: {error}")
         return False
     if completed.returncode != 0:
@@ -2526,7 +2546,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             account, home = str(execution_profile["account"]), Path(str(execution_profile["home"]))
             if effective and Path(effective[0]).resolve() == Path(sys.executable).resolve(): effective[0] = str(execution_profile.get("setup_python") or "/usr/bin/python3")
             if use_runtime: effective[0] = str(python_runtime.python(root))
-            delegated_environment = {"CODEX_HOME": str(root.resolve()), "PYTHONPATH": environment["PYTHONPATH"], "PYTHONUTF8": "1", "PATH": dedicated_path(home)}
+            delegated_environment = {"CODEX_HOME": str(codex_home(root)), "ONMYOJI_ROOT": str(root.resolve()), "PYTHONPATH": environment["PYTHONPATH"], "PYTHONUTF8": "1", "PATH": dedicated_path(home)}
             effective = account_command(account, home, effective, delegated_environment)
         elif use_runtime:
             effective[0] = str(python_runtime.python(root))

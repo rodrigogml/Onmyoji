@@ -13,9 +13,11 @@ import stat
 import subprocess
 from pathlib import Path
 
+from .codex_storage import move_codex_storage
 
-LAYOUT_VERSION = 3
-SETUP_VERSION = "2026.12.03.0"
+
+LAYOUT_VERSION = 4
+SETUP_VERSION = "2026.12.03.1"
 
 
 class StateLayoutError(RuntimeError):
@@ -28,6 +30,14 @@ def version_path(root: Path) -> Path:
 
 def state_path(root: Path, *parts: str) -> Path:
     return root.resolve() / "state" / Path(*parts)
+
+
+def codex_home(root: Path) -> Path:
+    return state_path(root, "sessions", "codex")
+
+
+def gateway_tls_path(root: Path) -> Path:
+    return state_path(root, "daemon", "services", "gateway", "tls")
 
 
 def daemon_runtime_path(root: Path) -> Path:
@@ -103,8 +113,7 @@ def _move(source: Path, destination: Path) -> bool:
     return True
 
 
-def _move_cloudflared(root: Path) -> bool:
-    source, destination = legacy_cloudflared_bin_path(root), cloudflared_bin_path(root)
+def _move_private_directory(source: Path, destination: Path, resource: str) -> bool:
     try:
         if not os.path.lexists(source):
             return False
@@ -114,15 +123,15 @@ def _move_cloudflared(root: Path) -> bool:
             except FileNotFoundError:
                 continue
             if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise StateLayoutError(f"A migração do cloudflared exige um diretório regular: {path}.")
+                raise StateLayoutError(f"A migração de {resource} exige um diretório regular: {path}.")
         for path in source.rglob("*"):
             info = path.lstat()
             if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
                     or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                raise StateLayoutError(f"A instalação legada do cloudflared contém um caminho que não pode ser migrado: {path}.")
+                raise StateLayoutError(f"O diretório legado de {resource} contém um caminho que não pode ser migrado: {path}.")
         return _move(source, destination)
     except OSError as error:
-        raise StateLayoutError("Não foi possível verificar os diretórios da instalação legada do cloudflared.") from error
+        raise StateLayoutError(f"Não foi possível verificar os diretórios legados de {resource}.") from error
 
 
 def migrate(root: Path) -> list[str]:
@@ -160,8 +169,17 @@ def migrate(root: Path) -> list[str]:
     )
     moves = (legacy_moves if version < 1 else ()) + (tunnel_operations_move if version < 2 else ())
     moved = [str(source.relative_to(root)) for source, destination in moves if _move(source, destination)]
-    if _move_cloudflared(root):
-        moved.append(str(legacy_cloudflared_bin_path(root).relative_to(root)))
+    legacy_cloudflared = legacy_cloudflared_bin_path(root)
+    if _move_private_directory(legacy_cloudflared, cloudflared_bin_path(root), "cloudflared"):
+        moved.append(str(legacy_cloudflared.relative_to(root)))
+    if version < 4:
+        legacy_tls = root / "configs" / "daemon" / "services" / "gateway" / "tls"
+        try:
+            if _move_private_directory(legacy_tls, gateway_tls_path(root), "material TLS do Gateway"):
+                moved.append(str(legacy_tls.relative_to(root)))
+            moved.extend(move_codex_storage(root, codex_home(root)))
+        except (OSError, ValueError) as error:
+            raise StateLayoutError(str(error)) from error
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

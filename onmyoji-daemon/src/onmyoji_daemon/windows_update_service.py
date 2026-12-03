@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +27,7 @@ ERROR_ACCESS_DENIED = 5
 ERROR_SERVICE_DOES_NOT_EXIST = 1060
 COMMAND_TIMEOUT = 15
 READINESS_TIMEOUT = 30
+STOP_READINESS_TIMEOUT = 120
 WEB_UPDATE_OPERATOR_VALUE = "OnmyojiWebUpdateOperatorSid"
 
 
@@ -227,9 +228,11 @@ def _send_control(name: str, action: str) -> None:
         raise WindowsUpdateServiceError("service_control_failed", "O Serviço do Windows não aceitou a operação solicitada.")
 
 
-def _pid_alive(pid: int) -> bool:
+@contextmanager
+def _process_exit_probe(pid: int) -> Iterator[Callable[[], bool] | None]:
     if pid <= 0:
-        return False
+        yield None
+        return
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.OpenProcess.restype = wintypes.HANDLE
@@ -239,11 +242,20 @@ def _pid_alive(pid: int) -> bool:
     kernel.CloseHandle.restype = wintypes.BOOL
     handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
     if not handle:
-        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER indica que o PID não existe.
+        absent = ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER indica que o PID não existe.
+        yield (lambda: True) if absent else None
+        return
     try:
-        return kernel.WaitForSingleObject(handle, 0) != 0
+        yield lambda: kernel.WaitForSingleObject(handle, 0) == 0
     finally:
         kernel.CloseHandle(handle)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    with _process_exit_probe(pid) as exited:
+        return exited is None or not exited()
 
 
 def _has_conflicting_daemon(root: Path, service_pid: int = 0) -> bool:
@@ -447,12 +459,13 @@ def grant_service_control(root: Path, account: str) -> None:
     _grant_service_rights(name, _resolve_operator(account))
 
 
-def _wait_for_control(root: Path, name: str, action: str, previous_pid: int) -> None:
-    deadline = time.monotonic() + READINESS_TIMEOUT
+def _wait_for_control(root: Path, name: str, action: str, exited: Callable[[], bool] | None = None) -> None:
+    timeout = STOP_READINESS_TIMEOUT if action == "stop" else READINESS_TIMEOUT
+    deadline = time.monotonic() + timeout
     while True:
         status = _query_status(name)
         if action == "stop" and status.state == SERVICE_STOPPED and status.pid == 0:
-            if not _pid_alive(previous_pid) and not _has_conflicting_daemon(root):
+            if (exited is None or exited()) and not _has_conflicting_daemon(root):
                 return
         if action == "start" and status.state == SERVICE_RUNNING and status.pid > 0:
             daemon = management._confirmed_daemon(root)
@@ -482,8 +495,15 @@ def control_service(root: Path, action: str) -> None:
     if action == "stop" and status.state == SERVICE_STOPPED:
         return
     if action == "start" and status.state == SERVICE_RUNNING:
-        _wait_for_control(root, name, action, 0)
+        _wait_for_control(root, name, action)
+        return
+    if action == "stop":
+        # O handle acompanha o processo original durante a parada mesmo se o Windows reutilizar o PID.
+        with _process_exit_probe(status.pid) as exited:
+            _send_control(name, action)
+            _validate_registration(root, name)
+            _wait_for_control(root, name, action, exited)
         return
     _send_control(name, action)
     _validate_registration(root, name)
-    _wait_for_control(root, name, action, status.pid)
+    _wait_for_control(root, name, action)

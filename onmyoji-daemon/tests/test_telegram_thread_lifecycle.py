@@ -8,6 +8,7 @@ import time
 import pytest
 
 from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram import AppServerTurn, Gateway, GatewayPersistenceError, Settings
 
 
@@ -79,7 +80,7 @@ def lifecycle(tmp_path, monkeypatch):
     gateway.api = Telegram()
     gateway.bot_username = "testbot"
     gateway.contacts.add_owner({"id": 9, "first_name": "Owner"})
-    app = AppServer(tmp_path)
+    app = AppServer(codex_home(tmp_path))
     monkeypatch.setattr(gateway, "_app_client", lambda: app)
     monkeypatch.setattr(gateway, "_schedule_delete", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(gateway, "_wake_worker", lambda *_args: None)

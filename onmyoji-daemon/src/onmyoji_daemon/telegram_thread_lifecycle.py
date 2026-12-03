@@ -9,6 +9,7 @@ from typing import Any
 
 from .codex_app_server import CodexProtocolError
 from .codex_thread_lifecycle import apply_thread_lifecycle
+from .state_layout import codex_home
 from .telegram_commands import THREAD_LIFECYCLE_COMMANDS
 
 
@@ -208,7 +209,7 @@ class TelegramThreadLifecycle:
         scope, binding, action = entry.conversation, entry.binding, entry.action
         try:
             client = self._app_client()
-            missing = apply_thread_lifecycle(client, action, binding.thread, home=self.settings.root)
+            missing = apply_thread_lifecycle(client, action, binding.thread, home=codex_home(self.settings.root))
             if action == "delete":
                 self._new_conversation(scope, lifecycle_delete_thread=binding.thread)
             else:

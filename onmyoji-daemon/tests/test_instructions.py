@@ -16,6 +16,8 @@ def test_composition_has_order_and_overlay(tmp_path):
     bundle = InstructionComposer(tmp_path, data, "instructions.md").compose(identity="Exemplo", telegram=True, reply_mode="audio")
     assert bundle.text.index("[ONMYŌJI") < bundle.text.index("[SHIKIGAMI — IDENTIDADE]") < bundle.text.index("[SHIKIGAMI — INSTRUÇÕES PARTICULARES]") < bundle.text.index("[TELEGRAM — CONTRATO")
     assert "Regra local." in bundle.text and "Resposta final: audio" in bundle.text
+    assert "Use `ONMYOJI_ROOT` to locate the Shikigami's own files" in bundle.text
+    assert "Interpret `§CODEX_HOME§` or `${CODEX_HOME}`" in bundle.text
 
 
 def test_telegram_transcription_guidance_distinguishes_configuration_support_and_failure(tmp_path):

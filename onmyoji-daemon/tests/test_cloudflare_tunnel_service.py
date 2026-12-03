@@ -332,18 +332,27 @@ def test_offline_configuration_uses_live_gateway_origin_on_confirmed_provision(s
 
 
 @pytest.mark.parametrize("remote_url,recognized", [("https://localhost:39390", True), ("https://localhost:39999", False)])
-def test_origin_update_authorizes_only_last_confirmed_remote_ingress(service, remote_url, recognized):
-    """Reprovisionar outra porta não autoriza adotar alterações remotas externas."""
+def test_origin_update_authorizes_only_last_confirmed_remote_ingress(service, tmp_path, remote_url, recognized):
+    """A mudança de porta e CA só autoriza substituir o ingress confirmado."""
     tunnel, _, client, ca = service
     confirm_existing_origin(tunnel, ca)
     remote = {"config": {"warp-routing": {"enabled": False}, "ingress": [
         {"hostname": "gateway.example.com", "service": remote_url, "originRequest": {"caPool": str(ca), "noTLSVerify": False}},
         {"service": "http_status:404"}]}}
     client.get_configuration.return_value = remote
-    tunnel.configuration.configure({"gateway_url": "https://localhost:45000"}, validate_credentials=False)
+    state_ca = tmp_path / "state" / "daemon" / "services" / "gateway" / "tls" / "ca.pem"
+    state_ca.parent.mkdir(parents=True)
+    state_ca.write_text("new-ca", encoding="utf-8")
+    status = tunnel.rpc("cloudflare-tunnel.activate", {"gateway_url": "https://localhost:45000", "ca_file": str(state_ca)})
+    assert status["ingress_ready"] is False
+    assert tunnel.configuration.settings()["provisioned_ca_file"] == str(ca)
+    client.configure_ingress.assert_not_called()
+
     result = wait_operation(tunnel, tunnel.rpc("cloudflare-tunnel.provision", {"confirm": True}))
     assert result["state"] == "succeeded"
+    assert client.configure_ingress.call_args.args[4] == str(state_ca)
     assert client.configure_ingress.call_args.kwargs["expected_previous"] == (remote if recognized else None)
+    assert tunnel.configuration.settings()["provisioned_ca_file"] == str(state_ca)
 
 
 @pytest.mark.parametrize("action", ["configure", "provision", "install-cloudflared", "update-cloudflared", "rollback-cloudflared", "use-cloudflared"])

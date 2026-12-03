@@ -1,5 +1,7 @@
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -131,7 +133,7 @@ def test_migrate_cloudflared_versions_and_restore_legacy_references(tmp_path, co
         assert config.settings()["cloudflared_executable"] == str(active)
 
     assert migrate(tmp_path) == [str(legacy.relative_to(tmp_path))]
-    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 3
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == LAYOUT_VERSION
     assert not legacy.exists()
     assert old_operations.read_bytes() == b"legacy operations"
     assert current_operations.read_bytes() == b"current operations"
@@ -201,6 +203,69 @@ def test_migrate_tunnel_operations_refuses_active_version_one_supervisor(tmp_pat
     assert source.read_bytes() == b"history"
     assert not (cloudflare_tunnel_state_path(tmp_path) / "operations.json").exists()
     assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 1
+
+
+def test_migrate_codex_and_tls_from_version_three(tmp_path: Path):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 3}', encoding="utf-8")
+    active = tmp_path / "sessions/2026/12/03/rollout-a.jsonl"
+    archived = tmp_path / "archived_sessions/rollout-b.jsonl"
+    authority = tmp_path / "configs/daemon/services/gateway/tls/ca.pem"
+    declarative = tmp_path / "configs/onmyoji-system.toml"
+    for file in (active, archived, authority, declarative, tmp_path / "auth.json", tmp_path / "config.toml"):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(file.name, encoding="utf-8")
+
+    unrelated = str(tmp_path / "work/rollout-unrelated.jsonl")
+    indexed_active = str(active)
+    if os.name == "nt":
+        indexed_active = "\\\\?\\" + indexed_active
+    database = tmp_path / "state_5.sqlite"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("CREATE TABLE threads(rollout_path TEXT)")
+        db.execute("CREATE TABLE rollout_migration_skipped_rollouts(rollout_path TEXT PRIMARY KEY)")
+        db.executemany("INSERT INTO threads VALUES (?)", [(indexed_active,), (str(archived),), (unrelated,)])
+        db.execute("INSERT INTO rollout_migration_skipped_rollouts VALUES (?)", (str(archived),))
+
+    moved = migrate(tmp_path)
+
+    home = state_layout.codex_home(tmp_path)
+    assert home == tmp_path / "state/sessions/codex"
+    assert {"sessions", "archived_sessions", "config.toml", "auth.json", "state_5.sqlite"}.issubset(moved)
+    for original in (active, archived, tmp_path / "auth.json", tmp_path / "config.toml"):
+        assert not original.exists()
+        assert (home / original.relative_to(tmp_path)).read_text(encoding="utf-8") == original.name
+    assert not database.exists()
+    current_active = str(home / active.relative_to(tmp_path))
+    if os.name == "nt":
+        current_active = "\\\\?\\" + current_active
+    current_archived = str(home / archived.relative_to(tmp_path))
+    with closing(sqlite3.connect(home / database.name)) as db:
+        assert db.execute("SELECT rollout_path FROM threads ORDER BY rowid").fetchall() == [
+            (current_active,), (current_archived,), (unrelated,),
+        ]
+        assert db.execute("SELECT rollout_path FROM rollout_migration_skipped_rollouts").fetchall() == [(current_archived,)]
+    assert not authority.exists()
+    assert (state_layout.gateway_tls_path(tmp_path) / authority.name).read_text(encoding="utf-8") == authority.name
+    assert declarative.read_text(encoding="utf-8") == declarative.name
+    assert migrate(tmp_path) == []
+
+
+def test_migrate_refuses_codex_layout_collision_without_moving_other_sessions(tmp_path: Path):
+    source = tmp_path / "archived_sessions"
+    source.mkdir()
+    active = tmp_path / "sessions"
+    active.mkdir()
+    destination = state_layout.codex_home(tmp_path) / "archived_sessions"
+    destination.mkdir(parents=True)
+
+    with pytest.raises(StateLayoutError, match="preservou os dois caminhos"):
+        migrate(tmp_path)
+
+    assert source.is_dir() and active.is_dir() and destination.is_dir()
+    assert not (destination.parent / "sessions").exists()
+    assert not state_layout.version_path(tmp_path).exists()
 
 
 @pytest.mark.parametrize("previous_version, lock_directory", [

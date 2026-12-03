@@ -18,7 +18,7 @@ def configured_migration(tmp_path: Path, *, dns_exists: bool = True):
     source = tmp_path / "configs" / "daemon" / "services" / "mini-apps" / "tunnel.toml"
     source.parent.mkdir(parents=True)
     source.write_text('schema_version = 1\naccount_id = "account"\nzone_id = "zone"\nhostname = "apps.example.com"\ntunnel_id = "existing-tunnel"\ntunnel_name = "onmyoji-mini-apps"\ncredential_profile = "existing-vault"\ncredential_entry_path = "APIs/Cloudflare/MiniApps"\ncredential_field = "password"\ncloudflared_executable = "cloudflared"\n', encoding="utf-8")
-    ca = tmp_path / "configs" / "daemon" / "services" / "gateway" / "tls" / "ca.pem"
+    ca = tmp_path / "state" / "daemon" / "services" / "gateway" / "tls" / "ca.pem"
     ca.parent.mkdir(parents=True)
     ca.write_text("test CA", encoding="utf-8")
     calls = []

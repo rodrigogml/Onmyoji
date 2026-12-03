@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from onmyoji_daemon import cli, publication_diagnostics as diagnostics
+from onmyoji_daemon.gateway.component.tls import ensure_material
 from onmyoji_daemon.mcp.credentials import CredentialError
 
 
@@ -125,6 +126,7 @@ def test_binary_probe_timeout_does_not_abort_diagnostic(tmp_path, monkeypatch):
 
 def test_reachable_services_report_connection_and_optional_miniapps_independently(tmp_path, monkeypatch):
     write_tunnel(tmp_path, 'account_id = "account"\nzone_id = "zone"\nhostname = "tsuki.example.com"\n')
+    ensure_material(tmp_path / "state" / "daemon" / "services" / "gateway" / "tls")
     replies = {
         "list-services": [{"name": name, "state": "running"} for name in ("gateway", "cloudflare-tunnel", "mini-apps")],
         "gateway.status": {"ready": True, "http_url": "https://localhost:39390"},
@@ -136,6 +138,8 @@ def test_reachable_services_report_connection_and_optional_miniapps_independentl
 
     checks = by_label(diagnostics.diagnose(tmp_path))
     assert checks["Listener HTTPS do Gateway"]["state"] == "ok"
+    assert checks["Certificado e chave HTTPS do Gateway"]["state"] == "ok"
+    assert checks["CA privada do Gateway"]["state"] == "ok"
     assert checks["Conexão Cloudflare"]["state"] == "ok"
     assert checks["Mini Apps (opcional)"]["state"] == "pending"
 

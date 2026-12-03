@@ -11,6 +11,7 @@ from urllib.request import HTTPSHandler
 
 import pytest
 
+from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.web_conversations import codex_configuration
 from onmyoji_daemon.web_conversations.service import CODEX_SETTINGS_PATH, start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel, request
@@ -33,7 +34,8 @@ def test_settings_require_authenticated_discovery_and_save_compatible_defaults(t
     system_path = tmp_path / "configs" / "onmyoji-system.toml"
     with system_path.open("a", encoding="utf-8") as system:
         system.write(f"executable = '{old.as_posix()}'\nmodel_reasoning_effort = 'medium'\n")
-    codex_path = tmp_path / "config.toml"
+    codex_path = codex_home(tmp_path) / "config.toml"
+    codex_path.parent.mkdir(parents=True)
     codex_path.write_text('[mcp_servers.fixture]\ncommand = "fixture"\n', encoding="utf-8")
     workspace = gateway.settings.project
     discovered = {"path": str(new), "version": "2.0.0"}

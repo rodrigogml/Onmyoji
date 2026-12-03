@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from onmyoji_daemon.setup_codex_jobs import CodexJobSupervisor
+from onmyoji_daemon.state_layout import codex_home
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,7 +75,9 @@ arguments = sys.argv[1:]
 if arguments == ["--version"]:
     print("codex-cli 1.0.0-test")
     raise SystemExit(0)
-assert Path(os.environ["CODEX_HOME"]).resolve() == Path(os.environ["ONMYOJI_TEST_INSTANCE"]).resolve()
+instance = Path(os.environ["ONMYOJI_TEST_INSTANCE"]).resolve()
+assert Path(os.environ["CODEX_HOME"]).resolve() == instance / "state" / "sessions" / "codex"
+assert Path(os.environ["ONMYOJI_ROOT"]).resolve() == instance
 if arguments == ["login", "status"]:
     authorized = not authorization or Path(authorization).is_file()
     print("Logged in" if authorized else "Not logged in")
@@ -158,7 +161,9 @@ def provision_installation_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     (root / "configs").mkdir(parents=True)
     bootstrap = runpy.run_path(str(ROOT / "bootstrapShikigami.py"))
     bootstrap["write_initial_configuration"](root, "Teste Web", workspace)
-    (root / "config.toml").write_text(
+    native_config = codex_home(root) / "config.toml"
+    native_config.parent.mkdir(parents=True)
+    native_config.write_text(
         '[mcp_servers.fixture]\ncommand = "preservar"\n', encoding="utf-8",
     )
     for name in ("setupInitial.py", "setupOnmyoji.py", "bootstrapShikigami.py"):
@@ -410,7 +415,7 @@ def test_installation_via_php_publishes_a_setup_the_console_can_reopen(tmp_path,
             assert state["codex"]["project_directory"] == str(workspace)
             assert state["codex"]["model"] == "fixture-model"
             assert state["python"]["mode"] == "isolated"
-            codex_config = tomllib.loads((root / "config.toml").read_text(encoding="utf-8"))
+            codex_config = tomllib.loads((codex_home(root) / "config.toml").read_text(encoding="utf-8"))
             assert codex_config["model_reasoning_effort"] == "medium"
             assert codex_config["mcp_servers"]["fixture"]["command"] == "preservar"
             skills = tomllib.loads((root / "configs/shikigami/skills.toml").read_text(encoding="utf-8"))

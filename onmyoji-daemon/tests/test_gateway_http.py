@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import gzip
+from pathlib import Path
 import ssl
 
 from aiohttp import ClientPayloadError, ClientSession, CookieJar, WSServerHandshakeError, web
@@ -79,6 +80,11 @@ def test_headers_preserve_auth_duplicates_and_remove_untrusted_context():
 
 
 def test_gateway_preserves_paths_queries_auth_body_and_tls(gateway):
+    tls_dir = gateway.root / "state" / "daemon" / "services" / "gateway" / "tls"
+    assert gateway.status()["ca_file"] == str(tls_dir / "ca.pem")
+    assert all((tls_dir / name).is_file() for name in ("ca-key.pem", "ca.pem", "gateway-key.pem", "gateway.pem"))
+    assert not (gateway.data_dir / "tls").exists()
+
     async def exercise():
         async def handler(request):
             return web.json_response({"raw_path": request.raw_path, "authorization": request.headers.get("Authorization"), "callback_secret": request.headers.get("X-Onmyoji-Callback-Secret"), "cookie": request.headers.get("Cookie"), "host": request.host, "body": await request.text(), "forwarded": request.headers.get("Forwarded"), "rpc_token": request.headers.get("X-Onmyoji-Token")})
@@ -313,11 +319,14 @@ def test_gateway_reports_backend_transport_failure_and_recovers(gateway):
 
 
 def test_gateway_checks_backend_certificate_before_forwarding(gateway):
+    wrong_ca = gateway.root / "configs" / "wrong-ca.pem"
+    wrong_ca.write_bytes(Path(gateway.status()["ca_file"]).read_bytes())
+
     async def exercise():
         async def handler(request):
             return web.Response(text="trusted")
         async with backend(gateway, handler, tls=True) as endpoint:
-            publish(gateway, {**endpoint, "ca_file": gateway.status()["ca_file"]})
+            publish(gateway, {**endpoint, "ca_file": str(wrong_ca)})
             async with ClientSession() as session:
                 origin, context = gateway.status()["http_url"], gateway_ssl(gateway)
                 async with session.get(origin + "/a", ssl=context) as response:

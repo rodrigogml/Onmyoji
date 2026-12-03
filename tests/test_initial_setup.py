@@ -30,7 +30,9 @@ def pending_configuration(root: Path) -> dict[str, object]:
 def test_complete_rejects_outdated_revision_before_running_codex(tmp_path, monkeypatch):
     pending_configuration(tmp_path)
     revision = setup.initial_revision(tmp_path)
-    setup.config_path(tmp_path).write_text('custom = "new"\n', encoding="utf-8")
+    codex_config = setup.config_path(tmp_path)
+    codex_config.parent.mkdir(parents=True, exist_ok=True)
+    codex_config.write_text('custom = "new"\n', encoding="utf-8")
 
     def unexpected():
         pytest.fail("a descoberta não pode começar após uma mudança de revisão")

@@ -26,7 +26,8 @@ from onmyoji_daemon.instance import identity, instructions_path, telegram_config
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.config_publication import copy_instance_file, write_instance_text
-from onmyoji_daemon.state_layout import telegram_state_path
+from onmyoji_daemon.setup_initial import codex_setup_environment
+from onmyoji_daemon.state_layout import codex_home, telegram_state_path
 from onmyoji_daemon.telegram_commands import command_catalog_revision, command_sync_is_current, owner_commands
 
 ROOT = PROJECT.parent
@@ -287,7 +288,7 @@ def telegram_staging(root: Path) -> Path:
 
 def save_system(root: Path, data: dict) -> None:
     """Atualiza a configuração local e o bloco gerado do Codex de forma atômica."""
-    system_path, codex_path = root / "configs" / "onmyoji-system.toml", root / "config.toml"
+    system_path, codex_path = root / "configs" / "onmyoji-system.toml", codex_home(root) / "config.toml"
     codex = data.get("codex", {})
     if not isinstance(codex, dict): raise ValueError("A configuração Codex-CLI está inválida.")
     shikigami = data.get("shikigami", {})
@@ -374,7 +375,7 @@ def test_agent(root: Path) -> tuple[bool, str]:
         system = tomllib.loads((root / "configs" / "onmyoji-system.toml").read_text(encoding="utf-8")).get("codex", {})
         executable, workspace = str(system.get("executable") or "codex"), Path(str(system.get("project_directory") or ""))
         if not workspace.is_dir(): return failed("Workspace do Shikigami não está configurado.")
-        environment = dict(os.environ); environment["CODEX_HOME"] = str(root)
+        environment = codex_setup_environment(root)
         login = subprocess.run([executable, "login", "status"], cwd=workspace, env=environment, text=True, capture_output=True, timeout=30)
         if login.returncode != 0: return failed("Codex-CLI não está autenticado nesta instância. Use Login no menu Codex-CLI.")
         platform = daemon_data(root)

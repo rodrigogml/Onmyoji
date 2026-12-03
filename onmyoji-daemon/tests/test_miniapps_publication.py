@@ -86,7 +86,7 @@ def test_oauth_callbacks_and_redirect_keep_original_paths_through_proxy(tmp_path
         assert oauth_started.wait(2)
 
         async def verify():
-            context = ssl.create_default_context(cafile=str(gateway.data_dir / "tls/ca.pem"))
+            context = ssl.create_default_context(cafile=gateway.status()["ca_file"])
             async with ClientSession(connector=TCPConnector(ssl=context)) as session:
                 if scope == "mini-apps":
                     headers = {"Host": "external.example.com", "X-Forwarded-Host": "gateway.example.com"}

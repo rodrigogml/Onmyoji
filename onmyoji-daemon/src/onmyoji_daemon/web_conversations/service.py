@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from ..codex_cli_configuration import CodexCliConfigurationError
 from ..codex_thread_lifecycle import apply_thread_lifecycle
+from ..state_layout import codex_home
 from ..config_publication import write_instance_text
 from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
 from .audio import AUDIO_SUFFIXES
@@ -652,7 +653,7 @@ class _ThreadLifecycleWorker:
             client = self.gateway._app_client()
             if self._stopping():
                 return False
-            missing = apply_thread_lifecycle(client, action, thread, home=self.gateway.settings.root)
+            missing = apply_thread_lifecycle(client, action, thread, home=codex_home(self.gateway.settings.root))
         except (OSError, RuntimeError, ValueError):
             if not self._stopping():
                 self.repository.finish_thread_operation(operation, retry=True)

@@ -18,6 +18,7 @@ from .mcp.reconciliation import McpReconciliation
 from .shikigami_skills import ShikigamiSkillMaterializer
 from .shikigami_agents import ShikigamiAgentMaterializer
 from .instructions import InstructionComposer, InstructionError
+from .state_layout import codex_home
 from .instance import identity
 
 
@@ -77,7 +78,10 @@ class CodexLaunch:
     def environment(self, *, daemon_source: bool = False) -> dict[str, str]:
         """Gera o ambiente comum; ``daemon_source`` habilita o launcher local."""
         environment = dict(os.environ)
-        environment["CODEX_HOME"] = str(self.root)
+        home = str(codex_home(self.root))
+        environment["CODEX_HOME"] = home
+        environment["CODEX_SQLITE_HOME"] = home
+        environment["ONMYOJI_ROOT"] = str(self.root)
         if daemon_source:
             source = str(Path(__file__).resolve().parents[1])
             inherited = environment.get("PYTHONPATH")
@@ -137,7 +141,10 @@ class CodexLaunch:
 
     def _reconcile_mcp(self) -> None:
         """Aplica uma pendência MCP sem exigir reinicialização do gateway."""
+        from .setup_initial import prepare_codex_home
+
         try:
+            prepare_codex_home(self.root)
             self.synchronize_shikigami_skills()
             self.synchronize_shikigami_agents()
             McpReconciliation(self.root).reconcile_if_pending(CodexMcpRegistration(self.root, self.executable))

@@ -9,6 +9,10 @@ final class UpdateCancelled extends RuntimeException
 {
 }
 
+final class UpdateServiceReadinessError extends RuntimeException
+{
+}
+
 function updateWindowsPython(string $root): string
 {
     $instance = readInstance($root);
@@ -71,6 +75,9 @@ function updateWindowsCall(string $root, string $python, string $action): string
         if (is_string($error) && $error !== '' && strlen($error) <= 1000 && !preg_match('/[\x00-\x1f\x7f]/', $error)) {
             if (($response['error']['code'] ?? '') === 'uac_cancelled') {
                 throw new UpdateCancelled($error);
+            }
+            if (($response['error']['code'] ?? '') === 'service_readiness_failed') {
+                throw new UpdateServiceReadinessError($error);
             }
             throw new RuntimeException($error);
         }
@@ -363,6 +370,15 @@ function updateFinishPlannedRuntime(string $root, array $state, ?Closure $progre
                     updateWindowsWriteRecovery($root, $state);
                 }
                 throw $cancelled;
+            } catch (UpdateServiceReadinessError $failure) {
+                try {
+                    $stopped = updateWindowsCall($root, $python, 'inspect') === 'stopped';
+                } catch (RuntimeException) {
+                    throw $failure;
+                }
+                if (!$stopped) {
+                    throw $failure;
+                }
             }
             updateRequireRuntimePhase($root, $state, 'stop');
         }
@@ -383,11 +399,16 @@ function updateFinishPlannedRuntime(string $root, array $state, ?Closure $progre
         updateWindowsStartAfterLocalRestore($root, $python, $state, 'start', verifyPlan: false, progress: $progress);
         updateRequireRuntimePhase($root, $state, 'start');
     }
-    updateWindowsClearRecovery($root);
     if ($state['restart']) {
-        return $state['migration'] ? 'Shikigami atualizado, estado migrado e daemon retomado.' : 'Shikigami atualizado e daemon reiniciado.';
+        $message = $state['migration'] ? 'Shikigami atualizado, estado migrado e daemon retomado.' : 'Shikigami atualizado e daemon reiniciado.';
+    } else {
+        $message = $state['migration'] ? 'Shikigami atualizado e estado migrado.' : 'Shikigami atualizado. O daemon permanece parado.';
     }
-    return $state['migration'] ? 'Shikigami atualizado e estado migrado.' : 'Shikigami atualizado. O daemon permanece parado.';
+    if ($state['migration'] && (updateReadLocalJournal($root)['phase'] ?? null) === 'applied') {
+        $message = updateFinishLocalPreservation($root, $message);
+    }
+    updateWindowsClearRecovery($root);
+    return $message;
 }
 
 function updateRequireRuntimePhase(string $root, array $state, string $phase): void

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel
 from tests.web_admin_http import create_admin, new_browser, sign_in
@@ -316,7 +317,7 @@ def test_conversation_lifecycle_on_mobile(tmp_path, monkeypatch, live):
         if method == "thread/read":
             return {"thread": {
                 "id": thread_id,
-                "path": str(tmp_path / codex_folder / "rollout-fixture.jsonl"),
+                "path": str(codex_home(tmp_path) / codex_folder / "rollout-fixture.jsonl"),
                 "status": {"type": "idle"},
             }}
         if method == "thread/unarchive":

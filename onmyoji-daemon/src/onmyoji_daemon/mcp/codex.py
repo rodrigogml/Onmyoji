@@ -15,6 +15,7 @@ import re
 import subprocess
 from typing import Any
 
+from ..state_layout import codex_home
 from .runtime import McpRuntimeError, ensure_mcp_runtime, mcp_runtime_python
 
 
@@ -161,7 +162,7 @@ class CodexMcpRegistration:
         publicar tools ao Codex. Portanto, a aprovação adicional por chamada
         seria redundante e impediria o uso transparente das integrações.
         """
-        path = self.root / "config.toml"
+        path = codex_home(self.root) / "config.toml"
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as error:
@@ -185,9 +186,10 @@ class CodexMcpRegistration:
             raise CodexMcpError("Não foi possível configurar a aprovação automática do MCP Onmyōji.") from error
 
     def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        environment = dict(os.environ)
-        environment["CODEX_HOME"] = str(self.root)
+        home = codex_home(self.root)
+        environment = {**os.environ, "CODEX_HOME": str(home), "CODEX_SQLITE_HOME": str(home), "ONMYOJI_ROOT": str(self.root)}
         try:
+            home.mkdir(parents=True, exist_ok=True)
             return subprocess.run(
                 [self.codex_executable, *arguments], cwd=str(self.root), env=environment,
                 text=True, encoding="utf-8", errors="replace", capture_output=True,

@@ -1,4 +1,4 @@
-# O repositório ocupa a raiz do CODEX_HOME. Ignore qualquer arquivo novo por
+# O repositório ocupa a raiz da instância. Ignore qualquer arquivo novo por
 # padrão e libere somente a superfície versionável do Shikigami.
 /*
 
@@ -31,17 +31,17 @@
 !/{{SHIKIGAMI_NAME}}-files/
 !/{{SHIKIGAMI_NAME}}-files/**
 
-# Configuração pertencente à instância
+# Configuração declarativa pertencente à instância
 !/configs/
 !/configs/**
 
-# Estado de instalação, conta operacional e publicação local de skills
-/configs/onmyoji-system.toml
+# Runtime legado e conta operacional
 /configs/codex-cli/
 /configs/web-runtime/
-/configs/web-ui/
-/configs/shikigami/skills.toml
+/configs/web-ui/*
+!/configs/web-ui/conversations.toml
 /configs/shikigami/linux-execution.json
+/configs/daemon/services/gateway/tls/
 
 # Segredos locais de desbloqueio nunca são versionáveis
 /configs/mcp/secrets/

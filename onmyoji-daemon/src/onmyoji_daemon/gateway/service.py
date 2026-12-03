@@ -19,6 +19,7 @@ from .component.tls import ensure_material, server_context
 from .exception import GatewayError
 from .repository import ListenerRegistry
 from ..config_publication import write_instance_text
+from ..state_layout import gateway_tls_path
 
 
 class PublicGateway:
@@ -36,6 +37,7 @@ class PublicGateway:
             raise GatewayError("invalid_state_directory", "O estado do Gateway deve permanecer em configs/.")
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = self.data_dir / "config.toml"
+        self.tls_dir = gateway_tls_path(self.root)
         self.http_port = http_port if http_port is not None else self._configuration()["http_port"]
         if type(self.http_port) is not int or not 0 <= self.http_port <= 65535:
             raise GatewayError("invalid_config", "Porta HTTPS inválida.")
@@ -121,7 +123,7 @@ class PublicGateway:
         return self.status()
 
     def status(self) -> dict:
-        ca_file = self.data_dir / "tls" / "ca.pem"
+        ca_file = self.tls_dir / "ca.pem"
         listeners = self.registry.list()
         with self.context_lock:
             return {"service": "gateway", "ready": self.ready, "http_url": f"https://localhost:{self.http_port}", "http_port": self.http_port, "ca_file": str(ca_file), "public_origin": self.public_origin, "tunnel": dict(self.tunnel), "listeners": listeners, "publications": listeners, "last_error": self.last_error}
@@ -190,11 +192,11 @@ class PublicGateway:
                 return await self.publication_test.handle(request)
             return await self.proxy.handle(request)
         app.router.add_route("*", "/{tail:.*}", handle)
-        ensure_material(self.data_dir / "tls")
+        ensure_material(self.tls_dir)
         runner = web.AppRunner(app, access_log=None, auto_decompress=False)
         await runner.setup()
         try:
-            site = web.TCPSite(runner, "127.0.0.1", self.http_port, ssl_context=server_context(self.data_dir / "tls"))
+            site = web.TCPSite(runner, "127.0.0.1", self.http_port, ssl_context=server_context(self.tls_dir))
             await site.start()
         except Exception:
             await runner.cleanup()

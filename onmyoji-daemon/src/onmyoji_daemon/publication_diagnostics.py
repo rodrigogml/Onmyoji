@@ -14,7 +14,7 @@ from .cloudflare_tunnel.installer import runtime_cloudflared_path
 from .mcp.credentials import CredentialError, KeePassCredentialResolver
 from .rpc import call
 from .runtime import python as runtime_python
-from .state_layout import cloudflare_tunnel_state_path
+from .state_layout import cloudflare_tunnel_state_path, gateway_tls_path
 from .supervisor import endpoint
 
 
@@ -221,9 +221,9 @@ def diagnose(root: Path, progress: Callable[[str], None] | None = None) -> list[
         add("ok", "Porta HTTPS do Gateway", f"Porta configurada: {port}" + (" (padrão)." if not gateway_config else "."))
     ready = gateway.get("ready") is True
     add("ok" if ready else "pending", "Listener HTTPS do Gateway", "O Gateway confirmou seu listener HTTPS local." if ready else "A prontidão HTTPS ainda não foi confirmada.", "" if ready else "Inicie o Gateway em Administrar serviços; verifique porta livre e dependências do daemon.")
-    ca = services_dir / "gateway" / "tls" / "ca.pem"
+    ca = gateway_tls_path(root) / "ca.pem"
     tls_material = all((ca.parent / name).is_file() for name in ("ca.pem", "gateway.pem", "gateway-key.pem"))
-    add("ok" if tls_material else "pending", "Certificado e chave HTTPS do Gateway", "Material TLS local disponível." if tls_material else "Certificado, chave ou CA local ainda ausentes.", "" if tls_material else "Inicie o serviço Gateway para gerar seu material TLS; confira as permissões de configs/daemon/services/gateway/tls/ se a inicialização falhar.")
+    add("ok" if tls_material else "pending", "Certificado e chave HTTPS do Gateway", "Material TLS local disponível." if tls_material else "Certificado, chave ou CA local ainda ausentes.", "" if tls_material else "Inicie o serviço Gateway para gerar seu material TLS; confira as permissões de state/daemon/services/gateway/tls/ se a inicialização falhar.")
     if not ca.is_file():
         add("pending", "CA privada do Gateway", "Os certificados locais ainda não foram gerados.", "Inicie o serviço Gateway; ele prepara os certificados HTTPS automaticamente.")
     else:
@@ -231,7 +231,7 @@ def diagnose(root: Path, progress: Callable[[str], None] | None = None) -> list[
             ssl.create_default_context(cafile=str(ca))
             add("ok", "CA privada do Gateway", "Arquivo da CA local legível e válido para TLS.")
         except (OSError, ValueError) as error:
-            add("error", "CA privada do Gateway", "Não foi possível carregar a CA local: " + _detail(error), "Confira os certificados em configs/daemon/services/gateway/tls/ antes de reiniciar o Gateway.")
+            add("error", "CA privada do Gateway", "Não foi possível carregar a CA local: " + _detail(error), "Confira os certificados em state/daemon/services/gateway/tls/ antes de reiniciar o Gateway.")
     origin = str(settings.get("gateway_url") or "")
     if origin:
         from .cloudflare_tunnel.configuration import validate_origin

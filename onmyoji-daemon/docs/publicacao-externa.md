@@ -99,7 +99,7 @@ e as [permissões do API Token para Tunnel e DNS](https://developers.cloudflare.
 | --- | --- |
 | Porta HTTPS do Gateway | `configs/daemon/services/gateway/config.toml` |
 | Reservas de listeners | `configs/daemon/services/gateway/listeners.sqlite3` |
-| Certificados privados do Gateway | `configs/daemon/services/gateway/tls/` |
+| Certificados e chaves privadas do Gateway | `state/daemon/services/gateway/tls/` |
 | Identidade, origem e referências KeePass do Tunnel | `configs/daemon/services/cloudflare-tunnel/tunnel.toml` |
 | Histórico e resultados das operações do Tunnel | `state/daemon/services/cloudflare-tunnel/operations.json` |
 | Versões gerenciadas do executável | `state/daemon/services/cloudflare-tunnel/bin/versions/` |
@@ -112,8 +112,11 @@ a recuperação usa essa cópia. As novas prévias e transições são gravadas 
 
 O Gateway usa inicialmente `127.0.0.1:39390`. Sua porta é configurável e entra
 em vigor após reinício. Mini Apps mantém o HTTPS local, normalmente em `39391`.
-Alterar a origem do Gateway invalida a confirmação do ingress anterior; revise
-e provisione novamente antes de considerar a publicação pronta.
+Alterar a origem do Gateway, inclusive o caminho do arquivo da CA, invalida a
+confirmação do ingress anterior. Após atualizar a instância, inicie o Gateway e
+provisione novamente o Tunnel para que o conector use a CA em `state/`. Se o
+ingress já tiver sido alterado na Cloudflare, revise a prévia de reutilização da
+publicação antes de aplicar a troca.
 
 O Tunnel seleciona um perfil KeePass existente e uma entrada com o API Token.
 Edições parciais preservam Tunnel ID, nome e referências anteriores. O token da

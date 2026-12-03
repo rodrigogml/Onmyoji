@@ -6,6 +6,7 @@ import pytest
 
 from onmyoji_daemon import setup_codex_login as login
 from onmyoji_daemon.codex_app_server import CodexAppServer, CodexProtocolError
+from onmyoji_daemon.state_layout import codex_home
 
 
 @pytest.fixture
@@ -79,7 +80,9 @@ def test_authorization_publishes_only_the_validated_challenge(tmp_path, device):
     assert challenge["code"] == "TEST-0001"
     assert device.command == [executable, *login.APP_SERVER_ARGUMENTS]
     assert device.cwd == root / "tmp" / "codex-cli"
-    assert device.environment["CODEX_HOME"] == str(root)
+    assert device.environment["CODEX_HOME"] == str(codex_home(root))
+    assert device.environment["CODEX_SQLITE_HOME"] == device.environment["CODEX_HOME"]
+    assert device.environment["ONMYOJI_ROOT"] == str(root)
     assert device.verification == [(root, {"executable": executable})]
     assert device.stopped
     assert device.calls == [("account/login/start", {"type": "chatgptDeviceCode"}, "setup-epoch")]

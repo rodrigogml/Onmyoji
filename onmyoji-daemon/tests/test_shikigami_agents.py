@@ -10,6 +10,7 @@ import pytest
 
 from onmyoji_daemon import shikigami_agents as agents
 from onmyoji_daemon.shikigami_agents import ShikigamiAgentMaterializationError as Error, ShikigamiAgentMaterializer as Materializer
+from onmyoji_daemon.state_layout import codex_home
 
 
 @pytest.fixture
@@ -323,7 +324,9 @@ def test_workspace_change_keeps_ownership_separate(instance, capability, tmp_pat
 
 def test_runtime_does_not_modify_native_configuration(instance, capability) -> None:
     root, workspace = instance
-    native = root / "config.toml"; native.write_text('[agents.personal]\nconfig_file="mine.toml"\n', encoding="utf-8")
+    native = codex_home(root) / "config.toml"
+    native.parent.mkdir(parents=True)
+    native.write_text('[agents.personal]\nconfig_file="mine.toml"\n', encoding="utf-8")
     original = native.read_bytes()
     source(root); configure(root)
     assert Materializer(root).synchronize(workspace, capability=capability)

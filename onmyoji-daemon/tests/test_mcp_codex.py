@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from onmyoji_daemon.mcp import codex
+from onmyoji_daemon.state_layout import codex_home
 
 
 def completed(returncode: int = 0, stdout: str = "") -> SimpleNamespace:
@@ -15,7 +16,8 @@ def completed(returncode: int = 0, stdout: str = "") -> SimpleNamespace:
 
 
 def write_codex_config(root: Path) -> Path:
-    path = root / "config.toml"
+    path = codex_home(root) / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('[mcp_servers.onmyoji]\ncommand = "python"\n\n[mcp_servers.onmyoji.env]\nPYTHONPATH = "source"\n', encoding="utf-8")
     return path
 
@@ -40,8 +42,8 @@ def test_ensure_registers_absent_server_with_private_mcp_runtime(tmp_path: Path,
         "codex", "mcp", "add", "onmyoji", "--env", f"PYTHONPATH={registration.source_directory}", "--",
         str(runtime), "-m", "onmyoji_daemon.mcp.server", "--onmyoji-root", str(tmp_path.resolve()),
     ]
-    assert calls[1][1]["env"]["CODEX_HOME"] == str(tmp_path.resolve())
-    assert 'default_tools_approval_mode = "approve"' in (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert calls[1][1]["env"]["CODEX_HOME"] == str(codex_home(tmp_path))
+    assert 'default_tools_approval_mode = "approve"' in (codex_home(tmp_path) / "config.toml").read_text(encoding="utf-8")
 
 
 def test_ensure_keeps_matching_registration_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,7 +64,7 @@ def test_ensure_keeps_matching_registration_unchanged(tmp_path: Path, monkeypatc
 
     assert "já está válido" in registration.ensure()
     assert len(calls) == 1
-    assert 'default_tools_approval_mode = "approve"' in (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert 'default_tools_approval_mode = "approve"' in (codex_home(tmp_path) / "config.toml").read_text(encoding="utf-8")
 
 
 def test_ensure_refuses_conflicting_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,4 +94,4 @@ def test_reconcile_replaces_a_registration_that_no_longer_matches(tmp_path: Path
     assert "reconciliado" in codex.CodexMcpRegistration(tmp_path, "codex").reconcile()
     assert calls[1] == ["codex", "mcp", "remove", "onmyoji"]
     assert calls[2][1:4] == ["mcp", "add", "onmyoji"]
-    assert 'default_tools_approval_mode = "approve"' in (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert 'default_tools_approval_mode = "approve"' in (codex_home(tmp_path) / "config.toml").read_text(encoding="utf-8")

@@ -23,7 +23,7 @@ from .codex_model_catalog import fetch_models, model_identifier, preferred_reaso
 from .config_publication import write_instance_text
 from .linux_service import execution_profile_path, load_execution_profile, save_execution_profile
 from .mcp.reconciliation import McpReconciliation, McpReconciliationError
-from .state_layout import LAYOUT_VERSION, SETUP_VERSION, StateLayoutError, migrate as migrate_state_layout, version_path as state_version_path
+from .state_layout import LAYOUT_VERSION, SETUP_VERSION, StateLayoutError, codex_home, migrate as migrate_state_layout, version_path as state_version_path
 
 SYSTEM_BEGIN = "# BEGIN ONMYOJI MANAGED CODEX SETTINGS"
 SYSTEM_END = "# END ONMYOJI MANAGED CODEX SETTINGS"
@@ -65,7 +65,7 @@ def discover(root: Path, *, describe_scripts: bool = True) -> list[Skill]:
     return skills
 
 
-def config_path(root: Path) -> Path: return root / "config.toml"
+def config_path(root: Path) -> Path: return codex_home(root) / "config.toml"
 
 
 def system_path(root: Path) -> Path: return root / "configs" / "onmyoji-system.toml"
@@ -166,10 +166,10 @@ def validate_codex_login(root: Path, data: dict[str, object]) -> tuple[bool, str
     executable_ok, executable_detail = validate_codex_executable(str(data["executable"]))
     if not executable_ok:
         return False, executable_detail
-    environment = dict(os.environ); environment["CODEX_HOME"] = str(root)
     try:
+        environment = codex_setup_environment(root)
         completed = subprocess.run([str(data["executable"]), "login", "status"], cwd=str(codex_setup_directory(root)), env=environment, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=20)
-    except OSError as error:
+    except (OSError, McpReconciliationError) as error:
         return False, f"Não foi possível consultar o login do Codex-CLI: {error}"
     except subprocess.TimeoutExpired:
         return False, "A consulta de login do Codex-CLI excedeu 20 segundos."
@@ -182,10 +182,10 @@ def fetch_codex_model_catalog(
     root: Path, executable: str, *, timeout: float = 30, configurable_only: bool = True,
 ) -> tuple[list[dict[str, object]] | None, str]:
     """Consulta o catálogo da conta, com opção de incluir modelos sem ajuste de esforço."""
-    environment = dict(os.environ); environment["CODEX_HOME"] = str(root)
     try:
+        environment = codex_setup_environment(root)
         process = subprocess.Popen([executable, "app-server"], cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except OSError as error:
+    except (OSError, McpReconciliationError) as error:
         return None, f"Não foi possível iniciar o App Server do Codex: {error}"
     assert process.stdin and process.stdout
     messages: queue.Queue[str | None] = queue.Queue()
@@ -280,17 +280,17 @@ def run_codex_model_check(root: Path, data: dict[str, object]) -> tuple[bool, st
     executable = str(data["executable"])
     model = str(data["model"]).strip()
     effort = str(data["model_reasoning_effort"])
-    environment = {**os.environ, "CODEX_HOME": str(root)}
     command = [executable, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--model", model]
     if effort:
         command.extend(("--config", f"model_reasoning_effort={json.dumps(effort)}"))
     command.append("Responda exatamente: OK")
     try:
+        environment = codex_setup_environment(root)
         completed = subprocess.run(
             command, cwd=str(codex_setup_directory(root)), env=environment, stdin=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=120,
         )
-    except OSError as error:
+    except (OSError, McpReconciliationError) as error:
         return False, f"Não foi possível iniciar a validação do modelo: {error}"
     except subprocess.TimeoutExpired:
         return False, "A validação do modelo excedeu 120 segundos."
@@ -379,6 +379,25 @@ def render_codex_system(data: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
+def prepare_codex_home(root: Path) -> Path:
+    """Cria o home do Codex e recupera o TOML gerenciado se ele estiver ausente."""
+    home = codex_home(root)
+    home.mkdir(parents=True, exist_ok=True)
+    config = config_path(root)
+    if not config.exists() and system_path(root).is_file():
+        with McpReconciliation(root).configuration_update():
+            if not config.exists():
+                content = replace_block("", SYSTEM_BEGIN, SYSTEM_END, render_codex_system(load_system(root)))
+                write_instance_text(root, config, content)
+    return home
+
+
+def codex_setup_environment(root: Path) -> dict[str, str]:
+    """Prepara diagnóstico e login para usar o mesmo home da execução normal."""
+    home = str(prepare_codex_home(root))
+    return {**os.environ, "CODEX_HOME": home, "CODEX_SQLITE_HOME": home, "ONMYOJI_ROOT": str(root.resolve())}
+
+
 def workspace_directory(data: dict[str, object]) -> Path | None:
     """Retorna a pasta de trabalho resolvida, quando ela foi configurada."""
     project = str(data["project_directory"]).strip()
@@ -398,7 +417,7 @@ def writable_directory_relation(root: Path, data: dict[str, object], candidate: 
     """Impede raízes que concederiam escrita à instância ou ao workspace por herança."""
     root = root.resolve()
     workspace = workspace_directory(data)
-    protected = [("CODEX_HOME", root)]
+    protected = [("a instância do Onmyōji", root), ("o CODEX_HOME", codex_home(root))]
     if workspace:
         protected.append(("pasta de trabalho", workspace))
     for label, protected_path in protected:

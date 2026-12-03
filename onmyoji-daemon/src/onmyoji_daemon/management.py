@@ -26,7 +26,7 @@ from .registry import SERVICES
 from .instance import identity
 from .supervisor import endpoint
 from . import runtime as shared_runtime
-from .state_layout import SETUP_VERSION, daemon_runtime_path
+from .state_layout import SETUP_VERSION, codex_home, daemon_runtime_path
 from .linux_service import ServiceLimits, load_execution_profile, provision_account, recommended_limits, repair_permissions as repair_linux_permissions
 from .config_publication import write_instance_text
 
@@ -452,7 +452,7 @@ def _systemd_path(value: str | Path) -> str:
 def _systemd_unit(root: Path, executable: str, source: Path, description: str, scope: str, run_as_user: str, run_as_group: str, *, workspace: Path | None = None, home: Path | None = None, isolated: bool = False, limits: ServiceLimits | None = None) -> str:
     """Gera uma unit sem depender do shell e preservando paths com espaços."""
     resolved_root = root.resolve()
-    service = ["[Service]", "Type=simple", f"WorkingDirectory={_systemd_path(resolved_root)}", f"Environment={_systemd_quote('PYTHONPATH=' + str(source))}", f"Environment={_systemd_quote('CODEX_HOME=' + str(resolved_root))}"]
+    service = ["[Service]", "Type=simple", f"WorkingDirectory={_systemd_path(resolved_root)}", f"Environment={_systemd_quote('PYTHONPATH=' + str(source))}", f"Environment={_systemd_quote('CODEX_HOME=' + str(codex_home(resolved_root)))}", f"Environment={_systemd_quote('ONMYOJI_ROOT=' + str(resolved_root))}"]
     if scope == "system" and run_as_user: service.append(f"User={run_as_user}")
     if scope == "system" and run_as_group: service.append(f"Group={run_as_group}")
     if home: service.append(f"Environment={_systemd_quote('HOME=' + str(home))}")

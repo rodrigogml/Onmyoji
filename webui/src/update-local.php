@@ -6,6 +6,18 @@ const WEBUI_UPDATE_LOCAL_COMMIT = 'Configurações do Shikigami';
 const WEBUI_UPDATE_LOCAL_REF = 'refs/onmyoji/update-backups/';
 const WEBUI_UPDATE_LOCAL_STATE = 'state/web-ui/local-preservation.json';
 const WEBUI_UPDATE_PUBLISH_STATE = 'state/web-ui/pending-publish.json';
+const WEBUI_UPDATE_LEGACY_CODEX = [
+    'sessions', 'archived_sessions', 'agents', 'cache', 'generated_images', 'log', 'memories', 'packages',
+    'plugins', 'rules', 'skills', 'thread-writer-locks', '.sandbox', '.sandbox-bin', '.sandbox-secrets', '.sandbox_migration',
+    '.sqlite-maintenance.lock', '.codex-global-state.json', '.codex-global-state.json.bak',
+    'auth.json', 'config.toml', 'history.jsonl', 'history.jsonl.lock', 'installation_id', 'models_cache.json',
+    'session_index.jsonl', 'session_index.jsonl.lock', 'version.json',
+];
+const WEBUI_UPDATE_LEGACY_GATEWAY_TLS = 'configs/daemon/services/gateway/tls';
+const WEBUI_UPDATE_LEGACY_RUNTIME = [
+    ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets', WEBUI_UPDATE_LEGACY_GATEWAY_TLS,
+    'configs/web-ui/admin-auth.json', 'configs/web-ui/tls',
+];
 const WEBUI_UPDATE_PROTECTED_SETUP = [
     'setuponmyoji.py', 'setupinitial.py', 'bootstrapshikigami.py',
     'onmyoji-daemon/setupdaemon.py', 'onmyoji-daemon/setupmcp.py',
@@ -21,7 +33,17 @@ final class UpdateLocalRestoreConflict extends RuntimeException
 /** Exclui artefatos do Codex em instâncias cujo .gitignore ainda permite esses caminhos. */
 function updateLocalRuntimeExclusions(string $root, array $location = []): array
 {
-    $runtime = ['.sandbox', '.sqlite-maintenance.lock'];
+    $runtime = WEBUI_UPDATE_LEGACY_RUNTIME;
+    $directory = $location[1] ?? $root;
+    $entries = @scandir($directory, SCANDIR_SORT_NONE);
+    if ($entries === false) {
+        throw new RuntimeException('Não foi possível conferir os bancos operacionais da instância.');
+    }
+    foreach ($entries as $name) {
+        if (preg_match('~\.sqlite3?(?:-shm|-wal|-journal)?\z~i', $name)) {
+            $runtime[] = $name;
+        }
+    }
     $windows = PHP_OS_FAMILY === 'Windows';
     $match = $windows ? ':(top,literal,icase)' : ':(top,literal)';
     // Inclui o HEAD para manter remoções preparadas na revisão de alterações locais.
@@ -45,14 +67,59 @@ function updateLocalRuntimeExclusions(string $root, array $location = []): array
         if (in_array($path, $ignoredPaths, true)) {
             continue;
         }
+        $matchPath = $windows ? strtolower($path) : $path;
         foreach ($trackedPaths as $file) {
-            if ($file === $path || str_starts_with($file, $path . '/')) {
+            if ($file === $matchPath || str_starts_with($file, $matchPath . '/')) {
                 continue 2;
             }
         }
         $pathspec[] = $exclude . $path;
     }
-    return $pathspec;
+    return $location === [] ? [...$pathspec, ...updateLocalMigratedExclusions($root, $exclude)] : $pathspec;
+}
+
+/** Durante a retomada, reconhece só remoções de origem cujo destino migrado existe. */
+function updateLocalMigratedExclusions(string $root, string $exclude): array
+{
+    $recovery = updateWindowsReadRecovery($root);
+    if (($recovery['migration'] ?? false) !== true || !in_array($recovery['phase'], ['migrate', 'start'], true)) {
+        return [];
+    }
+    $status = updateGit($root, ['status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames']);
+    if ($status['code'] !== 0) {
+        throw new RuntimeException('Não foi possível conferir os arquivos operacionais após a migração do estado.');
+    }
+    $paths = [];
+    foreach (explode("\0", $status['stdout']) as $entry) {
+        if (!str_starts_with($entry, ' D ')) {
+            continue;
+        }
+        $source = substr($entry, 3);
+        $destination = updateLocalMigratedDestination($source);
+        if ($destination === null) {
+            continue;
+        }
+        $resolved = resolveOnmyojiPath($root, $destination);
+        $expected = realpath($root) . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $destination);
+        if ($resolved !== null && updateSamePath($resolved, $expected) && is_file($resolved)) {
+            $paths[] = $exclude . $source;
+        }
+    }
+    return $paths;
+}
+
+function updateLocalMigratedDestination(string $source): ?string
+{
+    $top = strtolower(explode('/', $source, 2)[0]);
+    if (in_array($top, WEBUI_UPDATE_LEGACY_CODEX, true)
+        || preg_match('~\A(?:state|logs|goals|memories|queue|thread_history)_\d+\.sqlite(?:-shm|-wal|-journal)?\z~', $top)) {
+        return 'state/sessions/codex/' . $source;
+    }
+    $tls = WEBUI_UPDATE_LEGACY_GATEWAY_TLS . '/';
+    if (str_starts_with(strtolower($source), $tls)) {
+        return 'state/daemon/services/gateway/tls/' . substr($source, strlen($tls));
+    }
+    return null;
 }
 
 function updateLocalSnapshot(string $root, ?string $worktree = null): array
@@ -69,6 +136,7 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
     $entries = explode("\0", $status);
     $changes = [];
     $paths = [];
+    $privateWrites = [];
     $blocker = null;
     clearstatcache(true);
     for ($i = 0, $count = count($entries) - 1; $i < $count; ++$i) {
@@ -104,6 +172,15 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
         if ($path === '') {
             throw new RuntimeException('O Git não informou o caminho de uma alteração.');
         }
+        if (updateLocalPrivatePath($path) && !($kind === '1' && in_array($xy, ['.D', 'D.'], true))) {
+            $privateWrites[] = $path;
+        }
+        if ($prior !== '' && updateLocalPrivatePath($prior)) {
+            $privateWrites[] = $prior;
+        }
+        if ($privateWrites !== []) {
+            $blocker ??= updateLocalPrivateWriteBlocker();
+        }
         if ($blocker === null && ($kind === '?' || !in_array($xy[1], ['.', 'D'], true))) {
             hash_update($revision, updateLocalFingerprint($worktree ?? $root, $path));
         }
@@ -114,7 +191,8 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
             $paths[] = $prior;
         }
     }
-    return ['changes' => $changes, 'paths' => $paths, 'revision' => hash_final($revision), 'blocked' => $blocker];
+    return ['changes' => $changes, 'paths' => $paths, 'privateWrites' => $privateWrites,
+        'revision' => hash_final($revision), 'blocked' => $blocker];
 }
 
 function updateLocalDisplayPath(string $path): string
@@ -618,31 +696,34 @@ function keepLocalUpdateBackup(string $root, string $revision): string
 
 function updateLocalPrivatePath(string $path): bool
 {
+    $path = strtolower($path);
+    foreach (WEBUI_UPDATE_LEGACY_RUNTIME as $runtime) {
+        if ($path === $runtime || str_starts_with($path, $runtime . '/')) {
+            return true;
+        }
+    }
     return preg_match(
-        '~\A(?:auth\.json|config\.toml|\.sqlite-maintenance\.lock)(?:/|\z)'
-        . '|\A(?:tmp|state|sessions|logs?|venv|skills|plugins|cache|thread-writer-locks|\.sandbox|\.codex)(?:/|\z)'
-        . '|\A[^/]+\.(?:sqlite(?:-shm|-wal)?|config\.toml|bak(?:\.[^/]*)?)\z~',
-        strtolower($path),
+        '~\A(?:tmp|state|logs?|venv|skills|plugins|cache|thread-writer-locks|\.codex)(?:/|\z)'
+        . '|\A[^/]+\.(?:sqlite3?(?:-shm|-wal|-journal)?|config\.toml|bak(?:\.[^/]*)?)\z~',
+        $path,
     ) === 1;
 }
 
-function updateLocalCommitPathBlocker(array $snapshot): ?string
+function updateLocalPrivateWriteBlocker(): string
 {
-    foreach ($snapshot['paths'] as $path) {
-        if (updateLocalPrivatePath($path)) {
-            return 'A revisão inclui arquivo privado ou operacional. Guarde as alterações em stash ou confira os arquivos no Git local.';
-        }
-    }
-    return null;
+    return 'A revisão inclui arquivo privado ou operacional. Retire esses arquivos do controle de versão antes de preservar as alterações.';
 }
 
 /** Mantém a proteção de arquivos da base e deixa a seleção de configs a cargo do Git. */
 function updateLocalPublishPathBlocker(array $snapshot, ?string $root = null): ?string
 {
+    if ($snapshot['privateWrites'] !== []) {
+        return updateLocalPrivateWriteBlocker();
+    }
     $paths = array_values(array_unique(array_filter($snapshot['paths'], static fn (string $path): bool => $path !== '')));
     foreach ($paths as $path) {
-        if (updateLocalPrivatePath($path) || in_array(strtolower($path), WEBUI_UPDATE_PROTECTED_SETUP, true)) {
-            return 'A revisão inclui arquivo privado, operacional ou protegido do Onmyōji. Confira os arquivos no Git local antes de publicar.';
+        if (in_array(strtolower($path), WEBUI_UPDATE_PROTECTED_SETUP, true)) {
+            return 'A revisão inclui arquivo protegido do Onmyōji. Confira os arquivos no Git local antes de publicar.';
         }
     }
     if ($root !== null) {
@@ -679,17 +760,29 @@ function updateBuildLocalCommitTree(string $root, string $head, bool $publish): 
         if ($result['code'] !== 0 || !updateObjectId($tree)) {
             throw new RuntimeException('Não foi possível conferir o conteúdo do commit local.');
         }
-        $paths = updateGit($root, ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', $head, $tree], 15);
-        if ($paths['code'] !== 0 || $paths['stdout'] === '') {
+        $diff = updateGit($root, ['diff', '--no-ext-diff', '--no-renames', '--name-status', '-z', $head, $tree], 15);
+        if ($diff['code'] !== 0 || $diff['stdout'] === '') {
             throw new RuntimeException('As alterações locais não produziram uma nova versão para o commit.');
         }
-        $changes = ['paths' => explode("\0", $paths['stdout'])];
-        $blocker = $publish ? updateLocalPublishPathBlocker($changes, $root) : updateLocalCommitPathBlocker($changes);
-        if ($blocker !== null) {
-            throw new RuntimeException($blocker);
+        $entries = explode("\0", $diff['stdout']);
+        $changes = ['paths' => [], 'privateWrites' => []];
+        for ($entry = 0, $count = count($entries) - 1; $entry < $count; $entry += 2) {
+            $status = $entries[$entry];
+            $path = $entries[$entry + 1];
+            $changes['paths'][] = $path;
+            if ($status !== 'D' && updateLocalPrivatePath($path)) {
+                $changes['privateWrites'][] = $path;
+            }
+        }
+        if ($changes['privateWrites'] !== []) {
+            throw new RuntimeException(updateLocalPrivateWriteBlocker());
         }
         if (!$publish) {
             return $tree;
+        }
+        $blocker = updateLocalPublishPathBlocker($changes, $root);
+        if ($blocker !== null) {
+            throw new RuntimeException($blocker);
         }
         $entries = updateGit($root, ['ls-tree', '-r', '--name-only', '-z', $tree], 15);
         if ($entries['code'] !== 0) {
@@ -814,10 +907,6 @@ function preserveLocalUpdate(string $root, string $revision, string $preservatio
             throw new RuntimeException('A revisão local mudou. Recarregue a página antes de preservar as alterações.');
         }
         if ($preservation === 'commit') {
-            $blocker = updateLocalCommitPathBlocker($snapshot);
-            if ($blocker !== null) {
-                throw new RuntimeException($blocker);
-            }
             $message = updateLocalCommitMessage($commitMessage);
             $tree = updateBuildLocalCommitTree($root, $head, false);
         }

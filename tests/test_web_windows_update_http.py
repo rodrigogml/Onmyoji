@@ -41,7 +41,10 @@ if action == 'start':
         'draft': (root / 'novo rascunho.txt').is_file(),
     })
 result = {'ok': True}
-if state['fail'] == action:
+if action == 'stop' and 'unconfirmed_stop' in state:
+    state['service'] = state['unconfirmed_stop']
+    result = {'ok': False, 'error': {'code': 'service_readiness_failed', 'message': 'Parada não confirmada.'}}
+elif state['fail'] == action:
     code = {'migrate': 'migration_failed', 'check-control': 'service_control_denied'}.get(action, 'service_control_failed')
     message = 'A conta do painel não pode parar e iniciar este serviço.' if action == 'check-control' else 'Falha simulada.'
     result = {'ok': False, 'error': {'code': code, 'message': message}}
@@ -54,6 +57,12 @@ elif action == 'stop':
         (root / 'identity.txt').write_text('alteração concorrente', encoding='utf-8')
 elif action == 'migrate':
     assert state['service'] != 'running'
+    for old, new in state.get('migration_moves', {}).items():
+        destination = root / new
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        (root / old).replace(destination)
+    if state.get('edit_on_migrate'):
+        (root / 'identity.txt').write_text('alteração concorrente', encoding='utf-8')
 elif action == 'start':
     assert state['service'] == 'stopped'
     state['service'] = 'running'
@@ -312,6 +321,61 @@ def test_windows_update_checks_service_access_before_changing_git(windows_previe
     assert not operations(read_state())
     assert "update:apply" in UpdateForms(request(check=True)).forms
     assert not (root / "state/web-ui/windows-update.json").exists()
+
+
+@pytest.mark.parametrize("service_status", ["running", "stopped"])
+def test_windows_update_rechecks_the_service_after_a_stop_timeout(windows_preview, service_status):
+    root, _, target, request, fields, first, edit_state, read_state = windows_preview
+    edit_state(unconfirmed_stop=service_status)
+
+    status, result = request(fields(first, "update:apply"), ajax=True)
+
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert read_state()["service"] == "running"
+    journal = root / "state/web-ui/windows-update.json"
+    if service_status == "stopped":
+        assert status == 200 and result["ok"], result.get("message")
+        assert operations(read_state()) == ["stop", "migrate", "start"]
+        assert not journal.exists()
+    else:
+        assert status == 422 and not result["ok"], result.get("message")
+        assert operations(read_state()) == ["stop"]
+        assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "stop"
+
+
+@pytest.mark.parametrize("mode", ["tracked-runtime", "local-stash", "concurrent-edit"])
+def test_windows_update_allows_only_the_deletions_caused_by_moving_tracked_runtime(windows_preview, mode):
+    root, _, target, request, fields, _, edit_state, read_state = windows_preview
+    moves = {
+        "archived_sessions/rollout.jsonl": "state/sessions/codex/archived_sessions/rollout.jsonl",
+        "configs/daemon/services/gateway/tls/ca-key.pem": "state/daemon/services/gateway/tls/ca-key.pem",
+        "state_5.sqlite": "state/sessions/codex/state_5.sqlite",
+    }
+    for old in moves:
+        path = root / old
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("estado anteriormente versionado", encoding="utf-8")
+    git(root, "add", "-f", "--", *moves)
+    git(root, "commit", "-qm", "Estado legado no índice")
+    edit_state(migration_moves=moves, edit_on_migrate=mode == "concurrent-edit")
+    if mode == "local-stash":
+        (root / "prepared.txt").write_text("ajuste de configuração\n", encoding="utf-8")
+        preserve_changes(request, fields, "stash")
+
+    status, result = request(fields(request(check=True), "update:apply"), ajax=True)
+
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    assert all((root / new).is_file() and not (root / old).exists() for old, new in moves.items())
+    if mode == "concurrent-edit":
+        assert status == 422 and not result["ok"], result.get("message")
+        assert operations(read_state()) == ["stop", "migrate"]
+    else:
+        assert status == 200 and result["ok"], result.get("message")
+        assert operations(read_state()) == ["stop", "migrate", "start"]
+        assert read_state()["service"] == "running"
+    if mode == "local-stash":
+        assert read_state()["settings_at_start"][-1]["prepared"] == "ajuste de configuração\n"
+        assert not git(root, "stash", "list")
 
 
 @pytest.mark.parametrize(("failed", "before_retry", "after_retry"), [
@@ -740,6 +804,36 @@ def test_web_update_preserves_the_live_codex_lock_and_sandbox_logs(local_preview
     assert not git(root, "stash", "list")
 
 
+@pytest.mark.parametrize("preservation", ["stash", "commit"])
+def test_web_update_preserves_settings_without_capturing_legacy_sessions_and_keys(local_preview, preservation):
+    root, _, _, web, fields, _, _, _ = local_preview
+    (root / ".gitignore").write_text("/configs/onmyoji-system.toml\n/configs/web-ui/\n/state/\n/tmp/\n", encoding="utf-8")
+    git(root, "commit", "-qam", "Configurações da instância passíveis de versionamento")
+    runtime_files = [
+        "archived_sessions/rollout.jsonl", "configs/daemon/services/gateway/tls/ca-key.pem",
+        "state_5.sqlite", "logs_1.sqlite-wal", "installation_id", "models_cache.json", "version.json",
+        "rules/default.rules", "packages/cache.json", ".sandbox_migration", "session_index.jsonl.lock",
+    ]
+    for name in runtime_files:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("estado privado de teste\n", encoding="utf-8")
+    settings = "configs/configuracao.toml"
+    (root / settings).write_text("enabled = true\n", encoding="utf-8")
+
+    page = web(check=True)
+    assert UpdateChanges(page).rows == {settings: ["—", "Não rastreado"]}
+    preserve_changes(web, fields, preservation)
+
+    if preservation == "stash":
+        assert not git(root, "ls-tree", "-r", "refs/stash^3", "--", *runtime_files)
+        assert git(root, "show", f"refs/stash^3:{settings}") == "enabled = true"
+    else:
+        assert not git(root, "ls-files", "--", *runtime_files)
+        assert git(root, "show", f"HEAD:{settings}") == "enabled = true"
+    assert all((root / path).is_file() for path in runtime_files)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="O Windows impede a leitura do byte bloqueado por outro processo.")
 def test_web_update_checks_upstream_even_with_an_unreadable_local_file(local_preview):
     import msvcrt
@@ -785,10 +879,10 @@ def test_web_update_blocks_overwriting_an_untracked_runtime_file(local_preview):
     assert (root / lock_name).read_bytes() == b"runtime state"
 
 
-def test_web_update_keeps_staged_removal_of_a_tracked_runtime_path_in_review(local_preview):
+@pytest.mark.parametrize("path", [".sandbox/arquivo-versionado.txt", "archived_sessions/rollout-versionado.jsonl"])
+def test_web_update_keeps_staged_removal_of_a_tracked_runtime_path_in_review(local_preview, path):
     root, _, _, web, fields, _, _, _ = local_preview
-    path = ".sandbox/arquivo-versionado.txt"
-    (root / ".sandbox").mkdir()
+    (root / path).parent.mkdir()
     (root / path).write_text("arquivo versionado\n", encoding="utf-8")
     git(root, "add", path)
     git(root, "commit", "-qm", "Arquivo deliberadamente versionado")
@@ -798,6 +892,8 @@ def test_web_update_keeps_staged_removal_of_a_tracked_runtime_path_in_review(loc
 
     assert UpdateChanges(page).rows == {path: ["Excluído", "—"]}
     assert fields(page, "update:preserve-local")["revision"]
+    preserve_changes(web, fields, "commit")
+    assert not git(root, "ls-tree", "HEAD", "--", path)
 
 
 @pytest.mark.parametrize("preview_fixture", ["local_preview", "windows_preview"])
