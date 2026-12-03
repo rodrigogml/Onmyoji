@@ -1,18 +1,20 @@
 """Planeja e acompanha a atualização autenticada do Codex configurado."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 import secrets
 import threading
 import time
 
+from .. import codex_external_package as external_packages
 from ..codex_capabilities import executable_digest
 from ..codex_cli_configuration import (
     CodexCliConfigurationError, CodexExecutable, cli_model_catalog, compatible_defaults, probe_executable,
 )
 from ..codex_execution import CodexMaintenanceError
-from ..codex_external_update import CONFIGURATION, ExternalCodexUpdater, external_codex_updater
+from ..codex_external_update import ExternalCodexUpdater, external_codex_updater
 from ..setup_codex_install import (
     CodexInstallError, CodexRelease, install_codex, latest_codex_release, managed_codex_executables,
     managed_codex_release_executable,
@@ -36,8 +38,9 @@ class _Plan:
     revision: str
     binary: CodexExecutable
     digest: str
-    release: CodexRelease | None
+    release: CodexRelease
     updater: ExternalCodexUpdater | None
+    package: external_packages.ExternalCodexPackage | None
 
 
 class WebCodexUpdates:
@@ -52,14 +55,17 @@ class WebCodexUpdates:
         self.job = {}
         self.worker = None
         self.original_version = ""
+        self.original_path = ""
 
     def _cancelled(self):
         return self.stop.is_set() or self.configuration.gateway.stop_event.is_set()
 
     def active(self):
-        """Retorna a operação em andamento e a versão considerada no plano."""
+        """Retorna a operação em andamento e o executável considerado no plano."""
         with self.lock:
-            return (dict(self.job), self.original_version) if self.job.get("state") == "running" else (None, "")
+            if self.job.get("state") == "running":
+                return dict(self.job), self.original_version, self.original_path
+            return None, "", ""
 
     def status(self, job):
         with self.lock:
@@ -74,25 +80,34 @@ class WebCodexUpdates:
         active = str(data["executable"])
         binary = probe_executable(root, active, active=active)
         path = Path(binary["path"])
-        release = updater = None
+        managed = path in managed_codex_executables(root)
+        updater = package = None
         result = {"current_path": str(path), "current_version": binary["version"], "can_update": False}
-        if path in managed_codex_executables(root):
-            try:
-                release = latest_codex_release(self._cancelled)
-            except CodexInstallError as error:
-                raise CodexCliConfigurationError(error.code, str(error)) from error
-            result.update(target_version=release.version, target_path=str(managed_codex_release_executable(root, release)))
-            if _version_order(release.version) <= _version_order(binary["version"]):
-                return {**result, "message": "A instalação gerenciada já está atualizada."}
-        else:
-            updater = external_codex_updater(root, path)
+        if not managed:
+            updater = external_codex_updater(active, path, "latest")
             if updater is None:
-                return {**result, "message": f"Autorize o atualizador desta instalação em {CONFIGURATION.as_posix()}."}
-            result.update(target_path=updater.executable, message="O procedimento desta instalação determina a versão disponível.")
+                package = external_packages.external_codex_package(path, binary["version"])
+                if package is None:
+                    return {**result, "message": "O painel não identificou um método de atualização compatível com esta instalação do Codex CLI."}
+        try:
+            release = (external_packages.latest_external_codex_release(package, self._cancelled) if package is not None
+                       else latest_codex_release(self._cancelled))
+        except CodexInstallError as error:
+            raise CodexCliConfigurationError(error.code, str(error)) from error
+        if updater is not None:
+            updater = external_codex_updater(active, path, release.version)
+            if updater is None:
+                raise CodexCliConfigurationError("update_plan_expired", "A instalação do Codex mudou. Consulte a atualização novamente.")
+        target = str(managed_codex_release_executable(root, release)) if managed else str(path)
+        if updater is not None and updater.executable != active:
+            target = updater.executable
+        result.update(target_version=release.version, target_path=target)
+        if _version_order(release.version) <= _version_order(binary["version"]):
+            return {**result, "message": "A instalação já está na versão estável disponível ou em uma versão mais recente."}
         digest = executable_digest(binary["path"])
         if not digest:
             raise CodexCliConfigurationError("invalid_executable", "Não foi possível identificar o executável antes da atualização.")
-        plan = _Plan(secrets.token_urlsafe(24), time.monotonic() + _PLAN_TTL, revision, binary, digest, release, updater)
+        plan = _Plan(secrets.token_urlsafe(24), time.monotonic() + _PLAN_TTL, revision, binary, digest, release, updater, package)
         self.plan = plan
         return {**result, "id": plan.id, "can_update": True}
 
@@ -105,6 +120,7 @@ class WebCodexUpdates:
             self.job = {"ok": True, "job": secrets.token_urlsafe(24), "state": "running",
                         "message": "Preparando a atualização do Codex CLI…"}
             self.original_version = plan.binary["version"]
+            self.original_path = plan.binary["path"]
             self.worker = threading.Thread(target=self._run, args=(data, plan), daemon=True, name="web-codex-update")
             self.worker.start()
             return dict(self.job)
@@ -123,15 +139,17 @@ class WebCodexUpdates:
         binary = probe_executable(configuration.root, active, active=active)
         if binary != plan.binary or executable_digest(binary["path"]) != plan.digest:
             raise CodexCliConfigurationError("update_plan_expired", "O executável em uso mudou. Consulte a atualização novamente.")
-        if plan.updater is not None and external_codex_updater(configuration.root, Path(binary["path"])) != plan.updater:
-            raise CodexCliConfigurationError("update_plan_expired", "O procedimento externo mudou. Consulte a atualização novamente.")
+        if plan.updater is not None and external_codex_updater(active, Path(binary["path"]), plan.release.version) != plan.updater:
+            raise CodexCliConfigurationError("update_plan_expired", "O instalador do Codex mudou. Consulte a atualização novamente.")
+        if plan.package is not None and external_packages.external_codex_package(Path(binary["path"]), binary["version"]) != plan.package:
+            raise CodexCliConfigurationError("update_plan_expired", "O pacote em uso mudou. Consulte a atualização novamente.")
 
     def _activate(self, data, plan, target):
         configuration = self.configuration
         candidate = probe_executable(configuration.root, target, active=target)
         if _version_order(candidate["version"]) <= _version_order(plan.binary["version"]):
             raise CodexCliConfigurationError("update_not_applied", f"O executável configurado não avançou de versão. Versão identificada: {candidate['version']}.")
-        if plan.release is not None and candidate["version"] != plan.release.version:
+        if candidate["version"] != plan.release.version:
             raise CodexCliConfigurationError("invalid_executable", "O executável instalado diverge da versão confirmada.")
         self._report("Validando o catálogo e a configuração do Codex CLI…")
         models = cli_model_catalog(configuration.root, candidate)
@@ -140,25 +158,38 @@ class WebCodexUpdates:
         model, effort = compatible_defaults(models, str(data["model"]), str(data["model_reasoning_effort"]))
         updated = {**data, "executable": target, "model": model, "model_reasoning_effort": effort}
         revision = configuration._save(data, updated, plan.revision)
-        return configuration._settings(updated, revision, candidate["version"], models)["settings"]
+        return configuration._settings(updated, revision, candidate["version"], models,
+                                       resolved_executable=candidate["path"])["settings"]
 
     def _update(self, data, plan):
         configuration = self.configuration
         configuration.stop_discovery(self._cancelled)
         self._confirm_source(data, plan)
-        if plan.release is not None:
+        target = str(data["executable"])
+        staging = nullcontext()
+        if plan.package is not None:
+            staging = external_packages.prepare_external_codex_package(
+                configuration.root, plan.package, plan.release,
+                lambda status: self._report(status["message"]), self._cancelled,
+            )
+        elif plan.updater is not None:
+            target = plan.updater.executable
+        else:
             target = str(install_codex(configuration.root, lambda status: self._report(status["message"]),
                                        self._cancelled, release=plan.release))
-        else:
-            target = plan.updater.executable
 
-        self._report("Aguardando o Codex concluir as operações em andamento…")
-        with configuration.gateway.codex_binary_maintenance(self._cancelled, timeout=_DRAIN_TIMEOUT):
-            self._confirm_source(data, plan)
-            if plan.updater is not None:
-                self._report("Executando a atualização da instalação externa…")
-                plan.updater.run(configuration.root, self._cancelled)
-            return self._activate(data, plan, target)
+        with staging as prepared:
+            self._report("Aguardando o Codex concluir as operações em andamento…")
+            with configuration.gateway.codex_binary_maintenance(self._cancelled, timeout=_DRAIN_TIMEOUT):
+                self._confirm_source(data, plan)
+                if prepared is not None:
+                    self._report("Publicando a versão no local da instalação…")
+                    with prepared.replace():
+                        return self._activate(data, plan, target)
+                if plan.updater is not None:
+                    self._report("Executando a atualização da instalação externa…")
+                    plan.updater.run(configuration.root, self._cancelled)
+                return self._activate(data, plan, target)
 
     def _run(self, data, plan):
         state, message, details = "failed", "Não foi possível concluir a atualização do Codex CLI.", {}

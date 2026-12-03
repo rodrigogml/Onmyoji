@@ -19,7 +19,7 @@ $renderContentPanel('codex-executable', 'terminal', 'Configuração do executáv
         <label class="codex-settings-field">
             <span>Executáveis disponíveis</span>
             <select data-codex-executables disabled>
-                <option value="">Procure os executáveis primeiro</option>
+                <option value="<?= $escape($instance['executable']) ?>"><?= $escape($instance['executable'] ?: 'Consultando executável configurado…') ?></option>
             </select>
         </label>
         <p class="codex-settings-status" data-codex-discovery-status role="status"></p>

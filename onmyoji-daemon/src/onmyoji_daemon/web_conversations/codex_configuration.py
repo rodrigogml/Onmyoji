@@ -99,9 +99,9 @@ class WebCodexConfiguration:
 
     def _public(self):
         data, revision = self._configuration()
-        job, version = self.updates.active()
+        job, version, path = self.updates.active()
         if job is not None:
-            return self._settings(data, revision, version, [], update_job=job)
+            return self._settings(data, revision, version, [], update_job=job, resolved_executable=path)
         executable = str(data["executable"])
         if not executable:
             return self._settings(data, revision, "", [])
@@ -112,8 +112,9 @@ class WebCodexConfiguration:
         try:
             models = cli_model_catalog(self.root, candidate)
         except CodexCliConfigurationError as error:
-            return self._settings(data, revision, candidate["version"], [], catalog_error=str(error))
-        return self._settings(data, revision, candidate["version"], models)
+            return self._settings(data, revision, candidate["version"], [], catalog_error=str(error),
+                                  resolved_executable=candidate["path"])
+        return self._settings(data, revision, candidate["version"], models, resolved_executable=candidate["path"])
 
     def _discover(self, active):
         def found(candidate):
@@ -263,6 +264,6 @@ class WebCodexConfiguration:
             if action == "save_executable":
                 data["executable"] = candidate["path"]
             revision = self._save(current, data, revision)
-            return 200, self._settings(data, revision, candidate["version"], models)
+            return 200, self._settings(data, revision, candidate["version"], models, resolved_executable=candidate["path"])
         finally:
             self.lock.release()

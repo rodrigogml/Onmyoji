@@ -99,6 +99,7 @@ UPDATE_CHECK = r"""
     await evaluate('window.finishCodexUpdate = true');
     await waitFor(`document.querySelector('[data-codex-active-path]').textContent === '/managed/2.0.0/codex.exe'
         && document.querySelector('[data-codex-active-version]').textContent === '2.0.0'
+        && document.querySelector('[data-codex-executables]').value === '/managed/2.0.0/codex.exe'
         && document.querySelector('[data-codex-defaults] [name=model]').value === 'novo'
         && document.querySelector('[data-codex-defaults] [name=reasoning_effort]').value === 'high'
         && document.querySelector('[data-codex-update]:enabled')`, 'A conclusão não atualizou a instalação e os padrões.');

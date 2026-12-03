@@ -131,7 +131,7 @@ USAGE_CHECK = r"""
                 if (!options?.method || options.method === 'GET') {
                     return new Promise(resolve => {
                         window.releaseCodexSettings = () => resolve(Response.json({ok:true, settings:{
-                            revision:'codex-revision', executable:'fixture/codex', version:'1.0.0',
+                            revision:'codex-revision', executable:'fixture/codex', resolved_executable:'/local/fixture/codex', version:'1.0.0',
                             model:'', reasoning_effort:'', default_model:'modelo-teste',
                             models:[{id:'modelo-teste', label:'Modelo de teste', efforts:[]}]
                         }}));
@@ -143,7 +143,8 @@ USAGE_CHECK = r"""
                     && Boolean(new Headers(options.headers).get('X-CSRF-Token'))};
                 if (!payload.job) return Response.json({ok:true, job:'fixture-job', candidates:[]}, {status:202});
                 return new Promise(resolve => {
-                    window.releaseCodexDiscovery = () => resolve(Response.json({ok:true, candidates:[]}));
+                    window.releaseCodexDiscovery = () => resolve(Response.json({ok:true,
+                        candidates:[{path:'/local/fixture/codex', version:'1.0.0'}]}));
                 });
             }
             if (pathname !== '/api/codex/usage') return fetchPanel(resource, options);
@@ -221,6 +222,9 @@ USAGE_CHECK = r"""
     await waitFor("document.querySelector('[data-portal-view=codex] h1')?.textContent.trim() === 'Codex CLI'"
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
     await waitFor("typeof window.releaseCodexSettings === 'function'", 'O Codex CLI não iniciou a leitura das configurações.');
+    if (!await evaluate("document.querySelector('[data-codex-executables]:disabled')?.value === 'fixture/codex'")) {
+        throw Error('O seletor precisa mostrar o caminho configurado enquanto consulta a versão.');
+    }
     if (!await evaluate(`(() => {
         const view = document.querySelector('[data-portal-view=codex]');
         const heading = view.querySelector('.workspace-header.page-header');
@@ -287,6 +291,13 @@ USAGE_CHECK = r"""
         + " && document.querySelector('[data-codex-defaults] select[name=model]:enabled')"
         + " && document.querySelector('[data-codex-defaults] button[type=submit]:disabled')", 'A leitura inicial habilitou as ações erradas.');
     if (!await evaluate(`(() => {
+        const select = document.querySelector('[data-codex-executables]');
+        return select.options.length === 1 && select.value === '/local/fixture/codex'
+            && select.selectedOptions[0].textContent === '1.0.0 · Configurado · /local/fixture/codex'
+            && document.querySelector('[data-codex-active-path]').textContent === 'fixture/codex'
+            && document.querySelector('[data-codex-review]').disabled && !window.codexDiscovery;
+    })()`)) throw Error('O executável configurado deve aparecer selecionado antes de procurar.');
+    if (!await evaluate(`(() => {
         const model = document.querySelector('[data-codex-defaults] select[name=model]');
         const save = document.querySelector('[data-codex-defaults] button[type=submit]');
         model.value = 'modelo-teste';
@@ -300,8 +311,10 @@ USAGE_CHECK = r"""
     await waitFor(`(() => {
         const button = document.querySelector('[data-codex-discover]');
         const indicator = button.querySelector('[data-portal-busy-label]');
+        const select = document.querySelector('[data-codex-executables]');
         return typeof window.releaseCodexDiscovery === 'function' && button.disabled
             && button.getAttribute('aria-busy') === 'true' && button.innerText.trim() === 'Procurar'
+            && select.value === '/local/fixture/codex'
             && indicator.getBoundingClientRect().width > 0 && getComputedStyle(indicator).visibility === 'visible';
     })()`, 'O indicador deve aparecer junto ao texto enquanto a procura estiver em andamento.');
     await evaluate('window.releaseCodexDiscovery()');
@@ -309,13 +322,18 @@ USAGE_CHECK = r"""
         + " && document.querySelector('[data-codex-discovery-status]').textContent.includes('Nenhum executável')", 'Procurar não enviou os dados necessários ou não mostrou o resultado.');
     if (!await evaluate(`(() => {
         const button = document.querySelector('[data-codex-discover]');
+        const select = document.querySelector('[data-codex-executables]');
         return !button.disabled && button.getAttribute('aria-busy') === 'false' && button.innerText.trim() === 'Procurar'
+            && select.options.length === 1 && select.value === '/local/fixture/codex'
             && getComputedStyle(button.querySelector('[data-portal-busy-label]')).display === 'none';
     })()`)) throw Error('Ao concluir a procura, o botão deve voltar a exibir apenas Procurar.');
 """
 
 
 def test_overview_retries_and_displays_zero_resets_on_mobile(tmp_path, monkeypatch, usage_panel):
+    (tmp_path / "configs/onmyoji-system.toml").write_text(
+        'schema_version = 2\n[codex]\nexecutable = "fixture/codex"\n', encoding="utf-8",
+    )
     operator, cookies = new_browser()
     with panel(usage_panel, tmp_path, monkeypatch) as (url, process):
         sign_in(operator, url, server=process)

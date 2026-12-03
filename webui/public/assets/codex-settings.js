@@ -38,6 +38,7 @@ function mountSettings(view, { signal }) {
     let updatePlan;
     let updating = false;
     let pending = false;
+    let catalogAvailable = false;
     const verifiedPaths = new Set();
 
     async function request(action, data, requestSignal) {
@@ -74,6 +75,11 @@ function mountSettings(view, { signal }) {
         button.setAttribute('aria-busy', String(busy));
     }
 
+    function configuredPath(current = settings) {
+        if (!current?.version || current.executable_error) return '';
+        return current.resolved_executable || current.executable || '';
+    }
+
     function refreshControls() {
         const searching = Boolean(discovery);
         const busy = pending || updating;
@@ -83,10 +89,11 @@ function mountSettings(view, { signal }) {
         showButtonBusy(update, Boolean(updateCheck) || updating);
         updateConfirm.disabled = busy || Boolean(updateCheck) || !updatePlan?.can_update || !updatePlan.id;
         showButtonBusy(updateConfirm, updating);
-        executables.disabled = busy || executables.options.length < 2;
-        review.disabled = busy || !candidate || candidate.path === settings?.executable;
-        model.disabled = busy || model.options.length < 2;
-        effort.disabled = busy || effort.options.length < 2;
+        const configured = configuredPath();
+        executables.disabled = busy || (!configured && !verifiedPaths.size);
+        review.disabled = busy || !candidate || candidate.path === configured;
+        model.disabled = busy || !catalogAvailable;
+        effort.disabled = model.disabled || effort.options.length < 2;
         retry.disabled = busy;
         saveDefaults.disabled = model.disabled
             || (model.value === (settings?.model || '') && effort.value === (settings?.reasoning_effort || ''));
@@ -107,14 +114,18 @@ function mountSettings(view, { signal }) {
     }
 
     function renderSettings(next) {
-        if (settings && settings.revision !== next.revision) {
+        const changed = !settings || settings.revision !== next.revision
+            || configuredPath(settings) !== configuredPath(next) || settings.version !== next.version;
+        catalogAvailable = !next.update_job && !next.catalog_error && next.models.length > 0;
+        const catalog = !changed && !next.models.length ? settings : next;
+        settings = { ...next, models: catalog.models, default_model: catalog.default_model };
+        if (changed) {
             resetDiscovery();
             if (dialog.open) dialog.close();
         }
-        if (executables.value === '') {
+        if (executables.value === configuredPath()) {
             executableStatus.textContent = next.executable_error || '';
         }
-        settings = next;
         activePath.textContent = settings.executable || 'Não configurado';
         activeVersion.textContent = settings.version || (settings.executable ? 'Indisponível' : '—');
         const recommended = settings.models.find(({ id }) => id === settings.default_model);
@@ -122,14 +133,17 @@ function mountSettings(view, { signal }) {
         addOptions(model, label, settings.models, settings.model);
         renderEfforts(settings.reasoning_effort);
         defaultsStatus.textContent = settings.update_job ? '' : settings.catalog_error
-            || (!settings.models.length ? 'O Codex CLI não retornou modelos disponíveis.' : '');
+            || (!catalogAvailable ? 'O Codex CLI não retornou modelos disponíveis.' : '');
         retry.hidden = !defaultsStatus.textContent;
     }
 
     function clearCandidates(placeholder) {
         verifiedPaths.clear();
         candidate = undefined;
-        addOptions(executables, placeholder, []);
+        const path = configuredPath();
+        const option = path ? new Option(`${settings.version} · Configurado · ${path}`, path) : new Option(placeholder, '');
+        executables.replaceChildren(option);
+        executables.value = option.value;
     }
 
     function resetDiscovery() {
@@ -141,19 +155,22 @@ function mountSettings(view, { signal }) {
     }
 
     function showDiscoveryResult(result) {
+        const configured = configuredPath();
         for (const { path, version } of result.candidates) {
-            if (verifiedPaths.has(path)) continue;
-            const active = path === settings.executable ? ' · Configurado' : '';
+            if (path === configured || verifiedPaths.has(path)) continue;
             verifiedPaths.add(path);
-            executables.add(new Option(`${version}${active} · ${path}`, path));
+            executables.add(new Option(`${version} · ${path}`, path));
         }
         const count = verifiedPaths.size;
         const verified = count === 1 ? '1 executável verificado.' : `${count} executáveis verificados.`;
-        const placeholder = executables.options[0];
-        if (count && placeholder.textContent !== 'Selecione um executável') placeholder.textContent = 'Selecione um executável';
-        if (!count && !result.job) placeholder.textContent = 'Nenhum executável encontrado';
+        if (!configured) {
+            const placeholder = executables.options[0];
+            if (count && placeholder.textContent !== 'Selecione um executável') placeholder.textContent = 'Selecione um executável';
+            if (!count && !result.job) placeholder.textContent = 'Nenhum executável encontrado';
+        }
 
-        let message = count ? verified : 'Nenhum executável do Codex CLI foi localizado.';
+        const empty = configured ? 'Nenhum executável adicional do Codex CLI foi localizado.' : 'Nenhum executável do Codex CLI foi localizado.';
+        let message = count ? verified : empty;
         if (result.job) {
             message = count ? `Procurando executáveis… ${verified}` : 'Procurando e verificando executáveis do Codex CLI…';
         }
@@ -179,7 +196,7 @@ function mountSettings(view, { signal }) {
             if (['revision_conflict', 'discovery_required'].includes(error.code)) {
                 if (dialog.open) dialog.close();
                 candidate = undefined;
-                executables.value = '';
+                executables.value = configuredPath();
             }
             if (error.code === 'revision_conflict') {
                 resetDiscovery();
@@ -187,6 +204,8 @@ function mountSettings(view, { signal }) {
                     renderSettings((await request(null, null, signal)).settings);
                 } catch {
                     settings = undefined;
+                    catalogAvailable = false;
+                    clearCandidates('Procure os executáveis primeiro');
                     addOptions(model, 'Padrão do Codex CLI', []);
                     renderEfforts();
                     retry.hidden = false;
@@ -212,6 +231,8 @@ function mountSettings(view, { signal }) {
             }
         }, {
             onError(message) {
+                if (!settings && !executables.value) clearCandidates('Procure os executáveis primeiro');
+                catalogAvailable = false;
                 defaultsStatus.textContent = message;
                 retry.hidden = false;
             },
@@ -238,7 +259,7 @@ function mountSettings(view, { signal }) {
             }
         } catch (error) {
             if (discoverySignal.aborted) return;
-            if (!verifiedPaths.size) executables.options[0].textContent = 'Procure os executáveis primeiro';
+            if (!configuredPath() && !verifiedPaths.size) executables.options[0].textContent = 'Procure os executáveis primeiro';
             discoveryStatus.textContent = failureMessage(error);
             if (error.code === 'revision_conflict') loadSettings();
         } finally {
@@ -277,6 +298,12 @@ function mountSettings(view, { signal }) {
         }
     }
 
+    function showCatalogRetry() {
+        catalogAvailable = false;
+        defaultsStatus.textContent = 'Não foi possível recarregar os modelos. Consulte novamente.';
+        retry.hidden = false;
+    }
+
     async function trackUpdate(start) {
         if (updating) return;
         updating = true;
@@ -297,7 +324,7 @@ function mountSettings(view, { signal }) {
                 try {
                     renderSettings((await request(null, null, signal)).settings);
                 } catch {
-                    // Mantém a falha da atualização visível se a nova leitura também falhar.
+                    showCatalogRetry();
                 }
                 return;
             }
@@ -309,6 +336,7 @@ function mountSettings(view, { signal }) {
             if (signal.aborted) return;
             reportUpdateError(failureMessage(error));
             if (error.code === 'revision_conflict') loadSettings();
+            else showCatalogRetry();
         } finally {
             updating = false;
             refreshControls();
@@ -354,20 +382,18 @@ function mountSettings(view, { signal }) {
 
     executables.addEventListener('change', () => {
         candidate = undefined;
-        if (!executables.value) {
-            executableStatus.textContent = '';
+        if (!executables.value || executables.value === configuredPath()) {
+            executableStatus.textContent = settings.executable_error || '';
             refreshControls();
             return;
         }
         void run(executableStatus, 'Verificando a versão do executável…', async (requestSignal) => {
             const result = await request('validate', { path: executables.value }, requestSignal);
             candidate = result.candidate;
-            executableStatus.textContent = candidate.path === settings.executable
-                ? `Versão ${candidate.version} já configurada.`
-                : `Versão ${candidate.version} confirmada.`;
+            executableStatus.textContent = `Versão ${candidate.version} confirmada.`;
         }, {
             onError(message) {
-                executables.value = '';
+                executables.value = configuredPath();
                 executableStatus.textContent = message;
             },
         });

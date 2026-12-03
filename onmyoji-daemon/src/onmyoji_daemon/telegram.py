@@ -479,6 +479,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         lease = GatewayStore.open_lease(settings.state_dir / "gateway-writer.lock")
         try:
             self._initialize_persistence(settings)
+            from .codex_external_package import recover_external_codex_package
+            recover_external_codex_package(settings.root, settings.executable)
         except Exception:
             database = getattr(self, "database", None)
             if database is not None:

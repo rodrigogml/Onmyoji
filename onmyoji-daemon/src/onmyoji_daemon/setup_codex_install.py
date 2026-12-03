@@ -105,7 +105,7 @@ def _check_cancelled(cancelled: Callable[[], bool]) -> None:
         raise CodexInstallError("cancelled", "Instalação do Codex CLI cancelada.")
 
 
-def _release_metadata(url: str, target: str) -> CodexRelease:
+def _release_metadata(url: str, target: str, *, standalone: bool = False) -> CodexRelease:
     try:
         with _open(url) as response:
             raw = response.read(MAX_METADATA + 1)
@@ -119,7 +119,11 @@ def _release_metadata(url: str, target: str) -> CodexRelease:
     if version is None or metadata.get("draft") or metadata.get("prerelease"):
         raise CodexInstallError("invalid_release", "A distribuição oficial não informou uma versão estável do Codex CLI.")
     version = version[1]
-    name = f"codex-package-{target}.tar.gz"
+    if standalone:
+        suffix = ".exe" if "-windows-" in target else ""
+        name = f"codex-{target}{suffix}.tar.gz"
+    else:
+        name = f"codex-package-{target}.tar.gz"
     assets = metadata.get("assets")
     matches = [asset for asset in assets if isinstance(asset, dict) and asset.get("name") == name] if isinstance(assets, list) else []
     if len(matches) != 1:
@@ -136,17 +140,21 @@ def _release_metadata(url: str, target: str) -> CodexRelease:
     return CodexRelease(version, target, digest[1].lower(), size, urls)
 
 
-def latest_codex_release(cancelled: Callable[[], bool]) -> CodexRelease:
+def latest_codex_release(
+    cancelled: Callable[[], bool], *, target: str | None = None, standalone: bool = False,
+) -> CodexRelease:
     """Consulta os metadados oficiais para confirmar a versão antes de instalar."""
     _check_cancelled(cancelled)
-    target = _target()
+    target = _target() if target is None else target
+    if re.fullmatch(r"(?:x86_64|aarch64)-(?:pc-windows-msvc|unknown-linux-musl)", target) is None:
+        raise CodexInstallError("unsupported_platform", "A instalação do Codex CLI exige um destino oficial compatível.")
     try:
-        return _release_metadata(f"{OPENAI_RELEASES}/channels/latest", target)
+        return _release_metadata(f"{OPENAI_RELEASES}/channels/latest", target, standalone=standalone)
     except CodexInstallError as error:
         if error.code == "invalid_release_source":
             raise
         _check_cancelled(cancelled)
-        return _release_metadata(GITHUB_LATEST, target)
+        return _release_metadata(GITHUB_LATEST, target, standalone=standalone)
 
 
 def _download(release: CodexRelease, destination: Path, report: Callable[[dict], None], cancelled: Callable[[], bool]) -> None:
