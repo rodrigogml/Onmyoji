@@ -1087,9 +1087,17 @@ export function initializeChat(chat) {
             setForkFeedback(source, message, blocked, 'warning');
             return;
         }
+        const suggestedTitle = `Fork: ${source.record.title || 'Conversa'}`;
+        const title = window.prompt('Nome do novo chat:', suggestedTitle);
+        if (title === null) return;
+        const forkTitle = title.trim();
+        if (!forkTitle) {
+            setForkFeedback(source, message, 'Informe um nome para o novo chat.', 'warning');
+            return;
+        }
         setForkFeedback(source, message, 'Ramificando conversa…', 'pending');
         try {
-            const { conversation } = await request(`${conversationEndpoint(source.id)}/fork/${encodeURIComponent(message.id)}`, {}, 'POST', { timeoutMs: 60000 });
+            const { conversation } = await request(`${conversationEndpoint(source.id)}/fork/${encodeURIComponent(message.id)}`, { title: forkTitle }, 'POST', { timeoutMs: 60000 });
             setForkFeedback(source, message);
             if (source.deleted) return;
             const branch = register(conversation);

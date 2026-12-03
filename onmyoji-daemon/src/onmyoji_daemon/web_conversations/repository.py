@@ -497,7 +497,7 @@ class WebConversationRepository:
                 raise WebConversationError("fork_unavailable", "Esta resposta ainda não pode ser ramificada.")
             return gateway_id, thread, row[0]
 
-    def create_fork(self, owner: str, source: str, message: str, thread: str) -> dict[str, Any]:
+    def create_fork(self, owner: str, source: str, message: str, thread: str, title: str | None = None) -> dict[str, Any]:
         """Cria uma conversa Web com projeção própria das mensagens herdadas pelo fork Codex."""
         _validate_id(message)
         if not isinstance(thread, str) or not thread:
@@ -514,7 +514,7 @@ class WebConversationRepository:
             if target is None:
                 raise WebConversationError("fork_unavailable", "A resposta escolhida não está mais disponível.")
             new_id, now = secrets.token_urlsafe(18), time.time()
-            title = _short_text("Fork: " + owned[1], MAX_TITLE)
+            title = _short_text(title.strip(), MAX_TITLE) if isinstance(title, str) and title.strip() else _short_text("Fork: " + owned[1], MAX_TITLE)
             gateway_id = "web:" + new_id
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,initial_model,initial_effort)
                 SELECT ?,0,?,?,initial_model,initial_effort FROM conversations WHERE chat_id=?""",

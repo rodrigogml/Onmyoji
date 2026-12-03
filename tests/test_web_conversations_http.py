@@ -368,8 +368,9 @@ def test_web_fork_preserves_selected_turn_and_allows_branching_again_through_tls
             assert request(browser, url, fork, {})[0] == 403
             assert not calls
 
-            status, created = request(browser, url, fork, {}, csrf=csrf)
+            status, created = request(browser, url, fork, {"title": "Ramo escolhido"}, csrf=csrf)
             assert status == 201
+            assert created["conversation"]["title"] == "Ramo escolhido"
             branch = created["conversation"]["id"]
             branch_path = f"{catalog}/{branch}"
             inherited = request(browser, url, f"{branch_path}/messages")[1]["messages"]
@@ -379,7 +380,7 @@ def test_web_fork_preserves_selected_turn_and_allows_branching_again_through_tls
             assert inherited[1]["id"] != first_reply["id"]
             assert calls == [("thread/fork", {"threadId": original_thread, "lastTurnId": original_turns[0], "excludeTurns": True})]
 
-            status, created = request(browser, url, f"{branch_path}/fork/{inherited[1]['id']}", {}, csrf=csrf)
+            status, created = request(browser, url, f"{branch_path}/fork/{inherited[1]['id']}", {"title": "Ramo aninhado"}, csrf=csrf)
             assert status == 201
             assert calls[-1] == ("thread/fork", {"threadId": branch_thread, "lastTurnId": original_turns[0], "excludeTurns": True})
             nested = created["conversation"]["id"]

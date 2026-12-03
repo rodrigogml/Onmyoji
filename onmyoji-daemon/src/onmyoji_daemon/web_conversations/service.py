@@ -444,7 +444,7 @@ class _Handler(BaseHTTPRequestHandler):
             if query:
                 raise ValueError
             fields = self._json()
-            if fields:
+            if fields.keys() - {"title"} or not isinstance(fields.get("title"), str):
                 raise ValueError
             repository = store.web
             # Serialize admission with submissions so a new turn cannot race the fork boundary.
@@ -457,7 +457,7 @@ class _Handler(BaseHTTPRequestHandler):
                 thread_id = forked.get("id") if isinstance(forked, dict) else None
                 if not isinstance(thread_id, str) or not thread_id or thread_id == source_thread:
                     raise WebConversationError("fork_unavailable", "O Codex não retornou a thread ramificada.")
-                conversation = repository.create_fork(owner, fork[1], fork[2], thread_id)
+                conversation = repository.create_fork(owner, fork[1], fork[2], thread_id, fields["title"])
             return 201, {"conversation": conversation}
         resource = CONVERSATION_PATH.fullmatch(path)
         if resource:
