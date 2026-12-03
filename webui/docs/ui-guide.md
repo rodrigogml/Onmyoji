@@ -125,8 +125,10 @@ Enquanto o botão sinaliza que a ação está em execução, o painel pode anunc
 
 ## Cadastros e listagens
 
-Use os painéis **Contas** e **Zonas** do Cloudflare e **Cofres cadastrados** do KeePass como referência para coleções de itens. O cabeçalho do painel reúne ícone e título. A tabela apresenta o identificador do item à esquerda e as ações à direita. Coloque os detalhes necessários à manutenção no formulário de edição. O rodapé recebe as ações que afetam o catálogo, como incluir e associar.
+Use **Contas** e **Zonas** do Cloudflare como referência para tabelas de cadastro. O template `$renderCatalogTable($headingId, $identifierTitle, $rows, $renderActions)` recebe o ID do título do painel, o título da primeira coluna, as linhas com `id` e `label` e a função que renderiza as ações de cada linha.
 
-- Use `catalog-table` e marque a célula que identifica o item com `th scope="row"`. Dê um título à coluna **Ações**.
-- Agrupe os controles da linha em `catalog-row-actions`. Use `primary-button catalog-icon-button` com `secondary-button` para testar e editar. Inclua `title` e um `aria-label` que identifique a ação e o item. Use `danger-button` para destacar a exclusão e confirme seu efeito em um diálogo.
-- Use `form-footer catalog-footer` para as ações do catálogo. Deixe a ação principal à direita e mantenha a ordem dos controles na navegação por teclado.
+- Use `catalog-panel` no painel. A linha única de 2 px separa o título do conteúdo. O recuo lateral e o fundo discreto do cabeçalho delimitam a tabela. Use espaçamento entre os itens e antes do rodapé.
+- O identificador usa a largura disponível, fica alinhado à esquerda e é marcado com `th scope="row"`. A coluna **Ações** ocupa a largura necessária ao conteúdo, com título e botões centralizados.
+- Inclua apenas ações que se aplicam ao item. Use `primary-button secondary-button catalog-icon-button` para **Editar** com o lápis e **Testar** com o frasco. Use `primary-button catalog-icon-button danger-button` para **Excluir** com a lixeira. Reserve o check para indicar resultados.
+- Abra a edição em um diálogo modal e peça confirmação em um diálogo antes da exclusão. Inclua `title` e um `aria-label` que identifique a ação e o item em cada botão de ícone. Durante o teste, use o estado de botão em execução.
+- Use `form-footer catalog-footer` para as ações do catálogo, como **Incluir**. Deixe a ação principal à direita e mantenha a ordem visual dos controles na navegação por teclado.

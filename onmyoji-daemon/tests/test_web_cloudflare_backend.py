@@ -362,6 +362,8 @@ def test_delete_zone_confirmed_removes_only_catalog_record(zone_setup, monkeypat
     monkeypatch.setattr(setup, "_call", lambda *_args: pytest.fail("A exclusão é local."))
     request = {"alias": "example-com", "revision": 2}
 
+    assert catalog.status()["zones"][0]["can_delete"] is True
+
     with pytest.raises(web.TunnelError) as confirmation:
         setup.perform("delete_zone", request)
     assert confirmation.value.code == "confirmation_required"
@@ -395,6 +397,7 @@ def test_delete_zone_preserves_hostname_routes_and_integrated_publication(zone_s
         legacy.parent.mkdir(parents=True)
         legacy.write_text(f'schema_version = 1\nzone_id = "{"B" * 32}"\n', encoding="utf-8")
     before = catalog.read()
+    assert catalog.status()["zones"][0]["can_delete"] is False
 
     with pytest.raises(web.TunnelError) as caught:
         setup.perform("delete_zone", {"alias": "example-com", "revision": before["revision"], "confirm": True})

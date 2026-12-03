@@ -61,3 +61,36 @@ $renderContentPanel = static function (
     </section>
     <?php
 };
+
+/**
+ * Renderiza os identificadores e reserva a segunda coluna às ações da linha.
+ *
+ * @param list<array{id: string, label: string}> $rows
+ */
+$renderCatalogTable = static function (
+    string $headingId,
+    string $identifierTitle,
+    array $rows,
+    callable $renderActions,
+) use ($escape): void {
+    if ($rows === []) {
+        return;
+    }
+    ?>
+    <div class="catalog-table-frame">
+        <table class="catalog-table" aria-labelledby="<?= $escape($headingId) ?>">
+            <thead>
+                <tr><th scope="col"><?= $escape($identifierTitle) ?></th><th scope="col">Ações</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($rows as $row) : ?>
+                    <tr id="<?= $escape($row['id']) ?>">
+                        <th scope="row"><?= $escape($row['label']) ?></th>
+                        <td><div class="catalog-row-actions"><?php $renderActions($row); ?></div></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <?php
+};

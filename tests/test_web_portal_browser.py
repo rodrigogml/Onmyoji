@@ -46,8 +46,10 @@ def write_catalog():
     catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
 
 if action == 'status':
+    accounts_with_zones = {zone['account'] for zone in zones}
     management = {'revision': revision, 'gateway': {'hostname': hostname, 'reserved': True},
-                  'accounts': accounts, 'zones': zones}
+                  'accounts': [record | {'can_delete': record['alias'] not in accounts_with_zones} for record in accounts],
+                  'zones': zones}
     if accounts:
         management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
                                   'last_error': 'O conector perdeu a conexão de teste.'}]
@@ -602,6 +604,48 @@ PORTAL_CHECK = r"""
     const rejectedToken = 'rejected-browser-fixture-0123456789abcdef';
     const validToken = 'browser-fixture-cloudflare-0123456789abcdef';
     const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const checkCatalogTable = async (rowSelector, identifier) => {
+        const result = await evaluate(`(() => {
+            const row = document.querySelector(${JSON.stringify(rowSelector)});
+            const table = row.closest('.catalog-table-frame > table.catalog-table');
+            const panel = table?.closest('.catalog-panel');
+            if (!panel) return { framed: false };
+            const header = panel.querySelector(':scope > .panel-header');
+            const footer = panel.querySelector(':scope > footer');
+            const [identifierHeading, actionsHeading] = table.tHead.rows[0].cells;
+            const [identifierCell, actionsCell] = row.cells;
+            const buttons = [...actionsCell.querySelectorAll('.catalog-row-actions .catalog-icon-button')];
+            const [edit, test, remove] = buttons;
+            const first = buttons[0].getBoundingClientRect();
+            const last = buttons.at(-1).getBoundingClientRect();
+            const headingBox = actionsHeading.getBoundingClientRect();
+            const actionsBox = actionsCell.getBoundingClientRect();
+            const actionStyle = getComputedStyle(actionsCell);
+            const actionPadding = parseFloat(actionStyle.paddingLeft) + parseFloat(actionStyle.paddingRight);
+            const closeEnough = (left, right) => Math.abs(left - right) < 2;
+            const center = box => (box.left + box.right) / 2;
+            return {
+                framed: table.getBoundingClientRect().left > panel.getBoundingClientRect().left + 1
+                    && document.documentElement.scrollWidth <= innerWidth,
+                separators: getComputedStyle(header).borderBottomWidth === '2px'
+                    && getComputedStyle(footer).borderTopWidth === '0px'
+                    && [...table.querySelectorAll('th, td')].every(cell => getComputedStyle(cell).borderTopWidth === '0px'
+                        && getComputedStyle(cell).borderBottomWidth === '0px'),
+                identifier: identifierCell.matches('th[scope=row]') && identifierCell.textContent.trim() === ${JSON.stringify(identifier)}
+                    && [identifierHeading, identifierCell].every(cell => ['left', 'start'].includes(getComputedStyle(cell).textAlign))
+                    && (innerWidth < 900 || identifierCell.getBoundingClientRect().width > actionsBox.width),
+                actions: actionsHeading.textContent.trim() === 'Ações' && getComputedStyle(actionsHeading).textAlign === 'center'
+                    && closeEnough(center(headingBox), (first.left + last.right) / 2)
+                    && closeEnough(actionsBox.width, last.right - first.left + actionPadding),
+                controls: buttons.length === 3 && edit.hasAttribute('data-cloudflare-open-dialog')
+                    && test.matches('button[type=submit][data-portal-busy-button]') && !!test.querySelector('svg path[d^="M9 3h6"]')
+                    && !!test.querySelector('[data-portal-busy-label]') && remove.matches('.danger-button'),
+            };
+        })()`);
+        if (Object.values(result).some(value => !value)) {
+            throw new Error('O catálogo de ' + identifier + ' perdeu o padrão de tabela: ' + JSON.stringify(result));
+        }
+    };
     if (!await evaluate(`document.querySelector('#cloudflare-tab-contas').textContent.trim() === 'Contas e Zonas'
         && !document.querySelector('${registrationForm}').checkVisibility()
         && document.querySelector('${registrationForm}').closest('${registrationDialog}')`)) {
@@ -720,6 +764,10 @@ PORTAL_CHECK = r"""
     await waitFor(`!document.querySelector('${registrationDialog}[open]') && document.querySelector('#cloudflare-account-record-equipe-validada')`,
         'Salvar a conta validada não fechou o diálogo e atualizou a lista.');
     await waitFor(hasNotification('success', 'Conta Cloudflare salva.'), 'Salvar a conta não confirmou o sucesso.');
+    await checkCatalogTable('#cloudflare-account-record-equipe-validada', 'equipe-validada');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+    await checkCatalogTable('#cloudflare-account-record-equipe-validada', 'equipe-validada');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     if (accountSaves.join(',') !== 'false,false,true,false' || !await evaluate(`window.testPageInstance === 'portal'
         && !document.documentElement.outerHTML.includes('${validToken}')
         && !document.documentElement.outerHTML.includes('${rejectedToken}')`)) {
@@ -955,18 +1003,17 @@ PORTAL_CHECK = r"""
         && document.activeElement.id === 'cloudflare-include-zone'`, 'Salvar a zona não atualizou a lista e devolveu o foco.');
 
     const zoneRow = '#cloudflare-zone-record-zona-exemplo-test';
-    if (!await evaluate(`(() => {
-        const row = document.querySelector('${zoneRow}');
-        return row.querySelector('th[scope=row]')?.textContent.trim() === 'zona.exemplo.test'
-            && row.closest('table.catalog-table[aria-labelledby=cloudflare-zones-title]')
-            && row.querySelector('.catalog-row-actions .catalog-icon-button.secondary-button')
-            && row.querySelector('.catalog-row-actions .catalog-icon-button.danger-button')
-            && document.querySelector('#cloudflare-contas .catalog-table[aria-labelledby=cloudflare-accounts-title]');
-    })()`)) throw new Error('Contas e Zonas perderam o padrão de catálogo ou o domínio da linha.');
+    await checkCatalogTable(zoneRow, 'zona.exemplo.test');
+    if (!await evaluate(`document.querySelector('#cloudflare-edit-account-equipe-nova')
+        && document.querySelector('#cloudflare-test-account-equipe-nova')
+        && !document.querySelector('#cloudflare-delete-account-equipe-nova')`)) {
+        throw new Error('A conta vinculada deveria oferecer apenas edição e teste.');
+    }
     await click('#cloudflare-test-zone-zona-exemplo-test');
     await waitFor(hasNotification('success', accountZoneTestResult), 'Testar a zona na lista não confirmou a leitura do DNS com a conta da zona salva.');
 
     await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+    await checkCatalogTable(zoneRow, 'zona.exemplo.test');
     await click('#cloudflare-edit-zone-zona-exemplo-test');
     await waitFor(`document.querySelector('${editZoneDialog}[open]') && ${usesAccountSource(editZone)} && ${zoneDialogFits(editZoneDialog)}`,
         'Editar zona no desktop não conservou o token da conta como origem salva.');

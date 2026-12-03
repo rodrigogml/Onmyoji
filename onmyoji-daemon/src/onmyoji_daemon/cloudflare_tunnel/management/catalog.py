@@ -164,13 +164,16 @@ class CloudflareManagementCatalog:
 
     def gateway(self) -> dict[str, Any]:
         """Expõe identidade de publicação integrada, sem entradas ou segredos do Vault."""
-        chosen = self.gateway_source()
+        return self._public_gateway(self.gateway_source())
+
+    @staticmethod
+    def _public_gateway(chosen: dict[str, Any]) -> dict[str, Any]:
         return {**{key: chosen[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name")
                    if isinstance(chosen.get(key), str)}, "reserved": bool(chosen.get("hostname") or chosen.get("tunnel_id"))}
 
-    def gateway_source(self) -> dict[str, Any]:
+    def gateway_source(self, gateway_settings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Lê a publicação integrada e usa a configuração legada quando ainda ativa."""
-        current, legacy = self._gateway_settings()
+        current, legacy = self._gateway_settings() if gateway_settings is None else gateway_settings
         return current if current.get("hostname") or current.get("tunnel_id") else legacy
 
     @staticmethod
@@ -226,12 +229,19 @@ class CloudflareManagementCatalog:
 
     def status(self) -> dict[str, Any]:
         state = self.read()
+        gateway_settings = self._gateway_settings()
         resources = {name: [state[name][key] for key in sorted(state[name])] for name in (*GROUPS.values(), "routes")}
-        resources["zones"] = [
-            {**zone, "legacy_standard_credential": True} if legacy_zone_uses_standard_entry(self.root, zone) else zone
-            for zone in resources["zones"]
+        resources["accounts"] = [
+            {**account, "can_delete": not self._account_removal_dependencies(state, key, gateway_settings)}
+            for key, account in sorted(state["accounts"].items())
         ]
-        return {"revision": state["revision"], **resources, "gateway": self.gateway()}
+        resources["zones"] = []
+        for key, zone in sorted(state["zones"].items()):
+            projected = {**zone, "can_delete": self._zone_removal_blocker(state, key, zone, gateway_settings) is None}
+            if legacy_zone_uses_standard_entry(self.root, zone):
+                projected["legacy_standard_credential"] = True
+            resources["zones"].append(projected)
+        return {"revision": state["revision"], **resources, "gateway": self._public_gateway(self.gateway_source(gateway_settings))}
 
     def origin_ports(self) -> set[int]:
         """Reserva portas de origens autorizadas ao selecionar o transporte RPC."""
@@ -317,21 +327,38 @@ class CloudflareManagementCatalog:
             state["accounts"][key] = entry
         return key
 
-    def require_account_removable(self, state: dict[str, Any], key: str) -> dict[str, Any]:
-        """Retorna uma conta local sem recursos que dependam dela no catálogo."""
-        account = self.require(state, "accounts", key)
+    def _account_removal_dependencies(self, state: dict[str, Any], key: str,
+                                      gateway_settings: list[dict[str, Any]] | None = None) -> list[str]:
         zones = {zone for zone, item in state["zones"].items() if item.get("account") == key}
         tunnels = any(item.get("account") == key for item in state["tunnels"].values())
         dependencies = []
         if zones:
             dependencies.append("zonas")
-            if any(item.get("catalog_zone_alias") in zones for item in self._gateway_settings()):
+            settings = self._gateway_settings() if gateway_settings is None else gateway_settings
+            if any(item.get("catalog_zone_alias") in zones for item in settings):
                 dependencies.append("publicação integrada")
         if tunnels:
             dependencies.append("túneis")
+        return dependencies
+
+    def require_account_removable(self, state: dict[str, Any], key: str) -> dict[str, Any]:
+        """Retorna uma conta local sem recursos que dependam dela no catálogo."""
+        account = self.require(state, "accounts", key)
+        dependencies = self._account_removal_dependencies(state, key)
         if dependencies:
             raise TunnelError("account_in_use", "A conta ainda está vinculada a " + ", ".join(dependencies) + ". Remova os vínculos antes de excluí-la.")
         return account
+
+    def _zone_removal_blocker(self, state: dict[str, Any], key: str, zone: dict[str, Any],
+                              gateway_settings: list[dict[str, Any]] | None = None) -> str | None:
+        if any(item.get("zone") == key for group in ("hostnames", "routes") for item in state[group].values()):
+            return "A zona está vinculada a hostnames ou rotas. Remova esses vínculos antes de excluí-la."
+        zone_id = str(zone.get("zone_id") or "").lower()
+        settings = self._gateway_settings() if gateway_settings is None else gateway_settings
+        if any(item.get("catalog_zone_alias") == key or (zone_id and str(item.get("zone_id") or "").lower() == zone_id)
+               for item in settings):
+            return "A zona está vinculada à publicação integrada. Desvincule a publicação antes de excluí-la."
+        return None
 
     def delete_zone(self, key: str, revision: int) -> None:
         """Remove o cadastro local de uma zona sem dependências.
@@ -341,12 +368,9 @@ class CloudflareManagementCatalog:
         """
         with self.transaction(revision) as state:
             zone = self.require(state, "zones", key)
-            if any(item.get("zone") == key for group in ("hostnames", "routes") for item in state[group].values()):
-                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames ou rotas. Remova esses vínculos antes de excluí-la.")
-            zone_id = str(zone.get("zone_id") or "").lower()
-            if any(settings.get("catalog_zone_alias") == key or (zone_id and str(settings.get("zone_id") or "").lower() == zone_id)
-                   for settings in self._gateway_settings()):
-                raise TunnelError("zone_in_use", "A zona está vinculada à publicação integrada. Desvincule a publicação antes de excluí-la.")
+            blocker = self._zone_removal_blocker(state, key, zone)
+            if blocker is not None:
+                raise TunnelError("zone_in_use", blocker)
             del state["zones"][key]
 
     def other_credential_references(self, state: dict[str, Any], key: str) -> Iterator[tuple[str, str]]:

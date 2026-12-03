@@ -90,6 +90,7 @@ def test_account_exclusion_preserves_dependent_resources(saved_account, dependen
         path.parent.mkdir(parents=True)
         path.write_text('schema_version = 1\ncatalog_zone_alias = "zona"\n', encoding="utf-8")
 
+    assert catalog.status()["accounts"][0]["can_delete"] is False
     with pytest.raises(web.TunnelError) as failure:
         setup.perform("delete_account", {"alias": "conta", "revision": 2, "confirm": True, "delete_keepass": True})
 
@@ -101,6 +102,7 @@ def test_account_exclusion_preserves_dependent_resources(saved_account, dependen
 @pytest.mark.parametrize("delete_keepass", [False, True])
 def test_account_exclusion_persists_catalog_before_optional_vault_deletion(saved_account, delete_keepass):
     setup, catalog, vault = saved_account
+    assert catalog.status()["accounts"][0]["can_delete"] is True
 
     def remove(profile, snapshot):
         assert profile == "vault" and snapshot is vault.prepare_entry_removal.return_value

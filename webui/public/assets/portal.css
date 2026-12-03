@@ -61,6 +61,59 @@
     border-block-start: 1px solid var(--border);
 }
 
+.catalog-panel > .panel-header {
+    border-block-end-width: 2px;
+}
+
+.catalog-panel > .catalog-footer {
+    border-block-start: 0;
+}
+
+.catalog-table-frame {
+    margin-block-start: 0.65rem;
+    padding-inline: clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
+.catalog-table-frame > .catalog-table {
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.catalog-table-frame > .catalog-table :is(th, td) {
+    padding: 0.45rem 0.6rem;
+    border-block-start: 0;
+}
+
+.catalog-table-frame > .catalog-table th:first-child {
+    width: auto;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+.catalog-table-frame > .catalog-table thead th {
+    background: var(--field);
+    font-weight: 620;
+}
+
+.catalog-table-frame > .catalog-table thead th:first-child {
+    border-start-start-radius: 0.45rem;
+    border-end-start-radius: 0.45rem;
+}
+
+.catalog-table-frame > .catalog-table thead th:last-child {
+    border-start-end-radius: 0.45rem;
+    border-end-end-radius: 0.45rem;
+}
+
+.catalog-table-frame > .catalog-table tr > :nth-child(2) {
+    text-align: center;
+}
+
+.catalog-table-frame .catalog-row-actions {
+    justify-content: center;
+}
+
 .cloudflare-secondary-button {
     background: var(--field);
     color: var(--gold);
