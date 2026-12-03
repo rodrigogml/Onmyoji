@@ -67,18 +67,33 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 - Use `primary-button` na ação principal do painel ou do diálogo, como **Salvar**, **Salvar padrões** e **Confirmar e salvar**. O preenchimento dourado indica a ação em destaque.
 - Use `primary-button secondary-button` em ações auxiliares como **Procurar**, **Cancelar** e **Tentar novamente**. O botão usa fundo neutro, borda discreta e texto dourado.
 - Use o atributo nativo `disabled` enquanto a ação depender de um requisito ainda pendente. O botão mantém suas dimensões e apresenta fundo neutro e texto atenuado. Habilite-o assim que a ação estiver disponível.
-- Durante a execução, mostre o andamento no próprio botão com `data-portal-busy-button` e um rótulo `data-portal-busy-label`, ou em um estado local do painel com `role="status"`.
-- Use `data-portal-busy-button="keep-label"` com um `data-portal-busy-label` vazio quando o indicador deve aparecer ao lado do texto original, como em **Procurar** no Codex CLI.
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
 Ao migrar **Cloudflare** e **Atualização do sistema**, revise as classes locais de botões auxiliares, como `cloudflare-secondary-button` e `update-guide-secondary`, para adotar `secondary-button`.
+
+### Botão em execução
+
+Quando uma ação continuar após o clique, mantenha a aparência primária ou secundária do botão, bloqueie um novo acionamento e mostre o indicador de execução. Para uma ação que aguarda um pré-requisito, use o estado desabilitado comum.
+
+- Use `data-portal-busy-button="keep-label"` com um `data-portal-busy-label` vazio para mostrar o indicador ao lado do rótulo original, como em **Procurar** no Codex CLI. O indicador é decorativo e respeita a preferência de movimento reduzido pelo CSS compartilhado.
+- Durante a operação, aplique `disabled` e `data-portal-busy` ao botão. Marque também `aria-busy="true"` no botão ou no formulário. O portal gerencia esse estado durante requisições de `data-portal-form`. Em fluxos próprios, mantenha o estado enquanto a tarefa estiver ativa, inclusive entre consultas ao servidor.
+- Ao concluir, falhar ou cancelar, remova `data-portal-busy` e volte `aria-busy` a `false` ou remova o atributo. Recalcule `disabled` conforme os requisitos da ação.
+- Para exibir um rótulo curto de execução como **Verificando…**, use `data-portal-busy-button` com o rótulo original no primeiro `span` e o texto de execução no `span` com `data-portal-busy-label`.
+
+```html
+<button class="primary-button secondary-button" type="button" data-portal-busy-button="keep-label">
+    <span data-portal-busy-label aria-hidden="true"></span>Procurar
+</button>
+```
+
+Enquanto o botão sinaliza que a ação está em execução, o painel pode anunciar a etapa, resultados parciais e orientações em uma região local com `role="status"`.
 
 ## Painéis e ações
 
 - Alinhe à direita, por padrão, os botões do rodapé dos painéis e dos diálogos. Preserve esse alinhamento em telas estreitas e deixe os botões quebrarem em mais de uma linha quando necessário.
 - Use as ações AJAX do portal e atualize os blocos afetados pela resposta.
 - Ao carregar uma seção, mostre o indicador no corpo da página e mantenha o menu disponível. Quando um painel carregar ou atualizar dados de forma independente, coloque o indicador dentro do próprio painel. Retire o indicador quando a requisição terminar.
-- Durante uma ação, mostre o andamento no controle acionado ou perto do conteúdo alterado. Em tarefas que continuam no servidor, mantenha o estado junto da operação entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
+- Mantenha o detalhamento do andamento perto do conteúdo afetado. Em tarefas que continuam no servidor, mantenha esse estado entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
 - Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.
 
 ### Separadores
