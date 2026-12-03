@@ -25,7 +25,7 @@ $icon = static function (string $name): string {
         'server' => '<rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.2h.1m0 9.6H7m4-9.6h6m-6 9.6h6"/>',
         'plug' => '<path d="M9 3.5v5m6-5v5M7 8.5h10V11a5 5 0 0 1-5 5h0a5 5 0 0 1-5-5Zm5 7.5v4.5M5 8.5h14"/>',
         'skills' => '<path d="m12 2.8 2.1 6.1 6.1 2.1-6.1 2.1-2.1 6.1-2.1-6.1L3.8 11l6.1-2.1Zm6 14.2h4m-2-2v4M3 4h4M5 2v4"/>',
-        'git' => '<path fill="#f03c2e" stroke="none" transform="scale(0.307692308) translate(10 10) rotate(-45 29 29)"'
+        'git' => '<path fill="currentColor" stroke="none" transform="scale(0.307692308) translate(10 10) rotate(-45 29 29)"'
             . ' d="M5,58c-2.76142,0 -5,-2.23858 -5,-5v-48c0,-2.76142 2.23858,-5 5,-5h33v12.54404'
             . 'c-2.06553,0.94801 -3.5,3.03446 -3.5,5.45596c0,0.73514 0.13221,1.43941 0.37415,2.09031'
             . 'l-15.28384,15.28384c-0.6509,-0.24194 -1.35517,-0.37415 -2.09031,-0.37415c-3.31371,0 -6,2.68629 -6,6'

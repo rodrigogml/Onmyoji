@@ -100,7 +100,7 @@ Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à
 
 Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
 
-O painel **Alterações locais** e o diálogo de revisão usam o losango oficial do Git, criado por Jason Long. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
+O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 
 ### Botão em execução
 

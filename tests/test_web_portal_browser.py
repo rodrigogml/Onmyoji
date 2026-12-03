@@ -1472,11 +1472,14 @@ UPDATE_GUIDE_CHECK = r"""
     await waitFor("document.querySelector('#update-local-changes-review[open] [data-update-local-path]')",
         'A revisão de alterações locais não permaneceu independente.');
     if (!await evaluate(`(() => {
-        const logo = '.panel-header > svg[aria-hidden="true"] > path[fill="#f03c2e"]';
+        const logo = '.panel-header > svg[aria-hidden="true"] > path[fill="currentColor"]';
         const panel = document.querySelector('#update-local-changes-panel > ' + logo);
         const review = document.querySelector('#update-local-changes-review[open] > ' + logo);
-        return panel && review && panel.getAttribute('d') === review.getAttribute('d');
-    })()`)) throw Error('O painel e a revisão de alterações locais devem usar a logomarca do Git.');
+        const headerIcon = document.querySelector('#update-guide > .panel-header > svg');
+        const headerColor = getComputedStyle(headerIcon).color;
+        return panel && review && panel.getAttribute('d') === review.getAttribute('d')
+            && getComputedStyle(panel).fill === headerColor && getComputedStyle(review).fill === headerColor;
+    })()`)) throw Error('A logomarca do Git deve usar a mesma cor dos outros ícones de painel.');
     const checkReviewDialog = async selector => {
         if (!await evaluate(`(() => {
             const modal = document.querySelector(${JSON.stringify(selector)});
