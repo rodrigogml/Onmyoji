@@ -22,7 +22,7 @@ from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
 from .web_conversations.repository import (
-    OMITTED, ExecutionOptions, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
+    OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
     migrate_web_model_changes, migrate_web_turn_details,
 )
@@ -488,10 +488,12 @@ class GatewayStore:
     def web_submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int = 50,
                    global_limit: int = 1024, resolve_options: ExecutionOptions | None = None,
                    attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH,
-                   reply_mode: str = "text", voice_note_ids: list[str] | None = None) -> dict[str, Any]:
+                   reply_mode: str = "text", voice_note_ids: list[str] | None = None,
+                   skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
-                               attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids)
+                               attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
+                               skill_ids=skill_ids, resolve_skills=resolve_skills)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:

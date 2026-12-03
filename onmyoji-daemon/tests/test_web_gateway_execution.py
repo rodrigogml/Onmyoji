@@ -116,6 +116,132 @@ def wait_idle(gateway):
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
 
 
+@pytest.mark.parametrize("existing_thread", [False, True])
+def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_turns(web_gateway, existing_thread):
+    gateway, app = web_gateway
+    owner = "5" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    gateway_id = "web:" + conversation
+    request = app.request
+    app.running = lambda: True
+    goal = None
+    loaded = set()
+    known_goal_mode = {}
+    lifecycle = []
+
+    def app_request(method, params=None, **kwargs):
+        nonlocal goal
+        params = params or {}
+        thread = params.get("threadId")
+        if method in ("thread/start", "thread/resume"):
+            result = request(method, params)
+            thread = result["thread"]["id"]
+            loaded.add(thread)
+            known_goal_mode[thread] = params["config"]["features"]["goals"]
+            return result
+        if method == "thread/unsubscribe":
+            lifecycle.append((method, thread))
+            loaded.discard(thread)
+            return {"status": "unsubscribed"}
+        if method == "thread/loaded/list":
+            cursor = params.get("cursor")
+            lifecycle.append((method, cursor))
+            if cursor is None:
+                return {"data": ["unrelated-telegram-thread"], "nextCursor": "remaining"}
+            return {"data": list(loaded)}
+        if method == "thread/goal/get":
+            return {"goal": goal}
+        if method != "thread/goal/set":
+            return request(method, params)
+
+        assert params["origin"] == "user" and known_goal_mode[thread]
+        lifecycle.append((method, thread))
+        assert gateway.store.web._busy(gateway_id)
+        assert gateway._slots[gateway_id].active.turn_id is None
+        event = {"process_epoch": app.process_epoch}
+        goal = {"threadId": thread, "objective": params["objective"], "status": "active", "updatedAt": 1}
+        gateway._app_event("thread/goal/updated", {"threadId": thread, "goal": goal}, event)
+        for index in (1, 2):
+            turn = f"native-goal-turn-{index}"
+            gateway._app_event("turn/started", {"threadId": thread, "turn": {"id": turn}}, event)
+            gateway._app_event("item/completed", {"threadId": thread, "turnId": turn, "item": {
+                "id": "answer-" + turn, "type": "agentMessage", "phase": "final_answer", "text": f"Resposta nativa {index}",
+            }}, event)
+            gateway._app_event("turn/completed", {"threadId": thread, "turn": {"id": turn, "status": "completed"}}, event)
+            assert gateway.store.web._busy(gateway_id)
+        goal = {**goal, "updatedAt": 2, "status": "complete"}
+        gateway._app_event("thread/goal/updated", {"threadId": thread, "goal": goal}, event)
+        return {"goal": {**goal, "updatedAt": 1, "status": "active"}}
+
+    app.request = app_request
+    if existing_thread:
+        gateway.store.web_submit(owner, conversation, "1" * 16, "Mensagem normal")
+        gateway._wake_worker(gateway_id)
+        wait_idle(gateway)
+    prior_turns = app.turns
+    result = gateway.web_goal_admit(owner, conversation, "start", "Concluir o roteiro", None, False)
+    assert result == {"pending": True}
+    wait_idle(gateway)
+
+    assert app.turns == prior_turns
+    assert gateway.web_goal_error(conversation) is None
+    assert gateway.web_goal_pending(conversation) is False
+    assert gateway.store.web._busy(gateway_id) is False
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    assert [(item["role"], item["text"]) for item in history[-4:]] == [
+        ("user", "Meta: Concluir o roteiro"), ("assistant", "Resposta nativa 1"),
+        ("user", "Continuação da meta"), ("assistant", "Resposta nativa 2"),
+    ]
+    assert gateway.database.execute("""SELECT turn_id,state FROM execution_turns WHERE conversation_id=?
+        AND turn_id LIKE 'native-goal-turn-%' ORDER BY turn_id""", (gateway_id,)).fetchall() == [
+        ("native-goal-turn-1", "terminal"), ("native-goal-turn-2", "terminal"),
+    ]
+    mode_switch_calls = ["thread/unsubscribe", "thread/loaded/list", "thread/loaded/list"]
+    assert [method for method, _ in lifecycle] == (mode_switch_calls if existing_thread else []) + ["thread/goal/set"]
+
+    gateway.store.web_submit(owner, conversation, "2" * 16, "Outra mensagem comum")
+    gateway._wake_worker(gateway_id)
+    wait_idle(gateway)
+    assert app.turns == prior_turns + 1
+    assert [method for method, _ in lifecycle][-3:] == mode_switch_calls
+    assert set(known_goal_mode.values()) == {False}
+
+
+def test_web_skill_change_only_invalidates_the_current_epoch(web_gateway, monkeypatch):
+    from onmyoji_daemon.web_conversations import skills
+
+    gateway, app = web_gateway
+    gateway.app_server = app
+    invalidations = []
+    monkeypatch.setattr(skills, "web_skill_catalog", lambda current: SimpleNamespace(invalidate=lambda: invalidations.append(current)))
+    gateway._app_event("skills/changed", {}, {"process_epoch": "previous"})
+    gateway._app_event("skills/changed", {}, None)
+    gateway._app_event("skills/changed", {}, {"process_epoch": app.process_epoch})
+    assert invalidations == [gateway]
+
+
+def test_web_explicit_skill_changed_before_dispatch_preserves_retryable_draft(web_gateway, monkeypatch):
+    from onmyoji_daemon.web_conversations import skills
+
+    gateway, app = web_gateway
+    owner = "5" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    message = gateway.store.web_submit(owner, conversation, "1" * 16, "$skill Selecione a entrada")
+    with gateway.database_lock, gateway.database:
+        gateway.database.execute("UPDATE inbox_items SET turn_context=? WHERE chat_id=?",
+                                 (json.dumps({"web_skills": [{"name": "skill"}]}), "web:" + conversation))
+
+    def changed(*args):
+        raise CodexProtocolError("A skill mudou depois da seleção.", kind="not_sent")
+
+    monkeypatch.setattr(skills, "selected_skill_inputs", changed)
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    assert not app.turns
+    failure = gateway.store.web_message(owner, conversation, message["id"])
+    assert (failure["state"], failure["failure_code"], failure["text"]) == ("failed", "input_not_sent", message["text"])
+
+
 def test_web_resumes_same_thread_and_commits_only_final_outputs(web_gateway):
     gateway, app = web_gateway
     owner = "a" * 64

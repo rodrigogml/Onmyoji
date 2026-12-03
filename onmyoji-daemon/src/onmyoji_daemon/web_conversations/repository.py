@@ -44,6 +44,7 @@ CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({"cancelled", "empty_result", "input_not_sent", "outcome_unknown", "turn_failed", "turn_interrupted"})
 OMITTED = object()
 ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]
+SkillSelection = Callable[[], list[dict[str, str]]]
 
 
 class WebConversationError(RuntimeError):
@@ -482,6 +483,7 @@ class WebConversationRepository:
                 OR EXISTS (SELECT 1 FROM related_work w WHERE w.execution_id=e.execution_id
                     AND w.state IN ('pendingInit','running','unknown'))
                 OR EXISTS (SELECT 1 FROM resource_references r WHERE r.consumer=e.execution_id AND r.state='retained')))
+            OR EXISTS (SELECT 1 FROM gateway_checkpoints WHERE key='web_goal:'||:chat)
             OR EXISTS (SELECT 1 FROM gateway_deliveries WHERE conversation_id=:chat
                 AND (state IN ('planned','retryable','sending','uncertain') OR cleanup_state='pending'))""",
             {"chat": gateway_id}).fetchone()[0])
@@ -783,6 +785,14 @@ class WebConversationRepository:
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
         message = _public_message(row[:-6])
         voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated = row[-6:]
+        context = json.loads(turn_context) if message["role"] == "user" else {}
+        if not isinstance(context, dict):
+            context = {}
+        stored_skills = context.get("web_skills")
+        skill_ids = [skill["id"] for skill in stored_skills if isinstance(skill, dict)
+                     and isinstance(skill.get("id"), str) and PUBLIC_ID.fullmatch(skill["id"])] if isinstance(stored_skills, list) else []
+        if skill_ids:
+            message["skill_ids"] = skill_ids
         if voice_state == "requested":
             message["reply_mode"] = "audio"
         elif voice_state:
@@ -801,7 +811,7 @@ class WebConversationRepository:
             if attachments:
                 message["attachments"] = attachments
                 if message["role"] == "user":
-                    notes = json.loads(turn_context).get("voice_note_ids")
+                    notes = context.get("voice_note_ids")
                     if notes:
                         message["voice_note_ids"] = notes
         return message
@@ -898,11 +908,22 @@ class WebConversationRepository:
                 "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
 
+    def _existing_receipt(self, conversation: str, client_message_id: str, fingerprint: str) -> dict | None:
+        prior = self.db.execute("SELECT id,payload_hash FROM web_messages WHERE conversation_id=? AND client_message_id=?",
+                                (conversation, client_message_id)).fetchone()
+        if prior is None:
+            return None
+        if not hmac.compare_digest(prior[1], fingerprint):
+            raise WebConversationError("idempotency_conflict", "A solicitação já foi usada para outro conteúdo.")
+        return self._message(conversation, prior[0])
+
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
-               attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None) -> dict[str, Any]:
+               attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
+               skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
+        from .skills import validate_skill_ids
 
         _validate_id(client_message_id)
         if not isinstance(text, str) or reply_mode not in ("audio", "text"):
@@ -916,6 +937,7 @@ class WebConversationRepository:
         if (not isinstance(notes, list) or len(notes) > len(identifiers) or any(not isinstance(value, str) for value in notes)
                 or notes != [identifier for identifier in identifiers if identifier in notes]):
             raise WebConversationError("invalid_attachments", "As notas de voz devem pertencer à mensagem e seguir a ordem de envio.")
+        requested_skills = validate_skill_ids(skill_ids)
         if identifiers and len(text) <= MAX_TEXT and not text.strip():
             text = ""
         encoded_text = _validate_text(text, MAX_TEXT, "Mensagem") if text or not identifiers else b""
@@ -926,21 +948,38 @@ class WebConversationRepository:
             payload = b"\0voice\0" + payload
         if notes:
             payload = b"\0voice-notes\0" + json.dumps(notes, separators=(",", ":")).encode("ascii") + b"\0" + payload
+        if requested_skills:
+            payload = b"\0skills\0" + json.dumps(requested_skills, separators=(",", ":")).encode("ascii") + b"\0" + payload
         fingerprint = hashlib.sha256(payload).hexdigest()
+        selected_skills = []
+        selection_error = None
+        if resolve_skills is not None:
+            with self.store.lock:
+                self._owned(owner, conversation)
+                if prior := self._existing_receipt(conversation, client_message_id, fingerprint):
+                    return prior
+            try:
+                selected_skills = resolve_skills()
+            except WebConversationError as error:
+                # Outra requisição pode obter a mesma seleção e concluir enquanto a consulta falha.
+                selection_error = error
         with self._write():
             owned = self._owned(owner, conversation)
             auto_title, gateway_id, generation = owned[-3:]
-            prior = self.db.execute("SELECT id,payload_hash FROM web_messages WHERE conversation_id=? AND client_message_id=?", (conversation, client_message_id)).fetchone()
-            if prior:
-                if not hmac.compare_digest(prior[1], fingerprint):
-                    raise WebConversationError("idempotency_conflict", "A solicitação já foi usada para outro conteúdo.")
-                return self._message(conversation, prior[0])
+            if prior := self._existing_receipt(conversation, client_message_id, fingerprint):
+                return prior
             preferences = self._conversation(owned)
             self._check_writable(preferences)
+            if requested_skills and resolve_skills is None:
+                raise WebConversationError("skills_unavailable", "O catálogo de skills do Codex está indisponível.")
+            if selection_error is not None:
+                raise selection_error
             resolve_options = self._resolve_with_defaults(resolve_options, preferences)
             self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit, voice_notes=notes)
             model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}
+            if selected_skills:
+                context["web_skills"] = selected_skills
             if notes:
                 context["voice_note_ids"] = notes
             if reply_mode == "audio":
@@ -977,6 +1016,90 @@ class WebConversationRepository:
             else:
                 self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, identifier)
+
+    def enqueue_goal(self, owner: str, conversation: str, request: dict, resolve_options, *, limit: int) -> None:
+        """Admite a ação de meta na mesma fila da conversa Web e captura suas preferências."""
+        with self._write():
+            owned = self._owned(owner, conversation)
+            _, gateway_id, generation = owned[-3:]
+            preferences = self._conversation(owned)
+            self._check_writable(preferences)
+            if self.goal_pending(conversation):
+                raise WebConversationError("goal_busy", "Já há uma alteração de meta aguardando execução.")
+            context = {"source_trust": "AUTHORIZED_USER", "web_goal": {**request, "owner": owner}}
+            resolve = self._resolve_with_defaults(resolve_options, preferences)
+            if resolve is not None:
+                model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
+                if hasattr(resolve, "with_speed"):
+                    model, effort, speed = resolve.with_speed(model, effort, speed)
+                else:
+                    model, effort = resolve(model, effort)
+                context["web_execution"] = {"model": model, "reasoning_effort": effort, "show_activity": preferences["show_activity"],
+                                            **({"service_tier": speed} if speed else {})}
+            text = "Retomar meta" if request["action"] == "resume" else "Meta: " + request["objective"]
+            self._goal_input(conversation, gateway_id, generation, text, context, limit=limit)
+
+    def goal_pending(self, conversation: str) -> bool:
+        with self.store.lock:
+            return self.db.execute("""SELECT 1 FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+                JOIN inbox_items i ON i.chat_id=c.chat_id AND i.generation=c.generation
+                WHERE w.id=? AND i.state IN ('pending','running') AND i.origin='web'
+                AND json_type(i.turn_context,'$.web_goal')='object' LIMIT 1""", (conversation,)).fetchone() is not None
+
+    def has_native_goal_history(self, gateway_id: str, generation: int) -> bool:
+        with self.store.lock:
+            return self.db.execute("""SELECT 1 FROM inbox_items WHERE chat_id=? AND generation=? AND origin='web'
+                AND json_type(turn_context,'$.web_goal')='object' LIMIT 1""", (gateway_id, generation)).fetchone() is not None
+
+    def reserve_native_goal(self, gateway_id: str, generation: int, thread: str, epoch: str) -> None:
+        with self._write():
+            if not self.db.execute("SELECT 1 FROM conversations WHERE chat_id=? AND generation=? AND codex_thread_id=?",
+                                   (gateway_id, generation, thread)).fetchone():
+                raise WebConversationError("goal_conflict", "A conversa mudou antes da ativação da meta.")
+            self.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES (?,?)",
+                            ("web_goal:" + gateway_id, json.dumps({"generation": generation, "thread": thread, "epoch": epoch})))
+
+    def release_native_goal(self, gateway_id: str, thread: str, *, epoch: str | None = None) -> None:
+        with self._write():
+            self.db.execute("""DELETE FROM gateway_checkpoints WHERE key=? AND json_extract(value,'$.thread')=?
+                AND (? IS NULL OR json_extract(value,'$.epoch')=?)""", ("web_goal:" + gateway_id, thread, epoch, epoch))
+
+    def native_goal_turn(self, owner: str, conversation: str, generation: int, thread: str, epoch: str, turn: str,
+                         timeout: float) -> tuple[str, str, str] | None:
+        """Materializa uma continuação já iniciada pelo Codex, com a mesma identidade do Gateway."""
+        with self._write():
+            owned = self._owned(owner, conversation)
+            gateway_id, current_generation = owned[-2:]
+            self._check_writable(self._conversation(owned))
+            if current_generation != generation or self._thread(gateway_id) != thread:
+                return None
+            if self.db.execute("""SELECT 1 FROM execution_turns WHERE conversation_id=? AND generation=?
+                    AND process_epoch=? AND thread_id=? AND turn_id=?""", (gateway_id, generation, epoch, thread, turn)).fetchone():
+                return None
+            inbox = self._goal_input(conversation, gateway_id, generation, "Continuação da meta",
+                                     {"source_trust": "AUTHORIZED_USER", "web_goal_continuation": True})
+            execution = self.store.reserve(gateway_id, generation, inbox, timeout)
+            self.store.bind(execution, epoch, thread, turn)
+            operation = self.store.operation(inbox, execution, "thread/goal/continue", turn)
+            self.store.operation_result(operation, "accepted")
+            return inbox, execution, operation
+
+    def _goal_input(self, conversation: str, gateway_id: str, generation: int, text: str, context: dict, *, limit: int = 50) -> str:
+        identifier = secrets.token_urlsafe(18)
+        try:
+            inbox = self.store._enqueue(gateway_id, generation, text, [], context,
+                                        source=f"{gateway_id}:{identifier}", route="queue", limit=limit, origin="web")
+        except GatewayPersistenceError as error:
+            raise WebConversationError("capacity_exceeded", str(error)) from error
+        if inbox is None:
+            raise WebConversationError("goal_busy", "A solicitação de meta já foi admitida.")
+        now = time.time()
+        self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,
+                text,text_search,state,created_at,updated_at) VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?)""",
+            (conversation, self._sequence(conversation), identifier, inbox, identifier,
+             hashlib.sha256(text.encode("utf-8")).hexdigest(), text, _search_key(text), now, now))
+        self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+        return inbox
 
     def record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str) -> bool:
         """Acrescenta um comentário público ao turno uma única vez, em ordem de recebimento."""

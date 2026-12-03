@@ -1,0 +1,432 @@
+"""Admissão de metas nativas do Codex no Gateway de conversas Web."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import threading
+import time
+
+from ..codex_app_server import CodexProtocolError
+from ..telegram_delivery import DeliverySuppressed
+from ..web_conversations.goals import goal_revision
+from ..web_conversations.repository import WebConversationError
+
+
+_NATIVE_GOAL_METHODS = frozenset({"thread/goal/updated", "thread/goal/cleared"})
+_GOAL_STATUSES = ("active", "paused", "blocked", "usageLimited", "budgetLimited", "complete")
+
+
+@dataclass
+class _GoalRun:
+    owner: str
+    conversation: str
+    slot: object
+    client: object
+    epoch: str
+    thread: str
+    active: object
+    changed: threading.Event = field(default_factory=threading.Event)
+    control: threading.Lock = field(default_factory=threading.Lock)
+    goal: dict | None = None
+    status: str = "starting"
+    closing: bool = False
+
+
+def _read_goal(client, epoch: str, thread: str) -> dict | None:
+    result = client.request("thread/goal/get", {"threadId": thread}, timeout=8, process_epoch=epoch)
+    if not isinstance(result, dict) or "goal" not in result:
+        raise CodexProtocolError("O App Server não confirmou a meta da conversa.")
+    goal = result["goal"]
+    if goal is not None and (not isinstance(goal, dict) or goal.get("threadId") != thread or goal.get("status") not in _GOAL_STATUSES):
+        raise CodexProtocolError("O App Server retornou uma meta incompatível com a conversa.")
+    return goal
+
+
+def _mutation_fields(action: str, objective: str | None, goal: dict | None, expected: str | None, confirm: bool) -> dict:
+    if goal_revision(goal) != expected:
+        raise WebConversationError("goal_conflict", "A meta mudou. Atualize a conversa antes de tentar de novo.")
+    if action == "start" and goal is not None and not confirm:
+        raise WebConversationError("goal_conflict", "Confirme a substituição da meta atual.")
+    if action != "start" and goal is None:
+        raise WebConversationError("goal_missing", "Esta conversa não tem uma meta configurada.")
+    if action == "start":
+        return {"objective": objective, "status": "active"}
+    if action == "edit":
+        return {"objective": objective}
+    if action == "pause":
+        return {"status": "paused"}
+    if action == "resume":
+        if goal["status"] not in ("paused", "blocked", "usageLimited"):
+            raise WebConversationError("goal_conflict", "A meta não está em um estado que possa ser retomado.")
+        return {"status": "active"}
+    return {}
+
+
+class WebGoalExecution:
+    def _goal_runs(self) -> dict[str, _GoalRun]:
+        return self.__dict__.setdefault("_native_web_goals", {})
+
+    def web_goal_pending(self, conversation: str) -> bool:
+        return self.store.web.goal_pending(conversation)
+
+    def web_goal_error(self, conversation: str) -> dict | None:
+        with self.app_server_lock:
+            return self.__dict__.get("_native_web_goal_errors", {}).get(conversation)
+
+    def _record_goal_error(self, conversation: str, failure: WebConversationError | None) -> None:
+        with self.app_server_lock:
+            errors = self.__dict__.setdefault("_native_web_goal_errors", {})
+            if failure is None:
+                errors.pop(conversation, None)
+            else:
+                if len(errors) >= 128:
+                    errors.pop(next(iter(errors)))
+                errors[conversation] = {"code": failure.code, "message": str(failure)}
+
+    def web_goal_admit(self, owner: str, conversation: str, action: str, objective: str | None,
+                       expected_revision: str | None, confirm: bool, *, resolve_options=None) -> dict:
+        if action not in ("start", "edit", "pause", "resume", "clear"):
+            raise WebConversationError("invalid_request", "Ação de meta inválida.")
+        if action in ("start", "edit"):
+            objective = objective.strip() if isinstance(objective, str) else ""
+            if not 1 <= len(objective) <= 4000:
+                raise WebConversationError("invalid_request", "Informe uma meta de até 4.000 caracteres.")
+        repository = self.store.web
+        with self.store.lock:
+            owned = repository._owned(owner, conversation)
+            repository._check_writable(repository._conversation(owned))
+            gateway_id, generation = owned[-2:]
+            thread = repository._thread(gateway_id)
+            if thread and repository._shared_thread(gateway_id, thread):
+                raise WebConversationError("goal_unavailable", "A thread do Codex pertence a mais de uma conversa.")
+            with self.app_server_lock:
+                run = self._goal_runs().get(gateway_id)
+            if self.web_goal_pending(conversation):
+                raise WebConversationError("goal_busy", "Já há uma alteração de meta aguardando execução.")
+            if (action in ("start", "resume")) and run is None:
+                request = {"action": action, "objective": objective, "expected": expected_revision, "confirm": confirm}
+                repository.enqueue_goal(owner, conversation, request, resolve_options, limit=self.settings.max_pending_items)
+                self._record_goal_error(conversation, None)
+                queued = True
+            else:
+                queued = False
+        if queued:
+            self._wake_worker(gateway_id)
+            return {"pending": True}
+        if not thread:
+            raise WebConversationError("goal_missing", "Esta conversa ainda não tem uma meta.")
+        return self._change_web_goal(gateway_id, generation, thread, action, objective, expected_revision, confirm, run)
+
+    def _change_web_goal(self, gateway_id: str, generation: int, thread: str, action: str, objective: str | None,
+                         expected: str | None, confirm: bool, run: _GoalRun | None) -> dict:
+        if run is not None and (run.slot.generation != generation or run.thread != thread):
+            raise WebConversationError("goal_conflict", "A conversa mudou antes da alteração da meta.")
+        client = run.client if run else self._app_client()
+        epoch = run.epoch if run else getattr(client, "process_epoch", None)
+        if not epoch:
+            raise WebConversationError("goal_unavailable", "O processo Codex da conversa não está disponível.")
+        lock = run.control if run else self._client_start_lock
+        try:
+            with lock:
+                if run is not None:
+                    with self.app_server_lock:
+                        if run.closing or self._goal_runs().get(gateway_id) is not run:
+                            raise WebConversationError("goal_conflict", "A execução da meta mudou. Atualize a conversa.")
+                goal = _read_goal(client, epoch, thread)
+                fields = _mutation_fields(action, objective, goal, expected, confirm)
+                if action == "edit" and run is None and goal["status"] == "active":
+                    raise WebConversationError("goal_busy", "Pause a meta anterior antes de editá-la.")
+                if action == "edit" and run is None:
+                    fields["status"] = "paused"
+                with self.store.lock:
+                    if self._generation(gateway_id) != generation or self.store.web._thread(gateway_id) != thread:
+                        raise WebConversationError("goal_conflict", "A conversa mudou antes da alteração da meta.")
+                if action == "clear":
+                    client.request("thread/goal/clear", {"threadId": thread, "origin": "user"}, timeout=8, process_epoch=epoch)
+                    updated = None
+                else:
+                    response = client.request("thread/goal/set", {"threadId": thread, "origin": "user", **fields}, timeout=8, process_epoch=epoch)
+                    updated = response.get("goal")
+                    if not isinstance(updated, dict) or updated.get("threadId") != thread or updated.get("status") not in _GOAL_STATUSES:
+                        raise CodexProtocolError("O App Server não confirmou a alteração da meta.")
+                if run is not None:
+                    with self.app_server_lock:
+                        run.goal = updated
+                        run.status = updated["status"] if updated else "cleared"
+                        run.changed.set()
+                elif updated is None or updated["status"] != "active":
+                    self.store.web.release_native_goal(gateway_id, thread)
+                self._record_goal_error(gateway_id.removeprefix("web:"), None)
+                return {"pending": False, "goal": updated}
+        except CodexProtocolError as error:
+            raise WebConversationError("goal_unavailable", "Não foi possível confirmar a alteração da meta no Codex.") from error
+
+    def _pause_saved_web_goal(self, client, conversation: str, generation: int, thread: str) -> None:
+        """Impede que uma retomada comum reative uma meta de um processo anterior."""
+        if not self.store.web.has_native_goal_history(conversation, generation):
+            return
+        epoch = client.process_epoch
+        try:
+            goal = _read_goal(client, epoch, thread)
+        except CodexProtocolError as error:
+            if error.rpc_code != -32601 and not (error.kind == "rejected" and "goals feature is disabled" in str(error).casefold()):
+                raise
+            goal = None
+        if goal and goal["status"] == "active":
+            result = client.request("thread/goal/set", {"threadId": thread, "origin": "automatic", "status": "paused"},
+                                    timeout=8, process_epoch=epoch)
+            if result.get("goal", {}).get("status") != "paused":
+                raise CodexProtocolError("A pausa da meta anterior não foi confirmada.")
+        self.store.web.release_native_goal(conversation, thread)
+
+    def _prepare_web_goal_mode(self, client, conversation: str, generation: int, thread: str, enabled: bool) -> None:
+        """Muda a configuração apenas após a descarga confirmada da thread afetada."""
+        epoch = getattr(client, "process_epoch", None)
+        known_epoch, modes = getattr(self, "_web_goal_thread_modes", (None, {}))
+        previous = modes.get(thread) if epoch == known_epoch else None
+        if previous == enabled or (previous is None and not enabled and not self.store.web.has_native_goal_history(conversation, generation)):
+            return
+        try:
+            result = client.request("thread/unsubscribe", {"threadId": thread}, timeout=5, process_epoch=epoch)
+        except CodexProtocolError as error:
+            if not enabled and error.rpc_code == -32601:
+                return
+            raise
+        status = result.get("status")
+        if status == "notLoaded":
+            return
+        if status not in ("unsubscribed", "notSubscribed"):
+            raise CodexProtocolError("O Codex não confirmou a desassociação da thread.", kind="not_sent")
+        deadline = time.monotonic() + 8
+        while not self.stop_event.is_set() and time.monotonic() < deadline:
+            cursor = None
+            seen = set()
+            for _ in range(16):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                params = {"limit": 100, **({"cursor": cursor} if cursor else {})}
+                loaded = client.request("thread/loaded/list", params, timeout=min(remaining, 2), process_epoch=epoch)
+                identifiers = loaded.get("data")
+                if not isinstance(identifiers, list):
+                    raise CodexProtocolError("O Codex não informou as threads carregadas.", kind="not_sent")
+                if thread in identifiers:
+                    break
+                cursor = loaded.get("nextCursor")
+                if cursor is None:
+                    return
+                if not isinstance(cursor, str) or not cursor or cursor in seen:
+                    raise CodexProtocolError("O Codex informou uma página inválida de threads carregadas.", kind="not_sent")
+                seen.add(cursor)
+            self.stop_event.wait(0.1)
+        raise CodexProtocolError("Aguarde o Codex liberar a thread antes de mudar o modo de meta.", kind="not_sent")
+
+    def _remember_web_goal_mode(self, client, thread: str, enabled: bool) -> None:
+        epoch = getattr(client, "process_epoch", None)
+        with self.app_server_lock:
+            known_epoch, modes = getattr(self, "_web_goal_thread_modes", (None, {}))
+            if known_epoch != epoch or len(modes) >= 1024:
+                modes = {}
+            modes[thread] = enabled
+            self._web_goal_thread_modes = (epoch, modes)
+
+    def _goal_active_turn(self, run: _GoalRun, inbox: str, execution: str):
+        from ..telegram import AppServerTurn
+
+        return AppServerTurn(0, run.thread, threading.Event(), conversation_id=run.slot.conversation_id,
+                             generation=run.slot.generation, process_epoch=run.epoch, origin="web",
+                             channel_type="web", source_trust="WEB_OPERATOR",
+                             execution_id=execution, inbox_id=inbox)
+
+    def _goal_by_thread(self, thread: str, epoch: str) -> _GoalRun | None:
+        with self.app_server_lock:
+            return next((run for run in self._goal_runs().values() if run.thread == thread and run.epoch == epoch), None)
+
+    def _native_web_goal_event(self, method: str, params: dict, event: dict | None) -> bool:
+        if not event or not isinstance(thread := params.get("threadId"), str):
+            return False
+        run = self._goal_by_thread(thread, event.get("process_epoch"))
+        if run is None:
+            return False
+        with self.store.lock:
+            if run.slot.generation != self._generation(run.slot.conversation_id) or self.store.web._thread(run.slot.conversation_id) != thread:
+                return True
+            if method in _NATIVE_GOAL_METHODS:
+                goal = params.get("goal")
+                if method == "thread/goal/updated" and (not isinstance(goal, dict) or goal.get("threadId") != thread or goal.get("status") not in _GOAL_STATUSES):
+                    return True
+                with self.app_server_lock:
+                    run.goal = goal
+                    run.status = goal["status"] if goal else "cleared"
+                    run.changed.set()
+                return True
+            turn = params.get("turn")
+            turn_id = turn.get("id") if isinstance(turn, dict) else None
+            if not isinstance(turn_id, str) or not turn_id or run.active.turn_id == turn_id:
+                return True
+            active = run.active
+            if active.turn_id and not active.completed.is_set():
+                return True
+            if active.turn_id:
+                continuation = self.store.web.native_goal_turn(run.owner, run.conversation, run.slot.generation, thread,
+                                                              run.epoch, turn_id, self.settings.turn_timeout)
+                if continuation is None:
+                    return True
+                inbox, execution, operation = continuation
+                active = self._goal_active_turn(run, inbox, execution)
+                active.operation_id = operation
+            else:
+                self.store.bind(active.execution_id, run.epoch, thread, turn_id)
+                self.store.operation_result(active.operation_id, "accepted")
+            active.turn_id = turn_id
+            with self.app_server_lock:
+                run.active = run.slot.active = active
+                self.app_turns[thread] = active
+                run.changed.set()
+        return True
+
+    def _execute_web_goal(self, slot, context: dict) -> None:
+        request = context["web_goal"]
+        conversation = slot.conversation_id.removeprefix("web:")
+        if getattr(slot, "budget_reserved", False):
+            slot.budget_reserved = False
+        else:
+            while not self.work.acquire(timeout=0.1):
+                if self.stop_event.is_set() or slot.cancel_requested or slot.generation != self._generation(slot.conversation_id):
+                    return
+        run = None
+        pending_rpc = False
+        try:
+            if self.stop_event.is_set() or slot.cancel_requested or slot.generation != self._generation(slot.conversation_id):
+                return
+            client = self._app_client()
+            epoch = getattr(client, "process_epoch", None)
+            if not epoch:
+                raise CodexProtocolError("O Codex não confirmou a identidade do processo.", kind="not_sent")
+            gateway_id = slot.conversation_id
+            with self.store.lock:
+                self.store.web._owned(request["owner"], conversation)
+                previous = self.store.web._thread(gateway_id)
+            old_goal = _read_goal(client, epoch, previous) if previous else None
+            fields = _mutation_fields(request["action"], request["objective"], old_goal, request["expected"], request["confirm"])
+            options = context.get("web_execution", {})
+            thread = self._app_web_thread(gateway_id, client, slot.generation, options.get("model", self.settings.model),
+                                          goal_options=options)
+            if previous and previous != thread:
+                raise WebConversationError("goal_conflict", "A thread da meta mudou. Atualize a conversa e tente de novo.")
+            run = _GoalRun(request["owner"], conversation, slot, client, epoch, thread, None)
+            active = run.active = slot.active = self._goal_active_turn(run, slot.inbox["id"], slot.identifier)
+            self._execution_local.active = active
+            self.store.bind(active.execution_id, epoch, thread)
+            active.operation_id = self.store.operation(active.inbox_id, active.execution_id, "thread/goal/set", None)
+            self.store.web.reserve_native_goal(gateway_id, slot.generation, thread, epoch)
+            with self.app_server_lock:
+                self._goal_runs()[gateway_id] = run
+                self.app_turns[thread] = active
+            if slot.cancel_requested or self.stop_event.is_set() or slot.generation != self._generation(gateway_id):
+                raise CodexProtocolError("A conversa mudou antes da ativação.", kind="not_sent")
+            try:
+                pending_rpc = True
+                response = client.request("thread/goal/set", {"threadId": thread, "origin": "user", **fields}, timeout=8, process_epoch=epoch)
+                goal = response.get("goal")
+                if not isinstance(goal, dict) or goal.get("threadId") != thread or goal.get("status") not in _GOAL_STATUSES:
+                    raise CodexProtocolError("O Codex não confirmou a ativação da meta.")
+                self.store.operation_result(active.operation_id, "accepted")
+                with self.app_server_lock:
+                    if run.status == "starting":
+                        run.goal, run.status = goal, goal["status"]
+            except CodexProtocolError as error:
+                pending_rpc = error.kind not in ("rejected", "not_sent")
+                if not pending_rpc:
+                    raise
+                self._record_goal_error(conversation, WebConversationError("goal_uncertain", "A ativação da meta não foi confirmada."))
+            self._wait_for_web_goal(run, pause_now=pending_rpc and run.status == "starting")
+        except (WebConversationError, CodexProtocolError, DeliverySuppressed) as error:
+            failure = error if isinstance(error, WebConversationError) else WebConversationError("goal_unavailable", "Não foi possível iniciar a meta no Codex.")
+            self._record_goal_error(conversation, failure)
+            if run is not None and pending_rpc:
+                self._wait_for_web_goal(run, pause_now=True)
+        finally:
+            if run is not None:
+                with run.control, self.app_server_lock:
+                    run.closing = True
+                    if self._goal_runs().get(slot.conversation_id) is run:
+                        self._goal_runs().pop(slot.conversation_id, None)
+                    if self.app_turns.get(run.thread) is run.active:
+                        self.app_turns.pop(run.thread, None)
+                if not pending_rpc or (run.status not in ("starting", "active")
+                                       and (not run.active.turn_id or run.active.completed.is_set())):
+                    self.store.web.release_native_goal(slot.conversation_id, run.thread, epoch=run.epoch)
+            active = run.active if run else None
+            if active is None or not active.completed.is_set():
+                execution, inbox = (active.execution_id, active.inbox_id) if active else (slot.identifier, slot.inbox["id"])
+                if active and active.turn_id and pending_rpc:
+                    self._mark_web_goal_uncertain(active)
+                else:
+                    if active and active.operation_id and not pending_rpc:
+                        self.store.operation_result(active.operation_id, "not_sent")
+                    self.store.fail_input(inbox, "not_started")
+                    self.store.save_terminal_output(execution, "not_started", None, "", "text", False)
+            self._execution_local.active = None
+            self.work.release()
+
+    def _mark_web_goal_uncertain(self, active) -> None:
+        with self.store.lock, self.store.db:
+            self.store.db.execute("""UPDATE execution_turns SET state='uncertain',result='goal_outcome_unknown'
+                WHERE execution_id=? AND state!='terminal'""", (active.execution_id,))
+            self.store.finish_web_execution(active.execution_id, state="uncertain")
+
+    def _wait_for_web_goal(self, run: _GoalRun, *, pause_now: bool) -> None:
+        marker = None
+        deadline = time.monotonic() + self.settings.turn_timeout
+        stop_requested = False
+        while run.client.running():
+            active = run.active
+            finished = active.completed.is_set()
+            progress = (active.execution_id, active.turn_id, finished)
+            now = time.monotonic()
+            if progress != marker:
+                marker = progress
+                deadline = now + self.settings.turn_timeout
+            if run.status not in ("starting", "active") and (not active.turn_id or finished):
+                drain = getattr(run.client, "wait_events", None)
+                if not callable(drain) or drain(run.epoch, timeout=0.4):
+                    with run.control, self.app_server_lock:
+                        if run.active is active and run.status not in ("starting", "active"):
+                            run.closing = True
+                            return
+                continue
+            generation_lost = run.slot.generation != self._generation(run.slot.conversation_id)
+            if self.stop_event.is_set():
+                self._pause_native_web_goal(run)
+                return
+            if pause_now or run.slot.cancel_requested or generation_lost or now >= deadline:
+                pause_now = False
+                deadline = now + self.settings.interrupt_grace_seconds
+                if run.status in ("starting", "active"):
+                    self._pause_native_web_goal(run)
+                if active.turn_id and not finished and not stop_requested:
+                    stop_requested = True
+                    try:
+                        run.client.request("turn/interrupt", {"threadId": run.thread, "turnId": active.turn_id},
+                                           timeout=5, process_epoch=run.epoch)
+                    except CodexProtocolError:
+                        pass
+            run.changed.wait(0.1)
+            run.changed.clear()
+
+    def _pause_native_web_goal(self, run: _GoalRun) -> None:
+        try:
+            with run.control:
+                goal = _read_goal(run.client, run.epoch, run.thread)
+                if goal and goal["status"] == "active":
+                    response = run.client.request("thread/goal/set", {"threadId": run.thread, "origin": "automatic", "status": "paused"},
+                                                  timeout=8, process_epoch=run.epoch)
+                    goal = response.get("goal")
+                    if not isinstance(goal, dict) or goal.get("status") != "paused":
+                        return
+                with self.app_server_lock:
+                    run.goal = goal
+                    run.status = goal["status"] if goal else "cleared"
+                    run.changed.set()
+        except CodexProtocolError:
+            self._record_goal_error(run.conversation, WebConversationError("goal_uncertain", "A pausa da meta não foi confirmada."))

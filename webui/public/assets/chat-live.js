@@ -1,5 +1,7 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindChatGoals } from './chat-goals.js';
+import { bindChatSkills } from './chat-skills.js';
 import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
@@ -174,6 +176,44 @@ export function initializeChat(chat) {
     const telemetry = bindChatTelemetry(chat, {
         clone, endpoint, request, closePanel: fileClose,
         openChanges: (thread, messageId, trigger) => setFilesOpen(true, thread, null, { view: 'changes', messageId, trigger }),
+    });
+    let extensionOptions;
+    let extensionsLoading;
+    let extensionsExpiry = 0;
+    const skills = bindChatSkills(chat, {
+        input, activeThread: () => active,
+        async loadCatalogue() {
+            if (Date.now() < extensionsExpiry) return extensionOptions;
+            if (!extensionsLoading) {
+                extensionsLoading = (async () => {
+                    const deadline = Date.now() + 20000;
+                    while (true) {
+                        const options = await request('/api/conversations/options?extensions=1', undefined, 'GET', { timeoutMs: 12000 });
+                        if (options.skills?.loading !== true) {
+                            extensionOptions = options;
+                            extensionsExpiry = Date.now() + (options.skills?.available ? 30000 : 3000);
+                            return options;
+                        }
+                        if (Date.now() >= deadline) throw new Error('skills_loading_timeout');
+                        await new Promise((resolve) => setTimeout(resolve, 450));
+                    }
+                })().finally(() => { extensionsLoading = undefined; });
+            }
+            return extensionsLoading;
+        },
+    });
+    const goals = bindChatGoals(chat, {
+        input, request, endpoint,
+        consumeCommand(thread, command) {
+            if (thread.draft !== command) return;
+            thread.draft = '';
+            skills.reset(thread);
+            forgetAttempt(thread);
+            if (thread === active && input.value === command) {
+                input.value = '';
+                resizeComposer();
+            }
+        },
     });
 
     function setTime(element, value, includeDate = false) {
@@ -358,6 +398,8 @@ export function initializeChat(chat) {
         for (const [name, region] of regions) {
             region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
         }
+        goals.sync(active, !regions.get('messages').inert);
+        skills.sync(active);
         const view = telemetrySelection?.view ?? 'files';
         const heading = view === 'changes' ? 'Alterações do turno' : view === 'context' ? 'Contexto da conversa'
             : filesFromList ? `Arquivos de ${filesFromList.thread.title}` : 'Arquivos';
@@ -1332,9 +1374,10 @@ export function initializeChat(chat) {
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
 
-    async function messageId(thread, text, files, voiceNoteIds, replyMode) {
+    async function messageId(thread, text, files, voiceNoteIds, replyMode, skillIds) {
         let identity = files.length ? JSON.stringify([text, files]) : text;
         if (replyMode === 'audio' || voiceNoteIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode]);
+        if (skillIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode, skillIds]);
         if (thread.attempt?.identity === identity) return thread.attempt.id;
         let fingerprint = '';
         if (crypto.subtle) {
@@ -1364,6 +1407,7 @@ export function initializeChat(chat) {
         forgetAttempt(thread);
         if (confirmedDraft) {
             thread.draft = '';
+            skills.reset(thread);
             attachments.clearDraft(thread);
             setSendFeedback(thread);
             if (thread === active) {
@@ -1399,6 +1443,14 @@ export function initializeChat(chat) {
         else if (error.code === 'attachment_too_large' || (error.status === 413 && error.attachmentName)) {
             failure = error.attachmentName ? `“${error.attachmentName}” excede o limite de tamanho.` : 'Os anexos excedem o limite de tamanho.';
         } else if (error.code === 'attachment_quota_exceeded') failure = 'O limite de arquivos preparados foi atingido. Remova anexos ou aguarde antes de tentar novamente.';
+        else if (error.code === 'invalid_skills') {
+            extensionsExpiry = 0;
+            skills.reset(thread);
+            failure = 'Uma skill selecionada mudou ou deixou de ficar disponível. Selecione as skills novamente.';
+        } else if (error.code === 'skills_unavailable') {
+            extensionsExpiry = 0;
+            failure = 'O catálogo de skills está indisponível. O rascunho foi preservado.';
+        }
         else if (error.attachmentName && error.code === 'idempotency_conflict') failure = `“${error.attachmentName}” mudou desde a seleção. Remova o arquivo e anexe-o novamente.`;
         else if (error.attachmentName && error.status === 400) failure = `Não foi possível preparar “${error.attachmentName}”. Confira o arquivo e tente novamente.`;
         else if (error.status === 400 || error.status === 413) failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
@@ -1422,6 +1474,7 @@ export function initializeChat(chat) {
         event.preventDefault();
         const thread = active;
         if (thread?.sending || thread?.recoveringDraft) return;
+        if (goals.command(thread, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
         if (blocked === null) {
@@ -1433,6 +1486,7 @@ export function initializeChat(chat) {
             return;
         }
         notifyChat(send, null, { key: 'chat-send-blocked' });
+        const skillIds = skills.selection(thread);
         const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
         let sent = false;
         thread.sending = true;
@@ -1445,10 +1499,11 @@ export function initializeChat(chat) {
             thread.uploadController = null;
             syncControls();
             setSendFeedback(thread, 'Enviando mensagem…', 'send', 'pending');
-            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode), text };
+            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds), text };
             if (replyMode === 'audio') payload.reply_mode = replyMode;
             if (attachmentIds.length) payload.attachment_ids = attachmentIds;
             if (voiceNoteIds.length) payload.voice_note_ids = voiceNoteIds;
+            if (skillIds.length) payload.skill_ids = skillIds;
             const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
             sent = true;
@@ -1462,6 +1517,7 @@ export function initializeChat(chat) {
             boundHistoryWindow(thread, 'newer');
             forgetAttempt(thread);
             thread.draft = '';
+            skills.reset(thread);
             attachments.clearDraft(thread);
             setSendFeedback(thread);
             if (thread === active) {
@@ -1493,10 +1549,13 @@ export function initializeChat(chat) {
             if (message.attachments?.length) setSendFeedback(thread, 'Recuperando os anexos da mensagem…', 'send', 'pending');
             const { files, voiceNotes } = await attachments.recoverFiles(thread, message.attachments, message.voice_note_ids);
             if (thread.deleted || thread.record.archived) return;
+            const skillsRestored = await skills.recover(thread, message.skill_ids, message.text);
+            if (thread.deleted || thread.record.archived) return;
             thread.draft = message.text;
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
-            setSendFeedback(thread, 'Mensagem recuperada no rascunho.', 'send', 'success');
+            setSendFeedback(thread, skillsRestored ? 'Mensagem recuperada no rascunho.'
+                : 'Mensagem recuperada. Selecione novamente as skills indisponíveis.', 'send', skillsRestored ? 'success' : 'warning');
             attachments.addFiles(thread, files, voiceNotes);
         } catch {
             setSendFeedback(thread, 'Não foi possível recuperar os anexos. Tente novamente.', 'send', 'error');
@@ -1661,9 +1720,11 @@ export function initializeChat(chat) {
         if (!active) return;
         active.draft = input.value;
         if (active.attempt && input.value.trim() !== active.attempt.text) forgetAttempt(active);
+        skills.update(active);
         syncControls();
     });
     input.addEventListener('keydown', (event) => {
+        if (skills.keydown(event)) return;
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
             event.preventDefault();
             form.requestSubmit(send);
@@ -1687,6 +1748,9 @@ export function initializeChat(chat) {
     const refreshVisibleHistory = (event) => {
         if (!chat.isConnected || !chat.getClientRects().length) {
             telemetry.dismissDiff(false);
+            goals.close();
+            skills.hide();
+            extensionsExpiry = 0;
             return;
         }
         if (document.hidden) return;

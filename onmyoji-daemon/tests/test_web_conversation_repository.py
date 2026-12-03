@@ -138,6 +138,50 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (1,)
 
 
+def test_web_skill_selection_is_private_and_replay_does_not_resolve_again(store):
+    conversation = store.web_create(OWNER)["id"]
+    skill = {"id": "a" * 64, "name": "revisao", "path": "path-confidencial/SKILL.md", "digest": "b" * 64}
+    text = "Confira a alteração"
+    selected = store.web_submit(OWNER, conversation, CLIENT_ID, text, skill_ids=[skill["id"]], resolve_skills=lambda: [skill])
+    assert selected["text"] == text and selected["skill_ids"] == [skill["id"]]
+    pending = store.next_input("web:" + conversation, 0)
+    assert json.loads(pending["turn_context"])["web_skills"] == [skill]
+    assert skill["path"] not in json.dumps(store.web_history(OWNER, conversation))
+    assert store.web_submit(OWNER, conversation, CLIENT_ID, text, skill_ids=[skill["id"]],
+                            resolve_skills=lambda: pytest.fail("O replay não resolve novamente")) == selected
+    with pytest.raises(WebConversationError) as conflict:
+        store.web_submit(OWNER, conversation, CLIENT_ID, text, skill_ids=["c" * 64])
+    assert conflict.value.code == "idempotency_conflict"
+    with pytest.raises(WebConversationError) as missing:
+        store.web_submit(OWNER, conversation, "e" * 24, text, skill_ids=[skill["id"]])
+    assert missing.value.code == "skills_unavailable"
+    assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (1,)
+
+
+def test_web_skill_concurrent_replay_uses_the_first_receipt_if_other_catalogue_read_fails(store):
+    conversation = store.web_create(OWNER)["id"]
+    identifier = "a" * 64
+    started, release = threading.Event(), threading.Event()
+
+    def delayed_failure():
+        started.set()
+        assert release.wait(timeout=3)
+        raise WebConversationError("skills_unavailable", "Consulta interrompida.")
+
+    def submit(resolve):
+        return store.web_submit(OWNER, conversation, CLIENT_ID, "Revisar", skill_ids=[identifier], resolve_skills=resolve)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        delayed = pool.submit(submit, delayed_failure)
+        try:
+            assert started.wait(timeout=3)
+            accepted = submit(lambda: [{"id": identifier, "name": "revisar", "path": "/private/SKILL.md", "digest": "b" * 64}])
+        finally:
+            release.set()
+        assert delayed.result(timeout=3) == accepted
+    assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (1,)
+
+
 def begin_telemetry_turn(store, conversation, client_id=CLIENT_ID, *, thread="private-thread"):
     message = store.web_submit(OWNER, conversation, client_id, "Preparar alteração")
     inbox, execution = reserve_message(store, conversation)

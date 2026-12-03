@@ -1,0 +1,378 @@
+const statuses = Object.freeze({
+    active: 'Ativa', paused: 'Pausada', blocked: 'Bloqueada', complete: 'Concluída',
+    usageLimited: 'Limite de uso atingido', budgetLimited: 'Orçamento atingido',
+});
+const labels = Object.freeze({
+    set: 'Definir meta', edit: 'Salvar alteração', pause: 'Pausar meta',
+    resume: 'Retomar meta', clear: 'Remover meta',
+});
+const number = new Intl.NumberFormat('pt-BR');
+const resumable = new Set(['paused', 'blocked', 'usageLimited']);
+const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const owns = (object, key) => Object.hasOwn(object, key);
+
+export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }) {
+    const button = chat.querySelector('[data-chat-goal-open]');
+    const popup = chat.querySelector('[data-chat-goal-panel]');
+    const closeButton = chat.querySelector('[data-chat-goal-close]');
+    const status = chat.querySelector('[data-chat-goal-feedback]');
+    const retry = chat.querySelector('[data-chat-goal-retry]');
+    const summary = chat.querySelector('[data-chat-goal-summary]');
+    const summaryStatus = chat.querySelector('[data-chat-goal-status]');
+    const usage = chat.querySelector('[data-chat-goal-usage]');
+    const objective = chat.querySelector('[data-chat-goal-objective]');
+    const actions = chat.querySelectorAll('[data-chat-goal-action]');
+    const form = chat.querySelector('[data-chat-goal-form]');
+    const objectiveInput = chat.querySelector('[data-chat-goal-input]');
+    const formBack = chat.querySelector('[data-chat-goal-back]');
+    const save = chat.querySelector('[data-chat-goal-save]');
+    const confirmation = chat.querySelector('[data-chat-goal-confirm]');
+    const confirmationLabel = chat.querySelector('[data-chat-goal-confirm-label]');
+    const confirmationObjective = chat.querySelector('[data-chat-goal-confirm-objective]');
+    const confirmBack = chat.querySelector('[data-chat-goal-confirm-back]');
+    const confirm = chat.querySelector('[data-chat-goal-confirm-submit]');
+    const states = new WeakMap();
+    const hasPopover = typeof popup.showPopover === 'function';
+    let thread;
+    let panel;
+    let poll;
+
+    function canEdit(owner) {
+        return Boolean(owner && !owner.deleted && !owner.record.archived && !owner.record.sync_pending && !owner.mutating);
+    }
+
+    function goalState(owner) {
+        let state = states.get(owner);
+        if (!state) {
+            state = { snapshot: undefined, message: '', error: '' };
+            states.set(owner, state);
+        }
+        return state;
+    }
+
+    function position() {
+        if (!panel) return;
+        const rect = button.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const leftEdge = viewport?.offsetLeft ?? 0;
+        const rightEdge = leftEdge + (viewport?.width ?? document.documentElement.clientWidth);
+        const topEdge = viewport?.offsetTop ?? 0;
+        const bottomEdge = topEdge + (viewport?.height ?? document.documentElement.clientHeight);
+        const gutter = 8;
+        const above = rect.top - topEdge;
+        const below = bottomEdge - rect.bottom;
+        const placeAbove = above >= below;
+        const width = Math.max(0, Math.min(432, rightEdge - leftEdge - 2 * gutter));
+        const left = Math.max(leftEdge + gutter, Math.min(rect.left, rightEdge - width - gutter));
+        popup.style.width = width + 'px';
+        popup.style.left = left + 'px';
+        popup.style.maxHeight = Math.max(0, (placeAbove ? above : below) - gutter * 2) + 'px';
+        popup.style.top = (placeAbove ? Math.max(topEdge + gutter, rect.top - gutter - popup.offsetHeight) : rect.bottom + gutter) + 'px';
+    }
+
+    function close(restore = false) {
+        if (!panel) return;
+        const previous = panel;
+        panel = undefined;
+        clearTimeout(poll);
+        previous.listeners.abort();
+        if (hasPopover && popup.matches(':popover-open')) popup.hidePopover();
+        popup.hidden = true;
+        button.setAttribute('aria-expanded', 'false');
+        if (restore && previous.trigger.isConnected && !previous.trigger.disabled) previous.trigger.focus({ preventScroll: true });
+    }
+
+    function render(state) {
+        if (!panel || panel.state !== state) return;
+        const { snapshot, request, mutation } = state;
+        const goal = snapshot?.goal;
+        const available = snapshot?.available === true;
+        const pending = snapshot?.pending === true;
+        const loading = Boolean(request && !snapshot);
+        const busy = Boolean(mutation || pending);
+        const editable = available && canEdit(panel.thread) && !busy;
+        status.textContent = state.error || (loading ? 'Consultando a meta…' : mutation ? 'Enviando alteração…'
+            : pending ? 'Aguardando o Codex aplicar a alteração…' : state.message
+            || (!available ? 'O Codex configurado não disponibilizou metas para esta conversa.'
+                : !goal && panel.mode === 'summary' ? 'Nenhuma meta definida.' : ''));
+        retry.hidden = !state.retry;
+        summary.hidden = panel.mode !== 'summary' || !goal;
+        summaryStatus.textContent = owns(statuses, goal?.status) ? statuses[goal.status] : 'Estado desconhecido';
+        objective.textContent = goal?.objective ?? '';
+        const progress = [];
+        if (validCount(goal?.tokens_used)) {
+            const used = number.format(goal.tokens_used);
+            progress.push(validCount(goal.token_budget) ? used + ' de ' + number.format(goal.token_budget) + ' tokens' : used + ' tokens');
+        }
+        if (validCount(goal?.time_used_seconds)) {
+            const seconds = goal.time_used_seconds;
+            progress.push(seconds >= 60 ? number.format(Math.floor(seconds / 60)) + ' min' : number.format(seconds) + ' s');
+        }
+        usage.textContent = progress.join(' · ');
+        for (const control of actions) {
+            const action = control.dataset.chatGoalAction;
+            control.hidden = action === 'pause' ? goal?.status !== 'active'
+                : action === 'resume' ? !resumable.has(goal?.status) : action === 'edit' && !goal;
+            control.disabled = !editable;
+        }
+        form.hidden = panel.mode !== 'form' || !available;
+        objectiveInput.readOnly = !editable;
+        formBack.hidden = !goal;
+        save.textContent = goal ? labels.edit : labels.set;
+        save.disabled = !editable;
+        confirmation.hidden = panel.mode !== 'confirm' || !available;
+        confirm.disabled = !editable;
+        confirmBack.disabled = Boolean(mutation);
+        if (panel.proposal) {
+            const { action, objective: proposed } = panel.proposal;
+            confirmationLabel.textContent = action === 'set' && goal ? 'Substituir a meta atual?' : labels[action] + '?';
+            confirmationObjective.textContent = proposed ?? (action === 'clear' ? goal?.objective ?? '' : '');
+            confirmationObjective.hidden = !confirmationObjective.textContent;
+        }
+        position();
+    }
+
+    function chooseForm(state, value = '') {
+        panel.mode = 'form';
+        objectiveInput.value = value;
+        objectiveInput.setCustomValidity('');
+        render(state);
+        objectiveInput.focus({ preventScroll: true });
+    }
+
+    function propose(state, action, text = undefined) {
+        if (!panel || panel.state !== state) return;
+        if (state.snapshot?.available !== true || state.snapshot.pending || state.mutation || !canEdit(panel.thread)) return;
+        if (typeof text === 'string' && Array.from(text).length > 4000) {
+            state.error = 'O objetivo pode ter até 4.000 caracteres.';
+            render(state);
+            return;
+        }
+        const goal = state.snapshot.goal;
+        if ((action === 'pause' && goal?.status !== 'active')
+            || (action === 'resume' && !resumable.has(goal?.status)) || (action === 'clear' && !goal)) {
+            state.error = 'O estado da meta não permite esta ação.';
+            render(state);
+            return;
+        }
+        state.error = '';
+        state.message = '';
+        if (action === 'set' && !goal && panel.mode === 'summary') {
+            panel.mode = 'form';
+            objectiveInput.value = text ?? '';
+            objectiveInput.setCustomValidity('');
+        }
+        panel.proposal = { action, objective: text, expectedRevision: goal?.revision, from: panel.mode };
+        if (action === 'pause' || action === 'resume') {
+            void mutate();
+            return;
+        }
+        panel.mode = 'confirm';
+        render(state);
+        confirmBack.focus({ preventScroll: true });
+    }
+
+    function applyIntent(state) {
+        if (panel?.state !== state || !panel.intent || state.snapshot?.available !== true || state.snapshot.pending || state.error) return;
+        const intent = panel.intent;
+        panel.intent = undefined;
+        const goal = state.snapshot.goal;
+        if (intent.action === 'edit') chooseForm(state, goal?.objective ?? '');
+        else if (intent.action) propose(state, intent.action, intent.objective);
+        else if (!goal) chooseForm(state);
+    }
+
+    function readLater(owner, state) {
+        if (panel?.state !== state) return;
+        clearTimeout(poll);
+        if (!state.snapshot?.pending && state.snapshot?.goal?.status !== 'active') return;
+        poll = setTimeout(() => { void read(owner, state, { preserveError: true }); }, state.snapshot.pending ? 1100 : 4000);
+    }
+
+    function applySnapshot(owner, state, response) {
+        if (typeof response?.available !== 'boolean' || (!owns(response, 'goal') && response.pending !== true)) {
+            throw new Error('invalid_goal_response');
+        }
+        state.snapshot = owns(response, 'goal') ? response : { ...response, goal: state.snapshot?.goal ?? null };
+        state.retry = false;
+        state.error = typeof response.error?.message === 'string' ? response.error.message
+            : response.error ? 'O Codex não conseguiu aplicar a alteração.' : '';
+        if (!response.pending && state.pendingCommand) {
+            if (!state.error && response.available) consumeCommand(owner, state.pendingCommand);
+            state.pendingCommand = undefined;
+        }
+        if (panel?.state === state && panel.mode === 'summary' && response.available && !response.pending && !response.goal && !panel.intent) {
+            panel.mode = 'form';
+            objectiveInput.value = '';
+            objectiveInput.setCustomValidity('');
+        }
+        applyIntent(state);
+        readLater(owner, state);
+    }
+
+    async function read(owner, state, { preserveError = false } = {}) {
+        if (state.request || state.mutation) return;
+        const version = state.version;
+        const readRequest = request(endpoint(owner) + '?goal=1', undefined, 'GET', { timeoutMs: 12000 });
+        state.request = readRequest;
+        if (!preserveError) state.error = '';
+        state.retry = false;
+        render(state);
+        const error = state.error;
+        try {
+            const result = await readRequest;
+            if (state.version !== version) return;
+            applySnapshot(owner, state, result);
+            if (preserveError && !state.error) state.error = error;
+        } catch {
+            if (state.version === version) {
+                state.error = 'Não foi possível consultar a meta da conversa.';
+                state.retry = true;
+            }
+        } finally {
+            state.request = undefined;
+            render(state);
+        }
+    }
+
+    function open(owner, trigger, intent = {}, command = '') {
+        if (!owner || owner.deleted) return false;
+        close();
+        const state = goalState(owner);
+        panel = { thread: owner, trigger, intent, command, state, listeners: new AbortController(), mode: 'summary' };
+        state.message = '';
+        state.error = '';
+        popup.hidden = false;
+        if (hasPopover) popup.showPopover();
+        button.setAttribute('aria-expanded', 'true');
+        const listeners = { signal: panel.listeners.signal };
+        document.addEventListener('pointerdown', (event) => {
+            if (!popup.contains(event.target) && !button.contains(event.target)) close();
+        }, listeners);
+        window.addEventListener('resize', position, listeners);
+        window.visualViewport?.addEventListener('resize', position, listeners);
+        window.visualViewport?.addEventListener('scroll', position, listeners);
+        closeButton.focus({ preventScroll: true });
+        render(state);
+        void read(owner, state);
+        return true;
+    }
+
+    async function mutate() {
+        const current = panel;
+        const { thread: owner, state, proposal } = current;
+        if (state.mutation || state.snapshot?.pending || !proposal || !canEdit(owner)) return;
+        const { action, objective: text, expectedRevision } = proposal;
+        const payload = { action, confirm: true };
+        if (typeof text === 'string') payload.objective = text;
+        if (typeof expectedRevision === 'string' && /^[0-9a-f]{64}$/.test(expectedRevision)) {
+            payload.expected_revision = expectedRevision;
+        }
+        state.mutation = true;
+        state.version = (state.version ?? 0) + 1;
+        state.error = '';
+        render(state);
+        try {
+            const result = await request(endpoint(owner) + '?goal=1', payload, 'POST', { timeoutMs: 12000 });
+            state.pendingCommand = current.command;
+            if (panel === current) {
+                panel.proposal = undefined;
+                panel.intent = undefined;
+                panel.mode = 'summary';
+                closeButton.focus({ preventScroll: true });
+            }
+            applySnapshot(owner, state, result);
+            if (!result.pending && !state.error && result.available) state.message = action === 'clear' ? 'Meta removida.' : 'Meta atualizada.';
+        } catch (error) {
+            state.error = error.code === 'goal_conflict' || error.code === 'goal_confirmation_required'
+                ? 'A meta mudou. Confira o estado atual e confirme a ação novamente.'
+                : error.code === 'goal_unavailable' ? 'O Codex não disponibilizou metas neste momento.'
+                    : error.code === 'goal_busy' ? 'A conversa está executando outro trabalho. Consulte a meta antes de tentar novamente.'
+                        : 'Não foi possível confirmar a alteração. Consulte o estado atual antes de tentar novamente.';
+            if (panel === current) {
+                current.proposal = undefined;
+                current.mode = 'summary';
+                closeButton.focus({ preventScroll: true });
+            }
+        } finally {
+            state.mutation = false;
+            render(state);
+        }
+        if (state.error && panel === current && !state.snapshot?.pending) {
+            await state.request?.catch(() => {});
+            if (panel === current) void read(owner, state, { preserveError: true });
+        }
+    }
+
+    button.addEventListener('click', () => {
+        if (panel) close(true);
+        else open(thread, button);
+    });
+    closeButton.addEventListener('click', () => close(true));
+    retry.addEventListener('click', () => {
+        if (panel) void read(panel.thread, panel.state);
+    });
+    popup.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            close(true);
+        }
+    });
+    popup.addEventListener('focusout', (event) => {
+        if (event.relatedTarget && event.relatedTarget !== button && !popup.contains(event.relatedTarget)) close();
+    });
+    for (const control of actions) {
+        control.addEventListener('click', () => {
+            if (!panel) return;
+            const { state } = panel;
+            if (control.dataset.chatGoalAction === 'edit') chooseForm(state, state.snapshot?.goal?.objective ?? '');
+            else propose(state, control.dataset.chatGoalAction);
+        });
+    }
+    formBack.addEventListener('click', () => {
+        panel.mode = 'summary';
+        render(panel.state);
+        actions[0].focus({ preventScroll: true });
+    });
+    objectiveInput.addEventListener('input', () => objectiveInput.setCustomValidity(''));
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!panel) return;
+        const value = objectiveInput.value.trim();
+        if (!value) {
+            objectiveInput.setCustomValidity('Digite o objetivo da meta.');
+            objectiveInput.reportValidity();
+            return;
+        }
+        propose(panel.state, panel.state.snapshot?.goal ? 'edit' : 'set', value);
+    });
+    confirmBack.addEventListener('click', () => {
+        const { state, proposal } = panel;
+        panel.mode = proposal.from;
+        panel.proposal = undefined;
+        render(state);
+        (panel.mode === 'form' ? objectiveInput : closeButton).focus({ preventScroll: true });
+    });
+    confirm.addEventListener('click', () => { if (panel) void mutate(); });
+
+    return {
+        close,
+        sync(owner, visible) {
+            if (panel && (owner !== thread || !visible || owner?.deleted)) close();
+            thread = owner;
+            button.disabled = !owner || Boolean(owner.record.archived || owner.mutating);
+            if (panel) render(panel.state);
+        },
+        command(owner, value) {
+            const command = /^\/goal(?:[ \t]+(.+))?$/isu.exec(value.trim());
+            if (!command || !owner || owner.record.archived) return false;
+            const suffix = command[1]?.trim();
+            const action = suffix?.toLocaleLowerCase('pt-BR');
+            const intent = ['edit', 'pause', 'resume', 'clear'].includes(action) ? { action }
+                : suffix ? { action: 'set', objective: suffix } : {};
+            if (popup.hidden || panel?.command !== value) open(owner, input, intent, value);
+            return true;
+        },
+    };
+}

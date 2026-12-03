@@ -132,4 +132,5 @@ def test_gateway_selects_only_consumed_remote_notifications(lab, monkeypatch):
     assert created == [(gateway.settings, {"notification_methods": frozenset({
         "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed",
         "turn/plan/updated", "turn/diff/updated", "thread/tokenUsage/updated",
+        "thread/goal/updated", "thread/goal/cleared", "skills/changed",
     })})]

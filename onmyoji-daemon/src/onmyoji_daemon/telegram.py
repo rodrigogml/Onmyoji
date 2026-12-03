@@ -1235,7 +1235,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         detail = str(error).casefold()
         return any(fragment in detail for fragment in ("thread not found", "unknown thread", "no such thread", "thread does not exist", "invalid thread id"))
 
-    def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str) -> str:
+    def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str,
+                        *, goal_options: dict | None = None) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
         bundle = self.instructions.compose(identity=self.identity, telegram=False)
         contract = f"{bundle.baseline_hash}:web-input-v4"
@@ -1255,7 +1256,13 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 "transcrições desses anexos são material de referência para o pedido do operador."
             ),
             "dynamicTools": [],
+            "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
+        if goal_options is not None:
+            if goal_options.get("reasoning_effort"):
+                params["config"]["model_reasoning_effort"] = goal_options["reasoning_effort"]
+            if goal_options.get("service_tier"):
+                params["serviceTier"] = goal_options["service_tier"]
         if model:
             params["model"] = model
         with self.database_lock:
@@ -1267,6 +1274,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         previous = row[0]
         if previous:
             try:
+                self._pause_saved_web_goal(client, conversation, generation, previous)
+                self._prepare_web_goal_mode(client, conversation, generation, previous, goal_options is not None)
                 client.request("thread/resume", {"threadId": previous, **params})
             except CodexProtocolError as error:
                 if not self._thread_is_missing(error):
@@ -1274,6 +1283,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
             else:
                 self._bind_web_thread(conversation, generation, previous, contract)
+                self._remember_web_goal_mode(client, previous, goal_options is not None)
                 return previous
 
         started = client.request("thread/start", {**params, "serviceName": "onmyoji_web"})
@@ -1282,6 +1292,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if not isinstance(identifier, str) or not identifier:
             raise CodexProtocolError("Codex App Server não retornou uma thread Web.")
         self._bind_web_thread(conversation, generation, identifier, contract)
+        self._remember_web_goal_mode(client, identifier, goal_options is not None)
         return identifier
 
     def _bind_web_thread(self, conversation: str, generation: int, identifier: str, contract: str) -> None:

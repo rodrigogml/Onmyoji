@@ -155,14 +155,15 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
 
     $query = $_SERVER['QUERY_STRING'] ?? '';
+    $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
     $itemQuery = $method === 'GET' && (
         ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio'], true))
         || ($message && preg_match('/\A(?:activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
-        || ($path === '/api/conversations/options' && $query === 'refresh=1')
+        || ($path === '/api/conversations/options' && in_array($query, ['refresh=1', 'extensions=1', 'extensions=1&refresh=1'], true))
         || ($usage && $query === 'details=1')
         || ($codexSettings && $query === 'diagnostics=1')
     );
-    if ($query !== '' && ((!$upload && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
+    if ($query !== '' && ((!$upload && !$goal && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
         || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1
         || preg_match('/%(?![A-Fa-f0-9]{2})/', $query) === 1)) {
         webConversationsError(400, 'invalid_request');
@@ -221,6 +222,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'timeout' => match (true) {
             $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork => 60.0,
+            $goal, $path === '/api/conversations/options' && str_starts_with($query, 'extensions=1') => 12.0,
             default => 2.0,
         },
         'ignore_errors' => true,

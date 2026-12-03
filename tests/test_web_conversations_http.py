@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from onmyoji_daemon.telegram import Gateway, Settings
+from onmyoji_daemon.web_conversations.goals import goal_revision
 from onmyoji_daemon.web_conversations.service import ENDPOINT, start_web_conversations
 from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in, tls_certificate
 from webui import start
@@ -371,6 +372,77 @@ def test_web_turn_details_and_lazy_diff_through_tls(tmp_path, monkeypatch):
             assert request(browser, url, f"{history}/{message}?change=invalid")[0] == 400
             assert request(browser, url, resource + "&activity_before=1")[0] == 400
             assert request(browser, url, resource, method="POST")[0] == 405
+    finally:
+        api.close()
+        gateway.database.close()
+
+
+def test_native_goal_controls_are_validated_and_relayed_through_tls(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    conversation = gateway.store.web_create(owner, "Meta Web")["id"]
+    other = gateway.store.web_create("b" * 64, "Conversa de outra conta")["id"]
+    goal = {"threadId": "private-goal-thread", "objective": "Concluir a revisão", "status": "paused",
+            "updatedAt": 123, "tokensUsed": 42}
+    reads, actions = [], []
+
+    def rpc(method, params, **_kwargs):
+        reads.append((method, params))
+        if method == "experimentalFeature/list":
+            return {"data": [{"name": "goals", "enabled": True}]}
+        assert method == "thread/goal/get" and params == {"threadId": goal["threadId"]}
+        return {"goal": goal}
+
+    def admit(principal, chat, action, objective, expected, confirmed, *, resolve_options):
+        actions.append((principal, chat, action, objective, expected, confirmed))
+        assert callable(resolve_options)
+        return {"pending": True, "goal": None}
+
+    client = SimpleNamespace(request=rpc, process_epoch="fixture")
+    monkeypatch.setattr(gateway, "_app_client", lambda: client)
+    monkeypatch.setattr(gateway, "web_goal_admit", admit)
+    certificate, key = tls_certificate(tmp_path)
+    context = ssl.create_default_context(cafile=str(certificate))
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=context))
+    guest, _ = new_browser(urllib.request.HTTPSHandler(context=context))
+    api = start_web_conversations(gateway)
+    assert api is not None
+    try:
+        with panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process):
+            csrf = csrf_from(sign_in(browser, url, server=process))
+            resource = f"/api/conversations/{conversation}/messages?goal=1"
+            assert request(guest, url, resource)[0] == 401
+            assert request(browser, url, f"/api/conversations/{other}/messages?goal=1")[0] == 404
+            assert not reads
+            assert request(browser, url, resource)[1] == {"available": True, "goal": None, "pending": False}
+            assert [method for method, _ in reads] == ["experimentalFeature/list"]
+            assert request(browser, url, resource, {"action": "set", "objective": "Uma meta"})[0] == 403
+            assert request(browser, url, resource, {"action": "clear"}, csrf=csrf)[0] == 409
+            assert request(browser, url, resource, {"action": "set", "objective": "a" * 4001}, csrf=csrf)[0] == 400
+            assert request(browser, url, resource, {"action": "set", "objective": "a", "threadId": "forged"}, csrf=csrf)[0] == 400
+            assert request(browser, url, resource + "&confirm=true", {"action": "clear", "confirm": True}, csrf=csrf)[0] == 400
+            assert not actions
+
+            assert request(browser, url, resource, {"action": "set", "objective": " Uma meta "}, csrf=csrf)[0] == 202
+            assert actions == [(owner, conversation, "start", "Uma meta", None, False)]
+            with gateway.store.lock, gateway.database:
+                gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
+                                         (goal["threadId"], "web:" + conversation))
+            visible = request(browser, url, resource)[1]
+            revision = visible["goal"]["revision"]
+            assert visible["goal"] == {"objective": "Concluir a revisão", "status": "paused", "updated_at": 123,
+                                       "tokens_used": 42, "revision": goal_revision(goal)}
+            goal.update(updatedAt=124, tokensUsed=43)
+            assert request(browser, url, resource)[1]["goal"]["revision"] == revision
+            assert request(browser, url, resource, {"action": "resume", "expected_revision": revision}, csrf=csrf)[0] == 202
+            assert actions[-1] == (owner, conversation, "resume", None, revision, False)
+            assert {method for method, _ in reads} == {"experimentalFeature/list", "thread/goal/get"}
     finally:
         api.close()
         gateway.database.close()

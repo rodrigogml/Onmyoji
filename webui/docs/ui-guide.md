@@ -39,6 +39,14 @@ Use o resumo de arquivos da resposta para abrir **Alterações**. Selecione um a
 
 O indicador **Contexto** no cabeçalho mostra a última medição da conversa aberta. Quando o Codex informa a capacidade do modelo, o indicador mostra também o limite e a ocupação. A medição pode diminuir após uma compactação. Uma conversa nova ou ramificada começa a mostrar o uso assim que recebe sua própria medição.
 
+## Usar skills e metas em Conversas
+
+Digite `$` seguido de parte do nome para localizar uma skill próxima ao cursor. O comando `/skills` abre a lista completa. Escolher uma skill acrescenta a menção ao rascunho. A skill segue com a mensagem quando você a envia. O catálogo mostra o que o App Server do executável configurado oferece para o workspace. A tela administrativa **Skills** é onde se gerenciam as skills da instância.
+
+Use o botão **Meta**, ao lado do clipe e do microfone, ou digite `/goal` para consultar, definir ou editar o objetivo da conversa. Também é possível enviar `/goal <objetivo>`. Por exemplo, `/goal Revise o cálculo de juros e conclua quando os testes de atraso passarem`. O Codex pode continuar a execução em novos turnos enquanto a meta estiver ativa. Acompanhe no popover o estado e o consumo que o Codex informar.
+
+**Pausar**, **Retomar** e **Remover meta** também estão disponíveis como `/goal pause`, `/goal resume` e `/goal clear`. O comando `/goal edit` abre o editor. Remover uma meta ou substituir uma meta ainda em aberto pede confirmação. As respostas já registradas ficam no histórico da conversa.
+
 ## Componentes de tela
 
 Os componentes de `webui/src/view-components.php` estão disponíveis nas telas e nos fragmentos renderizados por `view.php`. Use os nomes do catálogo de ícones. A escala responsiva, a tipografia, o espaçamento, as bordas e o foco usam os estilos compartilhados do portal.

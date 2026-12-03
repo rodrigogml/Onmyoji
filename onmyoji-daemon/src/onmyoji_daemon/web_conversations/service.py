@@ -23,7 +23,9 @@ from .account_login import WebCodexLogin
 from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
+from .goals import WebConversationGoals
 from .repository import WebConversationError
+from .skills import web_skill_catalog
 from .usage import WebCodexUsage
 from .voice import WebVoiceReplies
 
@@ -62,6 +64,11 @@ RESET_ERROR_STATUS = {
 LOGIN_ERROR_STATUS = {
     "login_unavailable": 503, "login_busy": 409, "login_runtime_busy": 409,
     "login_updating": 409, "login_job_missing": 404,
+}
+COMPOSER_ERROR_STATUS = {
+    "invalid_skills": 400, "skills_unavailable": 503,
+    "goal_confirmation_required": 409, "goal_conflict": 409, "goal_busy": 409, "goal_missing": 409,
+    "goal_unavailable": 503, "goal_failed": 503, "goal_uncertain": 503,
 }
 
 
@@ -237,6 +244,8 @@ class _LocalServer(ThreadingHTTPServer):
         self.gateway = gateway
         self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
+        self.skills = web_skill_catalog(gateway)
+        self.goals = WebConversationGoals(gateway)
         self.usage = WebCodexUsage(gateway)
         self.codex_login = WebCodexLogin(gateway, self.invalidate_codex_state)
         self.codex_configuration = WebCodexConfiguration(gateway, self.invalidate_codex_state)
@@ -248,6 +257,8 @@ class _LocalServer(ThreadingHTTPServer):
 
     def invalidate_codex_state(self):
         self.options.invalidate()
+        self.skills.invalidate()
+        self.goals.invalidate()
         self.usage.invalidate()
 
     @property
@@ -477,6 +488,9 @@ class _Handler(BaseHTTPRequestHandler):
         if attachment:
             return self._attachment(owner, *attachment.groups(), query)
         if path == OPTIONS_PATH:
+            if query in ({"extensions": "1"}, {"extensions": "1", "refresh": "1"}):
+                return 200, {"skills": self.server.skills.public(refresh="refresh" in query),
+                             "goals": {"available": self.server.goals.available()}}
             if query and query != {"refresh": "1"}:
                 raise ValueError
             return 200, self.server.options.public(refresh=bool(query))
@@ -546,6 +560,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not match:
             return 404, {"error": {"code": "not_found"}}
         conversation, message = match.groups()
+        if message is None and query == {"goal": "1"}:
+            if self.command == "GET":
+                return 200, self.server.goals.public(owner, conversation)
+            fields = self._json()
+            result = self.server.options.resolve_for(
+                lambda resolve: self.server.goals.submit(owner, conversation, fields, resolve_options=resolve)
+            )
+            return (202 if result.get("pending") else 200), result
         if self.command == "GET":
             if message:
                 if query.keys() == {"change"} and re.fullmatch(IDENTIFIER, query["change"]):
@@ -563,7 +585,7 @@ class _Handler(BaseHTTPRequestHandler):
         if query:
             raise ValueError
         fields = self._json()
-        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode"}:
+        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids"}:
             raise ValueError
         reply_mode = fields.get("reply_mode", "text")
         if reply_mode not in ("audio", "text"):
@@ -572,11 +594,14 @@ class _Handler(BaseHTTPRequestHandler):
         voice_notes = fields.get("voice_note_ids", [])
         if not isinstance(identifiers, list) or not isinstance(voice_notes, list):
             raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
+        text = fields.get("text", "")
+        skill_ids = fields.get("skill_ids")
+        resolve_skills = self.server.skills.prepare(text, skill_ids)
         receipt = self.server.options.resolve_for(
-            lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], fields.get("text", ""),
+            lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], text,
                                              limit=gateway.settings.max_pending_items, resolve_options=resolve,
                                              attachment_ids=identifiers, voice_note_ids=voice_notes,
-                                             reply_mode=reply_mode,
+                                             reply_mode=reply_mode, skill_ids=skill_ids, resolve_skills=resolve_skills,
                                              attachment_batch_limit=gateway.settings.max_batch_attachment_bytes)
         )
         gateway._wake_worker("web:" + conversation)
@@ -641,6 +666,8 @@ class _Handler(BaseHTTPRequestHandler):
                 status, result = RESET_ERROR_STATUS[error.code], {"error": {"code": error.code, "message": str(error)}}
             elif error.code in LOGIN_ERROR_STATUS:
                 status, result = LOGIN_ERROR_STATUS[error.code], {"error": {"code": error.code, "message": str(error)}}
+            elif error.code in COMPOSER_ERROR_STATUS:
+                status, result = COMPOSER_ERROR_STATUS[error.code], {"error": {"code": error.code, "message": str(error)}}
             else:
                 status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
                 if error.code == "revision_conflict":

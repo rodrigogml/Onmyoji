@@ -33,15 +33,16 @@ from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
 from .recovery import ExecutionRecovery
 from .turn_telemetry import TurnTelemetry, normalize_context_usage, normalize_file_changes, normalize_plan, normalize_turn_diff
 from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
+from .web_goals import WebGoalExecution, _NATIVE_GOAL_METHODS
 
 
 _WEB_TELEMETRY_METHODS = frozenset({"turn/plan/updated", "turn/diff/updated", "thread/tokenUsage/updated"})
 _APP_NOTIFICATION_METHODS = frozenset({
-    "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed",
-}) | _WEB_TELEMETRY_METHODS
+    "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed", "skills/changed",
+}) | _WEB_TELEMETRY_METHODS | _NATIVE_GOAL_METHODS
 
 
-class ExecutionGateway(ExecutionRecovery):
+class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
     """Máquina de estados integrada ao Gateway, com contratos de canal existentes."""
 
     def _channel_capability_instructions(self) -> str:
@@ -391,6 +392,7 @@ class ExecutionGateway(ExecutionRecovery):
             if not isinstance(context, dict):
                 raise GatewayPersistenceError("O contexto Web persistido é inválido.")
             voice = {"web_voice_reply": True} if context.get("web_voice_reply") is True else {}
+            web = {key: context[key] for key in ("web_goal", "web_skills") if key in context}
             attachments = self.store.web_turn_attachments(conversation, generation, item["id"], wanted) if wanted else []
             notes = context.get("voice_note_ids", [])
             if (not isinstance(notes, list) or notes != [entry["id"] for entry in attachments
@@ -400,12 +402,12 @@ class ExecutionGateway(ExecutionRecovery):
                 if entry["id"] in notes:
                     entry["voice_note"] = True
             if "web_execution" not in context:
-                return attachments, voice  # Entradas já admitidas antes da preferência por conversa.
+                return attachments, {**voice, **web}  # Entradas já admitidas antes da preferência por conversa.
             options = context["web_execution"]
             if (not isinstance(options, dict) or not isinstance(options.get("model"), str)
                     or not isinstance(options.get("reasoning_effort"), str) or type(options.get("show_activity")) is not bool):
                 raise GatewayPersistenceError("As preferências de execução Web persistidas são inválidas.")
-            return attachments, {"web_execution": options, **voice}
+            return attachments, {"web_execution": options, **voice, **web}
         available = {entry["id"]: entry for entry in self._attachment_rows(conversation, 50)}
         if not isinstance(wanted, list) or any(identifier not in available for identifier in wanted):
             raise RuntimeError("Um anexo desta solicitação não está mais disponível; não é seguro omiti-lo.")
@@ -433,6 +435,11 @@ class ExecutionGateway(ExecutionRecovery):
                 structured = {}
             else:
                 structured = self._load_structured_input(slot.inbox)
+            if web and "web_goal" in context:
+                if not isinstance(context["web_goal"], dict) or context["web_goal"].get("action") not in ("start", "resume"):
+                    raise GatewayPersistenceError("A solicitação de meta persistida é inválida.")
+                self._execute_web_goal(slot, context)
+                return
             if structured:
                 self._turn(slot.conversation_id, slot.inbox["text"], attachments, context, structured)
             else:
@@ -806,8 +813,20 @@ class ExecutionGateway(ExecutionRecovery):
             external, external_ids = ("", []) if system_result or email or web else self._pending_external(conversation)
             inputs = []
             if web:
+                skills = []
+                if (turn_context or {}).get("web_skills"):
+                    from ..web_conversations.skills import selected_skill_inputs
+
+                    try:
+                        text, skills = selected_skill_inputs(self, client, text, turn_context)
+                    except CodexProtocolError as error:
+                        if error.kind == "not_sent":
+                            self.store.fail_input(active.inbox_id, "input_not_sent")
+                            self.store.terminal(active.execution_id, "not_started")
+                            self.store.finish_web_execution(active.execution_id, state="failed", failure_code="input_not_sent")
+                        raise
                 inputs = [{"type": "text", "text": text or "O operador enviou anexos sem mensagem textual."},
-                          *self._serialize_attachments(active, attachments or [])]
+                          *skills, *self._serialize_attachments(active, attachments or [])]
                 if (turn_context or {}).get("web_voice_reply"):
                     inputs.append({"type": "text", "text": "Selecionei a resposta em áudio. O Gateway fará a síntese "
                                    "do texto final. Quando o pedido permitir, use frases naturais e responda em até "
@@ -980,6 +999,12 @@ class ExecutionGateway(ExecutionRecovery):
         return active
 
     def _app_event(self, method: str, params: dict[str, Any], event: dict[str, Any] | None) -> None:
+        if method == "skills/changed":
+            if event and event.get("process_epoch") == getattr(self.app_server, "process_epoch", None) and self.app_server is not None:
+                from ..web_conversations.skills import web_skill_catalog
+
+                web_skill_catalog(self).invalidate()
+            return
         if method == "account/updated" or (method == "account/login/completed" and params.get("success") is True):
             epoch = (event or {}).get("process_epoch")
             web = getattr(self, "_web_conversations", None)
@@ -1021,6 +1046,15 @@ class ExecutionGateway(ExecutionRecovery):
             return
         if method not in _APP_NOTIFICATION_METHODS:
             return
+        if method in _NATIVE_GOAL_METHODS:
+            self._native_web_goal_event(method, params, event)
+            return
+        if method == "turn/started" and self._native_web_goal_event(method, params, event):
+            return
+        if event and isinstance(params.get("threadId"), str):
+            goal = self._goal_by_thread(params["threadId"], event.get("process_epoch"))
+            if goal and goal.active.turn_id is None:
+                return
         item = params.get("item") if method == "item/completed" else None
         telemetry_file = isinstance(item, dict) and item.get("type") == "fileChange"
         if method in _WEB_TELEMETRY_METHODS:

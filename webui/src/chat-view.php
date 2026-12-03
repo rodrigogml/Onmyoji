@@ -13,6 +13,9 @@ $chatIcon = static function (string $name) use ($icon): string {
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
         'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
+        'goal' => '<path d="M20 12a8 8 0 1 1-8-8m4 8a4 4 0 1 1-4-4m0 4 7-7m-2 0V2m2 3h3"/>',
+        'pause' => '<path d="M9 5v14m6-14v14"/>',
+        'play' => '<path d="m8 5 12 7-12 7V5Z"/>',
         'send' => '<path d="m21 3-6.5 18-3.6-7.9L3 9.5 21 3Zm0 0L10.9 13.1"/>',
         'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
@@ -158,6 +161,10 @@ if ($chatLive ?? false) : ?>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-cancel-upload hidden>Cancelar envio dos arquivos</button>
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
+                <div class="chat-skill-suggestions chat-composer-popup" data-chat-skill-panel hidden>
+                    <p class="chat-feedback" data-chat-skill-feedback role="status"></p>
+                    <div id="chat-skill-suggestions" data-chat-skill-options role="listbox" aria-label="Sugestões de skills"></div>
+                </div>
                 <div class="chat-draft-files" data-chat-draft-files aria-label="Anexos do rascunho" role="group" hidden></div>
                 <div class="chat-recording" data-chat-recording hidden>
                     <span class="chat-recording-label" data-chat-recording-label role="status"></span>
@@ -171,11 +178,49 @@ if ($chatLive ?? false) : ?>
                         <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos" disabled><?= $chatIcon('paperclip') ?></button>
                         <input type="file" data-chat-audio-picker accept="audio/*" hidden>
                         <button class="chat-icon-button" type="button" data-chat-record aria-label="Gravar áudio" title="Gravar áudio" disabled><?= $chatIcon('microphone') ?></button>
+                        <button class="chat-icon-button" type="button" data-chat-goal-open aria-label="Meta da conversa" title="Meta da conversa"
+                                aria-controls="chat-goal-panel" aria-haspopup="dialog" aria-expanded="false" disabled><?= $chatIcon('goal') ?></button>
                     </div>
-                    <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…" disabled></textarea>
+                    <textarea rows="1" data-chat-input aria-label="Mensagem" aria-controls="chat-skill-suggestions"
+                              aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                 </div>
             </form>
+            <section id="chat-goal-panel" class="chat-goal-panel chat-composer-popup" data-chat-goal-panel
+                     popover="manual" role="dialog" aria-labelledby="chat-goal-title" hidden>
+                <header>
+                    <h2 id="chat-goal-title">Meta da conversa</h2>
+                    <button class="chat-icon-button" type="button" data-chat-goal-close aria-label="Fechar meta" title="Fechar"><?= $chatIcon('close') ?></button>
+                </header>
+                <p class="chat-feedback" data-chat-goal-feedback role="status"></p>
+                <button class="chat-icon-button chat-live-retry" type="button" data-chat-goal-retry hidden>Tentar novamente</button>
+                <div data-chat-goal-summary hidden>
+                    <div class="chat-goal-status"><strong data-chat-goal-status></strong><span data-chat-goal-usage></span></div>
+                    <p class="chat-goal-objective" data-chat-goal-objective></p>
+                    <div class="chat-goal-actions">
+                        <button type="button" class="chat-icon-button" data-chat-goal-action="edit">Editar</button>
+                        <button type="button" class="chat-icon-button" data-chat-goal-action="pause"><?= $chatIcon('pause') ?><span>Pausar</span></button>
+                        <button type="button" class="chat-icon-button" data-chat-goal-action="resume"><?= $chatIcon('play') ?><span>Retomar</span></button>
+                        <button type="button" class="chat-icon-button" data-chat-goal-action="clear">Remover</button>
+                    </div>
+                </div>
+                <form data-chat-goal-form hidden>
+                    <label for="chat-goal-objective-input">Objetivo</label>
+                    <textarea id="chat-goal-objective-input" data-chat-goal-input rows="3" maxlength="4000" required></textarea>
+                    <div class="chat-goal-actions">
+                        <button type="button" class="chat-icon-button" data-chat-goal-back>Voltar</button>
+                        <button type="submit" class="chat-new-button" data-chat-goal-save>Definir meta</button>
+                    </div>
+                </form>
+                <div data-chat-goal-confirm hidden>
+                    <p data-chat-goal-confirm-label></p>
+                    <p class="chat-goal-objective" data-chat-goal-confirm-objective hidden></p>
+                    <div class="chat-goal-actions">
+                        <button type="button" class="chat-icon-button" data-chat-goal-confirm-back>Voltar</button>
+                        <button type="button" class="chat-new-button" data-chat-goal-confirm-submit>Confirmar</button>
+                    </div>
+                </div>
+            </section>
             <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
         </div>
         <div class="chat-drop-overlay chat-conversation-drop-overlay" data-chat-drop-overlay aria-hidden="true" hidden><?= $chatIcon('upload') ?><span>Solte para anexar à conversa</span></div>

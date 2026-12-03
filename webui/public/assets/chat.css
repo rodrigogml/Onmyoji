@@ -1291,6 +1291,116 @@ a.chat-file-card {
     min-height: 2.35rem;
 }
 
+.chat-composer-popup {
+    z-index: 4;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.7rem;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 0.5rem 1.6rem #060b15b3;
+}
+
+.chat-skill-suggestions {
+    position: absolute;
+    inset: auto 0 calc(100% + 0.35rem);
+    max-height: min(15rem, 34dvh);
+    padding: 0.35rem;
+}
+
+.chat-skill-suggestions [role='option'] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.1rem 0.5rem;
+    padding: 0.45rem 0.55rem;
+    border-radius: 0.35rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.chat-skill-suggestions [role='option']:is(:hover, [aria-selected='true']) {
+    background: var(--gold-deep);
+    color: var(--gold);
+}
+
+.chat-skill-scope, .chat-skill-suggestions [role='option'] p {
+    color: var(--muted);
+    font-size: 0.82rem;
+}
+
+.chat-skill-suggestions [role='option'] p {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.chat-goal-panel {
+    position: fixed;
+    inset: auto;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0.7rem;
+}
+
+.chat-goal-panel > header, .chat-goal-status, .chat-goal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+}
+
+.chat-goal-panel > header > h2 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.chat-goal-status {
+    flex-wrap: wrap;
+    color: var(--gold);
+    font-size: 0.84rem;
+}
+
+.chat-goal-status span {
+    color: var(--muted);
+}
+
+.chat-goal-objective {
+    margin: 0.45rem 0 0.7rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.chat-goal-panel label {
+    display: block;
+    margin-block: 0.35rem;
+    color: var(--muted);
+    font-size: 0.82rem;
+}
+
+.chat-goal-panel textarea {
+    display: block;
+    width: 100%;
+    min-height: 4rem;
+    max-height: 28dvh;
+    padding: 0.45rem;
+    resize: vertical;
+    border: 1px solid var(--border);
+    border-radius: 0.45rem;
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+}
+
+.chat-goal-actions {
+    flex-wrap: wrap;
+    justify-content: end;
+    margin-top: 0.55rem;
+}
+
+.chat-goal-actions .chat-icon-button {
+    padding-inline: 0.6rem;
+}
+
 .chat-draft-files {
     margin: 0;
     padding: 0;
@@ -1806,6 +1916,16 @@ a.chat-file-card {
 
     .chat-composer textarea {
         padding-inline: 0.25rem;
+    }
+}
+
+@media (max-width: 360px) {
+    [data-chat-live] .chat-compose-tools {
+        gap: 0.3rem;
+    }
+
+    [data-chat-live] .chat-compose-tools .chat-icon-button {
+        min-width: 2rem;
     }
 }
 .chat-model-change {
