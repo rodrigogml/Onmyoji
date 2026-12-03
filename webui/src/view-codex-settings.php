@@ -16,7 +16,7 @@ $renderContentPanel('codex-executable', 'terminal', 'Configuração do executáv
         </div>
     </dl>
     <div class="form-fields codex-settings-fields">
-        <label class="codex-settings-field">
+        <label class="form-field">
             <span>Executáveis disponíveis</span>
             <select data-codex-executables disabled>
                 <option value="<?= $escape($instance['executable']) ?>"><?= $escape($instance['executable'] ?: 'Consultando executável configurado…') ?></option>
@@ -101,13 +101,13 @@ $renderContentPanel('codex-defaults', 'sliders', 'Padrões para novas conversas'
     ?>
     <form data-codex-defaults>
         <div class="form-fields codex-settings-fields codex-defaults-fields">
-            <label class="codex-settings-field">
+            <label class="form-field">
                 <span>Modelo padrão</span>
                 <select name="model" disabled>
                     <option value="">Padrão do Codex CLI</option>
                 </select>
             </label>
-            <label class="codex-settings-field">
+            <label class="form-field">
                 <span>Esforço de raciocínio padrão</span>
                 <select name="reasoning_effort" disabled>
                     <option value="">Padrão do modelo</option>

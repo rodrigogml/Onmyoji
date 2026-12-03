@@ -45,6 +45,19 @@ $renderPanelHeading = static function (
     <?php
 };
 
+/** @param array<string, string|null> $data Nomes de atributos sem o prefixo data-. */
+$renderDataAttributes = static function (array $data) use ($escape): void {
+    foreach ($data as $name => $value) {
+        if (!preg_match('/\A[a-z][a-z0-9-]*\z/', (string) $name)) {
+            continue;
+        }
+        echo ' data-' . $name;
+        if ($value !== null) {
+            echo '="' . $escape($value) . '"';
+        }
+    }
+};
+
 /** O corpo do painel é renderizado pela tela. Um fragmento usa o próprio ID do painel. */
 $renderContentPanel = static function (
     string $id,
@@ -55,15 +68,57 @@ $renderContentPanel = static function (
     string $classes = '',
     ?string $headingId = null,
     bool $fragment = false,
-) use ($escape, $renderPanelHeading): void {
+    array $data = [],
+) use ($escape, $renderPanelHeading, $renderDataAttributes): void {
     $headingId ??= $id . '-title';
     $classes = trim('panel content-panel ' . $classes);
+    if ($fragment) {
+        $data = ['portal-fragment' => $id] + $data;
+    }
     ?>
     <section class="<?= $escape($classes) ?>" id="<?= $escape($id) ?>" aria-labelledby="<?= $escape($headingId) ?>"
-             <?php if ($fragment) : ?>data-portal-fragment="<?= $escape($id) ?>"<?php endif; ?>>
+             <?php $renderDataAttributes($data); ?>>
         <?php $renderPanelHeading($headingId, $iconName, $title, $shortcut); ?>
         <?php $renderBody(); ?>
     </section>
+    <?php
+};
+
+/**
+ * Renderiza o cabeçalho compartilhado e delega as linhas à tela.
+ *
+ * @param list<string> $headings
+ * @param array<string, ?string> $data
+ */
+$renderDataTable = static function (
+    array $headings,
+    callable $renderRows,
+    ?string $caption = null,
+    ?string $headingId = null,
+    string $classes = '',
+    string $frameClasses = '',
+    array $data = [],
+) use ($escape, $renderDataAttributes): void {
+    ?>
+    <div class="<?= $escape(trim('data-table-frame ' . $frameClasses)) ?>">
+        <table class="<?= $escape(trim('data-table ' . $classes)) ?>"
+               <?php if ($headingId !== null) : ?>aria-labelledby="<?= $escape($headingId) ?>"<?php endif; ?>
+               <?php $renderDataAttributes($data); ?>>
+            <?php if ($caption !== null) : ?>
+                <caption><?= $escape($caption) ?></caption>
+            <?php endif; ?>
+            <thead>
+                <tr>
+                    <?php foreach ($headings as $heading) : ?>
+                        <th scope="col"><?= $escape($heading) ?></th>
+                    <?php endforeach; ?>
+                </tr>
+            </thead>
+            <tbody>
+                <?php $renderRows(); ?>
+            </tbody>
+        </table>
+    </div>
     <?php
 };
 
@@ -77,25 +132,22 @@ $renderCatalogTable = static function (
     string $identifierTitle,
     array $rows,
     callable $renderActions,
-) use ($escape): void {
+) use ($escape, $renderDataTable): void {
     if ($rows === []) {
         return;
     }
-    ?>
-    <div class="catalog-table-frame">
-        <table class="catalog-table" aria-labelledby="<?= $escape($headingId) ?>">
-            <thead>
-                <tr><th scope="col"><?= $escape($identifierTitle) ?></th><th scope="col">Ações</th></tr>
-            </thead>
-            <tbody>
-                <?php foreach ($rows as $row) : ?>
-                    <tr id="<?= $escape($row['id']) ?>">
-                        <th scope="row"><?= $escape($row['label']) ?></th>
-                        <td><div class="catalog-row-actions"><?php $renderActions($row); ?></div></td>
-                    </tr>
-                <?php endforeach; ?>
-            </tbody>
-        </table>
-    </div>
-    <?php
+    $renderDataTable(
+        [$identifierTitle, 'Ações'],
+        static function () use ($rows, $renderActions, $escape): void { ?>
+            <?php foreach ($rows as $row) : ?>
+                <tr id="<?= $escape($row['id']) ?>">
+                    <th scope="row"><?= $escape($row['label']) ?></th>
+                    <td><div class="catalog-row-actions"><?php $renderActions($row); ?></div></td>
+                </tr>
+            <?php endforeach; ?>
+        <?php },
+        headingId: $headingId,
+        classes: 'catalog-table',
+        frameClasses: 'catalog-table-frame',
+    );
 };

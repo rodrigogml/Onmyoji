@@ -30,7 +30,7 @@ Os componentes de `webui/src/view-components.php` estão disponíveis nas telas 
 - `$renderPageHeader($icon, $title)` renderiza o cabeçalho da página com ícone e título `h1`. Use uma vez por tela.
 - `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores.
 - `$renderContentPanel($id, $icon, $title, $renderBody, $shortcut = null)` renderiza a superfície completa, o cabeçalho e a linha única de 2 px abaixo do título. A tela informa um ID estável e injeta o conteúdo com `$renderBody`, uma função sem argumentos. O atalho opcional recebe `section` com a seção interna e `label` com o nome acessível. Agrupe os painéis em `.workspace-panels` para usar o espaçamento compartilhado.
-- Use os argumentos nomeados `classes` para acrescentar classes de composição, `headingId` para preservar um ID de título existente e `fragment: true` para usar o ID do painel em `data-portal-fragment`. Por padrão, o ID do título recebe o sufixo `-title`.
+- Use os argumentos nomeados `classes` para acrescentar classes de composição, `headingId` para preservar um ID de título existente e `fragment: true` para usar o ID do painel em `data-portal-fragment`. Por padrão, o ID do título recebe o sufixo `-title`. Para integrar um comportamento do portal, passe os atributos `data-*` em `data` com os nomes sem o prefixo, como `data: ['update-guide' => $stage]`.
 
 Os componentes escapam os títulos, o valor textual e os atributos do atalho. No corpo do painel, use `$escape()` para dados dinâmicos. O corpo pode incluir listas, controles, formulários ou estados de carregamento.
 
@@ -54,15 +54,15 @@ $renderContentPanel(
 
 ### Adoção nas telas existentes
 
-1. Use a **Visão geral**, o **Codex CLI** e o **Cloudflare** como referências para os painéis compartilhados. A **Visão geral** exemplifica o atalho e o **Cloudflare** exemplifica painéis atualizados por fragmentos.
-2. Aplique os componentes a **Daemon** e **Atualização do sistema**, mantendo os destinos, estados e ações de cada tela.
+1. Use **Visão geral**, **Codex CLI**, **Cloudflare** e **Atualização do sistema** como referências. A **Visão geral** exemplifica o atalho, o **Cloudflare** exemplifica painéis atualizados por fragmentos e **Atualização do sistema** combina dois indicadores de versão com detalhes e ações.
+2. Aplique os componentes à tela **Daemon**, mantendo seus destinos, estados e ações.
 3. Migre **KeePass** e **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
 
 Em cada migração, verifique a renderização em 320 px e em desktop, a ordem das ações por teclado, o destino e o nome acessível do atalho e a atualização no lugar dos fragmentos. Exercite também o painel com o atalho desativado.
 
 ### Próximos componentes a revisar
 
-1. **Campos e dependências.** Compare rótulos, seletores, textos de ajuda e estados desabilitados no Codex CLI, Cloudflare e KeePass. Use a relação entre modelo e esforço como exemplo de habilitação dependente.
+1. **Campos e dependências.** Compare textos de ajuda e grupos de opções no Codex CLI, Cloudflare e KeePass. Use a relação entre modelo e esforço como exemplo de habilitação dependente.
 2. **Composição de formulários.** Compare o agrupamento dos campos, a quebra em telas estreitas e a relação entre o formulário e seu rodapé.
 3. **Listas de detalhes.** Compare a apresentação de rótulos e valores, caminhos longos e estados como **Não configurado** e **Indisponível** em **Estado atual** e na configuração do executável.
 4. **Feedback no painel.** Compare a apresentação de carregamento, lista vazia, erro e sucesso nos fluxos de busca e consulta.
@@ -82,6 +82,7 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 
 ## Campos e formulários
 
+- Use `form-field` nos rótulos que envolvem um seletor ou um campo de texto. O CSS compartilhado define a tipografia, a distância entre rótulo e controle e a aparência do controle. Veja os seletores do **Codex CLI** e as mensagens de commit e merge em **Atualização do sistema**.
 - Use `disabled` nos campos que a pessoa não pode editar. Isso inclui valores derivados automaticamente e campos que dependem de uma validação anterior. Habilite o controle assim que a edição ficar disponível.
 - Mantenha as dependências na ordem em que serão usadas. Deixe a ação de validação junto aos dados que ela verifica e habilite a próxima etapa após a confirmação do servidor.
 - Campos desabilitados ficam fora da submissão. O servidor deve recuperar valores protegidos da configuração ou do cofre. Para indicar que uma credencial já existe, use uma máscara fixa em um campo desabilitado, com o valor real mantido no servidor.
@@ -93,7 +94,7 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 - Use o atributo nativo `disabled` enquanto a ação depender de um requisito ainda pendente. O botão mantém suas dimensões e apresenta fundo neutro e texto atenuado. Habilite-o assim que a ação estiver disponível.
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
-Ao migrar **Cloudflare** e **Atualização do sistema**, revise as classes locais de botões auxiliares, como `cloudflare-secondary-button` e `update-guide-secondary`, para adotar `secondary-button`.
+Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal **Atualizar Shikigami**, no mesmo rodapé. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
 
 ### Botão em execução
 
@@ -127,6 +128,8 @@ Enquanto o botão sinaliza que a ação está em execução, o painel pode anunc
 - Use `detail-list detail-list-plain` para listas tabulares de rótulos e valores. Alinhamento e espaçamento vertical compacto distinguem os itens, como em **Estado atual** e **Configuração do executável** do Codex CLI.
 
 ## Cadastros e listagens
+
+Use `$renderDataTable($headings, $renderRows, caption: $caption)` para uma tabela de leitura, como a revisão de alterações locais. O template fornece a estrutura, os títulos de coluna e o estilo do cabeçalho. O corpo informa as linhas e usa `th scope="row"` no identificador. Informe `caption` para apresentar o nome da tabela ou `headingId` para associá-la a um título visível do painel. Use quebra de linha para caminhos longos.
 
 Use **Contas** e **Zonas** do Cloudflare como referência para tabelas de cadastro. O template `$renderCatalogTable($headingId, $identifierTitle, $rows, $renderActions)` recebe o ID do título do painel, o título da primeira coluna, as linhas com `id` e `label` e a função que renderiza as ações de cada linha.
 

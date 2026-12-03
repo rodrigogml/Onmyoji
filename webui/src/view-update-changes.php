@@ -14,13 +14,9 @@ $updateChangeLabel = static fn (string $flag): string => match ($flag) {
     '', ' ' => '—',
     default => $flag,
 };
-?>
-<table data-update-local-changes class="update-local-changes">
-    <caption>Alterações encontradas pelo Git</caption>
-    <thead>
-        <tr><th scope="col">Caminho</th><th scope="col">Preparado</th><th scope="col">Diretório de trabalho</th></tr>
-    </thead>
-    <tbody>
+$renderDataTable(
+    ['Caminho', 'Preparado', 'Diretório de trabalho'],
+    static function () use ($update, $updateChangeLabel, $escape): void { ?>
         <?php foreach ($update['localChanges'] as $change) : ?>
             <tr data-update-local-path>
                 <th scope="row">
@@ -33,5 +29,8 @@ $updateChangeLabel = static fn (string $flag): string => match ($flag) {
                 <td><?= $escape($updateChangeLabel($change['untracked'] ? '?' : $change['unstaged'])) ?></td>
             </tr>
         <?php endforeach; ?>
-    </tbody>
-</table>
+    <?php },
+    caption: 'Alterações encontradas pelo Git',
+    classes: 'update-local-changes',
+    data: ['update-local-changes' => null],
+);

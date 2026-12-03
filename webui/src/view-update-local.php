@@ -17,11 +17,10 @@ $pendingPublishRevision = in_array($guideStage, ['publish', 'busy'], true) ? '' 
 $canPublish = $publishRevision !== '' && $publishBlocked === ''
     && $originRemote !== '' && $originBranch !== '';
 ?>
-<section class="panel settings-form" aria-labelledby="<?= $escape($updateDialogId . '-card-title') ?>">
-    <header class="panel-header">
-        <?= $icon('git') ?>
-        <h2 id="<?= $escape($updateDialogId . '-card-title') ?>"><?= $escape($form['title']) ?></h2>
-    </header>
+<?php $renderContentPanel('update-local-changes-panel', 'git', $form['title'], static function () use (
+    $localChangesUnavailable, $localChangeCount, $pendingPublishRevision, $updateDialogId, $hasChanges, $form,
+    $sectionUrl, $csrf, $escape
+): void { ?>
     <div class="form-fields">
         <span data-update-local-count>
             <?= $localChangesUnavailable ? 'Não foi possível contar os arquivos locais.' : 'Arquivos com alterações locais: ' . $escape($localChangeCount) ?>
@@ -31,7 +30,8 @@ $canPublish = $publishRevision !== '' && $publishBlocked === ''
         <?php endif; ?>
     </div>
     <footer class="form-footer">
-        <button class="primary-button update-local-review-trigger" id="<?= $escape($updateDialogId . '-trigger') ?>" type="button"
+        <button class="primary-button<?= $pendingPublishRevision !== '' ? ' secondary-button' : '' ?>"
+                id="<?= $escape($updateDialogId . '-trigger') ?>" type="button"
             <?php if ($hasChanges) : ?>
                 data-portal-show-dialog="<?= $escape($updateDialogId) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($updateDialogId) ?>"
             <?php else : ?>
@@ -44,11 +44,14 @@ $canPublish = $publishRevision !== '' && $publishBlocked === ''
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="revision" value="<?= $escape($pendingPublishRevision) ?>">
                 <input type="hidden" name="action" value="update:retry-push">
-                <button class="primary-button" type="submit" aria-describedby="update-push-retry-note">Tentar push novamente</button>
+                <button class="primary-button" type="submit" id="update-local-retry-push-submit"
+                        data-portal-busy-button="keep-label" aria-describedby="update-push-retry-note">
+                    <span data-portal-busy-label aria-hidden="true"></span>Tentar push novamente
+                </button>
             </form>
         <?php endif; ?>
     </footer>
-</section>
+<?php }, headingId: $updateDialogId . '-card-title'); ?>
 
 <?php if (!$hasChanges) {
     return;
@@ -56,10 +59,7 @@ $canPublish = $publishRevision !== '' && $publishBlocked === ''
 
 <dialog id="<?= $escape($updateDialogId) ?>" data-portal-dialog data-update-local-dialog
         aria-labelledby="<?= $escape($updateDialogId . '-title') ?>">
-    <header class="panel-header">
-        <?= $icon('git') ?>
-        <h2 id="<?= $escape($updateDialogId . '-title') ?>">Revisar alterações locais</h2>
-    </header>
+    <?php $renderPanelHeading($updateDialogId . '-title', 'git', 'Revisar alterações locais'); ?>
     <div class="portal-dialog-body">
         <?php if ($canPublish) : ?>
         <form class="form-fields update-local-form" id="<?= $escape($updateControlsId) ?>" method="post"
@@ -77,9 +77,9 @@ $canPublish = $publishRevision !== '' && $publishBlocked === ''
                     <p class="update-local-requirements">Destino do push <strong><?= $escape($originRemote) ?></strong> · branch <code><?= $escape($originBranch) ?></code></p>
                     <p class="update-local-requirements">O push também envia commits locais anteriores que ainda estão ausentes no destino.</p>
                 </div>
-                <label class="update-local-publish-message">
+                <label class="form-field">
                     <span>Mensagem do commit</span>
-                    <input name="commit_message" maxlength="240" aria-describedby="update-local-publish-destination"
+                    <input type="text" name="commit_message" maxlength="240" aria-describedby="update-local-publish-destination"
                            placeholder="<?= $escape($update['defaultCommitMessage'] ?? 'Configurações do Shikigami') ?>">
                 </label>
             <?php else : ?>
@@ -92,9 +92,12 @@ $canPublish = $publishRevision !== '' && $publishBlocked === ''
         <?php endif; ?>
     </div>
     <footer class="form-footer">
-        <button class="primary-button update-local-cancel" type="button" data-portal-close-dialog autofocus>Fechar</button>
+        <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Fechar</button>
         <?php if ($canPublish) : ?>
-            <button class="primary-button" type="submit" form="<?= $escape($updateControlsId) ?>">Commit e push</button>
+            <button class="primary-button" type="submit" form="<?= $escape($updateControlsId) ?>" id="update-local-publish-submit"
+                    data-portal-busy-button="keep-label">
+                <span data-portal-busy-label aria-hidden="true"></span>Commit e push
+            </button>
         <?php endif; ?>
     </footer>
 </dialog>

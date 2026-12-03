@@ -23,16 +23,17 @@ $guideActions = $guideCanRun ? ($updateGuide['actions'] ?? []) : [];
 if ($guideCanRun && $guideActions === [] && $guideControl !== null) {
     $guideActions = [$guideControl + ['revision' => $guideRevision]];
 }
+if ($guideStage === 'recovery') {
+    $guideActions = array_reverse($guideActions);
+}
 if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? null, ['success', 'error'], true)) {
     $kind = $guideJob['status'] === 'success' ? 'success' : (($guideJob['kind'] ?? '') === 'cancelled' ? 'warning' : 'error');
     renderPortalMessage($kind, $guideJob['message'], 'update:job:' . $guideJob['id']);
 }
 ?>
-<section class="panel settings-form" aria-labelledby="update-guide-title" data-update-guide="<?= $escape($guideStage) ?>">
-    <header class="panel-header">
-        <?= $icon('git') ?>
-        <h2 id="update-guide-title"><?= $escape($updateGuide['title'] ?? 'Atualização do sistema') ?></h2>
-    </header>
+<?php $renderContentPanel('update-guide', 'git', $updateGuide['title'] ?? 'Atualização do sistema', static function () use (
+    $guideBusy, $guideMessage, $updateGuide, $guideJob, $guideDialog, $sectionUrl, $csrf, $escape
+): void { ?>
     <?php if (!$guideBusy) : ?>
         <div class="form-fields update-guide-state">
             <p class="update-local-requirements" role="status" data-update-guide-message><?= $escape($guideMessage) ?></p>
@@ -46,13 +47,13 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
             <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
             <input type="hidden" name="revision" value="">
             <input type="hidden" name="action" value="update:refresh">
-            <button class="primary-button update-guide-secondary" type="submit" id="update-refresh-button"
+            <button class="primary-button secondary-button" type="submit" id="update-refresh-button"
                     data-portal-busy-button<?= $guideBusy ? ' disabled' : '' ?>>
                 <span>Consultar upstream</span>
                 <span data-portal-busy-label>Verificando…</span>
             </button>
         </form>
-        <button class="primary-button update-local-review-trigger" id="update-guide-trigger" type="button"
+        <button class="primary-button" id="update-guide-trigger" type="button"
                 <?php if (isset($guideJob['status'])) : ?>data-update-job="<?= $escape($guideJob['status']) ?>"<?php endif; ?>
                 <?php if (!$guideBusy && ($updateGuide['canOpen'] ?? false)) : ?>
                     data-portal-show-dialog="<?= $escape($guideDialog) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($guideDialog) ?>"
@@ -66,7 +67,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
         ><?php if ($guideBusy) : ?><span>Atualizar Shikigami</span>
             <span data-portal-busy-label role="status"><?= $escape($guideMessage) ?></span><?php else : ?>Atualizar Shikigami<?php endif; ?></button>
     </footer>
-</section>
+<?php }, data: ['update-guide' => $guideStage]); ?>
 
 <?php if ($guideBusy) {
     return;
@@ -74,10 +75,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
 
 <dialog id="<?= $escape($guideDialog) ?>" data-portal-dialog data-update-local-dialog data-update-guide-dialog
         data-update-guide-stage="<?= $escape($guideStage) ?>" aria-labelledby="update-guide-dialog-title">
-    <header class="panel-header">
-        <?= $icon('git') ?>
-        <h2 id="update-guide-dialog-title"><?= $escape($guideDialogTitle) ?></h2>
-    </header>
+    <?php $renderPanelHeading('update-guide-dialog-title', 'git', $guideDialogTitle); ?>
     <div class="portal-dialog-body">
         <div class="form-fields update-guide-state">
             <p class="update-local-requirements" data-update-guide-message><?= $escape($guideDialogMessage) ?></p>
@@ -126,16 +124,17 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
                             <input type="radio" name="preservation" value="stash"<?= $guideCanPublish ? '' : ' checked' ?>>
                             <span><strong>Stash</strong><small>Guarda as alterações para reaplicar depois de incorporar a atualização.</small></span>
                         </label>
-                        <label class="update-local-commit-message">
+                        <label class="form-field update-local-commit-message">
                             <span>Mensagem do commit</span>
-                            <input name="commit_message" maxlength="240"
+                            <input type="text" name="commit_message" maxlength="240"
                                    placeholder="<?= $escape($updateGuide['commitMessage'] ?? 'Configurações do Shikigami') ?>">
                         </label>
                     </fieldset>
                 <?php elseif ($guideStage === 'merge') : ?>
-                    <label class="update-local-publish-message">
+                    <label class="form-field">
                         <span>Mensagem do merge</span>
-                        <input name="merge_message" maxlength="240" value="<?= $escape($updateGuide['mergeMessage'] ?? WEBUI_UPDATE_MERGE_MESSAGE) ?>">
+                        <input type="text" name="merge_message" maxlength="240"
+                               value="<?= $escape($updateGuide['mergeMessage'] ?? WEBUI_UPDATE_MERGE_MESSAGE) ?>">
                     </label>
                 <?php endif; ?>
                 <?php if (isset($guideAction['description'])) : ?>
@@ -145,16 +144,22 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
         <?php endforeach; ?>
     </div>
     <footer class="form-footer">
-        <button class="primary-button update-local-cancel" type="button" data-portal-close-dialog autofocus><?= $guideStage === 'restart' ? 'Adiar' : 'Fechar' ?></button>
+        <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus><?= $guideStage === 'restart' ? 'Adiar' : 'Fechar' ?></button>
         <?php foreach ($guideActions as $guideAction) : ?>
-            <?php $startsJob = in_array($guideAction['id'], ['update:apply', 'update:resume'], true); ?>
-            <button class="primary-button" type="submit" form="<?= $escape('form-' . $guideAction['id'] . '-controls') ?>"
-                    <?php if ($startsJob) : ?>id="update-guide-submit" data-portal-busy-button<?php endif; ?>>
+            <?php
+            $actionId = $guideAction['id'];
+            $startsJob = in_array($actionId, ['update:apply', 'update:resume'], true);
+            $keepsBackup = $actionId === 'update:keep-backup' && count($guideActions) > 1;
+            $buttonId = $startsJob ? 'update-guide-submit' : 'update-guide-submit-' . str_replace(':', '-', $actionId);
+            ?>
+            <button class="primary-button<?= $keepsBackup ? ' secondary-button' : '' ?>" type="submit"
+                    form="<?= $escape('form-' . $actionId . '-controls') ?>" id="<?= $escape($buttonId) ?>"
+                    <?= $startsJob ? 'data-portal-busy-button' : 'data-portal-busy-button="keep-label"' ?>>
                 <?php if ($startsJob) : ?>
                     <span><?= $escape($guideAction['label']) ?></span>
                     <span data-portal-busy-label><?= $escape(WEBUI_UPDATE_JOB_STEPS['queued']) ?></span>
                 <?php else : ?>
-                    <?= $escape($guideAction['label']) ?>
+                    <span data-portal-busy-label aria-hidden="true"></span><?= $escape($guideAction['label']) ?>
                 <?php endif; ?>
             </button>
         <?php endforeach; ?>

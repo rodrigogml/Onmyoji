@@ -1247,43 +1247,108 @@ UPDATE_GUIDE_CHECK = r"""
         document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
         document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')`,
         'A versão corrente não deixou a consulta disponível.');
-    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
-    const controls = await evaluate(`(() => {
-        const card = document.querySelector('${guide}');
-        const left = document.querySelector('${refresh}');
-        const right = document.querySelector('${trigger}');
-        const a = left.getBoundingClientRect(), b = right.getBoundingClientRect();
-        const footer = left.closest('footer');
-        return {sameFooter: card.contains(right) && footer === right.closest('footer'), left: a.toJSON(),
-            right: b.toJSON(), footer: footer.getBoundingClientRect().toJSON(), label: right.textContent.trim(),
-            hasUac: card.textContent.includes('UAC')};
+    await evaluate(`(() => {
+        const view = document.querySelector('#portal-view[data-portal-view="git"]');
+        const heading = view.querySelector('.page-header');
+        const indicators = view.querySelectorAll('.summary-grid > .kpi-card');
+        if (heading?.querySelector('h1')?.textContent.trim() !== 'Atualização do sistema'
+            || !heading.querySelector(':scope > svg') || indicators.length !== 2
+            || ![...indicators].every(card => card.querySelector('dt > svg') && card.querySelector('dd').textContent.trim())) {
+            throw Error('A atualização precisa usar o cabeçalho e os indicadores compartilhados.');
+        }
+        const panels = [...view.querySelectorAll('.workspace-panels > .content-panel')];
+        if (panels.map(panel => panel.id).join(',') !== 'details,update-guide,update-local-changes-panel') {
+            throw Error('Estado atual, atualização e alterações locais precisam usar o painel compartilhado.');
+        }
+        for (const panel of panels) {
+            const header = panel.querySelector(':scope > .panel-header');
+            if (!header?.querySelector('h2') || header.querySelector('h2').id !== panel.getAttribute('aria-labelledby')
+                || getComputedStyle(header).borderBlockEndWidth !== '2px'
+                || Math.abs(header.getBoundingClientRect().width - panel.clientWidth) > 1) {
+                throw Error('O cabeçalho precisa identificar o painel e marcar sua largura interna: ' + panel.id);
+            }
+        }
+        const rows = view.querySelectorAll('#details > .detail-list-plain > .detail-row');
+        if (rows.length < 2 || [...rows].some(row => getComputedStyle(row).borderBlockStartWidth !== '0px')) {
+            throw Error('Os dados do estado atual precisam aparecer em linhas compactas sem divisórias.');
+        }
     })()`);
-    if (!controls.sameFooter || controls.left.right > controls.right.left || controls.left.left < controls.footer.left
-        || controls.right.right > controls.footer.right || controls.label !== 'Atualizar Shikigami' || controls.hasUac) {
-        throw new Error('Os controles devem conservar os lados do mesmo cartão: ' + JSON.stringify(controls));
+    for (const width of [1024, 360, 320]) {
+        await command('Emulation.setDeviceMetricsOverride', {width, height: 640, deviceScaleFactor: 1, mobile: false});
+        const controls = await evaluate(`(() => {
+            const card = document.querySelector('${guide}');
+            const left = document.querySelector('${refresh}');
+            const right = document.querySelector('${trigger}');
+            const footer = left.closest('.form-footer');
+            return {sameFooter: card.contains(right) && footer === right.closest('.form-footer'),
+                secondary: left.matches('.primary-button.secondary-button'),
+                primary: right.matches('.primary-button:not(.secondary-button)'),
+                left: left.getBoundingClientRect().toJSON(), right: right.getBoundingClientRect().toJSON(),
+                footer: footer.getBoundingClientRect().toJSON(),
+                divider: getComputedStyle(footer).borderBlockStartWidth,
+                fitsViewport: document.documentElement.scrollWidth <= innerWidth,
+                label: right.textContent.trim(), hasUac: card.textContent.includes('UAC')};
+        })()`);
+        const insideFooter = [controls.left, controls.right].every(button =>
+            button.left >= controls.footer.left && button.right <= controls.footer.right);
+        const ordered = controls.left.right <= controls.right.left
+            || (width === 320 && controls.left.bottom <= controls.right.top);
+        if (!controls.sameFooter || !insideFooter || !ordered || !controls.fitsViewport || !controls.secondary
+            || !controls.primary || controls.divider !== '0px' || controls.label !== 'Atualizar Shikigami' || controls.hasUac) {
+            throw new Error('Os controles devem conservar a ordem e o estilo do painel a ' + width + 'px: ' + JSON.stringify(controls));
+        }
     }
     await command('Emulation.clearDeviceMetricsOverride');
 
-    await evaluate(`document.querySelector('${refresh}').click()`);
+    if (!await evaluate(`(() => {
+        const button = document.querySelector('${refresh}');
+        button.click();
+        const label = button.querySelector('[data-portal-busy-label]');
+        return button.matches(':disabled[data-portal-busy].secondary-button')
+            && button.form.matches('[aria-busy="true"]')
+            && label.textContent.trim() === 'Verificando…' && getComputedStyle(label).visibility === 'visible'
+            && getComputedStyle(label, '::before').borderTopStyle === 'solid';
+    })()`)) throw Error('Consultar upstream deve mostrar o carregamento no próprio botão secundário.');
     await waitFor(`document.querySelector('${guide}[data-update-guide=local]') &&
-        document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled')`,
+        document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled:not([data-portal-busy])')`,
         'A consulta não liberou a atualização no próprio cartão.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
     await evaluate(`document.querySelector('#update-local-changes-review-trigger').click()`);
     await waitFor("document.querySelector('#update-local-changes-review[open] [data-update-local-path]')",
         'A revisão de alterações locais não permaneceu independente.');
+    const checkReviewDialog = async selector => {
+        if (!await evaluate(`(() => {
+            const modal = document.querySelector(${JSON.stringify(selector)});
+            const body = modal.querySelector('.portal-dialog-body');
+            const frame = body.querySelector('.data-table-frame');
+            const table = frame?.querySelector('table.data-table[data-update-local-changes]');
+            const close = modal.querySelector('[data-portal-close-dialog].secondary-button');
+            const bounds = modal.getBoundingClientRect();
+            return modal.matches(':modal') && modal.querySelector('h2')?.id === modal.getAttribute('aria-labelledby')
+                && close === document.activeElement && table?.caption?.textContent.trim() === 'Alterações encontradas pelo Git'
+                && table.querySelector('tbody th[scope="row"] code')?.textContent === 'notas.txt'
+                && bounds.left >= 0 && bounds.right <= innerWidth && body.scrollWidth <= body.clientWidth + 1;
+        })()`)) throw Error('A revisão deve usar o diálogo e a tabela compartilhados dentro da largura da tela.');
+    };
+    await checkReviewDialog('#update-local-changes-review[open]');
     await evaluate("document.querySelector('#update-local-changes-review [data-portal-close-dialog]').click()");
 
     await evaluate(`document.querySelector('${trigger}').click()`);
     await waitFor(`document.querySelector('${dialog}[data-update-guide-stage=local] input[value=stash]:checked') &&
         document.querySelector('${dialog} [data-update-local-path] code')?.textContent === 'notas.txt'`,
         'O assistente não abriu a escolha de preservação.');
-    await evaluate(`(() => {
+    await checkReviewDialog(dialog);
+    if (!await evaluate(`(() => {
         const wizard = document.querySelector('${dialog}');
         const form = wizard.querySelector('form');
         form.querySelector('input[value=commit]').click();
+        if (!form.elements.commit_message.closest('.form-field') || form.elements.commit_message.offsetWidth === 0) return false;
         form.elements.commit_message.value = 'Preserva notas da instância';
-        wizard.querySelector('button[type=submit]').click();
-    })()`);
+        const button = wizard.querySelector('button[type=submit]');
+        button.click();
+        return button.matches(':disabled[data-portal-busy][data-portal-busy-button="keep-label"]')
+            && form.matches('[aria-busy="true"]') && button.innerText.trim() === 'Preservar alterações';
+    })()`)) throw Error('A preservação deve usar o campo compartilhado e indicar a operação no botão.');
     await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] input[name=merge_message]')`,
         'A preservação não avançou para a confirmação do merge.');
     const currentMergeMessage = await evaluate(`document.querySelector('${dialog} input[name=merge_message]').value`);
@@ -1303,7 +1368,7 @@ UPDATE_GUIDE_CHECK = r"""
         wizard.querySelector('button[type=submit]').click();
     })()`);
     for (const [step, label] of [['fetch', 'Consultando upstream…'], ['merge', 'Integrando upstream…']]) {
-        await waitForGuide(`document.querySelector('${trigger}:disabled[aria-busy="true"][data-update-step="${step}"] [data-portal-busy-label]')?.innerText === '${label}' &&
+        await waitForGuide(`document.querySelector('${trigger}:disabled[aria-busy="true"][data-portal-busy][data-update-step="${step}"] [data-portal-busy-label]')?.innerText === '${label}' &&
             !document.querySelector('${dialog}') && document.querySelector('${refresh}:disabled')`,
             'O botão não mostrou a etapa real: ' + step);
     }
@@ -1334,7 +1399,12 @@ UPDATE_REVIEW_ERROR_CHECK = r"""
     })()`);
     const {writeFile} = await import('node:fs/promises');
     await writeFile('instance/alteracao-concorrente.txt', 'Nova alteração depois da revisão.\n', 'utf8');
-    await evaluate(`document.querySelector('${review} button[type=submit]').click()`);
+    if (!await evaluate(`(() => {
+        const button = document.querySelector('${review} button[type=submit]');
+        button.click();
+        return button.matches(':disabled[data-portal-busy][data-portal-busy-button="keep-label"]')
+            && button.form.matches('[aria-busy="true"]') && button.innerText.trim() === 'Commit e push';
+    })()`)) throw Error('A publicação deve indicar a operação no botão de confirmação.');
     await waitFor(`(() => {
         const dialog = document.querySelector('${review}[open]');
         const form = dialog?.querySelector('form');

@@ -6,7 +6,7 @@
     display: none;
 }
 
-:is(.catalog-table, .cloudflare-catalog-table) {
+:is(.data-table, .catalog-table, .cloudflare-catalog-table) {
     width: 100%;
     border-collapse: collapse;
     text-align: start;
@@ -17,7 +17,7 @@
     border-block-start: 1px solid var(--border);
 }
 
-:is(.catalog-table, .cloudflare-catalog-table) thead {
+:is(.data-table, .catalog-table, .cloudflare-catalog-table) thead {
     color: var(--muted);
     font-size: 0.875rem;
 }
@@ -31,7 +31,7 @@
     white-space: nowrap;
 }
 
-:is(.catalog-table, .cloudflare-catalog-table) tbody th {
+:is(.data-table, .catalog-table, .cloudflare-catalog-table) tbody th {
     overflow-wrap: anywhere;
     font-weight: 620;
 }
@@ -65,17 +65,17 @@
     border-block-start: 0;
 }
 
-.catalog-table-frame {
+.data-table-frame {
     margin-block-start: 0.65rem;
     padding-inline: clamp(0.25rem, 0.55vw, 0.5rem);
 }
 
-.catalog-table-frame > .catalog-table {
+.data-table {
     border-collapse: separate;
     border-spacing: 0;
 }
 
-.catalog-table-frame > .catalog-table :is(th, td) {
+.data-table :is(th, td) {
     padding: 0.45rem 0.6rem;
     border-block-start: 0;
 }
@@ -87,17 +87,17 @@
     overflow-wrap: anywhere;
 }
 
-.catalog-table-frame > .catalog-table thead th {
+.data-table thead th {
     background: var(--field);
     font-weight: 620;
 }
 
-.catalog-table-frame > .catalog-table thead th:first-child {
+.data-table thead th:first-child {
     border-start-start-radius: 0.45rem;
     border-end-start-radius: 0.45rem;
 }
 
-.catalog-table-frame > .catalog-table thead th:last-child {
+.data-table thead th:last-child {
     border-start-end-radius: 0.45rem;
     border-end-end-radius: 0.45rem;
 }
@@ -108,6 +108,12 @@
 
 .catalog-table-frame .catalog-row-actions {
     justify-content: center;
+}
+
+.data-table caption {
+    padding-block-end: 0.55rem;
+    text-align: start;
+    font-weight: 650;
 }
 
 .cloudflare-secondary-button {
@@ -285,7 +291,8 @@ dialog[data-portal-dialog][open] {
     justify-items: start;
 }
 
-.update-guide-footer > :is(form, button) { max-width: 100%; }
+.update-guide-footer > :is(form, button),
+.update-guide-footer > form > button { max-width: 100%; }
 .update-guide-footer > button { justify-self: end; }
 
 .update-guide-footer [data-update-step] > [data-portal-busy-label] {
@@ -294,49 +301,25 @@ dialog[data-portal-dialog][open] {
     text-align: start;
 }
 
-.update-guide-secondary {
-    max-width: 100%;
-    color: var(--gold);
-    border-color: var(--border-strong);
-    background: var(--field);
-}
-
-.update-guide-secondary:not(:disabled):not([aria-disabled="true"]):hover {
-    border-color: var(--gold);
-    background: var(--surface-hover);
-}
-
-.update-guide-secondary:disabled:not([data-portal-busy]) { opacity: 0.55; cursor: default; }
-
 .update-local-form {
     display: grid;
     gap: 1rem;
 }
 
+.update-local-form > .data-table-frame { justify-self: stretch; }
+
 .update-local-changes {
-    width: 100%;
     table-layout: fixed;
-    border-collapse: collapse;
-    text-align: start;
     font-size: 0.875rem;
 }
 
-.update-local-changes caption {
-    padding-block-end: 0.55rem;
-    text-align: start;
-    font-weight: 650;
-}
-
 .update-local-changes :is(th, td) {
-    padding: 0.55rem 0.35rem;
-    border-bottom: 1px solid var(--border);
-    text-align: start;
+    padding-inline: clamp(0.35rem, 1.25vw, 0.6rem);
     vertical-align: top;
     overflow-wrap: anywhere;
 }
 
-.update-local-changes :is(th, td):first-child { width: 50%; }
-.update-local-changes thead { color: var(--muted); }
+.update-local-changes th:first-child { width: 42%; }
 .update-local-changes code { white-space: pre-wrap; }
 .update-local-changes small { display: block; color: var(--muted); }
 
@@ -369,30 +352,12 @@ dialog[data-portal-dialog][open] {
 
 .update-local-options small { display: block; color: var(--muted); }
 .update-local-commit-message { display: none; }
-.update-local-options:has(input:is([value="commit"], [value="publish"]):checked) .update-local-commit-message { display: grid; gap: 0.35rem; }
-
-.update-local-publish-message {
-    display: grid;
-    gap: 0.35rem;
-    width: 100%;
-}
+.update-local-options:has(input:is([value="commit"], [value="publish"]):checked) .update-local-commit-message { display: grid; }
 
 .update-local-publish-target {
     display: grid;
     gap: 0.3rem;
 }
 
-:is(.update-local-commit-message, .update-local-publish-message) input {
-    width: 100%;
-    padding: 0.55rem 0.65rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 0.45rem;
-    background: var(--field);
-    color: inherit;
-    font: inherit;
-}
-
 .update-local-requirements { margin: 0; color: var(--muted); }
 .update-local-requirements code { overflow-wrap: anywhere; }
-.update-local-cancel { color: var(--gold); background: var(--field); }
-.update-local-review-trigger:disabled:not([data-portal-busy]) { opacity: 0.55; cursor: default; }

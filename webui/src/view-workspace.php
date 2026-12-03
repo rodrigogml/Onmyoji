@@ -16,7 +16,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'codex', 'cloudflare'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'codex', 'cloudflare', 'git'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -45,7 +45,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($enabled && $summary !== []) : ?>
     <dl class="summary-grid" aria-label="Resumo">
         <?php foreach ($summary as $entry) : ?>
-            <?php if ($section === 'visao-geral') : ?>
+            <?php if ($section === 'visao-geral' || $isGit) : ?>
                 <?php $renderKpiCard($entry['icon'] ?? 'activity', $entry['label'], $entry['value']); ?>
             <?php else : ?>
                 <div class="summary-card">
@@ -66,9 +66,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/miniapps-view.php'; ?>
     <?php endif; ?>
     <?php if ($details !== []) :
-        $renderDetails = static function () use ($details, $enabled, $escape, $section, $csrf, $icon): void { ?>
+        $renderDetails = static function () use ($details, $enabled, $escape, $section, $isGit, $csrf, $icon): void { ?>
             <?php if ($enabled) : ?>
-                <dl class="detail-list<?= $section === 'codex' ? ' detail-list-plain' : '' ?>">
+                <dl class="detail-list<?= $section === 'codex' || $isGit ? ' detail-list-plain' : '' ?>">
                     <?php if ($section === 'codex') : ?>
                         <div class="detail-row">
                             <dt>Conta do Codex</dt>
@@ -97,7 +97,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
                 </ul>
             <?php endif; ?>
         <?php };
-        if ($section === 'codex') : ?>
+        if ($section === 'codex' || $isGit) : ?>
             <?php $renderContentPanel('details', 'file', 'Estado atual', $renderDetails); ?>
         <?php else : ?>
             <section class="panel<?= $enabled ? '' : ' panel-planned' ?>" aria-labelledby="details-title">
