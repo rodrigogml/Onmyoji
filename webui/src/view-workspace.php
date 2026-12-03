@@ -46,7 +46,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <dl class="summary-grid" aria-label="Resumo">
         <?php foreach ($summary as $entry) : ?>
             <?php if ($section === 'visao-geral' || $isGit) : ?>
-                <?php $renderKpiCard($entry['icon'] ?? 'activity', $entry['label'], $entry['value']); ?>
+                <?php $renderKpiCard($entry['icon'] ?? 'activity', $entry['label'], $entry['value'], $entry['increaseLabel'] ?? null); ?>
             <?php else : ?>
                 <div class="summary-card">
                     <dt><span class="summary-icon"><?= $icon($entry['icon'] ?? 'activity') ?></span><?= $escape($entry['label']) ?></dt>

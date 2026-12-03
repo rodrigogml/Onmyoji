@@ -988,10 +988,14 @@ def test_web_update_blocks_overwriting_an_untracked_runtime_file(local_preview):
     (root / lock_name).write_bytes(b"runtime state")
     upstream = root.parent / "upstream"
     (upstream / lock_name).write_bytes(b"incoming file")
-    git(upstream, "add", lock_name)
+    layout = "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    (upstream / layout).write_text(git(root, "show", f"HEAD:{layout}") + "\n", encoding="utf-8")
+    git(upstream, "add", lock_name, layout)
     git(upstream, "commit", "-qm", "Arquivos no upstream")
 
     page = web(fields(first, "update:refresh"))
+    assert 'updates-link--available' in page
+    assert 'class="kpi-increase"' not in page
     status, reply = web(fields(page, "update:apply"), ajax=True)
 
     assert status in (409, 422) and not reply["ok"]

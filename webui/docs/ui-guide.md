@@ -30,7 +30,7 @@ Os componentes de `webui/src/view-components.php` estão disponíveis nas telas 
 `app.css` reúne os tokens visuais e a aparência dos componentes reutilizáveis, incluindo os botões. `portal.css` define os estilos de navegação, progresso e diálogos. `codex-settings.css` cuida da disposição dos campos e dos estados específicos do Codex CLI.
 
 - `$renderPageHeader($icon, $title)` renderiza o cabeçalho da página com ícone e título `h1`. Use uma vez por tela.
-- `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores.
+- `$renderKpiCard($icon, $title, $value)` renderiza um indicador compacto com ícone à esquerda, título e valor textual. Agrupe os indicadores em `<dl class="summary-grid">` para preservar a relação entre os títulos e seus valores. Use `increaseLabel` para acrescentar uma seta verde à direita do valor com uma descrição acessível. Em **Atualização do sistema**, a seta sinaliza que a versão disponível no upstream é superior à instalada.
 - `$renderContentPanel($id, $icon, $title, $renderBody, $shortcut = null)` renderiza a superfície completa, o cabeçalho e a linha única de 2 px abaixo do título. A tela informa um ID estável e injeta o conteúdo com `$renderBody`, uma função sem argumentos. O atalho opcional recebe `section` com a seção interna e `label` com o nome acessível. Agrupe os painéis em `.workspace-panels` para usar o espaçamento compartilhado.
 - Use os argumentos nomeados `classes` para acrescentar classes de composição, `headingId` para preservar um ID de título existente e `fragment: true` para usar o ID do painel em `data-portal-fragment`. Por padrão, o ID do título recebe o sufixo `-title`. Para integrar um comportamento do portal, passe os atributos `data-*` em `data` com os nomes sem o prefixo, como `data: ['update-guide' => $stage]`.
 
@@ -97,6 +97,8 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
 Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal **Atualizar Shikigami**, no mesmo rodapé. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
+
+Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
 
 ### Botão em execução
 

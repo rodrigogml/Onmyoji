@@ -49,13 +49,19 @@ CHAT_CHECK = r"""
     await click('[data-chat-live-history] [data-chat-copy]');
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success] p')?.textContent === 'Código copiado.'", 'O bloco de código não confirmou a cópia.');
     if (!await evaluate("window.fixtureClipboard === '<b>texto</b>\\n'")) throw Error('O conteúdo copiado difere do bloco.');
-    await evaluate(`window.fixtureFetch = window.fetch;
+    await evaluate(`window.prompt = (_question, suggestedTitle) => suggestedTitle;
+        window.fixtureFetch = window.fetch;
         window.fetch = (path, options) => {
             if (!String(path).includes('/fork/')) return window.fixtureFetch(path, options);
             return new Promise(resolve => {
                 window.finishFork = () => resolve(new Response('{"error":{"code":"fork_unavailable"}}', {status:409}));
             });
         };`);
+    if (!await evaluate(`(() => {
+        const button = document.querySelector('[data-chat-message-action=fork]:enabled');
+        return button?.getAttribute('aria-label') === 'Ramificar conversa a partir desta resposta'
+            && button.querySelectorAll('svg circle').length === 3 && !!button.querySelector('svg path');
+    })()`)) throw Error('O botão de fork deve usar o desenho de ramificação e manter seu nome acessível.');
     await click('[data-chat-message-action=fork]:enabled');
     await waitFor(`[...document.querySelectorAll('[data-chat-fork-status][role=status]')].some(node => node.textContent === 'Ramificando conversa…')
         && document.querySelector('[data-chat-message-action=fork][aria-busy=true]')

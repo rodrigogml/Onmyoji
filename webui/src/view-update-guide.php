@@ -31,7 +31,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
     renderPortalMessage($kind, $guideJob['message'], 'update:job:' . $guideJob['id']);
 }
 ?>
-<?php $renderContentPanel('update-guide', 'git', $updateGuide['title'] ?? 'Atualização do sistema', static function () use (
+<?php $renderContentPanel('update-guide', 'update', $updateGuide['title'] ?? 'Atualização do sistema', static function () use (
     $guideBusy, $guideMessage, $updateGuide, $guideJob, $guideDialog, $sectionUrl, $csrf, $escape
 ): void { ?>
     <?php if (!$guideBusy) : ?>
@@ -75,7 +75,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
 
 <dialog id="<?= $escape($guideDialog) ?>" data-portal-dialog data-update-local-dialog data-update-guide-dialog
         data-update-guide-stage="<?= $escape($guideStage) ?>" aria-labelledby="update-guide-dialog-title">
-    <?php $renderPanelHeading('update-guide-dialog-title', 'git', $guideDialogTitle); ?>
+    <?php $renderPanelHeading('update-guide-dialog-title', 'update', $guideDialogTitle); ?>
     <div class="portal-dialog-body">
         <div class="form-fields update-guide-state">
             <p class="update-local-requirements" data-update-guide-message><?= $escape($guideDialogMessage) ?></p>

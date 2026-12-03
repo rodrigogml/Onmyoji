@@ -481,6 +481,18 @@ svg {
     overflow-wrap: anywhere;
 }
 
+.kpi-increase {
+    display: inline-flex;
+    margin-inline-start: 0.4rem;
+    color: var(--mint);
+    vertical-align: middle;
+}
+
+.kpi-increase svg {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
 .workspace-panels {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));
     align-items: start;

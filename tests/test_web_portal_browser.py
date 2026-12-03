@@ -1362,6 +1362,7 @@ UPDATE_GUIDE_CHECK = r"""
     const trigger = '#update-guide-trigger';
     const refresh = '#update-refresh-button';
     const dialog = 'dialog[data-update-guide-dialog][open]';
+    const newerVersion = '.kpi-increase[aria-label="Versão mais recente disponível"]';
     const waitForGuide = async (condition, message) => {
         try {
             await waitFor(condition, message);
@@ -1385,7 +1386,8 @@ UPDATE_GUIDE_CHECK = r"""
         const indicators = view.querySelectorAll('.summary-grid > .kpi-card');
         if (heading?.querySelector('h1')?.textContent.trim() !== 'Atualização do sistema'
             || !heading.querySelector(':scope > svg') || indicators.length !== 2
-            || ![...indicators].every(card => card.querySelector('dt > svg') && card.querySelector('dd').textContent.trim())) {
+            || ![...indicators].every(card => card.querySelector('dt > svg') && card.querySelector('dd').textContent.trim() === '2026.12.02.9')
+            || view.querySelector('.kpi-increase')) {
             throw Error('A atualização precisa usar o cabeçalho e os indicadores compartilhados.');
         }
         const panels = [...view.querySelectorAll('.workspace-panels > .content-panel')];
@@ -1445,6 +1447,27 @@ UPDATE_GUIDE_CHECK = r"""
         document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled:not([data-portal-busy])')`,
         'A consulta não liberou a atualização no próprio cartão.');
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+    if (!await evaluate(`(() => {
+        const [installed, upstream] = document.querySelectorAll('#portal-view .summary-grid .kpi-card');
+        const value = upstream.querySelector('dd');
+        const marker = value.querySelector('${newerVersion}');
+        if (!marker || installed.querySelector('.kpi-increase') || installed.querySelector('dd').textContent.trim() !== '2026.12.02.9') return false;
+        const texts = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
+        let versionText = texts.nextNode();
+        while (versionText && versionText.textContent.trim() !== '2026.12.02.10') versionText = texts.nextNode();
+        if (!versionText) return false;
+        const version = document.createRange();
+        version.selectNodeContents(versionText);
+        const style = getComputedStyle(marker);
+        const mint = style.getPropertyValue('--mint').trim();
+        const color = document.createElement('canvas').getContext('2d');
+        color.fillStyle = style.color;
+        const actualColor = color.fillStyle;
+        color.fillStyle = mint;
+        const bounds = marker.getBoundingClientRect();
+        return mint && actualColor === color.fillStyle && bounds.width > 0
+            && bounds.left >= version.getBoundingClientRect().right && bounds.right <= value.getBoundingClientRect().right;
+    })()`)) throw Error('A versão .10 deve exibir a seta verde à sua direita ao atualizar de .9.');
     await evaluate(`document.querySelector('#update-local-changes-review-trigger').click()`);
     await waitFor("document.querySelector('#update-local-changes-review[open] [data-update-local-path]')",
         'A revisão de alterações locais não permaneceu independente.');
@@ -1505,6 +1528,8 @@ UPDATE_GUIDE_CHECK = r"""
             'O botão não mostrou a etapa real: ' + step);
     }
     await waitForGuide(`document.querySelector('${guide}[data-update-guide=current]') &&
+        !document.querySelector('.kpi-increase') &&
+        [...document.querySelectorAll('#portal-view .summary-grid .kpi-card dd')].every(value => value.textContent.trim() === '2026.12.02.10') &&
         !document.querySelector('${dialog}') && document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
         [...document.querySelectorAll('#portal-notifications [data-portal-notification=success]')].some(notice => notice.textContent.includes('Upstream integrado.'))`,
         'A notificação final não informou a versão atualizada.');
@@ -1603,7 +1628,7 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
     notes.write_text("Notas originais.\n", encoding="utf-8")
     layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
     layout.parent.mkdir(parents=True)
-    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.0"\n', encoding="utf-8")
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.9"\n', encoding="utf-8")
     git(upstream, "init", "-b", "main")
     git(upstream, "add", ".")
     git(upstream, "commit", "-qm", "Publica a versão inicial")
@@ -1616,7 +1641,7 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
         origin = tmp_path / "origin"
         git(tmp_path, "init", "--bare", str(origin))
         git(instance, "remote", "add", "origin", str(origin))
-    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.1"\n', encoding="utf-8")
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.10"\n', encoding="utf-8")
     git(upstream, "commit", "-qam", "Publica a próxima versão")
     local_notes = instance / notes.name
     local_notes.write_text("Notas da instância.\n", encoding="utf-8")

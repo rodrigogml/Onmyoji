@@ -11,11 +11,19 @@ $renderPageHeader = static function (string $iconName, string $title) use ($icon
     <?php
 };
 
-$renderKpiCard = static function (string $iconName, string $title, string $value) use ($icon, $escape): void {
+$renderKpiCard = static function (
+    string $iconName,
+    string $title,
+    string $value,
+    ?string $increaseLabel = null,
+) use ($icon, $escape): void {
     ?>
     <div class="summary-card kpi-card">
         <dt><?= $icon($iconName) ?><?= $escape($title) ?></dt>
-        <dd><?= $escape($value) ?></dd>
+        <dd><?= $escape($value) ?><?php if ($increaseLabel !== null) : ?>
+            <span class="kpi-increase" role="img" aria-label="<?= $escape($increaseLabel) ?>"
+                  title="<?= $escape($increaseLabel) ?>"><?= $icon('arrow-up') ?></span>
+        <?php endif; ?></dd>
     </div>
     <?php
 };

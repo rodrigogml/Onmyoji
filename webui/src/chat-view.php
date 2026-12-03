@@ -18,7 +18,6 @@ $chatIcon = static function (string $name) use ($icon): string {
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
         'speaker' => '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/>',
-        'branch' => '<path d="M6 4v11a5 5 0 0 0 5 5h7"/><path d="m14 16 4 4-4 4"/><path d="M6 4v3m0-3 3 3M6 4 3 7"/>',
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
         'download' => '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
@@ -251,7 +250,7 @@ if ($chatLive ?? false) : ?>
                         <div class="chat-message-actions" role="group" aria-label="Ações da resposta">
                             <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar resposta" title="Copiar resposta"><?= $chatIcon('copy') ?></button>
                             <button class="chat-message-action" type="button" data-chat-message-action="read" aria-label="Ler resposta em voz alta" title="Ler resposta em voz alta"><?= $chatIcon('speaker') ?></button>
-                            <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $chatIcon('branch') ?></button>
+                            <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $icon('git') ?></button>
                         </div>
                         <p class="chat-feedback chat-fork-feedback" data-chat-fork-status role="status"></p>
                     <?php endif; ?>

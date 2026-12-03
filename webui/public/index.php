@@ -68,7 +68,7 @@ $sections = [
     'mini-apps' => ['label' => 'Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
-    'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'git'],
+    'git' => ['label' => 'Atualização do sistema', 'group' => 'Manutenção', 'icon' => 'update'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Configurações', 'icon' => 'code'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Configurações', 'icon' => 'globe'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -370,9 +370,18 @@ switch ($section) {
     case 'git':
         $revision = $update['revision'];
         $updateGuide = buildUpdateGuide($update, $activeUpdateJob);
+        $installedVersion = $update['version'] ?: $version;
+        $upstreamVersion = $update['available'];
+        $hasNewerVersion = $update['status'] === 'available' && $installedVersion !== '' && $upstreamVersion !== ''
+            && version_compare($upstreamVersion, $installedVersion, '>');
         $summary = [
-            ['label' => 'Versão instalada', 'value' => ($update['version'] ?: $version) ?: 'Indisponível', 'icon' => 'instance'],
-            ['label' => 'Versão do upstream', 'value' => $update['available'] ?: ($updateChecked ? 'Indisponível' : 'Aguardando consulta'), 'icon' => 'git'],
+            ['label' => 'Versão instalada', 'value' => $installedVersion ?: 'Indisponível', 'icon' => 'instance'],
+            [
+                'label' => 'Versão do upstream',
+                'value' => $upstreamVersion ?: ($updateChecked ? 'Indisponível' : 'Aguardando consulta'),
+                'icon' => 'update',
+                'increaseLabel' => $hasNewerVersion ? 'Versão mais recente disponível' : null,
+            ],
         ];
         $originRemote = $update['originRemote'] ?? '';
         $originBranch = $update['originBranch'] ?? '';
