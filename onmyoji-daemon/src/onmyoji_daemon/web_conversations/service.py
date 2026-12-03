@@ -53,6 +53,10 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "unsupported_image": 415, "unsupported_audio": 415,
                 "fork_unavailable": 409,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
+RESET_ERROR_STATUS = {
+    "reset_selection_stale": 409, "reset_not_eligible": 409, "reset_credit_unavailable": 409, "reset_busy": 409,
+    "reset_unsupported": 503, "reset_unavailable": 503, "reset_failed": 503, "reset_uncertain": 503,
+}
 
 
 @dataclass(frozen=True)
@@ -416,9 +420,18 @@ class _Handler(BaseHTTPRequestHandler):
                     self.server.usage.invalidate()
             return status, result
         if path == USAGE_PATH:
+            if self.command == "GET":
+                if query and query != {"details": "1"}:
+                    raise ValueError
+                return 200, self.server.usage.public(details=bool(query), owner=owner)
             if query:
                 raise ValueError
-            return 200, self.server.usage.public()
+            fields = self._json()
+            reference = fields.get("credit")
+            if (fields.keys() != {"credit", "confirm"} or fields["confirm"] is not True
+                    or not isinstance(reference, str) or re.fullmatch(r"[a-f0-9]{64}", reference) is None):
+                raise ValueError
+            return 200, self.server.usage.redeem(owner, reference)
         gateway = self.server.gateway
         store = gateway.store
         attachment = ATTACHMENT_PATH.fullmatch(path)
@@ -553,9 +566,9 @@ class _Handler(BaseHTTPRequestHandler):
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif FORK_PATH.fullmatch(target.path):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH, USAGE_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
-            elif target.path in (OPTIONS_PATH, USAGE_PATH):
+            elif target.path == OPTIONS_PATH:
                 allowed = "GET"
             elif CONVERSATION_PATH.fullmatch(target.path):
                 allowed = "PATCH, DELETE"
@@ -583,9 +596,12 @@ class _Handler(BaseHTTPRequestHandler):
                 status = 503
             result = {"error": {"code": error.code, "message": str(error)}}
         except WebConversationError as error:
-            status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
-            if error.code == "revision_conflict":
-                result["conversation"] = error.current
+            if error.code in RESET_ERROR_STATUS:
+                status, result = RESET_ERROR_STATUS[error.code], {"error": {"code": error.code, "message": str(error)}}
+            else:
+                status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
+                if error.code == "revision_conflict":
+                    result["conversation"] = error.current
         except OverflowError:
             status, result = 413, {"error": {"code": "request_too_large"}}
         except (ValueError, RecursionError):

@@ -4,7 +4,11 @@
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
 
-Em **Codex CLI**, o painel **Estado atual** mostra o workspace da instância e as políticas de execução. O seletor começa com a instalação configurada assim que o Gateway confirma a versão. Use **Procurar** para acrescentar outras instalações verificadas. No Windows, a pesquisa percorre os discos locais fixos acessíveis ao serviço. Para trocar de instalação, selecione um resultado, confira o caminho e a versão e confirme em **Salvar**.
+**Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa, junto do workspace e das políticas de execução. Logo abaixo, **Consumo e franquia do Codex** mostra o consumo e a próxima renovação das janelas, além do total de cupons disponíveis.
+
+Quando o Codex retorna cupons individuais, o painel mostra a situação e o vencimento de cada um. **Usar** fica disponível para um cupom elegível quando pelo menos uma janela vigente chega a 100% de consumo. Antes do resgate, o painel pede confirmação e consulta novamente a conta, as janelas e o cupom selecionado. O Codex aplica o cupom às janelas elegíveis. Quando ele retorna apenas o total, o painel exibe essa contagem.
+
+Em **Configuração do executável**, o seletor começa com a instalação configurada assim que o Gateway confirma a versão. Use **Procurar** para acrescentar outras instalações verificadas. No Windows, a pesquisa percorre os discos locais fixos acessíveis ao serviço. Para trocar de instalação, selecione um resultado, confira o caminho e a versão e confirme em **Salvar**.
 
 Use **Atualizar Codex CLI** para atualizar a instalação configurada nesse painel. Confira o caminho e a versão em uso e confirme a atualização. O painel acompanha a operação em segundo plano. O Gateway deixa os turnos em andamento terminarem antes de reabrir o App Server com a versão atualizada e retoma os turnos enfileirados em seguida.
 

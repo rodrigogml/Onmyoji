@@ -1,20 +1,63 @@
 """Consulta de franquia sem bloquear as requisições de conversa do Gateway."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+import hmac
+import secrets
 import threading
 import time
 
 from ..codex_app_server import CodexProtocolError
+from ..codex_reset import available_reset_credits, window_reset_needed
 from ..codex_usage import project_rate_limits
+from .repository import WebConversationError
+from .reset_credits import WebResetSelection, consume_reset_credit
+from .usage_details import project_account, project_reset_details
 
 
 _CACHE_SECONDS = 30
 _FAILURE_CACHE_SECONDS = 2
+_SELECTION_SECONDS = 300
 _RPC_TIMEOUT = 8
 
 
 def _unsupported(error: CodexProtocolError) -> bool:
     return error.definitive_rejection and error.rpc_code in {-32600, -32601}
+
+
+@dataclass
+class _UsageSnapshot:
+    """Guarda os dados de conta e a seleção opaca na memória do Gateway."""
+
+    public: dict
+    account_status: str = "unavailable"
+    email: str | None = None
+    limits: dict | None = None
+    key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
+    claimed: set[str] = field(default_factory=set)
+
+    def selections(self, owner):
+        if self.account_status != "connected" or not (self.account_id or self.email):
+            return {}
+        return {
+            index: (hmac.digest(self.key, f"{owner}:{index}".encode("ascii"), "sha256").hex(), identifier)
+            for index, identifier in available_reset_credits(self.limits).items()
+            if identifier not in self.claimed
+        }
+
+    @property
+    def account_id(self):
+        value = self.limits.get("accountId") if self.limits is not None else None
+        return value if isinstance(value, str) and 0 < len(value) <= 512 and value.isprintable() else None
+
+    def detailed(self, owner):
+        references = {index: ref for index, (ref, _) in self.selections(owner).items()}
+        return {**self.public, "account_status": self.account_status, "account_email": self.email,
+                **project_reset_details(self.limits, references)}
+
+
+def _snapshot(status, account_status="unavailable", email=None, limits=None):
+    return _UsageSnapshot({"status": status, **project_rate_limits(limits)}, account_status, email, limits)
 
 
 def _read_usage(client):
@@ -24,27 +67,19 @@ def _read_usage(client):
         if not _unsupported(error):
             raise
         account_state = {}
-    if isinstance(account_state, dict):
-        account = account_state.get("account")
-        if isinstance(account, dict) and account.get("type") in ("apiKey", "amazonBedrock"):
-            return {"status": "unsupported", **project_rate_limits(None)}
-        if "account" in account_state and account is None:
-            requires_auth = account_state.get("requiresOpenaiAuth")
-            if requires_auth is True:
-                return {"status": "signed_out", **project_rate_limits(None)}
-            if requires_auth is False:
-                return {"status": "unsupported", **project_rate_limits(None)}
+    account_status, email = project_account(account_state)
+    if account_status in ("signed_out", "unsupported"):
+        return _snapshot(account_status, account_status)
 
     try:
         response = client.request("account/rateLimits/read", {}, timeout=_RPC_TIMEOUT)
     except CodexProtocolError as error:
-        if not _unsupported(error):
-            raise
-        return {"status": "unsupported", **project_rate_limits(None)}
-    snapshot = project_rate_limits(response)
-    available = (snapshot["buckets"] or snapshot["available_reset_credits"] is not None
-                 or snapshot["ordinary_usage_allowed"] is not None)
-    return {"status": "available" if available else "unavailable", **snapshot}
+        return _snapshot("unsupported" if _unsupported(error) else "unavailable", account_status, email)
+    snapshot = _snapshot("unavailable", account_status, email, response if isinstance(response, dict) else None)
+    view = snapshot.public
+    if view["buckets"] or view["available_reset_credits"] is not None or view["ordinary_usage_allowed"] is not None:
+        view["status"] = "available"
+    return snapshot
 
 
 class WebCodexUsage:
@@ -56,6 +91,7 @@ class WebCodexUsage:
         self.snapshot = None
         self.loading = False
         self.expires = 0.0
+        self.selection_expires = 0.0
         self.revision = 0
         self.epoch = None
 
@@ -69,7 +105,7 @@ class WebCodexUsage:
         return client.process_epoch if client is not None and client.running() else None
 
     def _load(self, revision):
-        snapshot = {"status": "unavailable", **project_rate_limits(None)}
+        snapshot = _snapshot("unavailable")
         epoch = None
         try:
             if not self.gateway.stop_event.is_set():
@@ -85,16 +121,60 @@ class WebCodexUsage:
                 if revision == self.revision and epoch == self._active_epoch():
                     self.snapshot = snapshot
                     self.epoch = epoch
-                    ttl = _FAILURE_CACHE_SECONDS if snapshot["status"] == "unavailable" else _CACHE_SECONDS
-                    self.expires = time.monotonic() + ttl
+                    ttl = _FAILURE_CACHE_SECONDS if snapshot.public["status"] == "unavailable" else _CACHE_SECONDS
+                    cached_at = time.monotonic()
+                    self.expires = cached_at + ttl
+                    self.selection_expires = cached_at + _SELECTION_SECONDS
                 self.loading = False
 
-    def public(self):
+    def _current_snapshot(self, expires):
+        if self.snapshot is not None and time.monotonic() < expires and self.epoch == self._active_epoch():
+            return self.snapshot
+        return None
+
+    def public(self, *, details=False, owner=""):
         with self.lock:
-            if self.snapshot is not None and time.monotonic() < self.expires and self.epoch == self._active_epoch():
-                return self.snapshot
-            if not self.loading:
+            snapshot = self._current_snapshot(self.expires)
+            if snapshot is None and not self.loading:
                 self.snapshot = None
                 self.loading = True
                 threading.Thread(target=self._load, args=(self.revision,), daemon=True, name="web-codex-usage").start()
-        return {"status": "loading", **project_rate_limits(None)}
+            if snapshot is not None:
+                return snapshot.detailed(owner) if details else snapshot.public
+        loading = _snapshot("loading")
+        return loading.detailed(owner) if details else loading.public
+
+    def redeem(self, owner, reference):
+        """Reivindica uma seleção da sessão e consome apenas após revalidar a conta."""
+        with self.lock:
+            snapshot = self._current_snapshot(self.selection_expires)
+            if snapshot is None:
+                raise WebConversationError("reset_selection_stale", "Consulte os cupons novamente antes de confirmar.")
+            identifier = next((identifier for token, identifier in snapshot.selections(owner).values()
+                               if hmac.compare_digest(token, reference)), None)
+            if identifier is None:
+                raise WebConversationError("reset_selection_stale", "O cupom selecionado deixou de estar disponível nesta consulta.")
+            allowed, reason = window_reset_needed(snapshot.limits)
+            if not allowed:
+                raise WebConversationError("reset_not_eligible", reason)
+            snapshot.claimed.add(identifier)
+            revision, epoch = self.revision, self.epoch
+            selection = WebResetSelection(credit_id=identifier, epoch=epoch, account_id=snapshot.account_id,
+                                          account_email=snapshot.email)
+
+        def still_current():
+            with self.lock:
+                return self.revision == revision and self._active_epoch() == epoch
+
+        invalidate = True
+        try:
+            return consume_reset_credit(self.gateway, selection, still_current=still_current)
+        except WebConversationError as error:
+            if error.code == "reset_busy":
+                invalidate = False
+                with self.lock:
+                    snapshot.claimed.discard(identifier)
+            raise
+        finally:
+            if invalidate:
+                self.invalidate()

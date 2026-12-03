@@ -5,6 +5,7 @@ import pytest
 
 from onmyoji_daemon.codex_reset import (
     available_reset_credits, format_reset_credits, reset_credit_count, reset_needed,
+    window_reset_needed,
 )
 
 
@@ -77,6 +78,26 @@ def test_authoritative_count_and_optional_credit_details():
 ])
 def test_reset_needed_only_when_exhaustion_confirmed(limits, expected):
     assert reset_needed(limits, now=NOW)[0] is expected
+
+
+def test_window_reset_requires_measurement_and_checks_all_current_buckets():
+    stale = {"usedPercent": 100, "resetsAt": NOW - 1}
+    current = {"usedPercent": 100.1, "resetsAt": NOW + 10}
+    limits = {
+        "rateLimits": {"primary": current},
+        "rateLimitsByLimitId": {
+            "codex": {"primary": stale, "rateLimitReachedType": "rate_limit_reached"},
+            "other": {"primary": {"usedPercent": 99, "resetsAt": NOW + 10}},
+        },
+    }
+    assert window_reset_needed(limits, now=NOW)[0] is False
+    limits["rateLimitsByLimitId"]["other"]["secondary"] = current
+    assert window_reset_needed(limits, now=NOW)[0] is True
+    limits["ordinaryUsageAllowed"] = True
+    assert window_reset_needed(limits, now=NOW)[0] is False
+    limits["ordinaryUsageAllowed"] = False
+    limits["rateLimitsByLimitId"]["codex"]["spendControlReached"] = True
+    assert window_reset_needed(limits, now=NOW)[0] is False
 
 
 def test_malformed_state_and_opaque_identifier_in_title():

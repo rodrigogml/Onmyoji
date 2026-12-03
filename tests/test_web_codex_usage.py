@@ -69,7 +69,7 @@ def test_usage_api_checks_session_and_returns_read_only_projection(tmp_path, mon
     ):
         assert request(guest, url, USAGE_PATH)[0] == 401
         sign_in(operator, url, server=process)
-        assert request(operator, url, USAGE_PATH, {}, method="POST")[0] == 405
+        assert request(operator, url, USAGE_PATH, method="DELETE")[0] == 405
         assert request(operator, url, USAGE_PATH + "?consume=1")[0] == 400
         assert request(operator, url, "/api/conversations")[0] == 503
         assert calls == []
@@ -126,7 +126,7 @@ USAGE_CHECK = r"""
         const fetchPanel = window.fetch.bind(window);
         window.usageRequests = 0;
         window.fetch = async (resource, options) => {
-            const pathname = new URL(resource, location.href).pathname;
+            const {pathname, search} = new URL(resource, location.href);
             if (pathname === '/api/codex/settings') {
                 if (!options?.method || options.method === 'GET') {
                     return new Promise(resolve => {
@@ -149,6 +149,13 @@ USAGE_CHECK = r"""
             }
             if (pathname !== '/api/codex/usage') return fetchPanel(resource, options);
             if (options?.method && options.method !== 'GET') throw new Error('Método inesperado para a consulta de uso.');
+            if (search === '?details=1') return Response.json({
+                status:'available', account_email:'codex@example.test', available_reset_credits:1,
+                account_status:'connected', reset_credits:null, ordinary_usage_allowed:true, buckets:[{name:'Codex', plan:'Pro', windows:[
+                    {kind:'primary', used_percent:42, duration_minutes:300, resets_at:1800000000}
+                ]}],
+            });
+            if (search) throw new Error('Consulta de franquia inesperada.');
             window.usageRequests++;
             if ([1, 3].includes(window.usageRequests)) return Response.json({status:'unavailable'});
             if ([2, 4].includes(window.usageRequests)) return Response.json({status:'loading'});
@@ -194,6 +201,7 @@ USAGE_CHECK = r"""
         const shortcut = header.querySelector('a.panel-shortcut');
         return title.textContent.trim() === 'Codex' && header.querySelector('svg').isEqualNode(menuIcon)
             && title.id === card.getAttribute('aria-labelledby') && title.tabIndex === -1
+            && !document.querySelector('[data-codex-account-email]')
             && shortcut?.getAttribute('aria-label') === 'Abrir configurações do Codex CLI'
             && shortcut.getBoundingClientRect().left > title.getBoundingClientRect().right;
     })()`)) throw Error('O título, o ícone ou o atalho do card Codex não correspondem ao menu.');
@@ -221,6 +229,11 @@ USAGE_CHECK = r"""
     await evaluate("document.querySelector('#codex-usage a.panel-shortcut').click()");
     await waitFor("document.querySelector('[data-portal-view=codex] h1')?.textContent.trim() === 'Codex CLI'"
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
+    await waitFor(`document.querySelector('#details [data-codex-account-email]')?.textContent === 'codex@example.test'
+        && document.querySelector('#codex-usage [data-codex-usage-stat]')?.textContent.includes('42%')
+        && document.querySelector('#codex-usage [data-codex-usage-credits]')?.textContent === '1'
+        && document.querySelector('[data-codex-reset-credits]').hidden && !document.querySelector('[data-codex-reset-use]:enabled')`,
+    'A configuração do Codex não exibiu a conta e os limites.');
     await waitFor("typeof window.releaseCodexSettings === 'function'", 'O Codex CLI não iniciou a leitura das configurações.');
     if (!await evaluate("document.querySelector('[data-codex-executables]:disabled')?.value === 'fixture/codex'")) {
         throw Error('O seletor precisa mostrar o caminho configurado enquanto consulta a versão.');
@@ -228,12 +241,14 @@ USAGE_CHECK = r"""
     if (!await evaluate(`(() => {
         const view = document.querySelector('[data-portal-view=codex]');
         const heading = view.querySelector('.workspace-header.page-header');
-        const panels = ['details', 'codex-executable', 'codex-defaults'].map(id => view.querySelector('#' + id));
+        const panels = [...view.querySelector('.codex-settings-panels').children];
+        const ids = panels.map(panel => panel.id).join(',');
         return heading?.querySelector(':scope > svg') && !heading.querySelector('.section-icon')
+            && ids === 'details,codex-usage,codex-executable,codex-defaults'
             && panels.every(panel => panel?.matches('.content-panel') && !panel.querySelector('.panel-shortcut'));
     })()`)) throw Error('O Codex CLI não reutilizou o cabeçalho e os painéis da interface.');
     await evaluate(`(() => {
-        const panels = ['details', 'codex-executable', 'codex-defaults'].map(id => document.getElementById(id));
+        const panels = ['details', 'codex-usage', 'codex-executable', 'codex-defaults'].map(id => document.getElementById(id));
         for (const panel of panels) {
             const header = panel.querySelector(':scope > .panel-header');
             const panelBounds = panel.getBoundingClientRect();
@@ -338,3 +353,94 @@ def test_overview_retries_and_displays_zero_resets_on_mobile(tmp_path, monkeypat
     with panel(usage_panel, tmp_path, monkeypatch) as (url, process):
         sign_in(operator, url, server=process)
         run_browser_check(tmp_path, url, cookies, USAGE_CHECK)
+
+
+RESET_CHECK = r"""
+    const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    await command('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const portalFetch = window.fetch.bind(window);
+        window.resetPosts = [];
+        window.detailReads = 0;
+        let redeemed = false;
+        window.fetch = async (resource, options) => {
+            const {pathname, search} = new URL(resource, location.href);
+            if (pathname !== '/api/codex/usage') return portalFetch(resource, options);
+            if (options?.method === 'POST') {
+                if (search || !options.headers['X-CSRF-Token']) throw Error('Resgate sem a sessão autenticada.');
+                resetPosts.push(JSON.parse(options.body));
+                return new Promise(resolve => {
+                    window.finishResetPost = () => {
+                        redeemed = true;
+                        resolve(Response.json({status:'reset', message:'Cupom resgatado.'}));
+                    };
+                });
+            }
+            const exhausted = Boolean(window.exhausted) && !redeemed;
+            const usage = {
+                status:'available', available_reset_credits:redeemed ? 0 : 1, ordinary_usage_allowed:!exhausted,
+                buckets:[{name:'Codex',plan:'Pro',windows:[{kind:'primary',used_percent:exhausted ? 100 : 25,duration_minutes:300,resets_at:1800000000}]}],
+            };
+            if (search === '') return Response.json(usage);
+            if (search !== '?details=1') throw Error('Consulta inesperada.');
+            detailReads++;
+            return Response.json({
+                ...usage, account_status:'connected', account_email:'codex@example.test', reset_window_exhausted:exhausted,
+                reset_block_reason:exhausted ? null : 'A franquia ainda está disponível.',
+                reset_credits:[
+                    {ref:redeemed ? null : 'opaque-fixture-ref', title:'Cupom mensal', status:redeemed ? 'redeemed' : 'available',
+                        expires_at:1800000000, expiry_known:true},
+                    {ref:null, title:'Cupom anterior', status:'expired', expires_at:null, expiry_known:false},
+                ],
+            });
+        };
+    })()`});
+    await command('Page.navigate', {url:base + '/?section=codex'});
+    await waitFor(`document.readyState === 'complete' && document.querySelector('[data-codex-reset-use]:not([hidden]):disabled')
+        && document.querySelector('[data-codex-reset-reason]')?.textContent.includes('ainda está disponível')`,
+    'O resgate deve ficar desabilitado enquanto a franquia regular estiver disponível.');
+    if (!await evaluate(`(() => {
+        const card = document.querySelector('#codex-usage');
+        return card.textContent.includes('Cupom mensal') && card.textContent.includes('Disponível')
+            && card.textContent.includes('Vencido') && card.textContent.includes('Vence em')
+            && document.documentElement.scrollWidth <= innerWidth;
+    })()`)) throw Error('Títulos, situações ou vencimentos dos cupons não estão visíveis.');
+
+    await evaluate('window.exhausted = true');
+    await click('.section-link[href="?section=visao-geral"]');
+    await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Não foi possível navegar à Visão geral.');
+    if (await evaluate("Boolean(document.querySelector('[data-codex-reset-list]'))")) throw Error('Os cupons foram exibidos na Visão geral.');
+    await click('.section-link[href="?section=codex"]');
+    await waitFor("detailReads === 2 && document.querySelector('[data-codex-reset-use]:not([hidden]):enabled')", 'A janela esgotada não habilitou o cupom elegível.');
+    await click('[data-codex-reset-use]:enabled');
+    await waitFor(`document.querySelector('#codex-reset-confirmation').open
+        && document.querySelector('[data-codex-reset-selection]').textContent === 'Cupom mensal'
+        && document.querySelector('#codex-reset-confirmation').textContent.includes('consome 1 cupom')
+        && resetPosts.length === 0`, 'Usar deve pedir confirmação e identificar o cupom sem resgatá-lo.');
+    await click('#codex-reset-confirmation button[value=cancel]');
+    await waitFor("!document.querySelector('#codex-reset-confirmation').open && resetPosts.length === 0", 'Cancelar consumiu um cupom.');
+
+    await click('[data-codex-reset-use]:enabled');
+    await click('#codex-reset-confirmation button[value=redeem]');
+    await waitFor(`(() => {
+        const confirm = document.querySelector('#codex-reset-confirmation button[value=redeem]');
+        return resetPosts.length === 1 && resetPosts[0].credit === 'opaque-fixture-ref' && resetPosts[0].confirm === true
+            && confirm.disabled && confirm.innerText.trim() === 'Confirmar resgate' && confirm.hasAttribute('data-portal-busy');
+    })()`, 'A confirmação não enviou o único resgate ou não exibiu o andamento.');
+    await evaluate('window.finishResetPost()');
+    await waitFor(`!document.querySelector('#codex-reset-confirmation').open && resetPosts.length === 1 && detailReads === 3
+        && document.querySelector('[data-codex-usage-credits]').textContent === '0'
+        && document.querySelectorAll('[data-codex-usage-stat]').length === 1
+        && document.querySelector('[data-codex-usage-stat]').textContent.includes('25%')
+        && document.querySelector('[data-codex-reset-list]').textContent.includes('Já resgatado')
+        && document.querySelector('[data-portal-notification=success]')?.textContent.includes('Cupom resgatado')`,
+    'O resgate não atualizou a franquia e o estado do cupom.');
+"""
+
+
+def test_codex_reset_requires_eligible_coupon_and_explicit_confirmation(tmp_path, monkeypatch, usage_panel):
+    operator, cookies = new_browser()
+    with panel(usage_panel, tmp_path, monkeypatch) as (url, process):
+        sign_in(operator, url, server=process)
+        run_browser_check(tmp_path, url, cookies, RESET_CHECK)

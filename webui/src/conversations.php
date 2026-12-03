@@ -135,8 +135,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
-        $usage => ['GET'],
-        $collection || $codexSettings => ['GET', 'POST'],
+        $collection || $codexSettings || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
         $fork => ['POST'],
         $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
@@ -158,6 +157,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio'], true))
         || (str_contains($path, '/messages/') && preg_match('/\Aactivity_before=[1-9][0-9]{0,15}\z/D', $query) === 1)
         || ($path === '/api/conversations/options' && $query === 'refresh=1')
+        || ($usage && $query === 'details=1')
     );
     if ($query !== '' && ((!$upload && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
         || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1
@@ -216,7 +216,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
-            $codexSettings => 85.0,
+            $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork => 60.0,
             default => 2.0,
         },

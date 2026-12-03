@@ -76,6 +76,15 @@ def _buckets(limits: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 def reset_needed(limits: Any, *, now: float | None = None) -> tuple[bool, str]:
     """Só libera resgate com evidência atual de esgotamento da franquia."""
+    return _reset_needed(limits, now=now, require_window=False)
+
+
+def window_reset_needed(limits: Any, *, now: float | None = None) -> tuple[bool, str]:
+    """Exige uma janela ainda vigente com pelo menos 100% de consumo medido."""
+    return _reset_needed(limits, now=now, require_window=True)
+
+
+def _reset_needed(limits: Any, *, now: float | None, require_window: bool) -> tuple[bool, str]:
     if not isinstance(limits, Mapping):
         return False, "O Codex não forneceu um retrato válido da franquia."
     if limits.get("ordinaryUsageAllowed") is True:
@@ -86,7 +95,7 @@ def reset_needed(limits: Any, *, now: float | None = None) -> tuple[bool, str]:
             bucket["rateLimitReachedType"] in _NON_RATE_LIMIT_STATES)
            for bucket in buckets):
         return False, "Há um bloqueio de gastos ou créditos que uma renovação de franquia pode não resolver."
-    if any(bucket.get("rateLimitReachedType") == "rate_limit_reached" for bucket in buckets):
+    if not require_window and any(bucket.get("rateLimitReachedType") == "rate_limit_reached" for bucket in buckets):
         return True, "O Codex informou que o limite de franquia foi atingido."
     now = time.time() if now is None else now
     for bucket in buckets:
@@ -111,6 +120,15 @@ def _backend_text(value: Any, max_length: int) -> str | None:
     if re.search(r"(?i)sk-|token|password|secret|api[_ -]?key|bearer|authorization|[A-Za-z0-9]{33,}", text):
         return None
     return text
+
+
+def safe_reset_credit_title(row: Mapping[str, Any], fallback: str = "Renovação extra") -> str:
+    """Retorna um título de exibição sem o identificador interno do cupom."""
+    title = _backend_text(row.get("title"), 100)
+    identifier = row.get("id")
+    if title is None or isinstance(identifier, str) and identifier and identifier in title:
+        return fallback
+    return title
 
 
 def _date(value: Any, zone: tzinfo | None, *, now: float, expires: bool = False) -> str:
@@ -151,9 +169,7 @@ def format_reset_credits(limits: Any, *, timezone: tzinfo | None = None, now: fl
             text.append(f"Cupom {index}: detalhes inválidos.")
             continue
         identifier = row.get("id") if isinstance(row.get("id"), str) else None
-        name = _backend_text(row.get("title"), 100) or "Renovação extra"
-        if identifier and identifier in name:
-            name = "Renovação extra"
+        name = safe_reset_credit_title(row)
         status = _CREDIT_STATUS.get(row.get("status"), "Não informado") if isinstance(row.get("status"), str) else "Não informado"
         kind = _CREDIT_TYPE.get(row.get("resetType"), "Não informado") if isinstance(row.get("resetType"), str) else "Não informado"
         grant = _date(row.get("grantedAt"), timezone, now=now)

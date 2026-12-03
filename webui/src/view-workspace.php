@@ -69,6 +69,12 @@ if ($message !== null && $message['kind'] !== 'pending') {
         $renderDetails = static function () use ($details, $enabled, $escape, $section): void { ?>
             <?php if ($enabled) : ?>
                 <dl class="detail-list<?= $section === 'codex' ? ' detail-list-plain' : '' ?>">
+                    <?php if ($section === 'codex') : ?>
+                        <div class="detail-row">
+                            <dt>Conta do Codex</dt>
+                            <dd data-codex-account-email aria-live="polite">Consultando…</dd>
+                        </div>
+                    <?php endif; ?>
                     <?php foreach ($details as $entry) : ?>
                         <div class="detail-row">
                             <dt><?= $escape($entry['label']) ?></dt>
@@ -97,9 +103,10 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php endif; ?>
     <?php endif; ?>
 
-    <?php if ($section === 'visao-geral') : ?>
+    <?php if (in_array($section, ['visao-geral', 'codex'], true)) : ?>
         <?php require __DIR__ . '/view-codex-usage.php'; ?>
-    <?php elseif ($section === 'codex') : ?>
+    <?php endif; ?>
+    <?php if ($section === 'codex') : ?>
         <?php require __DIR__ . '/view-codex-settings.php'; ?>
     <?php endif; ?>
 

@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-$renderContentPanel('codex-usage', $sections['codex']['icon'], 'Codex', static function (): void {
+$overview = $section === 'visao-geral';
+$usageTitle = $overview ? 'Codex' : 'Consumo e franquia do Codex';
+$usageShortcut = $overview ? ['section' => 'codex', 'label' => 'Abrir configurações do Codex CLI'] : null;
+$renderContentPanel('codex-usage', $sections['codex']['icon'], $usageTitle, static function () use ($overview, $csrf, $escape, $icon): void {
     ?>
     <div class="codex-usage-body" data-codex-usage-body>
         <p class="codex-usage-status" data-codex-usage-status role="status">Consultando limites do Codex…</p>
@@ -13,8 +16,49 @@ $renderContentPanel('codex-usage', $sections['codex']['icon'], 'Codex', static f
                 <dd data-codex-usage-credits></dd>
             </div>
         </dl>
+        <?php if (!$overview) : ?>
+            <div data-codex-reset-credits hidden>
+                <ul class="codex-reset-list" data-codex-reset-list aria-label="Cupons de renovação"></ul>
+                <p class="codex-usage-status" data-codex-reset-reason hidden></p>
+            </div>
+        <?php endif; ?>
         <button class="primary-button" type="button" data-codex-usage-retry hidden>Tentar novamente</button>
     </div>
+    <?php if (!$overview) : ?>
+        <template data-codex-reset-credit>
+            <li class="codex-reset-credit">
+                <div class="codex-reset-credit-details">
+                    <strong data-codex-reset-title></strong>
+                    <small data-codex-reset-state></small>
+                    <small data-codex-reset-expiry></small>
+                </div>
+                <button class="primary-button secondary-button" type="button" data-codex-reset-use
+                        aria-haspopup="dialog" aria-controls="codex-reset-confirmation" hidden>Usar</button>
+            </li>
+        </template>
+        <dialog id="codex-reset-confirmation" data-portal-dialog aria-labelledby="codex-reset-confirmation-title">
+            <header class="panel-header">
+                <?= $icon('alert') ?>
+                <h2 id="codex-reset-confirmation-title">Usar cupom de renovação?</h2>
+            </header>
+            <div class="portal-dialog-body">
+                <dl class="detail-list detail-list-plain">
+                    <div class="detail-row">
+                        <dt>Cupom</dt>
+                        <dd data-codex-reset-selection></dd>
+                    </div>
+                </dl>
+                <p class="codex-reset-dialog-copy">Ao confirmar, você consome 1 cupom para renovar a franquia do Codex. O resgate é irreversível.</p>
+            </div>
+            <form class="form-footer" method="dialog">
+                <input type="hidden" data-codex-reset-csrf value="<?= $escape($csrf) ?>">
+                <button class="primary-button secondary-button" type="submit" value="cancel" autofocus>Cancelar</button>
+                <button class="primary-button" type="submit" value="redeem" data-portal-busy-button="keep-label">
+                    <span data-portal-busy-label aria-hidden="true"></span>Confirmar resgate
+                </button>
+            </form>
+        </dialog>
+    <?php endif; ?>
     <template data-codex-usage-bucket>
         <div class="codex-usage-bucket">
             <h3 data-codex-usage-name></h3>
@@ -32,4 +76,4 @@ $renderContentPanel('codex-usage', $sections['codex']['icon'], 'Codex', static f
         </div>
     </template>
     <?php
-}, ['section' => 'codex', 'label' => 'Abrir configurações do Codex CLI']);
+}, $usageShortcut);
