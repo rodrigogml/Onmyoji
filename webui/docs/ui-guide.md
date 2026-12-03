@@ -6,6 +6,8 @@ A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários
 
 **Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa, junto do workspace e das políticas de execução. Use **Fazer login** para vincular uma conta ou **Alterar** para entrar com outra. Copie o código temporário, abra o link da OpenAI em uma nova aba e informe o código para autorizar esta instância. A autorização pode ser concluída em outro dispositivo. Ao voltar ao portal, a conta e a franquia são atualizadas após a confirmação do Codex. A conta em uso fica conectada enquanto a nova autorização está pendente.
 
+O lançador HTTPS encaminha `/api/codex/` ao painel, que valida a rota e a sessão. Assim, operações adicionadas à API do Codex podem ser atendidas pelo lançador já em execução. Se a atualização alterar o próprio lançador, reabra o processo do painel para carregar a nova versão.
+
 Logo abaixo, **Consumo e franquia do Codex** mostra o consumo e a próxima renovação das janelas.
 
 Quando o Codex retorna cupons individuais, o painel lista os disponíveis por ordem de vencimento, com as datas mais próximas primeiro. Só o primeiro cupom tem a ação **Usar**, habilitada quando pelo menos uma janela vigente chega a 100% de consumo e o Gateway confirma a ordem dos cupons. Enquanto a ação estiver bloqueada, o motivo aparece acima da lista. Após a confirmação, o Gateway consulta novamente a conta, as janelas e a ordem dos cupons antes do resgate. Quando o Codex informa apenas a quantidade de cupons, o painel indica que os detalhes individuais estão indisponíveis.

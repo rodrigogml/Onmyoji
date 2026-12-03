@@ -36,6 +36,7 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
+CODEX_API_PATTERN = re.compile(r"/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATTERN = re.compile(
     rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
@@ -135,7 +136,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         self.close_connection = True
         path = self.path.split("?", 1)[0]
-        gateway_path = path in {"/api/codex/usage", "/api/codex/settings", "/api/codex/login"} or CONVERSATION_PATTERN.fullmatch(path)
+        gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
         if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not gateway_path:
             self.send_error(404)
             return

@@ -2,12 +2,32 @@ import { showPortalNotification } from './portal-notifications.js';
 
 const loginUrl = '/api/codex/login';
 const activeStates = new Set(['starting', 'awaiting_authorization', 'validating', 'cancelling']);
+const terminalStates = new Set(['idle', 'connected', 'failed', 'cancelled', 'expired']);
 const progressMessages = {
     starting: 'Solicitando o código de autorização…',
     awaiting_authorization: 'Aguardando autorização na OpenAI…',
     validating: 'Verificando a conta do Codex…',
     cancelling: 'Cancelando a autorização…',
 };
+
+function responseError(response, result) {
+    if (response.status === 401) return 'A sessão do painel expirou. Entre novamente.';
+    if (response.status === 403) return 'O painel recusou o acesso ao login do Codex. Entre novamente.';
+    const message = result?.error?.message;
+    if (typeof message === 'string' && message.trim()) return message;
+    if (response.status === 404) {
+        return result?.error?.code === 'not_found'
+            ? 'O Gateway em execução ainda não oferece a operação de login do Codex.'
+            : 'A rota de login do Codex ainda não está disponível no painel em execução.';
+    }
+    if ([502, 503, 504].includes(response.status)) {
+        return 'O serviço de login do Codex está indisponível. Aguarde alguns instantes e consulte o andamento.';
+    }
+    if (response.ok) {
+        return 'O painel recebeu uma resposta inválida do serviço de login do Codex. Consulte o andamento novamente.';
+    }
+    return 'O painel não conseguiu consultar o login do Codex. Consulte o andamento novamente.';
+}
 
 function deviceChallenge(state) {
     const { url, code } = state;
@@ -59,11 +79,8 @@ export function mountCodexLogin(view, refreshAccount) {
         const response = await fetch(loginUrl, options);
         const result = await response.json().catch(() => null);
         options.signal.throwIfAborted();
-        if (response.status === 401 || response.status === 403) {
-            throw new Error('A sessão do painel expirou. Entre novamente.');
-        }
-        if (!response.ok || typeof result?.status !== 'string') {
-            throw new Error(result?.error?.message || 'Não foi possível comunicar com o Codex.');
+        if (!response.ok || (!activeStates.has(result?.status) && !terminalStates.has(result?.status))) {
+            throw new Error(responseError(response, result));
         }
         return result;
     }

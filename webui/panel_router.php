@@ -23,7 +23,8 @@ if (($proxy !== false && $proxy !== '')
     return true;
 }
 
-if (in_array($path, ['/', '/index.php', '/api/codex/usage', '/api/codex/settings', '/api/codex/login'], true) || str_starts_with($path, '/api/conversations')) {
+$codexApi = preg_match('~\A/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*\z~D', $path) === 1;
+if (in_array($path, ['/', '/index.php'], true) || $codexApi || str_starts_with($path, '/api/conversations')) {
     require __DIR__ . '/public/index.php';
     return true;
 }

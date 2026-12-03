@@ -23,6 +23,7 @@ LOGIN_CHECK = r"""
         let account;
         window.loginPosts = [];
         window.loginReads = 0;
+        window.loginFault = 'route';
         Object.defineProperty(navigator, 'clipboard', {value:{
             writeText: async value => { window.copiedCode = value; },
         }});
@@ -65,6 +66,16 @@ LOGIN_CHECK = r"""
                 throw Error('Ação de login inesperada.');
             }
             loginReads++;
+            if (window.loginFault === 'route') {
+                return new Response('<!doctype html><title>Not found</title>', {status:404, headers:{'Content-Type':'text/html'}});
+            }
+            if (window.loginFault === 'gateway') {
+                return Response.json({error:{code:'not_found'}}, {status:404});
+            }
+            if (window.loginFault === 'unavailable') {
+                return Response.json({error:{code:'service_unavailable'}}, {status:503});
+            }
+            if (window.loginFault === 'invalid') return Response.json({status:'unexpected'});
             if (window.failPoll) {
                 window.failPoll = false;
                 return Response.json({error:{message:'A consulta do login está temporariamente indisponível.'}}, {status:503});
@@ -79,6 +90,29 @@ LOGIN_CHECK = r"""
     await waitFor(`document.readyState === 'complete' && document.querySelector('[data-codex-account-action]:not([hidden]):enabled')?.textContent === 'Fazer login'
         && document.querySelector('[data-codex-account-email]').textContent === 'Não conectada'`, 'A conta desconectada não ofereceu login.');
     await click('[data-codex-account-action]');
+    await waitFor("document.querySelector('[data-codex-login-error]').textContent.includes('painel em execução')"
+        + " && document.querySelector('[data-codex-login-retry]:not([hidden])')?.textContent === 'Consultar andamento'"
+        + " && loginPosts.length === 0", 'A rota ausente no painel em execução não foi identificada.');
+    await click('[data-codex-login-retry]');
+    await waitFor("loginReads === 2 && loginPosts.length === 0 && document.querySelector('[data-codex-login-retry]:not([hidden])')",
+        'Consultar com a rota ausente iniciou uma autorização.');
+    await evaluate("window.loginFault = 'gateway'");
+    await click('[data-codex-login-retry]');
+    await waitFor("loginReads === 3 && loginPosts.length === 0 && document.querySelector('[data-codex-login-error]').textContent.includes('Gateway em execução')",
+        'Uma operação ausente no Gateway precisa ser identificada.');
+    await evaluate("window.loginFault = 'unavailable'");
+    await click('[data-codex-login-retry]');
+    await waitFor("loginReads === 4 && loginPosts.length === 0 && document.querySelector('[data-codex-login-error]').textContent.includes('está indisponível')",
+        'Uma resposta 503 precisa orientar a consultar o andamento.');
+    await evaluate("window.loginFault = 'invalid'");
+    await click('[data-codex-login-retry]');
+    await waitFor("loginReads === 5 && loginPosts.length === 0 && document.querySelector('[data-codex-login-error]').textContent.includes('resposta inválida')",
+        'Um estado desconhecido precisa ser identificado como resposta inválida.');
+    await evaluate('window.loginFault = null');
+    await click('[data-codex-login-retry]');
+    await waitFor("loginReads === 6 && loginPosts.length === 0 && document.querySelector('[data-codex-login-retry]')?.textContent === 'Gerar novo código'",
+        'Recuperar a rota precisa mostrar uma ação explícita para iniciar o login.');
+    await click('[data-codex-login-retry]');
     await waitFor("document.querySelector('[data-codex-login-code]').value === 'CODE-1234'"
         + " && !document.querySelector('[data-codex-login-device]').hidden", 'O código do dispositivo não apareceu.');
     if (!await evaluate(`(() => {
