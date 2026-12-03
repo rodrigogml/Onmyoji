@@ -4,6 +4,7 @@ import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
+import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
 
@@ -89,6 +90,7 @@ export function initializeChat(chat) {
     let selectionFailure = '';
     let desktopFilesOpen = false;
     let filesFromList;
+    let telemetrySelection;
     let lastTimelineScroll = 0;
     let anchorTimer;
 
@@ -168,6 +170,11 @@ export function initializeChat(chat) {
     function clone(selector) {
         return chat.querySelector(selector).content.firstElementChild.cloneNode(true);
     }
+
+    const telemetry = bindChatTelemetry(chat, {
+        clone, endpoint, request, closePanel: fileClose,
+        openChanges: (thread, messageId, trigger) => setFilesOpen(true, thread, null, { view: 'changes', messageId, trigger }),
+    });
 
     function setTime(element, value, includeDate = false) {
         const when = new Date(Number(value) * 1000);
@@ -341,7 +348,8 @@ export function initializeChat(chat) {
     }
 
     function syncRegions() {
-        const mobilePanel = chat.dataset.chatPanel;
+        const movingOpenDetails = media.matches && desktopFilesOpen && telemetrySelection;
+        const mobilePanel = movingOpenDetails ? 'files' : chat.dataset.chatPanel;
         const filesThread = filesFromList?.thread ?? active;
         const desktopVisible = Boolean(filesThread && !media.matches && desktopFilesOpen);
         const visible = Boolean(filesThread && (media.matches ? mobilePanel === 'files' : desktopVisible));
@@ -350,9 +358,15 @@ export function initializeChat(chat) {
         for (const [name, region] of regions) {
             region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
         }
-        const heading = filesFromList ? `Arquivos de ${filesFromList.thread.title}` : 'Arquivos';
+        const view = telemetrySelection?.view ?? 'files';
+        const heading = view === 'changes' ? 'Alterações do turno' : view === 'context' ? 'Contexto da conversa'
+            : filesFromList ? `Arquivos de ${filesFromList.thread.title}` : 'Arquivos';
         if (filesTitle.textContent !== heading) filesTitle.textContent = heading;
-        attachments.showDirectory(visible ? filesThread : undefined);
+        const closeLabel = view === 'changes' ? 'Fechar alterações' : view === 'context' ? 'Fechar contexto' : 'Fechar arquivos';
+        fileClose.setAttribute('aria-label', closeLabel);
+        fileClose.title = closeLabel;
+        attachments.showDirectory(visible && view === 'files' ? filesThread : undefined);
+        telemetry.renderDetails({ view, visible, active, messageId: telemetrySelection?.messageId, showTabs: Boolean(active && !filesFromList) });
         if (regions.get('messages').inert) attachments.recorder.leave();
     }
 
@@ -366,21 +380,30 @@ export function initializeChat(chat) {
         if (media.matches && focus) regions.get(panel).focus({ preventScroll: true });
     }
 
-    function setFilesOpen(open, thread = active, trigger = null) {
+    function setFilesOpen(open, thread = active, trigger = null, selection = undefined) {
         if (open && !thread) return;
-        const previousTrigger = filesFromList?.trigger;
-        filesFromList = open && trigger ? { thread, trigger } : undefined;
+        const listTrigger = filesFromList?.trigger;
+        const previousSelection = telemetrySelection;
+        filesFromList = open && trigger && !selection ? { thread, trigger } : undefined;
+        telemetrySelection = open ? selection : undefined;
         closeConversationMenu();
         if (media.matches) {
-            showPanel(open ? 'files' : previousTrigger ? 'threads' : 'messages', false);
+            showPanel(open ? 'files' : listTrigger ? 'threads' : 'messages', false);
         } else {
             desktopFilesOpen = open;
             syncRegions();
         }
-        const returnTarget = previousTrigger
-            ? (previousTrigger.getClientRects().length ? previousTrigger : search)
-            : (conversationMenu.disabled ? regions.get('messages') : conversationMenu);
-        (open ? fileClose : returnTarget).focus({ preventScroll: true });
+        if (open) {
+            fileClose.focus({ preventScroll: true });
+            return;
+        }
+        let triggerToFocus = previousSelection?.trigger ?? listTrigger;
+        if (!triggerToFocus?.getClientRects().length && previousSelection?.messageId) {
+            triggerToFocus = [...history.querySelectorAll('[data-chat-turn-changes-for]')].find((button) =>
+                button.dataset.chatTurnChangesFor === previousSelection.messageId);
+        }
+        const fallback = listTrigger ? search : (conversationMenu.disabled ? regions.get('messages') : conversationMenu);
+        (triggerToFocus?.getClientRects().length ? triggerToFocus : fallback).focus({ preventScroll: true });
     }
 
     function syncThreadSelection() {
@@ -454,8 +477,8 @@ export function initializeChat(chat) {
         const anchorTop = anchor?.getBoundingClientRect().top;
         const rendered = [];
         const items = thread ? [...thread.messages.values()].sort((left, right) => left.sequence - right.sequence) : [];
-        const finalReplies = new Set(items.filter((item) => item.role === 'assistant' && item.state === 'completed' && item.in_reply_to)
-            .map((item) => item.in_reply_to));
+        const finalReplies = new Map(items.filter((item) => item.role === 'assistant' && item.state === 'completed' && item.in_reply_to)
+            .map((item) => [item.in_reply_to, item.id]));
         let previousTime = null;
         for (const item of items) {
             if (item.role === 'model_change') {
@@ -529,6 +552,10 @@ export function initializeChat(chat) {
             }
             syncForkFeedback(thread, entry, item);
             if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
+            if (role === 'user') telemetry.renderPlan(entry, item, completed);
+            const changeMessage = role === 'user' ? (hasFinalReply ? null : item)
+                : finalReplies.get(item.in_reply_to) === item.id ? thread.messages.get(item.in_reply_to) : null;
+            telemetry.renderSummary(entry, thread, changeMessage, role === 'assistant');
             if (thread.record.show_activity && item.activity?.length) {
                 if (!entry.comments) {
                     entry.comments = createCommentPanel(clone('[data-chat-activity-template]'), codeTemplate, placeChildren,
@@ -563,6 +590,7 @@ export function initializeChat(chat) {
         else timeline.scrollTop = scroll;
         syncHistoryControls();
         lastTimelineScroll = timeline.scrollTop;
+        syncRegions();
         markVisibleReplyRead();
     }
 
@@ -570,6 +598,8 @@ export function initializeChat(chat) {
         closeConversationMenu();
         if (navigate) filesFromList = undefined;
         if (active !== thread) {
+            if (telemetrySelection) desktopFilesOpen = false;
+            telemetrySelection = undefined;
             if (active) {
                 saveAnchor();
                 clearHistoryWindow(active);
@@ -618,7 +648,7 @@ export function initializeChat(chat) {
         const commentsChanged = mergeCommentWindow(message, previous, thread.record.show_activity);
         if (previous?.state === message.state && previous?.text === message.text
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
-            && !attachmentsChanged && !commentsChanged) return false;
+            && !attachmentsChanged && !commentsChanged && sameTelemetry(previous?.turn_details, message.turn_details)) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);
         return true;
@@ -653,6 +683,7 @@ export function initializeChat(chat) {
     }
 
     function applyHistoryPage(thread, page, direction) {
+        if (Object.hasOwn(page, 'context_usage')) thread.contextUsage = page.context_usage;
         if (page.conversation?.id === thread.id) register(page.conversation);
         const replace = direction === 'latest' || direction === 'anchor';
         if (replace) {
@@ -702,7 +733,7 @@ export function initializeChat(chat) {
         if (thread.historyRequest && (!jumpToEnd || thread.historyRequest.jumpToEnd)) return;
         const opening = jumpToEnd || !thread.loaded;
         const awayFromEnd = () => thread.hasNewer || thread !== active || distanceFromEnd() >= 80;
-        if (!opening && !retrying && awayFromEnd() && !thread.record.sync_pending && !thread.recheckLifecycle
+        if (!opening && !retrying && awayFromEnd() && telemetrySelection?.view !== 'context' && !thread.record.sync_pending && !thread.recheckLifecycle
             && !thread.reloadComments && !unsettledMessages(thread).length) return;
 
         const operation = { direction: opening ? 'latest' : 'poll', jumpToEnd };
@@ -731,6 +762,7 @@ export function initializeChat(chat) {
             thread.recheckLifecycle = false;
             thread.reloadComments = false;
             if (!opening && awayFromEnd()) {
+                if (Object.hasOwn(page, 'context_usage')) thread.contextUsage = page.context_usage;
                 if (page.conversation?.id === thread.id) register(page.conversation);
                 if (page.messages.length) thread.hasNewer = true;
             } else {
@@ -932,6 +964,8 @@ export function initializeChat(chat) {
         saveAnchor();
         if (active) clearHistoryWindow(active);
         active = undefined;
+        if (telemetrySelection) desktopFilesOpen = false;
+        telemetrySelection = undefined;
         selectionFailure = '';
         syncThreadSelection();
         title.textContent = 'Conversas';
@@ -1524,6 +1558,25 @@ export function initializeChat(chat) {
         });
     }
     fileClose.addEventListener('click', () => setFilesOpen(false));
+    const contextOpen = chat.querySelector('[data-chat-context-open]');
+    contextOpen.addEventListener('click', () => {
+        if (contextOpen.getAttribute('aria-expanded') === 'true') setFilesOpen(false);
+        else {
+            setFilesOpen(true, active, null, { view: 'context', trigger: contextOpen });
+            void refreshHistory(active, { retrying: true });
+        }
+    });
+    for (const button of chat.querySelectorAll('[data-chat-details-tab]')) {
+        button.addEventListener('click', () => {
+            if (!active || filesFromList) return;
+            if (button.dataset.chatDetailsTab === 'changes') {
+                if (telemetrySelection?.view !== 'changes') telemetrySelection = { ...telemetrySelection, view: 'changes' };
+            } else {
+                telemetrySelection = telemetrySelection?.trigger ? { ...telemetrySelection, view: 'files' } : undefined;
+            }
+            syncRegions();
+        });
+    }
     cancelUpload.addEventListener('click', () => {
         active?.uploadController?.abort();
     });
@@ -1623,20 +1676,27 @@ export function initializeChat(chat) {
         if (!media.matches && panel === 'files') {
             desktopFilesOpen = true;
             showPanel('messages', false);
+        } else if (media.matches && desktopFilesOpen && telemetrySelection) {
+            desktopFilesOpen = false;
+            showPanel('files', false);
         } else {
             showPanel(panel, false);
         }
     });
     if (typeof ResizeObserver === 'function') new ResizeObserver(syncRegions).observe(chat);
     const refreshVisibleHistory = (event) => {
-        if (!chat.isConnected || document.hidden || !chat.getClientRects().length) return;
+        if (!chat.isConnected || !chat.getClientRects().length) {
+            telemetry.dismissDiff(false);
+            return;
+        }
+        if (document.hidden) return;
         markVisibleReplyRead();
         if (connected && !loadingList && (event || Date.now() >= cataloguePollAfter)) {
             void loadConversations({ preserve: true });
         }
         if (!connected && !loadingList && Number.isFinite(catalogueReconnectAt)
             && (event || Date.now() >= catalogueReconnectAt)) void loadConversations({ preserve: true });
-        if (media.matches && chat.dataset.chatPanel !== 'messages') return;
+        if (media.matches && chat.dataset.chatPanel !== 'messages' && !telemetrySelection) return;
         if (event || !active?.pollAfter || Date.now() >= active.pollAfter) void refreshHistory(active);
     };
     document.addEventListener('visibilitychange', refreshVisibleHistory);

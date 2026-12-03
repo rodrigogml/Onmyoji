@@ -132,6 +132,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $codexLogin = $path === '/api/codex/login';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
+    $message = str_contains($path, '/messages/');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
@@ -139,7 +140,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
         $fork => ['POST'],
-        $path === '/api/conversations/options', str_contains($path, '/messages/') => ['GET'],
+        $path === '/api/conversations/options', $message => ['GET'],
         default => ['PATCH', 'DELETE'],
     };
     if (!in_array($method, $methods, true)) {
@@ -156,7 +157,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $query = $_SERVER['QUERY_STRING'] ?? '';
     $itemQuery = $method === 'GET' && (
         ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio'], true))
-        || (str_contains($path, '/messages/') && preg_match('/\Aactivity_before=[1-9][0-9]{0,15}\z/D', $query) === 1)
+        || ($message && preg_match('/\A(?:activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
         || ($path === '/api/conversations/options' && $query === 'refresh=1')
         || ($usage && $query === 'details=1')
         || ($codexSettings && $query === 'diagnostics=1')

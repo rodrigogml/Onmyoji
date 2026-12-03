@@ -134,6 +134,10 @@ if ($chatLive ?? false) : ?>
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
             </div>
             <div class="chat-header-actions">
+                <button class="chat-icon-button chat-context-open" type="button" data-chat-context-open
+                        aria-controls="chat-context-details" aria-label="Contexto da conversa" disabled>
+                    <?= $icon('activity') ?><span>Contexto</span><span data-chat-context-short hidden></span><span data-chat-context-percent hidden></span>
+                </button>
                 <?php $renderConversationMenu(true); ?>
             </div>
         </header>
@@ -182,11 +186,31 @@ if ($chatLive ?? false) : ?>
             <h2 id="chat-files-title"><span data-chat-files-title>Arquivos</span> <span class="chat-file-count" data-chat-file-count hidden></span></h2>
             <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
         </div>
-        <div class="chat-details-scroll">
-            <p class="chat-empty chat-feedback" data-chat-files-status role="status" hidden></p>
-            <button type="button" class="chat-icon-button chat-live-retry" data-chat-files-retry hidden>Tentar novamente</button>
-            <ul class="chat-files-list" data-chat-files-list aria-label="Arquivos compartilhados"></ul>
-            <button type="button" class="chat-icon-button chat-live-more" data-chat-files-more hidden>Carregar mais arquivos</button>
+        <div class="chat-details-body">
+            <div class="chat-details-switch" data-chat-details-switch role="group" aria-label="Exibição de arquivos" hidden>
+                <button class="chat-icon-button" type="button" data-chat-details-tab="files" aria-pressed="true"
+                        aria-controls="chat-shared-files">Enviados</button>
+                <button class="chat-icon-button" type="button" data-chat-details-tab="changes" aria-pressed="false"
+                        aria-controls="chat-changed-files">Alterações</button>
+            </div>
+            <div class="chat-details-scroll" id="chat-shared-files" data-chat-details-view="files">
+                <p class="chat-empty chat-feedback" data-chat-files-status role="status" hidden></p>
+                <button type="button" class="chat-icon-button chat-live-retry" data-chat-files-retry hidden>Tentar novamente</button>
+                <ul class="chat-files-list" data-chat-files-list aria-label="Arquivos compartilhados"></ul>
+                <button type="button" class="chat-icon-button chat-live-more" data-chat-files-more hidden>Carregar mais arquivos</button>
+            </div>
+            <div class="chat-details-scroll" id="chat-changed-files" data-chat-details-view="changes" hidden>
+                <p class="chat-empty" data-chat-changes-empty>Nenhuma alteração de arquivo registrada neste turno.</p>
+                <ul class="chat-files-list" data-chat-changes-list aria-label="Arquivos alterados"></ul>
+            </div>
+            <div class="chat-details-scroll" id="chat-context-details" data-chat-details-view="context" data-chat-context-usage hidden>
+                <p class="chat-empty" data-chat-context-empty>O Codex ainda não informou o uso de contexto desta conversa.</p>
+                <dl class="chat-context-values" data-chat-context-values hidden>
+                    <div><dt>Contexto em uso</dt><dd data-chat-context-used></dd></div>
+                    <div><dt>Janela do modelo</dt><dd data-chat-context-window></dd></div>
+                </dl>
+                <meter min="0" max="100" value="0" data-chat-context-meter aria-label="Percentual do contexto utilizado" hidden></meter>
+            </div>
         </div>
     </section>
 
@@ -203,6 +227,18 @@ if ($chatLive ?? false) : ?>
         <div class="chat-image-stage">
             <div data-chat-original></div>
             <p data-chat-image-status role="status" hidden></p>
+        </div>
+    </dialog>
+    <dialog class="chat-image-dialog chat-diff-dialog" data-chat-diff-dialog aria-labelledby="chat-diff-title">
+        <div class="chat-image-bar">
+            <h2 id="chat-diff-title" data-chat-diff-title>Diferenças do arquivo</h2>
+            <button type="button" class="chat-icon-button" data-chat-diff-close title="Fechar"
+                    aria-label="Fechar diferenças" autofocus><?= $chatIcon('close') ?></button>
+        </div>
+        <div class="chat-diff-body">
+            <p class="chat-feedback" data-chat-diff-status role="status"></p>
+            <button class="chat-icon-button" type="button" data-chat-diff-retry hidden>Tentar novamente</button>
+            <pre tabindex="0" aria-label="Diferenças do arquivo" data-chat-diff-output hidden><code data-chat-diff-text></code></pre>
         </div>
     </dialog>
     <dialog class="chat-rename-dialog chat-model-dialog" data-chat-model-dialog aria-labelledby="chat-model-title">
@@ -260,6 +296,21 @@ if ($chatLive ?? false) : ?>
             </article>
         </template>
     <?php endforeach; ?>
+    <template data-chat-turn-plan-template>
+        <details class="chat-turn-plan chat-activity" data-chat-turn-plan>
+            <summary>
+                <span>Plano do turno <span data-chat-turn-plan-progress></span></span>
+                <?= $chatIcon('chevron') ?>
+            </summary>
+            <p data-chat-turn-plan-explanation hidden></p>
+            <ol class="chat-turn-plan-steps" data-chat-turn-plan-steps></ol>
+        </details>
+    </template>
+    <template data-chat-turn-changes-template>
+        <button class="chat-icon-button chat-turn-changes" type="button" data-chat-turn-changes aria-controls="chat-details">
+            <?= $chatIcon('files') ?><span data-chat-turn-changes-label></span><span data-chat-turn-changes-counts hidden></span>
+        </button>
+    </template>
     <template data-chat-activity-template>
         <section class="chat-message chat-message-assistant chat-activity-turn" aria-label="Comentários de <?= $escape($brandName) ?>">
             <span class="chat-message-avatar" aria-hidden="true"><img src="?asset=logo" alt="" width="34" height="34"></span>

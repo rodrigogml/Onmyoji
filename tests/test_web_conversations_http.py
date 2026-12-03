@@ -316,6 +316,66 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
         gateway.database.close()
 
 
+def test_web_turn_details_and_lazy_diff_through_tls(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    store = gateway.store
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    certificate, key = tls_certificate(tmp_path)
+    client_context = ssl.create_default_context(cafile=str(certificate))
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    guest, _ = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    conversation = store.web_create(owner, "Alterações do turno")["id"]
+    address = "web:" + conversation
+    message = store.web_submit(owner, conversation, uuid4().hex, "Atualize a regra de juros.")["id"]
+    inbox = store.next_input(address, 0)["id"]
+    execution = store.reserve(address, 0, inbox, 30)
+    with gateway.database:
+        gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?", ("thread", address))
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    patch = "@@ -1 +1 @@\n-antigo\n+novo\n"
+    plan = {"steps": [{"step": "Revisar a regra", "status": "inProgress"}]}
+    usage = {"used_tokens": 48000, "context_window": 128000, "percent_used": 31}
+    assert store.web.record_turn_plan(inbox, execution, plan)
+    assert store.web.record_turn_files(inbox, execution, [
+        {"path": "regra.py", "kind": "modified", "added": 1, "removed": 1, "diff": patch, "truncated": False},
+    ])
+    assert store.web.record_context_usage(inbox, execution, usage)
+    store.save_terminal_output(execution, "completed", "Regra atualizada.", "item", "text", False)
+    api = start_web_conversations(gateway)
+    assert api is not None
+
+    try:
+        with panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process):
+            sign_in(browser, url, server=process)
+            history = f"/api/conversations/{conversation}/messages"
+            status, page = request(browser, url, history)
+            assert status == 200 and page["context_usage"] == usage
+            user, assistant = page["messages"]
+            assert user["id"] == message and user["turn_details"]["plan"] == plan
+            summary, = user["turn_details"]["files"]
+            assert summary["path"] == "regra.py" and summary["has_diff"] and "diff" not in summary
+            assert "turn_details" not in assistant
+            query = f"?change={summary['id']}"
+            resource = f"{history}/{message}{query}"
+            assert request(browser, url, resource)[1]["file"]["diff"] == patch
+            assert request(guest, url, resource)[0] == 401
+            assert request(browser, url, f"{history}/{assistant['id']}{query}")[0] == 404
+            assert request(browser, url, f"{history}/{message}?change=invalid")[0] == 400
+            assert request(browser, url, resource + "&activity_before=1")[0] == 400
+            assert request(browser, url, resource, method="POST")[0] == 405
+    finally:
+        api.close()
+        gateway.database.close()
+
+
 def test_web_fork_preserves_selected_turn_and_allows_branching_again_through_tls(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:

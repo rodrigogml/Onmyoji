@@ -150,3 +150,112 @@ def test_public_comments_stay_with_turn_and_preserve_user_attachment_layout(tmp_
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, ACTIVITY_CHECK)
         assert terminal
+
+
+TURN_DETAILS_CHECK = r"""
+    const node = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+    const plan = node('[data-chat-turn-plan]');
+    const context = node('[data-chat-context-open]');
+    const changes = node('[data-chat-turn-changes]');
+    const dialog = node('[data-chat-diff-dialog]');
+    const file = node('[data-chat-changed-file]');
+    const click = target => evaluate(target + '.click()');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(`${plan}?.textContent.includes('Conferir a regra') && ${context}?.textContent.includes('48')`,
+        'O plano e a medição inicial devem aparecer com os comentários desativados.');
+    if (!await evaluate(`${plan}.closest('.chat-turn').querySelector('.chat-message-user').nextElementSibling === ${plan}
+        && !document.querySelector('[data-chat-comment]')`)) throw Error('O plano deve ficar abaixo da solicitação.');
+    if (!await evaluate(plan + '.open')) await click(plan + '.querySelector("summary")');
+    await evaluate('window.turnPlan = ' + plan);
+    const trigger = '/api/conversations/' + conversationId + '/messages?after=9999';
+    if (!await evaluate(`fetch(${JSON.stringify(trigger)}).then(response => response.ok)`)) throw Error('Falha ao atualizar o turno.');
+    await evaluate("window.dispatchEvent(new Event('online'))");
+    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24') && ${changes}`,
+        'A página deve acompanhar a alteração do plano, dos arquivos e do contexto.');
+    if (!await evaluate(`${plan} === turnPlan && ${plan}.open`)) throw Error('A atualização recolheu ou substituiu o plano aberto.');
+    const changeRequests = () => evaluate("performance.getEntriesByType('resource').filter(entry => entry.name.includes('?change=')).length");
+    await click(changes);
+    await waitFor(`${file}?.textContent.includes('juros.py') && ${file}.getClientRects().length > 0`,
+        'O resumo deve abrir os arquivos da resposta.');
+    if (await changeRequests()) throw Error('A comparação deve ser carregada ao selecionar um arquivo.');
+    await click(file);
+    await waitFor(`${dialog}?.open && ${node('[data-chat-diff-text]')}?.textContent.includes('+return <novo>')`,
+        'A comparação deve mostrar a alteração em texto.');
+    if (await changeRequests() !== 1) throw Error('O navegador deve buscar apenas a comparação selecionada.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile: false});
+    await waitFor('innerWidth === 320', 'A página deve aceitar a largura móvel.');
+    if (!await evaluate(`${dialog}.getBoundingClientRect().width <= innerWidth && document.documentElement.scrollWidth <= innerWidth`)) {
+        throw Error('A comparação excedeu a largura do celular.');
+    }
+    await command('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await command('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await waitFor(`!${dialog}.open && document.activeElement === ${file}`, 'Fechar a comparação deve devolver o foco ao arquivo.');
+    if (!await evaluate('document.documentElement.scrollWidth <= innerWidth')) throw Error('O painel de alterações excedeu a largura do celular.');
+    const closePanel = node('[data-chat-close-files]');
+    await click(closePanel);
+    await waitFor(`document.activeElement === ${changes}`, 'Voltar das alterações deve devolver o foco ao resumo.');
+    await click(context);
+    await waitFor(`${node('[data-chat-context-used]')}?.textContent.includes('24.000')
+        && ${node('[data-chat-context-window]')}?.textContent.includes('128.000')
+        && ${node('[data-chat-context-meter]')}?.value === 10`, 'O painel deve mostrar os valores exatos do contexto.');
+    await click(closePanel);
+    await waitFor(`document.activeElement === ${context}`, 'Fechar o contexto deve devolver o foco ao cabeçalho.');
+    await command('Page.reload');
+    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24') && ${changes}`,
+        'Recarregar a conversa deve restaurar as medições e alterações.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+    await click(node(`[data-chat-thread="${otherConversationId}"]`));
+    await waitFor(`document.querySelector('[data-chat-title]')?.textContent === 'Conversa sem medição' && !${plan}
+        && !${context}.textContent.includes('24')`, 'Trocar de conversa deve descartar a medição anterior.');
+    await click(node(`[data-chat-thread="${conversationId}"]`));
+    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24')`,
+        'Voltar à conversa deve restaurar sua própria medição.');
+"""
+
+
+def test_turn_details_update_live_and_restore_in_responsive_chat(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    store = gateway.store
+    with closing(gateway.database):
+        other = store.web_create(owner, "Conversa sem medição")["id"]
+        conversation = store.web_create(owner, "Alteração de juros")["id"]
+        store.web_submit(owner, conversation, uuid4().hex, "Corrija a regra de juros.")
+        address = "web:" + conversation
+        inbox = store.next_input(address, 0)["id"]
+        execution = store.reserve(address, 0, inbox, 30)
+        with store.db:
+            store.db.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?", ("thread", address))
+        store.bind(execution, "epoch", "thread", "turn")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        assert store.web.record_turn_plan(inbox, execution, {"steps": [{"step": "Conferir a regra", "status": "inProgress"}]})
+        assert store.web.record_context_usage(inbox, execution, {"used_tokens": 48000, "context_window": 128000, "percent_used": 31})
+        real_history = store.web_history
+
+        def history(*args, **kwargs):
+            if kwargs.get("after") == 9999:
+                assert store.web.record_turn_plan(inbox, execution, {"steps": [
+                    {"step": "Conferir a regra", "status": "completed"},
+                    {"step": "Validar a alteração", "status": "completed"},
+                ]})
+                assert store.web.record_turn_files(inbox, execution, [{
+                    "path": "juros.py", "kind": "modified", "added": 1, "removed": 1,
+                    "diff": "@@ -1 +1 @@\n-return antigo\n+return <novo>\n", "truncated": False,
+                }])
+                assert store.web.record_context_usage(inbox, execution, {"used_tokens": 24000, "context_window": 128000, "percent_used": 10})
+                store.save_terminal_output(execution, "completed", "A regra foi corrigida.", "item", "text", False)
+            return real_history(*args, **kwargs)
+
+        monkeypatch.setattr(store, "web_history", history)
+        browser, cookies = new_browser()
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            identifiers = f"const conversationId = {json.dumps(conversation)}, otherConversationId = {json.dumps(other)};\n"
+            run_browser_check(tmp_path, url, cookies, identifiers + TURN_DETAILS_CHECK)

@@ -98,9 +98,17 @@ def remove_v12_schema(db):
 
 
 def remove_v17_schema(db):
+    remove_v18_schema(db)
     db.execute("ALTER TABLE web_conversations DROP COLUMN service_tier")
     db.execute("ALTER TABLE conversations DROP COLUMN initial_service_tier")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=17")
+
+
+def remove_v18_schema(db):
+    db.execute("DROP TABLE web_context_usage")
+    db.execute("DROP TABLE web_turn_files")
+    db.execute("DROP TABLE web_turn_details")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=18")
 
 
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
@@ -128,6 +136,124 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
         store.web_message(OWNER, another, received["id"])
     assert error.value.code == "not_found"
     assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (1,)
+
+
+def begin_telemetry_turn(store, conversation, client_id=CLIENT_ID, *, thread="private-thread"):
+    message = store.web_submit(OWNER, conversation, client_id, "Preparar alteração")
+    inbox, execution = reserve_message(store, conversation)
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?", (thread, "web:" + conversation))
+    store.bind(execution, "private-epoch", thread, "private-turn-" + client_id)
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    return message, inbox, execution
+
+
+def turn_file(path, *, kind="modified", diff=None, **fields):
+    return {"path": path, "kind": kind, "added": 1, "removed": 0, "diff": diff, "truncated": False, **fields}
+
+
+def test_turn_details_persist_without_putting_diff_on_history_and_fork_uses_new_file_ids(store):
+    conversation = store.web_create(OWNER)["id"]
+    message, inbox, execution = begin_telemetry_turn(store, conversation)
+    plan = {"steps": [{"step": "Validar a mudança", "status": "inProgress"}], "explanation": "Revisão"}
+    diff = "@@ -0,0 +1 @@\n+conteúdo do diff"
+    assert store.web.record_turn_plan(inbox, execution, plan)
+    assert store.web.record_turn_files(inbox, execution, [turn_file("src/antigo.py"), turn_file("src/teste.py", diff=diff)])
+    initial = store.web_message(OWNER, conversation, message["id"])["turn_details"]
+    original_file = initial["files"][-1]
+    assert initial["plan"] == plan and original_file["has_diff"]
+    assert store.web.record_turn_files(inbox, execution, [turn_file("src/teste.py", diff=diff)], replace_all=True)
+    usage = {"used_tokens": 500, "context_window": 1000, "percent_used": 50}
+    assert store.web.record_context_usage(inbox, execution, usage)
+    store.save_terminal_output(execution, "completed", "Tarefa concluída", "item", "text", False)
+
+    history = store.web_history(OWNER, conversation)
+    prompt, reply = history["messages"]
+    assert history["context_usage"] == usage
+    assert prompt["turn_details"] == {"plan": plan, "files": [original_file]}
+    assert "turn_details" not in reply and "conteúdo do diff" not in json.dumps(history, ensure_ascii=False)
+    assert store.web.turn_file(OWNER, conversation, prompt["id"], original_file["id"]) == {**original_file, "diff": diff}
+    other = store.web_create(OWNER)["id"]
+    for owner, chat, message_id, file_id in (
+        (OTHER, conversation, prompt["id"], original_file["id"]),
+        (OWNER, other, prompt["id"], original_file["id"]),
+        (OWNER, conversation, reply["id"], original_file["id"]),
+        (OWNER, conversation, prompt["id"], "malformed"),
+        (OWNER, conversation, prompt["id"], initial["files"][0]["id"]),
+    ):
+        with pytest.raises(WebConversationError) as missing:
+            store.web.turn_file(owner, chat, message_id, file_id)
+        assert missing.value.code == "not_found"
+
+    child = store.web.create_fork(OWNER, conversation, reply["id"], "private-child-thread")["id"]
+    inherited = store.web_history(OWNER, child)
+    inherited_prompt = inherited["messages"][0]
+    inherited_file = inherited_prompt["turn_details"]["files"][0]
+    assert inherited["context_usage"] is None
+    assert inherited_prompt["turn_details"]["plan"] == plan and inherited_file["id"] != original_file["id"]
+    store.web_delete(OWNER, conversation, revision=history["conversation"]["revision"])
+    assert store.web.turn_file(OWNER, child, inherited_prompt["id"], inherited_file["id"])["diff"] == diff
+    assert store.db.execute("SELECT COUNT(*) FROM web_context_usage").fetchone() == (0,)
+    assert store.db.execute("SELECT COUNT(*) FROM web_turn_files").fetchone() == (1,)
+
+
+def test_turn_details_reject_stale_writes_and_hide_context_after_thread_replacement(store):
+    conversation = store.web_create(OWNER)["id"]
+    message, inbox, execution = begin_telemetry_turn(store, conversation)
+    plan = {"steps": [{"step": "Anterior", "status": "completed"}]}
+    usage = {"used_tokens": 100, "context_window": 1000, "percent_used": 10}
+    assert not store.web.record_turn_plan("unrelated-inbox", execution, plan)
+    assert store.web.record_turn_plan(inbox, execution, plan)
+    assert store.web.record_context_usage(inbox, execution, {**usage, "percent_used": 101})
+    assert store.web_history(OWNER, conversation)["context_usage"]["percent_used"] == 100
+    assert store.web.record_context_usage(inbox, execution, {**usage, "used_tokens": 120, "percent_used": 12})
+    assert store.web_history(OWNER, conversation)["context_usage"] == {
+        **usage, "used_tokens": 120, "percent_used": 12,
+    }
+    with store.db:
+        store.db.execute("UPDATE execution_turns SET user_cancelled=1 WHERE execution_id=?", (execution,))
+    assert not store.web.record_turn_plan(inbox, execution, {"steps": []})
+    assert not store.web.record_turn_files(inbox, execution, [turn_file("not-recorded.py")])
+    assert not store.web.record_context_usage(inbox, execution, usage)
+    with store.db:
+        store.db.execute("UPDATE conversations SET generation=1,codex_thread_id='new' WHERE chat_id=?", ("web:" + conversation,))
+    assert store.web_history(OWNER, conversation)["context_usage"] is None
+    assert store.web_message(OWNER, conversation, message["id"])["turn_details"] == {"plan": plan, "files": []}
+
+
+def test_turn_files_validate_paths_bound_diff_and_keep_ids_across_full_replacement(store):
+    conversation = store.web_create(OWNER)["id"]
+    message, inbox, execution = begin_telemetry_turn(store, conversation)
+    diff = "é" * repository.MAX_TURN_DIFF_BYTES
+    values = [turn_file("../outside"), turn_file("C:/abs.py"), turn_file("dir\\escape.py"),
+              turn_file("novo.py", kind="renamed", previous_path="antigo.py", diff=diff)]
+    assert store.web.record_turn_files(inbox, execution, values, replace_all=True)
+    only_file, = store.web_message(OWNER, conversation, message["id"])["turn_details"]["files"]
+    assert only_file["previous_path"] == "antigo.py" and only_file["truncated"]
+    detail = store.web.turn_file(OWNER, conversation, message["id"], only_file["id"])
+    assert len(detail["diff"].encode("utf-8")) == repository.MAX_TURN_DIFF_BYTES
+    assert not store.web.record_turn_files(inbox, execution, values[:3], replace_all=True)
+    assert store.web.record_turn_files(inbox, execution, [], replace_all=True)
+    assert "turn_details" not in store.web_message(OWNER, conversation, message["id"])
+    assert store.web.record_turn_files(inbox, execution, [values[-1]], replace_all=True)
+    restored, = store.web_message(OWNER, conversation, message["id"])["turn_details"]["files"]
+    assert restored == only_file
+
+
+def test_v18_migration_keeps_existing_messages_without_inventing_telemetry(tmp_path):
+    path = tmp_path / "gateway-v17.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        store = create_store(db)
+        conversation = store.web_create(OWNER)["id"]
+        message = store.web_submit(OWNER, conversation, CLIENT_ID, "Mensagem anterior à migração")
+        with db:
+            remove_v18_schema(db)
+    with closing(sqlite3.connect(path)) as db:
+        restored = GatewayStore(db, threading.RLock())
+        history = restored.web_history(OWNER, conversation)
+        assert history["context_usage"] is None and history["messages"] == [message]
+        assert db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (SCHEMA_VERSION,)
+        assert path.with_name("gateway-before-delegation-v17.sqlite3").is_file()
 
 
 def test_idempotency_is_per_conversation_and_web_shares_interactive_priority(store):

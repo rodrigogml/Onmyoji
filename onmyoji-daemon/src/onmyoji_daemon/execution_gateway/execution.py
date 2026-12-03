@@ -31,12 +31,14 @@ from ..telegram_process import ProcessRecoveryError, record_process, recover_pro
 from ..telegram_thread_lifecycle import TelegramThreadLifecycleError
 from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
 from .recovery import ExecutionRecovery
+from .turn_telemetry import TurnTelemetry, normalize_context_usage, normalize_file_changes, normalize_plan, normalize_turn_diff
 from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
 
 
+_WEB_TELEMETRY_METHODS = frozenset({"turn/plan/updated", "turn/diff/updated", "thread/tokenUsage/updated"})
 _APP_NOTIFICATION_METHODS = frozenset({
     "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed",
-})
+}) | _WEB_TELEMETRY_METHODS
 
 
 class ExecutionGateway(ExecutionRecovery):
@@ -951,7 +953,7 @@ class ExecutionGateway(ExecutionRecovery):
             self.database.execute("UPDATE conversations SET context_compaction_message_count=?, updated_at=? WHERE chat_id=? AND codex_thread_id=?", (count, time.time(), conversation, thread))
         self._diagnostic("context.compaction_scheduled", conversation=conversation, messages=count)
 
-    def _correlate(self, params: dict[str, Any], event: dict[str, Any] | None = None) -> Any:
+    def _correlate(self, params: dict[str, Any], event: dict[str, Any] | None = None, *, bind_web: bool = True) -> Any:
         thread = params.get("threadId")
         if not isinstance(thread, str):
             return None
@@ -968,6 +970,8 @@ class ExecutionGateway(ExecutionRecovery):
         if turn and active.turn_id and turn != active.turn_id:
             return None
         if turn and not active.turn_id:
+            if not bind_web and getattr(active, "channel_type", "telegram") == "web":
+                return None
             active.turn_id = turn
             if active.inbox_id:
                 self.store.bind(active.execution_id, active.process_epoch, active.thread_id, turn)
@@ -1017,8 +1021,16 @@ class ExecutionGateway(ExecutionRecovery):
             return
         if method not in _APP_NOTIFICATION_METHODS:
             return
-        active = self._correlate(params, event)
+        item = params.get("item") if method == "item/completed" else None
+        telemetry_file = isinstance(item, dict) and item.get("type") == "fileChange"
+        if method in _WEB_TELEMETRY_METHODS:
+            self._record_web_telemetry(method, params, event, item)
+            return
+        active = self._correlate(params, event, bind_web=not telemetry_file)
         if not active:
+            return
+        if telemetry_file and getattr(active, "channel_type", "telegram") == "web":
+            self._record_web_telemetry(method, params, event, item)
             return
         if method == "turn/started":
             return
@@ -1057,7 +1069,6 @@ class ExecutionGateway(ExecutionRecovery):
             return
         if method != "item/completed" or active.completed.is_set() or active.suppressed or active.generation != self._generation(active.conversation_id):
             return
-        item = params.get("item")
         if not isinstance(item, dict):
             return
         if item.get("type") == "userMessage" and self.capabilities.supports("input_reconciliation") and isinstance(item.get("clientId"), str):
@@ -1107,6 +1118,63 @@ class ExecutionGateway(ExecutionRecovery):
             self._visible_text(active, f"{active.execution_id}:thought:{key}", "thought", key, "💭 " + text, event)
         except (DeliveryUncertain, DeliverySuppressed):
             self._diagnostic("delivery.uncertain", generation=active.generation, kind="thought")
+
+    def _record_web_telemetry(self, method: str, params: dict, event: dict | None, item: dict | None) -> None:
+        thread, turn = params.get("threadId"), params.get("turnId")
+        sequence = event.get("sequence") if event else None
+        if not isinstance(thread, str) or not isinstance(turn, str) or not turn or type(sequence) is not int or sequence <= 0:
+            return
+        with self.app_server_lock:
+            active = self.app_turns.get(thread)
+        if (active is None or getattr(active, "channel_type", "telegram") != "web" or not active.inbox_id
+                or active.turn_id != turn or active.process_epoch != event.get("process_epoch")):
+            return
+
+        workspace, instance = self.settings.project, self.settings.root
+        if method == "turn/plan/updated":
+            payload = normalize_plan(params)
+        elif method == "thread/tokenUsage/updated":
+            payload = normalize_context_usage(params)
+        elif method == "turn/diff/updated":
+            payload = normalize_turn_diff(params.get("diff"), workspace, instance)
+        else:
+            identifier = item.get("id") if item else None
+            if not isinstance(identifier, str) or not 0 < len(identifier) <= 256:
+                return
+            payload = normalize_file_changes(item, workspace, instance) or None
+        if payload is None:
+            return
+
+        try:
+            with self.store.lock:
+                with self.app_server_lock:
+                    if (self.app_turns.get(thread) is not active or active.cancel_requested or active.suppressed
+                            or active.completed.is_set() or self.stop_event.is_set()
+                            or getattr(self.app_server, "process_epoch", active.process_epoch) != active.process_epoch):
+                        return
+                if active.generation != self._generation(active.conversation_id):
+                    return
+                telemetry = getattr(active, "web_telemetry", None)
+                if telemetry is None:
+                    telemetry = active.web_telemetry = TurnTelemetry()
+                if telemetry.sequence >= sequence:
+                    return
+                inbox, execution = active.inbox_id, active.execution_id
+                repository = self.store.web
+                if method == "turn/plan/updated":
+                    repository.record_turn_plan(inbox, execution, payload)
+                elif method == "turn/diff/updated":
+                    files, complete = payload
+                    repository.record_turn_files(inbox, execution, telemetry.files_from_aggregate(files, complete), replace_all=complete)
+                elif method == "item/completed":
+                    files = telemetry.files_from_item(identifier, payload)
+                    if files:
+                        repository.record_turn_files(inbox, execution, files)
+                else:
+                    repository.record_context_usage(inbox, execution, payload)
+                telemetry.sequence = sequence
+        except sqlite3.Error:
+            self._diagnostic("web.turn_telemetry_unavailable", execution_id=active.execution_id)
 
     def _record_web_activity(self, active: Any, item: dict[str, Any]) -> None:
         identifier = item.get("id")

@@ -32,6 +32,12 @@ ACTIVITY_PAGE_BYTES = 128 * 1024
 MAX_PAGE = 100
 MAX_HISTORY_BYTES = 512 * 1024
 MAX_CURSOR = 2**63 - 1
+MAX_TURN_FILES = 64
+MAX_TURN_DIFF_BYTES = 64 * 1024
+MAX_TURN_PATH_BYTES = 1024
+MAX_JS_INTEGER = 2**53 - 1
+PLAN_STATES = frozenset({"pending", "inProgress", "completed"})
+TURN_FILE_KINDS = frozenset({"added", "modified", "deleted", "renamed"})
 PUBLIC_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 PRINCIPAL = re.compile(r"[a-f0-9]{64}")
 CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
@@ -172,6 +178,25 @@ def migrate_web_model_changes(database: sqlite3.Connection) -> None:
     )""")
 
 
+def migrate_web_turn_details(database: sqlite3.Connection) -> None:
+    """Acrescenta telemetria sem alterar históricos nem criar contexto fictício."""
+    database.execute("""CREATE TABLE IF NOT EXISTS web_turn_details(
+        inbox_id TEXT PRIMARY KEY REFERENCES inbox_items(id) ON DELETE CASCADE,
+        execution_id TEXT, plan TEXT, updated_at REAL NOT NULL
+    )""")
+    database.execute("""CREATE TABLE IF NOT EXISTS web_turn_files(
+        id TEXT PRIMARY KEY, inbox_id TEXT NOT NULL REFERENCES web_turn_details(inbox_id) ON DELETE CASCADE,
+        path TEXT NOT NULL, kind TEXT NOT NULL, previous_path TEXT,
+        added INTEGER NOT NULL, removed INTEGER NOT NULL, diff TEXT, truncated INTEGER NOT NULL,
+        UNIQUE(inbox_id,path)
+    )""")
+    database.execute("""CREATE TABLE IF NOT EXISTS web_context_usage(
+        gateway_id TEXT PRIMARY KEY REFERENCES web_conversations(gateway_id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL, thread_id TEXT NOT NULL, used_tokens INTEGER NOT NULL,
+        context_window INTEGER, percent_used INTEGER
+    )""")
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "service_tier")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
@@ -183,14 +208,16 @@ _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.cli
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
     m.voice_state,i.turn_context,
     CASE WHEN m.role='user' AND w.show_activity=1 AND i.generation=(
-        SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END"""
+        SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END,
+    d.inbox_id,d.plan,d.updated_at"""
 _MESSAGE_FROM = """FROM web_messages m
     JOIN web_conversations w ON w.id=m.conversation_id
     JOIN inbox_items i ON i.id=m.inbox_id
     LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-    LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'"""
+    LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
+    LEFT JOIN web_turn_details d ON m.role='user' AND d.inbox_id=i.id AND d.execution_id IS i.execution_id"""
 _MODEL_CHANGE_COLUMNS = """id,sequence,'model_change',text,'completed',NULL,NULL,created_at,created_at,
-    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL"""
+    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL"""
 _HISTORY_QUERY = f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=?
     UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
 _FORK_TURN = """CASE WHEN m.role='assistant' AND m.state='completed' AND i.state='done' THEN
@@ -269,6 +296,78 @@ def _failure(result: str | None) -> str:
     return "turn_interrupted" if result == "interrupted" else "turn_failed"
 
 
+def _bounded_telemetry_text(value: object, maximum: int) -> tuple[str | None, bool]:
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        return None, False
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None, False
+    if len(encoded) > maximum:
+        return encoded[:maximum].decode("utf-8", errors="ignore"), True
+    return value, False
+
+
+def _turn_plan(value: object) -> dict | None:
+    if not isinstance(value, dict) or not isinstance(value.get("steps"), list):
+        return None
+    steps = []
+    for entry in value["steps"][:32]:
+        if not isinstance(entry, dict):
+            continue
+        status = entry.get("status")
+        text, _ = _bounded_telemetry_text(entry.get("step"), 1024)
+        if text is not None and isinstance(status, str) and status in PLAN_STATES:
+            steps.append({"step": text, "status": status})
+    if not steps:
+        return None
+    plan = {"steps": steps}
+    explanation, _ = _bounded_telemetry_text(value.get("explanation"), 4096)
+    if explanation is not None:
+        plan["explanation"] = explanation
+    return plan
+
+
+def _turn_file_path(value: object) -> str | None:
+    path, trimmed = _bounded_telemetry_text(value, MAX_TURN_PATH_BYTES)
+    if (path is None or trimmed or not path.isprintable() or "\\" in path or re.match(r"^[A-Za-z]:", path)
+            or any(part in ("", ".", "..") for part in path.split("/"))):
+        return None
+    return path
+
+
+def _telemetry_integer(value: object, minimum: int = 0) -> int | None:
+    return value if type(value) is int and minimum <= value <= MAX_JS_INTEGER else None
+
+
+def _turn_file(value: object) -> tuple | None:
+    if not isinstance(value, dict):
+        return None
+    path, kind = _turn_file_path(value.get("path")), value.get("kind")
+    added, removed = _telemetry_integer(value.get("added")), _telemetry_integer(value.get("removed"))
+    if path is None or not isinstance(kind, str) or kind not in TURN_FILE_KINDS or added is None or removed is None:
+        return None
+    previous = _turn_file_path(value.get("previous_path")) if kind == "renamed" else None
+    if kind == "renamed" and (previous is None or previous == path):
+        return None
+    diff, clipped = _bounded_telemetry_text(value.get("diff"), MAX_TURN_DIFF_BYTES)
+    return path, kind, previous, added, removed, diff, int(clipped or value.get("truncated") is True)
+
+
+def _turn_file_id(inbox: str, execution: str | None, path: str) -> str:
+    digest = hmac.digest(inbox.encode("utf-8"), f"{execution or ''}\0{path}".encode("utf-8"), "sha256")
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _public_turn_file(row: tuple[Any, ...]) -> dict[str, Any]:
+    identifier, path, kind, previous, added, removed, has_diff, truncated = row
+    result = {"id": identifier, "path": path, "kind": kind, "added": added, "removed": removed,
+              "has_diff": bool(has_diff), "truncated": bool(truncated)}
+    if previous is not None:
+        result["previous_path"] = previous
+    return result
+
+
 def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
     (identifier, sequence, role, text, state, failure, client_id, created, updated, input_state,
      execution_state, result, completed, cancelled, reply_id) = row
@@ -323,7 +422,7 @@ class WebConversationRepository:
             latest = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM}
                 WHERE m.conversation_id=? AND m.role='user' ORDER BY m.sequence DESC LIMIT 1""",
                 (result["id"],)).fetchone()
-            result["last_message_state"] = _public_message(latest[:-3])["state"] if latest else None
+            result["last_message_state"] = _public_message(latest[:-6])["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant'""", (result["id"],)).fetchone()[0]
             defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,'')
@@ -452,6 +551,9 @@ class WebConversationRepository:
             self.db.execute(f"DELETE FROM resource_references WHERE consumer IN ({execution})", (gateway_id,))
             self.db.execute("DELETE FROM gateway_deliveries WHERE conversation_id=?", (gateway_id,))
             self.db.execute("DELETE FROM web_activity WHERE inbox_id IN (SELECT id FROM inbox_items WHERE chat_id=?)", (gateway_id,))
+            self.db.execute("DELETE FROM web_turn_files WHERE inbox_id IN (SELECT id FROM inbox_items WHERE chat_id=?)", (gateway_id,))
+            self.db.execute("DELETE FROM web_turn_details WHERE inbox_id IN (SELECT id FROM inbox_items WHERE chat_id=?)", (gateway_id,))
+            self.db.execute("DELETE FROM web_context_usage WHERE gateway_id=?", (gateway_id,))
             self.attachments.drop_conversation(conversation)
             self.db.execute("DELETE FROM web_messages WHERE conversation_id=?", (conversation,))
             self.db.execute("DELETE FROM inbox_items WHERE chat_id=? AND origin='web'", (gateway_id,))
@@ -541,6 +643,7 @@ class WebConversationRepository:
                     self.db.execute("""INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,
                         structured_content,state,created_at,origin) VALUES (?,?,0,?,'[]','{}','{}','done',?,'web')""",
                         (new_inbox, gateway_id, inbox_text, created))
+                    self._copy_turn_details(old_inbox, new_inbox)
                 new_message = secrets.token_urlsafe(18)
                 self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,
                     payload_hash,text,text_search,state,failure_code,created_at,updated_at,inherited_thread_id,inherited_turn_id)
@@ -553,6 +656,16 @@ class WebConversationRepository:
                                 (new_id, sequence, secrets.token_urlsafe(18), text, created))
         result = self._conversation((new_id, title, now, now, 0, 1, owned[6], owned[7], owned[8], None, False, False, owned[-4]))
         return result
+
+    def _copy_turn_details(self, source: str, target: str) -> None:
+        copied = self.db.execute("""INSERT INTO web_turn_details(inbox_id,plan,updated_at)
+            SELECT ?,d.plan,d.updated_at FROM web_turn_details d JOIN inbox_items i ON i.id=d.inbox_id
+            WHERE d.inbox_id=? AND d.execution_id IS i.execution_id""", (target, source))
+        if copied.rowcount:
+            files = self.db.execute("""SELECT path,kind,previous_path,added,removed,diff,truncated
+                FROM web_turn_files WHERE inbox_id=?""", (source,)).fetchall()
+            self.db.executemany("INSERT INTO web_turn_files VALUES (?,?,?,?,?,?,?,?,?)",
+                                [(_turn_file_id(target, None, file[0]), target, *file) for file in files])
 
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool) -> dict[str, Any]:
         _validate_owner(owner)
@@ -668,14 +781,21 @@ class WebConversationRepository:
         return self._project_message(row, activity_before)
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
-        message = _public_message(row[:-3])
-        voice_state, turn_context, activity_inbox = row[-3:]
+        message = _public_message(row[:-6])
+        voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated = row[-6:]
         if voice_state == "requested":
             message["reply_mode"] = "audio"
         elif voice_state:
             message["voice_state"] = voice_state
         if activity_inbox is not None:
             self._project_activity(message, activity_inbox, activity_before)
+        if details_inbox is not None:
+            files = [_public_turn_file(file) for file in self.db.execute("""SELECT
+                id,path,kind,previous_path,added,removed,diff IS NOT NULL,truncated
+                FROM web_turn_files WHERE inbox_id=? ORDER BY path""", (details_inbox,))]
+            if plan is not None or files:
+                message["turn_details"] = {"plan": json.loads(plan) if plan is not None else None, "files": files}
+            message["updated_at"] = max(message["updated_at"], details_updated)
         if message["role"] == "user" or voice_state == "ready":
             attachments = self.attachments.for_message(message["id"])
             if attachments:
@@ -711,6 +831,32 @@ class WebConversationRepository:
             self._owned(owner, conversation)
             return self._message(conversation, message, activity_before)
 
+    def turn_file(self, owner: str, conversation: str, message: str, file_id: str) -> dict[str, Any]:
+        """Entrega o diff sob demanda usando o mesmo vínculo público da mensagem."""
+        if not all(isinstance(value, str) and PUBLIC_ID.fullmatch(value) for value in (conversation, message, file_id)):
+            raise WebConversationError("not_found", "Arquivo do turno não encontrado.")
+        with self.store.lock:
+            self._owned(owner, conversation)
+            row = self.db.execute("""SELECT f.id,f.path,f.kind,f.previous_path,f.added,f.removed,
+                    f.diff IS NOT NULL,f.truncated,f.diff
+                FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+                JOIN web_turn_details d ON d.inbox_id=i.id AND d.execution_id IS i.execution_id
+                JOIN web_turn_files f ON f.inbox_id=d.inbox_id
+                WHERE m.conversation_id=? AND m.id=? AND m.role='user' AND f.id=?""",
+                (conversation, message, file_id)).fetchone()
+            if row is None:
+                raise WebConversationError("not_found", "Arquivo do turno não encontrado.")
+            result = _public_turn_file(row[:-1])
+            if row[-1] is not None:
+                result["diff"] = row[-1]
+            return result
+
+    def _context_usage(self, gateway_id: str, generation: int) -> dict[str, Any] | None:
+        row = self.db.execute("""SELECT u.used_tokens,u.context_window,u.percent_used
+            FROM web_context_usage u JOIN conversations c ON c.chat_id=u.gateway_id AND c.codex_thread_id=u.thread_id
+            WHERE u.gateway_id=? AND u.generation=?""", (gateway_id, generation)).fetchone()
+        return dict(zip(("used_tokens", "context_window", "percent_used"), row)) if row is not None else None
+
     def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int) -> dict[str, Any]:
         """Entrega uma janela crescente. Os marcadores indicam mensagens fora de uma janela não vazia."""
         if before is not None and (after is not None or before == 0):
@@ -726,6 +872,7 @@ class WebConversationRepository:
             boundary, parameters = "", ()
         with self.store.lock:
             owned = self._owned(owner, conversation)
+            context_usage = self._context_usage(owned[-2], owned[-1])
             cursor = self.db.execute(f"""SELECT * FROM ({_HISTORY_QUERY})
                 {boundary} ORDER BY sequence {order} LIMIT ?""", (conversation, conversation, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
@@ -747,7 +894,7 @@ class WebConversationRepository:
                 if position is not None:
                     has_newer = self.db.execute(f"SELECT 1 FROM ({_HISTORY_QUERY}) WHERE sequence>? LIMIT 1",
                                                 (conversation, conversation, last)).fetchone() is not None
-        return {"conversation": self._conversation(owned), "messages": messages,
+        return {"conversation": self._conversation(owned), "messages": messages, "context_usage": context_usage,
                 "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
 
@@ -856,6 +1003,85 @@ class WebConversationRepository:
                 ON CONFLICT(inbox_id,item_id) DO NOTHING""",
                 (item_id, text, time.time(), execution_id))
             return cursor.rowcount != 0
+
+    def _active_telemetry(self, inbox: str, execution: str) -> tuple[str, int, str, str | None] | None:
+        return self.db.execute("""SELECT c.chat_id,c.generation,e.thread_id,c.codex_thread_id
+            FROM execution_turns e
+            JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web' AND i.state IN ('running','accepted')
+            JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
+            JOIN web_conversations w ON w.id=m.conversation_id AND w.gateway_id=i.chat_id
+            JOIN conversations c ON c.chat_id=w.gateway_id AND c.chat_id=e.conversation_id
+            WHERE i.id=? AND e.execution_id=? AND e.state IN ('active','interrupting')
+                AND e.turn_id IS NOT NULL AND e.thread_id IS NOT NULL AND e.user_cancelled=0
+                AND c.generation=e.generation AND i.generation=e.generation""", (inbox, execution)).fetchone()
+
+    def _touch_turn_details(self, inbox: str, execution: str) -> None:
+        row = self.db.execute("SELECT execution_id FROM web_turn_details WHERE inbox_id=?", (inbox,)).fetchone()
+        if row is not None and row[0] != execution:
+            self.db.execute("DELETE FROM web_turn_files WHERE inbox_id=?", (inbox,))
+            self.db.execute("DELETE FROM web_turn_details WHERE inbox_id=?", (inbox,))
+        self.db.execute("""INSERT INTO web_turn_details(inbox_id,execution_id,updated_at) VALUES (?,?,?)
+            ON CONFLICT(inbox_id) DO UPDATE SET updated_at=excluded.updated_at""", (inbox, execution, time.time()))
+
+    def record_turn_plan(self, inbox_id: str, execution_id: str, plan: dict) -> bool:
+        """Substitui o plano por um retrato público do turno Web vigente."""
+        public = _turn_plan(plan)
+        if public is None and (not isinstance(plan, dict) or plan.get("steps") != []):
+            return False
+        encoded = json.dumps(public, ensure_ascii=False) if public is not None else None
+        with self._write():
+            if self._active_telemetry(inbox_id, execution_id) is None:
+                return False
+            self._touch_turn_details(inbox_id, execution_id)
+            self.db.execute("UPDATE web_turn_details SET plan=? WHERE inbox_id=?", (encoded, inbox_id))
+            return True
+
+    def record_turn_files(self, inbox_id: str, execution_id: str, files: list, *, replace_all: bool = False) -> bool:
+        """Aplica arquivos de um item ou substitui o conjunto por um diff completo."""
+        if not isinstance(files, list):
+            return False
+        incoming = {file[0]: file for value in files[:MAX_TURN_FILES] if (file := _turn_file(value)) is not None}
+        if not incoming and (files or not replace_all):
+            return False
+        with self._write():
+            if self._active_telemetry(inbox_id, execution_id) is None:
+                return False
+            self._touch_turn_details(inbox_id, execution_id)
+            if replace_all:
+                self.db.execute("DELETE FROM web_turn_files WHERE inbox_id=?", (inbox_id,))
+            stored = {row[0] for row in self.db.execute("SELECT path FROM web_turn_files WHERE inbox_id=?", (inbox_id,))}
+            rows = []
+            for path, file in incoming.items():
+                if path in stored or len(stored) < MAX_TURN_FILES:
+                    stored.add(path)
+                    rows.append((_turn_file_id(inbox_id, execution_id, path), inbox_id, *file))
+            self.db.executemany("""INSERT INTO web_turn_files VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(inbox_id,path) DO UPDATE SET kind=excluded.kind,previous_path=excluded.previous_path,
+                added=excluded.added,removed=excluded.removed,diff=excluded.diff,truncated=excluded.truncated""", rows)
+            return True
+
+    def record_context_usage(self, inbox_id: str, execution_id: str, usage: dict) -> bool:
+        """Guarda a medição válida mais recente da thread Web atual."""
+        if not isinstance(usage, dict):
+            return False
+        used = _telemetry_integer(usage.get("used_tokens"))
+        if used is None:
+            return False
+        window = _telemetry_integer(usage.get("context_window"), 1)
+        percent = _telemetry_integer(usage.get("percent_used")) if window is not None else None
+        if percent is not None:
+            percent = min(percent, 100)
+        with self._write():
+            active = self._active_telemetry(inbox_id, execution_id)
+            if active is None or active[2] != active[3]:
+                return False
+            gateway_id, generation, thread, _ = active
+            self.db.execute("""INSERT INTO web_context_usage(gateway_id,generation,thread_id,used_tokens,context_window,percent_used)
+                VALUES (?,?,?,?,?,?)
+                ON CONFLICT(gateway_id) DO UPDATE SET generation=excluded.generation,thread_id=excluded.thread_id,
+                used_tokens=excluded.used_tokens,context_window=excluded.context_window,percent_used=excluded.percent_used""",
+                (gateway_id, generation, thread, used, window, percent))
+            return True
 
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "") -> None:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""

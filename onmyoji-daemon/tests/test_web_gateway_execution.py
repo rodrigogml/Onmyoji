@@ -5,7 +5,7 @@ import base64
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import threading
 from types import SimpleNamespace
 import wave
@@ -14,6 +14,7 @@ import pytest
 
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
 from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.execution_gateway.turn_telemetry import MAX_DIFF_TEXT, normalize_context_usage, normalize_turn_diff
 from onmyoji_daemon.execution_gateway.web_attachments import stage_web_attachment, web_execution_staging
 from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.web_conversations.attachments import WebAttachmentFiles
@@ -487,6 +488,119 @@ def test_web_activity_admits_only_correlated_public_items_while_running(web_gate
     finished = gateway.store.web_message(owner, identifier, pending["id"])
     assert finished["state"] == "completed"
     assert [entry["text"] for entry in finished["activity"]] == ["Vou verificar o índice.", "**Índice** verificado.", "Comentário público"]
+
+
+def test_web_turn_telemetry_follows_bound_turn_and_uses_authoritative_diff(web_gateway):
+    gateway, app = web_gateway
+    owner = "f" * 64
+    conversation = gateway.store.web_create(owner, "Acompanhamento do turno")["id"]
+    message = gateway.store.web_submit(owner, conversation, "1" * 16, "Arquivos do turno")
+    observed = {}
+
+    def capture(context, event):
+        active = gateway.app_turns[context["threadId"]]
+
+        def emit(method, sequence, **fields):
+            gateway._app_event(method, {**context, **fields}, {**event, "sequence": sequence})
+
+        def overview():
+            return gateway.store.web_message(owner, conversation, message["id"]).get("turn_details")
+
+        emit("turn/plan/updated", 1, turnId="unbound", plan=[{"status": "completed", "step": "Não vincular"}])
+        emit("item/completed", 2, turnId="unbound", item={"type": "fileChange", "id": "early-file"})
+        observed["bound_before_start"] = active.turn_id
+        emit("turn/started", 3, turn={"id": context["turnId"]})
+        gateway._app_event("turn/plan/updated", {**context, "plan": [{"step": "Processo anterior", "status": "pending"}]},
+                           {"process_epoch": "stale-epoch", "sequence": 3})
+        emit("turn/plan/updated", 4, turnId="previous-turn", plan=[{"step": "Turno anterior", "status": "pending"}])
+        observed["before_valid"] = overview()
+        emit("turn/plan/updated", 5, explanation="Revisão", plan=[{"step": "Conferir arquivo", "status": "inProgress"}])
+        emit("turn/plan/updated", 4, plan=[{"step": "Evento atrasado", "status": "pending"}])
+        changed = {"id": "first-patch", "type": "fileChange", "status": "completed", "changes": [
+            {"path": "pasta com espaço.txt", "kind": {"type": "add"}, "diff": "prévia\n"},
+            {"path": "antes.txt", "kind": {"type": "update", "move_path": "depois.txt"}, "diff": "\n\nMoved to: depois.txt"},
+            {"path": ".onmyoji/web/staging/private.txt", "kind": {"type": "add"}, "diff": "interno\n"},
+            {"path": "../fora.txt", "kind": {"type": "add"}, "diff": "fora\n"},
+        ]}
+        emit("item/completed", 6, item=changed)
+        observed["preview"] = overview()
+        emit("turn/diff/updated", 7, diff=(
+            "diff --git a/pasta com espaço.txt b/pasta com espaço.txt\n"
+            "new file mode 100644\n--- /dev/null\n+++ b/pasta com espaço.txt\n@@ -0,0 +1,2 @@\n+um\n+dois\n"
+            "diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-SEGREDO=um\n+SEGREDO=dois\n"
+        ))
+        emit("item/completed", 8, item=changed)
+        emit("thread/tokenUsage/updated", 9, tokenUsage={"last": {"totalTokens": 56_000},
+                                                          "total": {"totalTokens": 400_000}, "modelContextWindow": 100_000})
+        active.generation += 1
+        try:
+            emit("turn/plan/updated", 10, plan=[{"step": "Geração anterior", "status": "completed"}])
+        finally:
+            active.generation -= 1
+        active.cancel_requested = True
+        try:
+            emit("turn/plan/updated", 11, plan=[{"step": "Turno cancelado", "status": "completed"}])
+        finally:
+            active.cancel_requested = False
+
+    app.before_completion = capture
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    assert observed["bound_before_start"] is None and observed["before_valid"] is None
+    preview = {entry["path"]: entry for entry in observed["preview"]["files"]}
+    assert preview["pasta com espaço.txt"]["added"] == 1
+    assert preview["depois.txt"]["previous_path"] == "antes.txt"
+    history = gateway.store.web_history(owner, conversation)
+    assert history["context_usage"] == {"used_tokens": 56_000, "context_window": 100_000, "percent_used": 50}
+    details = gateway.store.web_message(owner, conversation, message["id"])["turn_details"]
+    assert details["plan"] == {"steps": [{"step": "Conferir arquivo", "status": "inProgress"}], "explanation": "Revisão"}
+    files = {entry["path"]: entry for entry in details["files"]}
+    assert set(files) == {"depois.txt", "pasta com espaço.txt"}
+    assert files["pasta com espaço.txt"]["added"] == 2
+    assert files["pasta com espaço.txt"]["id"] == preview["pasta com espaço.txt"]["id"]
+    assert files["depois.txt"]["has_diff"] is False
+    detail = gateway.store.web.turn_file(owner, conversation, message["id"], files["pasta com espaço.txt"]["id"])
+    assert detail["diff"] == "@@ -0,0 +1,2 @@\n+um\n+dois\n"
+
+
+@pytest.mark.parametrize("window,percent", [(None, None), (12_000, 100), (100_000, 50), (25_000, 100)])
+def test_web_context_usage_uses_latest_reported_count_and_codex_reserve(window, percent):
+    payload = {"tokenUsage": {"last": {"totalTokens": 56_000}, "total": {"totalTokens": 999_999}, "modelContextWindow": window}}
+    assert normalize_context_usage(payload) == {"used_tokens": 56_000, "context_window": window, "percent_used": percent}
+    assert normalize_context_usage({"tokenUsage": {"last": {"totalTokens": True}, "modelContextWindow": window}}) is None
+
+
+def test_web_diff_recognizes_native_windows_paths_and_files_without_text_hunks():
+    workspace = PureWindowsPath("C:/Work/Project")
+    instance = PureWindowsPath("C:/Onmyoji")
+    result = normalize_turn_diff(
+        "diff --git a/C:/Work/Project/src/old name.py b/C:/Work/Project/src/new name.py\n"
+        "--- a/C:/Work/Project/src/old name.py\n+++ b/C:/Work/Project/src/new name.py\n@@ -1 +1 @@\n-old\n+new\n"
+        "diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n"
+        "diff --git a/empty.txt b/empty.txt\nnew file mode 100644\nindex 0000000..e69de29\n"
+        "diff --git a/.git/config b/.git/config\n--- a/.git/config\n+++ b/.git/config\n@@ -1 +1 @@\n-private\n+private\n",
+        workspace, instance,
+    )
+    files, complete = result
+    assert complete is True
+    assert files == [
+        {"path": "src/new name.py", "previous_path": "src/old name.py", "kind": "renamed", "added": 1, "removed": 1,
+         "truncated": False, "diff": "@@ -1 +1 @@\n-old\n+new\n"},
+        {"path": "img.png", "kind": "modified", "added": 0, "removed": 0, "truncated": False},
+        {"path": "empty.txt", "kind": "added", "added": 0, "removed": 0, "truncated": False},
+    ]
+
+
+def test_web_diff_clips_long_lines_and_rejects_inconsistent_git_paths():
+    workspace, instance = PureWindowsPath("C:/Work"), PureWindowsPath("C:/Onmyoji")
+    content = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n-old\n+" + "x" * (MAX_DIFF_TEXT * 2) + "\n+last\n"
+    assert normalize_turn_diff("diff --git a/b.txt b/b.txt\n" + content, workspace, instance) is None
+    files, complete = normalize_turn_diff("diff --git a/a.txt b/a.txt\n" + content, workspace, instance)
+    assert complete is True
+    assert [(file["path"], file["added"], file["removed"], file["truncated"]) for file in files] == [("a.txt", 2, 1, True)]
+    assert len(files[0]["diff"]) == MAX_DIFF_TEXT
+    assert "+last" not in files[0]["diff"]
 
 
 def stage_upload(gateway, owner, conversation, name, contents):

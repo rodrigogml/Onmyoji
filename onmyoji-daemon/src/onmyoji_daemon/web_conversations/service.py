@@ -548,6 +548,8 @@ class _Handler(BaseHTTPRequestHandler):
         conversation, message = match.groups()
         if self.command == "GET":
             if message:
+                if query.keys() == {"change"} and re.fullmatch(IDENTIFIER, query["change"]):
+                    return 200, {"file": store.web.turn_file(owner, conversation, message, query["change"])}
                 if query.keys() - {"activity_before"}:
                     raise ValueError
                 before = _integer(query["activity_before"], 1, MAX_BROWSER_INTEGER) if query else None

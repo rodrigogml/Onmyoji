@@ -31,6 +31,14 @@ Cada nova conversa guarda os padrões vigentes na criação. Em **Conversas**, a
 
 Em **Permissões de execução**, selecione o sandbox e a política de aprovação. Para **Escrita no workspace**, informe os diretórios adicionais permitidos, um caminho por linha. Os diretórios precisam existir e passar pelas validações de escopo da instância. O Gateway aplica as permissões salvas entre turnos, preservando as execuções em andamento.
 
+## Acompanhar uma resposta em Conversas
+
+Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, independentemente da opção de mostrar comentários.
+
+Use o resumo de arquivos da resposta para abrir **Alterações**. Selecione um arquivo para consultar as linhas incluídas e removidas. A lista cobre as alterações registradas pelo Codex naquele turno. A interface indica quando a comparação está parcial ou indisponível.
+
+O indicador **Contexto** no cabeçalho mostra a última medição da conversa aberta. Quando o Codex informa a capacidade do modelo, o indicador mostra também o limite e a ocupação. A medição pode diminuir após uma compactação. Uma conversa nova ou ramificada começa a mostrar o uso assim que recebe sua própria medição.
+
 ## Componentes de tela
 
 Os componentes de `webui/src/view-components.php` estão disponíveis nas telas e nos fragmentos renderizados por `view.php`. Use os nomes do catálogo de ícones. A escala responsiva, a tipografia, o espaçamento, as bordas e o foco usam os estilos compartilhados do portal.

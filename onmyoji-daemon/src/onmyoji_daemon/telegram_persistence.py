@@ -24,11 +24,11 @@ from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
-    migrate_web_model_changes,
+    migrate_web_model_changes, migrate_web_turn_details,
 )
 
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -159,6 +159,9 @@ class GatewayStore:
                 if columns and "initial_service_tier" not in columns:
                     self.db.execute("ALTER TABLE conversations ADD COLUMN initial_service_tier TEXT")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (17,?)", (time.time(),))
+            if version <= 17:
+                migrate_web_turn_details(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (18,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
