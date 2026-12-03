@@ -5,15 +5,18 @@ import os
 import json
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import TunnelError, TunnelService
+from onmyoji_daemon.gateway.component.tls import server_context
 from onmyoji_daemon.mcp.credentials import CredentialError
 from onmyoji_daemon.rpc import call
 from onmyoji_daemon.state_layout import cloudflared_bin_path
@@ -272,7 +275,97 @@ def test_activation_requires_explicit_valid_ca_and_never_skips_remote_provisioni
         tunnel.rpc("cloudflare-tunnel.activate", {"gateway_url": "http://localhost:39390", "ca_file": str(ca)})
     result = activate(tunnel, ca)
     assert not result["running"] and not result["ingress_ready"]
+    client.get_configuration.assert_not_called()
     client.tunnel_token.assert_not_called()
+
+
+def existing_panel_route(service, tmp_path):
+    tunnel, _, client, _ = service
+    legacy_ca = tmp_path / "configs" / "daemon" / "services" / "gateway" / "tls" / "ca.pem"
+    confirm_existing_origin(tunnel, legacy_ca)
+    current_ca = tmp_path / "state" / "daemon" / "services" / "gateway" / "tls" / "ca.pem"
+    current_ca.parent.mkdir(parents=True)
+    current_ca.touch()
+    route = {"hostname": "gateway.example.com", "service": "https://localhost:39393",
+             "originRequest": {"caPool": str(current_ca), "noTLSVerify": False, "originServerName": "localhost"}}
+    rules = [route, {"service": "http_status:404"}]
+    client.get_configuration.return_value = {"config": {"ingress": rules}}
+    return current_ca, legacy_ca, route, rules
+
+
+def test_activation_resumes_migrated_panel_route_without_confirming_gateway(service, tmp_path):
+    tunnel, _, client, _ = service
+    current_ca, legacy_ca, route, _ = existing_panel_route(service, tmp_path)
+    context = server_context(current_ca.parent)
+    context.num_tickets = 0
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+        route["service"] = f"https://127.0.0.1:{listener.getsockname()[1]}"
+
+        def accept_tls():
+            with listener.accept()[0] as connection, context.wrap_socket(connection, server_side=True):
+                pass
+
+        handshake = worker.submit(accept_tls)
+        result = wait_operation(tunnel, activate(tunnel, current_ca))
+        handshake.result(timeout=5)
+
+    assert result["state"] == "succeeded"
+    status = tunnel.status()
+    assert status["running"] and status["connected"]
+    assert status["ingress_ready"] is False
+    assert tunnel.configuration.settings()["provisioned_ca_file"] == str(legacy_ca)
+    assert status["gateway_url"] == "https://localhost:39390"
+    assert client.get_configuration.call_args.args[0].hostname == "gateway.example.com"
+    assert client.get_configuration.call_args.args[0].tunnel_id == "existing"
+    client.tunnel_token.assert_called_once_with("account", "existing")
+    client.ensure_dns.assert_not_called()
+    client.configure_ingress.assert_not_called()
+    client.set_configuration.assert_not_called()
+
+
+@pytest.mark.parametrize("mismatch", ["hostname", "ca", "tls_disabled", "sni_from_host", "non_loopback", "extra_rule", "fallback"])
+def test_activation_declines_unverified_migrated_route(service, tmp_path, monkeypatch, mismatch):
+    tunnel, _, client, _ = service
+    current_ca, legacy_ca, route, rules = existing_panel_route(service, tmp_path)
+    if mismatch == "hostname":
+        route["hostname"] = "other.example.com"
+    elif mismatch == "ca":
+        route["originRequest"]["caPool"] = str(legacy_ca)
+    elif mismatch == "tls_disabled":
+        route["originRequest"]["noTLSVerify"] = True
+    elif mismatch == "sni_from_host":
+        route["originRequest"]["matchSNItoHost"] = True
+    elif mismatch == "non_loopback":
+        route["service"] = "https://example.net:39393"
+    elif mismatch == "extra_rule":
+        rules.insert(1, {"hostname": "other.example.com", "service": "https://localhost:8443"})
+    else:
+        rules[1]["service"] = "http_status:503"
+    make_context = Mock(side_effect=AssertionError("Ingress rejeitado antes de abrir a prova TLS"))
+    monkeypatch.setattr(ssl, "create_default_context", make_context)
+
+    wait_operation(tunnel, activate(tunnel, current_ca))
+
+    make_context.assert_not_called()
+    client.tunnel_token.assert_not_called()
+    assert not tunnel.status()["running"] and not tunnel.status()["ingress_ready"]
+
+
+def test_tls_verification_failure_leaves_migrated_connector_stopped(service, tmp_path, monkeypatch):
+    tunnel, _, client, _ = service
+    current_ca, _, _, _ = existing_panel_route(service, tmp_path)
+    make_context = Mock(side_effect=ssl.SSLCertVerificationError("CA inválida"))
+    monkeypatch.setattr(ssl, "create_default_context", make_context)
+
+    wait_operation(tunnel, activate(tunnel, current_ca))
+
+    make_context.assert_called_once_with(cafile=str(current_ca))
+    client.tunnel_token.assert_not_called()
+    assert not tunnel.status()["running"] and not tunnel.status()["ingress_ready"]
+    assert not tunnel.failed.is_set() and not tunnel.stopped.is_set()
 
 
 def test_confirmed_provision_reuses_existing_tunnel_and_starts_after_activation(service):

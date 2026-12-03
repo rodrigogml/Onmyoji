@@ -118,6 +118,14 @@ provisione novamente o Tunnel para que o conector use a CA em `state/`. Se o
 ingress já tiver sido alterado na Cloudflare, revise a prévia de reutilização da
 publicação antes de aplicar a troca.
 
+Se a publicação existente encaminhar para outro serviço local, como o painel,
+preserve a rota ao atualizar a referência da CA na Cloudflare. Na próxima
+ativação após a migração, o daemon pode retomar o conector quando o mesmo Tunnel
+contiver apenas a rota HTTPS desse hostname e o fallback 404. O daemon confere
+a CA em `state/` e valida o TLS da origem local antes de iniciar o conector.
+A confirmação do ingress do Gateway continua pendente enquanto o hostname
+apontar para a outra origem.
+
 O Tunnel seleciona um perfil KeePass existente e uma entrada com o API Token.
 Edições parciais preservam Tunnel ID, nome e referências anteriores. O token da
 API e o token de execução não são persistidos; o subprocesso recebe o token de

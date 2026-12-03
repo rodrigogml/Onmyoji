@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import socket
+import ssl
 import threading
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..mcp.credentials import CredentialError, KeePassCredentialResolver
-from ..state_layout import cloudflare_tunnel_state_path
-from .client import CloudflareClient, gateway_ingress
+from ..state_layout import cloudflare_tunnel_state_path, gateway_tls_path
+from .client import CloudflareClient, gateway_ingress, validated_ingress
 from .configuration import TunnelConfiguration, TunnelDefinition, validate_origin
 from .exception import TunnelError
 from .installer import CloudflaredInstaller, runtime_cloudflared_path
@@ -86,6 +89,52 @@ class TunnelService:
                     settings.get("provisioned_gateway_url") == settings.get("gateway_url") and
                     settings.get("provisioned_ca_file") == settings.get("ca_file"))
 
+    def _has_migrated_ca(self, settings: dict[str, Any]) -> bool:
+        legacy_ca = self.root / "configs" / "daemon" / "services" / "gateway" / "tls" / "ca.pem"
+        current_ca = gateway_tls_path(self.root) / "ca.pem"
+        provisioned, current = settings.get("provisioned_ca_file"), settings.get("ca_file")
+        return bool(settings.get("tunnel_id") and isinstance(provisioned, str) and Path(provisioned) == legacy_ca
+                    and isinstance(current, str) and Path(current) == current_ca)
+
+    def _verified_migrated_route_token(self, settings: dict[str, Any]) -> str | None:
+        """Confirma a rota existente e seu TLS antes de retomar apenas o conector.
+
+        Ausência, mudança ou falha de verificação mantém o conector parado. A
+        confirmação da publicação do Gateway continua vinculada ao provisionamento.
+        """
+        try:
+            ca_file = gateway_tls_path(self.root) / "ca.pem"
+            if ca_file.resolve(strict=True) != ca_file:
+                return None
+            definition = self._definition(settings)
+            client = self._client(settings)
+            remote = client.get_configuration(definition)
+            configuration = remote.get("config") if isinstance(remote, dict) else None
+            rules = validated_ingress(configuration)
+            if len(rules) != 2 or rules[1] != {"service": "http_status:404"}:
+                return None
+            route = rules[0]
+            if route.get("hostname") != definition.hostname or route.get("path"):
+                return None
+            global_options = configuration.get("originRequest", {})
+            route_options = route.get("originRequest", {})
+            if not isinstance(global_options, dict) or not isinstance(route_options, dict):
+                return None
+            options = {**global_options, **route_options}
+            if (Path(options.get("caPool") or "") != ca_file or options.get("noTLSVerify", False) is not False
+                    or options.get("matchSNItoHost", False) is not False):
+                return None
+            validate_origin(route["service"], str(ca_file))
+            target = urlsplit(route["service"])
+            server_name = options.get("originServerName") or target.hostname
+            context = ssl.create_default_context(cafile=str(ca_file))
+            with socket.create_connection((target.hostname, target.port), timeout=3) as connection:
+                with context.wrap_socket(connection, server_hostname=server_name):
+                    pass
+            return client.tunnel_token(definition.account_id, definition.tunnel_id)
+        except (OSError, TypeError, ValueError, TunnelError):
+            return None
+
     def status(self) -> dict[str, Any]:
         """Distingue processo local, conexão Cloudflare e origem provisionada."""
         try:
@@ -118,16 +167,25 @@ class TunnelService:
             settings = self.configuration.settings()
             if TunnelConfiguration.is_configured(settings) and self.origin and any(settings.get(key) != value for key, value in self.origin.items()):
                 settings = self.configuration.configure(self.origin, validate_credentials=False)
-            if self.closing.is_set() or not self.activated or not TunnelConfiguration.is_configured(settings) or not self._ingress_ready(settings):
+            if self.closing.is_set() or not self.activated or not TunnelConfiguration.is_configured(settings):
                 return self.status()
-            validate_origin(settings["gateway_url"], settings["ca_file"])
+            ingress_ready = self._ingress_ready(settings)
+            if ingress_ready:
+                validate_origin(settings["gateway_url"], settings["ca_file"])
+            elif not self._has_migrated_ca(settings):
+                return self.status()
             with self.state_lock:
                 if self.process is not None and self.process.process is not None and self.process.process.poll() is None and self.running_identity == self._identity(settings):
                     return self.status()
             executable = runtime_cloudflared_path(settings["cloudflared_executable"], root=self.root)
             if not executable:
                 raise TunnelError("executable_missing", "Selecione um executável cloudflared disponível fora de configs.")
-            token = self._client(settings).tunnel_token(settings["account_id"], settings["tunnel_id"])
+            if ingress_ready:
+                token = self._client(settings).tunnel_token(settings["account_id"], settings["tunnel_id"])
+            else:
+                token = self._verified_migrated_route_token(settings)
+                if not token:
+                    return self.status()
             if self.closing.is_set():
                 return self.status()
             with self.state_lock:
@@ -164,9 +222,10 @@ class TunnelService:
         if self.operations.busy:
             return self.status()
         settings = self.configuration.settings()
-        if TunnelConfiguration.is_configured(settings):
-            self.configuration.configure(self.origin, validate_credentials=False)
-        if not TunnelConfiguration.is_configured(settings) or not self._ingress_ready({**settings, **self.origin}):
+        if not TunnelConfiguration.is_configured(settings):
+            return self.status()
+        settings = self.configuration.configure(self.origin, validate_credentials=False)
+        if not (self._ingress_ready(settings) or self._has_migrated_ca(settings)):
             return self.status()
 
         def activate(progress):
