@@ -45,9 +45,11 @@ def wait_for_snapshot(usage):
 def test_modes_without_chatgpt_quota_skip_rate_limit_request(account, expected):
     client = UsageClient(account, None)
 
-    assert _read_usage(client) == {
+    snapshot = _read_usage(client)
+    assert snapshot.public == {
         "status": expected, "buckets": [], "available_reset_credits": None, "ordinary_usage_allowed": None,
     }
+    assert snapshot.account_status == expected
     assert client.calls == [("account/read", {"refreshToken": False})]
 
 
@@ -57,7 +59,8 @@ def test_missing_optional_account_rpc_does_not_hide_rate_limits():
         {"rateLimitResetCredits": {"availableCount": 0}},
     )
 
-    assert _read_usage(client)["available_reset_credits"] == 0
+    snapshot = _read_usage(client)
+    assert snapshot.public["available_reset_credits"] == 0
     assert client.calls == [("account/read", {"refreshToken": False}), ("account/rateLimits/read", {})]
 
 

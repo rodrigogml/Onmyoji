@@ -231,7 +231,8 @@ USAGE_CHECK = r"""
         + " && new URLSearchParams(location.search).get('section') === 'codex'", 'O atalho não abriu a configuração do Codex CLI.');
     await waitFor(`document.querySelector('#details [data-codex-account-email]')?.textContent === 'codex@example.test'
         && document.querySelector('#codex-usage [data-codex-usage-stat]')?.textContent.includes('42%')
-        && document.querySelector('#codex-usage [data-codex-usage-credits]')?.textContent === '1'
+        && document.querySelector('[data-codex-reset-count]:not([hidden])')?.textContent === 'O Codex informou 1 cupom sem detalhes individuais.'
+        && !document.querySelector('[data-codex-usage-summary]')
         && document.querySelector('[data-codex-reset-credits]').hidden && !document.querySelector('[data-codex-reset-use]:enabled')`,
     'A configuração do Codex não exibiu a conta e os limites.');
     await waitFor("typeof window.releaseCodexSettings === 'function'", 'O Codex CLI não iniciou a leitura das configurações.');
@@ -379,7 +380,7 @@ RESET_CHECK = r"""
             }
             const exhausted = Boolean(window.exhausted) && !redeemed;
             const usage = {
-                status:'available', available_reset_credits:redeemed ? 0 : 1, ordinary_usage_allowed:!exhausted,
+                status:'available', available_reset_credits:redeemed ? 2 : 3, ordinary_usage_allowed:!exhausted,
                 buckets:[{name:'Codex',plan:'Pro',windows:[{kind:'primary',used_percent:exhausted ? 100 : 25,duration_minutes:300,resets_at:1800000000}]}],
             };
             if (search === '') return Response.json(usage);
@@ -387,32 +388,52 @@ RESET_CHECK = r"""
             detailReads++;
             return Response.json({
                 ...usage, account_status:'connected', account_email:'codex@example.test', reset_window_exhausted:exhausted,
-                reset_block_reason:exhausted ? null : 'A franquia ainda está disponível.',
+                reset_block_reason:exhausted ? null : 'O Codex ainda permite o uso incluído. Não há necessidade confirmada de renovar.',
                 reset_credits:[
-                    {ref:redeemed ? null : 'opaque-fixture-ref', title:'Cupom mensal', status:redeemed ? 'redeemed' : 'available',
+                    {ref:'later-credit-ref', title:'Cupom posterior', status:'available', expires_at:1850000000, expiry_known:true},
+                    {ref:null, title:'Cupom vencido', status:'expired', expires_at:1750000000, expiry_known:true},
+                    {ref:redeemed || window.missingFirstRef ? null : 'opaque-fixture-ref', title:'Cupom mensal', status:redeemed ? 'redeemed' : 'available',
                         expires_at:1800000000, expiry_known:true},
-                    {ref:null, title:'Cupom anterior', status:'expired', expires_at:null, expiry_known:false},
+                    {ref:'non-expiring-ref', title:'Cupom sem prazo', status:'available', expires_at:null, expiry_known:true},
                 ],
             });
         };
     })()`});
     await command('Page.navigate', {url:base + '/?section=codex'});
     await waitFor(`document.readyState === 'complete' && document.querySelector('[data-codex-reset-use]:not([hidden]):disabled')
-        && document.querySelector('[data-codex-reset-reason]')?.textContent.includes('ainda está disponível')`,
+        && document.querySelector('[data-codex-reset-reason]')?.textContent.includes('O Codex ainda permite o uso incluído.')`,
     'O resgate deve ficar desabilitado enquanto a franquia regular estiver disponível.');
     if (!await evaluate(`(() => {
         const card = document.querySelector('#codex-usage');
-        return card.textContent.includes('Cupom mensal') && card.textContent.includes('Disponível')
-            && card.textContent.includes('Vencido') && card.textContent.includes('Vence em')
+        const list = card.querySelector('[data-codex-reset-list]');
+        const rows = [...list.children];
+        const titles = rows.map(row => row.querySelector('[data-codex-reset-title]').textContent);
+        const reason = card.querySelector('[data-codex-reset-reason]');
+        const style = getComputedStyle(reason);
+        return titles.join('|') === 'Cupom mensal|Cupom posterior|Cupom sem prazo'
+            && rows[0].querySelector('[data-codex-reset-use]').disabled
+            && list.querySelectorAll('[data-codex-reset-use]').length === 1
+            && !card.querySelector('[data-codex-usage-summary]') && card.querySelector('[data-codex-reset-count]').hidden
+            && !list.textContent.includes('Disponível') && list.textContent.includes('Vence em')
+            && style.textAlign === 'center' && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+            && reason.getBoundingClientRect().bottom <= list.getBoundingClientRect().top
             && document.documentElement.scrollWidth <= innerWidth;
-    })()`)) throw Error('Títulos, situações ou vencimentos dos cupons não estão visíveis.');
+    })()`)) throw Error('Os cupons, a ordem por vencimento ou o aviso não correspondem ao layout esperado.');
 
-    await evaluate('window.exhausted = true');
+    await evaluate('window.exhausted = true; window.missingFirstRef = true');
     await click('.section-link[href="?section=visao-geral"]');
     await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Não foi possível navegar à Visão geral.');
     if (await evaluate("Boolean(document.querySelector('[data-codex-reset-list]'))")) throw Error('Os cupons foram exibidos na Visão geral.');
     await click('.section-link[href="?section=codex"]');
-    await waitFor("detailReads === 2 && document.querySelector('[data-codex-reset-use]:not([hidden]):enabled')", 'A janela esgotada não habilitou o cupom elegível.');
+    await waitFor("detailReads === 2 && document.querySelector('[data-codex-reset-use]:not([hidden]):disabled')"
+        + " && document.querySelector('[data-codex-reset-reason]').textContent.includes('primeiro cupom')",
+    'O primeiro cupom sem referência precisa continuar bloqueado e mostrar o motivo.');
+    await evaluate('window.missingFirstRef = false');
+    await click('.section-link[href="?section=visao-geral"]');
+    await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Não foi possível voltar à Visão geral.');
+    await click('.section-link[href="?section=codex"]');
+    await waitFor("detailReads === 3 && document.querySelector('[data-codex-reset-use]:not([hidden]):enabled')"
+        + " && document.querySelector('[data-codex-reset-reason]').hidden", 'A janela esgotada não habilitou o cupom elegível.');
     await click('[data-codex-reset-use]:enabled');
     await waitFor(`document.querySelector('#codex-reset-confirmation').open
         && document.querySelector('[data-codex-reset-selection]').textContent === 'Cupom mensal'
@@ -429,11 +450,12 @@ RESET_CHECK = r"""
             && confirm.disabled && confirm.innerText.trim() === 'Confirmar resgate' && confirm.hasAttribute('data-portal-busy');
     })()`, 'A confirmação não enviou o único resgate ou não exibiu o andamento.');
     await evaluate('window.finishResetPost()');
-    await waitFor(`!document.querySelector('#codex-reset-confirmation').open && resetPosts.length === 1 && detailReads === 3
-        && document.querySelector('[data-codex-usage-credits]').textContent === '0'
+    await waitFor(`!document.querySelector('#codex-reset-confirmation').open && resetPosts.length === 1 && detailReads === 4
         && document.querySelectorAll('[data-codex-usage-stat]').length === 1
         && document.querySelector('[data-codex-usage-stat]').textContent.includes('25%')
-        && document.querySelector('[data-codex-reset-list]').textContent.includes('Já resgatado')
+        && !document.querySelector('[data-codex-reset-list]').textContent.includes('Cupom mensal')
+        && document.querySelector('[data-codex-reset-list] [data-codex-reset-title]').textContent === 'Cupom posterior'
+        && document.querySelector('[data-codex-reset-use]:not([hidden]):disabled')
         && document.querySelector('[data-portal-notification=success]')?.textContent.includes('Cupom resgatado')`,
     'O resgate não atualizou a franquia e o estado do cupom.');
 """

@@ -8,11 +8,11 @@ import threading
 import time
 
 from ..codex_app_server import CodexProtocolError
-from ..codex_reset import available_reset_credits, window_reset_needed
+from ..codex_reset import window_reset_needed
 from ..codex_usage import project_rate_limits
 from .repository import WebConversationError
 from .reset_credits import WebResetSelection, consume_reset_credit
-from .usage_details import project_account, project_reset_details
+from .usage_details import first_redeemable_credit, project_account, project_reset_details
 
 
 _CACHE_SECONDS = 30
@@ -36,14 +36,15 @@ class _UsageSnapshot:
     key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
     claimed: set[str] = field(default_factory=set)
 
-    def selections(self, owner):
-        if self.account_status != "connected" or not (self.account_id or self.email):
-            return {}
-        return {
-            index: (hmac.digest(self.key, f"{owner}:{index}".encode("ascii"), "sha256").hex(), identifier)
-            for index, identifier in available_reset_credits(self.limits).items()
-            if identifier not in self.claimed
-        }
+    def selection(self, owner, *, now=None):
+        if self.account_status != "connected" or not (self.account_id or self.email) or self.claimed:
+            return None
+        first = first_redeemable_credit(self.limits, now=now)
+        if first is None:
+            return None
+        index, identifier = first
+        reference = hmac.digest(self.key, f"{owner}:{index}:{identifier}".encode("utf-8"), "sha256").hex()
+        return index, reference, identifier
 
     @property
     def account_id(self):
@@ -51,9 +52,11 @@ class _UsageSnapshot:
         return value if isinstance(value, str) and 0 < len(value) <= 512 and value.isprintable() else None
 
     def detailed(self, owner):
-        references = {index: ref for index, (ref, _) in self.selections(owner).items()}
+        now = time.time()
+        selection = self.selection(owner, now=now)
+        references = {selection[0]: selection[1]} if selection is not None else {}
         return {**self.public, "account_status": self.account_status, "account_email": self.email,
-                **project_reset_details(self.limits, references)}
+                **project_reset_details(self.limits, references, now=now)}
 
 
 def _snapshot(status, account_status="unavailable", email=None, limits=None):
@@ -150,10 +153,10 @@ class WebCodexUsage:
             snapshot = self._current_snapshot(self.selection_expires)
             if snapshot is None:
                 raise WebConversationError("reset_selection_stale", "Consulte os cupons novamente antes de confirmar.")
-            identifier = next((identifier for token, identifier in snapshot.selections(owner).values()
-                               if hmac.compare_digest(token, reference)), None)
-            if identifier is None:
-                raise WebConversationError("reset_selection_stale", "O cupom selecionado deixou de estar disponível nesta consulta.")
+            first = snapshot.selection(owner)
+            if first is None or not hmac.compare_digest(first[1], reference):
+                raise WebConversationError("reset_selection_stale", "O cupom selecionado deixou de ser o primeiro disponível nesta consulta.")
+            identifier = first[2]
             allowed, reason = window_reset_needed(snapshot.limits)
             if not allowed:
                 raise WebConversationError("reset_not_eligible", reason)
@@ -164,7 +167,7 @@ class WebCodexUsage:
 
         def still_current():
             with self.lock:
-                return self.revision == revision and self._active_epoch() == epoch
+                return self.snapshot is snapshot and self.revision == revision and self._active_epoch() == epoch
 
         invalidate = True
         try:

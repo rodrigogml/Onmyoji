@@ -88,7 +88,7 @@ def _reset_needed(limits: Any, *, now: float | None, require_window: bool) -> tu
     if not isinstance(limits, Mapping):
         return False, "O Codex não forneceu um retrato válido da franquia."
     if limits.get("ordinaryUsageAllowed") is True:
-        return False, "O Codex ainda permite o uso incluído; não há necessidade confirmada de renovar."
+        return False, "O Codex ainda permite o uso incluído. Não há necessidade confirmada de renovar."
     buckets = _buckets(limits)
     if any(bucket.get("spendControlReached") is True or
            (isinstance(bucket.get("rateLimitReachedType"), str) and

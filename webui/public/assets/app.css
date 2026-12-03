@@ -703,6 +703,21 @@ svg {
     text-align: right;
 }
 
+.codex-reset-count,
+.codex-reset-reason {
+    margin: 0.85rem 0 0;
+}
+
+.codex-reset-reason {
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--selection-border);
+    border-radius: 0.55rem;
+    background: var(--gold-deep);
+    color: var(--gold);
+    font-size: 0.9rem;
+    text-align: center;
+}
+
 .codex-reset-list {
     margin: 0.85rem 0 0;
     padding: 0;

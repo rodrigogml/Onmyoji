@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import re
 import time
 from typing import Any
 
 from ..codex_reset import (
-    MAX_VISIBLE_CREDITS,
+    reset_credit_count,
     reset_credit_rows,
     safe_reset_credit_title,
     window_reset_needed,
@@ -17,7 +18,6 @@ from ..codex_reset import (
 _EMAIL_ATOM = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+")
 _DOMAIN_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _OTHER_ACCOUNT_TYPES = ("apiKey", "amazonBedrock", "gcp")
-_CREDIT_STATUS = ("available", "redeeming", "redeemed")
 _MAX_EXPIRY_TIMESTAMP = 253_402_300_799  # 31/12/9999 23:59:59 UTC
 
 
@@ -57,51 +57,99 @@ def project_account(account_state: Any) -> tuple[str, str | None]:
     return "unavailable", None
 
 
+@dataclass(frozen=True)
+class _ResetCredit:
+    position: int
+    row: Mapping[str, Any]
+    expires_at: int | None
+    expiry_known: bool
+
+    def expiry_order(self) -> tuple[int, int]:
+        if self.expires_at is not None:
+            return 0, self.expires_at
+        return (1 if self.expiry_known else 2), 0
+
+
+def _ordered_available_credits(limits: Any, *, now: float) -> tuple[list[_ResetCredit] | None, bool]:
+    rows = reset_credit_rows(limits)
+    count = reset_credit_count(limits)
+    if rows is None or (not rows and count is not None and count > 0):
+        return None, False
+    result = []
+    seen = set()
+    complete = True
+    for position, row in enumerate(rows, start=1):
+        if not isinstance(row, Mapping):
+            complete = False
+            continue
+        identifier = row.get("id")
+        valid_id = isinstance(identifier, str) and 0 < len(identifier) <= 512 and identifier.isprintable()
+        if valid_id:
+            if identifier in seen:
+                complete = False
+            seen.add(identifier)
+        status = row.get("status")
+        if status != "available":
+            if status not in ("redeeming", "redeemed"):
+                complete = False
+            continue
+        expiry = row.get("expiresAt")
+        valid_expiry = type(expiry) is int and 0 <= expiry <= _MAX_EXPIRY_TIMESTAMP
+        if valid_expiry and expiry <= now:
+            continue
+        expiry_known = valid_expiry or (expiry is None and "expiresAt" in row)
+        granted = row.get("grantedAt")
+        if (not valid_id or row.get("resetType") != "codexRateLimits"
+                or type(granted) is not int or granted < 0 or not expiry_known):
+            complete = False
+        result.append(_ResetCredit(position, row, expiry if valid_expiry else None, expiry_known))
+    result.sort(key=_ResetCredit.expiry_order)
+    return result, complete and count == len(result)
+
+
+def first_redeemable_credit(limits: Any, *, now: float | None = None) -> tuple[int, str] | None:
+    """Retorna o primeiro cupom vigente de uma lista confirmada pelo Codex."""
+    credits, complete = _ordered_available_credits(limits, now=time.time() if now is None else now)
+    if complete and credits and credits[0].expiry_known:
+        first = credits[0]
+        return first.position, first.row["id"]
+    return None
+
+
 def project_reset_details(
     limits: Any, references: Mapping[int, str], *, now: float | None = None,
 ) -> dict[str, Any]:
     """Transforma o retrato do Codex em detalhes e referências locais de seleção.
 
     As referências usam a posição original do cupom, começando em um. O
-    chamador fornece apenas referências opacas de cupons elegíveis. Uma data
-    ausente ou inválida tem ``expiry_known=false``; um nulo explícito informa
-    que o cupom não expira.
+    chamador fornece a referência opaca do primeiro cupom elegível. A lista
+    omite créditos vencidos ou indisponíveis e começa pelos vencimentos mais
+    próximos. Datas desconhecidas aparecem depois dos cupons sem vencimento.
     """
     now = time.time() if now is None else now
     window_exhausted, reason = window_reset_needed(limits, now=now)
-    rows = reset_credit_rows(limits)
+    credits, complete = _ordered_available_credits(limits, now=now)
     details = None
-    if rows is not None:
+    if credits is not None:
         details = []
-        visible = rows[:MAX_VISIBLE_CREDITS]
         identifiers = {
-            row["id"] for row in visible
+            row["id"] for row in (reset_credit_rows(limits) or [])
             if isinstance(row, Mapping) and isinstance(row.get("id"), str) and row["id"]
         }
-        for position, row in enumerate(visible, start=1):
-            if not isinstance(row, Mapping):
-                continue
-            expiry = row.get("expiresAt")
-            valid_expiry = type(expiry) is int and 0 <= expiry <= _MAX_EXPIRY_TIMESTAMP
-            expiry_known = valid_expiry or (expiry is None and "expiresAt" in row)
-            status = row.get("status")
-            if status not in _CREDIT_STATUS:
-                status = "unknown"
-            elif status == "available" and valid_expiry and expiry <= now:
-                status = "expired"
-            fallback = f"Cupom {position}"
-            title = safe_reset_credit_title(row, fallback)
+        for offset, credit in enumerate(credits):
+            fallback = f"Cupom {credit.position}"
+            title = safe_reset_credit_title(credit.row, fallback)
             if any(identifier in title for identifier in identifiers):
                 title = fallback
-            reference = references.get(position) if status == "available" and expiry_known else None
+            reference = references.get(credit.position) if offset == 0 and complete and credit.expiry_known else None
             if reference in identifiers:
                 reference = None
             details.append({
                 "ref": reference,
                 "title": title,
-                "status": status,
-                "expires_at": expiry if valid_expiry else None,
-                "expiry_known": expiry_known,
+                "status": "available",
+                "expires_at": credit.expires_at,
+                "expiry_known": credit.expiry_known,
             })
     return {
         "reset_credits": details,

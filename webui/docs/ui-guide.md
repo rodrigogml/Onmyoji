@@ -4,9 +4,9 @@
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
 
-**Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa, junto do workspace e das políticas de execução. Logo abaixo, **Consumo e franquia do Codex** mostra o consumo e a próxima renovação das janelas, além do total de cupons disponíveis.
+**Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa, junto do workspace e das políticas de execução. Logo abaixo, **Consumo e franquia do Codex** mostra o consumo e a próxima renovação das janelas.
 
-Quando o Codex retorna cupons individuais, o painel mostra a situação e o vencimento de cada um. **Usar** fica disponível para um cupom elegível quando pelo menos uma janela vigente chega a 100% de consumo. Antes do resgate, o painel pede confirmação e consulta novamente a conta, as janelas e o cupom selecionado. O Codex aplica o cupom às janelas elegíveis. Quando ele retorna apenas o total, o painel exibe essa contagem.
+Quando o Codex retorna cupons individuais, o painel lista os disponíveis por ordem de vencimento, com as datas mais próximas primeiro. Só o primeiro cupom tem a ação **Usar**, habilitada quando pelo menos uma janela vigente chega a 100% de consumo e o Gateway confirma a ordem dos cupons. Enquanto a ação estiver bloqueada, o motivo aparece acima da lista. Após a confirmação, o Gateway consulta novamente a conta, as janelas e a ordem dos cupons antes do resgate. Quando o Codex informa apenas a quantidade de cupons, o painel indica que os detalhes individuais estão indisponíveis.
 
 Em **Configuração do executável**, o seletor começa com a instalação configurada assim que o Gateway confirma a versão. Use **Procurar** para acrescentar outras instalações verificadas. No Windows, a pesquisa percorre os discos locais fixos acessíveis ao serviço. Para trocar de instalação, selecione um resultado, confira o caminho e a versão e confirme em **Salvar**.
 

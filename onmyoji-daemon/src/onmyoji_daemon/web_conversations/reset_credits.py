@@ -7,10 +7,10 @@ from uuid import uuid4
 
 from ..codex_app_server import CodexProtocolError
 from ..codex_execution import CodexExecutionError
-from ..codex_reset import available_reset_credits, window_reset_needed
+from ..codex_reset import window_reset_needed
 from ..telegram_process import ProcessRecoveryError
 from .repository import WebConversationError
-from .usage_details import project_account
+from .usage_details import first_redeemable_credit, project_account
 
 
 _RPC_TIMEOUT = 8
@@ -112,8 +112,9 @@ def consume_reset_credit(gateway, selection: WebResetSelection, *, still_current
             needed, reason = window_reset_needed(limits)
             if not needed:
                 raise WebConversationError("reset_not_eligible", reason)
-            if selection.credit_id not in available_reset_credits(limits).values():
-                raise WebConversationError("reset_credit_unavailable", "O cupom selecionado venceu ou já foi utilizado.")
+            first = first_redeemable_credit(limits)
+            if first is None or first[1] != selection.credit_id:
+                raise WebConversationError("reset_credit_unavailable", "O cupom selecionado deixou de ser o primeiro elegível. Confira os cupons novamente.")
             _verify_selection(gateway, client, selection, still_current)
             return _redeem(client, selection)
         finally:

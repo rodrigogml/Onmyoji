@@ -1,6 +1,7 @@
 """Exercita confirmação, franquia atual e privacidade do resgate no painel."""
 
 from contextlib import closing
+import hmac
 import json
 from pathlib import Path
 import shutil
@@ -28,7 +29,9 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
 
     email, account_id = "operator@example.test", "private-account-id"
     credit_id = "private-credit-id"
+    later_id = "private-later-credit-id"
     now = int(time.time())
+    later_expiry = now + 10800
     used = 70
     redeem_calls = []
     limit_reads = []
@@ -48,12 +51,14 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
                     "secondary": {"usedPercent": used, "windowDurationMins": 10080, "resetsAt": now + 86400},
                 },
                 "rateLimitResetCredits": {
-                    "availableCount": 0 if redeem_calls and show_details else 1,
-                    "credits": None if not show_details else [{
-                        "id": credit_id, "title": "Renovação extra", "resetType": "codexRateLimits",
-                        "status": "redeemed" if redeem_calls else "available",
-                        "grantedAt": now - 86400, "expiresAt": now + 7200,
-                    }],
+                    "availableCount": 1 if redeem_calls or not show_details else 2,
+                    "credits": [] if not show_details else [
+                        {"id": later_id, "title": "Cupom posterior", "resetType": "codexRateLimits",
+                         "status": "available", "grantedAt": now - 86400, "expiresAt": later_expiry},
+                        {"id": credit_id, "title": "Renovação extra", "resetType": "codexRateLimits",
+                         "status": "redeemed" if redeem_calls else "available",
+                         "grantedAt": now - 86400, "expiresAt": now + 7200},
+                    ],
                 },
             }
         assert method == "account/rateLimitResetCredit/consume"
@@ -87,9 +92,10 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
 
         current = details()
         assert current["account_email"] == email
-        assert current["available_reset_credits"] == 1 and not current["reset_window_exhausted"]
-        credit, = current["reset_credits"]
+        assert current["available_reset_credits"] == 2 and not current["reset_window_exhausted"]
+        credit, later = current["reset_credits"]
         assert credit["expires_at"] == now + 7200 and credit["status"] == "available"
+        assert later["expires_at"] == now + 10800 and later["ref"] is None
         assert credit_id not in json.dumps(current) and account_id not in json.dumps(current)
         reference = credit["ref"]
         assert reference and confirm(reference)[1]["error"]["code"] == "reset_not_eligible"
@@ -103,12 +109,28 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
         assert request(browser, url, USAGE, {"credit": reference, "confirm": True})[0] == 403
         assert confirm(reference, confirmed=False)[0] == 400
         assert confirm(credit_id)[0] == 400
+        owner = json.loads((tmp_path / "configs" / "web-ui" / "admin-auth.json").read_text(encoding="utf-8"))["id"]
+        with api.server.usage.lock:
+            key = api.server.usage.snapshot.key
+        later_reference = hmac.digest(key, f"{owner}:1:{later_id}".encode(), "sha256").hex()
+        status, result = confirm(later_reference)
+        assert status == 409 and result["error"]["code"] == "reset_selection_stale"
+        assert not redeem_calls
         used = 99
         status, result = confirm(reference)
         assert status == 409 and result["error"]["code"] == "reset_not_eligible"
         assert limit_reads[-1] == 99 and not redeem_calls
 
         used = 100
+        api.server.usage.invalidate()
+        current = details()
+        reference = current["reset_credits"][0]["ref"]
+        later_expiry = now + 1800
+        status, result = confirm(reference)
+        assert status == 409 and result["error"]["code"] == "reset_credit_unavailable"
+        assert not redeem_calls
+
+        later_expiry = now + 10800
         api.server.usage.invalidate()
         current = details()
         reference = current["reset_credits"][0]["ref"]
@@ -120,9 +142,9 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
         assert UUID(redeem_calls[0]["idempotencyKey"]).version == 4
         assert confirm(reference)[1]["error"]["code"] == "reset_selection_stale"
         current = details()
-        assert current["available_reset_credits"] == 0
-        assert current["reset_credits"][0]["status"] == "redeemed"
-        assert current["reset_credits"][0]["ref"] is None
+        assert current["available_reset_credits"] == 1
+        later, = current["reset_credits"]
+        assert later["title"] == "Cupom posterior" and later["ref"]
 
         show_details = False
         api.server.usage.invalidate()

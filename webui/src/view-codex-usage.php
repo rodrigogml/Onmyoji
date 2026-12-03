@@ -10,16 +10,18 @@ $renderContentPanel('codex-usage', $sections['codex']['icon'], $usageTitle, stat
     <div class="codex-usage-body" data-codex-usage-body>
         <p class="codex-usage-status" data-codex-usage-status role="status">Consultando limites do Codex…</p>
         <div class="codex-usage-limits" data-codex-usage-limits hidden></div>
-        <dl class="codex-usage-credits" data-codex-usage-summary hidden>
-            <div class="detail-row">
-                <dt>Reinícios de franquia disponíveis</dt>
-                <dd data-codex-usage-credits></dd>
-            </div>
-        </dl>
-        <?php if (!$overview) : ?>
+        <?php if ($overview) : ?>
+            <dl class="codex-usage-credits" data-codex-usage-summary hidden>
+                <div class="detail-row">
+                    <dt>Reinícios de franquia disponíveis</dt>
+                    <dd data-codex-usage-credits></dd>
+                </div>
+            </dl>
+        <?php else : ?>
+            <p class="codex-usage-status codex-reset-count" data-codex-reset-count hidden></p>
             <div data-codex-reset-credits hidden>
+                <p class="codex-reset-reason" id="codex-reset-reason" data-codex-reset-reason role="status" hidden></p>
                 <ul class="codex-reset-list" data-codex-reset-list aria-label="Cupons de renovação"></ul>
-                <p class="codex-usage-status" data-codex-reset-reason hidden></p>
             </div>
         <?php endif; ?>
         <button class="primary-button" type="button" data-codex-usage-retry hidden>Tentar novamente</button>
@@ -29,7 +31,6 @@ $renderContentPanel('codex-usage', $sections['codex']['icon'], $usageTitle, stat
             <li class="codex-reset-credit">
                 <div class="codex-reset-credit-details">
                     <strong data-codex-reset-title></strong>
-                    <small data-codex-reset-state></small>
                     <small data-codex-reset-expiry></small>
                 </div>
                 <button class="primary-button secondary-button" type="button" data-codex-reset-use

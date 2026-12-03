@@ -3,13 +3,6 @@ import { showPortalNotification } from './portal-notifications.js';
 const usageUrl = '/api/codex/usage';
 const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
 const localTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const resetStates = new Map([
-    ['available', 'Disponível'],
-    ['redeeming', 'Em processamento'],
-    ['redeemed', 'Já resgatado'],
-    ['expired', 'Vencido'],
-    ['unknown', 'Desconhecido'],
-]);
 const resetSelections = new WeakMap();
 let openCard;
 let request;
@@ -61,38 +54,62 @@ function creditExpiry(credit) {
     return 'Vencimento não informado';
 }
 
-function renderResetCredits(card, usage) {
-    const container = card.querySelector('[data-codex-reset-credits]');
-    if (!container) return;
-    const credits = usage.reset_credits;
-    container.hidden = !credits?.length;
-    if (container.hidden) return;
+function expiryOrder(credit) {
+    if (!credit.expiry_known) return Number.MAX_SAFE_INTEGER;
+    return Number.isInteger(credit.expires_at) ? credit.expires_at : Number.MAX_SAFE_INTEGER - 1;
+}
 
+function renderResetCredits(card, usage) {
+    const count = card.querySelector('[data-codex-reset-count]');
+    const total = usage.available_reset_credits;
+    const detailed = Array.isArray(usage.reset_credits);
+    count.hidden = detailed || !Number.isInteger(total) || total <= 0;
+    count.textContent = count.hidden ? '' : `O Codex informou ${total} ${total === 1 ? 'cupom' : 'cupons'} sem detalhes individuais.`;
+
+    const credits = detailed ? usage.reset_credits.filter((credit) => credit.status === 'available')
+        .sort((left, right) => expiryOrder(left) - expiryOrder(right)) : [];
+    const container = card.querySelector('[data-codex-reset-credits]');
+    const list = container.querySelector('[data-codex-reset-list]');
+    container.hidden = !credits.length;
+    if (container.hidden) {
+        list.replaceChildren();
+        return;
+    }
+    const exhausted = usage.reset_window_exhausted === true;
+    const reason = container.querySelector('[data-codex-reset-reason]');
+    let blockReason = '';
+    if (!exhausted) {
+        blockReason = usage.reset_block_reason || 'O botão Usar fica disponível quando uma janela da franquia se esgota.';
+    } else if (!credits[0].ref) {
+        blockReason = 'O Codex não confirmou que o primeiro cupom pode ser usado.';
+    }
+    reason.hidden = !blockReason;
+    reason.textContent = blockReason;
     const template = card.querySelector('[data-codex-reset-credit]');
     const dialog = card.querySelector('#codex-reset-confirmation');
-    const rows = credits.map((credit) => {
+    const rows = credits.map((credit, index) => {
         const row = template.content.cloneNode(true);
         const title = credit.title || 'Renovação extra';
         row.querySelector('[data-codex-reset-title]').textContent = title;
-        row.querySelector('[data-codex-reset-state]').textContent = resetStates.get(credit.status) || 'Não informado';
         row.querySelector('[data-codex-reset-expiry]').textContent = creditExpiry(credit);
-        if (credit.ref) {
-            const use = row.querySelector('[data-codex-reset-use]');
-            use.hidden = false;
-            use.disabled = redeeming || usage.reset_window_exhausted !== true || credit.status !== 'available';
-            use.setAttribute('aria-label', `Usar cupom ${title}`);
-            use.addEventListener('click', () => {
-                dialog.querySelector('[data-codex-reset-selection]').textContent = title;
-                resetSelections.set(dialog, { reference: credit.ref, trigger: use });
-                dialog.showModal();
-            });
+        const use = row.querySelector('[data-codex-reset-use]');
+        if (index !== 0) {
+            use.remove();
+            return row;
         }
+        use.hidden = false;
+        use.disabled = redeeming || !exhausted || !credit.ref;
+        use.setAttribute('aria-label', `Usar cupom ${title}`);
+        if (blockReason) use.setAttribute('aria-describedby', reason.id);
+        use.addEventListener('click', () => {
+            if (use.disabled || container.hidden) return;
+            dialog.querySelector('[data-codex-reset-selection]').textContent = title;
+            resetSelections.set(dialog, { reference: credit.ref, trigger: use });
+            dialog.showModal();
+        });
         return row;
     });
-    container.querySelector('[data-codex-reset-list]').replaceChildren(...rows);
-    const reason = container.querySelector('[data-codex-reset-reason]');
-    reason.hidden = usage.reset_window_exhausted === true || !credits.some((credit) => credit.status === 'available' && credit.ref);
-    reason.textContent = reason.hidden ? '' : usage.reset_block_reason || 'O resgate fica disponível quando a franquia se esgota.';
+    list.replaceChildren(...rows);
 }
 
 function mountResetDialog(card) {
@@ -191,10 +208,14 @@ function renderUsage(card, usage) {
         limits.append(group);
     }
     limits.hidden = !buckets.length;
-    const credits = usage.available_reset_credits;
-    card.querySelector('[data-codex-usage-credits]').textContent = Number.isInteger(credits) ? String(credits) : 'Não informado';
-    card.querySelector('[data-codex-usage-summary]').hidden = false;
-    renderResetCredits(card, usage);
+    const summary = card.querySelector('[data-codex-usage-summary]');
+    if (summary) {
+        const credits = usage.available_reset_credits;
+        summary.querySelector('[data-codex-usage-credits]').textContent = Number.isInteger(credits) ? String(credits) : 'Não informado';
+        summary.hidden = false;
+    } else {
+        renderResetCredits(card, usage);
+    }
     if (usage.ordinary_usage_allowed === false) return 'Uso regular indisponível.';
     return buckets.length ? '' : 'O Codex não informou janelas de uso.';
 }
@@ -208,6 +229,8 @@ async function readUsage(card, explicit = false) {
     const body = card.querySelector('[data-codex-usage-body]');
     const status = card.querySelector('[data-codex-usage-status]');
     const retry = card.querySelector('[data-codex-usage-retry]');
+    const summary = card.querySelector('[data-codex-usage-summary]');
+    const resetCount = card.querySelector('[data-codex-reset-count]');
     const account = card.closest('[data-portal-view="codex"]')?.querySelector('[data-codex-account-email]');
     const resource = account ? usageUrl + '?details=1' : usageUrl;
     const restoreFocus = explicit && retry === document.activeElement;
@@ -219,6 +242,7 @@ async function readUsage(card, explicit = false) {
     retry.disabled = true;
     const resetCredits = card.querySelector('[data-codex-reset-credits]');
     if (resetCredits) resetCredits.hidden = true;
+    if (resetCount) resetCount.hidden = true;
     if (account) account.textContent = 'Consultando…';
     body.setAttribute('aria-busy', 'true');
     try {
@@ -258,7 +282,7 @@ async function readUsage(card, explicit = false) {
             retry.hidden = ['available', 'unsupported', 'signed_out'].includes(result);
             if (result !== 'available') {
                 card.querySelector('[data-codex-usage-limits]').hidden = true;
-                card.querySelector('[data-codex-usage-summary]').hidden = true;
+                if (summary) summary.hidden = true;
             }
             renderAccount(account, accountSnapshot);
             if (restoreFocus && document.activeElement === document.body) {
