@@ -68,7 +68,7 @@ $sections = [
     'mini-apps' => ['label' => 'Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
-    'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'code', 'menu' => 'settings'],
+    'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'openai', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],

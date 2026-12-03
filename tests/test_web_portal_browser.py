@@ -1444,6 +1444,25 @@ UPDATE_GUIDE_CHECK = r"""
     const refresh = '#update-refresh-button';
     const dialog = 'dialog[data-update-guide-dialog][open]';
     const newerVersion = '.kpi-increase[aria-label="Versão mais recente disponível"]';
+    const checkUpdateIndicator = async (kind, token, label) => {
+        if (!await evaluate(`(() => {
+            const indicator = document.querySelector('#portal-update [data-update-indicator]');
+            const icon = indicator?.querySelector('svg');
+            const headingIcon = document.querySelector('#portal-view .page-header > svg');
+            if (!icon || !headingIcon || icon.innerHTML !== headingIcon.innerHTML) return false;
+
+            const style = getComputedStyle(icon);
+            const expectedColor = style.getPropertyValue(${JSON.stringify(token)}).trim();
+            const color = document.createElement('canvas').getContext('2d');
+            color.fillStyle = style.color;
+            const actualColor = color.fillStyle;
+            color.fillStyle = expectedColor;
+            return expectedColor && actualColor === color.fillStyle
+                && indicator.classList.contains(${JSON.stringify('updates-link--' + kind)})
+                && indicator.title === ${JSON.stringify(label)}
+                && indicator.getAttribute('aria-label') === ${JSON.stringify(label + ' · Atualização do sistema')};
+        })()`)) throw Error('O indicador da barra superior deve usar o ícone e a cor da atualização no estado ' + kind + '.');
+    };
     const waitForGuide = async (condition, message) => {
         try {
             await waitFor(condition, message);
@@ -1461,6 +1480,7 @@ UPDATE_GUIDE_CHECK = r"""
         document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
         document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')`,
         'A versão corrente não deixou a consulta disponível.');
+    await checkUpdateIndicator('current', '--mint', 'Instância atualizada');
     await evaluate(`(() => {
         const view = document.querySelector('#portal-view[data-portal-view="git"]');
         const heading = view.querySelector('.page-header');
@@ -1527,6 +1547,7 @@ UPDATE_GUIDE_CHECK = r"""
     await waitFor(`document.querySelector('${guide}[data-update-guide=local]') &&
         document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled:not([data-portal-busy])')`,
         'A consulta não liberou a atualização no próprio cartão.');
+    await checkUpdateIndicator('available', '--gold', 'Atualização disponível');
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
     if (!await evaluate(`(() => {
         const [installed, upstream] = document.querySelectorAll('#portal-view .summary-grid .kpi-card');
@@ -1623,6 +1644,7 @@ UPDATE_GUIDE_CHECK = r"""
         !document.querySelector('${dialog}') && document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
         [...document.querySelectorAll('#portal-notifications [data-portal-notification=success]')].some(notice => notice.textContent.includes('Upstream integrado.'))`,
         'A notificação final não informou a versão atualizada.');
+    await checkUpdateIndicator('current', '--mint', 'Instância atualizada');
 """
 
 

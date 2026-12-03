@@ -17,6 +17,15 @@ $versionedAsset = static function (string $name): string {
 };
 
 $icon = static function (string $name): string {
+    if ($name === 'openai') {
+        static $blossom = null;
+        $blossom ??= @file_get_contents(__DIR__ . '/openai-blossom.svg');
+        if ($blossom !== false) {
+            return str_replace('<svg ', '<svg class="openai-blossom" aria-hidden="true" focusable="false" ', $blossom);
+        }
+        $name = 'code';
+    }
+
     $path = match ($name) {
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
         'instance' => '<path d="m12 3 8.5 4.7v8.6L12 21l-8.5-4.7V7.7L12 3Z"/><path d="m3.5 7.7 8.5 4.8 8.5-4.8M12 12.5V21m-4.2-15.6 8.4 4.7"/>',
@@ -67,12 +76,6 @@ require __DIR__ . '/view-components.php';
 $isChat = $section === 'conversas';
 $isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
-$updateIcon = match ($headerUpdate['kind']) {
-    'current' => 'check',
-    'available' => 'alert',
-    'error' => 'error',
-    default => 'clock',
-};
 $navigationGroups = ['main' => [], 'settings' => []];
 foreach ($sections as $id => $item) {
     if ($id !== 'conversas') {

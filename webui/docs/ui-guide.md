@@ -4,6 +4,8 @@
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
 
+O menu **Codex CLI** e o painel **Codex** usam o Blossom branco da OpenAI para identificar a integração. [Diretrizes de marca da OpenAI](https://openai.com/brand/)
+
 **Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa. O workspace aparece para consulta e seu caminho é somente leitura nesta tela. Use **Fazer login** para vincular uma conta ou **Alterar** para entrar com outra. O botão **Copiar** confirma a cópia do código temporário com uma notificação que desaparece automaticamente. Abra o link da OpenAI em uma nova aba e informe o código para autorizar esta instância. A autorização pode ser concluída em outro dispositivo. Ao voltar ao portal, a conta e a franquia são atualizadas após a confirmação do Codex. A conta em uso fica conectada enquanto a nova autorização está pendente.
 
 Use **Desconectar** e confirme para encerrar o login do Codex compartilhado pelo painel, pelo Telegram e pelo CLI da instância. A sessão administrativa do painel continua aberta. Se houver execução ou operação da conta em andamento, aguarde o término e tente novamente. A conta e a franquia são atualizadas após a confirmação do App Server.
@@ -111,6 +113,8 @@ A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Ger
 Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal **Atualizar Shikigami**, no mesmo rodapé. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
 
 Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
+
+Na barra superior, as setas circulares ficam verdes quando a instância está atualizada e amarelas quando uma atualização está disponível. O texto do controle informa o estado e a consulta em andamento tem um indicador próprio.
 
 O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 
