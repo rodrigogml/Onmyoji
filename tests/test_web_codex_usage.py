@@ -248,17 +248,18 @@ USAGE_CHECK = r"""
             }
         }
 
-        const details = [...document.querySelectorAll('#details > .detail-list > .detail-row')];
-        if (details.length < 2 || details.some(row => parseFloat(getComputedStyle(row).borderBlockStartWidth) !== 0)) {
-            throw Error('Os itens de Estado atual devem usar espaçamento entre si.');
-        }
-
-        const executableHeader = document.querySelector('#codex-executable > .panel-header').getBoundingClientRect();
-        const executableRow = document.querySelector('#codex-executable > .detail-list > .detail-row + .detail-row');
-        const rowBounds = executableRow?.getBoundingClientRect();
-        if (!rowBounds || !(parseFloat(getComputedStyle(executableRow).borderBlockStartWidth) > 0)
-            || rowBounds.left <= executableHeader.left || rowBounds.right >= executableHeader.right) {
-            throw Error('O separador entre caminho e versão deve ficar recuado no painel do executável.');
+        const maxRowPadding = 0.5 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+        for (const id of ['details', 'codex-executable']) {
+            const rows = [...document.querySelectorAll('#' + id + ' > .detail-list-plain > .detail-row')];
+            if (rows.length < 2) throw Error('O painel ' + id + ' precisa de uma lista compacta de detalhes.');
+            for (const row of rows) {
+                const style = getComputedStyle(row);
+                const padding = [style.paddingBlockStart, style.paddingBlockEnd].map(parseFloat);
+                if (style.borderBlockStartWidth !== '0px' || style.borderBlockEndWidth !== '0px'
+                    || !padding.every(value => value > 0 && value <= maxRowPadding)) {
+                    throw Error('Os itens de ' + id + ' devem usar espaçamento compacto, sem divisórias.');
+                }
+            }
         }
     })()`);
     if (!await evaluate(`(() => {

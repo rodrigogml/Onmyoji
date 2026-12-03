@@ -5,7 +5,7 @@ declare(strict_types=1);
 $renderContentPanel('codex-executable', 'terminal', 'Configuração do executável', static function () use ($csrf, $escape, $icon, $instance): void {
     ?>
     <input type="hidden" data-codex-csrf value="<?= $escape($csrf) ?>">
-    <dl class="detail-list">
+    <dl class="detail-list detail-list-plain">
         <div class="detail-row">
             <dt>Executável configurado</dt>
             <dd data-codex-active-path><?= $escape($instance['executable'] ?: 'Não configurado') ?></dd>

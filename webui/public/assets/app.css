@@ -556,7 +556,12 @@ svg {
     border-top: 1px solid var(--border);
 }
 
-.detail-list-plain > .detail-row + .detail-row {
+.detail-list-plain {
+    padding-block: 0.35rem;
+}
+
+.detail-list-plain > .detail-row {
+    padding-block: 0.45rem;
     border-top: 0;
 }
 

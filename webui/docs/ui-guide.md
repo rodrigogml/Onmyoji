@@ -84,7 +84,7 @@ Ao migrar **Cloudflare** e **Atualização do sistema**, revise as classes locai
 
 - Reserve a linha de margem a margem para a borda abaixo do título e para dividir seções com funções distintas dentro do mesmo painel.
 - Separe os campos e os botões da mesma seção com espaçamento. No template de painel, o rodapé do formulário acompanha a seção sem uma linha inteira acima.
-- Quando a leitura pedir separação entre itens, alinhe as linhas recuadas às margens do conteúdo. Use `detail-list detail-list-plain` quando o espaçamento for suficiente, como em **Estado atual** do Codex CLI.
+- Use `detail-list detail-list-plain` para listas tabulares de rótulos e valores. Alinhamento e espaçamento vertical compacto distinguem os itens, como em **Estado atual** e **Configuração do executável** do Codex CLI.
 
 ## Cadastros e listagens
 
