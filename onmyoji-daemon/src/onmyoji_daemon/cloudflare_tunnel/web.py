@@ -57,6 +57,8 @@ REGISTERED_TUNNEL_ACTIONS = {
 MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
     "list_tunnels": ("list-tunnels", ("account",)),
+    "list_dns_records": ("list-dns-records", ("zone", "query", "record_type", "page")),
+    "delete_remote_tunnel": ("delete-remote-tunnel", ("account", "tunnel_id", "delete_ticket", "confirm")),
     "import_gateway": ("import-gateway", ("confirm",)),
     "start_connector": ("start-connector", ("tunnel", "confirm")),
     "stop_connector": ("stop-connector", ("tunnel", "confirm")),
@@ -94,7 +96,7 @@ ACTIONS = {
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
-                                 "test_saved_account", "diagnose_access", "list_tunnels", "operation_status", "management_operation_status",
+                                 "test_saved_account", "diagnose_access", "list_tunnels", "list_dns_records", "operation_status", "management_operation_status",
                                  "test_registered_tunnel"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")

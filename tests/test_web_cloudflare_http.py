@@ -26,6 +26,8 @@ API_TOKEN = "fixture-cloudflare-token-0123456789abcdef"
 UNVERIFIED_TOKEN = "fixture-cloudflare-denied-0123456789abcdef"
 VAULT_ACCOUNT_ID = "4" * 32
 KEEPASS_TICKET = "1893456000." + "d" * 64 + "." + "e" * 64
+REMOTE_TUNNEL_ID = "11111111-1111-4111-8111-111111111111"
+REMOTE_DELETE_TICKET = "0" * 32
 PYTHON_BRIDGE = """
 import hmac
 import json
@@ -118,9 +120,17 @@ else:
         result = {'state': 'succeeded', 'result': {'account': data['account'],
                   'tunnels': [
                       {'name': 'Túnel remoto de teste', 'tunnel_id': '8' * 32, 'config_src': 'cloudflare', 'reserved': True},
-                      {'name': 'Túnel local', 'tunnel_id': '9' * 32, 'config_src': 'local'},
+                      {'name': 'Túnel local', 'tunnel_id': '11111111-1111-4111-8111-111111111111', 'config_src': 'local',
+                       'status': 'down', 'delete_ticket': '0' * 32},
                       {'name': 'Túnel sem origem', 'tunnel_id': 'a' * 32},
                   ]}}
+    elif action == 'list_dns_records':
+        assert data == {'zone': 'exemplo', 'query': 'portal', 'record_type': 'CNAME', 'page': 2}
+        result = {'operation_id': '7' * 32, 'state': 'queued', 'progress': 'Consultando DNS.'}
+    elif action == 'delete_remote_tunnel':
+        assert data == {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
+                        'delete_ticket': '0' * 32, 'confirm': True}
+        result = {'operation_id': 'f' * 32, 'state': 'queued', 'progress': 'Excluindo definição remota.'}
     elif action == 'test_zone_credentials':
         assert data['revision'] == catalog_revision and 'confirm' not in data
         if data.get('credential_path_mode') == 'standard':
@@ -144,6 +154,16 @@ else:
     elif action == 'repair_registered_tunnel':
         assert data == {'alias': 'painel', 'revision': catalog_revision, 'repair_id': 'd' * 32, 'confirm': True}
         result = {'operation_id': 'e' * 32, 'state': 'queued', 'progress': 'Corrigindo o CNAME.'}
+    elif action == 'management_operation_status' and data['operation_id'] == '7' * 32:
+        result = {'operation_id': '7' * 32, 'state': 'succeeded',
+                  'result': {'zone': 'exemplo', 'domain': 'exemplo.test', 'account': 'principal', 'query': 'portal',
+                             'record_type': 'CNAME', 'page': 2, 'has_next': False, 'records': [
+                                 {'name': 'portal.exemplo.test', 'type': 'CNAME', 'content': 'origem.exemplo.test',
+                                  'ttl': 1, 'proxied': True}]}}
+    elif action == 'management_operation_status' and data['operation_id'] == 'f' * 32:
+        result = {'operation_id': 'f' * 32, 'state': 'succeeded',
+                  'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
+                             'name': 'Túnel local', 'deleted': True}}
     elif action == 'management_operation_status':
         operation_id = data['operation_id']
         assert data == {'operation_id': operation_id} and operation_id in {'c' * 32, 'e' * 32}
@@ -310,7 +330,10 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 f"cloudflare-executable-{part}": f"cloudflare-executable-{part}"
                 for part in ("current", "selection", "install")
             }
-            assert layout.panel_fragments == executable_fragments
+            assert layout.panel_fragments == executable_fragments | {
+                "cloudflare-remote-tunnels": "cloudflare-remote-tunnels",
+                "cloudflare-remote-dns": "cloudflare-remote-dns",
+            }
             assert {"cloudflare-accounts-title", "cloudflare-zones-title"}.issubset(layout.panel_titles)
             assert layout.panel_titles.isdisjoint({"cloudflare-hostnames-title", "cloudflare-origins-title", "cloudflare-routes-title"})
             assert "cloudflare-tunnels-title" not in layout.panel_titles
@@ -414,19 +437,53 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "data": {**account, "revision": 3, "confirm": True, "received_fixture_token": True, "received_session_key": True},
             }
             remote = post_json(routes_url, {"action": "cloudflare:list_tunnels", "revision": "4", "account": "principal"})
-            assert remote["ok"] and remote["fragments"] == ["cloudflare-notice", "cloudflare-tuneis"]
+            assert remote["ok"] and remote["fragments"] == ["cloudflare-notice", "cloudflare-remote-tunnels"]
             assert "cloudflare-remote-tunnels-title" in CloudflareLayout(remote["markup"]).panel_titles
-            table = re.search(r'<table class="data-table"\s*[^>]*>(.*?)</table>', remote["markup"], re.S)
+            table = re.search(r'<table class="data-table catalog-table"\s*[^>]*>(.*?)</table>', remote["markup"], re.S)
             assert table is not None
             markup = table[1]
             assert "<caption>Túneis na conta principal</caption>" in markup
-            assert re.findall(r'<th scope="col">([^<]+)</th>', markup) == ["Nome", "ID do túnel", "Configuração"]
-            assert re.findall(r'<th scope="row">([^<]+)</th>', markup) == [
+            assert re.findall(r'<th scope="col">([^<]+)</th>', markup) == ["Nome", "Estado", "Configuração", "Ações"]
+            assert [name.strip() for name in re.findall(r'<th scope="row">([^<]+)', markup)] == [
                 "Túnel remoto de teste", "Túnel local", "Túnel sem origem",
             ]
-            assert f'<td>{"8" * 32}</td>' in markup
+            assert f'<small class="catalog-row-detail">{"8" * 32}</small>' in markup
             assert "Gerenciado na Cloudflare" in markup and "Reservado para Mini Apps" in markup
             assert "Configuração local" in markup and "Origem da configuração indisponível" in markup
+            deletion_from_inventory = {
+                "action": "cloudflare:delete_remote_tunnel", "revision": "4", "account": "principal",
+                "tunnel_id": REMOTE_TUNNEL_ID, "delete_ticket": REMOTE_DELETE_TICKET,
+            }
+            previous_request = request_path.read_bytes()
+            assert not post_json(routes_url, deletion_from_inventory, expected_status=422)["ok"]
+            assert not post_json(routes_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
+                                 expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            started = post_json(routes_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
+            assert started["message"]["kind"] == "pending" and started["fragments"] == remote["fragments"]
+            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' not in started["markup"]
+            deleted_remote = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+                                                   "operation_id": "f" * 32})
+            assert deleted_remote["ok"] and deleted_remote["fragments"] == remote["fragments"]
+            assert "Túnel local" not in deleted_remote["markup"] and "Túnel remoto de teste" in deleted_remote["markup"]
+
+            inventory_state = request_path.with_name("status.json")
+            inventory_state.write_text(json.dumps({"management": {
+                "revision": 4, "accounts": [{"alias": "principal"}],
+                "zones": [{"alias": "exemplo", "domain": "exemplo.test", "account": "principal", "zone_id": "2" * 32}],
+            }}), encoding="utf-8")
+            dns_query = {"action": "cloudflare:list_dns_records", "revision": "4", "zone": "exemplo",
+                         "query": " portal ", "record_type": "CNAME", "page": "2"}
+            assert not post_json(routes_url, dns_query | {"page": "-1"}, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, dns_query, expected_status=422)["ok"]
+            queued = post_json(routes_url, dns_query | {"account": "forjada", "confirm": "1"})
+            assert queued["ok"] and queued["fragments"] == ["cloudflare-notice", "cloudflare-remote-dns"]
+            assert 'name="query" value="portal"' in queued["markup"]
+            dns_records = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+                                                 "operation_id": "7" * 32})
+            assert dns_records["ok"] and dns_records["fragments"] == queued["fragments"]
+            assert "portal.exemplo.test" in dns_records["markup"] and "origem.exemplo.test" in dns_records["markup"]
+            inventory_state.unlink()
             accounts_path = request_path.with_name("accounts.json")
             original_accounts = accounts_path.read_text(encoding="utf-8")
             rejected_fields = {"action": "cloudflare:save_account", **account, "revision": "4", "confirm": "1",

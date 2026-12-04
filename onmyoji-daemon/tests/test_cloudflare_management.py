@@ -38,6 +38,7 @@ def configure(catalog: CloudflareManagementCatalog) -> None:
 class Cloudflare:
     def __init__(self, monkeypatch):
         self.tunnels = {}
+        self.connections = {}
         self.configurations = {}
         self.dns = {}
         self.dns_token = "fake-dns-token"
@@ -61,7 +62,17 @@ class Cloudflare:
             if len(pieces) == 2:
                 return {"id": zone, "name": "example.com", "account": {"id": ACCOUNT}}
             if method == "GET":
-                return [deepcopy(value) for value in self.dns.values() if not query.get("name") or value["name"] == query["name"][0]]
+                records = [deepcopy(value) for value in self.dns.values() if not query.get("name") or value["name"] == query["name"][0]]
+                if "name.contains" in query:
+                    records = [record for record in records if query["name.contains"][0].lower() in record["name"].lower()]
+                if "type" in query:
+                    records = [record for record in records if record["type"] == query["type"][0]]
+                if query.get("order") == ["name"]:
+                    records.sort(key=lambda record: record["name"])
+                if "page" in query:
+                    page, size = int(query["page"][0]), int(query["per_page"][0])
+                    records = records[(page - 1) * size:page * size]
+                return records
             if method == "POST":
                 record = {**body, "id": "e" * 32}
                 self.dns[body["name"]] = record
@@ -98,6 +109,9 @@ class Cloudflare:
             return deepcopy(self.tunnels[identifier])
         if pieces[4] == "token":
             return "do-not-store-cloudflared-token"
+        if pieces[4] == "connections":
+            assert method == "GET"
+            return deepcopy(self.connections.get(identifier, []))
         assert pieces[4] == "configurations"
         if method == "PUT":
             self.configurations[identifier] = deepcopy(body["config"])
@@ -109,7 +123,9 @@ class Cloudflare:
 @pytest.fixture
 def configured(tmp_path, monkeypatch):
     credentials = Mock()
-    credentials.resolve.side_effect = lambda _profile, entry, _field: "fake-dns-token" if entry == "api/dns" else "fake-tunnel-token"
+    credentials.resolve.side_effect = lambda _profile, entry, _field, **_options: (
+        "fake-dns-token" if entry == "api/dns" else "fake-tunnel-token"
+    )
     remote = Cloudflare(monkeypatch)
     service = CloudflareManagementService(tmp_path, credentials)
     configure(service.catalog)
@@ -194,6 +210,100 @@ def test_publish_edit_remove_and_rollback_only_owned_dns(configured):
     assert HOSTNAME in remote.dns and service.status()["routes"][0]["origin"] == "outro"
     assert all("fake-" not in path.read_text(encoding="utf-8") and "do-not-store" not in path.read_text(encoding="utf-8")
                for path in service.catalog.root.rglob("*.json"))
+
+
+def test_dns_inventory_filters_paginates_and_keeps_dns_values(configured):
+    service, remote = configured
+    remote.dns = {f"api-{index:02}.example.com": {"name": f"api-{index:02}.example.com", "type": "A",
+                                                 "content": "192.0.2.5", "ttl": 1, "proxied": True}
+                  for index in range(51)}
+    remote.dns["api-mail.example.com"] = {"name": "api-mail.example.com", "type": "MX",
+                                         "content": "mail.example.com", "priority": 10, "proxiable": False, "ttl": 3600}
+    remote.dns["_sip._tcp.example.com"] = {"name": "_sip._tcp.example.com", "type": "SRV",
+                                           "data": {"port": 5060, "target": "sip.example.com"}, "ttl": 60}
+
+    first = operation(service, "list-dns-records", zone="main", query="API-", record_type="a")
+    assert first["page"] == 1 and first["has_next"] and len(first["records"]) == 50
+    assert (first["zone"], first["domain"], first["account"], first["record_type"]) == ("main", "example.com", "empresa", "A")
+    assert first["records"][0] == {"name": "api-00.example.com", "type": "A", "content": "192.0.2.5", "ttl": 1, "proxied": True}
+    last = operation(service, "list-dns-records", zone="main", query="API-", record_type="A", page=2)
+    assert not last["has_next"] and [record["name"] for record in last["records"]] == ["api-50.example.com"]
+
+    mixed = operation(service, "list-dns-records", zone="main", query="mail")
+    assert mixed["records"] == [{"name": "api-mail.example.com", "type": "MX", "content": "mail.example.com",
+                                 "priority": 10, "proxied": None, "ttl": 3600}]
+    [srv] = operation(service, "list-dns-records", zone="main", record_type="SRV")["records"]
+    assert srv["content"] == '{"port": 5060, "target": "sip.example.com"}'
+    assert all(token == "fake-dns-token" and method == "GET" for token, method, _path in remote.calls)
+
+
+@pytest.mark.parametrize(("fields", "error"), [
+    ({"page": True}, "invalid_dns_page"), ({"page": 10001}, "invalid_dns_page"),
+    ({"record_type": "A/TXT"}, "invalid_dns_record_type"), ({"record_type": "ß"}, "invalid_dns_record_type"),
+])
+def test_dns_inventory_refuses_invalid_filters(configured, fields, error):
+    service, remote = configured
+    result = operation(service, "list-dns-records", zone="main", expected="failed", **fields)
+    assert result["error_code"] == error
+    assert not remote.calls
+
+
+def test_tunnel_inventory_excludes_only_confirmed_remote_tunnel_and_preserves_dns(configured):
+    service, remote = configured
+    gateway = service.catalog.gateway_configuration.path
+    gateway.parent.mkdir(parents=True, exist_ok=True)
+    gateway.write_text(f'schema_version = 1\naccount_id = "{ACCOUNT}"\ntunnel_id = "{GATEWAY_ID}"\n', encoding="utf-8")
+    local_id, active_id, external_id = (str(UUID(int=identifier)) for identifier in (101, 102, 103))
+    for identifier, name, status, source in (
+        (GATEWAY_ID, "gateway", "down", "cloudflare"), (local_id, "akuma-painel", "inactive", "cloudflare"),
+        (active_id, "ativo", "healthy", "cloudflare"), (external_id, "externo", "down", "local"),
+    ):
+        remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": name, "config_src": source,
+                                      "status": status, "token": "never-return-this-token"}
+    remote.dns[HOSTNAME] = {"name": HOSTNAME, "type": "CNAME", "content": f"{external_id}.cfargotunnel.com"}
+    original_dns = deepcopy(remote.dns)
+    account = "empresa"
+    inventory = operation(service, "list-tunnels", account=account)
+    contents = {item["tunnel_id"]: item for item in inventory["tunnels"]}
+    assert "never-return-this-token" not in str(inventory)
+    assert contents[GATEWAY_ID]["reserved"] and contents[GATEWAY_ID]["delete_blocker"]
+    assert contents[local_id]["local_alias"] == "painel" and contents[local_id]["delete_blocker"]
+    assert contents[active_id]["status"] == "healthy" and contents[active_id]["delete_blocker"]
+    assert all("delete_ticket" not in contents[key] for key in (GATEWAY_ID, local_id, active_id))
+    selection = {"account": account, "tunnel_id": external_id, "delete_ticket": contents[external_id]["delete_ticket"]}
+    with pytest.raises(TunnelError, match="Confirme"):
+        rpc(service, "delete-remote-tunnel", **selection)
+    wrong_target = operation(service, "delete-remote-tunnel", expected="failed", confirm=True, **(selection | {"tunnel_id": local_id}))
+    assert wrong_target["error_code"] == "stale_inventory"
+    removed = operation(service, "delete-remote-tunnel", confirm=True, **selection)
+    assert removed == {"account": account, "tunnel_id": external_id, "name": "externo", "deleted": True}
+    assert remote.dns == original_dns
+    assert [path for _token, method, path in remote.calls if method == "DELETE"] == [f"/accounts/{ACCOUNT}/cfd_tunnel/{external_id}"]
+    assert operation(service, "delete-remote-tunnel", expected="failed", confirm=True, **selection)["error_code"] == "stale_inventory"
+
+
+@pytest.mark.parametrize(("change", "error"), [
+    ("conectado", "remote_connections_active"), ("renomeado", "stale_inventory"),
+    ("conta_remota", "stale_inventory"), ("adotado", "tunnel_in_use"),
+])
+def test_tunnel_inventory_rechecks_dependencies_and_identity_before_deleting(configured, change, error):
+    service, remote = configured
+    identifier = str(UUID(int=104))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
+                                  "config_src": "cloudflare", "status": "down"}
+    [tunnel] = operation(service, "list-tunnels", account="empresa")["tunnels"]
+    if change == "conectado":
+        remote.connections[identifier] = [{"conns": [{"id": "conexao-ativa"}]}]
+    elif change == "renomeado":
+        remote.tunnels[identifier]["name"] = "alterado"
+    elif change == "conta_remota":
+        remote.tunnels[identifier]["account_tag"] = OTHER_ACCOUNT
+    else:
+        _save(service.catalog, "tunnel", alias="externo", account="empresa", name="EXTERNO", tunnel_id=identifier)
+    failed = operation(service, "delete-remote-tunnel", account="empresa", tunnel_id=identifier,
+                       delete_ticket=tunnel["delete_ticket"], confirm=True, expected="failed")
+    assert failed["error_code"] == error
+    assert all(method == "GET" for _token, method, _path in remote.calls)
 
 
 def test_local_registration_cannot_provision_a_tunnel_or_claim_its_hostname_via_legacy_actions(configured):

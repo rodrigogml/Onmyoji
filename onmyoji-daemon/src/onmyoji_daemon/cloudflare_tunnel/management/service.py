@@ -1,27 +1,35 @@
 """Serviço RPC para o catálogo e a operação local de Cloudflare."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from ...mcp.credentials import KeePassCredentialResolver
 from ...state_layout import state_path
+from ..client import CloudflareHTTPError
 from ..exception import TunnelError
 from ..operations import TunnelOperations
-from .catalog import CF_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
+from .catalog import CF_ID, TUNNEL_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
 from .connectors import Connectors, executable_status
 from .registered import RegisteredTunnels
-from .remote import ManagementCloudflareClient, credential_client, zone_api_token
+from .remote import (
+    ACTIVE_TUNNEL_STATUS, DNS_INVENTORY_MAX_PAGE, DNS_RECORD_TYPE, ManagementCloudflareClient, credential_client, zone_api_token,
+)
 from .routes import RouteOperations, provision_tunnel
 
 
 ACTIONS = {
     "status": set(), "activate": {"administrative_ports"}, "diagnose": {"account", "zone"},
     "import-gateway": {"confirm"},
-    "list-tunnels": {"account"}, "operations.status": {"operation_id"},
+    "list-tunnels": {"account"}, "list-dns-records": {"zone", "query", "record_type", "page"},
+    "delete-remote-tunnel": {"account", "tunnel_id", "delete_ticket", "confirm"},
+    "operations.status": {"operation_id"},
     "preview-route": {"action", "hostname", "tunnel", "origin"},
     "apply-route": {"preview_id", "confirm"}, "rollback-route": {"preview_id", "confirm"},
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
@@ -34,6 +42,20 @@ ACTIONS = {
 }
 
 REGISTERED_MUTATIONS = {"update-registered-tunnel", "set-registered-tunnel-active", "delete-registered-tunnel", "repair-registered-tunnel"}
+TUNNEL_DELETE_TICKET_TTL = 600
+MAX_TUNNEL_DELETE_TICKETS = 5000
+
+
+@dataclass(frozen=True)
+class TunnelDeleteTicket:
+    """Vincula uma exclusão de inventário à conta e ao túnel exibidos na consulta."""
+
+    account: str
+    account_id: str
+    tunnel_id: str
+    name: str
+    config_source: str
+    expires_at: float
 
 
 class CloudflareManagementService:
@@ -44,6 +66,7 @@ class CloudflareManagementService:
         self.credentials = credentials or KeePassCredentialResolver(root)
         directory = state_path(root, "daemon", "services", "cloudflare-management")
         self.operations = TunnelOperations(root, directory)
+        self.tunnel_delete_tickets: dict[str, TunnelDeleteTicket] = {}
         self.administrative_ports: set[int] = set()
         self.routes = RouteOperations(self.catalog, self.credentials, directory, self._assert_origin)
         self.stopped = threading.Event()
@@ -115,9 +138,87 @@ class CloudflareManagementService:
         state = self.catalog.read()
         account = self.catalog.require(state, "accounts", alias(params, "account"))
         progress("consultando Tunnels cadastrados na conta Cloudflare")
-        result = credential_client(self.credentials, account).tunnels(account["account_id"])
-        reserved = self.catalog.gateway().get("tunnel_id")
-        return {"account": account["alias"], "tunnels": [{**item, "reserved": item["tunnel_id"] == reserved} for item in result]}
+        result = credential_client(self.credentials, account).tunnels(account["account_id"], include_status=True)
+        now = time.monotonic()
+        self.tunnel_delete_tickets = {key: value for key, value in self.tunnel_delete_tickets.items() if value.expires_at > now}
+        tunnels = []
+        for item in result:
+            local_alias, reserved, blocker = self._tunnel_delete_blocker(state, account, item["tunnel_id"], item["name"])
+            if not blocker and item["status"] in ACTIVE_TUNNEL_STATUS:
+                blocker = "O túnel tem conexões ativas. Aguarde o encerramento delas antes de excluí-lo."
+            row = {**item, "reserved": reserved}
+            if local_alias:
+                row["local_alias"] = local_alias
+            if blocker:
+                row["delete_blocker"] = blocker
+            else:
+                if len(self.tunnel_delete_tickets) >= MAX_TUNNEL_DELETE_TICKETS:
+                    self.tunnel_delete_tickets.pop(next(iter(self.tunnel_delete_tickets)))
+                ticket = uuid4().hex
+                self.tunnel_delete_tickets[ticket] = TunnelDeleteTicket(account["alias"], account["account_id"], item["tunnel_id"],
+                                                                        item["name"], item["config_src"], now + TUNNEL_DELETE_TICKET_TTL)
+                row["delete_ticket"] = ticket
+            tunnels.append(row)
+        return {"account": account["alias"], "tunnels": tunnels}
+
+    def _tunnel_delete_blocker(self, state, account, tunnel_id, name):
+        try:
+            self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=tunnel_id, tunnel_name=name)
+        except TunnelError as error:
+            if error.code == "gateway_reserved":
+                return "", True, "O túnel está reservado para a publicação integrada de Mini Apps."
+            return "", False, str(error)
+        local_alias = next((key for key, tunnel in state["tunnels"].items() if tunnel.get("tunnel_id") == tunnel_id
+                            or (state["accounts"].get(tunnel["account"], {}).get("account_id") == account["account_id"]
+                                and tunnel["name"].casefold() == name.casefold())), "")
+        if local_alias:
+            return local_alias, False, "O túnel está vinculado ao catálogo do Onmyōji. Gerencie-o na página Túneis do menu principal."
+        if account.get("gateway_only"):
+            return "", False, "A conta está reservada para a publicação integrada. Configure credenciais próprias em Contas e Zonas."
+        return "", False, ""
+
+    def _delete_remote_tunnel(self, account_alias, tunnel_id, identifier, progress):
+        ticket = self.tunnel_delete_tickets.get(identifier)
+        if ticket is None or ticket.account != account_alias or ticket.tunnel_id != tunnel_id or ticket.expires_at <= time.monotonic():
+            raise TunnelError("stale_inventory", "A seleção de exclusão expirou ou mudou. Consulte novamente os túneis da conta.")
+        self.tunnel_delete_tickets.pop(identifier)
+        with self.catalog.transaction() as state:
+            account = state["accounts"].get(account_alias)
+            if not account or account["account_id"] != ticket.account_id:
+                raise TunnelError("stale_inventory", "A conta Cloudflare selecionada mudou. Consulte o inventário novamente.")
+            _local_alias, _reserved, blocker = self._tunnel_delete_blocker(state, account, tunnel_id, ticket.name)
+            if blocker:
+                raise TunnelError("tunnel_in_use", blocker)
+            progress("conferindo a identidade e as conexões do túnel antes da exclusão")
+            credential_client(self.credentials, account).delete_inventory_tunnel(ticket.account_id, tunnel_id, ticket.name, ticket.config_source)
+        return {"account": account_alias, "tunnel_id": tunnel_id, "name": ticket.name, "deleted": True}
+
+    def _list_dns_records(self, params, progress):
+        state = self.catalog.read()
+        zone = self.catalog.require(state, "zones", alias(params, "zone"))
+        account = self.catalog.require(state, "accounts", zone["account"])
+        query = field(params, "query", 253, optional=True)
+        record_type = field(params, "record_type", 12, optional=True)
+        page = params.get("page", 1)
+        if record_type and (not record_type.isascii() or not DNS_RECORD_TYPE.fullmatch(record_type.upper())):
+            raise TunnelError("invalid_dns_record_type", "Informe um tipo DNS válido, como A, AAAA ou CNAME.")
+        record_type = record_type.upper()
+        if type(page) is not int or not 1 <= page <= DNS_INVENTORY_MAX_PAGE:
+            raise TunnelError("invalid_dns_page", f"Informe uma página de DNS entre 1 e {DNS_INVENTORY_MAX_PAGE}.")
+        progress("conferindo a zona e consultando seus registros DNS")
+        token, _, _ = zone_api_token(self.catalog.root, self.credentials, zone, account, diagnose_missing_entry=True)
+        client = ManagementCloudflareClient(token, timeout=8)
+        try:
+            client.check_zone(zone, account["account_id"])
+            records, has_next = client.inventory_dns(zone["zone_id"], zone["domain"], query, record_type, page)
+        except CloudflareHTTPError as error:
+            if error.http_status == 401:
+                raise TunnelError(error.code, "A Cloudflare recusou a autenticação para consultar o DNS. Confira o API Token no KeePass.") from error
+            if error.http_status == 403:
+                raise TunnelError(error.code, "A Cloudflare negou a leitura da zona ou do DNS. Confira as permissões Zone Read e DNS Read do API Token.") from error
+            raise
+        return {"zone": zone["alias"], "domain": zone["domain"], "account": account["alias"], "query": query,
+                "record_type": record_type, "page": page, "has_next": has_next, "records": records}
 
     def _import_gateway(self, progress):
         source = self.catalog.gateway_source()
@@ -213,6 +314,15 @@ class CloudflareManagementService:
                 return self.operations.start(action, lambda progress: self._diagnose(params, progress))
             if action == "list-tunnels":
                 return self.operations.start(action, lambda progress: self._list_tunnels(params, progress))
+            if action == "list-dns-records":
+                return self.operations.start(action, lambda progress: self._list_dns_records(params, progress))
+            if action == "delete-remote-tunnel":
+                account = alias(params, "account")
+                tunnel_id = field(params, "tunnel_id", 36)
+                ticket = field(params, "delete_ticket", 32)
+                if not TUNNEL_ID.fullmatch(tunnel_id) or not CF_ID.fullmatch(ticket):
+                    raise TunnelError("invalid_inventory_selection", "Consulte o inventário e selecione um túnel para excluir.")
+                return self.operations.start(action, lambda progress: self._delete_remote_tunnel(account, tunnel_id, ticket, progress))
             if action == "import-gateway":
                 return self.operations.start(action, self._import_gateway)
             if action == "preview-route":

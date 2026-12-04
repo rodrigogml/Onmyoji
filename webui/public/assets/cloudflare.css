@@ -82,8 +82,16 @@
     grid-column: 1 / -1;
 }
 
-#cloudflare-remote-tunnels .data-table {
+:is(#cloudflare-remote-tunnels, #cloudflare-remote-dns) .data-table-frame {
+    overflow-x: auto;
+}
+
+:is(#cloudflare-remote-tunnels, #cloudflare-remote-dns) .data-table {
     overflow-wrap: anywhere;
+}
+
+#cloudflare-remote-dns .data-table {
+    min-width: 28rem;
 }
 
 #cloudflare-tunnel-editors {

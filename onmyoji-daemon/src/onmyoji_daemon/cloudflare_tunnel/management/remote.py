@@ -19,6 +19,11 @@ from .catalog import CF_ID, TUNNEL_ID, dns_name, legacy_zone_uses_standard_entry
 
 
 FALLBACK = {"service": "http_status:404"}
+DNS_INVENTORY_PAGE_SIZE = 50
+DNS_INVENTORY_MAX_PAGE = 10000
+DNS_RECORD_TYPE = re.compile(r"[A-Z0-9]{1,12}")
+TUNNEL_STATUS = ("inactive", "degraded", "healthy", "down")
+ACTIVE_TUNNEL_STATUS = ("degraded", "healthy")
 
 
 def credential_client(credentials: KeePassCredentialResolver, reference: dict[str, Any]) -> ManagementCloudflareClient:
@@ -109,7 +114,7 @@ class ManagementCloudflareClient(CloudflareClient):
             raise TunnelError("invalid_response", "A Cloudflare não confirmou a identidade da conta informada.")
         return "unverified"
 
-    def tunnels(self, account_id: str, *, name: str | None = None) -> list[dict[str, str]]:
+    def tunnels(self, account_id: str, *, name: str | None = None, include_status: bool = False) -> list[dict[str, str]]:
         query: dict[str, Any] = {"is_deleted": "false", "per_page": 100}
         if name is not None:
             query["name"] = name
@@ -120,9 +125,16 @@ class ManagementCloudflareClient(CloudflareClient):
                 raise TunnelError("invalid_response", "Cloudflare não confirmou a listagem de Tunnels da conta.")
             for item in result:
                 identifier, remote_name = item.get("id"), item.get("name")
-                if not isinstance(identifier, str) or not TUNNEL_ID.fullmatch(identifier) or not isinstance(remote_name, str):
+                if (not isinstance(identifier, str) or not TUNNEL_ID.fullmatch(identifier) or not isinstance(remote_name, str)
+                        or item.get("account_tag", account_id) != account_id):
                     raise TunnelError("invalid_response", "Cloudflare retornou um Tunnel sem identidade válida.")
-                checked.append({"tunnel_id": identifier, "name": remote_name, "config_src": item.get("config_src") or ""})
+                config_source = item.get("config_src")
+                row = {"tunnel_id": identifier, "name": remote_name,
+                       "config_src": config_source if config_source in ("local", "cloudflare") else ""}
+                if include_status:
+                    status = item.get("status")
+                    row["status"] = status if status in TUNNEL_STATUS else "unknown"
+                checked.append(row)
             if len(result) < query["per_page"]:
                 return checked
         raise TunnelError("inventory_too_large", "A consulta retornou muitas páginas de Tunnels. Use um nome específico.")
@@ -167,6 +179,28 @@ class ManagementCloudflareClient(CloudflareClient):
         # Cloudflare recusa a exclusão se houver conectores ativos. Nenhuma conexão é forçada a sair.
         self._call("DELETE", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
 
+    def delete_inventory_tunnel(self, account_id: str, tunnel_id: str, name: str, config_source: str) -> None:
+        """Reconfirma a identidade e as conexões do túnel selecionado antes de excluí-lo."""
+        path = f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}"
+        try:
+            current = self._call("GET", path)
+        except CloudflareHTTPError as error:
+            if error.http_status != 404:
+                raise
+            raise TunnelError("stale_inventory", "O túnel já não aparece na conta Cloudflare. Consulte o inventário novamente.") from error
+        if (not isinstance(current, dict) or current.get("id") != tunnel_id
+                or current.get("account_tag", account_id) != account_id or current.get("name") != name
+                or (config_source and current.get("config_src") != config_source) or current.get("deleted_at")):
+            raise TunnelError("stale_inventory", "A identidade do túnel mudou na Cloudflare. Consulte o inventário novamente.")
+        connections = self._call("GET", path + "/connections")
+        if not isinstance(connections, list):
+            raise TunnelError("invalid_response", "A Cloudflare não confirmou as conexões do túnel. Consulte o inventário novamente.")
+        if connections or current.get("status") in ACTIVE_TUNNEL_STATUS:
+            raise TunnelError("remote_connections_active", "A Cloudflare ainda identifica conexões deste túnel. Aguarde o encerramento delas antes de excluí-lo.")
+        removed = self._call("DELETE", path)
+        if not isinstance(removed, dict) or removed.get("id") != tunnel_id:
+            raise TunnelError("invalid_response", "A Cloudflare não confirmou a exclusão do túnel. Consulte o inventário antes de tentar novamente.")
+
     def check_zone(self, zone: dict[str, Any], account_id: str) -> None:
         if self.zone_domain(zone["zone_id"], account_id) != zone["domain"]:
             raise TunnelError("zone_mismatch", "O domínio, o Zone ID e o Account ID precisam corresponder na Cloudflare.")
@@ -182,6 +216,27 @@ class ManagementCloudflareClient(CloudflareClient):
         result = self._call("GET", f"/zones/{zone_id}/dns_records?per_page=1")
         if not isinstance(result, list):
             raise TunnelError("invalid_response", "Cloudflare não confirmou a consulta de registros DNS da zona.")
+
+    def inventory_dns(self, zone_id: str, domain: str, query: str, record_type: str, page: int) -> tuple[list[dict[str, Any]], bool]:
+        """Consulta os registros DNS da zona usando filtros nativos e uma página limitada."""
+        filters = {"order": "name", "direction": "asc", "per_page": DNS_INVENTORY_PAGE_SIZE}
+        if query:
+            filters["name.contains"] = query
+        if record_type:
+            filters["type"] = record_type
+        path = f"/zones/{zone_id}/dns_records?"
+        records = self._call("GET", path + urlencode({**filters, "page": page}))
+        if not isinstance(records, list) or len(records) > DNS_INVENTORY_PAGE_SIZE:
+            raise TunnelError("invalid_response", "A Cloudflare não confirmou a página de registros DNS da zona.")
+        projected = [_dns_inventory_record(record, domain) for record in records]
+        has_next = False
+        if len(projected) == DNS_INVENTORY_PAGE_SIZE and page < DNS_INVENTORY_MAX_PAGE:
+            # O cliente compartilhado expõe os registros, sem os metadados de paginação.
+            following = self._call("GET", path + urlencode({**filters, "page": page + 1}))
+            if not isinstance(following, list):
+                raise TunnelError("invalid_response", "A Cloudflare não confirmou a próxima página de registros DNS.")
+            has_next = bool(following)
+        return projected, has_next
 
     def create_route_dns(self, definition: TunnelDefinition, marker: str) -> dict[str, Any]:
         if self.inspect_dns(definition, definition.tunnel_id) is not None:
@@ -224,6 +279,25 @@ class ManagementCloudflareClient(CloudflareClient):
             raise TunnelError("remote_verification_failed", "A Cloudflare não confirmou o CNAME atualizado.")
         confirm_dns(self, definition, expected)
         return expected
+
+
+def _dns_inventory_record(value: Any, domain: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TunnelError("invalid_response", "A Cloudflare retornou um registro DNS inválido.")
+    name, kind = value.get("name"), value.get("type")
+    if (not isinstance(name, str) or len(name) > 254 or not within_zone(name.lower().rstrip("."), domain)
+            or not isinstance(kind, str) or not DNS_RECORD_TYPE.fullmatch(kind)):
+        raise TunnelError("invalid_response", "A Cloudflare retornou um registro DNS sem nome ou tipo válido para a zona.")
+    content, data = value.get("content"), value.get("data")
+    if not isinstance(content, str) and isinstance(data, dict):
+        content = json.dumps(data, ensure_ascii=False, sort_keys=True)
+    ttl, proxied, priority = value.get("ttl"), value.get("proxied"), value.get("priority")
+    record = {"name": name, "type": kind, "content": content[:4096] if isinstance(content, str) else "",
+              "ttl": ttl if type(ttl) is int and ttl >= 1 else None,
+              "proxied": proxied if type(proxied) is bool and value.get("proxiable") is not False else None}
+    if type(priority) is int and priority >= 0:
+        record["priority"] = priority
+    return record
 
 
 def signature(configuration: dict[str, Any]) -> str:

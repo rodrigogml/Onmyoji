@@ -47,6 +47,14 @@ route_zones = [
     {'alias': alias, 'domain': domain, 'account': 'equipe-nova', 'zone_id': digit * 32, 'credential_source': 'account'}
     for alias, domain, digit in [('zona-tuneis', 'tuneis.exemplo.test', '7'), ('zona-hospedagem', 'hospedagem.exemplo.test', '8')]
 ] if any(account['alias'] == 'equipe-nova' for account in accounts) else []
+remote_tunnel = {'name': 'Túnel remoto ' + 'x' * 42, 'tunnel_id': '12345678-abcd-4321-abcd-123456789abc',
+                 'config_src': 'cloudflare', 'status': 'inactive', 'delete_ticket': 'f' * 32}
+protected_tunnel = {'name': 'Publicação protegida', 'tunnel_id': '23456789-abcd-4321-abcd-123456789abc',
+                    'config_src': 'cloudflare', 'status': 'healthy', 'reserved': True,
+                    'delete_blocker': 'Este túnel está reservado para Mini Apps.'}
+dns_operation = 'd' * 32
+delete_remote_operation = 'e' * 32
+
 def write_catalog():
     catalog['revision'] += 1
     catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
@@ -69,9 +77,38 @@ if action == 'status':
               'daemon_running': True}
 elif action == 'list_tunnels':
     assert data == {'account': 'equipe-nova'}
-    result = {'state': 'succeeded', 'result': {'account': data['account'], 'tunnels': [
-        {'name': 'Túnel remoto ' + 'x' * 42, 'tunnel_id': '12345678-abcd-4321-abcd-123456789abc', 'config_src': 'cloudflare'},
-    ]}}
+    remote_tunnels = [protected_tunnel] if (directory / 'remote-tunnel-deleted').exists() else [remote_tunnel, protected_tunnel]
+    result = {'state': 'succeeded', 'result': {'account': data['account'], 'tunnels': remote_tunnels}}
+elif action in {'list_dns_records', 'delete_remote_tunnel'}:
+    if action == 'list_dns_records':
+        assert data == {'zone': 'zona-tuneis', 'query': 'api', 'record_type': data['record_type'], 'page': data['page']}
+        assert data['record_type'] in {'', 'CNAME'} and data['page'] in {1, 2}
+        assert data['page'] == 1 or not data['record_type']
+        operation = dns_operation
+    else:
+        assert data == {'account': 'equipe-nova', 'tunnel_id': remote_tunnel['tunnel_id'],
+                        'delete_ticket': remote_tunnel['delete_ticket'], 'confirm': True}
+        operation = delete_remote_operation
+    tunnel_operation_file.write_text(json.dumps(data), encoding='utf-8')
+    result = {'operation_id': operation, 'state': 'queued', 'progress': 'Consultando a Cloudflare'}
+elif action == 'management_operation_status' and data['operation_id'] in {dns_operation, delete_remote_operation}:
+    params = json.loads(tunnel_operation_file.read_text(encoding='utf-8'))
+    if data['operation_id'] == dns_operation:
+        records = [
+            {'name': 'api.tuneis.exemplo.test', 'type': 'A', 'content': '192.0.2.10', 'ttl': 60, 'proxied': False},
+            {'name': 'api-admin.tuneis.exemplo.test', 'type': 'CNAME',
+             'content': remote_tunnel['tunnel_id'] + '.cfargotunnel.com', 'ttl': 1, 'proxied': True},
+        ] if params['page'] == 1 else [
+            {'name': 'api-mail.tuneis.exemplo.test', 'type': 'TXT', 'content': 'v=spf1 -all', 'ttl': 600, 'proxied': False},
+        ]
+        filtered = [record for record in records if not params['record_type'] or record['type'] == params['record_type']]
+        contents = {**params, 'domain': 'tuneis.exemplo.test', 'account': 'equipe-nova',
+                    'has_next': params['page'] == 1 and not params['record_type'], 'records': filtered}
+    else:
+        (directory / 'remote-tunnel-deleted').touch()
+        contents = {'account': params['account'], 'tunnel_id': params['tunnel_id'],
+                    'name': remote_tunnel['name'], 'deleted': True}
+    result = {'operation_id': data['operation_id'], 'state': 'succeeded', 'result': contents}
 elif action == 'diagnose_executable':
     time.sleep(0.65)
     result = {'checks': [{'label': f'Plataforma {index}', 'state': 'ok', 'detail': 'cloudflared fixture'}
@@ -358,6 +395,8 @@ PORTAL_CHECK = r"""
     const tunnelActions = [];
     const tunnelPolls = [];
     const tunnelPostSections = [];
+    const dnsSearches = [];
+    const remoteDeletions = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
@@ -392,6 +431,12 @@ PORTAL_CHECK = r"""
         if (action === 'cloudflare:operation_status' && /^[2-7]{32}$/.test(fields.get('operation_id') ?? '')) {
             tunnelPolls.push(fields.get('operation_id'));
             tunnelPostSections.push(new URL(request.url).search);
+        }
+        if (action === 'cloudflare:list_dns_records') {
+            dnsSearches.push(['zone', 'query', 'record_type', 'page', 'confirm'].map(name => fields.get(name)));
+        }
+        if (action === 'cloudflare:delete_remote_tunnel') {
+            remoteDeletions.push(['account', 'tunnel_id', 'delete_ticket', 'confirm'].map(name => fields.get(name)));
         }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
@@ -941,6 +986,70 @@ PORTAL_CHECK = r"""
             && panel.getBoundingClientRect().right <= innerWidth + 1;
     })()`)) throw new Error('A tabela de túneis remotos ultrapassou a largura em tela estreita.');
     await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
+
+    const dnsForm = '#cloudflare-dns-search';
+    const dnsTable = '#cloudflare-remote-dns table';
+    const recordsInclude = (...values) => `(() => {
+        const table = document.querySelector('${dnsTable}');
+        return table && ${JSON.stringify(values)}.every(value => table.textContent.includes(value));
+    })()`;
+    await evaluate(`(() => {
+        const form = document.querySelector('${dnsForm}');
+        form.elements.zone.value = 'zona-tuneis';
+        form.elements.query.value = 'api';
+        form.requestSubmit(form.querySelector('button[type=submit]'));
+    })()`);
+    await waitFor(recordsInclude('api.tuneis.exemplo.test', '192.0.2.10', 'CNAME', '.cfargotunnel.com'),
+        'A busca DNS não apresentou registros A e CNAME.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+    if (!await evaluate(`(() => {
+        const panel = document.querySelector('#cloudflare-remote-dns');
+        return panel.getBoundingClientRect().right <= innerWidth + 1 && panel.scrollWidth <= panel.clientWidth + 1;
+    })()`)) throw new Error('Os resultados DNS alargaram o painel em tela estreita.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
+    await click('#cloudflare-dns-page-next');
+    await waitFor(recordsInclude('api-mail.tuneis.exemplo.test', 'TXT', 'v=spf1 -all'),
+        'A segunda página DNS não apresentou os próximos registros filtrados.');
+    await evaluate(`(() => {
+        const form = document.querySelector('${dnsForm}');
+        form.elements.record_type.value = 'CNAME';
+        form.requestSubmit(form.querySelector('button[type=submit]'));
+    })()`);
+    await waitFor(recordsInclude('api-admin.tuneis.exemplo.test', 'CNAME'),
+        'Pesquisar pelo tipo CNAME não retornou o registro filtrado.');
+    if (!await evaluate(`!document.querySelector('${dnsTable}').textContent.includes('192.0.2.10')
+        && !document.querySelector('${dnsTable}').textContent.includes('v=spf1 -all')
+        && document.querySelector('${dnsForm}').elements.query.value === 'api'
+        && window.testPageInstance === 'portal'`)) {
+        throw new Error('Mudar o tipo não preservou a busca DNS e a navegação AJAX.');
+    }
+    const inventoryId = '12345678-abcd-4321-abcd-123456789abc';
+    const remoteDeleteButton = '#cloudflare-delete-remote-tunnel-' + inventoryId;
+    const remoteDeleteDialog = '#cloudflare-delete-remote-tunnel-dialog-' + inventoryId;
+    if (await evaluate("document.querySelector('#cloudflare-delete-remote-tunnel-23456789-abcd-4321-abcd-123456789abc:enabled')")) {
+        throw new Error('A publicação protegida ofereceu uma ação de exclusão.');
+    }
+    await click(remoteDeleteButton);
+    await waitFor(`document.querySelector('${remoteDeleteDialog}[open]')?.textContent.includes('Túnel remoto')`,
+        'A confirmação não identificou o túnel remoto a excluir.');
+    await click(remoteDeleteDialog + ' [data-portal-close-dialog]');
+    await waitFor(`!document.querySelector('${remoteDeleteDialog}[open]') && document.querySelector('${remoteDeleteButton}')`,
+        'Cancelar a confirmação removeu a ação de exclusão remota.');
+    if (remoteDeletions.length) throw new Error('Abrir ou cancelar a confirmação solicitou a exclusão remota.');
+    await click(remoteDeleteButton);
+    await waitFor(`document.querySelector('${remoteDeleteDialog}[open]')`, 'A confirmação remota não reabriu.');
+    await click(remoteDeleteDialog + ' button[type=submit]');
+    await waitFor(`!document.querySelector('${remoteDeleteDialog}[open]')
+        && !document.querySelector('${remoteTunnelsTable}').textContent.includes('${inventoryId}')
+        && document.querySelector('${remoteTunnelsTable}').textContent.includes('Publicação protegida')
+        && ${recordsInclude('api-admin.tuneis.exemplo.test', 'CNAME')}
+        && window.testPageInstance === 'portal'`, 'Excluir o túnel remoto não atualizou somente o item confirmado.');
+    if (JSON.stringify(dnsSearches) !== JSON.stringify([
+        ['zona-tuneis', 'api', '', '1', null], ['zona-tuneis', 'api', '', '2', null], ['zona-tuneis', 'api', 'CNAME', '1', null],
+    ]) || JSON.stringify(remoteDeletions) !== JSON.stringify([['equipe-nova', inventoryId, 'f'.repeat(32), '1']])) {
+        throw new Error('As buscas DNS ou a confirmação de exclusão não enviaram os parâmetros esperados.');
+    }
+
     if (await evaluate(`document.querySelector('#cloudflare-tunnels') || ${tunnelError}`)) {
         throw new Error('Cloudflare ainda exibe o painel ou os avisos que foram movidos para Túneis.');
     }
