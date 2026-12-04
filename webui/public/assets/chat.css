@@ -1282,8 +1282,8 @@ a.chat-file-card {
 
 .chat-compose-row {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: end;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     gap: .4rem;
 }
 

@@ -52,14 +52,48 @@ CHECK = r"""
     })()`;
     const chatFailureText = 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.';
     const chatFailed = `document.querySelector('#portal-notifications')?.textContent.includes(${JSON.stringify(chatFailureText)})`;
+    const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
+    const checkComposerLayout = async (width) => {
+        await waitFor(`innerWidth === ${width} && document.querySelector('[data-chat-input]')?.getBoundingClientRect().width > 0`,
+            `O campo de mensagem não ficou visível na janela de ${width}px.`);
+        const layout = await evaluate(`(() => {
+            const form = document.querySelector('[data-chat-live] [data-chat-composer]');
+            const input = form.querySelector('[data-chat-input]');
+            const formRect = form.getBoundingClientRect();
+            const formStyle = getComputedStyle(form);
+            const left = formRect.left + parseFloat(formStyle.borderLeftWidth) + parseFloat(formStyle.paddingLeft);
+            const right = formRect.right - parseFloat(formStyle.borderRightWidth) - parseFloat(formStyle.paddingRight);
+            const inputRect = input.getBoundingClientRect();
+            const inputStyle = getComputedStyle(input);
+            const buttons = ['attach', 'record', 'goal-open', 'send'].map(name =>
+                form.querySelector('[data-chat-' + name + ']').getBoundingClientRect());
+            const [attach, , , send] = buttons;
+            const aligns = (actual, expected) => Math.abs(actual - expected) < 1;
+            return {
+                fullWidth: aligns(inputRect.left, left) && aligns(inputRect.right, right),
+                borderless: ['Top', 'Right', 'Bottom', 'Left'].every(side => parseFloat(inputStyle['border' + side + 'Width']) === 0),
+                inputAbove: buttons.every(button => button.height > 0 && button.top >= inputRect.bottom),
+                actionsAligned: aligns(attach.left, left) && aligns(send.right, right)
+                    && buttons.every((button, index) => button.top < send.bottom && button.bottom > send.top
+                        && (!index || buttons[index - 1].right <= button.left)),
+            };
+        })()`);
+        if (!layout.fullWidth || !layout.borderless || !layout.inputAbove || !layout.actionsAligned) {
+            throw new Error(`O compositor de ${width}px deve ter campo sem borda em largura total acima dos controles alinhados às laterais. ${JSON.stringify(layout)}`);
+        }
+    };
+    await resize(1440, 900);
     await command('Page.navigate', {url});
     await waitFor(`(${composed}) || (${chatFailed})`, 'A mensagem composta não apareceu com a atividade desativada.');
     if (await evaluate(chatFailed)) throw new Error(chatFailureText);
     if (!menuRequests.length || menuRequests.some(request => request.searchParams.get('v') !== menuVersion)) {
         throw new Error('O módulo de menu deve usar a versão publicada e evitar a cópia cacheada incompatível.');
     }
+    await checkComposerLayout(1440);
     await command('Page.reload', {ignoreCache: true});
     await waitFor(composed, 'A composição não foi preservada após recarregar.');
+    await resize(360, 800);
+    await checkComposerLayout(360);
 """
 
 

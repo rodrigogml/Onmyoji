@@ -293,6 +293,13 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
 
 DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Prévia do portal' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'A prévia não abriu.');
+    await waitFor(`(() => {
+        const field = document.querySelector('[data-chat-input]').getBoundingClientRect();
+        const attach = document.querySelector('[data-chat-attach]').getBoundingClientRect();
+        const send = document.querySelector('[data-chat-send]').getBoundingClientRect();
+        return field.width > 0 && field.bottom <= Math.min(attach.top, send.top)
+            && Math.abs(field.left - attach.left) < 1 && Math.abs(field.right - send.right) < 1;
+    })()`, 'O campo da prévia deve ocupar a linha acima das ferramentas e do envio.');
     if (!await evaluate("document.querySelector('[data-chat-send]:enabled')")) throw Error('A prévia desabilitou o envio vazio.');
     await click('[data-chat-send]');
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent.includes('Digite uma mensagem ou anexe um arquivo.')", 'A prévia não explicou o que falta para enviar.');

@@ -173,6 +173,8 @@ if ($chatLive ?? false) : ?>
                     <button type="button" class="chat-recording-finish" data-chat-recording-finish>Concluir</button>
                     <button type="button" class="chat-icon-button" data-chat-recording-discard aria-label="Descartar gravação" title="Descartar gravação"><?= $chatIcon('delete') ?></button>
                 </div>
+                <textarea rows="1" data-chat-input aria-label="Mensagem" aria-controls="chat-skill-suggestions"
+                          aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <input type="file" data-chat-picker multiple hidden>
@@ -182,8 +184,6 @@ if ($chatLive ?? false) : ?>
                         <button class="chat-icon-button" type="button" data-chat-goal-open aria-label="Meta da conversa" title="Meta da conversa"
                                 aria-controls="chat-goal-panel" aria-haspopup="dialog" aria-expanded="false" disabled><?= $chatIcon('goal') ?></button>
                     </div>
-                    <textarea rows="1" data-chat-input aria-label="Mensagem" aria-controls="chat-skill-suggestions"
-                              aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                 </div>
             </form>
@@ -556,13 +556,13 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                     <button class="chat-icon-button" type="button" data-chat-cancel-voice aria-label="Cancelar áudio"><?= $chatIcon('close') ?></button>
                     <button class="chat-voice-add" type="button" data-chat-add-voice>Adicionar</button>
                 </div>
+                <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…"></textarea>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <input type="file" data-chat-picker multiple hidden>
                         <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos"><?= $chatIcon('paperclip') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-voice aria-label="Microfone" title="Prévia de mensagem de áudio"><?= $chatIcon('microphone') ?></button>
                     </div>
-                    <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…"></textarea>
                     <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                 </div>
                 <div class="chat-drop-overlay" data-chat-drop-overlay hidden><?= $chatIcon('upload') ?><span>Solte para anexar</span></div>

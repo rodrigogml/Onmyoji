@@ -140,7 +140,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
     <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
-    <link rel="stylesheet" href="assets/chat.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('chat.css')) ?>">
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('cloudflare.css')) ?>">
     <link rel="stylesheet" href="assets/keepass.css">
