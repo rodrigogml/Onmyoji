@@ -31,14 +31,15 @@ COMMAND_CHECK = r"""
     })()`);
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
-    await waitFor(`${node(input)} && !${node(input)}.disabled`, 'O compositor não abriu a conversa.');
+    await waitFor(`${node('[data-chat-title]')}?.textContent === 'Revisão de juros' && !${node(input)}.disabled`,
+        'O compositor não abriu a conversa do teste.');
 
     const suggestions = node('[data-chat-skill-panel]');
     const slashOptions = 'document.querySelectorAll("[data-chat-command-option]")';
     const key = (name, code) => command('Input.dispatchKeyEvent', {type: 'keyDown', key: name, windowsVirtualKeyCode: code});
+    const mainOption = `${slashOptions}.length === 1 && ${slashOptions}[0].querySelector('strong').textContent === '/goal'`;
     await setText(input, '/');
-    await waitFor(`!${suggestions}.hidden && ${slashOptions}.length === 1
-        && ${slashOptions}[0].querySelector('strong').textContent === '/goal'`, 'Digitar / deve mostrar só o comando principal.');
+    await waitFor(`!${suggestions}.hidden && ${mainOption}`, 'Digitar / deve mostrar só o comando principal.');
     if (!await evaluate(`${suggestions}.getBoundingClientRect().width <= innerWidth`)) throw Error('O menu excedeu a largura do celular.');
     await key('Escape', 27);
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/' && document.activeElement === ${node(input)}`,
@@ -51,8 +52,18 @@ COMMAND_CHECK = r"""
         === '/goal [meta]|/goal edit|/goal pause|/goal resume|/goal clear'`;
     await waitFor(`${submenu} && ${node(input)}.value === '/goal ' && !${node(input)}.hasAttribute('aria-activedescendant') && ${goal}.hidden`,
         'Selecionar o comando com Enter deve abrir seus parâmetros sem enviar.');
+    await setText(input, '/goal  ', '/goal'.length);
+    await waitFor(`${mainOption}`, 'O menu deve permanecer no comando enquanto o cursor estiver antes do espaço.');
+    await key('Enter', 13);
+    await waitFor(`${submenu} && ${node(input)}.value === '/goal  ' && ${node(input)}.selectionStart === ${node(input)}.value.length`,
+        'Confirmar deve avançar pelos espaços existentes e abrir os parâmetros.');
     await setText(input, '/goal');
-    await waitFor(`${submenu}`, 'Digitar o comando completo deve abrir seus parâmetros.');
+    await waitFor(`${mainOption}`, 'Digitar apenas o nome completo deve manter o menu principal.');
+    await command('Input.insertText', {text: 'x'});
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goalx'`, 'Acrescentar letras deve continuar a busca por comandos.');
+    await setText(input, '/goal');
+    await command('Input.insertText', {text: ' '});
+    await waitFor(`${submenu}`, 'O espaço após o comando deve abrir o submenu.');
     await key('ArrowDown', 40);
     await key('Enter', 13);
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goal '
@@ -61,7 +72,7 @@ COMMAND_CHECK = r"""
     await setText(input, '/goal Re');
     if (!await evaluate(`${suggestions}.hidden`)) throw Error('O submenu voltou enquanto o usuário escrevia o objetivo.');
     await setText(input, '/goal');
-    await waitFor(`${submenu}`, 'Remover o argumento deve reabrir o submenu.');
+    await waitFor(`${mainOption}`, 'Apagar o separador deve voltar ao menu principal.');
     await setText(input, '/goal pa');
     await waitFor(`${slashOptions}.length === 1 && ${slashOptions}[0].textContent.includes('/goal pause')`, 'O menu não filtrou a ação.');
     await key('ArrowDown', 40);

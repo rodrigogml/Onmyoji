@@ -35,13 +35,13 @@ function commandAt(text, caret) {
     const rest = text.slice(end);
     if (rest && !/^[ \t]/.test(rest)) return null;
     const query = typed.toLowerCase();
-    const exact = commands.find((item) => item.name === query);
     let matches;
-    if (argument === undefined && (!exact || end > caret)) {
+    if (argument === undefined) {
         matches = commands.filter((item) => item.name.startsWith(query));
-    } else if (exact && !rest.trim()) {
-        const prefix = argument?.toLowerCase() ?? '';
-        matches = exact.parameters
+    } else if (!rest.trim()) {
+        const exact = commands.find((item) => item.name === query);
+        const prefix = argument.toLowerCase();
+        matches = exact?.parameters
             .filter((item) => item.name.startsWith(prefix))
             .map((item) => ({
                 name: `${exact.name} ${item.name}`,
@@ -49,7 +49,7 @@ function commandAt(text, caret) {
                 draft: item.freeText ? `${exact.name} ` : undefined,
             }));
     }
-    return matches?.length ? { start: leading.length, end, commands: matches } : null;
+    return matches?.length ? { start: leading.length, end, commands: matches, rootQuery: argument === undefined ? query : null } : null;
 }
 
 function updateSelection(thread, text) {
@@ -127,6 +127,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
             : (end === input.value.length || !/\s/u.test(input.value[end]) ? ' ' : '');
         hide();
         input.setRangeText(marker + separator, start, item.draft ? input.value.length : end, 'end');
+        if (openParameters) input.setSelectionRange(input.value.length, input.value.length);
         if (commandChoices) {
             argumentPrefix = item.draft ? input.value : undefined;
             dismissed = openParameters ? undefined : draftKey(owner);
@@ -232,8 +233,10 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         } else if (choices.length && (key === 'ArrowDown' || key === 'ArrowUp')) {
             setHighlight((selected < 0 ? (key === 'ArrowDown' ? 0 : choices.length - 1)
                 : selected + choices.length + (key === 'ArrowDown' ? 1 : -1)) % choices.length);
-        } else if (key === 'Enter' && selected < 0 && choices.length === 1 && choices[0].parameters) {
-            select(0);
+        } else if (key === 'Enter' && selected < 0 && context.rootQuery) {
+            const exact = choices.findIndex((item) => item.name === context.rootQuery);
+            if (exact < 0 && choices.length !== 1) return false;
+            select(Math.max(exact, 0));
         } else if (selected >= 0 && (key === 'Enter' || key === 'Tab')) {
             select(selected);
         } else return false;
