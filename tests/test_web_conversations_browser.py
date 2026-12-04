@@ -124,7 +124,7 @@ CHAT_CHECK = r"""
     const listRetry = "document.querySelector('[data-chat-live-retry=list]')";
     const noToast = "!document.querySelector('#portal-notifications [data-portal-notification=error]')";
     await waitFor(`${listFeedback}?.textContent.includes('Gateway Web indisponível') && !${listRetry}.hidden
-        && document.querySelector('[data-chat-new]').disabled && ${noToast}`, 'A falha temporária do catálogo não ficou junto à lista.');
+        && !document.querySelector('[data-chat-new]').disabled && ${noToast}`, 'A falha temporária do catálogo deve aparecer junto à lista sem desabilitar Nova conversa.');
     await evaluate("window.previousFailures = window.catalogueFailures; window.dispatchEvent(new Event('online'))");
     await waitFor("window.catalogueFailures > window.previousFailures && !document.querySelector('[data-chat-live-catalogue]').hasAttribute('aria-busy')", 'A sondagem não consultou o Gateway novamente.');
     if (!await evaluate(`${noToast} && !${listRetry}.hidden`)) throw Error('A sondagem abriu um aviso global ou ocultou a nova tentativa.');
@@ -132,10 +132,25 @@ CHAT_CHECK = r"""
     await click('[data-chat-live-retry=list]');
     await waitFor(`window.catalogueFailures > window.previousFailures && ${listFeedback}.textContent.includes('indisponível')
         && ${noToast}`, 'A falha da nova tentativa explícita deve aparecer junto à lista.');
+    await evaluate(`window.fetch = (path, options) => {
+        if (path === '/api/conversations' && options?.method === 'POST') {
+            window.pendingCreation = (window.pendingCreation || 0) + 1;
+            return new Promise(resolve => {
+                window.finishCreation = () => resolve(window.fixtureFetch(path, options));
+            });
+        }
+        if (String(path).startsWith('/api/conversations?')) return Promise.resolve(new Response('{}', {status:503}));
+        return window.fixtureFetch(path, options);
+    }`);
+    await click('[data-chat-new]');
+    await waitFor("typeof window.finishCreation === 'function' && document.querySelector('[data-chat-new]').disabled", 'A criação deve bloquear somente sua própria requisição pendente.');
+    await click('[data-chat-new]');
+    if (await evaluate('window.pendingCreation') !== 1) throw Error('O clique repetido duplicou a criação.');
+    await evaluate("window.finishCreation()");
+    await waitFor("document.querySelector('[data-chat-title]').textContent === 'Nova conversa' && !document.querySelector('[data-chat-input]').disabled", 'A nova conversa não abriu.');
+    await waitFor("!document.querySelector('[data-chat-new]').disabled", 'A criação não reabilitou o botão com o catálogo indisponível.');
     await evaluate("window.fetch = window.fixtureFetch; window.dispatchEvent(new Event('online'))");
     await waitFor(`!${listFeedback}.textContent && ${listRetry}.hidden && !document.querySelector('[data-chat-new]').disabled`, 'O catálogo não se recuperou ao reconectar o celular.');
-    await click('[data-chat-new]');
-    await waitFor("document.querySelector('[data-chat-title]').textContent === 'Nova conversa' && !document.querySelector('[data-chat-input]').disabled", 'A nova conversa não abriu.');
     await type('[data-chat-input]', 'Conferir agenda');
     await waitFor("document.querySelector('[data-chat-live-history]').textContent.includes('Escreva uma mensagem para começar.')", 'O histórico inicial da nova conversa não carregou.');
     await click('[data-chat-send]');

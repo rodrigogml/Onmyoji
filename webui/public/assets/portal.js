@@ -194,8 +194,8 @@ import { createUpdateProgress } from './update-progress.js';
         if (!view?.dataset.portalChat || view.dataset.portalChatStarted) return;
         view.dataset.portalChatStarted = 'true';
         try {
-            const module = view.dataset.portalChat === 'live'
-                ? await import('/assets/chat-live.js') : await import('/assets/chat.js');
+            const module = await import(view.dataset.portalChatModule
+                || (view.dataset.portalChat === 'live' ? '/assets/chat-live.js' : '/assets/chat.js'));
             module.initializeChat(view.querySelector('[data-chat]'));
         } catch {
             delete view.dataset.portalChatStarted;

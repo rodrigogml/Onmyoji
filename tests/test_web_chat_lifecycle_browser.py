@@ -181,6 +181,11 @@ BROWSER_ACTIONS = r"""
 LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Primeira' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'O chat ativo não abriu.');
     await waitFor("document.querySelector('[data-chat-new]:enabled')", 'A criação não ficou disponível após carregar a lista.');
+    if (!await evaluate(`(() => {
+        const module = document.querySelector('#portal-view').dataset.portalChatModule;
+        return /^\\/assets\\/chat-live\\.js\\?v=[a-f0-9]{16}$/.test(module)
+            && performance.getEntriesByType('resource').some(entry => entry.name === new URL(module, location.href).href);
+    })()`)) throw Error('O chat deve carregar o módulo versionado pelo conteúdo publicado.');
     await evaluate(`(() => {
         const original = window.fetch.bind(window);
         window.restoreCatalogueFetch = () => { window.fetch = original; };

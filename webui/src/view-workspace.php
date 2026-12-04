@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 ?>
-<div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '"' : '' ?>>
+<div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '" data-portal-chat-module="/' . $escape($versionedAsset(($chatLive ?? false) ? 'chat-live.js' : 'chat.js')) . '"' : '' ?>>
 <?php
 if ($message !== null && $message['kind'] !== 'pending') {
     $refresh = ($message['retry'] ?? false) === true;
