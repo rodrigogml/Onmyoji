@@ -17,7 +17,7 @@ import tempfile
 import time
 from typing import BinaryIO, TYPE_CHECKING, Any
 
-from .audio import AUDIO_SUFFIXES, audio_media_type
+from .audio import AUDIO_SUFFIXES, playable_media_type
 from .repository import MAX_CURSOR, MAX_PAGE, PUBLIC_ID, WebConversationError, _validate_id, _validate_text
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ def attachment_media_type(stream: BinaryIO, size: int) -> str:
         return "image/gif"
     if header.startswith(b"RIFF") and header[8:16] in {b"WEBPVP8 ", b"WEBPVP8L", b"WEBPVP8X"}:
         return "image/webp"
-    return audio_media_type(stream, size, header) or "application/octet-stream"
+    return playable_media_type(stream, size, header) or "application/octet-stream"
 
 
 def web_attachment_root(workspace: Path) -> Path:

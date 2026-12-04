@@ -401,15 +401,37 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         if (thread === viewedThread) void loadDirectory(thread);
     }
 
+    function renderFile(thread, file, kind, caption) {
+        if (!validAttachment(file)) return null;
+        if (kind === 'sticker' && ['image/webp', 'video/webm'].includes(file.media_type)) {
+            const video = file.media_type === 'video/webm';
+            const sticker = document.createElement(video ? 'video' : 'img');
+            sticker.className = 'chat-sticker';
+            if (video) {
+                sticker.setAttribute('aria-label', caption || file.name);
+                sticker.controls = true;
+                sticker.muted = true;
+                sticker.playsInline = true;
+                sticker.preload = 'metadata';
+            } else {
+                sticker.alt = caption || file.name;
+                sticker.loading = 'lazy';
+            }
+            const reducedMotion = !video && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            sticker.src = attachmentPath(thread, file) + (reducedMotion ? '?view=thumbnail' : '?view=sticker');
+            return sticker;
+        }
+        if (kind !== 'file' && imageTypes.has(file.media_type)) return imageButton(thread, file);
+        if (kind !== 'file' && audioTypes.has(file.media_type)) return audioCard(thread, file, kind === 'voice');
+        const link = pillTemplate.content.firstElementChild.cloneNode(true);
+        nameDownload(link, thread, file);
+        link.querySelector('span').textContent = file.name;
+        return link;
+    }
+
     function renderMessageFiles(thread, container, attachments = [], voiceNoteIds = []) {
-        const links = attachments.filter(validAttachment).map((file) => {
-            if (imageTypes.has(file.media_type)) return imageButton(thread, file);
-            if (audioTypes.has(file.media_type)) return audioCard(thread, file, voiceNoteIds.includes(file.id));
-            const link = pillTemplate.content.firstElementChild.cloneNode(true);
-            nameDownload(link, thread, file);
-            link.querySelector('span').textContent = file.name;
-            return link;
-        });
+        const links = attachments.filter(validAttachment).map((file) =>
+            renderFile(thread, file, voiceNoteIds.includes(file.id) ? 'voice' : undefined));
         container.replaceChildren(...links);
         container.hidden = links.length === 0;
     }
@@ -484,5 +506,5 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     panelMore.addEventListener('click', () => { void loadDirectory(viewedThread, true); });
     panelRetry.addEventListener('click', () => { void loadDirectory(viewedThread); });
 
-    return { addFiles, clearDraft, primeCapabilities, recorder, recoverFiles, refreshDirectory, renderDraft, renderMessageFiles, resetUploads, showDirectory, stage, syncDraftControls };
+    return { addFiles, clearDraft, primeCapabilities, recorder, recoverFiles, refreshDirectory, renderDraft, renderFile, renderMessageFiles, resetUploads, showDirectory, stage, syncDraftControls };
 }

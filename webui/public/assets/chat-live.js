@@ -513,6 +513,65 @@ export function initializeChat(chat) {
         markVisibleReplyRead();
     }
 
+    function renderComposition(thread, body, item) {
+        const byId = new Map((item.attachments ?? []).map((file) => [file.id, file]));
+        for (const block of item.blocks) {
+            const part = document.createElement('div');
+            part.className = 'chat-content-block';
+            if (block.type === 'text') {
+                renderMessageText(part, block.text, codeTemplate);
+            } else if (block.type === 'table') {
+                const viewport = document.createElement('div');
+                viewport.className = 'chat-table-scroll';
+                viewport.tabIndex = 0;
+                viewport.setAttribute('role', 'region');
+                viewport.setAttribute('aria-label', block.caption || 'Tabela da mensagem');
+                const table = document.createElement('table');
+                if (block.caption) table.createCaption().textContent = block.caption;
+                const heading = table.createTHead().insertRow();
+                for (const title of block.columns) {
+                    const cell = document.createElement('th');
+                    cell.scope = 'col';
+                    cell.textContent = title;
+                    heading.append(cell);
+                }
+                const rows = table.createTBody();
+                for (const values of block.rows) {
+                    const row = rows.insertRow();
+                    for (const value of values) row.insertCell().textContent = value;
+                }
+                viewport.append(table);
+                part.append(viewport);
+                if (navigator.clipboard?.writeText) {
+                    const copy = document.createElement('button');
+                    copy.type = 'button';
+                    copy.textContent = 'Copiar tabela';
+                    copy.addEventListener('click', async () => {
+                        const tsv = [block.columns, ...block.rows].map((row) =>
+                            row.map((value) => /["\t\r\n]/.test(value)
+                                ? '"' + value.replaceAll('"', '""') + '"' : value).join('\t')).join('\n');
+                        try {
+                            await navigator.clipboard.writeText(tsv);
+                            copy.textContent = 'Tabela copiada';
+                        } catch {
+                            copy.textContent = 'Copiar tabela novamente';
+                        }
+                    });
+                    part.append(copy);
+                }
+            } else if (block.attachment_id) {
+                const media = attachments.renderFile(thread, byId.get(block.attachment_id), block.type, block.caption);
+                if (media) part.append(media);
+                if (block.caption && block.type !== 'sticker') {
+                    const caption = document.createElement('p');
+                    caption.textContent = block.caption;
+                    part.append(caption);
+                }
+            }
+            body.append(part);
+        }
+    }
+
     function renderHistory(thread, position = 'follow') {
         const nearEnd = distanceFromEnd() < 80 && !thread?.hasNewer;
         const scroll = timeline.scrollTop;
@@ -520,7 +579,7 @@ export function initializeChat(chat) {
         const anchorTop = anchor?.getBoundingClientRect().top;
         const rendered = [];
         const items = thread ? [...thread.messages.values()].sort((left, right) => left.sequence - right.sequence) : [];
-        const finalReplies = new Map(items.filter((item) => item.role === 'assistant' && item.state === 'completed' && item.in_reply_to)
+        const finalReplies = new Map(items.filter((item) => item.role === 'assistant' && !item.intermediate && item.state === 'completed' && item.in_reply_to)
             .map((item) => [item.in_reply_to, item.id]));
         let previousTime = null;
         for (const item of items) {
@@ -568,13 +627,14 @@ export function initializeChat(chat) {
             const completed = role === 'user' && (item.state === 'completed' || hasFinalReply || entry.completed === true);
             if (entry.item !== item || entry.completed !== completed) {
                 setTime(entry.node.querySelector('[data-chat-message-time]'), item.created_at);
-                if (entry.item?.text !== item.text) {
+                if (!entry.item || (!item.blocks && entry.item.text !== item.text)) {
                     const body = entry.node.querySelector('[data-chat-message-text]');
                     body.replaceChildren();
-                    renderMessageText(body, item.text, codeTemplate);
-                    body.hidden = !item.text;
+                    if (item.blocks) renderComposition(thread, body, item);
+                    else renderMessageText(body, item.text, codeTemplate);
+                    body.hidden = !item.blocks && !item.text;
                 }
-                if (!sameAttachments(entry.item?.attachments, item.attachments)) {
+                if (!item.blocks && !sameAttachments(entry.item?.attachments, item.attachments)) {
                     attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments, item.voice_note_ids);
                 }
                 const label = entry.node.querySelector('[data-chat-message-state]');
@@ -691,6 +751,7 @@ export function initializeChat(chat) {
         const commentsChanged = mergeCommentWindow(message, previous, thread.record.show_activity);
         if (previous?.state === message.state && previous?.text === message.text
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
+            && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
             && !attachmentsChanged && !commentsChanged && sameTelemetry(previous?.turn_details, message.turn_details)) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);
@@ -767,7 +828,13 @@ export function initializeChat(chat) {
         const pending = unsettled[index];
         try {
             const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(pending.id)}`);
-            if (current() && thread.messages.has(pending.id) && mergeMessage(thread, message) && thread === active) renderHistory(thread);
+            if (!current() || !thread.messages.has(pending.id)) return;
+            if (message.media_final_id && thread.messages.get(message.media_final_id)?.intermediate) {
+                const { message: final } = await request(`${endpoint(thread)}/${encodeURIComponent(message.media_final_id)}`);
+                if (!current()) return;
+                mergeMessage(thread, final);
+            }
+            if (mergeMessage(thread, message) && thread === active) renderHistory(thread);
         } catch { /* A próxima consulta pode confirmar o estado individual. */ }
     }
 
@@ -1124,9 +1191,10 @@ export function initializeChat(chat) {
 
     function syncForkFeedback(thread, entry, message) {
         if (!entry.fork) return;
+        entry.fork.hidden = message.intermediate === true;
         const feedback = thread.forkFeedback?.get(message.id);
         const pending = feedback?.kind === 'pending';
-        entry.fork.disabled = message.state !== 'completed' || pending;
+        entry.fork.disabled = message.intermediate === true || message.state !== 'completed' || pending;
         if (pending) entry.fork.setAttribute('aria-busy', 'true');
         else entry.fork.removeAttribute('aria-busy');
         showChatFeedback(entry.forkStatus, feedback?.text, feedback?.kind);

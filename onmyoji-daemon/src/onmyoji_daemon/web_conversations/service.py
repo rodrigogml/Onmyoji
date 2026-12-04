@@ -368,7 +368,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.lifecycle.wake.set()
                 return 200, {"deleted": True}
             view = query.get("view", "download")
-            if query and (query.keys() != {"view"} or view not in {"image", "thumbnail", "audio"}):
+            if query and (query.keys() != {"view"} or view not in {"image", "thumbnail", "audio", "sticker"}):
                 raise ValueError
             return 200, _AttachmentDownload(repository.get(owner, conversation, identifier), view)
         if query.keys() - {"cursor", "limit"}:
@@ -389,6 +389,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise WebConversationError("unsupported_audio", "O anexo não é um áudio reproduzível.")
         if download.view in {"thumbnail", "image"} and media_type not in RASTER_FORMATS:
             raise WebConversationError("unsupported_image", "O anexo não admite prévia de imagem.")
+        if download.view == "sticker" and media_type not in {"image/webp", "video/webm"}:
+            raise WebConversationError("unsupported_image", "O anexo não admite visualização de figurinha.")
         try:
             with self.server.attachment_files.open(attachment) as stream:
                 if download.view == "thumbnail":
@@ -528,7 +530,8 @@ class _Handler(BaseHTTPRequestHandler):
                 thread_id = forked.get("id") if isinstance(forked, dict) else None
                 if not isinstance(thread_id, str) or not thread_id or thread_id == source_thread:
                     raise WebConversationError("fork_unavailable", "O Codex não retornou a thread ramificada.")
-                conversation = repository.create_fork(owner, fork[1], fork[2], thread_id, fields["title"])
+                conversation = repository.create_fork(owner, fork[1], fork[2], thread_id, fields["title"],
+                                                      files=self.server.attachment_files)
             return 201, {"conversation": conversation}
         resource = CONVERSATION_PATH.fullmatch(path)
         if resource:

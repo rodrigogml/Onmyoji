@@ -61,6 +61,8 @@ class AppServer:
             return {"thread": {"id": thread}}
         if method == "thread/read":
             return {"thread": {"id": thread, "turns": self.history}}
+        if method == "thread/inject_items":
+            return {}
         assert method == "turn/start"
         self.turns += 1
         if self.withhold_start:
@@ -114,6 +116,114 @@ def web_gateway(tmp_path, monkeypatch):
 def wait_idle(gateway):
     with gateway.workers_changed:
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
+
+
+def test_web_publishes_ordered_media_during_turn_and_preserves_it_in_fork(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    files = WebAttachmentFiles(gateway.settings.root, gateway.settings.project)
+    sticker = gateway.settings.project / "sample.webp"
+    sticker.write_bytes(base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"))
+    monkeypatch.setattr(gateway, "_stickers", lambda: SimpleNamespace(stickers=[
+        SimpleNamespace(path=sticker, identifier="ok", context="Confirmação"),
+    ]))
+    sent = []
+
+    def during_turn(context, event):
+        def call(tool, **arguments):
+            response = gateway._app_request_event("item/tool/call", {
+                **context, "namespace": "web_gateway", "tool": tool, "arguments": arguments,
+            }, event)
+            return json.loads(response["contentItems"][0]["text"])
+
+        outbox = Path(call("get_outbox")["outbox"])
+        (outbox / "relatorio.txt").write_text("Anexo do assistente", encoding="utf-8")
+        (outbox / "imagem.webp").write_bytes(sticker.read_bytes())
+        with wave.open(str(outbox / "voz.wav"), "wb") as stream:
+            stream.setparams((1, 2, 8000, 0, "NONE", ""))
+            stream.writeframes(b"\0" * 256)
+        invalid = call("send", request_id="invalido", blocks=[
+            {"type": "file", "file_name": "relatorio.txt"}, {"type": "image", "file_name": "voz.wav"}])
+        assert invalid["code"] == "unsupported_media"
+        assert call("get_delivery", request_id="invalido") == {"status": "not_found"}
+        content = [
+            [{"type": "file", "file_name": "relatorio.txt"}],
+            [{"type": "sticker", "sticker_id": "ok"}],
+            [{"type": "image", "file_name": "imagem.webp"}, {"type": "text", "text": "Legenda em outro bloco"}],
+            [{"type": "voice", "file_name": "voz.wav"}],
+            [{"type": "table", "columns": ["Item", "Estado"], "rows": [["Relatório", "Pronto"]]}],
+        ]
+        for number, blocks in enumerate(content):
+            key = f"envio-{number}"
+            receipt = call("send", request_id=key, blocks=blocks)
+            assert receipt["status"] == "published", receipt
+            assert call("send", request_id=key, blocks=blocks) == receipt
+            assert call("get_delivery", request_id=key) == receipt
+            sent.append(receipt["message_id"])
+        assert call("send", request_id="envio-0", blocks=[{"type": "text", "text": "Outro"}])["code"] == "delivery_conflict"
+        interim = gateway.store.web_history(owner, conversation)["messages"]
+        assert [item["id"] for item in interim[1:]] == sent
+        assert all(item["intermediate"] for item in interim[1:])
+        assert interim[0]["state"] == "running"
+        assert call("complete_with_delivery", request_id="envio-4")["completion_requested"]
+        assert call("send", request_id="tarde", blocks=[{"type": "text", "text": "Depois"}])["code"] == "turn_closed"
+
+    app.before_completion = during_turn
+    gateway.store.web_submit(owner, conversation, "o" * 16, "Envie os resultados")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    records = gateway.store.web_history(owner, conversation)["messages"]
+    assert [item["id"] for item in records[1:]] == sent
+    assert [item["blocks"][0]["type"] for item in records[1:]] == ["file", "sticker", "image", "voice", "table"]
+    assert records[0]["state"] == "completed" and records[0]["media_final_id"] == sent[-1]
+    assert "intermediate" not in records[-1]
+    file_id = records[1]["attachments"][0]["id"]
+    original = gateway.store.web.attachments.get(owner, conversation, file_id)
+    with files.open(original) as stream:
+        assert stream.read() == b"Anexo do assistente"
+    with pytest.raises(WebConversationError):
+        gateway.store.web.attachments.get("b" * 64, conversation, file_id)
+    assert gateway.store.web.fork_source(owner, conversation, sent[-1])[2] == "turn-1"
+    forked = gateway.store.web.create_fork(owner, conversation, sent[-1], "fork-thread", files=files)["id"]
+    forked_records = gateway.store.web_history(owner, forked)["messages"]
+    forked_id = forked_records[1]["blocks"][0]["attachment_id"]
+    assert forked_id != file_id
+    assert forked_records[-1]["blocks"] == records[-1]["blocks"]
+    copied = gateway.store.web.attachments.get(owner, forked, forked_id)
+    with files.open(copied) as stream:
+        assert stream.read() == b"Anexo do assistente"
+
+
+def test_web_upgrades_legacy_thread_with_visible_context_and_preserves_fork_boundary(web_gateway):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner, "Conversa anterior")["id"]
+    destination = "web:" + conversation
+    gateway.store.web_submit(owner, conversation, "l" * 16, "Contexto anterior")
+    gateway._wake_worker(destination)
+    wait_idle(gateway)
+    legacy = gateway.store.web_history(owner, conversation)["messages"][-1]
+    with gateway.database:
+        gateway.database.execute("UPDATE conversations SET instruction_baseline_hash='prior:web-input-v4' WHERE chat_id=?",
+                                 (destination,))
+    for index in range(2):
+        gateway.store.web_submit(owner, conversation, str(index) * 16, "Continue")
+        gateway._wake_worker(destination)
+        wait_idle(gateway)
+    threads = [(method, args) for method, args in app.calls if method.startswith("thread/")]
+    assert [method for method, _ in threads] == ["thread/start", "thread/start", "thread/inject_items", "thread/resume"]
+    assert threads[2][1]["threadId"] == threads[3][1]["threadId"] == "thread-2"
+    assert [(item["role"], item["content"][0]["text"]) for item in threads[2][1]["items"]] == [
+        ("user", "Contexto anterior"), ("assistant", "Resposta 1"),
+    ]
+    assert gateway.store.web.fork_source(owner, conversation, legacy["id"]) == (destination, "thread-1", "turn-1")
+    gateway.store.web.delete(owner, conversation, revision=1)
+    for thread in ("thread-2", "thread-1"):
+        operation, _, action, target, _ = gateway.store.web.next_thread_operation()
+        assert (action, target) == ("delete", thread)
+        gateway.store.web.finish_thread_operation(operation)
+    assert gateway.store.web.next_thread_operation() is None
 
 
 @pytest.mark.parametrize("existing_thread", [False, True])
@@ -259,7 +369,10 @@ def test_web_resumes_same_thread_and_commits_only_final_outputs(web_gateway):
     assert [method for method, _ in threads] == ["thread/start", "thread/resume", "thread/start"]
     assert threads[1][1]["threadId"] == "thread-1"
     assert threads[0][1]["serviceName"] == "onmyoji_web"
-    assert all(params["dynamicTools"] == [] and gateway.identity in params["developerInstructions"] for _, params in threads)
+    assert all(gateway.identity in params["developerInstructions"] for _, params in threads)
+    assert all([tool["name"] for tool in params["dynamicTools"]] == ["web_gateway"]
+               for method, params in threads if method == "thread/start")
+    assert "dynamicTools" not in threads[1][1]
     assert all("[TELEGRAM — CONTRATO DE CANAL]" not in params["developerInstructions"] for _, params in threads)
     assert all(all(fragment in params["developerInstructions"] for fragment in (
         "comentários públicos", "justificativa breve", "descoberta útil", "português do Brasil",

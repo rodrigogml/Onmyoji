@@ -108,7 +108,37 @@ def remove_v18_schema(db):
     db.execute("DROP TABLE web_context_usage")
     db.execute("DROP TABLE web_turn_files")
     db.execute("DROP TABLE web_turn_details")
-    db.execute("DELETE FROM gateway_schema_migrations WHERE version=18")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version>=18")
+
+
+def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
+    from onmyoji_daemon.web_conversations import outbound
+
+    migrate = outbound.migrate_web_outbound
+    conversation, inbox, message, media = (value * 24 for value in "cima")
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        with monkeypatch.context() as legacy:
+            legacy.setattr(outbound, "migrate_web_outbound", lambda _: None)
+            store = create_store(db)
+        with db:
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version=19")
+            db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,created_at,updated_at)
+                VALUES (?,?,'9','Anterior',1,1)""", (conversation, OWNER))
+            db.execute("""INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,state,created_at,origin)
+                VALUES (?,'9',0,'Prompt','[]','done',1,'web')""", (inbox,))
+            db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,state,
+                created_at,updated_at,voice_state) VALUES (?,1,?,?,'assistant','Resposta','completed',1,1,'ready')""",
+                (conversation, message, inbox))
+            db.execute("""INSERT INTO web_attachments(id,conversation_id,generation,name,size,media_type,
+                storage_path,sha256,created_at,expires_at,message_id,position)
+                VALUES (?,?,0,'voz.wav',3,'audio/wav','legacy-blob','digest',1,0,?,0)""", (media, conversation, message))
+        assert outbound.migrate_web_outbound is migrate
+        restored = GatewayStore(db, store.lock)
+        [reply] = restored.web_history(OWNER, conversation)["messages"]
+        assert reply["id"] == message and reply["voice_state"] == "ready"
+        assert [item["id"] for item in reply["attachments"]] == [media]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):

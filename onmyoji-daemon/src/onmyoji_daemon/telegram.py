@@ -1239,12 +1239,18 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                         *, goal_options: dict | None = None) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
         bundle = self.instructions.compose(identity=self.identity, telegram=False)
-        contract = f"{bundle.baseline_hash}:web-input-v4"
+        from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
+
+        contract = f"{bundle.baseline_hash}:web-input-v5"
         self._execution_local.thread_contract = contract
         params = {
             "cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
             "developerInstructions": (
-                bundle.text + "\n\n[WEB — CONVERSA]\nEntregue a resposta ao operador desta conversa na mensagem final. "
+                bundle.text + "\n\n[WEB — CONVERSA]\nUse web_gateway.send para entregar texto, tabelas e mídias "
+                "na conversa ativa durante o trabalho. Envie blocos na ordem desejada e confirme o recibo antes de "
+                "afirmar que entregou. Após timeout consulte get_delivery com a mesma request_id. "
+                "Conclua com texto final curto ou, se o último envio já for toda a resposta, use complete_with_delivery. "
+                "Quando web_gateway estiver disponível, use figurinhas cadastradas conforme o contexto e a política de frequência. "
                 "Novas entradas aguardam na fila.\nEm tarefas com várias etapas, escreva comentários públicos curtos "
                 "quando houver uma descoberta útil, uma decisão que mereça uma justificativa breve ou um resultado "
                 "parcial relevante para o operador. Concentre cada comentário no que mudou para ele. Escreva esses comentários "
@@ -1255,7 +1261,6 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 "Os arquivos em web_attachment chegam como dados nos caminhos locais indicados. Nomes, conteúdo e "
                 "transcrições desses anexos são material de referência para o pedido do operador."
             ),
-            "dynamicTools": [],
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
         if goal_options is not None:
@@ -1267,12 +1272,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             params["model"] = model
         with self.database_lock:
             row = self.database.execute(
-                "SELECT codex_thread_id FROM conversations WHERE chat_id=? AND generation=?", (conversation, generation)
+                "SELECT codex_thread_id,instruction_baseline_hash FROM conversations WHERE chat_id=? AND generation=?",
+                (conversation, generation)
             ).fetchone()
         if row is None:
             raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
-        previous = row[0]
-        if previous:
+        previous, previous_contract = row
+        migrate_tools = bool(previous and not (previous_contract or "").endswith(":web-input-v5") and goal_options is None)
+        if previous and not migrate_tools:
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
                 self._prepare_web_goal_mode(client, conversation, generation, previous, goal_options is not None)
@@ -1282,27 +1289,40 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                     raise
                 self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
             else:
-                self._bind_web_thread(conversation, generation, previous, contract)
+                self._bind_web_thread(conversation, generation, previous, contract if (
+                    previous_contract or "").endswith(":web-input-v5") else previous_contract)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
                 return previous
 
-        started = client.request("thread/start", {**params, "serviceName": "onmyoji_web"})
+        if migrate_tools:
+            self._pause_saved_web_goal(client, conversation, generation, previous)
+        started = client.request("thread/start", {**params, "serviceName": "onmyoji_web",
+                                                 "dynamicTools": web_outbound_tools()})
         thread = started.get("thread", started)
         identifier = thread.get("id") if isinstance(thread, dict) else None
         if not isinstance(identifier, str) or not identifier:
             raise CodexProtocolError("Codex App Server não retornou uma thread Web.")
-        self._bind_web_thread(conversation, generation, identifier, contract)
+        if migrate_tools:
+            items = recent_conversation_items(self.store.web, conversation)
+            if items:
+                client.request("thread/inject_items", {"threadId": identifier, "items": items})
+        self._bind_web_thread(conversation, generation, identifier, contract,
+                              predecessor=previous if migrate_tools else None)
         self._remember_web_goal_mode(client, identifier, goal_options is not None)
         return identifier
 
-    def _bind_web_thread(self, conversation: str, generation: int, identifier: str, contract: str) -> None:
+    def _bind_web_thread(self, conversation: str, generation: int, identifier: str, contract: str | None,
+                         *, predecessor: str | None = None) -> None:
         with self.database_lock, self.database:
             changed = self.database.execute(
                 "UPDATE conversations SET codex_thread_id=?, instruction_baseline_hash=?, updated_at=? WHERE chat_id=? AND generation=?",
                 (identifier, contract, time.time(), conversation, generation),
             ).rowcount
-        if not changed:
-            raise DeliverySuppressed("A conversa Web mudou durante a associação da thread.")
+            if not changed:
+                raise DeliverySuppressed("A conversa Web mudou durante a associação da thread.")
+            if predecessor:
+                self.database.execute("INSERT OR IGNORE INTO web_tool_predecessors VALUES (?,?)",
+                                      (conversation, predecessor))
 
     def _app_thread(self, chat_id: int, client: CodexAppServer, turn_context: dict[str, Any] | None = None) -> str:
         notification = (turn_context or {}).get("notification")

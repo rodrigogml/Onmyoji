@@ -28,7 +28,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -162,6 +162,11 @@ class GatewayStore:
             if version <= 17:
                 migrate_web_turn_details(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (18,?)", (time.time(),))
+            if version <= 18:
+                from .web_conversations.outbound import migrate_web_outbound
+
+                migrate_web_outbound(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (19,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -650,10 +655,13 @@ class GatewayStore:
         """
         with self.lock, self.db:
             previous = self.db.execute("""SELECT e.state,e.result,e.turn_id,e.delivery_state,
-                EXISTS(SELECT 1 FROM inbox_items i WHERE i.execution_id=e.execution_id AND i.origin='web')
+                EXISTS(SELECT 1 FROM inbox_items i WHERE i.execution_id=e.execution_id AND i.origin='web'),
+                e.silent_completion
                 FROM execution_turns e WHERE e.execution_id=?""", (execution,)).fetchone()
             if previous and previous[0] == "terminal" and previous[1] == "owner_discarded":
                 return
+            if previous and previous[4] and previous[5] and result == "completed":
+                result, text = "completed_silent", None
             if previous and previous[0] == "terminal" and previous[1] in CONFIRMED_TERMINAL and previous[2] and previous[3] is not None:
                 # Um callback repetido ou um histórico incompleto não pode
                 # substituir a resposta já confirmada e sua chave de entrega.
@@ -674,10 +682,10 @@ class GatewayStore:
                         WHERE o.execution_id=? AND o.method='turn/start' AND o.state='accepted')""", (time.time(), execution))
             self.db.execute("UPDATE inbox_items SET state='done' WHERE execution_id=? AND state='accepted'", (execution,))
             if previous and previous[4]:
-                if result == "completed":
-                    self.web.finish(execution, state="completed", text=text or "")
+                if result in {"completed", "completed_silent"}:
+                    self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent")
                 else:
-                    failure = {"completed_silent": "empty_result", "interrupted": "turn_interrupted"}.get(result, "turn_failed")
+                    failure = "turn_interrupted" if result == "interrupted" else "turn_failed"
                     self.web.finish(execution, state="failed", failure_code=failure)
 
     def fail_input(self, inbox: str, reason: str) -> None:

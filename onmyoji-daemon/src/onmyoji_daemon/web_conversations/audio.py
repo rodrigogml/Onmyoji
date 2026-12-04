@@ -1,4 +1,4 @@
-"""Identifica áudio pelos cabeçalhos e pelas trilhas do contêiner, sem decodificar a mídia."""
+"""Identifica áudio e vídeo WebM pelos cabeçalhos e trilhas, sem decodificar a mídia."""
 from __future__ import annotations
 
 from typing import BinaryIO, Iterator
@@ -68,11 +68,11 @@ def _ebml_elements(data: bytes, start: int, end: int) -> Iterator[tuple[int, int
         start = finish
 
 
-def _webm_audio(data: bytes) -> bool:
+def webm_track_types(data: bytes) -> set[int]:
     elements = _ebml_elements(data, 0, len(data))
     header, start, end = next(elements)
     if header != 0x1A45DFA3 or not any(tag == 0x4282 and data[a:b] == b"webm" for tag, a, b in _ebml_elements(data, start, end)):
-        return False
+        return set()
     for tag, start, end in elements:
         if tag != 0x18538067:  # Segment
             continue
@@ -83,9 +83,8 @@ def _webm_audio(data: bytes) -> bool:
             for child, x, y in _ebml_elements(data, a, b):
                 if child == 0xAE:  # TrackEntry / TrackType
                     tracks.extend(data[i:j] for field, i, j in _ebml_elements(data, x, y) if field == 0x83 and j - i <= 8)
-            types = {int.from_bytes(track, "big") for track in tracks}
-            return 2 in types and 1 not in types
-    return False
+            return {int.from_bytes(track, "big") for track in tracks}
+    return set()
 
 
 def _ogg_audio(data: bytes) -> bool:
@@ -116,7 +115,7 @@ def _wave_audio(stream: BinaryIO, size: int) -> bool:
     return False
 
 
-def audio_media_type(stream: BinaryIO, size: int, header: bytes) -> str | None:
+def playable_media_type(stream: BinaryIO, size: int, header: bytes) -> str | None:
     if header.startswith(b"RIFF") and header[8:12] == b"WAVE" and _wave_audio(stream, size):
         return "audio/wav"
     if header.startswith(b"fLaC") and len(header) >= 8 and header[4] & 127 == 0 and header[5:8] == b"\x00\x00\x22":
@@ -127,8 +126,12 @@ def audio_media_type(stream: BinaryIO, size: int, header: bytes) -> str | None:
         try:
             if header.startswith(b"OggS") and _ogg_audio(metadata):
                 return "audio/ogg"
-            if header.startswith(b"\x1aE\xdf\xa3") and _webm_audio(metadata):
-                return "audio/webm"
+            if header.startswith(b"\x1aE\xdf\xa3"):
+                types = webm_track_types(metadata)
+                if 2 in types and 1 not in types:
+                    return "audio/webm"
+                if types == {1}:
+                    return "video/webm"
         except (ValueError, StopIteration):
             pass
     elif header[4:8] == b"ftyp":

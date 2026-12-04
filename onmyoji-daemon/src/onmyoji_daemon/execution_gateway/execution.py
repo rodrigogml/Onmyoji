@@ -1258,13 +1258,32 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             raise RuntimeError("Controle geral sem evento ativo ou pertencente a contexto encerrado.")
         return active
 
+    def _web_tool_active(self, params: dict[str, Any]) -> Any:
+        event = getattr(self._tool_local, "event", None)
+        active = self._correlate(params, event) if event else None
+        if (not active or active.channel_type != "web" or active.origin != "web"
+                or active.source_trust != "WEB_OPERATOR" or active.suppressed or active.cancel_requested
+                or active.completed.is_set() or active.generation != self._generation(active.conversation_id)):
+            raise RuntimeError("Ferramenta Web sem turno autorizado e ativo.")
+        return active
+
     def _app_request_event(self, method: str, params: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
         self._tool_local.event = event
         active = None
         try:
-            active = self._gateway_tool_active(params) if params.get("namespace") == "onmyoji_gateway" else self._tool_active(params)
+            namespace = params.get("namespace")
+            if namespace == "web_gateway":
+                from ..web_conversations.outbound import handle_web_outbound
+
+                if method != "item/tool/call":
+                    raise RuntimeError("Ferramenta do gateway não autorizada.")
+                active = self._web_tool_active(params)
+            else:
+                active = self._gateway_tool_active(params) if namespace == "onmyoji_gateway" else self._tool_active(params)
             with active.cleanup_lock:
                 active.tool_count += 1
+            if namespace == "web_gateway":
+                return handle_web_outbound(self, active, params.get("tool"), params.get("arguments"))
             return self._app_server_request(method, params)
         finally:
             if active:
@@ -1308,7 +1327,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         self._cleanup_thoughts(active)
         for resource in self.store.release_resources(active.execution_id):
             path = Path(resource)
-            if path.is_relative_to(self.staging_root / "outbox"):
+            if getattr(active, "channel_type", "telegram") == "web":
+                remove_web_execution_staging(self.settings.project, active.execution_id, resource)
+            elif path.is_relative_to(self.staging_root / "outbox"):
                 if active.terminal_announced and not active.delivery_failed:
                     shutil.rmtree(path, ignore_errors=True)
             elif path.is_relative_to(self.staging_root):

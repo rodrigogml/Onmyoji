@@ -1,0 +1,89 @@
+"""A Web entrega uma composição autenticada enquanto o turno continua ativo."""
+from contextlib import closing
+from io import BytesIO
+import json
+from pathlib import Path
+import shutil
+import threading
+import wave
+
+import pytest
+
+from onmyoji_daemon.telegram import AppServerTurn
+from onmyoji_daemon.web_conversations.outbound import handle_web_outbound
+from onmyoji_daemon.web_conversations.service import start_web_conversations
+from tests.test_web_conversations_http import gateway_for, panel
+from tests.web_admin_http import create_admin, new_browser, sign_in
+from tests.web_chromium import run_browser_check
+
+
+CHECK = r"""
+    const url = base + '/?section=conversas';
+    const composed = `(() => {
+        const blocks = [...document.querySelectorAll('.chat-content-block')];
+        return blocks.length === 5
+            && blocks[0].textContent === 'Relatório parcial'
+            && blocks[1].querySelector('a[download]')?.download === 'resultado.txt'
+            && blocks[2].querySelector('img.chat-sticker')?.naturalWidth === 16
+            && blocks[3].querySelector('audio')?.src.endsWith('?view=audio')
+            && blocks[4].querySelector('td')?.textContent === 'Em andamento'
+            && document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'false';
+    })()`;
+    await command('Page.navigate', {url});
+    await waitFor(composed, 'A mensagem composta não apareceu com a atividade desativada.');
+    await command('Page.reload', {ignoreCache: true});
+    await waitFor(composed, 'A composição não foi preservada após recarregar.');
+"""
+
+
+def test_web_shows_composition_during_active_turn_and_after_reload(tmp_path, monkeypatch):
+    from PIL import Image
+
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
+    sticker_dir = gateway.settings.root / "configs/daemon/services/telegram/stickers"
+    sticker_dir.mkdir()
+    Image.new("RGBA", (16, 16), (0, 0, 128, 180)).save(sticker_dir / "ok.webp")
+    (sticker_dir / "catalog.toml").write_text(
+        'schema_version = 1\n[stickers.ok]\nfile = "ok.webp"\ncontext = "Confirmação"\n', encoding="utf-8")
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        conversation = gateway.store.web_create(owner, "Composição")["id"]
+        destination = "web:" + conversation
+        gateway.store.web_submit(owner, conversation, "s" * 16, "Envie os resultados")
+        inbox = gateway.store.next_input(destination, 0)["id"]
+        execution = gateway.store.reserve(destination, 0, inbox, 300)
+        gateway.store.bind(execution, "epoch", "thread", "turn")
+        active = AppServerTurn(0, "thread", threading.Event(), conversation_id=destination, generation=0,
+                               inbox_id=inbox, execution_id=execution, process_epoch="epoch", turn_id="turn",
+                               channel_type="web", origin="web", source_trust="WEB_OPERATOR")
+
+        def call(tool, **arguments):
+            value = handle_web_outbound(gateway, active, tool, arguments)
+            assert value["success"], value
+            return json.loads(value["contentItems"][0]["text"])
+
+        outbox = Path(call("get_outbox")["outbox"])
+        (outbox / "resultado.txt").write_text("Parcial", encoding="utf-8")
+        audio = BytesIO()
+        with wave.open(audio, "wb") as stream:
+            stream.setparams((1, 2, 8000, 0, "NONE", ""))
+            stream.writeframes(b"\0" * 1600)
+        (outbox / "voz.wav").write_bytes(audio.getvalue())
+        call("send", request_id="parcial", blocks=[
+            {"type": "text", "text": "Relatório parcial"},
+            {"type": "file", "file_name": "resultado.txt"},
+            {"type": "sticker", "sticker_id": "ok"},
+            {"type": "voice", "file_name": "voz.wav"},
+            {"type": "table", "columns": ["Status"], "rows": [["Em andamento"]]},
+        ])
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, CHECK)

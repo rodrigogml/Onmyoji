@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import hmac
 import json
@@ -210,7 +210,9 @@ _MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.cli
     m.voice_state,i.turn_context,
     CASE WHEN m.role='user' AND w.show_activity=1 AND i.generation=(
         SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END,
-    d.inbox_id,d.plan,d.updated_at"""
+    d.inbox_id,d.plan,d.updated_at,m.blocks,m.intermediate,
+    CASE WHEN m.role='user' THEN (SELECT final.id FROM web_messages final
+        WHERE final.inbox_id=m.inbox_id AND final.role='assistant' AND final.intermediate=0 AND final.blocks IS NOT NULL) END"""
 _MESSAGE_FROM = """FROM web_messages m
     JOIN web_conversations w ON w.id=m.conversation_id
     JOIN inbox_items i ON i.id=m.inbox_id
@@ -218,12 +220,12 @@ _MESSAGE_FROM = """FROM web_messages m
     LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
     LEFT JOIN web_turn_details d ON m.role='user' AND d.inbox_id=i.id AND d.execution_id IS i.execution_id"""
 _MODEL_CHANGE_COLUMNS = """id,sequence,'model_change',text,'completed',NULL,NULL,created_at,created_at,
-    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL"""
+    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL,NULL,0,NULL"""
 _HISTORY_QUERY = f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=?
     UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
-_FORK_TURN = """CASE WHEN m.role='assistant' AND m.state='completed' AND i.state='done' THEN
+_FORK_TURN = """CASE WHEN m.role='assistant' AND m.intermediate=0 AND m.state='completed' AND i.state='done' THEN
     CASE WHEN m.inherited_thread_id=:thread THEN m.inherited_turn_id
-        WHEN e.thread_id=:thread AND e.state='terminal' AND e.result='completed' THEN e.turn_id END END"""
+        WHEN e.thread_id=:thread AND e.state='terminal' AND e.result IN ('completed','completed_silent') THEN e.turn_id END END"""
 
 
 def _validate_owner(owner: str) -> None:
@@ -377,7 +379,7 @@ def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
             state, failure = "failed", "cancelled" if cancelled or input_state == "cancelled" else _failure(result)
         elif input_state in {"uncertain", "uncertain_legacy"} or execution_state in {"uncertain", "reconciling"}:
             state, failure = "uncertain", "outcome_unknown"
-        elif execution_state == "terminal" and result != "completed":
+        elif execution_state == "terminal" and result not in {"completed", "completed_silent"}:
             state, failure = "failed", _failure(result)
         elif input_state in {"running", "accepted", "done"}:
             state, failure = "running", None
@@ -423,7 +425,7 @@ class WebConversationRepository:
             latest = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM}
                 WHERE m.conversation_id=? AND m.role='user' ORDER BY m.sequence DESC LIMIT 1""",
                 (result["id"],)).fetchone()
-            result["last_message_state"] = _public_message(latest[:-6])["state"] if latest else None
+            result["last_message_state"] = _public_message(latest[:-9])["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant'""", (result["id"],)).fetchone()[0]
             defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,'')
@@ -521,7 +523,19 @@ class WebConversationRepository:
                 self.db.execute("""UPDATE conversations SET codex_thread_id=NULL,instruction_baseline_hash=NULL
                     WHERE codex_thread_id=? AND chat_id=(SELECT gateway_id FROM web_thread_operations WHERE operation_id=?)""",
                     (missing_thread, operation))
+            deleted = self.db.execute("""SELECT gateway_id,thread_id FROM web_thread_operations
+                WHERE operation_id=? AND action='delete'""", (operation,)).fetchone()
             self.db.execute("DELETE FROM web_thread_operations WHERE operation_id=?", (operation,))
+            if deleted:
+                gateway_id, thread = deleted
+                self.db.execute("DELETE FROM web_tool_predecessors WHERE gateway_id=? AND thread_id=?", (gateway_id, thread))
+                self._queue_predecessor_delete(gateway_id)
+
+    def _queue_predecessor_delete(self, gateway_id: str) -> None:
+        row = self.db.execute("""SELECT thread_id FROM web_tool_predecessors WHERE gateway_id=?
+            ORDER BY thread_id LIMIT 1""", (gateway_id,)).fetchone()
+        if row:
+            self._queue_thread_operation(gateway_id, "delete", row[0])
 
     def delete(self, owner: str, conversation: str, *, revision: int) -> None:
         """Remove a projeção e os dados de execução Web após confirmar a ociosidade."""
@@ -540,6 +554,7 @@ class WebConversationRepository:
                 self._queue_thread_operation(gateway_id, "delete", thread)
             else:
                 self.db.execute("DELETE FROM web_thread_operations WHERE gateway_id=?", (gateway_id,))
+                self._queue_predecessor_delete(gateway_id)
 
             execution = "SELECT execution_id FROM execution_turns WHERE conversation_id=?"
             work = f"SELECT work_id FROM related_work WHERE execution_id IN ({execution})"
@@ -593,21 +608,40 @@ class WebConversationRepository:
             gateway_id = owned[-2]
             if self._busy(gateway_id):
                 raise WebConversationError("conversation_busy", "Aguarde a conclusão da resposta antes de ramificar.")
-            thread = self._thread(gateway_id)
-            row = self.db.execute(f"""SELECT {_FORK_TURN}
-                FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
-                LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-                WHERE m.conversation_id=:conversation AND m.id=:message""",
-                {"thread": thread, "conversation": conversation, "message": message}).fetchone()
-            if not thread or row is None or not row[0]:
+            point = self._fork_point(gateway_id, conversation, message)
+            if point is None:
                 raise WebConversationError("fork_unavailable", "Esta resposta ainda não pode ser ramificada.")
-            return gateway_id, thread, row[0]
+            return gateway_id, *point
 
-    def create_fork(self, owner: str, source: str, message: str, thread: str, title: str | None = None) -> dict[str, Any]:
+    def _fork_point(self, gateway_id, conversation, message):
+        return self.db.execute("""SELECT COALESCE(m.inherited_thread_id,e.thread_id),
+                COALESCE(m.inherited_turn_id,e.turn_id)
+            FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+            LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
+            WHERE m.conversation_id=:conversation AND m.id=:message AND m.role='assistant'
+              AND m.intermediate=0 AND m.state='completed' AND i.state='done'
+              AND (m.inherited_turn_id IS NOT NULL OR (e.state='terminal' AND
+                   e.result IN ('completed','completed_silent') AND e.turn_id IS NOT NULL))
+              AND (COALESCE(m.inherited_thread_id,e.thread_id)=:thread OR EXISTS (
+                    SELECT 1 FROM web_tool_predecessors p WHERE p.gateway_id=:gateway
+                    AND p.thread_id=COALESCE(m.inherited_thread_id,e.thread_id)))""",
+            {"thread": self._thread(gateway_id), "gateway": gateway_id,
+             "conversation": conversation, "message": message}).fetchone()
+
+    def create_fork(self, owner: str, source: str, message: str, thread: str, title: str | None = None,
+                    *, files=None) -> dict[str, Any]:
         """Cria uma conversa Web com projeção própria das mensagens herdadas pelo fork Codex."""
         _validate_id(message)
         if not isinstance(thread, str) or not thread:
             raise WebConversationError("fork_unavailable", "O Codex não retornou a nova thread.")
+        with ExitStack() as cleanup:
+            result = self._create_fork(owner, source, message, thread, title, files, cleanup)
+            cleanup.pop_all()
+            return result
+
+    def _create_fork(self, owner, source, message, thread, title, files, cleanup):
+        from .outbound import copy_composition
+
         with self._write():
             owned = self._owned(owner, source)
             source_gateway = owned[-2]
@@ -615,10 +649,13 @@ class WebConversationRepository:
                 raise WebConversationError("conversation_busy", "A conversa recebeu atividade; tente ramificar novamente.")
             target = self.db.execute("""SELECT reply.sequence,prompt.sequence FROM web_messages reply
                 JOIN web_messages prompt ON prompt.inbox_id=reply.inbox_id AND prompt.role='user'
-                WHERE reply.conversation_id=? AND reply.id=? AND reply.role='assistant' AND reply.state='completed'""",
+                WHERE reply.conversation_id=? AND reply.id=? AND reply.role='assistant' AND reply.intermediate=0
+                  AND reply.state='completed'""",
                 (source, message)).fetchone()
             if target is None:
                 raise WebConversationError("fork_unavailable", "A resposta escolhida não está mais disponível.")
+            point = self._fork_point(source_gateway, source, message)
+            source_thread = point[0] if point else self._thread(source_gateway)
             new_id, now = secrets.token_urlsafe(18), time.time()
             title = _short_text(title.strip(), MAX_TITLE) if isinstance(title, str) and title.strip() else _short_text("Fork: " + owned[1], MAX_TITLE)
             gateway_id = "web:" + new_id
@@ -630,14 +667,14 @@ class WebConversationRepository:
                 VALUES (?,?,?,?,?,?,?,0,1,0,?,?,?,0,?)""",
                 (new_id, owner, gateway_id, title, _search_key(title), now, now, owned[6], owned[7], owned[8], owned[-4]))
             rows = self.db.execute(f"""SELECT m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
-                m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN},m.sequence
+                m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN},m.sequence,m.blocks,m.intermediate
                 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
                 JOIN web_messages prompt ON prompt.inbox_id=m.inbox_id AND prompt.role='user'
                 LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
                 WHERE m.conversation_id=:source AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
-                {"source": source, "reply": target[0], "prompt": target[1], "thread": self._thread(source_gateway)}).fetchall()
+                {"source": source, "reply": target[0], "prompt": target[1], "thread": source_thread}).fetchall()
             inbox_map: dict[str, str] = {}
-            for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence in rows:
+            for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence, blocks, intermediate in rows:
                 new_inbox = inbox_map.get(old_inbox)
                 if new_inbox is None:
                     new_inbox = secrets.token_urlsafe(18)
@@ -648,10 +685,14 @@ class WebConversationRepository:
                     self._copy_turn_details(old_inbox, new_inbox)
                 new_message = secrets.token_urlsafe(18)
                 self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,
-                    payload_hash,text,text_search,state,failure_code,created_at,updated_at,inherited_thread_id,inherited_turn_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    payload_hash,text,text_search,state,failure_code,created_at,updated_at,inherited_thread_id,inherited_turn_id,
+                    blocks,intermediate)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (new_id, sequence, new_message, new_inbox, role, client_id, payload_hash,
-                     text, search, state, failure, created, updated, thread if turn_id else None, turn_id))
+                     text, search, state, failure, created, updated, thread if turn_id else None, turn_id,
+                     blocks, intermediate))
+                if blocks is not None:
+                    copy_composition(self, files, cleanup, owner, source, new_id, new_message, blocks, now)
             for sequence, text, created in self.db.execute("""SELECT sequence,text,created_at FROM web_model_changes
                     WHERE conversation_id=? AND sequence<=? ORDER BY sequence""", (source, target[0])).fetchall():
                 self.db.execute("INSERT INTO web_model_changes VALUES (?,?,?,?,?)",
@@ -783,8 +824,14 @@ class WebConversationRepository:
         return self._project_message(row, activity_before)
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
-        message = _public_message(row[:-6])
-        voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated = row[-6:]
+        message = _public_message(row[:-9])
+        voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated, blocks, intermediate, media_final = row[-9:]
+        if media_final:
+            message["media_final_id"] = media_final
+        if intermediate:
+            message["intermediate"] = True
+        if blocks is not None:
+            message["blocks"] = json.loads(blocks)
         context = json.loads(turn_context) if message["role"] == "user" else {}
         if not isinstance(context, dict):
             context = {}
@@ -806,7 +853,7 @@ class WebConversationRepository:
             if plan is not None or files:
                 message["turn_details"] = {"plan": json.loads(plan) if plan is not None else None, "files": files}
             message["updated_at"] = max(message["updated_at"], details_updated)
-        if message["role"] == "user" or voice_state == "ready":
+        if message["role"] == "user" or voice_state == "ready" or blocks is not None:
             attachments = self.attachments.for_message(message["id"])
             if attachments:
                 message["attachments"] = attachments
@@ -1206,7 +1253,8 @@ class WebConversationRepository:
                 (gateway_id, generation, thread, used, window, percent))
             return True
 
-    def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "") -> None:
+    def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "",
+               media_final: bool = False) -> None:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""
         if state not in {"completed", "failed", "uncertain"}:
             raise ValueError("Estado de projeção Web inválido.")
@@ -1221,11 +1269,17 @@ class WebConversationRepository:
             return
         if cancelled or generation != submitted_generation:
             state, failure_code = "failed", "cancelled"
-        if state == "completed" and not text.strip():
+        if state == "completed" and media_final and previous not in {"completed", "failed"}:
+            published = self.db.execute("""UPDATE web_messages SET intermediate=0,updated_at=? WHERE id=(
+                SELECT id FROM web_messages WHERE inbox_id=? AND intermediate=1 ORDER BY sequence DESC LIMIT 1)""",
+                (time.time(), inbox)).rowcount
+            if not published:
+                state, failure_code = "failed", "empty_result"
+        elif state == "completed" and not text.strip():
             state, failure_code = "failed", "empty_result"
         if previous not in {"completed", "failed"}:
             now = time.time()
-            if state == "completed":
+            if state == "completed" and not media_final:
                 public_text = text if len(text) <= MAX_REPLY else text[: MAX_REPLY - 1] + "…"
                 self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at,voice_state)
                     VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?)""",

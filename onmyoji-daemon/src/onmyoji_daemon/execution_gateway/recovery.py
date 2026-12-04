@@ -241,7 +241,8 @@ class ExecutionRecovery:
                     item_id = current[5] or final_item.get("id") or "recovered-final"
                     if current[7] == "web":
                         web_answer = final if status == "completed" and not current[6] and current[3] == self._generation(conversation) else None
-                        self.store.save_terminal_output(execution, status, web_answer, item_id, "text", False)
+                        self.store.save_terminal_output(execution, "completed_silent" if silent else status,
+                                                        web_answer, item_id, "text", False)
                     else:
                         self.store.save_terminal_output(execution, "completed_silent" if silent else status, answer, item_id, current[4] or "text", self._conversation_settings(conversation)["delete_thoughts"])
                     terminal = True
