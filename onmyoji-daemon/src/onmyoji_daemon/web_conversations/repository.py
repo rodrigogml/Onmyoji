@@ -41,6 +41,7 @@ MAX_JS_INTEGER = 2**53 - 1
 PLAN_STATES = frozenset({"pending", "inProgress", "completed"})
 TURN_FILE_KINDS = frozenset({"added", "modified", "deleted", "renamed"})
 PUBLIC_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
+_CLIENT_CREATION_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", re.IGNORECASE)
 PRINCIPAL = re.compile(r"[a-f0-9]{64}")
 CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({
@@ -227,15 +228,17 @@ _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
     w.reasoning_summary,w.show_execution,w.service_tier"""
-_MESSAGE_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
+_MESSAGE_COLUMN_PATTERN = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
     m.voice_state,i.turn_context,
-    CASE WHEN m.role='user' AND (w.show_activity=1 OR w.reasoning_summary!='none' OR w.show_execution=1)
-      AND i.generation=(
-        SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END,
+    {activity_inbox},
     d.inbox_id,d.plan,d.updated_at,m.blocks,m.intermediate,
     CASE WHEN m.role='user' THEN (SELECT final.id FROM web_messages final
         WHERE final.inbox_id=m.inbox_id AND final.role='assistant' AND final.intermediate=0 AND final.blocks IS NOT NULL) END"""
+_MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="""CASE WHEN m.role='user'
+    AND (w.show_activity=1 OR w.reasoning_summary!='none' OR w.show_execution=1)
+    AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END""")
+_EXPORT_MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="CASE WHEN m.role='user' THEN i.id END")
 _MESSAGE_FROM = """FROM web_messages m
     JOIN web_conversations w ON w.id=m.conversation_id
     JOIN inbox_items i ON i.id=m.inbox_id
@@ -244,8 +247,6 @@ _MESSAGE_FROM = """FROM web_messages m
     LEFT JOIN web_turn_details d ON m.role='user' AND d.inbox_id=i.id AND d.execution_id IS i.execution_id"""
 _MODEL_CHANGE_COLUMNS = """id,sequence,'model_change',text,'completed',NULL,NULL,created_at,created_at,
     NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL,NULL,0,NULL"""
-_HISTORY_QUERY = f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=?
-    UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
 _FORK_TURN = """CASE WHEN m.role='assistant' AND m.intermediate=0 AND m.state='completed' AND i.state='done' THEN
     CASE WHEN m.inherited_thread_id=:thread THEN m.inherited_turn_id
         WHEN e.thread_id=:thread AND e.state='terminal' AND e.result IN ('completed','completed_silent') THEN e.turn_id END END"""
@@ -605,7 +606,8 @@ class WebConversationRepository:
 
     def create(self, owner: str, title: str | None, *,
                defaults: tuple[str, str] | tuple[str, str, str] | None = None,
-               show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False) -> dict[str, Any]:
+               show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False,
+               client_creation_id: str | None = None) -> dict[str, Any]:
         _validate_owner(owner)
         auto_title = title is None
         if title is None:
@@ -613,9 +615,21 @@ class WebConversationRepository:
         else:
             _validate_text(title, MAX_TITLE, "Título")
             title = title.strip()
-        identifier, now = secrets.token_urlsafe(18), time.time()
+        if client_creation_id is None:
+            identifier = secrets.token_urlsafe(18)
+        else:
+            if not isinstance(client_creation_id, str) or _CLIENT_CREATION_ID.fullmatch(client_creation_id) is None:
+                raise WebConversationError("invalid_request", "Identificador de criação inválido.")
+            key = f"onmyoji.web.create.v1:{owner}:{client_creation_id.lower()}"
+            identifier = base64.urlsafe_b64encode(hashlib.sha256(key.encode("ascii")).digest()[:18]).decode("ascii")
+        now = time.time()
         gateway_id = "web:" + identifier
         with self._write():
+            if client_creation_id is not None and self.db.execute(
+                "SELECT 1 FROM conversations WHERE chat_id=?", (gateway_id,)
+            ).fetchone():
+                # A linha do Gateway continua identificando uma conversa excluída.
+                return self._conversation(self._owned(owner, identifier))
             model, effort, speed = (*defaults, "")[:3] if defaults is not None else (None, None, None)
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort,initial_service_tier)
                 VALUES (?,0,?,?,?,?)""", (gateway_id, now, model, effort, speed))
@@ -846,8 +860,10 @@ class WebConversationRepository:
                 current.update(values, revision=revision + 1)
         return current
 
-    def _message(self, conversation: str, message: str, activity_before: int | None = None) -> dict[str, Any]:
-        row = self.db.execute(f"SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
+    def _message(self, conversation: str, message: str, activity_before: int | None = None, *,
+                 export_activity: bool = False) -> dict[str, Any]:
+        columns = _EXPORT_MESSAGE_COLUMNS if export_activity else _MESSAGE_COLUMNS
+        row = self.db.execute(f"SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
         if row is None:
             row = self.db.execute(f"SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=? AND id=?",
                                   (conversation, message)).fetchone()
@@ -912,13 +928,14 @@ class WebConversationRepository:
             message["activity"] = list(reversed(comments))
             message["updated_at"] = max(message["updated_at"], comments[0]["updated_at"])
 
-    def message(self, owner: str, conversation: str, message: str, *, activity_before: int | None = None) -> dict[str, Any]:
+    def message(self, owner: str, conversation: str, message: str, *, activity_before: int | None = None,
+                export_activity: bool = False) -> dict[str, Any]:
         _validate_id(message)
         if activity_before is not None and (type(activity_before) is not int or not 1 <= activity_before <= MAX_CURSOR):
             raise WebConversationError("invalid_request", "Cursor de comentários inválido.")
         with self.store.lock:
             self._owned(owner, conversation)
-            return self._message(conversation, message, activity_before)
+            return self._message(conversation, message, activity_before, export_activity=export_activity)
 
     def turn_file(self, owner: str, conversation: str, message: str, file_id: str) -> dict[str, Any]:
         """Entrega o diff sob demanda usando o mesmo vínculo público da mensagem."""
@@ -946,8 +963,9 @@ class WebConversationRepository:
             WHERE u.gateway_id=? AND u.generation=?""", (gateway_id, generation)).fetchone()
         return dict(zip(("used_tokens", "context_window", "percent_used"), row)) if row is not None else None
 
-    def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int) -> dict[str, Any]:
-        """Entrega uma janela crescente. Os marcadores indicam mensagens fora de uma janela não vazia."""
+    def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int,
+                export_activity: bool = False) -> dict[str, Any]:
+        """Entrega uma janela crescente. A exportação inclui a atividade pública já registrada."""
         if before is not None and (after is not None or before == 0):
             raise WebConversationError("invalid_request", "Cursor de histórico inválido.")
         position = before if before is not None else after
@@ -959,10 +977,13 @@ class WebConversationRepository:
             boundary, parameters = "WHERE sequence<?", (before,)
         else:
             boundary, parameters = "", ()
+        columns = _EXPORT_MESSAGE_COLUMNS if export_activity else _MESSAGE_COLUMNS
+        history_query = f"""SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=?
+            UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
         with self.store.lock:
             owned = self._owned(owner, conversation)
             context_usage = self._context_usage(owned[-2], owned[-1])
-            cursor = self.db.execute(f"""SELECT * FROM ({_HISTORY_QUERY})
+            cursor = self.db.execute(f"""SELECT * FROM ({history_query})
                 {boundary} ORDER BY sequence {order} LIMIT ?""", (conversation, conversation, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
             for row in cursor:
@@ -977,11 +998,11 @@ class WebConversationRepository:
             has_newer = False
             if messages:
                 first, last = messages[0]["sequence"], messages[-1]["sequence"]
-                if self.db.execute(f"SELECT 1 FROM ({_HISTORY_QUERY}) WHERE sequence<? LIMIT 1",
+                if self.db.execute(f"SELECT 1 FROM ({history_query}) WHERE sequence<? LIMIT 1",
                                    (conversation, conversation, first)).fetchone():
                     previous = first
                 if position is not None:
-                    has_newer = self.db.execute(f"SELECT 1 FROM ({_HISTORY_QUERY}) WHERE sequence>? LIMIT 1",
+                    has_newer = self.db.execute(f"SELECT 1 FROM ({history_query}) WHERE sequence>? LIMIT 1",
                                                 (conversation, conversation, last)).fetchone() is not None
         return {"conversation": self._conversation(owned), "messages": messages, "context_usage": context_usage,
                 "next_cursor": messages[-1]["sequence"] if messages else after or 0,
@@ -999,7 +1020,8 @@ class WebConversationRepository:
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
                attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
-               skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None) -> dict[str, Any]:
+               skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
+               suggest_title: bool = False) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
         from .skills import validate_skill_ids
@@ -1089,14 +1111,62 @@ class WebConversationRepository:
             self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at,voice_state)
                 VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now, "requested" if reply_mode == "audio" else None))
             self.attachments.attach(identifier, identifiers)
-            if auto_title:
-                first_line = next(line for line in text.splitlines() if line.strip()) if text else self.attachments.for_message(identifier)[0]["name"]
+            if auto_title and not self.db.execute(
+                "SELECT 1 FROM web_messages WHERE conversation_id=? AND role='user' AND id<>? LIMIT 1",
+                (conversation, identifier),
+            ).fetchone():
+                attachments = self.attachments.for_message(identifier) if not text else []
+                if text:
+                    first_line = next(line for line in text.splitlines() if line.strip())
+                else:
+                    initial = attachments[0]
+                    first_line = "Mensagem de áudio" if initial["media_type"].startswith("audio/") else initial["name"]
                 title = _short_text(first_line, MAX_AUTO_TITLE)
-                self.db.execute("""UPDATE web_conversations SET title=?,title_search=?,updated_at=?,auto_title=0,revision=revision+1
-                    WHERE id=?""", (title, _search_key(title), now, conversation))
+                self.db.execute("""UPDATE web_conversations SET title=?,title_search=?,updated_at=?,auto_title=?,revision=revision+1
+                    WHERE id=?""", (title, _search_key(title), now, suggest_title, conversation))
             else:
                 self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, identifier)
+
+    def next_automatic_title(self, *, audio_inbox: str | None = None) -> tuple[str, str, str] | None:
+        """Obtém o texto ou os nomes dos documentos do primeiro pedido, sem abrir anexos."""
+        if audio_inbox is None:
+            ready = """(m.text<>'' OR i.state IN ('done','failed','cancelled','uncertain','uncertain_legacy')
+                OR NOT EXISTS(SELECT 1 FROM web_attachments a WHERE a.message_id=m.id AND a.media_type LIKE 'audio/%'))"""
+            parameters = ()
+        else:
+            ready = "m.inbox_id=? AND m.text=''"
+            parameters = (audio_inbox,)
+        with self.store.lock:
+            row = self.db.execute(f"""SELECT c.id,m.id,m.text FROM web_conversations c
+                JOIN web_messages m ON m.conversation_id=c.id AND m.sequence=(
+                    SELECT MIN(first.sequence) FROM web_messages first WHERE first.conversation_id=c.id AND first.role='user'
+                )
+                JOIN inbox_items i ON i.id=m.inbox_id
+                WHERE c.auto_title=1 AND {ready} ORDER BY c.created_at,c.id LIMIT 1""", parameters).fetchone()
+            if row is None:
+                return None
+            conversation, message, text = row
+            if not text:
+                documents = [entry["name"] for entry in self.attachments.for_message(message)
+                             if not entry["media_type"].startswith("audio/")]
+                if documents:
+                    text = "Arquivos anexados: " + ", ".join(documents)
+            return conversation, message, text
+
+    def finish_automatic_title(self, conversation: str, message: str, title: str | None) -> bool:
+        """Consome a sugestão sem sobrescrever renomeações nem movimentar o catálogo."""
+        with self._write():
+            current = self.db.execute("""SELECT title FROM web_conversations WHERE id=? AND auto_title=1
+                AND ?=(SELECT id FROM web_messages WHERE conversation_id=? AND role='user' ORDER BY sequence LIMIT 1)""",
+                (conversation, message, conversation)).fetchone()
+            if current is None:
+                return False
+            previous, = current
+            effective = title or previous
+            self.db.execute("""UPDATE web_conversations SET title=?,title_search=?,auto_title=0,revision=revision+?
+                WHERE id=?""", (effective, _search_key(effective), effective != previous, conversation))
+            return True
 
     def enqueue_goal(self, owner: str, conversation: str, request: dict, resolve_options, *, limit: int) -> None:
         """Admite a ação de meta na mesma fila da conversa Web e captura suas preferências."""

@@ -1,6 +1,7 @@
 import { bindCodeCopy, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatNavigation } from './chat-navigation.js';
+import { bindConversationExport, readDemoConversationForExport } from './chat-export.js';
 import { notifyChat } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindThreadContextMenu } from './chat-menu.js';
 
@@ -26,7 +27,6 @@ export function initializeChat(chat) {
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
     const restoreArchived = chat.querySelector('[data-chat-restore-archived]');
-    const demoEmpty = chat.querySelector('[data-chat-demo-empty]');
     const create = chat.querySelector('[data-chat-new]');
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
@@ -48,7 +48,10 @@ export function initializeChat(chat) {
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+    const newDraft = () => ({ text: '', files: [], voice: false });
     let active = null;
+    let unassignedDraft = newDraft();
+    const currentDraft = () => active?.draft ?? unassignedDraft;
     let nextThread = 0;
     let nextFile = 0;
     let dragDepth = 0;
@@ -72,12 +75,11 @@ export function initializeChat(chat) {
         status.textContent = message;
     }
 
-    function registerThread(control, history, files, isNew = false) {
+    function registerThread(control, history, files, draft = newDraft()) {
         const row = control.closest('[data-chat-item]');
         if (!row || !history || !files) return null;
         const thread = {
-            control, row, history, files, isNew,
-            draft: { text: '', files: [], voice: false },
+            control, row, history, files, draft,
             scroll: 0,
         };
         row.querySelector('[data-chat-thread-menu-toggle]').setAttribute('aria-label', `Opções de ${threadTitle(thread)}`);
@@ -191,19 +193,12 @@ export function initializeChat(chat) {
     }
 
     function renderDraft() {
-        if (!active) {
-            input.value = '';
-            voicePreview.hidden = true;
-            draftFiles.replaceChildren();
-            draftFiles.hidden = true;
-            resizeComposer();
-            return;
-        }
-        input.value = active.draft.text;
-        voicePreview.hidden = !active.draft.voice;
-        voice.setAttribute('aria-pressed', String(active.draft.voice));
+        const draft = currentDraft();
+        input.value = draft.text;
+        voicePreview.hidden = !draft.voice;
+        voice.setAttribute('aria-pressed', String(draft.voice));
         const chips = document.createDocumentFragment();
-        for (const file of active.draft.files) {
+        for (const file of draft.files) {
             const chip = clone('draft');
             if (!chip) break;
             putText(chip, '[data-chat-draft-name]', file.name);
@@ -215,7 +210,7 @@ export function initializeChat(chat) {
             chips.append(chip);
         }
         draftFiles.replaceChildren(chips);
-        draftFiles.hidden = active.draft.files.length === 0;
+        draftFiles.hidden = draft.files.length === 0;
         resizeComposer();
     }
 
@@ -234,6 +229,7 @@ export function initializeChat(chat) {
             active.scroll = timeline.scrollTop;
         }
         active = thread;
+        chat.toggleAttribute('data-chat-has-conversation', Boolean(thread));
         syncThreadSelection();
         if (thread) selections.set(Boolean(thread.archived), thread);
         for (const choice of threads.values()) {
@@ -242,23 +238,26 @@ export function initializeChat(chat) {
             choice.history.inert = !selected;
         }
         title.textContent = thread ? threadTitle(thread) : 'Conversas';
-        demoEmpty.hidden = Boolean(thread);
-        demoEmpty.textContent = archivedCatalogue ? 'Selecione uma conversa arquivada.' : 'Crie uma conversa para começar.';
-        composer.hidden = !thread || Boolean(thread.archived);
+        composer.hidden = Boolean(thread?.archived);
         restoreArchived.hidden = !thread?.archived;
         conversationMenu.disabled = !thread;
         archiveAction.hidden = Boolean(thread?.archived);
         restoreAction.hidden = !thread?.archived;
         syncRegions();
         renderDraft();
-        if (navigate && thread) {
+        if (navigate) {
             showPanel('messages');
-            timeline.scrollTop = thread.scroll;
+            timeline.scrollTop = thread?.scroll ?? 0;
         }
     }
 
-    function createThread() {
-        if (archivedCatalogue) return;
+    function prepareNewConversation() {
+        changeCatalogue(false, false);
+        activate(null);
+        if (!media.matches) input.focus({ preventScroll: true });
+    }
+
+    function createThread(draft) {
         const row = clone('thread');
         const history = clone('history');
         const files = clone('files');
@@ -273,32 +272,35 @@ export function initializeChat(chat) {
         putText(control, '[data-chat-thread-title]', 'Nova conversa');
         putText(control, '[data-chat-thread-snippet]', 'Sem mensagens');
         row.querySelector('[data-chat-pin]')?.setAttribute('aria-label', 'Fixar conversa: Nova conversa');
-        const thread = registerThread(control, history, files, true);
+        const thread = registerThread(control, history, files, draft);
         if (!thread) return;
 
+        changeCatalogue(false, false);
         list.prepend(row);
         timeline.append(history);
         filesContainer.append(files);
         search.value = '';
         filterThreads();
         activate(thread);
-        if (!media.matches) input.focus({ preventScroll: true });
-        announce('Nova conversa aberta.');
+        unassignedDraft = newDraft();
+        return thread;
     }
 
     function addFiles(files) {
-        if (!active || active.archived || !files.length) return;
+        if (active?.archived || !files.length) return;
+        const draft = currentDraft();
         for (const file of files) {
-            active.draft.files.push({ id: String(++nextFile), name: file.name, size: file.size });
+            draft.files.push({ id: String(++nextFile), name: file.name, size: file.size });
         }
         renderDraft();
         announce(files.length === 1 ? 'Arquivo anexado ao rascunho.' : `${files.length} arquivos anexados ao rascunho.`);
     }
 
     function removeFile(button) {
-        const index = active.draft.files.findIndex((file) => file.id === button.dataset.chatRemoveFile);
+        const files = currentDraft().files;
+        const index = files.findIndex((file) => file.id === button.dataset.chatRemoveFile);
         if (index === -1) return;
-        active.draft.files.splice(index, 1);
+        files.splice(index, 1);
         renderDraft();
         const buttons = draftFiles.querySelectorAll('[data-chat-remove-file]');
         (buttons[Math.min(index, buttons.length - 1)] ?? attach).focus({ preventScroll: true });
@@ -306,8 +308,8 @@ export function initializeChat(chat) {
     }
 
     function setVoice(recording) {
-        if (!active || active.archived) return;
-        active.draft.voice = recording;
+        if (active?.archived) return;
+        currentDraft().voice = recording;
         renderDraft();
         const control = recording ? voicePreview.querySelector('[data-chat-cancel-voice]') : voice;
         control?.focus({ preventScroll: true });
@@ -341,11 +343,12 @@ export function initializeChat(chat) {
     }
 
     function sendMessage() {
+        const draft = currentDraft();
+        const text = input.value;
         let blocked = '';
-        if (!active) blocked = 'Selecione uma conversa para enviar uma mensagem.';
-        else if (active.archived) blocked = 'Conversa arquivada. Restaure para enviar mensagens.';
-        else if (active.draft.voice) blocked = 'Conclua ou descarte a gravação antes de enviar.';
-        else if (!input.value.trim() && !active.draft.files.length) blocked = 'Digite uma mensagem ou anexe um arquivo.';
+        if (active?.archived) blocked = 'Conversa arquivada. Restaure para enviar mensagens.';
+        else if (draft.voice) blocked = 'Conclua ou descarte a gravação antes de enviar.';
+        else if (!text.trim() && !draft.files.length) blocked = 'Digite uma mensagem ou anexe um arquivo.';
         if (blocked) {
             notifyChat(send, { kind: 'warning', text: blocked }, { key: 'chat-send-blocked' });
             return;
@@ -356,8 +359,8 @@ export function initializeChat(chat) {
         const messageFiles = message?.querySelector('[data-chat-message-files]');
         if (!textNode || !messageFiles) return;
 
-        const draft = active.draft;
-        const text = input.value;
+        const isNew = !active;
+        if (isNew && !createThread(draft)) return;
         const now = new Date();
         renderMessageText(textNode, text, codeTemplate);
         textNode.hidden = text.trim() === '';
@@ -374,17 +377,17 @@ export function initializeChat(chat) {
         active.history.append(message);
 
         const preview = text.trim().replace(/\s+/g, ' ').slice(0, 160) || draft.files[0]?.name || 'Mensagem com anexo';
-        if (active.isNew) {
+        if (isNew) {
             putText(active.control, '[data-chat-thread-title]', [...preview].slice(0, 54).join(''));
+            active.row.querySelector('[data-chat-thread-menu-toggle]').setAttribute('aria-label', `Opções de ${threadTitle(active)}`);
             const pin = active.row.querySelector('[data-chat-pin]');
             pin?.setAttribute('aria-label', `Fixar conversa: ${threadTitle(active)}`);
             if (pin) pin.title = `${active.row.hasAttribute('data-chat-pinned') ? 'Desafixar' : 'Fixar'} conversa: ${threadTitle(active)}`;
             title.textContent = threadTitle(active);
-            active.isNew = false;
         }
         putText(active.control, '[data-chat-thread-snippet]', preview);
         active.row.parentElement?.prepend(active.row);
-        active.draft = { text: '', files: [], voice: false };
+        active.draft = newDraft();
         filterThreads();
         syncFileCount();
         renderDraft();
@@ -408,15 +411,17 @@ export function initializeChat(chat) {
         return [...threads.values()].find((thread) => Boolean(thread.archived) === archivedCatalogue);
     }
 
-    function changeCatalogue(archived) {
+    function changeCatalogue(archived, navigate = true) {
         if (archivedCatalogue === archived) return;
         archivedCatalogue = archived;
         create.hidden = archived;
         search.value = '';
         filterThreads();
-        activate(preferredThread(), false);
-        showPanel('threads', false);
-        syncCatalogueMode(archived, true);
+        if (navigate) {
+            activate(preferredThread(), false);
+            showPanel('threads', false);
+        }
+        syncCatalogueMode(archived, navigate);
     }
 
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
@@ -424,7 +429,7 @@ export function initializeChat(chat) {
         apply({ action, thread }) {
             for (const [key, selected] of selections) if (selected === thread) selections.delete(key);
             if (action === 'delete') {
-                thread.draft = { text: '', files: [], voice: false };
+                thread.draft = newDraft();
                 threads.delete(thread.control.dataset.chatThread);
                 thread.row.remove();
                 thread.history.remove();
@@ -463,7 +468,9 @@ export function initializeChat(chat) {
     }
 
     restoreArchived.addEventListener('click', () => chooseLifecycle('restore'));
+    const exportConversation = bindConversationExport(chat, () => active && readDemoConversationForExport(threadTitle(active), active.history));
     const closeConversationMenu = bindConversationMenu(chat, {
+        export: exportConversation,
         files: () => setFilesOpen(true),
         rename: openRename,
         archive: () => chooseLifecycle('archive'),
@@ -497,7 +504,6 @@ export function initializeChat(chat) {
         }
         putText(renameThread.control, '[data-chat-thread-title]', name);
         renameThread.row.querySelector('[data-chat-thread-menu-toggle]').setAttribute('aria-label', `Opções de ${name}`);
-        renameThread.isNew = false;
         const pin = renameThread.row.querySelector('[data-chat-pin]');
         pin?.setAttribute('aria-label', `Fixar conversa: ${name}`);
         if (pin) pin.title = `${renameThread.row.hasAttribute('data-chat-pinned') ? 'Desafixar' : 'Fixar'} conversa: ${name}`;
@@ -518,9 +524,7 @@ export function initializeChat(chat) {
     }
     const initial = [...threads.values()].find(({ control }) => control.getAttribute('aria-current') === 'true')
         ?? threads.values().next().value;
-    if (!initial) return;
-    conversationMenu.disabled = false;
-    initial.draft.text = input.value;
+    if (initial) initial.draft.text = input.value;
     filterThreads();
     activate(initial, false);
     syncRegions();
@@ -530,18 +534,22 @@ export function initializeChat(chat) {
     else window.addEventListener('resize', syncRegions);
 
     search.addEventListener('input', filterThreads);
-    create.addEventListener('click', createThread);
+    create.addEventListener('click', prepareNewConversation);
     for (const button of chat.querySelectorAll('[data-chat-show]')) {
         button.addEventListener('click', () => showPanel(button.dataset.chatShow));
     }
     for (const button of chat.querySelectorAll('[data-chat-close-files]')) {
         button.addEventListener('click', () => setFilesOpen(false));
     }
-    regions.get('files')?.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && (desktopFilesOverlay || media.matches) && !event.defaultPrevented) {
-            event.preventDefault();
-            setFilesOpen(false);
-        }
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || !chat.isConnected
+            || !chat.getClientRects().length || document.querySelector('dialog:modal, #settings-drawer[role="dialog"]')
+            || chat.querySelector('[role="menu"]:not([hidden])')) return;
+        const filesOverlay = desktopFilesOverlay || (media.matches && chat.dataset.chatPanel === 'files');
+        if (!filesOverlay && !active) return;
+        event.preventDefault();
+        if (filesOverlay) setFilesOpen(false);
+        else prepareNewConversation();
     });
     media.addEventListener('change', () => {
         syncThreadSelection();
@@ -573,19 +581,19 @@ export function initializeChat(chat) {
         addFiles([...picker.files]);
         picker.value = '';
     });
-    voice.addEventListener('click', () => setVoice(!active?.draft.voice));
+    voice.addEventListener('click', () => setVoice(!currentDraft().voice));
     voicePreview.querySelector('[data-chat-cancel-voice]')?.addEventListener('click', () => setVoice(false));
     voicePreview.querySelector('[data-chat-add-voice]')?.addEventListener('click', () => {
-        if (!active?.draft.voice) return;
-        active.draft.voice = false;
-        active.draft.files.push({ id: String(++nextFile), name: 'Áudio de demonstração', voice: true });
+        const draft = currentDraft();
+        if (!draft.voice) return;
+        draft.voice = false;
+        draft.files.push({ id: String(++nextFile), name: 'Áudio de demonstração', voice: true });
         renderDraft();
         voice.focus({ preventScroll: true });
         announce('Áudio de demonstração anexado ao rascunho.');
     });
     input.addEventListener('input', () => {
-        if (!active) return;
-        active.draft.text = input.value;
+        currentDraft().text = input.value;
         resizeComposer();
     });
     input.addEventListener('keydown', (event) => {

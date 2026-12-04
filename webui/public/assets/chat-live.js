@@ -7,39 +7,9 @@ import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage, visibleActivityKinds } from './chat-activity.js';
 import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
+import { bindConversationExport, readConversationForExport, turnFailure } from './chat-export.js';
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
-
-const turnFailures = new Map(Object.entries({
-    credits_exhausted: ['Créditos do Codex esgotados',
-        'O workspace ficou sem créditos. Adicione créditos ao workspace para voltar a executar mensagens.'],
-    usage_limit_exceeded: ['Limite de uso do Codex atingido',
-        'O Codex bloqueou a execução pelo limite de uso do workspace. Confira os créditos e os limites antes de tentar novamente.'],
-    rate_limit_exceeded: ['Limite de requisições do Codex atingido',
-        'O Codex recebeu mais requisições do que pode aceitar agora. Aguarde um pouco antes de tentar novamente.'],
-    spend_limit_exceeded: ['Limite de gastos atingido',
-        'O Codex recusou a execução por um limite de gastos da conta ou do projeto. Confira esse limite antes de tentar novamente.'],
-    context_window_exceeded: ['Limite de contexto atingido',
-        'A conversa excedeu o contexto aceito pelo modelo. Abra uma nova conversa com um resumo do que precisa continuar.'],
-    session_budget_exceeded: ['Orçamento da sessão atingido',
-        'O Codex parou ao atingir o orçamento desta sessão. Confira os limites configurados antes de retomar.'],
-    server_overloaded: ['Codex temporariamente sobrecarregado',
-        'O Codex estava com demanda acima da sua capacidade. Aguarde um pouco e confira o histórico antes de tentar novamente.'],
-    turn_timed_out: ['Tempo limite da execução atingido',
-        'A execução foi interrompida ao atingir o tempo máximo de um turno. Confira o que foi produzido antes de retomar.'],
-    gateway_stopped: ['Execução interrompida pelo Gateway',
-        'O Gateway encerrou durante a execução. Confira o que foi concluído antes de retomar.'],
-    turn_interrupted: ['Execução interrompida',
-        'O turno parou antes de concluir. Confira o que foi produzido antes de retomar.'],
-    input_not_sent: ['Mensagem não enviada',
-        'A mensagem não chegou a iniciar uma execução. Recupere o rascunho para revisar o pedido e tentar novamente.'],
-    empty_result: ['O Codex terminou sem uma resposta',
-        'O turno foi concluído sem uma resposta para exibir. Confira o Log do Trabalho, se disponível, antes de retomar.'],
-    outcome_unknown: ['Resultado da execução incerto',
-        'O Gateway ainda não conseguiu confirmar como a execução terminou. Aguarde a verificação antes de reenviar para evitar repetir o trabalho.'],
-    turn_failed: ['A execução falhou',
-        'O histórico registrou uma falha genérica. Confira o que foi produzido antes de tentar novamente.'],
-}));
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -115,10 +85,12 @@ export function initializeChat(chat) {
     let searchTimer;
     let renameTarget;
     let active;
+    let newDraft = { draft: '', attachmentDraft: [], record: {} };
+    const composerThread = () => active ?? newDraft;
+    const closedSelection = 'closed';
     let loadingList = false;
     let connected = false;
     let loadedList = false;
-    let creating = false;
     let catalogueFailure = '';
     let selectionFailure = '';
     let desktopFilesOpen = false;
@@ -169,10 +141,11 @@ export function initializeChat(chat) {
     }
 
     function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
-        const visible = thread === active && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
+        const current = thread === composerThread();
+        const visible = current && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
         const inline = !visible || kind === 'pending';
         if (thread) thread.sendFeedback = text ? { text, source, kind, inline } : null;
-        if (thread === active) {
+        if (current) {
             showChatFeedback(composerFeedback, inline ? text : '', kind);
             notifyChat(input, text && !inline ? { text, kind } : null, { key: 'chat-send-result' });
         }
@@ -213,7 +186,7 @@ export function initializeChat(chat) {
     let extensionsLoading;
     let extensionsExpiry = 0;
     const skills = bindChatSkills(chat, {
-        input, activeThread: () => active,
+        input, activeThread: composerThread,
         async loadCatalogue() {
             if (Date.now() < extensionsExpiry) return extensionOptions;
             if (!extensionsLoading) {
@@ -386,15 +359,17 @@ export function initializeChat(chat) {
     }
 
     function syncControls() {
+        const draft = composerThread();
         const isArchived = active?.record.archived === true;
         const waitingSync = active?.record.sync_pending === true;
-        form.hidden = isArchived || (archivedCatalogue && !active);
+        chat.toggleAttribute('data-chat-has-conversation', Boolean(active));
+        form.hidden = isArchived;
         restoreArchived.hidden = !isArchived;
         restoreArchived.disabled = Boolean(active?.mutating);
         input.placeholder = waitingSync ? 'Sincronizando a conversa com o Codex…' : 'Mensagem…';
         resizeComposer();
         create.hidden = archivedCatalogue;
-        create.disabled = creating;
+        create.disabled = Boolean(newDraft.sending);
         more.disabled = loadingList;
         showChatFeedback(listFeedback, catalogueFailure, 'error');
         listRetry.hidden = !catalogueFailure;
@@ -406,9 +381,9 @@ export function initializeChat(chat) {
         voiceReplies.hidden = !active?.voiceAvailable || isArchived;
         voiceReplies.setAttribute('aria-checked', String(Boolean(active?.voiceAvailable && active.voiceRequested)));
         syncHistoryControls();
-        input.disabled = !active || isArchived;
-        input.readOnly = Boolean(active?.sending || active?.recoveringDraft);
-        send.setAttribute('aria-busy', String(Boolean(active?.sending)));
+        input.disabled = isArchived;
+        input.readOnly = Boolean(draft.sending || draft.recoveringDraft);
+        send.setAttribute('aria-busy', String(Boolean(draft.sending)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
@@ -428,7 +403,7 @@ export function initializeChat(chat) {
             region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
         }
         goals.sync(active, !regions.get('messages').inert);
-        skills.sync(active);
+        skills.sync(composerThread());
         const view = telemetrySelection?.view ?? 'files';
         const heading = view === 'changes' ? 'Alterações do turno' : view === 'context' ? 'Contexto da conversa'
             : filesFromList ? `Arquivos de ${filesFromList.thread.title}` : 'Arquivos';
@@ -598,14 +573,6 @@ export function initializeChat(chat) {
             }
             body.append(part);
         }
-    }
-
-    function turnFailure(item) {
-        if (item.role !== 'user' || item.failure_code === 'cancelled') return null;
-        if (item.state === 'uncertain') return turnFailures.get('outcome_unknown');
-        if (item.state === 'interrupted') return turnFailures.get(item.failure_code) ?? turnFailures.get('turn_interrupted');
-        if (item.state === 'failed') return turnFailures.get(item.failure_code) ?? turnFailures.get('turn_failed');
-        return null;
     }
 
     function renderTurnError(entry, item, failure) {
@@ -1106,15 +1073,18 @@ export function initializeChat(chat) {
     async function restoreThread(requestNumber) {
         const key = selectionKey();
         const selectedId = readStorage(key);
+        const drafting = () => readStorage(key) === closedSelection || newDraft.sending || newDraft.draft
+            || newDraft.attachmentDraft.length || attachments.recorder.active(newDraft);
+        if (drafting()) return;
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
             try {
                 const page = await request(`${conversationEndpoint(selectedId)}/messages?limit=${historyPageSize}`);
-                if (active || requestNumber !== catalogueRequest) return;
+                if (active || requestNumber !== catalogueRequest || drafting()) return;
                 selected = register(page.conversation);
                 selected.prefetched = page;
             } catch (error) {
-                if (active || requestNumber !== catalogueRequest) return;
+                if (active || requestNumber !== catalogueRequest || drafting()) return;
                 if (error.status !== 404) {
                     selectionFailure = connectionMessage(error);
                     return;
@@ -1130,31 +1100,30 @@ export function initializeChat(chat) {
         }
         selected ??= conversations.get(catalogueIds.values().next().value);
         if (selected) rememberThread(selected, false);
-        else {
-            renderHistory();
-            showPanel('threads', false);
-        }
+        else renderHistory();
     }
 
     function clearSelection() {
         saveAnchor();
         if (active) clearHistoryWindow(active);
         active = undefined;
-        if (telemetrySelection) desktopFilesOpen = false;
+        desktopFilesOpen = false;
+        filesFromList = undefined;
         telemetrySelection = undefined;
         selectionFailure = '';
         syncThreadSelection();
         title.textContent = 'Conversas';
-        input.value = '';
-        attachments.renderDraft();
-        showChatFeedback(composerFeedback);
+        input.value = newDraft.draft;
+        attachments.renderDraft(newDraft);
+        const notice = newDraft.sendFeedback;
+        showChatFeedback(composerFeedback, notice?.inline ? notice.text : '', notice?.kind);
         notifyChat(send, null, { key: 'chat-send-blocked' });
         notifyChat(input, null, { key: 'chat-send-result' });
         syncControls();
         renderHistory();
     }
 
-    function changeCatalogue(archived) {
+    function changeCatalogue(archived, showList = true) {
         if (archivedCatalogue === archived) return;
         archivedCatalogue = archived;
         writeStorage('onmyoji.chat.catalogue', archived ? 'archived' : null);
@@ -1168,7 +1137,7 @@ export function initializeChat(chat) {
         listEmpty.hidden = false;
         listEmpty.textContent = 'Carregando conversas…';
         clearSelection();
-        showPanel('threads', false);
+        if (showList) showPanel('threads', false);
         syncCatalogueMode(archived, true);
         renderCatalogue();
         catalogue.scrollTop = 0;
@@ -1218,10 +1187,7 @@ export function initializeChat(chat) {
             catalogueReconnectAt = reconnectable
                 ? Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, catalogueFailures)))
                 : Infinity;
-            if (!loadedList) {
-                listEmpty.hidden = true;
-                showPanel('threads', false);
-            }
+            if (!loadedList) listEmpty.hidden = true;
             catalogueFailure = connectionMessage(error);
         } finally {
             if (requestNumber === catalogueRequest) {
@@ -1232,27 +1198,36 @@ export function initializeChat(chat) {
         }
     }
 
-    async function createConversation() {
-        if (archivedCatalogue || creating) return;
-        creating = true;
-        syncControls();
-        try {
-            const { conversation } = await request('/api/conversations', {});
-            const thread = register(conversation);
-            if (archivedCatalogue) return;
-            search.value = '';
+    function openDraft() {
+        closeConversationMenu();
+        writeStorage(selectionKey(), closedSelection);
+        clearSelection();
+        showPanel('messages', false);
+        input.focus({ preventScroll: true });
+    }
+
+    async function createConversation(draft) {
+        draft.creationId ??= newMessageId();
+        const { conversation } = await request('/api/conversations', { client_creation_id: draft.creationId });
+        const thread = register(conversation);
+        const shouldOpen = composerThread() === draft || active === thread;
+        thread.draft = draft.draft;
+        thread.attachmentDraft = draft.attachmentDraft;
+        thread.skillDraft = draft.skillDraft;
+        thread.sending = true;
+        newDraft = { draft: '', attachmentDraft: [], record: {} };
+        if (shouldOpen && archivedCatalogue) changeCatalogue(false, false);
+        if (!archivedCatalogue) {
             if (catalogueQuery) catalogueIds = new Set();
+            search.value = '';
             catalogueIds.add(thread.id);
             renderCatalogue();
+        }
+        if (shouldOpen) {
             rememberThread(thread, true);
             input.focus({ preventScroll: true });
-            void loadConversations({ preserve: true });
-        } catch (error) {
-            catalogueFailure = 'Criação sem confirmação. Atualize a lista de conversas.';
-        } finally {
-            creating = false;
-            syncControls();
         }
+        return thread;
     }
 
     function syncForkFeedback(thread, entry, message) {
@@ -1531,7 +1506,7 @@ export function initializeChat(chat) {
 
     function forgetAttempt(thread) {
         thread.attempt = null;
-        writeStorage(attemptKey(thread), null);
+        if (thread.id) writeStorage(attemptKey(thread), null);
     }
 
     function reconcileAttempt(thread) {
@@ -1596,20 +1571,20 @@ export function initializeChat(chat) {
     }
 
     function sendBlockReason(thread, text) {
-        if (!thread || thread.deleted) return 'Selecione uma conversa para enviar uma mensagem.';
+        if (thread.deleted) return 'Esta conversa não está mais disponível.';
         if (thread.record.archived) return 'Conversa arquivada. Restaure para enviar mensagens.';
         if (thread.record.sync_pending) return 'A conversa ainda está sincronizando com o Codex. Tente novamente em instantes.';
         if (attachments.recorder.active(thread)) return 'Conclua ou descarte a gravação antes de enviar.';
-        if (!thread.loaded) return null;
+        if (thread.id && !thread.loaded) return null;
         if (!text && !thread.attachmentDraft.length) return 'Digite uma mensagem ou anexe um arquivo.';
         return '';
     }
 
     async function submitMessage(event) {
         event.preventDefault();
-        const thread = active;
-        if (thread?.sending || thread?.recoveringDraft) return;
-        if (goals.command(thread, input.value)) return;
+        let thread = composerThread();
+        if (thread.sending || thread.recoveringDraft) return;
+        if (goals.command(active, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
         if (blocked === null) {
@@ -1622,6 +1597,23 @@ export function initializeChat(chat) {
         }
         notifyChat(send, null, { key: 'chat-send-blocked' });
         const skillIds = skills.selection(thread);
+        if (!thread.id) {
+            thread.draft = input.value;
+            thread.sending = true;
+            writeStorage(selectionKey(), closedSelection);
+            setSendFeedback(thread, 'Criando conversa…', 'send', 'pending');
+            syncControls();
+            try {
+                thread = await createConversation(thread);
+            } catch (error) {
+                thread.sending = false;
+                const message = error.status === 401 || error.status === 403 ? connectionMessage(error)
+                    : 'Não foi possível confirmar a criação da conversa. Tente enviar novamente.';
+                setSendFeedback(thread, message, 'send', 'error');
+                syncControls();
+                return;
+            }
+        }
         const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
         let sent = false;
         thread.sending = true;
@@ -1710,7 +1702,7 @@ export function initializeChat(chat) {
         more.hidden = true;
         searchTimer = setTimeout(() => { void loadConversations(); }, 260);
     });
-    create.addEventListener('click', createConversation);
+    create.addEventListener('click', openDraft);
     more.addEventListener('click', () => { void loadConversations({ append: true }); });
     older.addEventListener('click', () => { void loadAdjacent('older'); });
     newer.addEventListener('click', () => { void loadAdjacent('newer'); });
@@ -1780,6 +1772,13 @@ export function initializeChat(chat) {
             setFilesOpen(false);
         }
     });
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || !active
+            || !chat.isConnected || !chat.getClientRects().length || document.querySelector('dialog:modal, #settings-drawer[role="dialog"]')) return;
+        event.preventDefault();
+        if ((desktopFilesOpen && chat.clientWidth <= 1060) || chat.dataset.chatPanel === 'files') setFilesOpen(false);
+        else openDraft();
+    });
     catalogue.addEventListener('click', (event) => {
         const pin = event.target.closest('[data-chat-live-pin]');
         if (pin) { void togglePin(conversations.get(pin.dataset.chatLivePin)); return; }
@@ -1793,14 +1792,14 @@ export function initializeChat(chat) {
     });
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
     const attachments = bindChatAttachments(chat, {
-        getThread: () => active,
+        getThread: composerThread,
         controlsChanged: syncControls,
         request,
         newId: newMessageId,
         draftChanged(thread) {
             forgetAttempt(thread);
             if (thread.sendFeedback?.source === 'attachments') setSendFeedback(thread);
-            if (thread === active) syncControls();
+            if (thread === composerThread()) syncControls();
         },
         draftFeedback: (thread, message, kind = 'error') => setSendFeedback(thread, message, 'attachments', kind),
     });
@@ -1809,7 +1808,9 @@ export function initializeChat(chat) {
         if (!thread || thread.deleted || thread.mutating || thread.sending || thread.recoveringDraft) return;
         openLifecycle(action, thread, thread.title, thread.record.revision);
     }
+    const exportConversation = bindConversationExport(chat, () => active && readConversationForExport(endpoint(active), request));
     const closeConversationMenu = bindConversationMenu(chat, {
+        export: exportConversation,
         rename: openRename,
         files: () => setFilesOpen(true),
         model: () => { if (active && !active.mutating) openModel(active); },
@@ -1852,10 +1853,10 @@ export function initializeChat(chat) {
     });
     renameForm.addEventListener('submit', saveTitle);
     input.addEventListener('input', () => {
-        if (!active) return;
-        active.draft = input.value;
-        if (active.attempt && input.value.trim() !== active.attempt.text) forgetAttempt(active);
-        skills.update(active);
+        const draft = composerThread();
+        draft.draft = input.value;
+        if (draft.attempt && input.value.trim() !== draft.attempt.text) forgetAttempt(draft);
+        skills.update(draft);
         syncControls();
     });
     input.addEventListener('keydown', (event) => {
@@ -1908,6 +1909,7 @@ export function initializeChat(chat) {
     });
     setInterval(refreshVisibleHistory, 2200);
     syncCatalogueMode(archivedCatalogue);
+    syncControls();
     showPanel(chat.dataset.chatPanel, false);
     void loadConversations();
 }

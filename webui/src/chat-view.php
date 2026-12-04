@@ -36,6 +36,7 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
         <div class="chat-conversation-actions" id="chat-conversation-actions" data-chat-menu role="menu" aria-label="Opções da conversa" hidden>
             <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="rename" data-chat-rename aria-haspopup="dialog"><?= $chatIcon('edit') ?><span>Renomear</span></button>
             <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="files" aria-controls="chat-details"><?= $chatIcon('files') ?><span>Arquivos da conversa</span></button>
+            <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="export" data-chat-export><?= $chatIcon('download') ?><span>Exportar conversa em Markdown</span></button>
             <?php if ($live) : ?>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Personalizar conversa</span></button>
                 <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('chat') ?><span>Mostrar comentários do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
@@ -131,7 +132,7 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
 <?php };
 
 if ($chatLive ?? false) : ?>
-<div class="chat-app" data-chat data-chat-live data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
+<div class="chat-app" data-chat data-chat-live data-chat-agent="<?= $escape($brandName) ?>" data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
@@ -503,7 +504,7 @@ $renderFileCard = static function (array $file, bool $disclosure = false) use ($
 
 $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" width="34" height="34"><?php };
 ?>
-<div class="chat-app" data-chat data-chat-panel="messages">
+<div class="chat-app" data-chat data-chat-agent="<?= $escape($brandName) ?>" data-chat-panel="messages" data-chat-has-conversation>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
@@ -542,7 +543,6 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         </header>
 
         <div class="chat-timeline" data-chat-timeline tabindex="0" role="region" aria-label="Histórico de mensagens">
-            <p class="chat-empty chat-demo-empty" data-chat-demo-empty hidden></p>
             <?php foreach ($threads as $id => $thread) : ?>
                 <div class="chat-history" data-chat-history="<?= $escape($id) ?>"<?= $id === $initialThread ? '' : ' hidden' ?>>
                     <div class="chat-date"><span><?= ($thread['yesterday'] ?? false) ? 'Ontem' : 'Hoje' ?></span></div>

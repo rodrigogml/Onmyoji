@@ -83,7 +83,8 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     async function primeCapabilities(thread) {
         const state = directory(thread);
         if (!state.limits && !state.capabilitiesRequest) {
-            state.capabilitiesRequest = request(`${attachmentPath(thread)}?limit=1`)
+            const path = thread.id ? `${attachmentPath(thread)}?limit=1` : '/api/conversations/options?attachments=1';
+            state.capabilitiesRequest = request(path)
                 .then((page) => { if (!thread.deleted) applyCapabilities(thread, page); })
                 .finally(() => { delete state.capabilitiesRequest; });
         }

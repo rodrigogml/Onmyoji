@@ -58,6 +58,8 @@ Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda l
 
 ## Acompanhar uma resposta em Conversas
 
+No menu da conversa, **Exportar conversa** baixa o histórico em Markdown. O arquivo reúne as falas com os respectivos remetentes, os comentários e resumos de raciocínio registrados, o Log do Trabalho, as falhas e as mudanças de configuração. Planos, nomes dos anexos e resumos das alterações de arquivos também entram na exportação quando disponíveis.
+
 Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, independentemente da opção de mostrar comentários.
 
 Use o resumo de arquivos da resposta para abrir **Alterações**. Selecione um arquivo para consultar as linhas incluídas e removidas. A lista cobre as alterações registradas pelo Codex naquele turno. A interface indica quando a comparação está parcial ou indisponível.
@@ -65,6 +67,8 @@ Use o resumo de arquivos da resposta para abrir **Alterações**. Selecione um a
 O indicador **Contexto** no cabeçalho mostra a última medição da conversa aberta. Quando o Codex informa a capacidade do modelo, o indicador mostra também o limite e a ocupação. A medição pode diminuir após uma compactação. Uma conversa nova ou ramificada começa a mostrar o uso assim que recebe sua própria medição.
 
 ## Usar skills e metas em Conversas
+
+Pressione **Esc** para fechar a conversa e voltar ao compositor. **Nova conversa** também abre o compositor sem criar um cartão. O primeiro envio de texto, arquivo ou áudio cria a conversa. O Codex sugere um título curto em paralelo à execução, usando o modelo mais leve disponível. O título provisório já permite identificar a conversa e pode ser renomeado manualmente.
 
 O campo de mensagem ocupa toda a largura interna do compositor. A linha abaixo reúne as ferramentas à esquerda e o botão **Enviar** à direita, dentro do mesmo componente.
 
@@ -128,6 +132,8 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 5. **Diálogos de confirmação.** Compare os dados apresentados antes da confirmação, a ação que recebe o foco inicial e o retorno do foco ao fechar.
 
 ## Menu lateral
+
+No desktop, arraste a alça na borda direita do menu ou da lista de conversas para ajustar sua largura. Com a alça em foco, use as setas esquerda e direita ou as teclas **Início** e **Fim**. Quando há espaço, o painel pode chegar ao dobro da largura padrão. O navegador lembra as duas larguras separadamente. O menu principal e **Configurações** compartilham a mesma largura.
 
 O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do Shikigami como título. A área dos links rola enquanto **Configurações** e **Sair deste dispositivo** ficam no rodapé.
 

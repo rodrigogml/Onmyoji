@@ -111,9 +111,18 @@ def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeyp
             assert request(browser, url, "/api/conversations", {"title": "Conversa HTTP"})[0] == 403
             assert request(browser, url, "/api/conversations", {}, csrf=csrf,
                            headers={"Origin": "http://outro.exemplo"})[0] == 403
-            status, response = request(browser, url, "/api/conversations", {"title": "Conversa HTTP"}, csrf=csrf)
+            attachment_options_path = "/api/conversations/options?attachments=1"
+            assert request(guest, url, attachment_options_path)[0] == 401
+            status, attachment_options = request(browser, url, attachment_options_path)
+            assert status == 200 and set(attachment_options) == {"limits", "voice_replies"}
+            assert request(browser, url, "/api/conversations", {"client_creation_id": "invalid"}, csrf=csrf)[0] == 400
+            creation = {"title": "Conversa HTTP", "client_creation_id": str(uuid4())}
+            status, response = request(browser, url, "/api/conversations", creation, csrf=csrf)
             assert status == 201
+            assert request(browser, url, "/api/conversations", creation, csrf=csrf) == (201, response)
             conversation = response["conversation"]["id"]
+            status, attachments = request(browser, url, f"/api/conversations/{conversation}/attachments")
+            assert status == 200 and {key: attachments[key] for key in attachment_options} == attachment_options
             path = f"/api/conversations/{conversation}/messages"
             payload = {"client_message_id": str(uuid4()), "text": "Texto recebido pelo Gateway"}
             status, receipt = request(browser, url, path, payload, csrf=csrf)

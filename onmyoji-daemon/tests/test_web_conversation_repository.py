@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from http.client import HTTPConnection
 from io import BytesIO
 import json
@@ -20,6 +20,7 @@ from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.web_conversations import repository
 from onmyoji_daemon.web_conversations import attachments as attachment_storage
+from onmyoji_daemon.web_conversations import titles
 from onmyoji_daemon.web_conversations.repository import (
     DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
 )
@@ -173,6 +174,26 @@ def test_v20_migration_keeps_existing_comments_and_disables_new_output(store):
     assert (result["show_activity"], result["show_execution"], result["reasoning_summary"]) == (True, False, "none")
     [activity] = restored.web_message(OWNER, identifier, message["id"])["activity"]
     assert (activity["kind"], activity["text"]) == ("commentary", "Comentário anterior")
+
+
+def test_concurrent_web_creation_replays_only_for_the_same_owner_and_cannot_restore_deletions(store):
+    creation_id = "29c6d634-599d-4134-a40f-1776d7b27e7b"
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, replay = executor.map(
+            lambda key: store.web_create(OWNER, client_creation_id=key), [creation_id, creation_id.upper()]
+        )
+    assert replay == first
+    other = store.web_create(OTHER, client_creation_id=creation_id)
+    assert other["id"] != first["id"]
+
+    renamed = store.web_update_preferences(OWNER, first["id"], revision=first["revision"], title="Título editado")
+    assert store.web_create(OWNER, client_creation_id=creation_id) == renamed
+    store.web_delete(OWNER, renamed["id"], revision=renamed["revision"])
+    with pytest.raises(WebConversationError) as deleted:
+        store.web_create(OWNER, client_creation_id=creation_id)
+    assert deleted.value.code == "not_found"
+    assert store.web_list(OWNER) == []
+    assert store.web_list(OTHER) == [other]
 
 
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
@@ -1121,6 +1142,91 @@ def test_first_send_and_concurrent_title_edit_never_overwrite_each_other(store):
             assert expected_title == "Título automático"
     updated = store.web_history(OWNER, identifier)["conversation"]
     assert (updated["title"], updated["revision"]) == (expected_title, 2)
+
+
+def test_suggested_title_is_async_once_and_keeps_catalogue_activity(store, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    generate_calls = []
+    finish = store.web.finish_automatic_title
+    gateway = SimpleNamespace(
+        store=store, settings=SimpleNamespace(executable="codex-fixture", root=None), stop_event=threading.Event(),
+        reserve_web_title=lambda: nullcontext(True),
+        _execution_model_catalog=lambda *, timeout: {
+            "fixture": (("medium",), "medium", []),
+            "fixture-mini": (("minimal", "medium"), "medium", []),
+            "fixture-nano": (("high", "low", "medium"), "medium", []),
+        },
+    )
+
+    def generate(root, text, model, effort):
+        assert not store.lock._is_owned()
+        generate_calls.append((text, model, effort))
+        entered.set()
+        assert release.wait(5)
+        return "Organização de cobranças"
+
+    def complete(*args):
+        try:
+            return finish(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(titles, "generate_title", generate)
+    monkeypatch.setattr(store.web, "finish_automatic_title", complete)
+    conversation = store.web_create(OWNER)["id"]
+    first = store.web_submit(OWNER, conversation, CLIENT_ID, "Organize as cobranças de dezembro.", suggest_title=True)
+    worker = titles.WebConversationTitles(gateway)
+    worker.thread.start()
+    try:
+        assert entered.wait(3)
+        assert store.web_submit(OWNER, conversation, CLIENT_ID, "Organize as cobranças de dezembro.", suggest_title=True) == first
+        store.web_submit(OWNER, conversation, "e" * 24, "Aguarde os valores", suggest_title=True)
+        fallback = store.web_history(OWNER, conversation)["conversation"]
+        assert fallback["title"] == "Organize as cobranças de dezembro."
+        assert store.web.next_automatic_title() == (conversation, first["id"], "Organize as cobranças de dezembro.")
+        release.set()
+        assert finished.wait(3)
+        updated = store.web_history(OWNER, conversation)["conversation"]
+        assert updated["title"] == "Organização de cobranças"
+        assert updated["updated_at"] == fallback["updated_at"]
+        assert updated["revision"] == fallback["revision"] + 1
+        assert [entry["id"] for entry in store.web_catalog(OWNER, q="organizacao")["conversations"]] == [conversation]
+        assert store.web.next_automatic_title() is None
+        assert generate_calls == [("Organize as cobranças de dezembro.", "fixture-nano", "low")]
+    finally:
+        release.set()
+        worker.close()
+
+
+def test_manual_title_and_missing_suggestion_keep_existing_text(store):
+    manual = store.web_create(OWNER)["id"]
+    first = store.web_submit(OWNER, manual, CLIENT_ID, "Mesmo título", suggest_title=True)
+    fallback = store.web_history(OWNER, manual)["conversation"]
+    explicit = store.web_update_preferences(OWNER, manual, revision=fallback["revision"], title=fallback["title"])
+    assert explicit["revision"] == fallback["revision"] + 1
+    assert not store.web.finish_automatic_title(manual, first["id"], "Sugestão atrasada")
+    assert store.web_history(OWNER, manual)["conversation"]["title"] == "Mesmo título"
+
+    conversation = store.web_create(OWNER)["id"]
+    request = store.web_submit(OWNER, conversation, CLIENT_ID, "Título provisório.", suggest_title=True)
+    other = store.web_submit(OWNER, conversation, "e" * 24, "Outra mensagem", suggest_title=True)
+    assert not store.web.finish_automatic_title(conversation, other["id"], "Outra mensagem")
+    before = store.web_history(OWNER, conversation)["conversation"]
+    assert store.web.finish_automatic_title(conversation, request["id"], None)
+    assert store.web_history(OWNER, conversation)["conversation"] == before
+    assert store.web.next_automatic_title() is None
+
+
+def test_document_only_title_uses_names_while_the_message_is_queued(store, web_attachment_files):
+    conversation = store.web_create(OWNER)["id"]
+    first, _ = stage_attachment(store, web_attachment_files, OWNER, conversation, "Contas.txt", b"saldo")
+    second, _ = stage_attachment(store, web_attachment_files, OWNER, conversation, "Vencimentos.txt", b"outubro")
+    receipt = store.web_submit(OWNER, conversation, CLIENT_ID, "", attachment_ids=[first["id"], second["id"]],
+                               suggest_title=True)
+    assert store.web_history(OWNER, conversation)["conversation"]["title"] == "Contas.txt"
+    assert store.web.next_automatic_title() == (conversation, receipt["id"], "Arquivos anexados: Contas.txt, Vencimentos.txt")
 
 
 def test_history_opens_latest_and_keeps_independent_forward_and_older_cursors(store):

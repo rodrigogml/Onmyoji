@@ -143,17 +143,19 @@ CHAT_CHECK = r"""
         return window.fixtureFetch(path, options);
     }`);
     await click('[data-chat-new]');
+    await waitFor("!document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation') && !document.querySelector('[data-chat-input]').disabled",
+        'Nova conversa precisa deixar o compositor disponível sem abrir um cartão vazio.');
+    if (await evaluate('Boolean(window.pendingCreation)')) throw Error('Abrir o compositor iniciou uma criação antes do envio.');
+    await type('[data-chat-input]', 'Conferir agenda');
+    await click('[data-chat-send]');
     await waitFor("typeof window.finishCreation === 'function' && document.querySelector('[data-chat-new]').disabled", 'A criação deve bloquear somente sua própria requisição pendente.');
-    await click('[data-chat-new]');
+    await click('[data-chat-send]');
     if (await evaluate('window.pendingCreation') !== 1) throw Error('O clique repetido duplicou a criação.');
     await evaluate("window.finishCreation()");
-    await waitFor("document.querySelector('[data-chat-title]').textContent === 'Nova conversa' && !document.querySelector('[data-chat-input]').disabled", 'A nova conversa não abriu.');
+    await waitFor("document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation') && !document.querySelector('[data-chat-input]').disabled", 'O primeiro envio não abriu a conversa.');
     await waitFor("!document.querySelector('[data-chat-new]').disabled", 'A criação não reabilitou o botão com o catálogo indisponível.');
     await evaluate("window.fetch = window.fixtureFetch; window.dispatchEvent(new Event('online'))");
     await waitFor(`!${listFeedback}.textContent && ${listRetry}.hidden && !document.querySelector('[data-chat-new]').disabled`, 'O catálogo não se recuperou ao reconectar o celular.');
-    await type('[data-chat-input]', 'Conferir agenda');
-    await waitFor("document.querySelector('[data-chat-live-history]').textContent.includes('Escreva uma mensagem para começar.')", 'O histórico inicial da nova conversa não carregou.');
-    await click('[data-chat-send]');
     await waitFor("document.querySelector('[data-chat-title]').textContent === 'Conferir agenda' && document.querySelector('.chat-message-user [data-chat-message-text]')?.textContent === 'Conferir agenda'", 'O primeiro envio não gerou o título da conversa.');
 """
 

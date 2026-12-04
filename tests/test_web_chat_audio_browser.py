@@ -25,11 +25,12 @@ AUDIO_CHECK = r"""
         const createUrl = URL.createObjectURL.bind(URL);
         URL.createObjectURL = blob => { window.draftBlob = blob; return createUrl(blob); };
         window.sentPayloads = [];
+        window.failFirstVoiceSend = true;
         const transport = window.fetch.bind(window);
         window.fetch = (input, options) => {
             if (options?.method === 'POST' && new URL(input, location.href).pathname.endsWith('/messages')) {
                 sentPayloads.push(JSON.parse(options.body));
-                if (sentPayloads.length === 1) return Promise.resolve(new Response('{}', {status:503}));
+                if (sentPayloads.length === 1 && window.failFirstVoiceSend) return Promise.resolve(new Response('{}', {status:503}));
             }
             return transport(input, options);
         };
@@ -58,7 +59,9 @@ AUDIO_CHECK = r"""
     };
     const select = async name => {
         await click('[data-chat-show="threads"]');
-        await evaluate("Array.from(document.querySelectorAll('[data-chat-thread]')).find(e => e.textContent.includes(" + JSON.stringify(name) + ")).click()");
+        const row = "Array.from(document.querySelectorAll('[data-chat-thread]')).find(e => e.textContent.includes(" + JSON.stringify(name) + "))";
+        await waitFor(row, 'A conversa ainda não está na lista: ' + name);
+        await evaluate(row + '.click()');
         await waitFor(q('[data-chat-title]') + '.textContent === ' + JSON.stringify(name), 'A conversa selecionada não abriu.');
     };
     const mic = '[data-chat-record]', finish = '[data-chat-recording-finish]', discard = '[data-chat-recording-discard]';
@@ -131,6 +134,20 @@ AUDIO_CHECK = r"""
     await command('Page.reload');
     await waitFor(q(assistant) + ' && ' + q(operator), 'Recarregar perdeu um dos áudios.');
     if (!await evaluate(q(replies) + ".getAttribute('aria-checked') === 'true' && micCalls === 0")) throw Error('A preferência ou permissão não foi preservada corretamente.');
+    for (const type of ['keyDown', 'keyUp']) {
+        await command('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    }
+    await waitFor(`!${q('[data-chat]')}.hasAttribute('data-chat-has-conversation') && !${q(mic)}.disabled`,
+        'O compositor sem conversa deve manter a gravação disponível.');
+    await evaluate("window.micMode = 'record'; window.failFirstVoiceSend = false;");
+    await startRecording();
+    await click(finish);
+    await waitFor(q(preview) + ` && !${q('[data-chat]')}.hasAttribute('data-chat-has-conversation')`,
+        'Gravar áudio deve preencher o rascunho, sem criar conversa.');
+    await click(send);
+    await waitFor(`${q('[data-chat]')}.hasAttribute('data-chat-has-conversation') && ${q(operator)}?.src.endsWith('?view=audio')
+        && sentPayloads.at(-1).text === '' && sentPayloads.at(-1).voice_note_ids.length === 1`,
+        'Enviar a primeira gravação deve criar a conversa com a mensagem de voz.');
 """
 
 

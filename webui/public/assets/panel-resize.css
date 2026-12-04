@@ -1,0 +1,44 @@
+.chat-threads {
+    position: relative;
+}
+
+.panel-resize-handle {
+    display: none;
+    position: absolute;
+    z-index: 3;
+    inset-block: 0;
+    inset-inline-end: -0.375rem;
+    width: 0.75rem;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.panel-resize-handle::after {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 2px;
+    height: 2rem;
+    border-radius: 1px;
+    background: var(--border-strong);
+    content: '';
+    transform: translate(-50%, -50%);
+}
+
+.panel-resize-handle:is(:hover, :focus-visible, [data-panel-resizing])::after {
+    background: var(--gold);
+}
+
+.panel-resize-handle:focus-visible {
+    outline: 0;
+}
+
+.panel-resize-handle:focus-visible::after {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+}
+
+@media (width > 820px) {
+    .panel-resize-handle:not([hidden]) {
+        display: block;
+    }
+}

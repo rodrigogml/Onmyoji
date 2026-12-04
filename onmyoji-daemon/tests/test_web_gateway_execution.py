@@ -22,6 +22,7 @@ from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.web_conversations.attachments import WebAttachmentFiles
 from onmyoji_daemon.web_conversations.repository import WebConversationError
 from onmyoji_daemon.web_conversations.service import _ExecutionOptions
+from onmyoji_daemon.web_conversations.titles import WebConversationTitles
 
 
 class AppServer:
@@ -1063,23 +1064,48 @@ def test_web_attachments_only_turn_passes_raster_and_document_separately(web_gat
 
 
 @pytest.mark.parametrize(("recorded", "transcribe"), [(True, True), (True, False), (False, True)])
-def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gateway, monkeypatch, recorded, transcribe):
+def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gateway, monkeypatch, request, recorded, transcribe):
     gateway, app = web_gateway
     owner = "7" * 64
-    chat = gateway.store.web_create(owner, "Voz")["id"]
+    chat = gateway.store.web_create(owner)["id"]
     encoded = io.BytesIO()
     with wave.open(encoded, "wb") as writer:
         writer.setparams((1, 2, 8000, 0, "NONE", ""))
         writer.writeframes(bytes(320))
     data = encoded.getvalue()
     identifier, original = stage_upload(gateway, owner, chat, "mensagem.bin", data)
+    transcribed_paths = []
     if transcribe:
         def mock_transcribe(path):
             assert path.suffix == ".wav" and path.read_bytes() == data
+            transcribed_paths.append(path)
             return "Texto transcrito automaticamente."
         monkeypatch.setattr(gateway, "_transcribe_voice", mock_transcribe)
     notes = [identifier] if recorded else []
-    receipt = gateway.store.web_submit(owner, chat, "v" * 16, "", attachment_ids=[identifier], voice_note_ids=notes)
+    receipt = gateway.store.web_submit(owner, chat, "v" * 16, "", attachment_ids=[identifier], voice_note_ids=notes,
+                                       suggest_title=True)
+    assert gateway.store.web_history(owner, chat)["conversation"]["title"] == "Mensagem de áudio"
+    assert gateway.store.web.next_automatic_title() is None
+    title_worker = WebConversationTitles(gateway)
+    title_sources = []
+    finished_title = threading.Event()
+    finish_title = gateway.store.web.finish_automatic_title
+
+    def suggest_title(text):
+        title_sources.append(text)
+        return "Resumo do áudio"
+
+    def signal_title(*args):
+        try:
+            return finish_title(*args)
+        finally:
+            finished_title.set()
+
+    monkeypatch.setattr(title_worker, "_suggest", suggest_title)
+    monkeypatch.setattr(gateway.store.web, "finish_automatic_title", signal_title)
+    monkeypatch.setattr(gateway, "_web_conversations", SimpleNamespace(titles=title_worker), raising=False)
+    title_worker.thread.start()
+    request.addfinalizer(title_worker.close)
     assert receipt.get("voice_note_ids", []) == notes
     assert gateway.store.web_submit(owner, chat, "v" * 16, "", attachment_ids=[identifier], voice_note_ids=notes) == receipt
     with pytest.raises(WebConversationError) as conflict:
@@ -1100,6 +1126,11 @@ def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gat
         assert context["transcription"]["status"] == "unavailable" and context["transcription"]["reason"] == "not_configured"
     assert original.read_bytes() == data
     assert not Path(context["local_path"]).exists()
+    assert finished_title.wait(3)
+    assert title_sources == (["Texto transcrito automaticamente."] if transcribe else [])
+    assert len(transcribed_paths) == int(transcribe)
+    expected_title = "Resumo do áudio" if transcribe else "Mensagem de áudio"
+    assert gateway.store.web_history(owner, chat)["conversation"]["title"] == expected_title
 
 
 def test_voice_note_ids_require_audio_within_message(web_gateway):

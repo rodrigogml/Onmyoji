@@ -473,6 +473,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 self.database.execute("UPDATE inbox_items SET state='failed',failure_reason='not_started' WHERE execution_id=? AND state='running' AND EXISTS (SELECT 1 FROM execution_turns WHERE execution_id=? AND state='terminal')", (slot.identifier, slot.identifier))
             slot.done.set()
             self._execution_local.slot = None
+            if web and (titles := getattr(getattr(self, "_web_conversations", None), "titles", None)) is not None:
+                titles.wake.set()
             self._wake_worker(slot.conversation_id)
 
     def _can_steer(self, slot: Any, item: dict[str, Any]) -> bool:
@@ -747,6 +749,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
     def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
         web = getattr(active, "channel_type", "telegram") == "web"
         inputs: list[dict[str, Any]] = []
+        audio_received = False
+        transcripts: list[str] = []
         if web and attachments:
             directory = web_execution_staging(self.settings.project, active.execution_id)
             self.store.retain(str(directory), active.execution_id)
@@ -772,9 +776,16 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 if not isinstance(transcription, dict):
                     transcription = self._voice_transcription(path, active.conversation_id)
                 data["transcription"] = transcription
+                if web:
+                    audio_received = True
+                    transcript = transcription.get("text")
+                    if transcription.get("status") == "available" and isinstance(transcript, str) and transcript.strip():
+                        transcripts.append(transcript.strip())
             if kind == "photo":
                 inputs.append({"type": "localImage", "path": str(path)})
             inputs.append({"type": "text", "text": json.dumps({label: data}, ensure_ascii=False)})
+        if audio_received and active.inbox_id and (titles := getattr(getattr(self, "_web_conversations", None), "titles", None)) is not None:
+            titles.accept_audio(active.inbox_id, transcripts)
         return inputs
 
     def _app_turn(self, chat_id: Any, text: str, attachments: list[dict[str, Any]] | None = None, turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None) -> tuple[str | None, str]:
@@ -1533,6 +1544,24 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         self.settings = replace(self.settings, sandbox=sandbox, approval=approval)
 
     @contextmanager
+    def reserve_web_title(self) -> Iterator[bool]:
+        """Mantém a conta e o executável estáveis durante uma sugestão Web independente."""
+        reserved = False
+        with self.store.lock:
+            if not self._codex_update_pending.is_set() and self._login_lock.acquire(blocking=False):
+                try:
+                    if not (self._login_session or self._web_title_active.is_set() or self.stop_event.is_set()):
+                        self._web_title_active.set()
+                        reserved = True
+                finally:
+                    self._login_lock.release()
+        try:
+            yield reserved
+        finally:
+            if reserved:
+                self._web_title_active.clear()
+
+    @contextmanager
     def codex_binary_maintenance(self, cancelled: Callable[[], bool], *, timeout: float) -> Iterator[None]:
         """Reserva a troca até concluir os turnos e comprovar o término do processo.
 
@@ -1569,7 +1598,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
 
     def _begin_codex_binary_maintenance(self) -> bool:
         with self.store.lock:
-            if not self._login_lock.acquire(blocking=False):
+            if self._web_title_active.is_set() or not self._login_lock.acquire(blocking=False):
                 return False
             try:
                 if self._login_session is not None or not self._client_start_lock.acquire(blocking=False):

@@ -314,6 +314,57 @@ DEMO_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.activeElement.matches('[data-chat-conversation-menu]')", 'Fechar os arquivos da prévia não devolveu o foco ao botão de menu.');
     await checkTitle();
     await typeDraft('Rascunho local');
+    const escape = () => command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    const total = await evaluate("document.querySelectorAll('[data-chat-thread]').length");
+    const count = "document.querySelectorAll('[data-chat-thread]').length";
+    const noThread = "!document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation') && document.querySelector('[data-chat]').dataset.chatPanel === 'messages'";
+    const emptyComposer = `${noThread} && document.querySelector('[data-chat-input]').value === ''`;
+    await resize(1440, 900);
+    await click('[data-chat-conversation-menu]');
+    await escape();
+    await waitFor("document.querySelector('[data-chat-menu]').hidden && document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation')",
+        'Escape deve fechar o menu antes de fechar a conversa.');
+    await escape();
+    await waitFor(`${emptyComposer} && document.activeElement.matches('[data-chat-input]')
+        && !document.querySelector('[data-chat-title]').getClientRects().length && !document.querySelector('[data-chat-timeline]').getClientRects().length`,
+        'Fechar a conversa no desktop deve manter apenas o compositor e focar o campo vazio.');
+    await click('[data-chat-send]');
+    await waitFor(`${count} === ${total} && document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent.includes('Digite uma mensagem')`,
+        'Enviar sem conteúdo deve avisar e manter a lista de conversas intacta.');
+    await evaluate(`(() => {
+        const picker = document.querySelector('[data-chat-picker]');
+        const chosen = new DataTransfer();
+        chosen.items.add(new File(['Prévia'], 'relatorio.txt', {type: 'text/plain'}));
+        picker.files = chosen.files;
+        picker.dispatchEvent(new Event('change', {bubbles: true}));
+    })()`);
+    await click('[data-chat-voice]');
+    await waitFor("!document.querySelector('[data-chat-voice-preview]').hidden", 'O áudio de demonstração deve abrir mesmo sem conversa.');
+    await click('[data-chat-add-voice]');
+    const draftNames = "Array.from(document.querySelectorAll('[data-chat-draft-name]'), node => node.textContent).join('|')";
+    await resize(360, 800);
+    await click('[data-chat-show="threads"]');
+    await click('[data-chat-new]');
+    await waitFor(`${emptyComposer} && ${count} === ${total} && ${draftNames} === 'relatorio.txt|Áudio de demonstração'
+        && document.querySelector('[data-chat-show="threads"]').getClientRects().length`,
+        'Nova conversa deve abrir o compositor no celular e manter o rascunho independente, sem criar um cartão.');
+    await click('[data-chat-send]');
+    await waitFor(`${count} === ${total + 1} && document.querySelector('[data-chat-thread^="demo-"] [data-chat-thread-title]')?.textContent === 'relatorio.txt'
+        && document.querySelector('[data-chat-title]').textContent === 'relatorio.txt'
+        && Array.from(document.querySelectorAll('[data-chat-history]:not([hidden]) [data-chat-message-files] .chat-message-file'), node => node.textContent)
+            .join('|') === 'relatorio.txt|Áudio de demonstração'`,
+        'O primeiro envio com anexos deve criar a conversa local e incluir o arquivo e o áudio.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-menu-action="files"]');
+    await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'files'", 'Os arquivos da nova conversa não abriram.');
+    await escape();
+    await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && document.querySelector('[data-chat-title]').textContent === 'relatorio.txt'",
+        'O primeiro Escape deve fechar os arquivos e manter a conversa no celular.');
+    await escape();
+    await waitFor(emptyComposer, 'O segundo Escape deve voltar à área de mensagens com o compositor vazio.');
+    await click('[data-chat-show="threads"]');
+    await pick('Prévia do portal');
+    if (!await evaluate("document.querySelector('[data-chat-input]').value === 'Rascunho local'")) throw Error('Fechar a conversa perdeu seu rascunho.');
     await checkMobileBack('Prévia do portal', 'Rascunho local');
     await checkCatalogueMenu('Prévia do portal', 'Gateway e integrações', 'Rascunho local', async name => {
         await rowAction(name, 'files');

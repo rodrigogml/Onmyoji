@@ -471,9 +471,11 @@ class GatewayStore:
 
     def web_create(self, owner: str, title: str | None = None,
                    *, defaults: tuple[str, str] | tuple[str, str, str] | None = None,
-                   show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False) -> dict[str, Any]:
+                   show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False,
+                   client_creation_id: str | None = None) -> dict[str, Any]:
         return self.web.create(owner, title, defaults=defaults, show_activity=show_activity,
-                               reasoning_summary=reasoning_summary, show_execution=show_execution)
+                               reasoning_summary=reasoning_summary, show_execution=show_execution,
+                               client_creation_id=client_creation_id)
 
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
         return self.web_catalog(owner, limit=limit)["conversations"]
@@ -507,11 +509,12 @@ class GatewayStore:
                    global_limit: int = 1024, resolve_options: ExecutionOptions | None = None,
                    attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH,
                    reply_mode: str = "text", voice_note_ids: list[str] | None = None,
-                   skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None) -> dict[str, Any]:
+                   skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
+                   suggest_title: bool = False) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
                                attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
-                               skill_ids=skill_ids, resolve_skills=resolve_skills)
+                               skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:

@@ -27,6 +27,7 @@ from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
 from .repository import WebConversationError
 from .skills import web_skill_catalog
+from .titles import WebConversationTitles
 from .usage import WebCodexUsage
 from .voice import WebVoiceReplies
 
@@ -251,6 +252,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.codex_login = WebCodexLogin(gateway, self.invalidate_codex_state)
         self.codex_configuration = WebCodexConfiguration(gateway, self.invalidate_codex_state)
         self.lifecycle = _ThreadLifecycleWorker(gateway)
+        self.titles = WebConversationTitles(gateway) if conversations_enabled else None
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         self.thumbnail_lock = threading.Lock()
@@ -355,6 +357,14 @@ class _Handler(BaseHTTPRequestHandler):
             if not retained:
                 files.remove(attachment.id, str(attachment.path))
 
+    def _attachment_options(self):
+        settings = self.server.gateway.settings
+        return {"voice_replies": getattr(settings, "voice_enabled", False), "limits": {
+            "max_files": MAX_MESSAGE_ATTACHMENTS,
+            "max_file_bytes": settings.max_attachment_bytes,
+            "max_batch_bytes": settings.max_batch_attachment_bytes,
+        }}
+
     def _attachment(self, owner, conversation, identifier, query):
         gateway = self.server.gateway
         repository = gateway.store.web.attachments
@@ -376,9 +386,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
         result = repository.catalog(owner, conversation, cursor=query.get("cursor"), limit=limit)
-        result["voice_replies"] = getattr(gateway.settings, "voice_enabled", False)
-        result["limits"] = {"max_files": MAX_MESSAGE_ATTACHMENTS, "max_file_bytes": gateway.settings.max_attachment_bytes,
-                            "max_batch_bytes": gateway.settings.max_batch_attachment_bytes}
+        result.update(self._attachment_options())
         return 200, result
 
     def _send_download(self, download):
@@ -491,6 +499,8 @@ class _Handler(BaseHTTPRequestHandler):
         if attachment:
             return self._attachment(owner, *attachment.groups(), query)
         if path == OPTIONS_PATH:
+            if query == {"attachments": "1"}:
+                return 200, self._attachment_options()
             if query in ({"extensions": "1"}, {"extensions": "1", "refresh": "1"}):
                 return 200, {"skills": self.server.skills.public(refresh="refresh" in query),
                              "goals": {"available": self.server.goals.available()}}
@@ -508,7 +518,7 @@ class _Handler(BaseHTTPRequestHandler):
             if query:
                 raise ValueError
             fields = self._json()
-            if fields.keys() - {"title"} or "title" in fields and not isinstance(fields["title"], str):
+            if fields.keys() - {"title", "client_creation_id"} or any(not isinstance(value, str) for value in fields.values()):
                 raise ValueError
             with store.lock:
                 settings = gateway.settings
@@ -580,18 +590,27 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return (202 if result.get("pending") else 200), result
         if self.command == "GET":
+            export_activity = "export" in query
+            if export_activity and query["export"] != "1":
+                raise ValueError
             if message:
                 if query.keys() == {"change"} and re.fullmatch(IDENTIFIER, query["change"]):
                     return 200, {"file": store.web.turn_file(owner, conversation, message, query["change"])}
-                if query.keys() - {"activity_before"}:
+                if query.keys() - {"activity_before", "export"} or (export_activity and "activity_before" not in query):
                     raise ValueError
                 before = _integer(query["activity_before"], 1, MAX_BROWSER_INTEGER) if query else None
+                if export_activity:
+                    return 200, {"message": store.web.message(owner, conversation, message, activity_before=before,
+                                                               export_activity=True)}
                 return 200, {"message": store.web_message(owner, conversation, message, activity_before=before)}
-            if query.keys() - {"after", "before", "limit"} or {"after", "before"} <= query.keys():
+            if query.keys() - {"after", "before", "limit", "export"} or {"after", "before"} <= query.keys():
                 raise ValueError
             limit = _integer(query.get("limit", str(MAX_HISTORY_PAGE)), 1, MAX_HISTORY_PAGE)
             after = _integer(query["after"], 0, MAX_BROWSER_INTEGER) if "after" in query else None
             before = _integer(query["before"], 1, MAX_BROWSER_INTEGER) if "before" in query else None
+            if export_activity:
+                return 200, store.web.history(owner, conversation, after=after, before=before, limit=limit,
+                                              export_activity=True)
             return 200, store.web_history(owner, conversation, after=after, before=before, limit=limit)
         if query:
             raise ValueError
@@ -613,9 +632,12 @@ class _Handler(BaseHTTPRequestHandler):
                                              limit=gateway.settings.max_pending_items, resolve_options=resolve,
                                              attachment_ids=identifiers, voice_note_ids=voice_notes,
                                              reply_mode=reply_mode, skill_ids=skill_ids, resolve_skills=resolve_skills,
-                                             attachment_batch_limit=gateway.settings.max_batch_attachment_bytes)
+                                             attachment_batch_limit=gateway.settings.max_batch_attachment_bytes,
+                                             suggest_title=self.server.titles is not None)
         )
         gateway._wake_worker("web:" + conversation)
+        if self.server.titles is not None:
+            self.server.titles.wake.set()
         return 202, {"message": receipt}
 
     def _handle(self):
@@ -779,6 +801,10 @@ class WebConversationsServer:
         self.lock = threading.Lock()
         self.closed = False
 
+    @property
+    def titles(self):
+        return self.server.titles
+
     def start(self):
         host, port = self.server.server_address
         self.thread.start()
@@ -786,6 +812,8 @@ class WebConversationsServer:
             "max_attachment_bytes": self.server.gateway.settings.max_attachment_bytes}))
         if self.maintain_conversations:
             self.server.lifecycle.start()
+        if self.server.titles is not None:
+            self.server.titles.thread.start()
         if self.voice_replies is not None:
             self.voice_replies.thread.start()
 
@@ -814,6 +842,8 @@ class WebConversationsServer:
                 self.server.server_close()
                 if self.voice_replies is not None:
                     self.voice_replies.close()
+                if self.server.titles is not None:
+                    self.server.titles.close()
                 self.server.lifecycle.close()
 
 

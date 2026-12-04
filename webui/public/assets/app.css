@@ -217,7 +217,7 @@ svg {
 
 .workspace {
     display: grid;
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-preferred-width, var(--sidebar-width)) minmax(0, 1fr);
     min-width: 0;
 }
 

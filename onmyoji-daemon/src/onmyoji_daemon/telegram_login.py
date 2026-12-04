@@ -20,6 +20,7 @@ from .telegram_process import ProcessRecoveryError
 class TelegramLogin:
     def _initialize_login(self) -> None:
         self._login_lock = threading.RLock()
+        self._web_title_active = threading.Event()
         self._login_session: dict[str, Any] | None = None
         self._login_early_completion: tuple[dict[str, Any], dict[str, Any] | None] | None = None
         self._login_menus: dict[str, dict[str, Any]] = {}
@@ -60,7 +61,7 @@ class TelegramLogin:
                     return "login_busy"
                 with self.app_server_lock:
                     client = self.app_server
-                    busy = bool(self.app_turns or any(not slot.done.is_set() for slot in self._slots.values()))
+                    busy = self._web_title_active.is_set() or self.app_turns or any(not slot.done.is_set() for slot in self._slots.values())
                 if self._codex_switch_pending(client):
                     return "login_updating"
                 if busy or self._has_uncertain_runtime() or self.related_work.has_pending(str(getattr(client, "process_epoch", ""))):
@@ -226,7 +227,7 @@ class TelegramLogin:
             if self._login_session is not None:
                 return "Existe um login em andamento. Cancele-o antes de sair da conta."
             with self.app_server_lock:
-                busy = bool(self.app_turns or any(not slot.done.is_set() for slot in self._slots.values()))
+                busy = self._web_title_active.is_set() or self.app_turns or any(not slot.done.is_set() for slot in self._slots.values())
                 client = self.app_server
             if busy or self._has_uncertain_runtime() or self.related_work.has_pending(str(getattr(client, "process_epoch", ""))):
                 return "Há execuções ou operações pendentes. Conclua ou reconcilie antes do logoff."

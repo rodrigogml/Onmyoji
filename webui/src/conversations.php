@@ -159,8 +159,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
     $itemQuery = $method === 'GET' && (
         ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio', 'view=sticker'], true))
-        || ($message && preg_match('/\A(?:activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
-        || ($path === '/api/conversations/options' && in_array($query, ['refresh=1', 'extensions=1', 'extensions=1&refresh=1'], true))
+        || ($message && preg_match('/\A(?:(?:export=1&)?activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
+        || ($path === '/api/conversations/options' && in_array($query, ['refresh=1', 'extensions=1', 'extensions=1&refresh=1', 'attachments=1'], true))
         || ($usage && $query === 'details=1')
         || ($codexSettings && $query === 'diagnostics=1')
     );

@@ -151,6 +151,46 @@ BROWSER_CHECK = r"""
         return response.ok && (await response.arrayBuffer()).byteLength === 0;
     })()`);
     if (!emptyDownload) throw Error('O arquivo vazio não pôde ser baixado.');
+
+    const closeConversation = async () => {
+        for (const type of ['keyDown', 'keyUp']) {
+            await command('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+        }
+        await waitFor(`document.querySelector('[data-chat]').dataset.chatPanel === 'messages'
+            && !document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation')
+            && !document.querySelector('[data-chat-timeline]').getClientRects().length
+            && document.activeElement.matches('[data-chat-input]')`, 'Escape deve fechar a conversa e focar o compositor.');
+    };
+    await closeConversation();
+    await evaluate(`(() => {
+        const transport = window.fetch;
+        window.newConversationIds = [];
+        window.fetch = async (url, options) => {
+            if (options?.method !== 'POST' || url !== '/api/conversations') return transport(url, options);
+            newConversationIds.push(JSON.parse(options.body).client_creation_id);
+            const response = await transport(url, options);
+            return newConversationIds.length === 1 && response.ok ? new Response('{}', {status:503}) : response;
+        };
+    })()`);
+    await command('DOM.setFileInputFiles', {nodeId:picker.nodeId, files:[nativeFiles[0]]});
+    await waitFor(`${chips}.length === 1 && newConversationIds.length === 0`, 'Anexar ao compositor vazio criou uma conversa antes do envio.');
+    await click('[data-chat-send]');
+    await waitFor(`newConversationIds.length === 1 && ${feedback}.includes('confirmar a criação') && ${chips}.length === 1`,
+        'Perder o recibo da criação deve preservar o rascunho.');
+    await click('[data-chat-send]');
+    await waitFor(`${links}[0]?.download === 'árvore de teste.txt' && ${chips}.length === 0`, 'O primeiro envio só com anexo não abriu a conversa.');
+    if (!await evaluate('newConversationIds.length === 2 && newConversationIds[0] && newConversationIds[0] === newConversationIds[1]')) {
+        throw Error('A nova tentativa de envio criou outra conversa.');
+    }
+    await closeConversation();
+    await evaluate(`(() => {
+        const field = document.querySelector('[data-chat-input]');
+        field.value = 'Preparar uma nova pauta';
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    await click('[data-chat-send]');
+    await waitFor("document.querySelector('.chat-message-user [data-chat-message-text]')?.textContent === 'Preparar uma nova pauta'",
+        'O primeiro envio de texto precisa criar e abrir uma conversa nova.');
 """
 
 
