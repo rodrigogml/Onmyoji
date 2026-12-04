@@ -102,7 +102,7 @@ export function initializeChat(chat) {
         const query = normalize(search.value.trim());
         let matches = 0;
         for (const thread of threads.values()) {
-            const preview = thread.control.querySelector('[data-chat-thread-preview]')?.textContent ?? '';
+            const preview = thread.control.querySelector('[data-chat-thread-snippet]')?.textContent ?? '';
             thread.row.hidden = Boolean(thread.archived) !== archivedCatalogue || !normalize(`${threadTitle(thread)} ${preview}`).includes(query);
             if (!thread.row.hidden) matches++;
         }
@@ -271,7 +271,7 @@ export function initializeChat(chat) {
         history.dataset.chatHistory = id;
         files.dataset.chatFiles = id;
         putText(control, '[data-chat-thread-title]', 'Nova conversa');
-        putText(control, '[data-chat-thread-preview]', 'Sem mensagens');
+        putText(control, '[data-chat-thread-snippet]', 'Sem mensagens');
         row.querySelector('[data-chat-pin]')?.setAttribute('aria-label', 'Fixar conversa: Nova conversa');
         const thread = registerThread(control, history, files, true);
         if (!thread) return;
@@ -382,8 +382,7 @@ export function initializeChat(chat) {
             title.textContent = threadTitle(active);
             active.isNew = false;
         }
-        putText(active.control, '[data-chat-thread-preview]', preview);
-        setTime(active.row.querySelector('[data-chat-thread-time]'), now);
+        putText(active.control, '[data-chat-thread-snippet]', preview);
         active.row.parentElement?.prepend(active.row);
         active.draft = { text: '', files: [], voice: false };
         filterThreads();

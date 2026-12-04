@@ -52,6 +52,10 @@ Cada nova conversa guarda os padrões vigentes na criação. Em **Conversas**, a
 
 Em **Permissões de execução**, selecione o sandbox e a política de aprovação. Para **Escrita no workspace**, informe os diretórios adicionais permitidos, um caminho por linha. Os diretórios precisam existir e passar pelas validações de escopo da instância. O Gateway aplica as permissões salvas entre turnos, preservando as execuções em andamento.
 
+## Lista de conversas
+
+Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
+
 ## Acompanhar uma resposta em Conversas
 
 Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, independentemente da opção de mostrar comentários.

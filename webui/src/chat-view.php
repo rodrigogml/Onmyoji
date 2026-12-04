@@ -54,6 +54,27 @@ $renderCatalogueMenuToggle = static function (string $title = '') use ($chatIcon
         aria-label="<?= $escape($title === '' ? 'Opções da conversa' : 'Opções da conversa: ' . $title) ?>" title="Opções da conversa"><?= $chatIcon('more') ?></button>
 <?php };
 
+$renderCatalogueCard = static function (?array $thread = null, string $id = '', bool $active = false) use ($chatIcon, $escape, $renderCatalogueMenuToggle): void {
+    $live = $thread === null;
+    $title = $thread['title'] ?? '';
+    $pinned = $thread['pinned'] ?? false;
+    $pinLabel = $title === '' ? 'Fixar conversa' : 'Fixar conversa: ' . $title;
+    $pinTitle = $pinned ? 'Desafixar conversa' : 'Fixar conversa';
+    ?>
+    <div class="chat-thread-card<?= $live ? ' chat-thread-swipe-content' : '' ?>">
+        <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
+            <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone'] ?? 'blue') ?>"><?= $chatIcon($thread['icon'] ?? 'chat') ?></span>
+            <span class="chat-thread-title" data-chat-thread-title><?= $escape($title) ?></span>
+            <span class="chat-thread-summary" data-chat-thread-preview><span class="chat-thread-preview" data-chat-thread-snippet><?= $escape($thread['preview'] ?? '') ?></span></span>
+        </button>
+        <div class="chat-thread-actions">
+            <button class="chat-pin-button" type="button" <?= $live ? 'data-chat-live-pin' : 'data-chat-pin' ?>
+                    aria-label="<?= $escape($pinLabel) ?>" aria-pressed="<?= $pinned ? 'true' : 'false' ?>" title="<?= $escape($pinTitle) ?>"><?= $chatIcon('pin') ?></button>
+            <?php $renderCatalogueMenuToggle($title); ?>
+        </div>
+    </div>
+<?php };
+
 $renderCatalogueMenu = static function () use ($chatIcon): void { ?>
     <div class="chat-conversation-actions chat-thread-context-menu" id="chat-thread-context-menu" data-chat-thread-menu role="menu" aria-label="Opções da conversa" popover="manual" hidden>
         <button type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="rename" aria-haspopup="dialog"><?= $chatIcon('edit') ?><span>Renomear</span></button>
@@ -324,15 +345,7 @@ if ($chatLive ?? false) : ?>
                 <span data-chat-swipe-action="archive"><?= $chatIcon('archive') ?>Arquivar</span>
                 <span data-chat-swipe-action="delete"><?= $chatIcon('delete') ?>Excluir</span>
             </span>
-            <div class="chat-thread-swipe-content">
-            <button class="chat-thread-button" type="button" data-chat-thread>
-                <span class="chat-thread-avatar chat-tone-blue"><?= $chatIcon('chat') ?></span>
-                <span class="chat-thread-copy"><span class="chat-thread-title" data-chat-thread-title></span><span class="chat-thread-preview" data-chat-thread-preview hidden></span></span>
-                <time class="chat-thread-time" data-chat-thread-time></time>
-            </button>
-            <button class="chat-pin-button" type="button" data-chat-live-pin aria-label="Fixar conversa" title="Fixar conversa" aria-pressed="false"><?= $chatIcon('pin') ?></button>
-            <?php $renderCatalogueMenuToggle(); ?>
-            </div>
+            <?php $renderCatalogueCard(); ?>
         </li>
     </template>
     <?php foreach (['user' => 'Você', 'assistant' => $brandName] as $role => $name) : ?>
@@ -464,20 +477,9 @@ $threads = [
 ];
 $initialThread = 'portal';
 
-$renderThread = static function (string $id, array $thread, bool $active) use ($escape, $chatIcon, $renderCatalogueMenuToggle): void { ?>
+$renderThread = static function (string $id, array $thread, bool $active) use ($renderCatalogueCard): void { ?>
     <li class="chat-thread-row" data-chat-item<?= $thread['pinned'] ? ' data-chat-pinned' : '' ?>>
-        <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
-            <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone']) ?>"><?= $chatIcon($thread['icon']) ?></span>
-            <span class="chat-thread-copy">
-                <span class="chat-thread-title" data-chat-thread-title><?= $escape($thread['title']) ?></span>
-                <span class="chat-thread-preview" data-chat-thread-preview><?= $escape($thread['preview']) ?></span>
-            </span>
-            <span class="chat-thread-time" data-chat-thread-time><?= $escape(($thread['yesterday'] ?? false) ? 'Ontem' : $thread['time']) ?></span>
-        </button>
-        <button class="chat-pin-button" type="button" data-chat-pin aria-label="<?= $escape('Fixar conversa: ' . $thread['title']) ?>" aria-pressed="<?= $thread['pinned'] ? 'true' : 'false' ?>" title="<?= $thread['pinned'] ? 'Desafixar conversa' : 'Fixar conversa' ?>">
-            <?= $chatIcon('pin') ?>
-        </button>
-        <?php $renderCatalogueMenuToggle($thread['title']); ?>
+        <?php $renderCatalogueCard($thread, $id, $active); ?>
     </li>
 <?php };
 
@@ -622,7 +624,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
     <?php $renderLifecycleDialog(); ?>
 
     <template data-chat-thread-template>
-        <?php $renderThread('', ['title' => '', 'preview' => '', 'time' => '', 'tone' => 'blue', 'icon' => 'chat', 'pinned' => false], false); ?>
+        <?php $renderThread('', ['pinned' => false], false); ?>
     </template>
     <template data-chat-history-template>
         <div class="chat-history" data-chat-history="" hidden><p class="chat-empty" data-chat-history-empty>Escreva uma mensagem para começar.</p></div>

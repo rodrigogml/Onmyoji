@@ -60,7 +60,6 @@ export function initializeChat(chat) {
     const media = matchMedia('(max-width: 820px)');
     const navigatePanel = bindChatNavigation(chat, media, showPanel);
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
     const states = {
         accepted: 'Na fila', queued: 'Na fila', pending: 'Na fila',
         running: 'Executando…', active: 'Executando…',
@@ -217,12 +216,11 @@ export function initializeChat(chat) {
         },
     });
 
-    function setTime(element, value, includeDate = false) {
+    function setTime(element, value) {
         const when = new Date(Number(value) * 1000);
         if (!value || !Number.isFinite(when.getTime())) return;
-        const sameDay = when.toDateString() === new Date().toDateString();
         element.dateTime = when.toISOString();
-        element.textContent = includeDate && !sameDay ? date.format(when) : clock.format(when);
+        element.textContent = clock.format(when);
     }
 
     function register(record) {
@@ -259,14 +257,12 @@ export function initializeChat(chat) {
         thread.menuToggle.setAttribute('aria-label', `Opções de ${thread.title}`);
         if (thread === active) title.textContent = thread.title;
         thread.row.querySelector('[data-chat-thread-title]').textContent = thread.title;
-        const preview = thread.row.querySelector('[data-chat-thread-preview]');
         renderThreadPreview(thread);
         const pinLabel = `${record.pinned ? 'Desafixar' : 'Fixar'} conversa: ${thread.title}`;
         thread.pin.title = pinLabel;
         thread.pin.hidden = record.archived === true;
         thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
-        setTime(thread.row.querySelector('[data-chat-thread-time]'), record.updated_at, true);
         if (thread === active && (activityChanged || lifecycleChanged)) {
             if (lifecycleChanged && thread.sendFeedback?.source === 'lifecycle') setSendFeedback(thread);
             syncControls();
@@ -283,29 +279,27 @@ export function initializeChat(chat) {
 
     function renderThreadPreview(thread) {
         const preview = thread.row.querySelector('[data-chat-thread-preview]');
+        const snippet = preview.querySelector('[data-chat-thread-snippet]');
         const state = thread.record.last_message_state;
-        const busy = liveStates.has(state);
-        preview.replaceChildren();
-        if (busy || state === 'failed') {
+        snippet.textContent = thread.record.preview ?? '';
+        preview.replaceChildren(snippet);
+        if (Object.hasOwn(states, state)) {
             const badge = document.createElement('span');
             badge.className = 'chat-live-message-state';
             badge.dataset.state = state;
             const label = document.createElement('span');
-            label.textContent = states[state] ?? '';
+            label.textContent = state === 'uncertain' ? 'Resultado incerto' : states[state];
             label.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
             badge.append(label);
-            preview.append(badge);
-        } else {
-            if (thread.record.last_reply_sequence > readSequence(thread)) {
-                const dot = document.createElement('span');
-                dot.className = 'chat-thread-unread';
-                dot.setAttribute('aria-label', 'Resposta não lida');
-                dot.textContent = '●';
-                preview.append(dot);
-            }
-            preview.append(document.createTextNode(thread.record.preview ?? ''));
+            preview.prepend(badge);
+        } else if (thread.record.last_reply_sequence > readSequence(thread)) {
+            const dot = document.createElement('span');
+            dot.className = 'chat-thread-unread';
+            dot.setAttribute('role', 'img');
+            dot.setAttribute('aria-label', 'Resposta não lida');
+            dot.textContent = '●';
+            preview.prepend(dot);
         }
-        preview.hidden = !preview.textContent;
     }
 
     function markVisibleReplyRead() {
