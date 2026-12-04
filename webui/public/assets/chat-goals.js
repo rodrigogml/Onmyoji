@@ -36,6 +36,36 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
     let thread;
     let panel;
     let poll;
+    let prefetch;
+    let prefetchNeeded = false;
+
+    function cancelPrefetch() {
+        prefetch?.cancel();
+        prefetch = undefined;
+    }
+
+    function prefetchGoal(owner, visible) {
+        if (!visible || !chat.isConnected || document.hidden || !owner || owner.deleted) {
+            cancelPrefetch();
+            return;
+        }
+        if (!prefetchNeeded || prefetch || !owner.loaded || owner.mutating || owner.record.sync_pending) return;
+        const state = goalState(owner);
+        const start = () => {
+            prefetch = undefined;
+            if (thread !== owner || !chat.isConnected || !chat.getClientRects().length || document.hidden
+                || owner.deleted || owner.mutating || owner.record.sync_pending) return;
+            prefetchNeeded = false;
+            void read(owner, state, { priority: 'low' });
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            const id = window.requestIdleCallback(start, { timeout: 1500 });
+            prefetch = { cancel: () => window.cancelIdleCallback(id) };
+        } else {
+            const id = setTimeout(start, 200);
+            prefetch = { cancel: () => clearTimeout(id) };
+        }
+    }
 
     function canEdit(owner) {
         return Boolean(owner && !owner.deleted && !owner.record.archived && !owner.record.sync_pending && !owner.mutating);
@@ -210,10 +240,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         readLater(owner, state);
     }
 
-    async function read(owner, state, { preserveError = false } = {}) {
+    async function read(owner, state, { preserveError = false, priority = 'auto' } = {}) {
         if (state.request || state.mutation) return;
         const version = state.version;
-        const readRequest = request(endpoint(owner) + '?goal=1', undefined, 'GET', { timeoutMs: 12000 });
+        const readRequest = request(endpoint(owner) + '?goal=1', undefined, 'GET', { timeoutMs: 12000, priority });
         state.request = readRequest;
         if (!preserveError) state.error = '';
         state.retry = false;
@@ -237,6 +267,8 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
 
     function open(owner, trigger, intent = {}, command = '') {
         if (!owner || owner.deleted) return false;
+        cancelPrefetch();
+        prefetchNeeded = false;
         close();
         const state = goalState(owner);
         panel = { thread: owner, trigger, intent, command, state, listeners: new AbortController(), mode: 'summary' };
@@ -253,6 +285,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         window.visualViewport?.addEventListener('resize', position, listeners);
         window.visualViewport?.addEventListener('scroll', position, listeners);
         closeButton.focus({ preventScroll: true });
+        applyIntent(state);
         render(state);
         void read(owner, state);
         return true;
@@ -359,10 +392,15 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
     return {
         close,
         sync(owner, visible) {
+            if (owner !== thread) {
+                cancelPrefetch();
+                prefetchNeeded = Boolean(owner);
+            }
             if (panel && (owner !== thread || !visible || owner?.deleted)) close();
             thread = owner;
             button.disabled = !owner || Boolean(owner.record.archived || owner.mutating);
             if (panel) render(panel.state);
+            prefetchGoal(owner, visible);
         },
         command(owner, value) {
             const command = /^\/goal(?:[ \t]+(.+))?$/isu.exec(value.trim());

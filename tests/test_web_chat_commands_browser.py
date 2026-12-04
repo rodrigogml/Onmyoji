@@ -76,7 +76,75 @@ COMMAND_CHECK = r"""
 """
 
 
-def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch):
+PREFETCH_CHECK = r"""
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.goalReads = [];
+        window.historyReceived = false;
+        window.releaseGoalRefresh = null;
+        window.fetch = async (resource, options) => {
+            const url = new URL(resource, location.href);
+            if (url.searchParams.get('goal') === '1') {
+                goalReads.push({priority:options.priority, historyReceived, panelOpen:!document.querySelector('[data-chat-goal-panel]').hidden});
+                if (goalReads.length > 1) await new Promise(resolve => { window.releaseGoalRefresh = resolve; });
+            }
+            const response = await originalFetch(resource, options);
+            if (url.pathname.endsWith('/messages') && url.searchParams.get('goal') !== '1' && (!options.method || options.method === 'GET')) historyReceived = true;
+            return response;
+        };
+    })()`});
+    await command('Page.navigate', {url:base + '/?section=conversas'});
+    await waitFor("goalReads.length === 1", 'A meta não foi consultada automaticamente.');
+    if (!await evaluate("goalReads[0].priority === 'low' && goalReads[0].historyReceived && !goalReads[0].panelOpen")) {
+        throw Error('O pré-carregamento deve ocorrer depois do histórico, com baixa prioridade e popover fechado.');
+    }
+    // Abre durante a consulta; a consulta interativa deve compartilhar a requisição em andamento.
+    await evaluate("document.querySelector('[data-chat-goal-open]').click()");
+    await waitFor("document.querySelector('[data-chat-goal-objective]').textContent === 'Meta pré-carregada'", 'A meta automática não chegou ao popover.');
+    await evaluate("document.querySelector('[data-chat-goal-close]').click()");
+    await evaluate("document.querySelector('[data-chat-goal-open]').click()");
+    await waitFor("window.releaseGoalRefresh !== null", 'A abertura não conferiu o estado atual.');
+    if (!await evaluate("document.querySelector('[data-chat-goal-objective]').textContent === 'Meta pré-carregada' && !document.querySelector('[data-chat-goal-summary]').hidden")) {
+        throw Error('A abertura deve exibir os dados já carregados sem esperar a nova consulta.');
+    }
+    await evaluate('releaseGoalRefresh()');
+"""
+
+
+PREFETCH_CANCEL_CHECK = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width:1280, height:800, deviceScaleFactor:1, mobile:false});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        window.goalIdle = new Map();
+        window.goalReads = [];
+        let sequence = 0;
+        window.requestIdleCallback = callback => { goalIdle.set(++sequence, callback); return sequence; };
+        window.cancelIdleCallback = id => goalIdle.delete(id);
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (resource, options) => {
+            if (new URL(resource, location.href).searchParams.get('goal') === '1') goalReads.push(resource);
+            return originalFetch(resource, options);
+        };
+    })()`});
+    await command('Page.navigate', {url:base + '/?section=conversas'});
+    await waitFor("goalIdle.size === 1 && document.querySelectorAll('[data-chat-thread]').length === 2", 'A meta não foi agendada após o histórico.');
+    await evaluate(`(() => {
+        window.firstGoalIdle = [...goalIdle.keys()][0];
+        const next = [...document.querySelectorAll('[data-chat-thread]')].find(row => row.getAttribute('aria-current') !== 'true');
+        window.nextGoalConversation = next.dataset.chatThread;
+        next.click();
+    })()`);
+    await waitFor("goalIdle.size === 1 && !goalIdle.has(firstGoalIdle)", 'Trocar de conversa não cancelou a carga anterior.');
+    if (await evaluate('goalReads.length !== 0')) throw Error('A carga iniciou antes do momento ocioso.');
+    await evaluate('for (const callback of goalIdle.values()) callback(); goalIdle.clear();');
+    await waitFor("goalReads.length === 1", 'A meta da conversa selecionada não foi consultada.');
+    if (!await evaluate("goalReads[0].includes('/' + nextGoalConversation + '/messages?goal=1')")) throw Error('Consultou a meta da conversa anterior.');
+"""
+
+
+@pytest.mark.parametrize('scenario', ['commands', 'prefetch', 'prefetch-fallback', 'prefetch-cancel'])
+def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -90,6 +158,8 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch):
     skill.parent.mkdir(parents=True)
     skill.write_text("---\nname: revisao\ndescription: Revisão de regras\n---\nConfira os testes.\n", encoding="utf-8")
     state = {"goal": None, "revision": 0}
+    if scenario != 'commands':
+        state['goal'] = {'threadId': 'goal-test-thread', 'objective': 'Meta pré-carregada', 'status': 'paused', 'updatedAt': 1}
     actions = []
 
     def rpc(method, params, **_kwargs):
@@ -123,12 +193,25 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch):
     browser, cookies = new_browser()
     with closing(gateway.database):
         conversation = gateway.store.web_create(owner, "Revisão de juros")["id"]
+        if scenario == 'prefetch-cancel':
+            other = gateway.store.web_create(owner, 'Outra conversa')["id"]
+            with gateway.store.lock, gateway.database:
+                gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
+                                         ('goal-test-thread', 'web:' + other))
         with gateway.store.lock, gateway.database:
             gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
                                      ("goal-test-thread", "web:" + conversation))
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
-            run_browser_check(tmp_path, url, cookies, COMMAND_CHECK)
-        message, = gateway.store.web_history(owner, conversation)["messages"]
-        assert message["text"] == "Confira $revisao hoje" and len(message["skill_ids"]) == 1
-        assert actions == ["start", "pause", "resume", "edit", "clear"]
+            script = COMMAND_CHECK if scenario == 'commands' else PREFETCH_CHECK
+            if scenario == 'prefetch-cancel':
+                script = PREFETCH_CANCEL_CHECK
+            if scenario == 'prefetch-fallback':
+                script = "await command('Page.addScriptToEvaluateOnNewDocument', {source:'window.requestIdleCallback = undefined'});\n" + script
+            run_browser_check(tmp_path, url, cookies, script)
+        if scenario == 'commands':
+            message, = gateway.store.web_history(owner, conversation)["messages"]
+            assert message["text"] == "Confira $revisao hoje" and len(message["skill_ids"]) == 1
+            assert actions == ["start", "pause", "resume", "edit", "clear"]
+        else:
+            assert actions == []

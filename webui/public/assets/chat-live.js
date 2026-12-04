@@ -105,12 +105,13 @@ export function initializeChat(chat) {
         }
     }
 
-    async function request(path, body, method = body === undefined ? 'GET' : 'POST', { binaryResponse = false, signal, timeoutMs = 6000 } = {}) {
+    async function request(path, body, method = body === undefined ? 'GET' : 'POST', { binaryResponse = false, signal, timeoutMs = 6000, priority } = {}) {
         const binaryRequest = body instanceof Blob;
         const controller = signal ? null : new AbortController();
         const timeout = controller && setTimeout(() => controller.abort(), binaryResponse ? 300000 : timeoutMs);
         const headers = { Accept: binaryResponse ? 'application/octet-stream' : 'application/json' };
         const options = { method, credentials: 'same-origin', cache: 'no-store', signal: signal ?? controller.signal, headers };
+        if (priority) options.priority = priority;
         if (method !== 'GET') headers['X-CSRF-Token'] = chat.dataset.chatCsrf;
         if (body !== undefined) {
             options.body = binaryRequest ? body : JSON.stringify(body);

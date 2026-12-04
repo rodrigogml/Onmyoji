@@ -66,6 +66,8 @@ Digite `$` seguido de parte do nome para localizar uma skill próxima ao cursor.
 
 Use o botão **Meta**, ao lado do clipe e do microfone, ou digite `/goal` para consultar, definir ou editar o objetivo da conversa. Também é possível enviar `/goal <objetivo>`. Por exemplo, `/goal Revise o cálculo de juros e conclua quando os testes de atraso passarem`. O Codex pode continuar a execução em novos turnos enquanto a meta estiver ativa. Acompanhe no popover o estado e o consumo que o Codex informar.
 
+Ao abrir uma conversa, a definição da meta é consultada automaticamente em segundo plano, depois do histórico, com baixa prioridade. O popover continua fechado. Ao abrir **Meta**, os dados já carregados aparecem imediatamente e uma nova consulta confere o estado atual. Consultas em andamento são compartilhadas para evitar pedidos duplicados; a carga agendada é cancelada ao trocar de conversa.
+
 **Pausar**, **Retomar** e **Remover meta** também estão disponíveis como `/goal pause`, `/goal resume` e `/goal clear`. O comando `/goal edit` abre o editor. Remover uma meta ou substituir uma meta ainda em aberto pede confirmação. As respostas já registradas ficam no histórico da conversa.
 
 ## Componentes de tela
