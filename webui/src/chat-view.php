@@ -197,9 +197,7 @@ if ($chatLive ?? false) : ?>
                 <button class="chat-icon-button chat-live-retry" type="button" data-chat-goal-retry hidden>Tentar novamente</button>
                 <div data-chat-goal-summary hidden>
                     <div class="chat-goal-status"><strong data-chat-goal-status></strong><span data-chat-goal-usage></span></div>
-                    <p class="chat-goal-objective" data-chat-goal-objective></p>
                     <div class="chat-goal-actions">
-                        <button type="button" class="chat-icon-button" data-chat-goal-action="edit">Editar</button>
                         <button type="button" class="chat-icon-button" data-chat-goal-action="pause"><?= $chatIcon('pause') ?><span>Pausar</span></button>
                         <button type="button" class="chat-icon-button" data-chat-goal-action="resume"><?= $chatIcon('play') ?><span>Retomar</span></button>
                         <button type="button" class="chat-icon-button" data-chat-goal-action="clear">Remover</button>
@@ -209,7 +207,6 @@ if ($chatLive ?? false) : ?>
                     <label for="chat-goal-objective-input">Objetivo</label>
                     <textarea id="chat-goal-objective-input" data-chat-goal-input rows="3" maxlength="4000" required></textarea>
                     <div class="chat-goal-actions">
-                        <button type="button" class="chat-icon-button" data-chat-goal-back>Voltar</button>
                         <button type="submit" class="chat-new-button" data-chat-goal-save>Definir meta</button>
                     </div>
                 </form>

@@ -626,6 +626,11 @@
     height: 1.125rem;
 }
 
+/* A meta ativa colore o fundo; aria-expanded continua indicando o painel aberto pela borda e pelo ícone. */
+.chat-icon-button[data-chat-goal-active='true'] {
+    background: color-mix(in srgb, var(--gold) 28%, var(--surface));
+}
+
 .chat-icon-button.chat-thread-menu-toggle {
     width: var(--chat-thread-menu-size);
     min-width: 0;
