@@ -13,6 +13,7 @@ $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOT
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b101c">
     <title>Acesso administrativo · Onmyōji</title>
+    <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="/assets/app.css">
     <link rel="stylesheet" href="/assets/portal-notifications.css">
     <script type="module" src="/assets/portal-notifications.js"></script>
@@ -46,6 +47,7 @@ $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOT
                 <button class="primary-button" type="submit">Entrar</button>
             </form>
         <?php endif; ?>
+        <button class="primary-button secondary-button pwa-install-login" type="button" data-pwa-install hidden>Instalar aplicativo</button>
     </section>
 </main>
 <?php renderPortalNotificationStack(true); ?>

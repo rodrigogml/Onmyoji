@@ -1,5 +1,16 @@
 # Guia da interface Web
 
+## Instalar o Onmyōji como aplicativo
+
+Abra o painel no endereço que você usa para acessar a instância. A instalação exige HTTPS com certificado confiável ou acesso local por `http://localhost` ou `http://127.0.0.1` na máquina do painel.
+
+- No Chrome ou no Edge, abra **Configurações** no painel e selecione **Instalar aplicativo** quando a opção aparecer. Você também pode instalar pelo menu do navegador.
+- No iPhone ou iPad, abra o painel no Safari e use **Compartilhar → Adicionar à Tela de Início**. Ative **Abrir como App da Web** se a opção aparecer e toque em **Adicionar**.
+
+O ícone abre o painel em uma janela própria e a autenticação administrativa continua valendo. Use o endereço habitual porque cada combinação de protocolo, host e porta tem sua própria instalação. Conversas e operações administrativas precisam alcançar o servidor. Quando uma navegação falha por falta de conexão, o aplicativo oferece uma página para tentar novamente. O service worker mantém em cache somente essa página pública.
+
+Após atualizar uma instância servida pelo lançador HTTPS, reinicie o processo do painel para que ele encaminhe os novos recursos. Ao alterar `webui/public/offline.html`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
+
 ## Codex CLI
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.

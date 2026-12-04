@@ -42,6 +42,7 @@ $icon = static function (string $name): string {
         'telegram' => '<path d="m3 10 18-6-4 16-6-5-3 3v-5L3 10Zm5 3 13-9m-10 11 10-11"/>',
         'schedule' => '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>',
         'chat' => '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9.4 11.5h.1m3 0h.1m3 0h.1"/>',
+        'install' => '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
         'close' => '<path d="m6 6 12 12M18 6 6 18"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
         'test' => '<path d="M9 3h6m-5 0v7l-4.7 7.4A2.3 2.3 0 0 0 7.2 21h9.6a2.3 2.3 0 0 0 1.9-3.6L14 10V3M8 14h8m-5 4h.1"/>',
@@ -129,6 +130,7 @@ $settingsTitle = 'Configurações';
     <meta name="theme-color" content="#0b101c">
     <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
     <link rel="icon" type="image/png" href="?asset=logo">
+    <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
     <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
     <link rel="stylesheet" href="assets/chat.css">
@@ -176,6 +178,10 @@ $settingsTitle = 'Configurações';
             </nav>
             <nav class="sidebar-scroll" aria-label="<?= $escape($settingsTitle) ?>" data-drawer-view="settings"<?= $showSettingsMenu ? '' : ' hidden' ?>>
                 <?php $renderNavigation($navigationGroups['settings']); ?>
+                <button class="pwa-install-menu" type="button" data-pwa-install hidden>
+                    <?= $icon('install') ?>
+                    <span>Instalar aplicativo</span>
+                </button>
             </nav>
             <div class="sidebar-footer" data-drawer-view="main"<?= $showSettingsMenu ? ' hidden' : '' ?>>
                 <a class="sidebar-settings-link" href="<?= $escape($menuUrl('settings')) ?>" data-settings-next>

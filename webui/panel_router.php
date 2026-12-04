@@ -28,6 +28,40 @@ if (in_array($path, ['/', '/index.php'], true) || $codexApi || str_starts_with($
     require __DIR__ . '/public/index.php';
     return true;
 }
+
+$pwaType = match ($path) {
+    '/manifest.webmanifest' => 'application/manifest+json; charset=UTF-8',
+    '/service-worker.js' => 'text/javascript; charset=UTF-8',
+    '/offline.html' => 'text/html; charset=UTF-8',
+    '/assets/pwa-icon-180.png', '/assets/pwa-icon-192.png',
+    '/assets/pwa-icon-512.png', '/assets/pwa-icon-maskable-512.png' => 'image/png',
+    default => null,
+};
+if ($pwaType !== null) {
+    $method = $_SERVER['REQUEST_METHOD'];
+    if ($method !== 'GET' && $method !== 'HEAD') {
+        header('Allow: GET, HEAD');
+        http_response_code(405);
+        return true;
+    }
+    $file = __DIR__ . DIRECTORY_SEPARATOR . 'public' . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    if (realpath($file) !== $file || !is_file($file)) {
+        http_response_code(404);
+        return true;
+    }
+    header('Content-Type: ' . $pwaType);
+    header('Content-Length: ' . filesize($file));
+    header('Cache-Control: no-cache');
+    header('X-Content-Type-Options: nosniff');
+    if ($path === '/offline.html') {
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    }
+    if ($method === 'GET') {
+        readfile($file);
+    }
+    return true;
+}
+
 if (preg_match('/\A\/assets\/[a-z0-9][a-z0-9_-]*\.(?:css|js)\z/D', $path) === 1) {
     $asset = __DIR__ . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . basename($path);
     if (realpath($asset) === $asset && is_file($asset)) {

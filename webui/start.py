@@ -36,6 +36,11 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
+PWA_PATHS = {
+    "/manifest.webmanifest", "/service-worker.js", "/offline.html",
+    "/assets/pwa-icon-180.png", "/assets/pwa-icon-192.png", "/assets/pwa-icon-512.png",
+    "/assets/pwa-icon-maskable-512.png",
+}
 CODEX_API_PATTERN = re.compile(r"/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATTERN = re.compile(
@@ -137,8 +142,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self):
         self.close_connection = True
         path = self.path.split("?", 1)[0]
+        panel_path = path in {"/", "/index.php"}
         gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
-        if path not in {"/", "/index.php"} and not ASSET_PATTERN.fullmatch(path) and not gateway_path:
+        if not (panel_path or gateway_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
             self.send_error(404)
             return
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
@@ -161,7 +167,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         if self.command in {"PATCH", "DELETE"} and not gateway_path:
             self.send_response(405)
-            self.send_header("Allow", "GET, HEAD, POST" if path in {"/", "/index.php"} else "GET, HEAD")
+            self.send_header("Allow", "GET, HEAD, POST" if panel_path else "GET, HEAD")
             self.send_header("Content-Length", "0")
             self.end_headers()
             return

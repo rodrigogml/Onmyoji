@@ -283,7 +283,7 @@ svg {
     height: 1.15rem;
 }
 
-:is(.sidebar-close, .sidebar-back, .section-link, .sidebar-settings-link):hover {
+:is(.sidebar-close, .sidebar-back, .section-link, .sidebar-settings-link, .pwa-install-menu):hover {
     background: var(--surface-hover);
     color: var(--text);
 }
@@ -326,7 +326,7 @@ svg {
     list-style: none;
 }
 
-:is(.section-link, .sidebar-settings-link) {
+:is(.section-link, .sidebar-settings-link, .pwa-install-menu) {
     display: flex;
     align-items: center;
     gap: 0.625rem;
@@ -340,7 +340,7 @@ svg {
     overflow-wrap: anywhere;
 }
 
-:is(.section-link, .sidebar-settings-link) svg {
+:is(.section-link, .sidebar-settings-link, .pwa-install-menu) svg {
     width: 1.125rem;
     height: 1.125rem;
 }
@@ -350,6 +350,22 @@ svg {
     background: var(--selection-background);
     color: var(--gold);
     font-weight: 690;
+}
+
+.pwa-install-menu {
+    width: 100%;
+    margin-top: 1rem;
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
+}
+
+.pwa-install-login {
+    margin-top: 1rem;
+}
+
+[data-pwa-install][hidden] {
+    display: none;
 }
 
 .content {
