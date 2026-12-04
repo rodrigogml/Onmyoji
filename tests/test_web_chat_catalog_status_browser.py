@@ -184,7 +184,24 @@ FAILURE_HISTORY_CHECK = r"""
                     const width = node.getBoundingClientRect().width;
                     return width > 0 && width <= timeline.clientWidth;
                 });
-        })()`)) throw Error('A mensagem de erro excedeu a largura da conversa no celular.');
+        })()`)) throw Error('A mensagem de erro excedeu a largura da conversa.');
+        const alignment = await evaluate(`[...${errors}].map(node => {
+            const turn = node.closest('.chat-turn');
+            const column = turn.getBoundingClientRect();
+            const notice = node.getBoundingClientRect();
+            const prompt = turn.querySelector('.chat-message-user').getBoundingClientRect();
+            const center = bounds => (bounds.left + bounds.right) / 2;
+            const style = getComputedStyle(node);
+            return {
+                centered: Math.abs(center(notice) - center(column)) < 1,
+                promptOnRight: Math.abs(prompt.right - column.right) < 1,
+                uniformCorners: new Set([style.borderTopLeftRadius, style.borderTopRightRadius,
+                    style.borderBottomLeftRadius, style.borderBottomRightRadius]).size === 1,
+            };
+        })`);
+        if (alignment.some(item => !Object.values(item).every(Boolean))) {
+            throw Error(`O aviso deve ficar centralizado com cantos uniformes e a mensagem deve permanecer à direita. ${JSON.stringify(alignment)}`);
+        }
     };
     await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 800, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
@@ -193,6 +210,9 @@ FAILURE_HISTORY_CHECK = r"""
     await evaluate(entry + '.click()');
     await checkErrors();
     await command('Page.reload');
+    await checkErrors();
+    await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+    await waitFor('innerWidth === 1440', 'O cenário de desktop não foi aplicado.');
     await checkErrors();
 """
 

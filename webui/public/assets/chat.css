@@ -1778,12 +1778,13 @@ a.chat-file-card {
     --turn-error-surface: var(--danger-subtle);
     display: flex;
     align-items: flex-start;
+    align-self: center;
     gap: 0.65rem;
     width: min(100%, 43rem);
     min-width: 0;
     padding: 0.75rem 1rem;
     border: 1px solid var(--turn-error-border);
-    border-radius: 0.3rem 0.85rem 0.85rem 0.85rem;
+    border-radius: 0.85rem;
     background: var(--turn-error-surface);
     color: var(--text);
     font-size: 0.9rem;
