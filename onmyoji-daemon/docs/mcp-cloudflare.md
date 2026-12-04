@@ -24,7 +24,7 @@ O `zone_id` informado na chamada tem precedência sobre o padrão do perfil. Nen
 
 ## Catálogo e túneis externos
 
-Em **Configurações > Integrações > Cloudflare > Executável**, use **Localizar automaticamente** para buscar o `cloudflared` no ambiente do daemon e na instalação gerenciada em `state/daemon/services/cloudflare-tunnel/bin/`. O seletor reúne as versões disponíveis, incluindo a versão gerenciada anterior quando presente. Para usar outra instalação fora de `configs/`, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
+Em **Configurações > Integrações > Cloudflare > Executável**, o painel identifica automaticamente a versão dos executáveis já selecionados para uso ou registrados como seleção anterior. Use **Localizar e verificar** para buscar outras instalações no ambiente do daemon e em `state/daemon/services/cloudflare-tunnel/bin/`. Quando a verificação falha, o painel informa o caminho e o motivo. Para usar outra instalação fora de `configs/`, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
 
 Em **Instalação gerenciada**, **Instalar versão oficial** aparece enquanto não houver um executável gerenciado. Depois da instalação, **Atualizar** consulta a versão estável oficial e **Desinstalar** remove, após confirmação, as versões instaladas pelo Onmyōji. A desinstalação fica indisponível enquanto os conectores usam a instalação gerenciada e preserva os executáveis do sistema e os caminhos manuais.
 

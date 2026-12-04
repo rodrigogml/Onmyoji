@@ -360,7 +360,14 @@ switch ($section) {
         $cloudflareState = [];
         try {
             if ($portalResponse === null || $portalResponse['fragments'] !== []) {
-                $cloudflareState = cloudflareCall($root, $instance, $section === 'mini-apps' ? 'miniapps_status' : 'status');
+                $inspectVersions = $section === 'cloudflare' && (
+                    $portalResponse === null || ($portalResponse['navigation'] ?? false)
+                    || array_intersect(['cloudflare-executable-current', 'cloudflare-executable-selection'], $portalResponse['fragments']) !== []
+                );
+                $cloudflareState = cloudflareCall(
+                    $root, $instance, $section === 'mini-apps' ? 'miniapps_status' : 'status',
+                    $inspectVersions ? ['inspect_versions' => true] : [],
+                );
             }
         } catch (RuntimeException $error) {
             $cloudflareState['error'] = $error->getMessage();

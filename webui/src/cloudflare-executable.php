@@ -6,20 +6,32 @@ $settings = $cloudflareState['settings'] ?? [];
 $binaryUrl = $cloudflareUrl('executavel');
 $binaryInspection = $cloudflareResults['inspect_binary'] ?? null;
 $binaryDiagnostic = $cloudflareResults['diagnose_executable']['checks'] ?? [];
-$candidateMap = array_replace(
-    array_column($binaryInspection['candidates'] ?? [], null, 'executable'),
-    array_column($cloudflareState['binary_candidates'] ?? [], null, 'executable'),
+$candidateMap = array_column($binaryInspection['candidates'] ?? [], null, 'executable');
+$versionErrors = array_column($cloudflareState['binary_candidate_errors'] ?? [], null, 'executable');
+foreach ($cloudflareState['binary_candidates'] ?? [] as $candidate) {
+    $path = $candidate['executable'];
+    $inspected = $candidateMap[$path] ?? [];
+    if (empty($candidate['version']) && !empty($inspected['version'])
+        && (!isset($versionErrors[$path]) || ($versionErrors[$path]['code'] ?? '') === 'unverified_executable')) {
+        $candidate['version'] = $inspected['version'];
+        $candidate['verified'] = $inspected['verified'] ?? false;
+        $candidate['selectable'] = $inspected['selectable'] ?? $candidate['verified'];
+        unset($versionErrors[$path]);
+    }
+    $candidateMap[$path] = $candidate;
+}
+$binaryErrors = array_replace(array_column($binaryInspection['errors'] ?? [], null, 'executable'), $versionErrors);
+$selectable = array_filter(
+    array_diff_key($candidateMap, $versionErrors),
+    static fn (array $candidate): bool => !empty($candidate['version']) && ($candidate['selectable'] ?? $candidate['verified'] ?? false) === true,
 );
-$candidates = array_values($candidateMap);
-$selectable = array_filter($candidates, static fn (array $candidate): bool => ($candidate['selectable'] ?? $candidate['verified'] ?? false) === true);
 $installDirectory = $cloudflareState['install_directory'] ?? '';
 $managedInstalled = ($cloudflareState['managed_installed'] ?? false) === true;
 $managedUninstallBlocked = ($cloudflareState['managed_uninstall_blocked'] ?? false) === true;
 $binaryAvailable = ($cloudflareState['active_binary_available'] ?? $cloudflareState['tunnel']['cloudflared_available'] ?? false) === true;
 $activeBinary = $cloudflareState['active_binary'] ?? ($binaryAvailable ? ($cloudflareState['inspection_path'] ?? '') : '');
 $activeBinary = $activeBinary ?: ($settings['cloudflared_executable'] ?? '');
-$selectedCandidate = array_column($candidates, null, 'executable')[$activeBinary] ?? [];
-$activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: (($settings['managed_version'] ?? '') ?: ($selectedCandidate['version'] ?? ''));
+$activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: ($selectable[$activeBinary]['version'] ?? '');
 $binarySource = ($cloudflareState['active_binary_source'] ?? '') ?: match (true) {
     !empty($settings['managed_version']) => 'managed',
     $binaryAvailable => 'system',
@@ -117,8 +129,11 @@ $renderBinaryConfirmation = static function (
 <?php $renderContentPanel('cloudflare-executable-selection', 'sliders', 'Selecionar executável', static function () use (
     $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $selectable,
     $binarySourceLabel, $activeBinary, $canChangeBinary, $cloudflareOperations,
-    $binaryInspection, $renderBinaryConfirmation
-): void { ?>
+    $binaryInspection, $binaryErrors, $binaryAvailable, $renderBinaryConfirmation
+): void {
+    $selectionHint = $selectable !== [] ? 'Selecione uma versão'
+        : ($binaryAvailable || $binaryErrors !== [] || $binaryInspection !== null ? 'Nenhuma versão disponível' : 'Localize os executáveis primeiro');
+    ?>
     <form id="cloudflare-discover-binary" method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form
           data-portal-pending="Localizando executáveis…">
         <?php $cloudflareForm('inspect_binary', $cloudflareRevision); ?>
@@ -132,14 +147,16 @@ $renderBinaryConfirmation = static function (
             <label class="cloudflare-field">
                 <span>Versões disponíveis</span>
                 <select name="path" required<?= $selectable === [] ? ' disabled' : '' ?>>
-                    <option value="" selected disabled><?= $selectable === [] ? 'Localize os executáveis primeiro' : 'Selecione uma versão' ?></option>
+                    <option value="" selected disabled><?= $escape($selectionHint) ?></option>
                     <?php foreach ($selectable as $candidate) : ?>
                         <?php
                         $description = array_filter([
-                            $candidate['version'] ?? 'Versão a verificar',
+                            $candidate['version'],
                             $binarySourceLabel($candidate['source'] ?? ''),
                             !empty($candidate['active']) ? 'Em uso' : '',
                             !empty($candidate['previous']) ? 'Versão anterior' : '',
+                            ($candidate['source'] ?? '') === 'managed' && ($candidate['verified'] ?? null) === false
+                                ? 'SHA-256 conferido ao selecionar' : '',
                             $candidate['executable'],
                         ]);
                         ?>
@@ -150,7 +167,7 @@ $renderBinaryConfirmation = static function (
         </div>
         <footer class="form-footer">
             <button class="primary-button secondary-button" id="cloudflare-discover-binary-trigger" type="submit"
-                    form="cloudflare-discover-binary">Localizar automaticamente</button>
+                    form="cloudflare-discover-binary">Localizar e verificar</button>
             <button class="primary-button" id="cloudflare-select-binary-trigger" type="button" data-cloudflare-binary-confirmation-open="cloudflare-use-binary-confirmation"
                     aria-haspopup="dialog" aria-controls="cloudflare-use-binary-confirmation"<?= $canChangeBinary && $selectable !== [] ? '' : ' disabled' ?>>Usar executável</button>
         </footer>
@@ -172,14 +189,17 @@ $renderBinaryConfirmation = static function (
             </footer>
         </form>
     </details>
+    <?php if ($binaryErrors !== []) : ?>
+        <ul class="cloudflare-help">
+            <?php foreach ($binaryErrors as $error) : ?>
+                <li><?= $escape($error['executable']) ?> · <?= $escape($error['message']) ?></li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
     <?php
     $inspectionAction = 'cloudflare:inspect_binary';
     if ($binaryInspection !== null && $selectable === []) {
         renderPortalMessage('warning', 'Nenhum executável disponível para seleção.', 'cloudflare-binary-none', $inspectionAction);
-    }
-    foreach ($binaryInspection['errors'] ?? [] as $error) {
-        $message = $error['executable'] . ' · ' . $error['message'];
-        renderPortalMessage('warning', $message, 'cloudflare-binary-' . hash('sha256', $message), $inspectionAction);
     }
     if (!empty($binaryInspection['latest_error'])) {
         renderPortalMessage('warning', $binaryInspection['latest_error'], 'cloudflare-binary-release', $inspectionAction);

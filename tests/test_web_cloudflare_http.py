@@ -43,6 +43,7 @@ catalog_revision = int(revision_path.read_text()) if revision_path.exists() else
 action = sys.argv[3]
 data = json.load(sys.stdin)
 if action in {'status', 'miniapps_status'}:
+    request_path.with_name('status-request.json').write_text(json.dumps({'action': action, 'data': data}), encoding='utf-8')
     result = {'settings': {'hostname': 'apps.exemplo.test'}, 'revision': 'a' * 64,
               'vault_profiles': ['local'],
               'install_directory': str(Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin'),
@@ -54,6 +55,9 @@ if action in {'status', 'miniapps_status'}:
     state_path = request_path.with_name('miniapps-status.json' if action == 'miniapps_status' else 'status.json')
     if state_path.exists():
         result.update(json.loads(state_path.read_text(encoding='utf-8')))
+    versions_path = request_path.with_name('versions-status.json')
+    if data.get('inspect_versions') is True and versions_path.exists():
+        result.update(json.loads(versions_path.read_text(encoding='utf-8')))
 else:
     request = dict(data)
     if 'api_token' in request:
@@ -179,6 +183,11 @@ else:
             state['managed_installed'] = False
             result = {'status': 'uninstalled'}
         state_path.write_text(json.dumps(state), encoding='utf-8')
+    elif action == 'inspect_binary' and data.get('path'):
+        executable = data['path']
+        result = {'path': executable, 'candidates': [
+            {'executable': executable, 'version': '2026.12.5', 'source': 'manual', 'selectable': True, 'verified': True},
+        ]}
     elif action == 'inspect_binary':
         executable = str(Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin/versions/2026.12.2/cloudflared')
         result = {'latest_version': '2026.12.2', 'candidates': [
@@ -309,8 +318,11 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             parser.feed(page)
             assert parser.token
 
+            status_request = tmp_path / "tmp/status-request.json"
+            assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {"inspect_versions": True}}
             with browser.open(tunnel_url, timeout=5) as response:
                 tunnel_page = response.read().decode("utf-8")
+            assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {}}
             tunnel_layout = CloudflareLayout(tunnel_page)
             assert tunnel_layout.page_header and tunnel_layout.panel_titles == {"cloudflare-tunnels-title"}
             assert tunnel_layout.panel_fragments == {"cloudflare-tunnels": "cloudflare-tunnels"}
@@ -510,6 +522,59 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert install_trigger in removed_markup and update_trigger not in removed_markup and uninstall_trigger not in removed_markup
             assert escape(state["active_binary"]) in removed_markup and managed_binary not in removed_markup
             assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "uninstall_binary", "data": {"confirm": True}}
+
+            manual_binary = str(tmp_path / "manual/cloudflared.exe")
+            faulty_binary = str(tmp_path / "invalid/cloudflared.exe")
+            candidate = {"executable": manual_binary, "source": "manual", "version": None, "selectable": True, "active": True}
+            version_state = {"active_binary": manual_binary, "active_binary_available": True, "active_binary_source": "manual",
+                             "active_binary_version": None, "binary_candidates": [candidate]}
+            status_path.write_text(json.dumps(version_state), encoding="utf-8")
+            failure_reason = "O executável de teste não apresentou uma versão válida."
+            versions_path = request_path.with_name("versions-status.json")
+            versions_path.write_text(json.dumps({
+                "active_binary_version": "2026.12.4",
+                "binary_candidates": [candidate | {"version": "2026.12.4", "verified": True},
+                                      candidate | {"executable": faulty_binary, "active": False}],
+                "binary_candidate_errors": [{"executable": faulty_binary, "code": "invalid_version", "message": failure_reason}],
+            }), encoding="utf-8")
+
+            navigation = urllib.request.Request(account_url, headers={"Accept": "application/json"})
+            with browser.open(navigation, timeout=5) as response:
+                navigation_result = json.load(response)
+            assert navigation_result["navigation"] and navigation_result["section"] == "cloudflare"
+            assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {"inspect_versions": True}}
+            version_markup = navigation_result["markup"]
+            manual_option = rf'<option value="{re.escape(escape(manual_binary))}"[^>]*>'
+            assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.4</dd>", version_markup)
+            assert re.search(manual_option + r"2026\.12\.4 · Caminho manual · Em uso", version_markup)
+            assert f'<option value="{escape(faulty_binary)}"' not in version_markup
+            assert "Versão a verificar" not in version_markup
+            selection_panel = version_markup.split('id="cloudflare-executable-selection"', 1)[1].split("</section>", 1)[0]
+            notices = PortalMessages()
+            notices.feed(selection_panel)
+            assert failure_reason in " ".join(notices.content)
+
+            versions_path.unlink()
+            manual = post_json(executable_url, {"action": "cloudflare:inspect_binary", "path": manual_binary, "revision": "a" * 64})
+            assert manual["ok"] and json.loads(status_request.read_text(encoding="utf-8")) == {
+                "action": "status", "data": {"inspect_versions": True},
+            }
+            with browser.open(executable_url, timeout=5) as response:
+                legacy_markup = response.read().decode("utf-8")
+            assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.5</dd>", legacy_markup)
+            assert re.search(manual_option + r"2026\.12\.5 · Caminho manual · Em uso", legacy_markup)
+
+            replacement_error = "O executável em uso foi substituído por um arquivo inválido."
+            versions_path.write_text(json.dumps({
+                "active_binary_version": "",
+                "binary_candidates": [candidate | {"version": ""}],
+                "binary_candidate_errors": [{"executable": manual_binary, "code": "invalid_executable", "message": replacement_error}],
+            }), encoding="utf-8")
+            with browser.open(executable_url, timeout=5) as response:
+                failure_markup = response.read().decode("utf-8")
+            assert re.search(manual_option, failure_markup) is None and "2026.12.5" not in failure_markup
+            assert replacement_error in failure_markup
+            versions_path.unlink()
 
             edit = {key: value for key, value in fields.items() if key != "account_id"} | {"revision": "6"}
             with browser.open(account_url, urllib.parse.urlencode({**edit, "csrf": parser.token}).encode(), timeout=5) as response:
@@ -717,6 +782,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             }), encoding="utf-8")
             with browser.open(mini_apps, timeout=5) as response:
                 markup = response.read().decode("utf-8").split("</main>", 1)[0]
+            assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "miniapps_status", "data": {}}
             mini_notices = PortalMessages()
             mini_notices.feed(markup)
             assert mini_notices.notifications.count(("error", mini_error)) == 1

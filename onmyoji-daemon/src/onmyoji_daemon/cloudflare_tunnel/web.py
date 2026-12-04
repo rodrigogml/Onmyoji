@@ -65,7 +65,7 @@ MANAGEMENT_ACTIONS = {
     **REGISTERED_TUNNEL_ACTIONS,
 }
 ACTIONS = {
-    "status": (),
+    "status": ("inspect_versions",),
     "inspect_binary": ("path", "version", "online"),
     "use_binary": ("path", "version", "confirm"),
     "install_binary": ("path", "version", "confirm"),
@@ -250,7 +250,7 @@ def _trusted_system_binary(path: Path) -> bool:
     return all(info.st_uid == 0 and not info.st_mode & 0o022 for info in (path.stat(), *(parent.stat() for parent in path.parents)))
 
 
-def _known_binary(path: Path, settings: dict[str, Any]) -> dict[str, str] | None:
+def _known_binary(path: Path, settings: dict[str, Any], *, probe_timeout: float = 10) -> dict[str, str] | None:
     if registered := _registered_binary(path, settings):
         version, digest = registered
         if _digest(path) != digest:
@@ -260,10 +260,21 @@ def _known_binary(path: Path, settings: dict[str, Any]) -> dict[str, str] | None
         if _same_path(path, settings.get(key)):
             if settings.get(fingerprint) and _digest(path) != str(settings[fingerprint]).lower():
                 raise TunnelError("checksum_mismatch", "O executável registrado foi alterado desde a instalação.")
-            return probe_cloudflared(path)
-    if _trusted_system_binary(path):
-        return probe_cloudflared(path)
-    return None
+            break
+    else:
+        if not _trusted_system_binary(path):
+            return None
+    return probe_cloudflared(path, timeout=probe_timeout)
+
+
+def _binary_candidate_error(path: str | Path, error: OSError | TunnelError) -> dict[str, str]:
+    if isinstance(error, TunnelError):
+        code, message = error.code, _text(str(error), 400)
+    elif isinstance(error, FileNotFoundError):
+        code, message = "executable_missing", "O executável não foi encontrado nesse caminho."
+    else:
+        code, message = "invalid_executable", "Não foi possível ler o executável."
+    return {"executable": str(path), "code": code, "message": message}
 
 
 def _binary_names() -> tuple[str, str]:
@@ -414,8 +425,10 @@ class CloudflareWebSetup:
             return []
         return [version / name for version in sorted(versions, key=lambda item: _version_key(item.name), reverse=True) for name in _binary_names()]
 
-    def _binary_candidates(self, settings: dict[str, Any], active: str, previous: str) -> list[dict[str, Any]]:
-        candidates = []
+    def _binary_candidates(
+        self, settings: dict[str, Any], active: str, previous: str, *, inspect_versions: bool,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        candidates, errors = [], []
         directory = self._install_directory()
         for value in dict.fromkeys((active, previous)):
             if not value:
@@ -426,13 +439,37 @@ class CloudflareWebSetup:
                 layout = _managed_layout(path)
                 managed = bool(layout and layout[0] == directory)
                 system = _trusted_system_binary(path)
-            except (OSError, TunnelError):
+            except (OSError, TunnelError) as error:
+                if inspect_versions:
+                    errors.append(_binary_candidate_error(value, error))
                 continue
             recorded = any(_same_path(path, settings.get(key)) for key in ("cloudflared_executable", "previous_executable"))
-            version = registration[0] if registration else layout[1].removeprefix("v") if managed and layout else None
+            verified = False
+            if inspect_versions:
+                version = None
+                try:
+                    identified = _known_binary(path, settings, probe_timeout=2)
+                    if identified is None:
+                        raise TunnelError("unverified_executable", "Use Verificar caminho para comparar o executável com a release oficial.")
+                    version, verified = identified["version"], True
+                except (OSError, TunnelError) as error:
+                    errors.append(_binary_candidate_error(path, error))
+            else:
+                version = registration[0] if registration else layout[1].removeprefix("v") if managed and layout else None
             candidates.append({"executable": str(path), "version": version, "source": "managed" if managed else "system" if system else "manual",
-                               "verified": False, "selectable": managed or system or recorded, "active": value == active, "previous": value == previous})
-        return candidates
+                               "verified": verified, "selectable": managed or system or recorded, "active": value == active, "previous": value == previous})
+        if inspect_versions:
+            for value, key in ((active, "cloudflared_executable"), (previous, "previous_executable")):
+                configured = settings.get(key)
+                if not value and isinstance(configured, str) and Path(configured).is_absolute():
+                    try:
+                        _binary_path(configured, self.root)
+                    except (OSError, TunnelError) as error:
+                        errors.append(_binary_candidate_error(configured, error))
+                    else:
+                        errors.append(_binary_candidate_error(configured, TunnelError(
+                            "executable_unavailable", "O executável configurado está indisponível no ambiente atual.")))
+        return candidates, errors
 
     def _management_status(self, daemon_running: bool) -> dict[str, Any]:
         try:
@@ -463,8 +500,8 @@ class CloudflareWebSetup:
                 break
         return backups
 
-    def status(self, *, include_management: bool = True) -> dict[str, Any]:
-        """Fornece o estado para renderização sem executar binário ou acessar o cofre."""
+    def status(self, *, include_management: bool = True, inspect_versions: bool = False) -> dict[str, Any]:
+        """Fornece o estado local e, quando solicitado, verifica versões de binários conhecidos."""
         issue = None
         try:
             settings = self.configuration.settings()
@@ -523,6 +560,10 @@ class CloudflareWebSetup:
                     pass
         previous = str(settings.get("previous_executable") or "")
         previous_path = _active_binary({"cloudflared_executable": previous}, self.root) if previous else ""
+        candidates, candidate_errors = self._binary_candidates(settings, binary, previous_path, inspect_versions=inspect_versions)
+        active_version = registered[0] if registered else ""
+        if inspect_versions:
+            active_version = next((item["version"] for item in candidates if item["active"] and item["verified"]), "")
         try:
             managed_installed = bool(managed_cloudflared_binaries(self.root))
         except (OSError, TunnelError):
@@ -536,9 +577,9 @@ class CloudflareWebSetup:
             "managed_installed": managed_installed,
             "managed_uninstall_blocked": tunnel.get("running") is True and
             is_managed_cloudflared_path(self.root, str(tunnel.get("cloudflared_running_executable") or binary)),
-            "active_binary": binary, "active_binary_version": registered[0] if registered else "",
+            "active_binary": binary, "active_binary_version": active_version or "",
             "active_binary_source": binary_source, "active_binary_available": bool(binary), "previous_binary_available": bool(previous_path),
-            "binary_candidates": self._binary_candidates(settings, binary, previous_path),
+            "binary_candidates": candidates, "binary_candidate_errors": candidate_errors,
             "tunnel": _public_tunnel(tunnel), "state": _text(service.get("state"), 30), "enabled": service.get("enabled") is True,
             "gateway": gateway, "rollback_previews": self._rollback_previews(),
         }
@@ -594,6 +635,7 @@ class CloudflareWebSetup:
         directory = self._install_directory()
         previous = settings.get("previous_executable")
         errors = []
+        requested_file = None
         managed_paths = self._version_paths(directory)
         if requested_path:
             ensure_cloudflared_outside_configs(self.root, requested_path)
@@ -604,6 +646,7 @@ class CloudflareWebSetup:
                 paths.extend(Path(value) for value in (active, previous) if isinstance(value, str) and Path(value).is_absolute() and Path(value).is_relative_to(path))
             else:
                 paths = [path]
+                requested_file = path
             paths.extend(managed_paths)
         else:
             paths = [Path(value) for value in (active, previous) if isinstance(value, str) and Path(value).is_absolute()]
@@ -621,9 +664,10 @@ class CloudflareWebSetup:
             enabled, confirmed, version, source = False, False, None, "manual"
             try:
                 if not candidate.exists() and not candidate.is_symlink():
+                    if candidate == requested_file:
+                        errors.append(_binary_candidate_error(candidate, FileNotFoundError()))
                     continue
                 binary = _binary_path(candidate, self.root)
-                registration = _registered_binary(binary, settings)
                 layout = _managed_layout(binary)
                 managed = layout is not None and layout[0] == directory
                 discovered = binary in system_paths or _trusted_system_binary(binary)
@@ -634,9 +678,11 @@ class CloudflareWebSetup:
                 confirmed = verified is not None
                 version = verified["version"] if verified else layout[1].removeprefix("v") if managed and layout else None
                 enabled = confirmed or bool(managed and layout)
+                if not enabled:
+                    errors.append(_binary_candidate_error(candidate, TunnelError(
+                        "unverified_executable", "Use Verificar caminho para comparar o executável com a release oficial.")))
             except (OSError, TunnelError) as error:
-                errors.append({"executable": str(candidate), "code": error.code if isinstance(error, TunnelError) else "invalid_executable",
-                               "message": str(error) if isinstance(error, TunnelError) else "Não foi possível ler o executável."})
+                errors.append(_binary_candidate_error(candidate, error))
                 if not isinstance(error, TunnelError) or error.code != "checksum_mismatch":
                     continue
             candidates.append({"executable": str(candidate), "version": version, "source": source, "verified": confirmed,
@@ -1176,7 +1222,10 @@ class CloudflareWebSetup:
         if action in CONFIRMED and payload.get("confirm") is not True:
             raise TunnelError("confirmation_required", "Confirme esta ação antes de enviá-la.")
         if action == "status":
-            return self.status()
+            inspect_versions = payload.get("inspect_versions", False)
+            if type(inspect_versions) is not bool:
+                raise TunnelError("invalid_arguments", "inspect_versions deve ser um valor booleano.")
+            return self.status(inspect_versions=inspect_versions)
         if action == "miniapps_status":
             return miniapps_status(self)
         if action == "miniapps_bind":

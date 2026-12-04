@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from threading import Barrier
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -777,8 +778,11 @@ def test_new_binary_is_checked_against_official_bytes_before_rpc(tmp_path, monke
     candidate = {"executable": str(binary), "version": None, "verified": False, "selectable": False,
                  "source": "manual", "active": False, "previous": False}
     assert offline["candidates"] == [candidate]
+    assert [(error["executable"], error["code"]) for error in offline["errors"]] == [(str(binary), "unverified_executable")]
+    assert "Verificar caminho" in offline["errors"][0]["message"]
     verified = setup.perform("inspect_binary", {"path": str(binary)})
     assert verified["candidates"] == [{**candidate, "version": "2026.11.0", "verified": True, "selectable": True}]
+    assert verified["errors"] == []
     assert setup.perform("use_binary", {"path": str(binary), "confirm": True}) == {"state": "queued"}
     assert calls == [("cloudflare-tunnel", True), ("use-cloudflared", {"executable": str(binary), "confirm": True,
                                                                     "expected_version": "2026.11.0", "expected_digest": digest})]
@@ -794,6 +798,86 @@ def _executable(binary: Path, body: bytes) -> str:
     binary.write_bytes(body)
     binary.chmod(0o700)
     return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def test_status_inspects_selected_manual_versions_without_network(tmp_path, monkeypatch):
+    setup = web.CloudflareWebSetup(tmp_path)
+    name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"
+    current = tmp_path / "current" / name
+    previous = tmp_path / "previous" / name
+    _executable(current, b"external cloudflared")
+    _executable(previous, b"external cloudflared older")
+    setup.configuration.configure_executable({"cloudflared_executable": str(current), "previous_executable": str(previous)})
+    versions = {str(current): "2026.11.22", str(previous): "2026.10.5"}
+    probed = []
+
+    def run(command, *, timeout, **_kwargs):
+        assert command[1:] == ["--version"] and timeout == 2
+        probed.append(command[0])
+        return SimpleNamespace(returncode=0, stdout=f"cloudflared version {versions[command[0]]}")
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run", run)
+    monkeypatch.setattr(web, "_official_release", lambda *_: pytest.fail("A abertura do painel não consulta releases."))
+
+    before = setup.perform("status", {"inspect_versions": True})
+    assert before["active_binary_version"] == "2026.11.22"
+    assert before["binary_candidate_errors"] == []
+    assert [(item["version"], item["active"], item["previous"], item["verified"]) for item in before["binary_candidates"]] == [
+        ("2026.11.22", True, False, True), ("2026.10.5", False, True, True),
+    ]
+    assert probed == [str(current), str(previous)]
+
+    setup.configuration.configure_executable({"cloudflared_executable": str(previous), "previous_executable": str(current)})
+    after = setup.perform("status", {"inspect_versions": True})
+    assert after["active_binary_version"] == "2026.10.5"
+    assert [item["version"] for item in after["binary_candidates"]] == ["2026.10.5", "2026.11.22"]
+
+
+def test_status_explains_failed_version_launch_and_changed_checksum(tmp_path, monkeypatch):
+    setup = web.CloudflareWebSetup(tmp_path)
+    name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"
+    current = tmp_path / "external" / name
+    previous = setup._install_directory() / "versions" / "2026.11.1" / name
+    _executable(current, b"external cloudflared")
+    old_digest = _executable(previous, b"old verified bytes")
+    _executable(previous, b"changed bytes")
+    setup.configuration.configure_executable({"cloudflared_executable": str(current), "previous_executable": str(previous),
+                                              "previous_version": "2026.11.1", "previous_digest": old_digest})
+
+    def run(command, **_kwargs):
+        assert command[0] == str(current)
+        return SimpleNamespace(returncode=5, stdout="")
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run", run)
+
+    status = setup.perform("status", {"inspect_versions": True})
+    assert status["active_binary_version"] == ""
+    assert all(item["version"] is None and not item["verified"] for item in status["binary_candidates"])
+    assert [(error["executable"], error["code"]) for error in status["binary_candidate_errors"]] == [
+        (str(current), "invalid_executable"), (str(previous), "checksum_mismatch"),
+    ]
+    assert "código 5" in status["binary_candidate_errors"][0]["message"]
+
+
+def test_status_does_not_probe_untrusted_path_binary(tmp_path, monkeypatch):
+    setup = web.CloudflareWebSetup(tmp_path)
+    binary = tmp_path / ("cloudflared.exe" if web.os.name == "nt" else "cloudflared")
+    _executable(binary, b"untrusted from PATH")
+    monkeypatch.setattr(web, "runtime_cloudflared_path", lambda executable, **_: str(binary))
+    monkeypatch.setattr(web, "probe_cloudflared", lambda **_: pytest.fail("Executável desconhecido do PATH."))
+    monkeypatch.setattr(web, "_official_release", lambda *_: pytest.fail("A abertura do painel não consulta releases."))
+
+    status = setup.perform("status", {"inspect_versions": True})
+    assert status["active_binary_version"] == ""
+    assert not status["binary_candidates"][0]["selectable"]
+    assert [(error["executable"], error["code"]) for error in status["binary_candidate_errors"]] == [(str(binary), "unverified_executable")]
+
+
+def test_status_rejects_non_boolean_version_inspection(tmp_path):
+    setup = web.CloudflareWebSetup(tmp_path)
+    with pytest.raises(web.TunnelError) as error:
+        setup.perform("status", {"inspect_versions": "true"})
+    assert error.value.code == "invalid_arguments"
 
 
 def test_uninstall_managed_binary_offline_preserves_external_selection(tmp_path):
@@ -861,7 +945,7 @@ def test_binary_inventory_combines_daemon_paths_and_managed_versions(tmp_path, m
                         if method.endswith("executable-inventory") else {})
     monkeypatch.setattr(web, "system_cloudflared_paths", lambda *, root: [])
     monkeypatch.setattr(web, "_trusted_system_binary", lambda path: path == system)
-    monkeypatch.setattr(web, "probe_cloudflared", lambda path: {"version": "2026.10.1", "executable": str(path)}
+    monkeypatch.setattr(web, "probe_cloudflared", lambda path, **_: {"version": "2026.10.1", "executable": str(path)}
                         if path == system else pytest.fail("O inventário não deve executar versões com digest registrado ou desconhecidas."))
 
     inventory = setup.perform("inspect_binary", {"path": "", "online": False})
@@ -871,6 +955,7 @@ def test_binary_inventory_combines_daemon_paths_and_managed_versions(tmp_path, m
                        "selectable": True, "active": True, "previous": False}
     assert prior["executable"] == str(previous) and prior["previous"] and prior["verified"]
     assert historical["executable"] == str(older) and historical["version"] == "2026.11.0" and historical["selectable"] and not historical["verified"]
+    assert inventory["errors"] == []
     assert installed["executable"] == str(system) and installed["source"] == "system" and installed["version"] == "2026.10.1"
     status = setup.perform("status", {})
     assert [(item["executable"], item["version"]) for item in status["binary_candidates"]] == [(str(active), "2026.11.2"), (str(previous), "2026.11.1")]
