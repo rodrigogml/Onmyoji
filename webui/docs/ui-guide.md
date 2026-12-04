@@ -64,7 +64,9 @@ O indicador **Contexto** no cabeçalho mostra a última medição da conversa ab
 
 O campo de mensagem ocupa toda a largura interna do compositor. A linha abaixo reúne as ferramentas à esquerda e o botão **Enviar** à direita, dentro do mesmo componente.
 
-Digite `$` seguido de parte do nome para localizar uma skill próxima ao cursor. O comando `/skills` abre a lista completa. Escolher uma skill acrescenta a menção ao rascunho. A skill segue com a mensagem quando você a envia. O catálogo mostra o que o App Server do executável configurado oferece para o workspace. A tela administrativa **Skills** é onde se gerenciam as skills da instância.
+Digite `$` seguido de parte do nome para localizar uma skill próxima ao cursor. Escolher uma skill acrescenta a menção ao rascunho. A skill segue com a mensagem quando você a envia. O catálogo mostra o que o App Server do executável configurado oferece para o workspace. A tela administrativa **Skills** é onde se gerenciam as skills da instância.
+
+Digite `/` no começo do rascunho para abrir as sugestões de comandos de meta. Continue digitando para filtrar a lista. Selecione com toque, clique ou com as setas e Enter. A seleção preenche o comando no rascunho para você revisar e enviar.
 
 Use o botão **Meta**, ao lado do clipe e do microfone, ou digite `/goal` para consultar, definir ou editar o objetivo da conversa. Também é possível enviar `/goal <objetivo>`. Por exemplo, `/goal Revise o cálculo de juros e conclua quando os testes de atraso passarem`. O Codex pode continuar a execução em novos turnos enquanto a meta estiver ativa. Acompanhe no popover o estado e o consumo que o Codex informar.
 

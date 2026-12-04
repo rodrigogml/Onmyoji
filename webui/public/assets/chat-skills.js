@@ -2,6 +2,13 @@ const skillName = /^[A-Za-z0-9][A-Za-z0-9_-]*(?::[A-Za-z0-9][A-Za-z0-9_-]*)*$/;
 const tokenStart = /(?<![\p{L}\p{N}_$/\\.'"-])\$([A-Za-z0-9_:-]*)$/u;
 const tokenSuffix = /^(?:[A-Za-z0-9_-]|:(?=[A-Za-z0-9]))*/;
 const emptySelection = { text: '', picks: [] };
+const commands = [
+    { name: '/goal', description: 'Abrir a meta da conversa ou definir um objetivo.' },
+    { name: '/goal edit', description: 'Editar o objetivo atual.' },
+    { name: '/goal pause', description: 'Pausar a meta ativa.' },
+    { name: '/goal resume', description: 'Retomar a meta.' },
+    { name: '/goal clear', description: 'Remover a meta da conversa.' },
+];
 
 function tokenAt(text, caret) {
     const prefix = text.slice(0, caret);
@@ -12,6 +19,19 @@ function tokenAt(text, caret) {
         end: caret + tokenSuffix.exec(text.slice(caret))[0].length,
         query: match[1].toLocaleLowerCase('pt-BR'),
     };
+}
+
+function commandAt(text, caret) {
+    const prefix = text.slice(0, caret);
+    const root = /^([ \t]*)(\/[a-z]*)$/i.exec(prefix);
+    const action = root ? null : /^([ \t]*)\/goal[ \t]+([a-z]*)$/i.exec(prefix);
+    if (!root && !action) return null;
+    const end = caret + /^[a-z]*/i.exec(text.slice(caret))[0].length;
+    const rest = text.slice(end);
+    if ((rest && !/^[ \t]/.test(rest)) || (action && rest.trim())) return null;
+    const query = (root ? root[2] : '/goal ' + action[2]).toLowerCase();
+    const matches = (rest.trim() ? commands.slice(0, 1) : commands).filter((item) => item.name.startsWith(query));
+    return matches.length ? { start: (root ?? action)[1].length, end, commands: matches } : null;
 }
 
 function updateSelection(thread, text) {
@@ -50,6 +70,10 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
     let selected = -1;
     let composing = false;
 
+    function draftKey(owner) {
+        return JSON.stringify([owner.id, input.value, input.selectionStart]);
+    }
+
     function hide() {
         context = undefined;
         choices = [];
@@ -77,46 +101,29 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         const item = choices[index];
         const owner = activeThread();
         if (!item || !context || context.thread !== owner || context.text !== input.value) return;
-        const { start, end } = context;
-        const marker = '$' + item.name;
-        const separator = end === input.value.length || !/\s/u.test(input.value[end]) ? ' ' : '';
+        const { start, end, commands: commandChoices } = context;
+        const marker = commandChoices ? item.name : '$' + item.name;
+        const separator = commandChoices ? (marker === '/goal' && end === input.value.length ? ' ' : '')
+            : (end === input.value.length || !/\s/u.test(input.value[end]) ? ' ' : '');
         hide();
         input.setRangeText(marker + separator, start, end, 'end');
-        updateSelection(owner, input.value).picks.push({ id: item.id, name: item.name, start, end: start + marker.length });
+        if (commandChoices) dismissed = draftKey(owner);
+        else updateSelection(owner, input.value).picks.push({ id: item.id, name: item.name, start, end: start + marker.length });
         input.focus({ preventScroll: true });
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
-    async function show(current) {
-        feedback.textContent = 'Consultando skills…';
-        options.replaceChildren();
-        panel.hidden = false;
-        let catalogue;
-        try {
-            catalogue = await loadCatalogue();
-        } catch {
-            if (context === current) feedback.textContent = 'Não foi possível consultar as skills. Edite a referência para tentar novamente.';
-            return;
-        }
-        if (context !== current) return;
-        if (catalogue.skills?.available !== true) {
-            feedback.textContent = 'O Codex configurado não disponibilizou a lista de skills.';
-            return;
-        }
-        choices = (Array.isArray(catalogue.skills.items) ? catalogue.skills.items : [])
-            .filter((item) => typeof item?.id === 'string' && typeof item.name === 'string' && skillName.test(item.name)
-                && (item.name.toLocaleLowerCase('pt-BR').includes(current.query)
-                    || (typeof item.description === 'string' && item.description.toLocaleLowerCase('pt-BR').includes(current.query))))
-            .slice(0, 10);
-        feedback.textContent = choices.length ? '' : 'Nenhuma skill encontrada.';
-        options.replaceChildren(...choices.map((item, index) => {
+    function renderChoices(items, command = false) {
+        choices = items;
+        feedback.textContent = items.length ? '' : 'Nenhuma skill encontrada.';
+        options.replaceChildren(...items.map((item, index) => {
             const option = document.createElement('div');
-            option.id = 'chat-skill-option-' + index;
-            option.dataset.chatSkillOption = index;
+            option.id = (command ? 'chat-command-option-' : 'chat-skill-option-') + index;
+            option.dataset[command ? 'chatCommandOption' : 'chatSkillOption'] = index;
             option.setAttribute('role', 'option');
             option.setAttribute('aria-selected', 'false');
             const name = document.createElement('strong');
-            name.textContent = '$' + item.name;
+            name.textContent = command ? item.name : '$' + item.name;
             option.append(name);
             if (typeof item.scope === 'string' && item.scope) {
                 const scope = document.createElement('span');
@@ -133,18 +140,48 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         }));
     }
 
+    async function show(current) {
+        options.setAttribute('aria-label', current.commands ? 'Sugestões de comandos' : 'Sugestões de skills');
+        panel.hidden = false;
+        if (current.commands) {
+            renderChoices(current.commands, true);
+            return;
+        }
+        feedback.textContent = 'Consultando skills…';
+        options.replaceChildren();
+        let catalogue;
+        try {
+            catalogue = await loadCatalogue();
+        } catch {
+            if (context === current) feedback.textContent = 'Não foi possível consultar as skills. Edite a referência para tentar novamente.';
+            return;
+        }
+        if (context !== current) return;
+        if (catalogue.skills?.available !== true) {
+            feedback.textContent = 'O Codex configurado não disponibilizou a lista de skills.';
+            return;
+        }
+        const available = (Array.isArray(catalogue.skills.items) ? catalogue.skills.items : [])
+            .filter((item) => typeof item?.id === 'string' && typeof item.name === 'string' && skillName.test(item.name)
+                && (item.name.toLocaleLowerCase('pt-BR').includes(current.query)
+                    || (typeof item.description === 'string' && item.description.toLocaleLowerCase('pt-BR').includes(current.query))))
+            .slice(0, 10);
+        renderChoices(available);
+    }
+
     function refresh() {
         if (!thread || input.disabled || input.readOnly || composing || document.activeElement !== input
-            || input.selectionStart !== input.selectionEnd || /^\s*\/goal(?:\s|$)/iu.test(input.value)) {
+            || input.selectionStart !== input.selectionEnd) {
             hide();
             return;
         }
-        const token = tokenAt(input.value, input.selectionStart);
-        if (!token || updateSelection(thread, input.value).picks.some((item) => item.start === token.start && item.end === token.end)) {
+        const command = commandAt(input.value, input.selectionStart);
+        const token = command ?? (/^\s*\/goal(?:\s|$)/iu.test(input.value) ? null : tokenAt(input.value, input.selectionStart));
+        if (!token || (!command && updateSelection(thread, input.value).picks.some((item) => item.start === token.start && item.end === token.end))) {
             hide();
             return;
         }
-        const key = JSON.stringify([thread.id, input.value, input.selectionStart]);
+        const key = draftKey(thread);
         if (context?.key === key || dismissed === key) return;
         hide();
         context = { ...token, key, thread, text: input.value };
@@ -159,8 +196,8 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
     input.addEventListener('compositionend', () => { composing = false; refresh(); });
     options.addEventListener('pointerdown', (event) => event.preventDefault());
     options.addEventListener('click', (event) => {
-        const option = event.target.closest('[data-chat-skill-option]');
-        if (option) select(Number(option.dataset.chatSkillOption));
+        const option = event.target.closest('[data-chat-skill-option], [data-chat-command-option]');
+        if (option) select(Number(option.dataset.chatSkillOption ?? option.dataset.chatCommandOption));
     });
 
     function keydown(event) {
@@ -191,7 +228,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
     return {
         sync, hide, keydown,
         update(owner) {
-            dismissed = undefined;
+            if (dismissed !== draftKey(owner)) dismissed = undefined;
             updateSelection(owner, input.value);
             refresh();
         },

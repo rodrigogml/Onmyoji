@@ -33,6 +33,35 @@ COMMAND_CHECK = r"""
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(`${node(input)} && !${node(input)}.disabled`, 'O compositor não abriu a conversa.');
 
+    const suggestions = node('[data-chat-skill-panel]');
+    const slashOptions = 'document.querySelectorAll("[data-chat-command-option]")';
+    const key = (name, code) => command('Input.dispatchKeyEvent', {type: 'keyDown', key: name, windowsVirtualKeyCode: code});
+    await setText(input, '/');
+    await waitFor(`!${suggestions}.hidden && ${slashOptions}.length === 5`, 'Digitar / deve abrir o menu de comandos.');
+    if (!await evaluate(`${suggestions}.getBoundingClientRect().width <= innerWidth`)) throw Error('O menu excedeu a largura do celular.');
+    await key('Escape', 27);
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/' && document.activeElement === ${node(input)}`,
+        'Fechar o menu deve preservar o rascunho e o foco.');
+    await setText(input, '/goal pa');
+    await waitFor(`${slashOptions}.length === 1 && ${slashOptions}[0].textContent.includes('/goal pause')`, 'O menu não filtrou a ação.');
+    await key('ArrowDown', 40);
+    await key('Enter', 13);
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goal pause' && ${goal}.hidden`,
+        'Selecionar com o teclado deve preencher o rascunho sem enviar o comando.');
+    await setText(input, '/go Validar juros', '/go'.length);
+    await waitFor(`${slashOptions}.length === 1 && ${slashOptions}[0].querySelector('strong').textContent === '/goal'`,
+        'Completar o comando deve preservar o objetivo já digitado.');
+    const position = await evaluate(`(() => {
+        const rect = ${slashOptions}[0].getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await command('Input.dispatchMouseEvent', {type: 'mousePressed', ...position, button: 'left', clickCount: 1});
+    await command('Input.dispatchMouseEvent', {type: 'mouseReleased', ...position, button: 'left', clickCount: 1});
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goal Validar juros' && document.activeElement === ${node(input)}`,
+        'Selecionar com o ponteiro deve completar somente o comando.');
+    await setText(input, 'Abra /docs/guia');
+    if (!await evaluate(`${suggestions}.hidden`)) throw Error('Uma barra no meio do texto abriu o menu.');
+
     await setText(input, 'Confira $revi hoje', 'Confira $revi'.length);
     await waitFor(`${node('[data-chat-skill-option]')}?.textContent.includes('revisao')`, 'As skills do Codex não apareceram ao digitar $.');
     await click('[data-chat-skill-option]');
