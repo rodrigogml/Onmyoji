@@ -19,6 +19,7 @@ function mountSettings(view, { signal }) {
     const dialogForm = dialog.querySelector('form');
     const dialogStatus = dialog.querySelector('[data-codex-confirm-status]');
     const update = executable.querySelector('[data-codex-update]');
+    const install = executable.querySelector('[data-codex-install]');
     const updateProgress = executable.querySelector('[data-codex-update-progress]');
     const updateDialog = executable.querySelector('#codex-update-confirmation');
     const updateForm = updateDialog.querySelector('form');
@@ -63,7 +64,7 @@ function mountSettings(view, { signal }) {
             options.method = 'POST';
             options.headers['Content-Type'] = 'application/json';
             options.headers['X-CSRF-Token'] = csrf;
-            options.body = JSON.stringify({ action, revision: settings.revision, ...data });
+            options.body = JSON.stringify(action === 'snapshot' ? { action } : { action, revision: settings.revision, ...data });
         }
         const response = await fetch(settingsUrl, options).catch((error) => {
             if (error instanceof TypeError) throw new Error('Não foi possível acessar o serviço do Codex CLI.');
@@ -96,6 +97,7 @@ function mountSettings(view, { signal }) {
         discover.disabled = busy || searching || !settings?.revision;
         showButtonBusy(discover, searching);
         update.disabled = busy || Boolean(updateCheck) || !settings?.revision || !settings.executable;
+        install.disabled = busy || Boolean(updateCheck) || !settings?.revision;
         showButtonBusy(update, Boolean(updateCheck) || updating);
         updateConfirm.disabled = busy || Boolean(updateCheck) || !updatePlan?.can_update || !updatePlan.id;
         showButtonBusy(updateConfirm, updating);
@@ -134,7 +136,7 @@ function mountSettings(view, { signal }) {
 
     function renderSettings(next) {
         const changed = !settings || settings.revision !== next.revision
-            || configuredPath(settings) !== configuredPath(next) || settings.version !== next.version;
+            || (settings.version && (configuredPath(settings) !== configuredPath(next) || settings.version !== next.version));
         catalogAvailable = !next.update_job && !next.catalog_error && next.models.length > 0;
         const catalog = !changed && !next.models.length ? settings : next;
         settings = { ...next, models: catalog.models, default_model: catalog.default_model };
@@ -245,10 +247,13 @@ function mountSettings(view, { signal }) {
 
     function loadSettings() {
         void run(defaultsStatus, 'Consultando modelos e esforços…', async (requestSignal) => {
-            const result = await request(null, null, requestSignal);
+            const result = await request('snapshot', {}, requestSignal);
             renderSettings(result.settings);
             if (result.settings.update_job?.state === 'running') {
                 void trackUpdate(() => result.settings.update_job);
+            } else {
+                // O inventário e a instalação não dependem da resposta do catálogo.
+                void loadCatalog(requestSignal, result.settings.revision);
             }
         }, {
             onError(message) {
@@ -258,6 +263,21 @@ function mountSettings(view, { signal }) {
                 retry.hidden = false;
             },
         });
+    }
+
+    async function loadCatalog(requestSignal, revision) {
+        defaultsStatus.textContent = 'Consultando modelos e esforços…';
+        try {
+            const result = await request(null, null, requestSignal);
+            if (settings?.revision !== revision || updating || updateCheck || candidate) return;
+            renderSettings(result.settings);
+        } catch (error) {
+            if (requestSignal.aborted) return;
+            defaultsStatus.textContent = failureMessage(error);
+            retry.hidden = false;
+        } finally {
+            if (!requestSignal.aborted) refreshControls();
+        }
     }
 
     async function discoverExecutables() {
@@ -295,6 +315,9 @@ function mountSettings(view, { signal }) {
 
     function renderUpdatePlan(plan) {
         updatePlan = plan;
+        const installing = plan?.managed_install;
+        updateDialog.querySelector('h2').textContent = installing ? 'Instalar cópia gerenciada do Codex CLI' : 'Atualizar Codex CLI';
+        updateConfirm.lastChild.textContent = installing ? 'Confirmar instalação' : 'Confirmar atualização';
         updateDetails.hidden = !plan;
         for (const row of updateDetails.querySelectorAll('[data-codex-update-row]')) {
             const field = row.dataset.codexUpdateRow;
@@ -364,15 +387,15 @@ function mountSettings(view, { signal }) {
         }
     }
 
-    update.addEventListener('click', () => {
-        if (update.disabled) return;
+    function checkUpdate(managedInstall) {
+        if ((managedInstall ? install : update).disabled) return;
         renderUpdatePlan(null);
         updateDismiss.textContent = 'Cancelar';
         updateDialog.showModal();
         const check = new AbortController();
         updateCheck = check;
         void run(updateStatus, 'Consultando a atualização do Codex CLI…', async (requestSignal) => {
-            const result = await request('update_plan', {}, AbortSignal.any([requestSignal, check.signal]));
+            const result = await request(managedInstall ? 'install_plan' : 'update_plan', {}, AbortSignal.any([requestSignal, check.signal]));
             renderUpdatePlan(result.plan);
             updateStatus.textContent = result.plan.message || '';
             if (!result.plan.can_update) updateDismiss.textContent = 'Fechar';
@@ -385,8 +408,12 @@ function mountSettings(view, { signal }) {
             refreshControls();
             if (!updateDialog.open && !signal.aborted) update.focus({ preventScroll: true });
         });
-    });
+    }
+    update.addEventListener('click', () => checkUpdate(false));
+    install.addEventListener('click', () => checkUpdate(true));
     updateDialog.addEventListener('close', () => {
+        // Um close enfileirado não pode cancelar uma consulta de um diálogo já reaberto.
+        if (updateDialog.open) return;
         updateCheck?.abort();
         if (updating) updateProgress.textContent = updateStatus.textContent;
         updateStatus.textContent = '';

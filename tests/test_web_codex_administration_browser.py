@@ -41,6 +41,10 @@ ADMINISTRATION_CHECK = r"""
                 models:[{id:'fixture', label:'Fixture', efforts:[{id:'low', label:'Baixo'}], default_effort:'low'}],
             }});
             const body = JSON.parse(options.body);
+            if (body.action === 'snapshot') return Response.json({ok:true, settings:{
+                revision, permissions, executable:'C:/Codex/codex.exe', version:'', models:[],
+                model:'fixture', reasoning_effort:'low', default_model:'',
+            }});
             if (!options.headers['X-CSRF-Token'] || body.action !== 'save_permissions' || body.revision !== revision) {
                 throw Error('A gravação precisa da ação, revisão e sessão corretas.');
             }

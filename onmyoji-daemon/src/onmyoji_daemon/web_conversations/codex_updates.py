@@ -36,11 +36,12 @@ class _Plan:
     id: str
     expires: float
     revision: str
-    binary: CodexExecutable
+    binary: CodexExecutable | None
     digest: str
     release: CodexRelease
     updater: ExternalCodexUpdater | None
     package: external_packages.ExternalCodexPackage | None
+    managed_install: bool = False
 
 
 class WebCodexUpdates:
@@ -74,21 +75,27 @@ class WebCodexUpdates:
             status = 202 if self.job["state"] == "running" else 200
             return status, dict(self.job)
 
-    def prepare(self, data, revision):
+    def prepare(self, data, revision, *, managed_install=False):
         self.plan = None
         root = self.configuration.root
         active = str(data["executable"])
-        binary = probe_executable(root, active, active=active)
-        path = Path(binary["path"])
+        try:
+            binary = probe_executable(root, active, active=active)
+        except CodexCliConfigurationError:
+            if not managed_install:
+                raise
+            binary = None
+        path = Path(binary["path"]) if binary else None
         managed = path in managed_codex_executables(root)
         updater = package = None
-        result = {"current_path": str(path), "current_version": binary["version"], "can_update": False}
-        if not managed:
+        result = {"current_path": str(path) if path else active, "current_version": binary["version"] if binary else "",
+                  "can_update": False}
+        if not managed and not managed_install:
             updater = external_codex_updater(active, path, "latest")
             if updater is None:
                 package = external_packages.external_codex_package(path, binary["version"])
                 if package is None:
-                    return {**result, "message": "O painel não identificou um método de atualização compatível com esta instalação do Codex CLI."}
+                    managed_install = True
         try:
             release = (external_packages.latest_external_codex_release(package, self._cancelled) if package is not None
                        else latest_codex_release(self._cancelled))
@@ -98,18 +105,19 @@ class WebCodexUpdates:
             updater = external_codex_updater(active, path, release.version)
             if updater is None:
                 raise CodexCliConfigurationError("update_plan_expired", "A instalação do Codex mudou. Consulte a atualização novamente.")
-        target = str(managed_codex_release_executable(root, release)) if managed else str(path)
+        target = str(managed_codex_release_executable(root, release)) if managed or managed_install else str(path)
         if updater is not None and updater.executable != active:
             target = updater.executable
         result.update(target_version=release.version, target_path=target)
-        if _version_order(release.version) <= _version_order(binary["version"]):
+        if not managed_install and _version_order(release.version) <= _version_order(binary["version"]):
             return {**result, "message": "A instalação já está na versão estável disponível ou em uma versão mais recente."}
-        digest = executable_digest(binary["path"])
-        if not digest:
+        digest = executable_digest(binary["path"]) if binary else ""
+        if binary and not digest:
             raise CodexCliConfigurationError("invalid_executable", "Não foi possível identificar o executável antes da atualização.")
-        plan = _Plan(secrets.token_urlsafe(24), time.monotonic() + _PLAN_TTL, revision, binary, digest, release, updater, package)
+        plan = _Plan(secrets.token_urlsafe(24), time.monotonic() + _PLAN_TTL, revision, binary, digest, release, updater, package, managed_install)
         self.plan = plan
-        return {**result, "id": plan.id, "can_update": True}
+        return {**result, "id": plan.id, "can_update": True, "managed_install": managed_install,
+                "message": "A cópia gerenciada será instalada e selecionada para esta instância. A instalação externa será preservada." if managed_install else ""}
 
     def start(self, data, revision, identifier):
         plan = self.plan
@@ -119,8 +127,8 @@ class WebCodexUpdates:
         with self.lock:
             self.job = {"ok": True, "job": secrets.token_urlsafe(24), "state": "running",
                         "message": "Preparando a atualização do Codex CLI…"}
-            self.original_version = plan.binary["version"]
-            self.original_path = plan.binary["path"]
+            self.original_version = plan.binary["version"] if plan.binary else ""
+            self.original_path = plan.binary["path"] if plan.binary else ""
             self.worker = threading.Thread(target=self._run, args=(data, plan), daemon=True, name="web-codex-update")
             self.worker.start()
             return dict(self.job)
@@ -135,6 +143,8 @@ class WebCodexUpdates:
         configuration = self.configuration
         _, revision = configuration._configuration()
         configuration._check_revision(revision, plan.revision)
+        if plan.binary is None:
+            return
         active = str(data["executable"])
         binary = probe_executable(configuration.root, active, active=active)
         if binary != plan.binary or executable_digest(binary["path"]) != plan.digest:
@@ -147,20 +157,27 @@ class WebCodexUpdates:
     def _activate(self, data, plan, target):
         configuration = self.configuration
         candidate = probe_executable(configuration.root, target, active=target)
-        if _version_order(candidate["version"]) <= _version_order(plan.binary["version"]):
+        if not plan.managed_install and _version_order(candidate["version"]) <= _version_order(plan.binary["version"]):
             raise CodexCliConfigurationError("update_not_applied", f"O executável configurado não avançou de versão. Versão identificada: {candidate['version']}.")
         if candidate["version"] != plan.release.version:
             raise CodexCliConfigurationError("invalid_executable", "O executável instalado diverge da versão confirmada.")
         self._report("Validando o catálogo e a configuração do Codex CLI…")
-        models = cli_model_catalog(configuration.root, candidate)
+        catalog_error = ""
+        try:
+            models = cli_model_catalog(configuration.root, candidate)
+        except CodexCliConfigurationError as error:
+            if not plan.managed_install:
+                raise
+            models, catalog_error = [], str(error)
         if self._cancelled():
             raise CodexCliConfigurationError("update_interrupted", "A atualização do Codex CLI foi interrompida.")
-        model, effort = compatible_defaults(models, str(data["model"]), str(data["model_reasoning_effort"]))
-        speed = compatible_service_tier(models, model, str(data.get("service_tier", "")))
+        model, effort = (compatible_defaults(models, str(data["model"]), str(data["model_reasoning_effort"]))
+                         if models else (str(data["model"]), str(data["model_reasoning_effort"])))
+        speed = compatible_service_tier(models, model, str(data.get("service_tier", ""))) if models else str(data.get("service_tier", ""))
         updated = {**data, "executable": target, "model": model, "model_reasoning_effort": effort, "service_tier": speed}
         revision = configuration._save(data, updated, plan.revision)
         return configuration._settings(updated, revision, candidate["version"], models,
-                                       resolved_executable=candidate["path"])["settings"]
+                                       resolved_executable=candidate["path"], catalog_error=catalog_error)["settings"]
 
     def _update(self, data, plan):
         configuration = self.configuration
@@ -196,7 +213,7 @@ class WebCodexUpdates:
         state, message, details = "failed", "Não foi possível concluir a atualização do Codex CLI.", {}
         try:
             settings = self._update(data, plan)
-            state, message = "succeeded", f"Codex CLI atualizado para {settings['version']}."
+            state, message = "succeeded", f"Codex CLI {'instalado' if plan.managed_install else 'atualizado'} para {settings['version']}."
             details = {"settings": settings}
         except (CodexCliConfigurationError, CodexInstallError, CodexMaintenanceError) as error:
             message = str(error)

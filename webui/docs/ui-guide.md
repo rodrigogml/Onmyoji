@@ -39,6 +39,10 @@ Em **Configuração do executável**, o seletor começa com a instalação confi
 
 Use **Atualizar Codex CLI** para atualizar a instalação configurada nesse painel. Confira o caminho e a versão em uso e confirme a atualização. O painel acompanha a operação em segundo plano. O Gateway deixa os turnos em andamento terminarem antes de reabrir o App Server com a versão atualizada e retoma os turnos enfileirados em seguida.
 
+Use **Instalar cópia gerenciada** para baixar a versão estável oficial e selecioná-la para esta instância, inclusive quando nenhum executável válido estiver configurado. Confira o destino e a versão antes de confirmar. A instalação externa é preservada. Se a atualização não reconhecer um método compatível para a instalação externa, o plano oferece essa mesma instalação gerenciada. Não é necessário aguardar uma nova versão do Onmyōji para obter uma atualização oficial do Codex.
+
+A carga básica dos controles é independente da consulta de modelos. Se o catálogo falhar, **Procurar** e **Instalar cópia gerenciada** continuam disponíveis. Uma instalação gerenciada pode ser concluída sem catálogo; nesse caso, o painel conserva os padrões e informa a pendência. Faça login e consulte os modelos novamente quando necessário.
+
 - **Instalação gerenciada pelo Onmyōji.** A atualização usa a versão estável oficial. O novo pacote é instalado e validado em `state/codex-cli/bin/versions/` antes da ativação. As versões anteriores ficam disponíveis em **Procurar**.
 - **Instalação externa.** O painel identifica a instalação pelo executável configurado. Ele usa o instalador original quando reconhece um método compatível. Para uma extração manual, como em `/opt`, baixa a versão oficial e publica a substituição no local já configurado. A confirmação no painel autoriza a operação sob a conta do Gateway. Se o sistema operacional impedir a gravação, o painel informa o problema no local da instalação.
 

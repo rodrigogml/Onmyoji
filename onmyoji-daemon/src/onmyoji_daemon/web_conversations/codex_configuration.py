@@ -32,6 +32,7 @@ _ACTIONS = {
     "save_defaults": frozenset({"model", "reasoning_effort"}),
     "save_permissions": frozenset({"sandbox_mode", "approval_policy", "additional_writable_directories"}),
     "update_plan": frozenset(),
+    "install_plan": frozenset(),
     "update_start": frozenset({"plan"}),
     "update_status": frozenset({"job"}),
 }
@@ -276,6 +277,10 @@ class WebCodexConfiguration:
     def execute(self, fields):
         """Valida o pedido e grava somente pares compatíveis com o CLI escolhido."""
         action, revision = fields.get("action"), fields.get("revision")
+        if action == "snapshot" and fields.keys() == {"action"}:
+            data, actual = self._configuration()
+            job, version, path = self.updates.active()
+            return 200, self._settings(data, actual, version, [], update_job=job, resolved_executable=path)
         if not isinstance(action, str) or action not in _ACTIONS:
             raise ValueError
         required = _ACTIONS[action] | {"action", "revision"}
@@ -304,8 +309,8 @@ class WebCodexConfiguration:
             active = str(current["executable"])
             if action == "discover":
                 return self._discovery(active, fields.get("job"))
-            if action == "update_plan":
-                return 200, {"ok": True, "plan": self.updates.prepare(current, revision)}
+            if action in ("update_plan", "install_plan"):
+                return 200, {"ok": True, "plan": self.updates.prepare(current, revision, managed_install=action == "install_plan")}
             if action == "update_start":
                 return 202, self.updates.start(current, revision, fields["plan"])
             if action == "validate":

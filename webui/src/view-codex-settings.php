@@ -27,6 +27,10 @@ $renderContentPanel('codex-executable', 'terminal', 'Configuração do executáv
         <p class="codex-settings-status" data-codex-update-progress role="status"></p>
     </div>
     <footer class="form-footer">
+        <button class="primary-button secondary-button" type="button" data-codex-install
+                aria-haspopup="dialog" aria-controls="codex-update-confirmation" disabled>
+            Instalar cópia gerenciada
+        </button>
         <button class="primary-button secondary-button" type="button" data-codex-update
                 data-portal-busy-button="keep-label" aria-haspopup="dialog" aria-controls="codex-update-confirmation" disabled>
             <span data-portal-busy-label aria-hidden="true"></span>Atualizar Codex CLI

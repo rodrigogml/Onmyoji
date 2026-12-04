@@ -32,6 +32,7 @@ SPEED_CHECK = r"""
             if (pathname !== '/api/codex/settings') return portalFetch(resource, options);
             if (!options.method) return Response.json({ok:true, settings});
             const data = JSON.parse(options.body);
+            if (data.action === 'snapshot') return Response.json({ok:true, settings});
             if (data.action !== 'save_defaults' || data.revision !== settings.revision
                 || !options.headers['X-CSRF-Token']) throw Error('Gravação de padrões inválida.');
             speedWrites.push(data);

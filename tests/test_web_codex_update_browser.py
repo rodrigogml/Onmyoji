@@ -33,6 +33,7 @@ UPDATE_CHECK = r"""
             if (new URL(resource, location.href).pathname !== '/api/codex/settings') return fetchPanel(resource, options);
             if (!options.method) return Response.json({ok:true, settings});
             const data = JSON.parse(options.body);
+            if (data.action === 'snapshot') return Response.json({ok:true, settings});
             if (!options.headers['X-CSRF-Token'] || data.revision !== settings.revision) throw Error('Requisição sem CSRF ou revisão.');
             codexUpdateRequests.push(data.action);
             if (data.action === 'update_plan') {
