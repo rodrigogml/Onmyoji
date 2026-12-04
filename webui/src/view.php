@@ -120,6 +120,11 @@ if ($portalResponse !== null) {
 $showSettingsMenu = ($_GET['menu'] ?? null) === 'settings';
 $menuUrl = static fn (string $menu): string => '?menu=' . $menu . '&' . substr($returnToSection, 1);
 $settingsTitle = 'Configurações';
+$moduleImports = [];
+foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
+    $name = basename($file);
+    $moduleImports['/assets/' . $name] = '/' . $versionedAsset($name);
+}
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -137,6 +142,7 @@ $settingsTitle = 'Configurações';
     <link rel="stylesheet" href="<?= $escape($versionedAsset('portal.css')) ?>">
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
+    <script type="importmap" nonce="<?= $escape($scriptNonce) ?>"><?= json_encode(['imports' => (object) $moduleImports], JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('codex-usage.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('codex-settings.js')) ?>" type="module"></script>

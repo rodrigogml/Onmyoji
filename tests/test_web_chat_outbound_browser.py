@@ -19,6 +19,27 @@ from tests.web_chromium import run_browser_check
 
 CHECK = r"""
     const url = base + '/?section=conversas';
+    const menuUrl = new URL('/assets/chat-menu.js', base).href;
+    const {createHash} = await import('node:crypto');
+    const {readFile} = await import('node:fs/promises');
+    const menuVersion = createHash('sha256').update(await readFile('webui/public/assets/chat-menu.js')).digest('hex').slice(0, 16);
+    const oldMenu = Buffer.from('export function bindConversationMenu() {}').toString('base64');
+    const menuRequests = [];
+    socket.addEventListener('message', ({data}) => {
+        const {method, params} = JSON.parse(data);
+        if (method !== 'Fetch.requestPaused') return;
+        const {requestId, request} = params;
+        const requestedUrl = new URL(request.url);
+        menuRequests.push(requestedUrl);
+        const response = requestedUrl.search
+            ? command('Fetch.continueRequest', {requestId})
+            : command('Fetch.fulfillRequest', {requestId, responseCode: 200, body: oldMenu, responseHeaders: [
+                {name: 'Content-Type', value: 'application/javascript'},
+                {name: 'Cache-Control', value: 'public, max-age=31536000, immutable'},
+            ]});
+        void response.catch(error => { scriptError = error.message; });
+    });
+    await command('Fetch.enable', {patterns: [{urlPattern: menuUrl + '*', requestStage: 'Request'}]});
     const composed = `(() => {
         const blocks = [...document.querySelectorAll('.chat-content-block')];
         return blocks.length === 5
@@ -29,8 +50,14 @@ CHECK = r"""
             && blocks[4].querySelector('td')?.textContent === 'Em andamento'
             && document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'false';
     })()`;
+    const chatFailureText = 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.';
+    const chatFailed = `document.querySelector('#portal-notifications')?.textContent.includes(${JSON.stringify(chatFailureText)})`;
     await command('Page.navigate', {url});
-    await waitFor(composed, 'A mensagem composta não apareceu com a atividade desativada.');
+    await waitFor(`(${composed}) || (${chatFailed})`, 'A mensagem composta não apareceu com a atividade desativada.');
+    if (await evaluate(chatFailed)) throw new Error(chatFailureText);
+    if (!menuRequests.length || menuRequests.some(request => request.searchParams.get('v') !== menuVersion)) {
+        throw new Error('O módulo de menu deve usar a versão publicada e evitar a cópia cacheada incompatível.');
+    }
     await command('Page.reload', {ignoreCache: true});
     await waitFor(composed, 'A composição não foi preservada após recarregar.');
 """

@@ -159,6 +159,8 @@ Arquivos TOML versionados usam finais de linha LF em todas as plataformas. A atu
 
 Ao confirmar o salvamento ou a publicação das alterações locais, o diálogo fecha e a lista exibe o andamento. Quando a publicação é iniciada pela revisão manual, a lista mostra somente a etapa de salvar alterações locais.
 
+O portal usa URLs baseadas no conteúdo de cada módulo JavaScript, inclusive das dependências importadas. Depois de uma atualização, a página solicita as dependências correspondentes à instalação atual mesmo se o navegador ou o Cloudflare ainda guardar versões anteriores.
+
 Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
 
 Na barra superior, as setas circulares ficam verdes quando a instância está atualizada e amarelas quando uma atualização está disponível. O texto do controle informa o estado e a consulta em andamento tem um indicador próprio.
