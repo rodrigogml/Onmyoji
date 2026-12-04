@@ -209,13 +209,18 @@ def _local_executable(path: str | Path) -> Path:
         raise TunnelError("invalid_executable", f"Não foi possível validar o cloudflared existente ({_system_error_detail(error)}).") from error
 
 
-def probe_cloudflared(path: str | Path, *, root: Path | None = None, timeout: float = 10) -> dict[str, str]:
-    """Valida um arquivo regular sem links e identifica a versão dentro do prazo."""
+def probe_cloudflared(
+    path: str | Path, *, root: Path | None = None, timeout: float = 10, env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Valida um arquivo regular sem links e identifica a versão dentro do prazo.
+
+    Quando informado, env substitui o ambiente herdado pelo processo da sonda.
+    """
     if root is not None:
         ensure_cloudflared_outside_configs(root, path)
     candidate = _local_executable(path)
     try:
-        checked = subprocess.run([str(candidate), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
+        checked = subprocess.run([str(candidate), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False, env=env,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise TunnelError("invalid_executable", f"Não foi possível validar o cloudflared existente ({_system_error_detail(error)}).") from error

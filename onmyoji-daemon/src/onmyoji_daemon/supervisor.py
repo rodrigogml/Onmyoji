@@ -6,6 +6,7 @@ import hashlib
 import logging
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import os
@@ -331,6 +332,40 @@ class Supervisor:
             service.process_group = None
         service.state = "stopped"; return self.status(name)
 
+    def _cloudflared_executable_version(self) -> dict[str, str]:
+        """Sonda somente o executável efetivo no ambiente do Supervisor."""
+        from .cloudflare_tunnel.configuration import TunnelConfiguration
+        from .cloudflare_tunnel.exception import TunnelError
+        from .cloudflare_tunnel.installer import asset_name, probe_cloudflared, runtime_cloudflared_path
+
+        try:
+            settings = TunnelConfiguration(self.onmyoji_root).settings()
+            selected = str(settings.get("cloudflared_executable") or "cloudflared")
+            resolved = runtime_cloudflared_path(selected, root=self.onmyoji_root)
+            if not resolved:
+                return {}
+            path = Path(resolved)
+            # Confira também a origem da resolução, pois o caminho efetivo já pode ser canônico.
+            source = Path(shutil.which(selected) or (selected if Path(selected).is_absolute() else resolved))
+            native_name = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+            names = {native_name, asset_name()}
+            if source.name.casefold() not in names or path.name.casefold() not in names:
+                raise TunnelError("invalid_executable", "A seleção deve apontar para o executável do cloudflared desta plataforma.")
+            if os.name == "nt":
+                from ctypes import windll
+
+                if any(not re.fullmatch(r"[A-Za-z]:", candidate.drive)
+                       or windll.kernel32.GetDriveTypeW(candidate.anchor) not in {2, 3, 6} for candidate in (source, path)):
+                    raise TunnelError("invalid_executable", "O executável do cloudflared deve estar em um disco local.")
+            if source.resolve() != path:
+                raise TunnelError("invalid_executable", "A seleção do executável mudou durante a verificação.")
+            environment = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}}
+            return probe_cloudflared(path, root=self.onmyoji_root, timeout=2, env=environment)
+        except TunnelError as error:
+            raise RpcError(str(error), error.code) from error
+        except (OSError, ValueError, RuntimeError) as error:
+            raise RpcError("Não foi possível validar o executável selecionado do cloudflared.", "invalid_executable") from error
+
     def handle(self, method: str, params: dict[str, Any]) -> Any:
         if method == "ping": return {"service": "onmyoji-daemon", "state": "running", **self.process_identity}
         if method == "list-services": return [self.status(name) for name in self.services]
@@ -343,6 +378,10 @@ class Supervisor:
             settings = TunnelConfiguration(self.onmyoji_root).settings()
             resolved = runtime_cloudflared_path(str(settings.get("cloudflared_executable") or "cloudflared"), root=self.onmyoji_root)
             return {"paths": system_cloudflared_paths(root=self.onmyoji_root), "resolved": resolved}
+        if method == "cloudflare-tunnel.executable-version":
+            if params:
+                raise RpcError("A consulta de versão do executável não recebe parâmetros.", "invalid_arguments")
+            return self._cloudflared_executable_version()
         if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:

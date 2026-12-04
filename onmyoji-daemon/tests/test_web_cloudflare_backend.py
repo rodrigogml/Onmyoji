@@ -805,8 +805,10 @@ def test_status_inspects_selected_manual_versions_without_network(tmp_path, monk
     name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"
     current = tmp_path / "current" / name
     previous = tmp_path / "previous" / name
+    managed = setup._install_directory() / "versions" / "2026.12.1" / name
     _executable(current, b"external cloudflared")
     _executable(previous, b"external cloudflared older")
+    _executable(managed, b"independent managed release")
     setup.configuration.configure_executable({"cloudflared_executable": str(current), "previous_executable": str(previous)})
     versions = {str(current): "2026.11.22", str(previous): "2026.10.5"}
     probed = []
@@ -823,14 +825,16 @@ def test_status_inspects_selected_manual_versions_without_network(tmp_path, monk
     assert before["active_binary_version"] == "2026.11.22"
     assert before["binary_candidate_errors"] == []
     assert [(item["version"], item["active"], item["previous"], item["verified"]) for item in before["binary_candidates"]] == [
-        ("2026.11.22", True, False, True), ("2026.10.5", False, True, True),
+        ("2026.11.22", True, False, True), ("2026.10.5", False, True, True), ("2026.12.1", False, False, False),
     ]
+    assert before["binary_candidates"][-1]["executable"] == str(managed)
+    assert before["binary_candidates"][-1]["source"] == "managed" and before["binary_candidates"][-1]["selectable"]
     assert probed == [str(current), str(previous)]
 
     setup.configuration.configure_executable({"cloudflared_executable": str(previous), "previous_executable": str(current)})
     after = setup.perform("status", {"inspect_versions": True})
     assert after["active_binary_version"] == "2026.10.5"
-    assert [item["version"] for item in after["binary_candidates"]] == ["2026.10.5", "2026.11.22"]
+    assert [item["version"] for item in after["binary_candidates"]] == ["2026.10.5", "2026.11.22", "2026.12.1"]
 
 
 def test_status_explains_failed_version_launch_and_changed_checksum(tmp_path, monkeypatch):
@@ -871,6 +875,44 @@ def test_status_does_not_probe_untrusted_path_binary(tmp_path, monkeypatch):
     assert status["active_binary_version"] == ""
     assert not status["binary_candidates"][0]["selectable"]
     assert [(error["executable"], error["code"]) for error in status["binary_candidate_errors"]] == [(str(binary), "unverified_executable")]
+
+
+@pytest.mark.parametrize("matching_path", [True, False])
+def test_status_reads_version_only_for_path_selected_by_daemon(tmp_path, monkeypatch, matching_path):
+    setup = web.CloudflareWebSetup(tmp_path)
+    name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"
+    daemon_binary = tmp_path / "daemon-path" / name
+    web_binary = tmp_path / "web-path" / name
+    _executable(daemon_binary, b"cloudflared in the daemon PATH")
+    _executable(web_binary, b"untrusted from the web PATH")
+    monkeypatch.setattr(web, "runtime_cloudflared_path", lambda executable, **_: str(web_binary))
+    monkeypatch.setattr(web, "probe_cloudflared", lambda *_, **__: pytest.fail("A sonda usa o ambiente do Supervisor."))
+    calls = []
+
+    def call(method, payload=None, **kwargs):
+        if method == "ping":
+            return {"state": "running"}
+        if method == "status":
+            return {"state": "stopped"}
+        if method == "cloudflare-tunnel.executable-inventory":
+            return {"resolved": str(daemon_binary), "paths": [str(web_binary), str(daemon_binary)]}
+        if method == "cloudflare-tunnel.executable-version":
+            calls.append((payload, kwargs["timeout"]))
+            return {"executable": str(daemon_binary if matching_path else web_binary), "version": "2026.12.2"}
+        pytest.fail(f"RPC inesperada: {method}")
+
+    monkeypatch.setattr(setup, "_call", call)
+    result = setup.perform("status", {"inspect_versions": True})
+    assert calls == [(None, 3)]
+    assert result["active_binary"] == str(daemon_binary)
+    candidate, = result["binary_candidates"]
+    assert candidate["active"] and not candidate["selectable"] and candidate["source"] == "system"
+    if matching_path:
+        assert candidate["version"] == result["active_binary_version"] == "2026.12.2"
+        assert result["binary_candidate_errors"] == []
+    else:
+        assert candidate["version"] is None and result["active_binary_version"] == ""
+        assert result["binary_candidate_errors"][0]["code"] == "unverified_executable"
 
 
 def test_status_rejects_non_boolean_version_inspection(tmp_path):
@@ -959,6 +1001,8 @@ def test_binary_inventory_combines_daemon_paths_and_managed_versions(tmp_path, m
     assert installed["executable"] == str(system) and installed["source"] == "system" and installed["version"] == "2026.10.1"
     status = setup.perform("status", {})
     assert [(item["executable"], item["version"]) for item in status["binary_candidates"]] == [(str(active), "2026.11.2"), (str(previous), "2026.11.1")]
+    opening = setup.perform("status", {"inspect_versions": True})
+    assert opening["binary_candidates"] == [current, prior, historical]
     assert status["active_binary_source"] == "managed" and status["active_binary_version"] == "2026.11.2"
     assert status["previous_binary_available"]
 

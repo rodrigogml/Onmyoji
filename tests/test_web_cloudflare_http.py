@@ -301,8 +301,8 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 updated_page = response.read().decode("utf-8")
             assert f'"assets/cloudflare.js?v={sha256(updated_script).hexdigest()[:16]}"' in updated_page
 
-            assert page.index('href="?section=tuneis"') < page.index('href="?section=keepass"') < page.index('href="?section=mcp"')
-            assert page.index('href="?section=mcp"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
+            assert page.index('href="?section=tuneis"') < page.index('href="?section=mcp"')
+            assert page.index('href="?section=keepass"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
             layout = CloudflareLayout(page)
             assert layout.page_header and layout.compact_details
@@ -538,6 +538,9 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "uninstall_binary", "data": {"confirm": True}}
 
             manual_binary = str(tmp_path / "manual/cloudflared.exe")
+            managed_binary_path = str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin/versions/2026.12.6/cloudflared")
+            managed_candidate = {"executable": managed_binary_path, "source": "managed", "version": "2026.12.6",
+                                 "verified": False, "selectable": True, "active": False, "previous": False}
             faulty_binary = str(tmp_path / "invalid/cloudflared.exe")
             candidate = {"executable": manual_binary, "source": "manual", "version": None, "selectable": True, "active": True}
             version_state = {"active_binary": manual_binary, "active_binary_available": True, "active_binary_source": "manual",
@@ -547,26 +550,62 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             versions_path = request_path.with_name("versions-status.json")
             versions_path.write_text(json.dumps({
                 "active_binary_version": "2026.12.4",
-                "binary_candidates": [candidate | {"version": "2026.12.4", "verified": True},
-                                      candidate | {"executable": faulty_binary, "active": False}],
+                "managed_installed": True,
+                "binary_candidates": [
+                    candidate | {"version": "2026.12.4", "verified": True},
+                    managed_candidate,
+                    candidate | {"executable": faulty_binary, "active": False},
+                ],
                 "binary_candidate_errors": [{"executable": faulty_binary, "code": "invalid_version", "message": failure_reason}],
             }), encoding="utf-8")
+
+            previous_request = request_path.read_bytes()
+            with browser.open(executable_url, timeout=5) as response:
+                version_markup = response.read().decode("utf-8")
+            assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {"inspect_versions": True}}
+            assert request_path.read_bytes() == previous_request
+            manual_option = rf'<option value="{re.escape(escape(manual_binary))}"[^>]*>'
+            assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.4</dd>", version_markup)
+            assert re.search(manual_option + r"2026\.12\.4 · Caminho manual · Em uso", version_markup)
+            managed_pattern = rf'<option value="{re.escape(escape(managed_binary_path))}"([^>]*)>([^<]*)</option>'
+            managed_option = re.search(managed_pattern, version_markup)
+            assert managed_option and managed_option[2].startswith("2026.12.6 · Instalação gerenciada")
+            assert "Versão anterior" not in managed_option[2] and "Em uso" not in managed_option[2]
 
             navigation = urllib.request.Request(account_url, headers={"Accept": "application/json"})
             with browser.open(navigation, timeout=5) as response:
                 navigation_result = json.load(response)
             assert navigation_result["navigation"] and navigation_result["section"] == "cloudflare"
             assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {"inspect_versions": True}}
-            version_markup = navigation_result["markup"]
-            manual_option = rf'<option value="{re.escape(escape(manual_binary))}"[^>]*>'
-            assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.4</dd>", version_markup)
-            assert re.search(manual_option + r"2026\.12\.4 · Caminho manual · Em uso", version_markup)
+            assert re.search(manual_option + r"2026\.12\.4 · Caminho manual · Em uso", navigation_result["markup"])
             assert f'<option value="{escape(faulty_binary)}"' not in version_markup
             assert "Versão a verificar" not in version_markup
             selection_panel = version_markup.split('id="cloudflare-executable-selection"', 1)[1].split("</section>", 1)[0]
             notices = PortalMessages()
             notices.feed(selection_panel)
             assert failure_reason in " ".join(notices.content)
+
+            system_binary = str(tmp_path / "system/cloudflared.exe")
+            versions_path.write_text(json.dumps({
+                "active_binary": system_binary,
+                "active_binary_source": "system",
+                "active_binary_version": "2026.12.7",
+                "managed_installed": True,
+                "binary_candidates": [
+                    {"executable": system_binary, "source": "system", "version": "2026.12.7",
+                     "verified": True, "selectable": False, "active": True, "previous": False},
+                    managed_candidate,
+                ],
+            }), encoding="utf-8")
+            with browser.open(executable_url, timeout=5) as response:
+                path_binary_markup = response.read().decode("utf-8")
+            system_option = re.search(
+                rf'<option value="{re.escape(escape(system_binary))}"([^>]*)>2026\.12\.7 · Sistema · Em uso',
+                path_binary_markup,
+            )
+            assert system_option and "disabled" in system_option[1]
+            managed_option = re.search(managed_pattern, path_binary_markup)
+            assert managed_option and "disabled" not in managed_option[1]
 
             versions_path.unlink()
             manual = post_json(executable_url, {"action": "cloudflare:inspect_binary", "path": manual_binary, "revision": "a" * 64})

@@ -267,9 +267,9 @@ def _known_binary(path: Path, settings: dict[str, Any], *, probe_timeout: float 
     return probe_cloudflared(path, timeout=probe_timeout)
 
 
-def _binary_candidate_error(path: str | Path, error: OSError | TunnelError) -> dict[str, str]:
-    if isinstance(error, TunnelError):
-        code, message = error.code, _text(str(error), 400)
+def _binary_candidate_error(path: str | Path, error: OSError | RpcError | TunnelError) -> dict[str, str]:
+    if isinstance(error, (RpcError, TunnelError)):
+        code, message = error.code or "invalid_executable", _text(str(error), 400)
     elif isinstance(error, FileNotFoundError):
         code, message = "executable_missing", "O executável não foi encontrado nesse caminho."
     else:
@@ -427,17 +427,21 @@ class CloudflareWebSetup:
 
     def _binary_candidates(
         self, settings: dict[str, Any], active: str, previous: str, *, inspect_versions: bool,
+        managed_paths: list[Path], daemon_running: bool,
     ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         candidates, errors = [], []
         directory = self._install_directory()
-        for value in dict.fromkeys((active, previous)):
-            if not value:
-                continue
+        paths = [Path(value) for value in (active, previous) if value]
+        if inspect_versions:
+            paths.extend(sorted(managed_paths, key=lambda path: _version_key(path.parent.name), reverse=True))
+        for value in dict.fromkeys(paths):
             try:
                 path = _binary_path(value, self.root)
                 registration = _registered_binary(path, settings)
                 layout = _managed_layout(path)
-                managed = bool(layout and layout[0] == directory)
+                managed_version = layout[1].removeprefix("v") if layout and layout[0] == directory else None
+                is_active = _same_path(path, active)
+                is_previous = _same_path(path, previous)
                 system = _trusted_system_binary(path)
             except (OSError, TunnelError) as error:
                 if inspect_versions:
@@ -449,15 +453,26 @@ class CloudflareWebSetup:
                 version = None
                 try:
                     identified = _known_binary(path, settings, probe_timeout=2)
-                    if identified is None:
+                    if identified:
+                        version, verified = identified["version"], True
+                    elif managed_version:
+                        version = managed_version
+                    elif is_active and daemon_running:
+                        reported = self._call("cloudflare-tunnel.executable-version", timeout=3)
+                        if (isinstance(reported, dict) and _same_path(path, reported.get("executable"))
+                                and isinstance(release := reported.get("version"), str) and VERSION.fullmatch(release)):
+                            version, verified = release.removeprefix("v"), True
+                    if version is None:
                         raise TunnelError("unverified_executable", "Use Verificar caminho para comparar o executável com a release oficial.")
-                    version, verified = identified["version"], True
-                except (OSError, TunnelError) as error:
+                except (OSError, RpcError, TunnelError) as error:
                     errors.append(_binary_candidate_error(path, error))
             else:
-                version = registration[0] if registration else layout[1].removeprefix("v") if managed and layout else None
-            candidates.append({"executable": str(path), "version": version, "source": "managed" if managed else "system" if system else "manual",
-                               "verified": verified, "selectable": managed or system or recorded, "active": value == active, "previous": value == previous})
+                version = registration[0] if registration else managed_version
+            system_source = system or (is_active and settings.get("cloudflared_executable", "cloudflared") == "cloudflared")
+            source = "managed" if managed_version else "system" if system_source else "manual"
+            candidates.append({"executable": str(path), "version": version, "source": source,
+                               "verified": verified, "selectable": bool(managed_version) or system or recorded,
+                               "active": is_active, "previous": is_previous})
         if inspect_versions:
             for value, key in ((active, "cloudflared_executable"), (previous, "previous_executable")):
                 configured = settings.get(key)
@@ -560,21 +575,24 @@ class CloudflareWebSetup:
                     pass
         previous = str(settings.get("previous_executable") or "")
         previous_path = _active_binary({"cloudflared_executable": previous}, self.root) if previous else ""
-        candidates, candidate_errors = self._binary_candidates(settings, binary, previous_path, inspect_versions=inspect_versions)
+        try:
+            managed_paths = managed_cloudflared_binaries(self.root)
+        except (OSError, TunnelError):
+            managed_paths = []
+        candidates, candidate_errors = self._binary_candidates(
+            settings, binary, previous_path, inspect_versions=inspect_versions,
+            managed_paths=managed_paths, daemon_running=daemon_running,
+        )
         active_version = registered[0] if registered else ""
         if inspect_versions:
-            active_version = next((item["version"] for item in candidates if item["active"] and item["verified"]), "")
-        try:
-            managed_installed = bool(managed_cloudflared_binaries(self.root))
-        except (OSError, TunnelError):
-            managed_installed = False
+            active_version = next((item["version"] for item in candidates if item["active"]), "")
         result = {
             "settings": _public_settings(settings), "configuration_issue": issue, "revision": _revision(settings),
             "vault_profiles": [_text(profile, 100) for profile in profiles], "default_entry_path": self._default_entry(),
             "account_entry_path_template": _text(self._keepass_entry_path("Conta", "{alias}"), 512),
             "zone_entry_path_template": _text(self._keepass_entry_path("Zona", "{domain}"), 512),
             "install_directory": str(directory), "inspection_path": "", "daemon_running": daemon_running,
-            "managed_installed": managed_installed,
+            "managed_installed": bool(managed_paths),
             "managed_uninstall_blocked": tunnel.get("running") is True and
             is_managed_cloudflared_path(self.root, str(tunnel.get("cloudflared_running_executable") or binary)),
             "active_binary": binary, "active_binary_version": active_version or "",

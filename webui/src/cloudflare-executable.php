@@ -21,17 +21,19 @@ foreach ($cloudflareState['binary_candidates'] ?? [] as $candidate) {
     $candidateMap[$path] = $candidate;
 }
 $binaryErrors = array_replace(array_column($binaryInspection['errors'] ?? [], null, 'executable'), $versionErrors);
-$selectable = array_filter(
+$canSelectCandidate = static fn (array $candidate): bool => ($candidate['selectable'] ?? $candidate['verified'] ?? false) === true;
+$versionOptions = array_filter(
     array_diff_key($candidateMap, $versionErrors),
-    static fn (array $candidate): bool => !empty($candidate['version']) && ($candidate['selectable'] ?? $candidate['verified'] ?? false) === true,
+    static fn (array $candidate): bool => !empty($candidate['version']) && ($canSelectCandidate($candidate) || !empty($candidate['active'])),
 );
+$selectable = array_filter($versionOptions, $canSelectCandidate);
 $installDirectory = $cloudflareState['install_directory'] ?? '';
 $managedInstalled = ($cloudflareState['managed_installed'] ?? false) === true;
 $managedUninstallBlocked = ($cloudflareState['managed_uninstall_blocked'] ?? false) === true;
 $binaryAvailable = ($cloudflareState['active_binary_available'] ?? $cloudflareState['tunnel']['cloudflared_available'] ?? false) === true;
 $activeBinary = $cloudflareState['active_binary'] ?? ($binaryAvailable ? ($cloudflareState['inspection_path'] ?? '') : '');
 $activeBinary = $activeBinary ?: ($settings['cloudflared_executable'] ?? '');
-$activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: ($selectable[$activeBinary]['version'] ?? '');
+$activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: ($versionOptions[$activeBinary]['version'] ?? '');
 $binarySource = ($cloudflareState['active_binary_source'] ?? '') ?: match (true) {
     !empty($settings['managed_version']) => 'managed',
     $binaryAvailable => 'system',
@@ -127,12 +129,16 @@ $renderBinaryConfirmation = static function (
 
 <?php if ($wantBinaryFragment('selection')) : ?>
 <?php $renderContentPanel('cloudflare-executable-selection', 'sliders', 'Selecionar executável', static function () use (
-    $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $selectable,
+    $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $versionOptions, $selectable,
     $binarySourceLabel, $activeBinary, $canChangeBinary, $cloudflareOperations,
     $binaryInspection, $binaryErrors, $binaryAvailable, $renderBinaryConfirmation
 ): void {
-    $selectionHint = $selectable !== [] ? 'Selecione uma versão'
-        : ($binaryAvailable || $binaryErrors !== [] || $binaryInspection !== null ? 'Nenhuma versão disponível' : 'Localize os executáveis primeiro');
+    $selectionHint = match (true) {
+        $selectable !== [] => 'Selecione uma versão',
+        $versionOptions !== [] => 'Executável em uso',
+        $binaryAvailable || $binaryErrors !== [] || $binaryInspection !== null => 'Nenhuma versão disponível',
+        default => 'Localize os executáveis primeiro',
+    };
     ?>
     <form id="cloudflare-discover-binary" method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form
           data-portal-pending="Localizando executáveis…">
@@ -146,9 +152,9 @@ $renderBinaryConfirmation = static function (
         <div class="form-fields">
             <label class="cloudflare-field">
                 <span>Versões disponíveis</span>
-                <select name="path" required<?= $selectable === [] ? ' disabled' : '' ?>>
+                <select name="path" required<?= $versionOptions === [] ? ' disabled' : '' ?>>
                     <option value="" selected disabled><?= $escape($selectionHint) ?></option>
-                    <?php foreach ($selectable as $candidate) : ?>
+                    <?php foreach ($versionOptions as $candidate) : ?>
                         <?php
                         $description = array_filter([
                             $candidate['version'],
@@ -160,7 +166,7 @@ $renderBinaryConfirmation = static function (
                             $candidate['executable'],
                         ]);
                         ?>
-                        <option value="<?= $escape($candidate['executable']) ?>"<?= !empty($candidate['active']) || $candidate['executable'] === $activeBinary ? ' data-cloudflare-binary-active' : '' ?>><?= $escape(implode(' · ', $description)) ?></option>
+                        <option value="<?= $escape($candidate['executable']) ?>"<?= !empty($candidate['active']) || $candidate['executable'] === $activeBinary ? ' data-cloudflare-binary-active' : '' ?><?= isset($selectable[$candidate['executable']]) ? '' : ' disabled' ?>><?= $escape(implode(' · ', $description)) ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>
