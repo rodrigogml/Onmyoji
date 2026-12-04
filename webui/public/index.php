@@ -46,7 +46,7 @@ if (!$conversationApi && isset($_GET['asset'])) {
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator($root, $secure, $method, $conversationApi);
 
-require __DIR__ . '/../src/instance.php';
+require_once __DIR__ . '/../src/instance.php';
 if ($conversationApi) {
     handleWebConversations($root, $path, $method, $secure);
 }

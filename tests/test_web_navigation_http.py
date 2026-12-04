@@ -1,7 +1,9 @@
 """Verifica a navegação compartilhada nas páginas servidas pelo PHP."""
 from __future__ import annotations
 
+from html import escape
 from html.parser import HTMLParser
+import json
 import os
 from pathlib import Path
 import shutil
@@ -101,6 +103,11 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
         pytest.skip("PHP CLI não disponível")
     shutil.copytree(ROOT / "webui", tmp_path / "webui")
     create_admin(php, tmp_path)
+    name = "Akari & Companhia"
+    (tmp_path / "configs/onmyoji-system.toml").write_text(
+        f"schema_version = 2\n[shikigami]\nidentity = {json.dumps(name, ensure_ascii=False)}\ninstalled = true\n",
+        encoding="utf-8",
+    )
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -114,7 +121,9 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
         if menu is not None:
             query["menu"] = menu
         with browser.open(f"http://{address}/?{urllib.parse.urlencode(query)}", timeout=5) as response:
-            return Navigation(response.read().decode("utf-8"))
+            page = response.read().decode("utf-8")
+            assert f"<title>{escape(name)}</title>" in page, section
+            return Navigation(page)
 
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:

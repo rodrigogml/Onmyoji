@@ -92,23 +92,31 @@ function currentWebUser(string $root, bool $secure): ?string
     }
     $now = time();
     $transport = $secure ? 'https' : 'http';
+    $cookie = $_COOKIE[webAuthCookieName($root, $secure, 'REMEMBER')] ?? null;
+    $hasRememberCookie = is_string($cookie) && preg_match('/\A([a-f0-9]{32})\.([a-f0-9]{64})\z/', $cookie, $matches);
     $session = $_SESSION['webAuth'] ?? null;
     if (is_array($session) && ($session['account'] ?? null) === $state['id']
         && ($session['transport'] ?? null) === $transport
         && is_int($session['expires'] ?? null) && $session['expires'] > $now) {
-        $remember = $session['selector'] ?? null;
-        if ($remember === null || (is_string($remember) && webAuthValidToken($state, $remember, $transport, $now) !== null)) {
+        $selector = $session['selector'] ?? null;
+        $token = is_string($selector) ? webAuthValidToken($state, $selector, $transport, $now) : null;
+        if ($selector === null || $token !== null) {
+            // Atualiza a política do cookie emitido por versões anteriores quando ele ainda é apresentado.
+            if ($token !== null && ($session['rememberCookieLax'] ?? false) !== true
+                && $hasRememberCookie && $selector === $matches[1]
+                && hash_equals($token['digest'], hash('sha256', $matches[2]))) {
+                webAuthRememberCookie($root, $secure, $matches[0], $token['expires']);
+            }
             $_SESSION['webAuth']['expires'] = $now + WEB_AUTH_SESSION_SECONDS;
             return $state['username'];
         }
     }
     unset($_SESSION['webAuth']);
 
-    $cookie = $_COOKIE[webAuthCookieName($root, $secure, 'REMEMBER')] ?? null;
-    if (!is_string($cookie) || !preg_match('/\A([a-f0-9]{32})\.([a-f0-9]{64})\z/', $cookie, $matches)) {
+    if (!$hasRememberCookie) {
         return null;
     }
-    return webAuthLocked($root, static function () use ($root, $transport, $now, $matches): ?string {
+    return webAuthLocked($root, static function () use ($root, $secure, $transport, $now, $matches): ?string {
         $current = webAuthRead($root);
         if ($current === null) {
             return null;
@@ -118,6 +126,7 @@ function currentWebUser(string $root, bool $secure): ?string
             return null;
         }
         webAuthActivate($current['id'], $transport, $matches[1]);
+        webAuthRememberCookie($root, $secure, $matches[0], $token['expires']);
         return $current['username'];
     });
 }
@@ -230,12 +239,21 @@ function webAuthActivate(string $account, string $transport, ?string $selector):
     ];
 }
 
+/**
+ * Emite ou remove a lembrança persistente. A política Lax permite enviar o token
+ * em uma navegação de primeiro nível iniciada fora do painel.
+ *
+ * @throws RuntimeException Se o cabeçalho do cookie não puder ser enviado.
+ */
 function webAuthRememberCookie(string $root, bool $secure, string $value, int $expires): void
 {
     if (!setcookie(webAuthCookieName($root, $secure, 'REMEMBER'), $value, [
-        'expires' => $expires, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Strict',
+        'expires' => $expires, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Lax',
     ])) {
         throw new RuntimeException('Não foi possível atualizar a lembrança desta sessão.');
+    }
+    if ($value !== '') {
+        $_SESSION['webAuth']['rememberCookieLax'] = true;
     }
 }
 

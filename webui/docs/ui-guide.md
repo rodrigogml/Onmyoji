@@ -7,9 +7,13 @@ Abra o painel no endereço que você usa para acessar a instância. A instalaç�
 - No Chrome ou no Edge, abra **Configurações** no painel e selecione **Instalar aplicativo** quando a opção aparecer. Você também pode instalar pelo menu do navegador.
 - No iPhone ou iPad, abra o painel no Safari e use **Compartilhar → Adicionar à Tela de Início**. Ative **Abrir como App da Web** se a opção aparecer e toque em **Adicionar**.
 
-O ícone abre o painel em uma janela própria e a autenticação administrativa continua valendo. Use o endereço habitual porque cada combinação de protocolo, host e porta tem sua própria instalação. Conversas e operações administrativas precisam alcançar o servidor. Quando uma navegação falha por falta de conexão, o aplicativo oferece uma página para tentar novamente. O service worker mantém em cache somente essa página pública.
+O ícone abre o painel em uma janela própria com o nome configurado do Shikigami. Esse nome também identifica as páginas do painel, inclusive o acesso administrativo. Use o endereço habitual porque cada combinação de protocolo, host e porta tem sua própria instalação. Conversas e operações administrativas precisam alcançar o servidor. Quando uma navegação falha por falta de conexão, o aplicativo oferece uma página para tentar novamente. O service worker mantém em cache somente essa página pública.
 
-Após atualizar uma instância servida pelo lançador HTTPS, reinicie o processo do painel para que ele encaminhe os novos recursos. Ao alterar `webui/public/offline.html`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
+Ao marcar **Manter conectado neste dispositivo**, o navegador pode retomar a autenticação ao reabrir o painel por até 30 dias. **Sair deste dispositivo** revoga essa autorização.
+
+No Android, o fundo de abertura e os ícones de instalação usam o azul-escuro do painel (`#0b101c`). O Chrome atualiza os dados de aplicativos já instalados em segundo plano. Ao alterar os ícones, revise a versão nas URLs dos PNGs para que o navegador busque a nova arte. [Atualização de aplicativos no Chrome para Android](https://web.dev/articles/manifest-updates#updates-on-chrome-for-android)
+
+Após atualizar uma instância servida pelo lançador HTTPS, reinicie o processo do painel para que ele encaminhe os novos recursos. Ao alterar `webui/src/offline-view.php`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
 
 ## Codex CLI
 

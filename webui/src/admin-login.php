@@ -3,16 +3,17 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/notifications.php';
+require_once __DIR__ . '/instance.php';
 
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$instanceName = readInstance($root)['name'];
 ?>
 <!doctype html>
 <html lang="pt-BR">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#0b101c">
-    <title>Acesso administrativo · Onmyōji</title>
+    <title><?= $escape($instanceName) ?></title>
     <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="/assets/app.css">
     <link rel="stylesheet" href="/assets/portal-notifications.css">

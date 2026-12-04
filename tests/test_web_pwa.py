@@ -1,5 +1,6 @@
 """Exercita os recursos, o registro e o isolamento do cache da PWA do painel."""
 
+from html import escape
 import json
 from pathlib import Path
 import shutil
@@ -18,11 +19,12 @@ from webui import start
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "/manifest.webmanifest"
 WORKER = "/service-worker.js"
+SHIKIGAMI = "Shikigami & Companhia"
 ICONS = {
     "/assets/pwa-icon-180.png": 180,
-    "/assets/pwa-icon-192.png": 192,
-    "/assets/pwa-icon-512.png": 512,
-    "/assets/pwa-icon-maskable-512.png": 512,
+    "/assets/pwa-icon-192.png?v=2": 192,
+    "/assets/pwa-icon-512.png?v=2": 512,
+    "/assets/pwa-icon-maskable-512.png?v=2": 512,
 }
 
 
@@ -33,6 +35,10 @@ def pwa_panel(tmp_path):
         pytest.skip("PHP CLI não disponível.")
     shutil.copytree(ROOT / "webui", tmp_path / "webui")
     create_admin(php, tmp_path)
+    (tmp_path / "configs/onmyoji-system.toml").write_text(
+        f"schema_version = 2\n[shikigami]\nidentity = {json.dumps(SHIKIGAMI, ensure_ascii=False)}\ninstalled = true\n",
+        encoding="utf-8",
+    )
     return php
 
 
@@ -53,14 +59,15 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
         assert headers.get_content_type() == "application/manifest+json"
         assert headers.get("Set-Cookie") is None
         manifest = json.loads(body)
-        assert manifest["name"] == "Onmyōji"
+        assert manifest["name"] == manifest["short_name"] == SHIKIGAMI
         assert manifest["lang"] == "pt-BR"
         assert manifest["id"] == manifest["start_url"] == manifest["scope"] == "/"
         assert manifest["display"] == "standalone"
+        assert manifest["background_color"] == manifest["theme_color"] == "#0b101c"
         assert {icon["src"]: (icon["sizes"], icon.get("purpose", "any"), icon["type"]) for icon in manifest["icons"]} == {
-            "/assets/pwa-icon-192.png": ("192x192", "any", "image/png"),
-            "/assets/pwa-icon-512.png": ("512x512", "any", "image/png"),
-            "/assets/pwa-icon-maskable-512.png": ("512x512", "maskable", "image/png"),
+            "/assets/pwa-icon-192.png?v=2": ("192x192", "any", "image/png"),
+            "/assets/pwa-icon-512.png?v=2": ("512x512", "any", "image/png"),
+            "/assets/pwa-icon-maskable-512.png?v=2": ("512x512", "maskable", "image/png"),
         }
 
         status, headers, _ = open_panel(browser, url, WORKER)
@@ -84,8 +91,13 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
         assert {"manifest-src 'self'", "worker-src 'self'"} <= set(
             directive.strip() for directive in headers["Content-Security-Policy"].split(";")
         )
+        for document in (login, authenticated, offline):
+            assert f"<title>{escape(SHIKIGAMI)}</title>" in document
         for document in (login, authenticated):
+            assert '<meta name="color-scheme" content="dark">' in document
+            assert '<meta name="theme-color" content="#0b101c">' in document
             assert 'rel="manifest" href="/manifest.webmanifest"' in document
+            assert 'rel="icon" type="image/png" sizes="192x192" href="/assets/pwa-icon-192.png?v=2"' in document
             assert 'rel="apple-touch-icon"' in document and 'href="/assets/pwa-icon-180.png"' in document
             assert 'src="/assets/pwa.js"' in document
             assert 'data-pwa-install' in document
@@ -103,6 +115,22 @@ PWA_CHECK = r"""
     if (url !== base + '/manifest.webmanifest' || errors.length) throw Error(JSON.stringify({url, errors}));
     const installability = await command('Page.getInstallabilityErrors');
     if (installability.installabilityErrors.length) throw Error(JSON.stringify(installability));
+
+    await evaluate(`(async () => {
+        const manifest = await fetch('/manifest.webmanifest').then(response => response.json());
+        for (const {src} of manifest.icons) {
+            const bitmap = await createImageBitmap(await fetch(src).then(response => response.blob()));
+            const {width, height} = bitmap;
+            const canvas = new OffscreenCanvas(width, height).getContext('2d');
+            canvas.drawImage(bitmap, 0, 0);
+            for (const x of [0, width - 1]) {
+                for (const y of [0, height - 1]) {
+                    const rgba = canvas.getImageData(x, y, 1, 1).data;
+                    if (rgba.join() !== '11,16,28,255') throw Error('Fundo do ícone fora do padrão: ' + src);
+                }
+            }
+        }
+    })()`);
 
     const promptUsed = await evaluate(`(async () => {
         let prompted = false;
@@ -122,9 +150,10 @@ PWA_CHECK = r"""
     })()`);
     if (!promptUsed) throw Error('O botão não acionou o prompt de instalação.');
 
-    await command('Page.navigate', {url: base + '/?section=conversas'});
-    await waitFor(`location.search === '?section=conversas' && Boolean(document.querySelector('.admin-logout'))`,
-                  'A navegação online do painel perdeu a sessão.');
+    const shikigami = __SHIKIGAMI_NAME__;
+    await evaluate(`document.querySelector('.section-link[href="?section=conversas"]').click()`);
+    await waitFor(`location.search === '?section=conversas' && Boolean(document.querySelector('.admin-logout'))
+        && document.title === ${JSON.stringify(shikigami)}`, 'A navegação perdeu a sessão ou alterou o título.');
     await evaluate('fetch("/api/conversations").then(response => response.arrayBuffer())');
     const cached = await evaluate(`(async () => {
         const keys = await caches.keys();
@@ -146,7 +175,8 @@ PWA_CHECK = r"""
     await waitFor(`fetch('/.onmyoji-panel-ready', {cache: 'no-store'}).then(() => false, () => true)`,
                   'O servidor PHP de teste continuou acessível.');
     await command('Page.navigate', {url: offlineUrl});
-    await waitFor(`document.querySelector('h1')?.textContent.trim() === 'Painel indisponível'`,
+    await waitFor(`document.querySelector('h1')?.textContent.trim() === 'Painel indisponível'
+        && document.title === ${JSON.stringify(shikigami)}`,
                   'A abertura sem conexão não apresentou a página de indisponibilidade.');
     if (offlineResponse?.status !== 503 || !offlineResponse.fromServiceWorker) {
         throw Error('A página de indisponibilidade não recebeu HTTP 503 do service worker.');
@@ -163,4 +193,5 @@ def test_pwa_is_installable_and_only_caches_the_offline_page(pwa_panel, tmp_path
     browser, cookies = new_browser()
     with panel(pwa_panel, tmp_path, monkeypatch) as (url, server):
         sign_in(browser, url, server=server)
-        run_browser_check(tmp_path, url, cookies, PWA_CHECK.replace("__PHP_SERVER_PID__", str(server.pid)))
+        script = PWA_CHECK.replace("__PHP_SERVER_PID__", str(server.pid)).replace("__SHIKIGAMI_NAME__", json.dumps(SHIKIGAMI))
+        run_browser_check(tmp_path, url, cookies, script)

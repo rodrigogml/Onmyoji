@@ -112,7 +112,7 @@ if ($portalResponse !== null) {
     }
     if ($portalResponse['navigation'] ?? false) {
         $portalResponse['section'] = $section;
-        $portalResponse['title'] = $current['label'] . ' · ' . $brandName;
+        $portalResponse['title'] = $instance['name'];
         $portalResponse['chat'] = $isChat ? (($chatLive ?? false) ? 'live' : 'preview') : null;
     }
     portalJson($portalResponse, $portalResponse['ok'] ? 200 : (!empty($portalResponse['conflict']) ? 409 : 422));
@@ -126,10 +126,7 @@ $settingsTitle = 'Configurações';
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
-    <meta name="theme-color" content="#0b101c">
-    <title><?= $escape($current['label']) ?> · <?= $escape($brandName) ?></title>
-    <link rel="icon" type="image/png" href="?asset=logo">
+    <title><?= $escape($instance['name']) ?></title>
     <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
     <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>

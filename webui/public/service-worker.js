@@ -1,5 +1,5 @@
 const offlineCachePrefix = 'onmyoji-pwa-offline-';
-const offlineCache = `${offlineCachePrefix}v1`;
+const offlineCache = `${offlineCachePrefix}v2`;
 const offlinePage = '/offline.html';
 
 self.addEventListener('install', (event) => {

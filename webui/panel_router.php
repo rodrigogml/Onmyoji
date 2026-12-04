@@ -44,18 +44,34 @@ if ($pwaType !== null) {
         http_response_code(405);
         return true;
     }
-    $file = __DIR__ . DIRECTORY_SEPARATOR . 'public' . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    $file = $path === '/offline.html'
+        ? __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'offline-view.php'
+        : __DIR__ . DIRECTORY_SEPARATOR . 'public' . str_replace('/', DIRECTORY_SEPARATOR, $path);
     if (realpath($file) !== $file || !is_file($file)) {
         http_response_code(404);
         return true;
     }
     header('Content-Type: ' . $pwaType);
-    header('Content-Length: ' . filesize($file));
     header('Cache-Control: no-cache');
     header('X-Content-Type-Options: nosniff');
     if ($path === '/offline.html') {
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     }
+    if ($path === '/manifest.webmanifest' || $path === '/offline.html') {
+        if ($method === 'GET') {
+            require_once __DIR__ . '/src/instance.php';
+            $instanceName = readInstance(dirname(__DIR__))['name'];
+            if ($path === '/manifest.webmanifest') {
+                $manifest = json_decode(file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
+                $manifest['name'] = $manifest['short_name'] = $instanceName;
+                echo json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            } else {
+                require $file;
+            }
+        }
+        return true;
+    }
+    header('Content-Length: ' . filesize($file));
     if ($method === 'GET') {
         readfile($file);
     }

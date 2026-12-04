@@ -1,3 +1,9 @@
+<?php
+
+declare(strict_types=1);
+
+$name = htmlspecialchars($instanceName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+?>
 <!doctype html>
 <html lang="pt-BR">
 <head>
@@ -5,7 +11,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0b101c">
-    <title>Painel indisponível · Onmyōji</title>
+    <title><?= $name ?></title>
     <style>
         body {
             display: grid;
@@ -41,7 +47,7 @@
 </head>
 <body>
     <main>
-        <p class="brand">Onmyōji</p>
+        <p class="brand"><?= $name ?></p>
         <h1>Painel indisponível</h1>
         <p>Verifique a conexão e se o painel do Shikigami está em execução.</p>
         <a href="">Tentar novamente</a>

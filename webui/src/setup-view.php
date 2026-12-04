@@ -54,7 +54,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0b101c">
-    <title><?= $escape($title) ?> · Onmyōji</title>
+    <title><?= $escape($identity !== '' ? $identity : 'Onmyōji') ?></title>
     <link rel="icon" type="image/png" href="/setup.php?logo=1">
     <link rel="stylesheet" href="/assets/app.css">
     <link rel="stylesheet" href="/assets/setup.css">
