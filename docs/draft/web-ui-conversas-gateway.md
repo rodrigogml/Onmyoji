@@ -96,7 +96,7 @@ O arquivo ausente ou com `enabled = false` mantém a interface em demonstração
 
 Em **Conversas**, a primeira mensagem dá nome à nova thread. O menu de três pontos ao lado do título permite renomear a conversa, ajustar modelo e atividade, arquivar ou excluir. Arquivamento e exclusão exigem confirmação. O campo de escrita começa com uma linha e cresce até 35% da altura do chat. A partir daí, o texto rola dentro do campo.
 
-Na lista, o menu de três pontos de cada linha permite renomear, consultar arquivos, arquivar ou restaurar e excluir a conversa daquela linha. Também pode ser aberto pelo clique direito ou por Shift+F10. Ao voltar para a lista no celular, as linhas aparecem sem destaque de seleção.
+No computador, clique duas vezes no item da conversa na lista para abrir o diálogo de renomeação. O menu de três pontos da linha permite renomear, consultar arquivos, arquivar ou restaurar e excluir a conversa daquela linha. Também pode ser aberto pelo clique direito ou por Shift+F10. Ao voltar para a lista no celular, as linhas aparecem sem destaque de seleção.
 
 No celular, o atalho **Conversas** do menu do portal abre a lista, e navegar para uma seção de configurações fecha a conversa visível. Ao selecionar uma conversa novamente na mesma aba, o compositor recupera seu rascunho.
 

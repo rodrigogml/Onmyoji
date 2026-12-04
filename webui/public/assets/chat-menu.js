@@ -136,6 +136,14 @@ export function bindThreadContextMenu(chat, { findThread, isArchived, isBusy = (
         if (button === trigger) close(true);
         else open(button);
     });
+    catalogue.addEventListener('dblclick', (event) => {
+        const button = event.target.closest('[data-chat-thread]');
+        if (!button || button.disabled) return;
+        const thread = findThread(button.dataset.chatThread);
+        if (!thread || isBusy(thread)) return;
+        close();
+        actions.rename(thread);
+    });
     catalogue.addEventListener('contextmenu', (event) => {
         const button = event.target.closest('[data-chat-item]')?.querySelector(toggleSelector);
         if (!button || button.disabled) return;

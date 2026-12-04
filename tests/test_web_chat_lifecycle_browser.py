@@ -88,6 +88,30 @@ BROWSER_ACTIONS = r"""
         await waitFor(`document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-rename-input]').value === ${JSON.stringify(target)}`,
             'O menu de desktop apontou para a conversa aberta em vez da linha.');
         await click('[data-chat-rename-cancel]');
+
+        const pressTarget = async (...counts) => {
+            const point = await evaluate(`(() => {
+                const title = ${row(target)}.querySelector('[data-chat-thread-title]');
+                title.scrollIntoView({block: 'nearest'});
+                const {left, top, width, height} = title.getBoundingClientRect();
+                return {x: left + width / 2, y: top + height / 2};
+            })()`);
+            for (const clickCount of counts) {
+                const mouse = {...point, button: 'left', clickCount};
+                await command('Input.dispatchMouseEvent', {type: 'mousePressed', ...mouse});
+                await command('Input.dispatchMouseEvent', {type: 'mouseReleased', ...mouse});
+            }
+        };
+        await pressTarget(1);
+        await waitFor(`${row(target)}?.getAttribute('aria-current') === 'true' && !document.querySelector('[data-chat-rename-dialog]').open`,
+            'Um clique deve selecionar a conversa sem abrir o diálogo de renomeação.');
+        await pick(current);
+        await pressTarget(1, 2);
+        await waitFor(`document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-rename-input]').value === ${JSON.stringify(target)}`,
+            'O duplo clique deve abrir o diálogo com o título da conversa clicada.');
+        await click('[data-chat-rename-cancel]');
+        await pick(current);
+
         await resize(320, 568);
         await click('[data-chat-show="threads"]');
         await waitFor(`${catalogue} && !document.querySelector('[data-chat-thread][aria-current]')`,
