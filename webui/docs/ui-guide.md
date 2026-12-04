@@ -11,9 +11,11 @@ O ícone abre o painel em uma janela própria com o nome configurado do Shikigam
 
 Ao marcar **Manter conectado neste dispositivo**, o navegador pode retomar a autenticação ao reabrir o painel por até 30 dias. **Sair deste dispositivo** revoga essa autorização.
 
-No Android, o fundo de abertura e os ícones de instalação usam o azul-escuro do painel (`#0b101c`). O Chrome atualiza os dados de aplicativos já instalados em segundo plano. Ao alterar os ícones, revise a versão nas URLs dos PNGs para que o navegador busque a nova arte. [Atualização de aplicativos no Chrome para Android](https://web.dev/articles/manifest-updates#updates-on-chrome-for-android)
+No Chrome para Android, o fundo azul-escuro (`#0b101c`) vem do manifesto. O navegador gera a tela de abertura com o ícone adaptável, cujo fundo usa a mesma cor. Os ícones comuns têm transparência ao redor do selo. [Tela de abertura no Chrome para Android](https://web.dev/articles/add-manifest#splash_screens_on_mobile)
 
-Após atualizar uma instância servida pelo lançador HTTPS, reinicie o processo do painel para que ele encaminhe os novos recursos. Ao alterar `webui/src/offline-view.php`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
+O Chrome atualiza os dados de aplicativos instalados em segundo plano. Ao alterar os ícones, atualize a versão nas URLs dos PNGs do manifesto e do favicon para que o navegador busque a nova arte. [Atualização de aplicativos no Chrome para Android](https://web.dev/articles/manifest-updates#updates-on-chrome-for-android)
+
+O lançador HTTPS lê a lista de rotas ao iniciar. Após uma atualização que altere `webui/start.py`, reinicie o processo do painel e confira se `/manifest.webmanifest` e `/service-worker.js` respondem com HTTP 200 no endereço usado para instalar. Ao alterar `webui/src/offline-view.php`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
 
 ## Codex CLI
 

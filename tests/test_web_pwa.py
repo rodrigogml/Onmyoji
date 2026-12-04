@@ -22,8 +22,8 @@ WORKER = "/service-worker.js"
 SHIKIGAMI = "Shikigami & Companhia"
 ICONS = {
     "/assets/pwa-icon-180.png": 180,
-    "/assets/pwa-icon-192.png?v=2": 192,
-    "/assets/pwa-icon-512.png?v=2": 512,
+    "/assets/pwa-icon-192.png?v=3": 192,
+    "/assets/pwa-icon-512.png?v=3": 512,
     "/assets/pwa-icon-maskable-512.png?v=2": 512,
 }
 
@@ -65,8 +65,8 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
         assert manifest["display"] == "standalone"
         assert manifest["background_color"] == manifest["theme_color"] == "#0b101c"
         assert {icon["src"]: (icon["sizes"], icon.get("purpose", "any"), icon["type"]) for icon in manifest["icons"]} == {
-            "/assets/pwa-icon-192.png?v=2": ("192x192", "any", "image/png"),
-            "/assets/pwa-icon-512.png?v=2": ("512x512", "any", "image/png"),
+            "/assets/pwa-icon-192.png?v=3": ("192x192", "any", "image/png"),
+            "/assets/pwa-icon-512.png?v=3": ("512x512", "any", "image/png"),
             "/assets/pwa-icon-maskable-512.png?v=2": ("512x512", "maskable", "image/png"),
         }
 
@@ -97,7 +97,7 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
             assert '<meta name="color-scheme" content="dark">' in document
             assert '<meta name="theme-color" content="#0b101c">' in document
             assert 'rel="manifest" href="/manifest.webmanifest"' in document
-            assert 'rel="icon" type="image/png" sizes="192x192" href="/assets/pwa-icon-192.png?v=2"' in document
+            assert 'rel="icon" type="image/png" sizes="192x192" href="/assets/pwa-icon-192.png?v=3"' in document
             assert 'rel="apple-touch-icon"' in document and 'href="/assets/pwa-icon-180.png"' in document
             assert 'src="/assets/pwa.js"' in document
             assert 'data-pwa-install' in document
@@ -118,7 +118,7 @@ PWA_CHECK = r"""
 
     await evaluate(`(async () => {
         const manifest = await fetch('/manifest.webmanifest').then(response => response.json());
-        for (const {src} of manifest.icons) {
+        for (const {src, purpose} of manifest.icons) {
             const bitmap = await createImageBitmap(await fetch(src).then(response => response.blob()));
             const {width, height} = bitmap;
             const canvas = new OffscreenCanvas(width, height).getContext('2d');
@@ -126,7 +126,8 @@ PWA_CHECK = r"""
             for (const x of [0, width - 1]) {
                 for (const y of [0, height - 1]) {
                     const rgba = canvas.getImageData(x, y, 1, 1).data;
-                    if (rgba.join() !== '11,16,28,255') throw Error('Fundo do ícone fora do padrão: ' + src);
+                    const valid = purpose === 'maskable' ? rgba.join() === '11,16,28,255' : rgba[3] === 0;
+                    if (!valid) throw Error('Fundo do ícone fora do padrão: ' + src);
                 }
             }
         }
