@@ -123,21 +123,21 @@ function updateLocalMigratedDestination(string $source): ?string
     return null;
 }
 
-function updateLocalSnapshot(string $root, ?string $worktree = null): array
+function updateLocalSnapshot(string $root, ?string $worktree = null, ?string $index = null): array
 {
     $location = $worktree === null ? [] : ['-C', $worktree];
     $result = updateGit($root, [...$location, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none', '--renames',
-        '--', '.', ':(exclude)' . WEBUI_UPDATE_DIRECTORY, ...updateLocalRuntimeExclusions($root, $location)], 15);
+        '--', '.', ':(exclude)' . WEBUI_UPDATE_DIRECTORY, ...updateLocalRuntimeExclusions($root, $location)], 15, $index);
     if ($result['code'] !== 0) {
         throw new RuntimeException('Não foi possível conferir as alterações locais do Git.');
     }
-    $status = $result['stdout'];
-    $revision = hash_init('sha256');
-    hash_update($revision, $status);
-    $entries = explode("\0", $status);
+    $entries = explode("\0", $result['stdout']);
+    $reviewStatus = '';
+    $fingerprints = [];
     $changes = [];
     $paths = [];
     $privateWrites = [];
+    $indexRefreshPaths = [];
     $blocker = null;
     clearstatcache(true);
     for ($i = 0, $count = count($entries) - 1; $i < $count; ++$i) {
@@ -169,6 +169,13 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
             } elseif ($fields[2] !== 'N...') {
                 $blocker = 'Há alterações em submódulos Git que precisam ser preservadas no próprio submódulo.';
             }
+            if ($kind === '1' && $xy === '.M' && $fields[2] === 'N...'
+                && in_array($fields[3], ['100644', '100755'], true) && $fields[3] === $fields[4] && $fields[4] === $fields[5]
+                && updateObjectId($fields[6]) && $fields[6] === $fields[7]
+                && updateLocalStatOnlyChange($root, $worktree, $path, $fields[7])) {
+                $indexRefreshPaths[] = $path;
+                continue;
+            }
         }
         if ($path === '') {
             throw new RuntimeException('O Git não informou o caminho de uma alteração.');
@@ -183,8 +190,9 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
             $blocker ??= updateLocalPrivateWriteBlocker();
         }
         if ($blocker === null && ($kind === '?' || !in_array($xy[1], ['.', 'D'], true))) {
-            hash_update($revision, updateLocalFingerprint($worktree ?? $root, $path));
+            $fingerprints[] = updateLocalFingerprint($worktree ?? $root, $path);
         }
+        $reviewStatus .= $raw . "\0" . ($prior === '' ? '' : $prior . "\0");
         $changes[] = ['path' => updateLocalDisplayPath($path), 'originalPath' => updateLocalDisplayPath($prior),
             'staged' => $xy[0] === '.' ? '' : $xy[0], 'unstaged' => $xy[1] === '.' ? '' : $xy[1], 'untracked' => $kind === '?'];
         $paths[] = $path;
@@ -193,7 +201,143 @@ function updateLocalSnapshot(string $root, ?string $worktree = null): array
         }
     }
     return ['changes' => $changes, 'paths' => $paths, 'privateWrites' => $privateWrites,
-        'revision' => hash_final($revision), 'blocked' => $blocker];
+        'indexRefreshPaths' => $indexRefreshPaths, 'revision' => hash('sha256', $reviewStatus . implode('', $fingerprints)),
+        'blocked' => $blocker];
+}
+
+/** Confirma os bytes de um arquivo que o Git marcou como modificado apenas na cópia de trabalho. */
+function updateLocalStatOnlyChange(string $root, ?string $worktree, string $path, string $blob): bool
+{
+    $directory = $worktree ?? $root;
+    $file = $directory . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    $resolved = realpath($file);
+    if ($resolved === false || !onmyojiPathWithin($resolved, $directory) || is_link($file) || !is_file($file)) {
+        return false;
+    }
+
+    $location = $worktree === null ? [] : ['-C', $worktree];
+    $raw = updateGit($root, [...$location, 'hash-object', '--no-filters', '--', $path], 15);
+    if ($raw['code'] !== 0) {
+        return false;
+    }
+    if (trim($raw['stdout']) !== $blob && !updateLocalUsesOnlyLineEndingConversion($root, $location, $path)) {
+        return false;
+    }
+
+    $filtered = updateGit($root, [...$location, 'hash-object', '--path=' . $path, '--', $path], 15);
+    return $filtered['code'] === 0 && trim($filtered['stdout']) === $blob;
+}
+
+/** Limita a equivalência entre blobs diferentes à conversão LF/CRLF do Git. */
+function updateLocalUsesOnlyLineEndingConversion(string $root, array $location, string $path): bool
+{
+    $result = updateGit($root, [...$location, 'check-attr', '-z', '--all', '--', $path]);
+    $fields = explode("\0", $result['stdout']);
+    if ($result['code'] !== 0 || (count($fields) - 1) % 3 !== 0) {
+        return false;
+    }
+    for ($i = 1, $count = count($fields); $i < $count; $i += 3) {
+        if (in_array($fields[$i], ['filter', 'ident', 'working-tree-encoding'], true)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Atualiza os metadados do índice sem alterar os arquivos ou o conteúdo preparado. */
+function updateRefreshLocalIndex(string $root, string $branch, string $head, array $snapshot): void
+{
+    if ($snapshot['indexRefreshPaths'] === []) {
+        return;
+    }
+    $result = updateGit($root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    $index = rtrim($result['stdout'], "\r\n");
+    $temporary = updateDirectory($root) . DIRECTORY_SEPARATOR . 'refresh-index-' . bin2hex(random_bytes(12));
+    $hooks = 'core.hooksPath=' . $temporary . '-hooks';
+    $lock = $index . '.lock';
+    $handle = $result['code'] === 0 && is_file($index) && !is_link($index) ? @fopen($lock, 'x+b') : false;
+    if ($handle === false) {
+        throw new RuntimeException('O índice do Git está ocupado ou indisponível. Recarregue a página para tentar novamente.');
+    }
+
+    try {
+        clearstatcache(true, $index);
+        $original = @stat($index);
+        // O Git usa o horário do índice para reconferir entradas gravadas no mesmo instante.
+        if ($original === false || !@copy($index, $temporary) || !@touch($temporary, $original['mtime'])) {
+            throw new RuntimeException('Não foi possível preparar a atualização dos metadados do índice do Git.');
+        }
+        if (PHP_OS_FAMILY !== 'Windows') {
+            @chmod($temporary, 0600);
+        }
+        $current = updateLocalSnapshot($root, index: $temporary);
+        if ($current['revision'] !== $snapshot['revision'] || $current['blocked'] !== null) {
+            throw new RuntimeException('As alterações locais mudaram. Recarregue a página antes de continuar.');
+        }
+        if ($current['indexRefreshPaths'] === []) {
+            return;
+        }
+
+        $before = updateGit($root, ['-c', $hooks, 'write-tree'], 15, $temporary);
+        foreach (array_chunk($current['indexRefreshPaths'], 8) as $paths) {
+            if (updateGit($root, ['-c', $hooks, '--literal-pathspecs', 'add', '--', ...$paths], 30, $temporary)['code'] !== 0) {
+                throw new RuntimeException('O Git não conseguiu atualizar os metadados do índice.');
+            }
+        }
+        $after = updateGit($root, ['-c', $hooks, 'write-tree'], 15, $temporary);
+        if ($before['code'] !== 0 || $after['code'] !== 0 || !updateObjectId(trim($before['stdout']))) {
+            throw new RuntimeException('Não foi possível conferir o conteúdo preparado no índice do Git.');
+        }
+        $updated = updateLocalSnapshot($root, index: $temporary);
+        if ($after['stdout'] !== $before['stdout'] || $current['revision'] !== $updated['revision']
+            || $updated['indexRefreshPaths'] !== [] || $updated['blocked'] !== null
+            || updateBranch($root) !== $branch || updateCommit($root, 'HEAD') !== $head) {
+            throw new RuntimeException('As alterações locais mudaram. Recarregue a página antes de continuar.');
+        }
+
+        $source = @fopen($temporary, 'rb');
+        if ($source === false) {
+            throw new RuntimeException('Não foi possível ler o índice atualizado do Git.');
+        }
+        try {
+            $size = fstat($source);
+            $copied = stream_copy_to_stream($source, $handle);
+            if ($size === false || $copied !== $size['size'] || !fflush($handle) || !fsync($handle)) {
+                throw new RuntimeException('Não foi possível gravar os metadados atualizados do Git.');
+            }
+        } finally {
+            fclose($source);
+        }
+        fclose($handle);
+        if (!@touch($lock, $size['mtime'])) {
+            throw new RuntimeException('Não foi possível preservar o horário de verificação do índice do Git.');
+        }
+        clearstatcache(true, $index);
+        $latest = @stat($index);
+        $indexMetadata = array_flip(['dev', 'ino', 'mode', 'size', 'mtime', 'ctime']);
+        if ($latest === false || is_link($index)
+            || array_intersect_key($original, $indexMetadata) !== array_intersect_key($latest, $indexMetadata)) {
+            throw new RuntimeException('O índice do Git mudou. Recarregue a página antes de continuar.');
+        }
+        if (PHP_OS_FAMILY !== 'Windows') {
+            if (!@chmod($lock, $original['mode'] & 0777)) {
+                throw new RuntimeException('Não foi possível preservar as permissões do índice do Git.');
+            }
+        }
+        if (!@rename($lock, $index)) {
+            throw new RuntimeException('Não foi possível substituir o índice do Git.');
+        }
+        $lock = null;
+    } finally {
+        if (is_resource($handle)) {
+            fclose($handle);
+        }
+        if ($lock !== null) {
+            @unlink($lock);
+        }
+        @unlink($temporary);
+        @unlink($temporary . '.lock');
+    }
 }
 
 function updateLocalDisplayPath(string $path): string
@@ -266,7 +410,8 @@ function updatePreparedLocalBackup(string $root, ?array $journal): bool
 function updatePreparedLocalStash(string $root, ?array $journal): ?array
 {
     if (!updatePreparedLocalBackup($root, $journal) || updateBranch($root) !== $journal['branch']
-        || updateCommit($root, 'HEAD') !== $journal['before'] || updateWorktreeBlocker($root, $journal['branch']) !== null) {
+        || updateCommit($root, 'HEAD') !== $journal['before']
+        || updateWorktreeBlocker($root, $journal['branch'], allowIndexRefresh: true) !== null) {
         return null;
     }
     return $journal;
@@ -387,7 +532,7 @@ function updateSaveLocalBackup(string $root, string $branch, string $head, strin
 function updateLocalRestoreHead(string $root, array $state): ?string
 {
     if ($state === [] || $state['phase'] === 'applied' || updateBranch($root) !== $state['branch']
-        || updateWorktreeBlocker($root, $state['branch']) !== null) {
+        || updateWorktreeBlocker($root, $state['branch'], allowIndexRefresh: true) !== null) {
         return null;
     }
     $head = updateCommit($root, 'HEAD');
@@ -565,6 +710,8 @@ function updateFinishLocalPreservation(string $root, string $message, bool $defe
     if (updateLocalRestoreHead($root, $state) !== $head) {
         throw new RuntimeException('O estado do Git mudou durante a simulação. Recarregue a página para restaurar.');
     }
+    updateRefreshLocalIndex($root, $state['branch'], $head, updateLocalSnapshot($root));
+    updateRequireCleanWorktree($root, $state['branch']);
     $state['phase'] = 'restoring';
     $state['restoreHead'] = $head;
     $state['restoreRevision'] = $expected;
@@ -625,10 +772,11 @@ function updateCommitLocalPreservation(
         $write = updateGit($root, ['write-tree'], 15, $index);
         $tree = trim($write['stdout']);
         $beforeTree = updateGit($root, ['rev-parse', $state['before'] . '^{tree}']);
-        if ($write['code'] !== 0 || !updateObjectId($tree) || $beforeTree['code'] !== 0 || trim($beforeTree['stdout']) === $tree) {
-            throw new RuntimeException('As alterações locais não produziram uma nova versão para o commit.');
+        if ($write['code'] !== 0 || !updateObjectId($tree) || $beforeTree['code'] !== 0
+            || !updateObjectId(trim($beforeTree['stdout']))) {
+            throw new RuntimeException('Não foi possível conferir o conteúdo do commit local.');
         }
-        if ($approvedTree !== null && $tree !== $approvedTree) {
+        if (trim($beforeTree['stdout']) === $tree || ($approvedTree !== null && $tree !== $approvedTree)) {
             throw new RuntimeException('O conteúdo preparado mudou durante a operação. Revise os arquivos e tente novamente.');
         }
         $commit = updateGit($root, [...updateGitIdentityArguments($root), 'commit-tree', $tree, '-p', $state['before'], '--no-gpg-sign', '-m', $message], 20);
@@ -762,8 +910,11 @@ function updateBuildLocalCommitTree(string $root, string $head, bool $publish): 
             throw new RuntimeException('Não foi possível conferir o conteúdo do commit local.');
         }
         $diff = updateGit($root, ['diff', '--no-ext-diff', '--no-renames', '--name-status', '-z', $head, $tree], 15);
-        if ($diff['code'] !== 0 || $diff['stdout'] === '') {
-            throw new RuntimeException('As alterações locais não produziram uma nova versão para o commit.');
+        if ($diff['code'] !== 0) {
+            throw new RuntimeException('Não foi possível conferir as diferenças do commit local.');
+        }
+        if ($diff['stdout'] === '') {
+            throw new RuntimeException('O conteúdo final é igual ao commit atual. Revise separadamente a área de preparação e a cópia de trabalho.');
         }
         $entries = explode("\0", $diff['stdout']);
         $changes = ['paths' => [], 'privateWrites' => []];
@@ -914,6 +1065,7 @@ function preserveLocalUpdate(string $root, string $revision, string $preservatio
         if (updateSynchronizeGitignore($root)) {
             return ['status' => 'review', 'message' => WEBUI_UPDATE_GITIGNORE_REVIEW];
         }
+        updateRefreshLocalIndex($root, $branch, $head, $snapshot);
         if ($preservation === 'commit') {
             $tree = updateBuildLocalCommitTree($root, $head, false);
         }
@@ -1022,6 +1174,7 @@ function applyLocalUpdate(string $root, string $revision, string $commitMessage)
         if (updateSynchronizeGitignore($root)) {
             return ['status' => 'review', 'message' => WEBUI_UPDATE_GITIGNORE_REVIEW];
         }
+        updateRefreshLocalIndex($root, $branch, $head, $snapshot);
         if (updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_UPDATE_PUBLISH_STATE])['code'] !== 0
             || updateGit($root, ['check-ignore', '--quiet', '--', WEBUI_UPDATE_DIRECTORY . '/check.json'])['code'] !== 0) {
             throw new RuntimeException('A área temporária e o registro local da publicação precisam ser ignorados pelo Git.');

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tests.test_web_update_destination import backend, git, repository
 
 
@@ -34,6 +36,79 @@ def test_preserving_with_a_local_commit_requires_no_remote(repository):
     assert git(repository, "show", "HEAD:draft.txt") == "rascunho novo"
     assert not git(repository, "remote")
     assert not git(repository, "status", "--porcelain")
+
+
+@pytest.mark.parametrize(("indexed_eol", "local_eol"), [(b"\r\n", b"\n"), (b"\n", b"\r\n")])
+def test_update_repairs_toml_line_ending_metadata_before_merge(repository, tmp_path, indexed_eol, local_eol):
+    """O upstream pode alterar o mesmo TOML sem um commit de preservação local."""
+    ignore_local_state(repository)
+    git(repository, "config", "core.autocrlf", "true")
+    attributes = repository / ".gitattributes"
+    attributes.write_bytes(b"*.toml text eol=lf\n")
+    settings = repository / "settings.toml"
+    settings.write_bytes(b"value = 1" + indexed_eol)
+    git(repository, "add", ".gitattributes", settings.name)
+    git(repository, "commit", "-m", "Configuração TOML")
+    start = git(repository, "rev-parse", "HEAD")
+    git(repository, "switch", "-c", "base-update")
+    settings.write_bytes(b"value = 200\n")
+    git(repository, "commit", "-am", "Upstream altera o mesmo TOML")
+    target = git(repository, "rev-parse", "HEAD")
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    git(upstream, "init", "--bare")
+    git(repository, "remote", "add", "upstream", upstream.as_posix())
+    git(repository, "push", "upstream", "HEAD:refs/heads/main")
+    git(repository, "switch", "local")
+    settings.write_bytes(b"value = 1" + indexed_eol)
+    git(repository, "add", "--", settings.name)
+    settings.write_bytes(b"value = 1" + local_eol)
+    index = repository / ".git" / "index"
+    before_preview = index.read_bytes()
+
+    preview = backend(repository, 'echo json_encode(readUpdate($root));')
+
+    assert preview["localChanges"] == []
+    assert preview["localRevision"] == ""
+    assert preview["revision"]
+    assert index.read_bytes() == before_preview
+    assert settings.read_bytes() == b"value = 1" + local_eol
+
+    result = backend(repository, 'echo json_encode(applyUpdate($root, ' + json.dumps(preview["revision"]) + '));')
+    assert result == "Upstream integrado. Shikigami atualizado."
+    assert git(repository, "rev-parse", "HEAD") == target
+    assert git(repository, "rev-parse", "HEAD^") == start
+    assert git(repository, "--no-optional-locks", "status", "--porcelain") == ""
+    assert git(repository, "stash", "list") == ""
+    assert settings.read_bytes() == b"value = 200\n"
+
+
+def test_local_review_preserves_staged_toml_when_worktree_matches_head(repository):
+    """Uma edição preparada conserva sua versão mesmo se a cópia local voltar ao HEAD."""
+    ignore_local_state(repository)
+    git(repository, "config", "core.autocrlf", "true")
+    file = repository / "settings.toml"
+    file.write_bytes(b"value = 1\n")
+    git(repository, "add", "--", file.name)
+    git(repository, "commit", "-m", "Configuração TOML")
+    file.write_bytes(b"value = 20\n")
+    git(repository, "add", "--", file.name)
+    file.write_bytes(b"value = 1\r\n")
+
+    state = backend(repository, 'echo json_encode(readUpdate($root));')
+
+    assert [(entry["path"], entry["staged"], entry["unstaged"]) for entry in state["localChanges"]] == [
+        (file.name, "M", "M"),
+    ]
+    assert state["localRevision"]
+    result = backend(
+        repository,
+        SNAPSHOT + 'echo json_encode(preserveLocalUpdate($root, $revision, "commit"));',
+    )
+    assert "error" in result
+    assert git(repository, "show", ":" + file.name) == "value = 20"
+    assert file.read_bytes() == b"value = 1\r\n"
+    assert git(repository, "stash", "list") == ""
 
 
 def test_preserved_stash_restores_index_and_worktree_after_separate_merge(repository):
@@ -99,7 +174,7 @@ def test_preservation_rejects_changed_snapshot_and_pending_merge(repository):
 
     queued = backend(
         repository,
-        SNAPSHOT + 'updateWriteJob($root, ["status" => "queued", "created" => time(), "id" => str_repeat("a", 32)]);'
+        SNAPSHOT + 'updateWriteJob($root, ["status" => "queued", "created" => time(), "id" => str_repeat("a", 32), "message" => ""]);'
         + 'echo json_encode(preserveLocalUpdate($root, $revision, "commit"));',
     )
     assert "atualização em andamento" in queued["error"]

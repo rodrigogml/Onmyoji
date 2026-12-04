@@ -149,7 +149,8 @@ def copy_template(template: Path, destination: Path, replacements: dict[str, str
         for placeholder, value in replacements.items():
             content = content.replace(placeholder, value)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        newline = "\n" if target.suffix.lower() == ".toml" else None
+        target.write_text(content, encoding="utf-8", newline=newline)
 
 
 def configure_merge_protection(repository: Path) -> None:

@@ -846,6 +846,33 @@ def test_web_update_lists_and_restores_local_work_without_changing_remotes(reque
     assert operations(read_state()) == (["stop", "migrate", "start"] if preview_fixture == "windows_preview" else [])
 
 
+def test_web_update_skips_preservation_for_toml_line_endings(local_preview):
+    """Uma cópia regravada em LF mantém a etapa de integração disponível."""
+    root, _, target, web, fields, _, _, _ = local_preview
+    git(root, "config", "core.autocrlf", "true")
+    settings = root / "service.local.toml"
+    settings.write_bytes(b"enabled = true\r\n")
+    git(root, "add", "--", settings.name)
+    git(root, "commit", "-qm", "Configuração da instância")
+    local = git(root, "rev-parse", "HEAD")
+    settings.write_bytes(b"enabled = true\n")
+    raw_status = git(root, "--no-optional-locks", "status", "--porcelain=v2", "--", settings.name)
+    assert raw_status.startswith("1 .M N... ")
+
+    page = web(check=True)
+
+    assert 'data-update-guide-stage="merge"' in page
+    assert UpdateChanges(page).rows == {}
+    assert "update:preserve-local" not in UpdateForms(page).forms
+    status, result = web(fields(page, "update:apply"), ajax=True)
+    assert status == 200 and result["ok"], result.get("message")
+    assert git(root, "rev-parse", "HEAD^1") == local
+    assert git(root, "rev-parse", "HEAD^2") == target
+    assert git(root, "--no-optional-locks", "status", "--short") == ""
+    assert git(root, "stash", "list") == ""
+    assert settings.read_bytes() == b"enabled = true\n"
+
+
 @pytest.mark.parametrize(("message", "commit_subject"), [
     ("Preserva o trabalho da instância", "Preserva o trabalho da instância"),
     ("", "Configurações do Shikigami"),

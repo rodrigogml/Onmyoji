@@ -347,6 +347,10 @@ function updateRequireMergeReady(string $root, string $branch, string $head, str
     if (updateBranch($root) !== $branch || updateCommit($root, 'HEAD') !== $head) {
         throw new RuntimeException('A branch mudou. Recarregue a página antes de continuar.');
     }
+    $snapshot = updateLocalSnapshot($root);
+    if ($snapshot['changes'] === []) {
+        updateRefreshLocalIndex($root, $branch, $head, $snapshot);
+    }
     updateRequireCleanWorktree($root, $branch);
     updateCheckAddedPaths($root, $head, $tree);
 }
@@ -580,7 +584,7 @@ function updateWorktreeStructuralBlocker(string $root, string $branch): ?string
     return $tracked['stdout'] === '' ? null : 'A área temporária da atualização contém arquivos rastreados pelo Git.';
 }
 
-function updateWorktreeBlocker(string $root, string $branch): ?string
+function updateWorktreeBlocker(string $root, string $branch, bool $allowIndexRefresh = false): ?string
 {
     $reason = updateWorktreeStructuralBlocker($root, $branch);
     if ($reason !== null) {
@@ -592,6 +596,9 @@ function updateWorktreeBlocker(string $root, string $branch): ?string
         return 'Não foi possível confirmar o estado do repositório.';
     }
     if ($status['stdout'] !== '') {
+        if ($allowIndexRefresh && updateLocalSnapshot($root)['changes'] === []) {
+            return null;
+        }
         return 'As alterações locais mudaram. Recarregue a página antes de continuar.';
     }
 

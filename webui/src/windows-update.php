@@ -204,7 +204,7 @@ function updateWindowsRecoveryPhase(string $root, array $state, bool $verifyPlan
             || (!$pendingRestore && !updateLocalRestorationMatches($root, $local, $head))) {
             return ['manual', ''];
         }
-    } elseif (updateWorktreeBlocker($root, $state['branch']) !== null) {
+    } elseif (updateWorktreeBlocker($root, $state['branch'], allowIndexRefresh: true) !== null) {
         return ['manual', ''];
     }
     if ($beforeMerge) {
@@ -272,7 +272,7 @@ function updateWindowsStartAfterLocalRestore(string $root, string $python, array
         }
         updateFinishLocalPreservation($root, '', deferCleanup: true);
     } catch (UpdateLocalRestoreConflict $conflict) {
-        if (updateWorktreeBlocker($root, $state['branch']) !== null) {
+        if (updateWorktreeBlocker($root, $state['branch'], allowIndexRefresh: true) !== null) {
             throw $conflict;
         }
         // Um conflito simulado deixa o daemon retomar sobre a árvore limpa.
