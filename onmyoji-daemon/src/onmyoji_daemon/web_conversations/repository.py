@@ -44,7 +44,9 @@ PUBLIC_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 PRINCIPAL = re.compile(r"[a-f0-9]{64}")
 CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({
-    "cancelled", "empty_result", "input_not_sent", "outcome_unknown", "turn_failed", "turn_interrupted", "usage_limit_exceeded",
+    "cancelled", "context_window_exceeded", "credits_exhausted", "empty_result", "gateway_stopped", "input_not_sent",
+    "outcome_unknown", "rate_limit_exceeded", "server_overloaded", "session_budget_exceeded", "spend_limit_exceeded",
+    "turn_failed", "turn_interrupted", "turn_timed_out", "usage_limit_exceeded",
 })
 OMITTED = object()
 ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]

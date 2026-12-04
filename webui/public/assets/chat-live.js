@@ -10,6 +10,37 @@ import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
 
+const turnFailures = new Map(Object.entries({
+    credits_exhausted: ['Créditos do Codex esgotados',
+        'O workspace ficou sem créditos. Adicione créditos ao workspace para voltar a executar mensagens.'],
+    usage_limit_exceeded: ['Limite de uso do Codex atingido',
+        'O Codex bloqueou a execução pelo limite de uso do workspace. Confira os créditos e os limites antes de tentar novamente.'],
+    rate_limit_exceeded: ['Limite de requisições do Codex atingido',
+        'O Codex recebeu mais requisições do que pode aceitar agora. Aguarde um pouco antes de tentar novamente.'],
+    spend_limit_exceeded: ['Limite de gastos atingido',
+        'O Codex recusou a execução por um limite de gastos da conta ou do projeto. Confira esse limite antes de tentar novamente.'],
+    context_window_exceeded: ['Limite de contexto atingido',
+        'A conversa excedeu o contexto aceito pelo modelo. Abra uma nova conversa com um resumo do que precisa continuar.'],
+    session_budget_exceeded: ['Orçamento da sessão atingido',
+        'O Codex parou ao atingir o orçamento desta sessão. Confira os limites configurados antes de retomar.'],
+    server_overloaded: ['Codex temporariamente sobrecarregado',
+        'O Codex estava com demanda acima da sua capacidade. Aguarde um pouco e confira o histórico antes de tentar novamente.'],
+    turn_timed_out: ['Tempo limite da execução atingido',
+        'A execução foi interrompida ao atingir o tempo máximo de um turno. Confira o que foi produzido antes de retomar.'],
+    gateway_stopped: ['Execução interrompida pelo Gateway',
+        'O Gateway encerrou durante a execução. Confira o que foi concluído antes de retomar.'],
+    turn_interrupted: ['Execução interrompida',
+        'O turno parou antes de concluir. Confira o que foi produzido antes de retomar.'],
+    input_not_sent: ['Mensagem não enviada',
+        'A mensagem não chegou a iniciar uma execução. Recupere o rascunho para revisar o pedido e tentar novamente.'],
+    empty_result: ['O Codex terminou sem uma resposta',
+        'O turno foi concluído sem uma resposta para exibir. Confira o Log do Trabalho, se disponível, antes de retomar.'],
+    outcome_unknown: ['Resultado da execução incerto',
+        'O Gateway ainda não conseguiu confirmar como a execução terminou. Aguarde a verificação antes de reenviar para evitar repetir o trabalho.'],
+    turn_failed: ['A execução falhou',
+        'O histórico registrou uma falha genérica. Confira o que foi produzido antes de tentar novamente.'],
+}));
+
 export function initializeChat(chat) {
     if (!chat) return;
 
@@ -28,6 +59,7 @@ export function initializeChat(chat) {
     const title = chat.querySelector('[data-chat-title]');
     const timeline = chat.querySelector('[data-chat-timeline]');
     const history = chat.querySelector('[data-chat-live-history]');
+    const status = chat.querySelector('[data-chat-status]');
     const historyActions = chat.querySelector('[data-chat-live-history-actions]');
     const older = chat.querySelector('[data-chat-live-older]');
     const nextActions = chat.querySelector('[data-chat-live-next-actions]');
@@ -64,7 +96,7 @@ export function initializeChat(chat) {
         accepted: 'Na fila', queued: 'Na fila', pending: 'Na fila',
         running: 'Executando…', active: 'Executando…',
         failed: 'Falhou', interrupted: 'Interrompida', cancelled: 'Cancelada',
-        uncertain: 'Resultado incerto · aguarde a verificação antes de reenviar',
+        uncertain: 'Resultado incerto',
     };
     const liveStates = new Set(['accepted', 'queued', 'pending', 'running', 'active', 'uncertain']);
     const conversations = new Map();
@@ -288,7 +320,7 @@ export function initializeChat(chat) {
             badge.className = 'chat-live-message-state';
             badge.dataset.state = state;
             const label = document.createElement('span');
-            label.textContent = state === 'uncertain' ? 'Resultado incerto' : states[state];
+            label.textContent = states[state];
             label.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
             badge.append(label);
             preview.prepend(badge);
@@ -568,6 +600,37 @@ export function initializeChat(chat) {
         }
     }
 
+    function turnFailure(item) {
+        if (item.role !== 'user' || item.failure_code === 'cancelled') return null;
+        if (item.state === 'uncertain') return turnFailures.get('outcome_unknown');
+        if (item.state === 'interrupted') return turnFailures.get(item.failure_code) ?? turnFailures.get('turn_interrupted');
+        if (item.state === 'failed') return turnFailures.get(item.failure_code) ?? turnFailures.get('turn_failed');
+        return null;
+    }
+
+    function renderTurnError(entry, item, failure) {
+        if (!failure) {
+            entry.error?.remove();
+            entry.error = null;
+            entry.failure = null;
+            return;
+        }
+        if (!entry.error) {
+            entry.error = clone('[data-chat-turn-error-template]');
+            const heading = entry.error.querySelector('[data-chat-turn-error-title]');
+            heading.id = `chat-turn-error-title-${item.id}`;
+            entry.error.setAttribute('aria-labelledby', heading.id);
+        }
+        if (entry.failure !== failure) {
+            const [heading, detail] = failure;
+            entry.error.dataset.kind = item.state === 'uncertain' ? 'warning' : 'error';
+            entry.error.querySelector('[data-chat-turn-error-title]').textContent = heading;
+            entry.error.querySelector('[data-chat-turn-error-detail]').textContent = detail;
+            entry.failure = failure;
+        }
+        if (entry.turn.lastElementChild !== entry.error) entry.turn.append(entry.error);
+    }
+
     function renderHistory(thread, position = 'follow') {
         const nearEnd = distanceFromEnd() < 80 && !thread?.hasNewer;
         const scroll = timeline.scrollTop;
@@ -622,6 +685,7 @@ export function initializeChat(chat) {
             }
             const hasFinalReply = finalReplies.has(item.id);
             const completed = role === 'user' && (item.state === 'completed' || hasFinalReply || entry.completed === true);
+            const failure = turnFailure(item);
             if (entry.item !== item || entry.completed !== completed) {
                 setTime(entry.node.querySelector('[data-chat-message-time]'), item.created_at);
                 if (!entry.item || (!item.blocks && entry.item.text !== item.text)) {
@@ -636,20 +700,19 @@ export function initializeChat(chat) {
                 }
                 const label = entry.node.querySelector('[data-chat-message-state]');
                 const labelText = label.querySelector('[data-chat-state-label]');
-                const state = completed ? 'completed' : item.state;
+                const cancelled = role === 'user' && item.failure_code === 'cancelled';
+                const state = cancelled ? 'cancelled' : completed && !failure ? 'completed' : item.state;
                 label.dataset.state = state;
                 const notSent = role === 'user' && state === 'failed' && item.failure_code === 'input_not_sent';
-                let userStatus = states[state] ?? '';
-                if (notSent) userStatus = 'Não enviada';
-                else if (state === 'failed' && item.failure_code === 'usage_limit_exceeded') {
-                    userStatus = 'Limite de uso do Codex atingido. Confira os créditos e limites do workspace antes de tentar novamente.';
-                }
                 const voiceStatus = item.voice_state === 'pending' ? 'Preparando áudio…'
                     : item.voice_state === 'unavailable' ? 'Áudio indisponível' : '';
-                labelText.textContent = role === 'assistant' ? voiceStatus : userStatus;
+                labelText.textContent = role === 'assistant' ? voiceStatus : notSent ? 'Não enviada' : states[state] ?? '';
                 labelText.toggleAttribute('data-chat-context-active',
                     role === 'user' && (state === 'running' || state === 'active'));
                 label.hidden = !labelText.textContent;
+                if (failure && liveStates.has(entry.item?.state) && entry.failure !== failure) {
+                    status.textContent = failure.join('. ');
+                }
                 entry.canRecoverDraft = notSent;
                 entry.completed = completed;
                 entry.item = item;
@@ -671,6 +734,7 @@ export function initializeChat(chat) {
                 entry.comments.node.remove();
                 delete entry.comments;
             }
+            if (role === 'user') renderTurnError(entry, item, failure);
             if (entry.day) rendered.push(entry.day);
             rendered.push(entry.turn);
             previousTime = item.created_at;
@@ -704,6 +768,7 @@ export function initializeChat(chat) {
         if (active !== thread) {
             if (telemetrySelection) desktopFilesOpen = false;
             telemetrySelection = undefined;
+            status.textContent = '';
             if (active) {
                 saveAnchor();
                 clearHistoryWindow(active);

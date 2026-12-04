@@ -1747,6 +1747,40 @@ a.chat-file-card {
     min-width: 0;
 }
 
+.chat-turn-error {
+    --turn-error-accent: var(--danger-text);
+    --turn-error-border: var(--danger-border);
+    --turn-error-surface: var(--danger-subtle);
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    width: min(100%, 43rem);
+    min-width: 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--turn-error-border);
+    border-radius: 0.3rem 0.85rem 0.85rem 0.85rem;
+    background: var(--turn-error-surface);
+    color: var(--text);
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.chat-turn-error[data-kind='warning'] {
+    --turn-error-accent: var(--gold);
+    --turn-error-border: var(--selection-border);
+    --turn-error-surface: var(--surface);
+}
+
+.chat-turn-error > svg {
+    flex: 0 0 1.15rem;
+    width: 1.15rem;
+    height: 1.15rem;
+    margin-top: 0.1rem;
+}
+
+.chat-turn-error > svg, .chat-turn-error strong { color: var(--turn-error-accent); }
+.chat-turn-error p { margin: 0.25rem 0 0; }
+
 .chat-activity {
     flex: 1;
     min-width: 0;

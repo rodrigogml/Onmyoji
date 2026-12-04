@@ -368,6 +368,15 @@ if ($chatLive ?? false) : ?>
             </article>
         </template>
     <?php endforeach; ?>
+    <template data-chat-turn-error-template>
+        <section class="chat-turn-error" data-chat-turn-error>
+            <?= $icon('alert') ?>
+            <div>
+                <strong data-chat-turn-error-title></strong>
+                <p data-chat-turn-error-detail></p>
+            </div>
+        </section>
+    </template>
     <template data-chat-turn-plan-template>
         <details class="chat-turn-plan chat-activity" data-chat-turn-plan>
             <summary>

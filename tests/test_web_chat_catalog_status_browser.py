@@ -1,13 +1,16 @@
-"""Estados de conversas fechadas e leitura da resposta no navegador."""
+"""Estados no catálogo e falhas registradas no histórico das conversas."""
 from contextlib import closing
 import json
 from pathlib import Path
 import shutil
+from threading import Event
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
+from onmyoji_daemon.web_conversations.outbound import handle_web_outbound
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel
 from tests.web_admin_http import create_admin, new_browser, sign_in
@@ -126,9 +129,140 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             await waitFor(previewStartsWith('[data-chat-thread-snippet]'), 'A prévia deve permanecer sem bullet após a recarga da resposta lida.');
             await evaluate("document.querySelector('[data-chat-show=threads]').click()");
             await evaluate(`document.querySelector('[data-chat-thread="${limited}"]').click()`);
-            await waitFor("document.querySelector('[data-chat-message-state][data-state=failed]')?.textContent.includes('Confira os créditos e limites do workspace')",
+            await waitFor("document.querySelector('[data-chat-turn-error-detail]')?.textContent.includes('créditos')",
                 'A falha de limite de uso não explicou onde conferir os créditos.');
         """
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, script)
+
+
+FAILURE_HISTORY_CHECK = r"""
+    const errors = "document.querySelectorAll('[data-chat-turn-error]')";
+    const checkErrors = async () => {
+        await waitFor(`${errors}.length === ${expected.length}`, 'O histórico deve mostrar um erro por falha, sem contar cancelamento.');
+        const actual = await evaluate(`[...${errors}].map(node => {
+            const turn = node.closest('.chat-turn');
+            const prompt = turn.querySelector('.chat-message-user');
+            const workLog = turn.querySelector('.chat-activity-turn');
+            const title = node.querySelector('[data-chat-turn-error-title]');
+            const after = item => Boolean(item.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+            return {
+                prompt: prompt.querySelector('[data-chat-message-text]').textContent.trim(),
+                badge: prompt.querySelector('[data-chat-state-label]').textContent.trim(),
+                title: title?.textContent.trim(),
+                detail: node.querySelector('[data-chat-turn-error-detail]')?.textContent.trim(),
+                labelled: !!title?.id && node.getAttribute('aria-labelledby') === title.id
+                    && document.getElementById(title.id) === title,
+                afterPrompt: after(prompt),
+                afterLog: workLog ? after(workLog) : null,
+            };
+        })`);
+        for (const [index, [prompt, title, badge, hint]] of expected.entries()) {
+            const error = actual[index];
+            if (error.prompt !== prompt || error.title !== title || error.badge !== badge
+                || !error.detail?.toLowerCase().includes(hint) || !error.labelled || !error.afterPrompt) {
+                throw Error(`A falha não explicou o ocorrido após ${prompt}. ${JSON.stringify(error)}`);
+            }
+        }
+        if (!actual[3].afterLog) throw Error('A falha do tempo limite deve aparecer após o Log do Trabalho.');
+        const retained = await evaluate(`(() => {
+            const history = document.querySelector('[data-chat-live-history]');
+            const cancelled = [...history.querySelectorAll('.chat-message-user')].find(node =>
+                node.querySelector('[data-chat-message-text]').textContent.trim() === 'Pedido cancelado');
+            return [...history.querySelectorAll('.chat-message-assistant [data-chat-message-text]')]
+                .some(node => node.textContent.trim() === 'Resultado parcial preservado')
+                && cancelled.querySelector('[data-chat-state-label]').textContent.trim() === 'Cancelada'
+                && !cancelled.closest('.chat-turn').querySelector('[data-chat-turn-error]')
+                && !history.textContent.includes('diagnostico-interno-nao-publico');
+        })()`);
+        if (!retained) throw Error('O histórico deve preservar a resposta parcial e distinguir o cancelamento voluntário.');
+        if (!await evaluate(`(() => {
+            const timeline = document.querySelector('[data-chat-timeline]');
+            return timeline.scrollWidth <= timeline.clientWidth && document.documentElement.scrollWidth <= innerWidth
+                && [...${errors}].every(node => {
+                    const width = node.getBoundingClientRect().width;
+                    return width > 0 && width <= timeline.clientWidth;
+                });
+        })()`)) throw Error('A mensagem de erro excedeu a largura da conversa no celular.');
+    };
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 800, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    const entry = `document.querySelector('[data-chat-thread="${conversation}"]')`;
+    await waitFor(entry, 'A conversa de teste não apareceu.');
+    await evaluate(entry + '.click()');
+    await checkErrors();
+    await command('Page.reload');
+    await checkErrors();
+"""
+
+
+def test_history_explains_distinct_failed_turns_and_preserves_partial_reply(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
+    store = gateway.store
+    cases = [
+        ("Pedido sem créditos", "Créditos do Codex esgotados", "Falhou", "créditos"),
+        ("Pedido sem envio", "Mensagem não enviada", "Não enviada", "rascunho"),
+        ("Pedido com resultado parcial", "Limite de contexto atingido", "Falhou", "contexto"),
+        ("Pedido com tempo esgotado", "Tempo limite da execução atingido", "Falhou", "tempo"),
+        ("Pedido com resultado incerto", "Resultado da execução incerto", "Resultado incerto", "confirm"),
+    ]
+
+    with closing(gateway.database):
+        conversation = store.web_create(owner, "Falhas registradas", show_activity=True)["id"]
+        address = "web:" + conversation
+
+        def reserve(prompt):
+            store.web_submit(owner, conversation, uuid4().hex, prompt)
+            inbox = store.next_input(address, 0)["id"]
+            return inbox, store.reserve(address, 0, inbox, 30)
+
+        _, execution = reserve(cases[0][0])
+        store.save_terminal_output(execution, "failed", None, "", "text", False, web_failure_code="credits_exhausted")
+
+        inbox, execution = reserve(cases[1][0])
+        store.fail_input(inbox, "diagnostico-interno-nao-publico")
+        store.terminal(execution, "not_started")
+
+        inbox, execution = reserve(cases[2][0])
+        store.bind(execution, "epoch", "thread", "partial-turn")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        active = SimpleNamespace(execution_id=execution, inbox_id=inbox, conversation_id=address, generation=0,
+                                 process_epoch="epoch", thread_id="thread", turn_id="partial-turn",
+                                 cancel_requested=False, suppressed=False, completed=Event())
+        reply = handle_web_outbound(gateway, active, "send", {
+            "request_id": "partial-reply",
+            "blocks": [{"type": "text", "text": "Resultado parcial preservado"}],
+        })
+        assert reply["success"] and json.loads(reply["contentItems"][0]["text"])["status"] == "published", reply
+        store.save_terminal_output(execution, "failed", None, "", "text", False, web_failure_code="context_window_exceeded")
+
+        inbox, execution = reserve(cases[3][0])
+        store.bind(execution, "epoch", "thread", "timeout-turn")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        assert store.web_record_activity(execution, "timeout-comment", kind="commentary", text="Conferindo o progresso.")
+        store.save_terminal_output(execution, "failed", None, "", "text", False, web_failure_code="turn_timed_out")
+
+        inbox, execution = reserve("Pedido cancelado")
+        store.bind(execution, "epoch", "thread", "cancelled-turn")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        with store.db:
+            store.db.execute("UPDATE execution_turns SET user_cancelled=1 WHERE execution_id=?", (execution,))
+        store.save_terminal_output(execution, "interrupted", None, "", "text", False)
+
+        inbox, execution = reserve(cases[4][0])
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "uncertain", "input_unknown")
+
+        browser, cookies = new_browser()
+        script = f"const conversation = {json.dumps(conversation)}, expected = {json.dumps(cases)};\n"
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, script + FAILURE_HISTORY_CHECK)

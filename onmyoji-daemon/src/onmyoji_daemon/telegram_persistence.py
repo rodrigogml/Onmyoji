@@ -28,7 +28,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -170,6 +170,12 @@ class GatewayStore:
             if version <= 19:
                 migrate_web_output_preferences(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (20,?)", (time.time(),))
+            if version <= 20:
+                columns = {row[1] for row in self.db.execute("PRAGMA table_info(execution_turns)")}
+                if "web_interrupt_code" not in columns:
+                    self.db.execute("""ALTER TABLE execution_turns ADD COLUMN web_interrupt_code TEXT
+                        CHECK(web_interrupt_code IN ('turn_timed_out','gateway_stopped'))""")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (21,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -654,6 +660,13 @@ class GatewayStore:
             self.db.execute("UPDATE execution_turns SET state='terminal',result=?,completed_at=? WHERE execution_id=? AND state NOT IN ('uncertain','terminal')", (result, time.time(), execution))
             self.db.execute("UPDATE inbox_items SET state='done' WHERE execution_id=? AND state='accepted'", (execution,))
 
+    def record_web_interrupt(self, execution: str, failure_code: str) -> None:
+        """Registra a causa da primeira interrupção local de um turno Web já iniciado."""
+        with self.lock, self.db:
+            self.db.execute("""UPDATE execution_turns SET web_interrupt_code=?
+                WHERE execution_id=? AND turn_id IS NOT NULL AND state!='terminal'
+                AND web_interrupt_code IS NULL AND user_cancelled=0""", (failure_code, execution))
+
     def save_terminal_output(
         self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool,
         *, web_failure_code: str | None = None,
@@ -667,7 +680,7 @@ class GatewayStore:
         with self.lock, self.db:
             previous = self.db.execute("""SELECT e.state,e.result,e.turn_id,e.delivery_state,
                 EXISTS(SELECT 1 FROM inbox_items i WHERE i.execution_id=e.execution_id AND i.origin='web'),
-                e.silent_completion
+                e.silent_completion,e.web_interrupt_code
                 FROM execution_turns e WHERE e.execution_id=?""", (execution,)).fetchone()
             if previous and previous[0] == "terminal" and previous[1] == "owner_discarded":
                 return
@@ -696,7 +709,10 @@ class GatewayStore:
                 if result in {"completed", "completed_silent"}:
                     self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent")
                 else:
-                    failure = "turn_interrupted" if result == "interrupted" else web_failure_code or "turn_failed"
+                    if result == "interrupted":
+                        failure = previous[6] or "turn_interrupted"
+                    else:
+                        failure = web_failure_code or "turn_failed"
                     self.web.finish(execution, state="failed", failure_code=failure)
 
     def fail_input(self, inbox: str, reason: str) -> None:

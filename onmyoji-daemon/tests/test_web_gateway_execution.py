@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import io
 import json
 import os
 from pathlib import Path, PureWindowsPath
+import sqlite3
 import threading
 from types import SimpleNamespace
 import wave
@@ -32,9 +34,17 @@ class AppServer:
         self.turns = 0
         self.history = []
         self.withhold_start = False
+        self.hold_turn = False
         self.catalogue_unavailable = False
         self.before_completion = None
         self.terminal_error = None
+        self._running = True
+
+    def running(self):
+        return self._running
+
+    def stop(self):
+        self._running = False
 
     def request_tracked(self, method, params, *, observer):
         observer({"method": method, "process_epoch": self.process_epoch, "rpc_id": str(self.turns + 1)})
@@ -64,11 +74,18 @@ class AppServer:
             return {"thread": {"id": thread, "turns": self.history}}
         if method == "thread/inject_items":
             return {}
+        if method == "turn/interrupt":
+            self.gateway._app_event("turn/completed", {"threadId": thread, "turn": {
+                "id": params["turnId"], "status": "interrupted",
+            }}, {"process_epoch": self.process_epoch})
+            return {}
         assert method == "turn/start"
         self.turns += 1
         if self.withhold_start:
             raise CodexProtocolError("Confirmação de início perdida.", kind="uncertain")
         turn = f"turn-{self.turns}"
+        if self.hold_turn:
+            return {"turn": {"id": turn}}
         event = {"process_epoch": self.process_epoch}
         context = {"threadId": thread, "turnId": turn}
         if self.before_completion is not None:
@@ -426,8 +443,17 @@ def test_web_recovers_terminal_output_without_a_second_start(web_gateway):
 
 
 @pytest.mark.parametrize("protocol_error,expected", [
+    ({"codexErrorInfo": "usageLimitExceeded", "message": "Your workspace is out of credits. Add credits to continue."},
+     "credits_exhausted"),
     ({"codexErrorInfo": "usageLimitExceeded", "message": "Your workspace is out of credits. private detail"},
      "usage_limit_exceeded"),
+    ({"codexErrorInfo": "rateLimitExceeded", "message": "private detail"}, "rate_limit_exceeded"),
+    ({"codexErrorInfo": "apiKeySpendLimitExceeded", "message": "private detail"}, "spend_limit_exceeded"),
+    ({"codexErrorInfo": "organizationSpendLimitExceeded", "message": "private detail"}, "spend_limit_exceeded"),
+    ({"codexErrorInfo": "projectSpendLimitExceeded", "message": "private detail"}, "spend_limit_exceeded"),
+    ({"codexErrorInfo": "serverOverloaded", "message": "private detail"}, "server_overloaded"),
+    ({"codexErrorInfo": "contextWindowExceeded", "message": "private detail"}, "context_window_exceeded"),
+    ({"codexErrorInfo": "sessionBudgetExceeded", "message": "private detail"}, "session_budget_exceeded"),
     ({"message": "Your workspace is out of credits. private detail"}, "turn_failed"),
     ({"codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}, "message": "private detail"}, "turn_failed"),
 ])
@@ -445,6 +471,71 @@ def test_web_publishes_only_recognized_terminal_failure_codes(web_gateway, proto
     assert history[0]["id"] == message["id"]
     assert (history[0]["state"], history[0]["failure_code"], history[0]["text"]) == ("failed", expected, message["text"])
     assert "private detail" not in str(history[0])
+
+
+@pytest.mark.parametrize("trigger,code", [("timeout", "turn_timed_out"), ("shutdown", "gateway_stopped")])
+@pytest.mark.parametrize("diagnostic_available", [True, False])
+def test_web_reports_confirmed_interruption_requested_by_gateway(web_gateway, monkeypatch, trigger, code, diagnostic_available):
+    gateway, app = web_gateway
+    app.hold_turn = True
+    if not diagnostic_available:
+        def unavailable(*_args):
+            raise sqlite3.OperationalError("private diagnostic")
+
+        monkeypatch.setattr(gateway.store, "record_web_interrupt", unavailable)
+    if trigger == "timeout":
+        monkeypatch.setattr(gateway, "settings", replace(gateway.settings, turn_timeout=0.01))
+    else:
+        gateway.app_server = app
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    public = gateway.store.web_submit(owner, conversation, "a" * 16, "Interrompa depois de iniciar")
+    gateway._wake_worker("web:" + conversation)
+    if trigger == "shutdown":
+        def started():
+            with gateway.database_lock:
+                return gateway.database.execute("SELECT 1 FROM execution_turns WHERE turn_id='turn-1'").fetchone()
+
+        with gateway.workers_changed:
+            assert gateway.workers_changed.wait_for(started, timeout=3)
+        gateway._shutdown_execution()
+    wait_idle(gateway)
+
+    assert [method for method, _ in app.calls] == ["thread/start", "turn/start", "turn/interrupt"]
+    message = gateway.store.web_message(owner, conversation, public["id"])
+    assert (message["state"], message["failure_code"]) == ("failed", code if diagnostic_available else "turn_interrupted")
+    if not diagnostic_available:
+        status = (gateway.settings.state_dir / "gateway-status.json").read_text(encoding="utf-8")
+        diagnostic, = [entry for entry in json.loads(status)["diagnostics"]
+                       if entry["event"] == "web.interrupt_diagnosis_unavailable"]
+        assert diagnostic["code"] == "OperationalError"
+        assert "private diagnostic" not in status
+
+
+@pytest.mark.parametrize("interruption,history_code", [(None, "turn_interrupted"), ("turn_timed_out", "turn_timed_out")])
+def test_web_interruption_diagnosis_requires_terminal_confirmation(web_gateway, interruption, history_code):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    public = gateway.store.web_submit(owner, conversation, "a" * 16, "Aguarde a confirmação")
+    internal = "web:" + conversation
+    inbox = gateway.store.next_input(internal, 0)
+    execution = gateway.store.reserve(internal, 0, inbox["id"], 3)
+    gateway.store.bind(execution, app.process_epoch, "known-thread", "known-turn")
+    operation = gateway.store.operation(inbox["id"], execution, "turn/start", None)
+    gateway.store.operation_result(operation, "accepted")
+    if interruption:
+        gateway.store.record_web_interrupt(execution, interruption)
+        gateway.store.record_web_interrupt(execution, "gateway_stopped")
+    gateway.store.recover()
+    message = gateway.store.web_message(owner, conversation, public["id"])
+    assert (message["state"], message["failure_code"]) == ("uncertain", "outcome_unknown")
+
+    app.history = [{"id": "known-turn", "status": "interrupted"}]
+    gateway._reconcile_conversation(internal)
+    wait_idle(gateway)
+    message = gateway.store.web_message(owner, conversation, public["id"])
+    assert (message["state"], message["failure_code"]) == ("failed", history_code)
 
 
 def test_web_recovers_usage_limit_failure_with_accepted_start(web_gateway):

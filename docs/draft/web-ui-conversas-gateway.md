@@ -110,7 +110,7 @@ A busca localiza títulos e trechos de mensagens mesmo com diferenças de acentu
 
 **Conversas arquivadas** abre um catálogo pesquisável. A conversa arquivada conserva seu histórico e o Gateway termina o trabalho já aceito. **Restaurar** devolve a conversa à lista ativa. Se houver uma thread Codex vinculada, o compositor aguarda a confirmação da restauração antes de aceitar novos envios.
 
-O botão **Enviar mensagem** fica disponível sempre que o compositor é exibido. Se um envio estiver bloqueado ou falhar, o portal informa o motivo em uma notificação e preserva o texto e os anexos do rascunho. Quando o Codex encerra um turno por limite de uso, o histórico sinaliza a falha junto à mensagem e orienta conferir os créditos e limites do workspace.
+O botão **Enviar mensagem** fica disponível sempre que o compositor é exibido. Quando o Gateway não admite um envio, o portal informa o motivo em uma notificação e preserva o texto e os anexos do rascunho. Uma falha registrada após o envio aparece como uma mensagem de erro no histórico do turno, com a causa identificada e a orientação correspondente. Por exemplo, créditos esgotados pedem a reposição do saldo, e um resultado ainda incerto pede que o operador aguarde a confirmação antes de reenviar. O histórico usa uma explicação genérica quando a causa específica é desconhecida. O cancelamento pedido pelo operador aparece como **Cancelada**.
 
 **Excluir** remove o histórico do painel e as cópias de mensagens do canal no Gateway. A exclusão exige que o trabalho pendente tenha terminado. O Gateway registra em SQLite a operação para a thread exclusiva do Codex e a retoma após uma interrupção. Uma thread compartilhada com outro destino é preservada.
 

@@ -6,6 +6,16 @@ from typing import Any
 
 
 _TERMINAL = {"completed", "interrupted", "failed"}
+_WEB_CODEX_FAILURES = {
+    "apiKeySpendLimitExceeded": "spend_limit_exceeded",
+    "contextWindowExceeded": "context_window_exceeded",
+    "organizationSpendLimitExceeded": "spend_limit_exceeded",
+    "projectSpendLimitExceeded": "spend_limit_exceeded",
+    "rateLimitExceeded": "rate_limit_exceeded",
+    "serverOverloaded": "server_overloaded",
+    "sessionBudgetExceeded": "session_budget_exceeded",
+    "usageLimitExceeded": "usage_limit_exceeded",
+}
 _LABELS = {
     "uncertain_executions": "execuções sem conclusão confirmada",
     "reconciling_executions": "execuções em reconciliação",
@@ -32,9 +42,12 @@ class ExecutionRecovery:
     def _web_turn_failure_code(turn: dict[str, Any]) -> str | None:
         """Reconhece diagnósticos do protocolo que podem aparecer no histórico Web."""
         error = turn.get("error")
-        if turn.get("status") == "failed" and isinstance(error, dict) and error.get("codexErrorInfo") == "usageLimitExceeded":
-            return "usage_limit_exceeded"
-        return None
+        if turn.get("status") != "failed" or not isinstance(error, dict):
+            return None
+        info = error.get("codexErrorInfo")
+        if info == "usageLimitExceeded" and error.get("message") == "Your workspace is out of credits. Add credits to continue.":
+            return "credits_exhausted"
+        return _WEB_CODEX_FAILURES.get(info) if isinstance(info, str) else None
 
     def _recovery_read_error(self, execution: str, error: Exception) -> None:
         reason = getattr(error, "kind", "history_unavailable")

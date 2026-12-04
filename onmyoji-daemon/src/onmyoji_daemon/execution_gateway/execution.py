@@ -6,7 +6,7 @@ de um turno pertence ao executor, nunca ao polling nem ao leitor do protocolo.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 import hashlib
 import json
@@ -886,6 +886,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             self._execution_local.failure_stage = "turn_execution"
             if not active.completed.wait(self.settings.turn_timeout):
                 active.cancel_requested = True
+                if web:
+                    self._record_web_interrupt(active.execution_id, "turn_timed_out")
                 deadline = time.monotonic() + self.settings.interrupt_grace_seconds
                 client.request("turn/interrupt", {"threadId": thread, "turnId": identifier}, timeout=self.settings.interrupt_grace_seconds)
                 if not active.completed.wait(max(0.0, deadline - time.monotonic())):
@@ -1766,7 +1768,14 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             self._wake_worker(conversation)
         return had_thread
 
-    def _interrupt(self, active: Any) -> None:
+    def _record_web_interrupt(self, execution: str, failure_code: str) -> None:
+        try:
+            self.store.record_web_interrupt(execution, failure_code)
+        except sqlite3.Error as error:
+            with suppress(OSError):
+                self._diagnostic("web.interrupt_diagnosis_unavailable", execution_id=execution, code=type(error).__name__)
+
+    def _interrupt(self, active: Any, *, web_failure_code: str | None = None) -> None:
         active.cancel_requested = True
         self._invalidate_menus(active)
         client = self.app_server
@@ -1776,6 +1785,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             try:
                 if client is not self.app_server or not client.running() or str(getattr(client, "process_epoch", active.process_epoch)) != active.process_epoch:
                     return
+                if web_failure_code and getattr(active, "channel_type", "telegram") == "web":
+                    self._record_web_interrupt(active.execution_id, web_failure_code)
                 client.request("turn/interrupt", {"threadId": active.thread_id, "turnId": active.turn_id}, timeout=min(5, self.settings.interrupt_grace_seconds))
             except Exception:
                 self._diagnostic("turn.interrupt_uncertain", execution_id=active.execution_id)
@@ -1856,7 +1867,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 slot.cancel_requested = True
             active_turns = list(self.app_turns.values())
         for active in active_turns:
-            self._interrupt(active)
+            self._interrupt(active, web_failure_code="gateway_stopped")
         deadline = time.monotonic() + self.settings.interrupt_grace_seconds
         for active in active_turns:
             active.completed.wait(max(0.0, deadline - time.monotonic()))

@@ -141,13 +141,28 @@ def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_v21_migration_preserves_prior_interruption_without_guessing_a_cause(store):
+    conversation = store.web_create(OWNER)["id"]
+    message = store.web_submit(OWNER, conversation, CLIENT_ID, "Pedido anterior")
+    _, execution = reserve_message(store, conversation)
+    store.save_terminal_output(execution, "interrupted", None, "", "text", False)
+    with store.db:
+        store.db.execute("ALTER TABLE execution_turns DROP COLUMN web_interrupt_code")
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=21")
+
+    restored = GatewayStore(store.db, store.lock)
+    result = restored.web_message(OWNER, conversation, message["id"])
+    assert (result["state"], result["failure_code"]) == ("failed", "turn_interrupted")
+    assert store.db.execute("SELECT web_interrupt_code FROM execution_turns").fetchone() == (None,)
+
+
 def test_v20_migration_keeps_existing_comments_and_disables_new_output(store):
     conversation = store.web_create(OWNER, show_activity=True)
     identifier = conversation["id"]
     message = store.web_submit(OWNER, identifier, CLIENT_ID, "Pedido anterior")
     inbox, _ = reserve_message(store, identifier)
     with store.db:
-        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=20")
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=20")
         store.db.execute("ALTER TABLE web_activity DROP COLUMN kind")
         for column in ("reasoning_summary", "show_execution"):
             store.db.execute(f"ALTER TABLE web_conversations DROP COLUMN {column}")
