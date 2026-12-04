@@ -37,11 +37,31 @@ COMMAND_CHECK = r"""
     const slashOptions = 'document.querySelectorAll("[data-chat-command-option]")';
     const key = (name, code) => command('Input.dispatchKeyEvent', {type: 'keyDown', key: name, windowsVirtualKeyCode: code});
     await setText(input, '/');
-    await waitFor(`!${suggestions}.hidden && ${slashOptions}.length === 5`, 'Digitar / deve abrir o menu de comandos.');
+    await waitFor(`!${suggestions}.hidden && ${slashOptions}.length === 1
+        && ${slashOptions}[0].querySelector('strong').textContent === '/goal'`, 'Digitar / deve mostrar só o comando principal.');
     if (!await evaluate(`${suggestions}.getBoundingClientRect().width <= innerWidth`)) throw Error('O menu excedeu a largura do celular.');
     await key('Escape', 27);
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/' && document.activeElement === ${node(input)}`,
         'Fechar o menu deve preservar o rascunho e o foco.');
+    await setText(input, '/go');
+    await waitFor(`${slashOptions}.length === 1`, 'O prefixo deve oferecer o comando principal.');
+    await key('ArrowDown', 40);
+    await key('Enter', 13);
+    const submenu = `${slashOptions}.length === 5 && [...${slashOptions}].map(option => option.querySelector('strong').textContent).join('|')
+        === '/goal [meta]|/goal edit|/goal pause|/goal resume|/goal clear'`;
+    await waitFor(`${submenu} && ${node(input)}.value === '/goal ' && !${node(input)}.hasAttribute('aria-activedescendant') && ${goal}.hidden`,
+        'Selecionar o comando com Enter deve abrir seus parâmetros sem enviar.');
+    await setText(input, '/goal');
+    await waitFor(`${submenu}`, 'Digitar o comando completo deve abrir seus parâmetros.');
+    await key('ArrowDown', 40);
+    await key('Enter', 13);
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goal '
+        && ${node(input)}.selectionStart === ${node(input)}.value.length && ${goal}.hidden`,
+        'A opção de meta deve deixar o cursor pronto para escrever o objetivo.');
+    await setText(input, '/goal Re');
+    if (!await evaluate(`${suggestions}.hidden`)) throw Error('O submenu voltou enquanto o usuário escrevia o objetivo.');
+    await setText(input, '/goal');
+    await waitFor(`${submenu}`, 'Remover o argumento deve reabrir o submenu.');
     await setText(input, '/goal pa');
     await waitFor(`${slashOptions}.length === 1 && ${slashOptions}[0].textContent.includes('/goal pause')`, 'O menu não filtrou a ação.');
     await key('ArrowDown', 40);

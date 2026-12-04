@@ -3,11 +3,17 @@ const tokenStart = /(?<![\p{L}\p{N}_$/\\.'"-])\$([A-Za-z0-9_:-]*)$/u;
 const tokenSuffix = /^(?:[A-Za-z0-9_-]|:(?=[A-Za-z0-9]))*/;
 const emptySelection = { text: '', picks: [] };
 const commands = [
-    { name: '/goal', description: 'Abrir a meta da conversa ou definir um objetivo.' },
-    { name: '/goal edit', description: 'Editar o objetivo atual.' },
-    { name: '/goal pause', description: 'Pausar a meta ativa.' },
-    { name: '/goal resume', description: 'Retomar a meta.' },
-    { name: '/goal clear', description: 'Remover a meta da conversa.' },
+    {
+        name: '/goal',
+        description: 'Definir ou gerenciar a meta da conversa.',
+        parameters: [
+            { name: '[meta]', description: 'Escrever o objetivo da meta.', freeText: true },
+            { name: 'edit', description: 'Editar o objetivo atual.' },
+            { name: 'pause', description: 'Pausar a meta ativa.' },
+            { name: 'resume', description: 'Retomar a meta.' },
+            { name: 'clear', description: 'Remover a meta da conversa.' },
+        ],
+    },
 ];
 
 function tokenAt(text, caret) {
@@ -22,16 +28,28 @@ function tokenAt(text, caret) {
 }
 
 function commandAt(text, caret) {
-    const prefix = text.slice(0, caret);
-    const root = /^([ \t]*)(\/[a-z]*)$/i.exec(prefix);
-    const action = root ? null : /^([ \t]*)\/goal[ \t]+([a-z]*)$/i.exec(prefix);
-    if (!root && !action) return null;
+    const match = /^([ \t]*)(\/[a-z]*)(?:[ \t]+([a-z]*))?$/i.exec(text.slice(0, caret));
+    if (!match) return null;
+    const [, leading, typed, argument] = match;
     const end = caret + /^[a-z]*/i.exec(text.slice(caret))[0].length;
     const rest = text.slice(end);
-    if ((rest && !/^[ \t]/.test(rest)) || (action && rest.trim())) return null;
-    const query = (root ? root[2] : '/goal ' + action[2]).toLowerCase();
-    const matches = (rest.trim() ? commands.slice(0, 1) : commands).filter((item) => item.name.startsWith(query));
-    return matches.length ? { start: (root ?? action)[1].length, end, commands: matches } : null;
+    if (rest && !/^[ \t]/.test(rest)) return null;
+    const query = typed.toLowerCase();
+    const exact = commands.find((item) => item.name === query);
+    let matches;
+    if (argument === undefined && (!exact || end > caret)) {
+        matches = commands.filter((item) => item.name.startsWith(query));
+    } else if (exact && !rest.trim()) {
+        const prefix = argument?.toLowerCase() ?? '';
+        matches = exact.parameters
+            .filter((item) => item.name.startsWith(prefix))
+            .map((item) => ({
+                name: `${exact.name} ${item.name}`,
+                description: item.description,
+                draft: item.freeText ? `${exact.name} ` : undefined,
+            }));
+    }
+    return matches?.length ? { start: leading.length, end, commands: matches } : null;
 }
 
 function updateSelection(thread, text) {
@@ -66,6 +84,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
     let thread;
     let context;
     let dismissed;
+    let argumentPrefix;
     let choices = [];
     let selected = -1;
     let composing = false;
@@ -102,13 +121,16 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         const owner = activeThread();
         if (!item || !context || context.thread !== owner || context.text !== input.value) return;
         const { start, end, commands: commandChoices } = context;
-        const marker = commandChoices ? item.name : '$' + item.name;
-        const separator = commandChoices ? (marker === '/goal' && end === input.value.length ? ' ' : '')
+        const marker = commandChoices ? item.draft ?? item.name : '$' + item.name;
+        const openParameters = Boolean(item.parameters && !input.value.slice(end).trim());
+        const separator = commandChoices ? (openParameters && end === input.value.length ? ' ' : '')
             : (end === input.value.length || !/\s/u.test(input.value[end]) ? ' ' : '');
         hide();
-        input.setRangeText(marker + separator, start, end, 'end');
-        if (commandChoices) dismissed = draftKey(owner);
-        else updateSelection(owner, input.value).picks.push({ id: item.id, name: item.name, start, end: start + marker.length });
+        input.setRangeText(marker + separator, start, item.draft ? input.value.length : end, 'end');
+        if (commandChoices) {
+            argumentPrefix = item.draft ? input.value : undefined;
+            dismissed = openParameters ? undefined : draftKey(owner);
+        } else updateSelection(owner, input.value).picks.push({ id: item.id, name: item.name, start, end: start + marker.length });
         input.focus({ preventScroll: true });
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }
@@ -171,7 +193,8 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
 
     function refresh() {
         if (!thread || input.disabled || input.readOnly || composing || document.activeElement !== input
-            || input.selectionStart !== input.selectionEnd) {
+            || input.selectionStart !== input.selectionEnd
+            || (argumentPrefix && input.value.startsWith(argumentPrefix) && input.selectionStart >= argumentPrefix.length)) {
             hide();
             return;
         }
@@ -209,6 +232,8 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         } else if (choices.length && (key === 'ArrowDown' || key === 'ArrowUp')) {
             setHighlight((selected < 0 ? (key === 'ArrowDown' ? 0 : choices.length - 1)
                 : selected + choices.length + (key === 'ArrowDown' ? 1 : -1)) % choices.length);
+        } else if (key === 'Enter' && selected < 0 && choices.length === 1 && choices[0].parameters) {
+            select(0);
         } else if (selected >= 0 && (key === 'Enter' || key === 'Tab')) {
             select(selected);
         } else return false;
@@ -220,6 +245,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         if (owner !== thread) {
             thread = owner;
             dismissed = undefined;
+            argumentPrefix = undefined;
             hide();
         }
         if (!thread || input.disabled || input.readOnly) hide();
@@ -229,6 +255,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         sync, hide, keydown,
         update(owner) {
             if (dismissed !== draftKey(owner)) dismissed = undefined;
+            if (argumentPrefix && !input.value.startsWith(argumentPrefix)) argumentPrefix = undefined;
             updateSelection(owner, input.value);
             refresh();
         },
@@ -257,6 +284,9 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
             owner.skillDraft = { text, picks };
             return picks.length === ids.length;
         },
-        reset(owner) { delete owner.skillDraft; },
+        reset(owner) {
+            delete owner.skillDraft;
+            if (owner === thread) argumentPrefix = undefined;
+        },
     };
 }
