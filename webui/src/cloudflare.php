@@ -47,7 +47,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'uninstall_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
         'save_zone', 'test_zone_credentials', 'delete_zone', 'diagnose_access',
-        'list_tunnels', 'list_dns_records', 'delete_remote_tunnel', 'import_gateway'];
+        'list_tunnels', 'list_dns_records', 'prepare_remote_tunnel_delete', 'delete_remote_tunnel', 'import_gateway'];
     $tunnels = ['save_tunnel', 'register_tunnel', 'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel',
         'test_registered_tunnel', 'repair_registered_tunnel', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
@@ -89,6 +89,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'diagnose_access' => ['account', 'zone'],
         'list_tunnels' => ['account'],
         'list_dns_records' => ['zone', 'query', 'record_type', 'page'],
+        'prepare_remote_tunnel_delete' => ['account', 'tunnel_id'],
         'delete_remote_tunnel' => ['account', 'tunnel_id', 'delete_ticket'],
         'start_connector', 'stop_connector', 'restart_connector' => ['tunnel'],
         'diagnose', 'diagnose_executable', 'inspect_publication', 'install_binary', 'uninstall_binary', 'rollback_binary', 'import_gateway' => [],
@@ -134,7 +135,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         }
     }
     if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'list_tunnels', 'list_dns_records', 'test_registered_tunnel',
-        'operation_status', 'validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
+        'operation_status', 'prepare_remote_tunnel_delete', 'validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
         }
@@ -161,20 +162,22 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
 
     $results ??= [];
-    if ($action === 'delete_remote_tunnel') {
+    if ($action === 'prepare_remote_tunnel_delete') {
         $inventory = $results['list_tunnels']['result'] ?? [];
-        $matching = null;
-        if (($inventory['account'] ?? null) === $input['account']) {
-            foreach ($inventory['tunnels'] ?? [] as $tunnel) {
-                if (($tunnel['tunnel_id'] ?? null) === $input['tunnel_id']) {
-                    $matching = $tunnel;
-                    break;
-                }
-            }
+        if (($inventory['account'] ?? null) !== $input['account']
+            || !in_array($input['tunnel_id'], array_column($inventory['tunnels'] ?? [], 'tunnel_id'), true)) {
+            throw new RuntimeException('Consulte novamente os túneis da conta para selecionar a definição a excluir.');
         }
+    }
+    if ($action === 'delete_remote_tunnel') {
+        $verification = $results['prepare_remote_tunnel_delete'] ?? [];
+        $target = $verification['result'] ?? [];
         if (!preg_match('/\A[a-f0-9]{32}\z/', $input['delete_ticket'])
-            || ($matching['delete_ticket'] ?? null) !== $input['delete_ticket']) {
-            throw new RuntimeException('Consulte os túneis da conta novamente para confirmar qual definição pode ser excluída.');
+            || ($verification['state'] ?? null) !== 'succeeded'
+            || ($target['account'] ?? null) !== $input['account']
+            || ($target['tunnel_id'] ?? null) !== $input['tunnel_id']
+            || ($target['delete_ticket'] ?? null) !== $input['delete_ticket']) {
+            throw new RuntimeException('Clique na lixeira do túnel para verificar a exclusão e confirmar novamente.');
         }
     }
     if (in_array($action, ['validate_account_keepass', 'test_account_credentials'], true)
@@ -281,7 +284,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
             $response['requested_repair_id'] = $input['repair_id'] ?? ($results[$resultKey]['requested_repair_id'] ?? '');
         }
     }
-    if (in_array($resultKey, ['list_tunnels', 'list_dns_records', 'delete_remote_tunnel'], true)) {
+    if (in_array($resultKey, ['list_tunnels', 'list_dns_records', 'prepare_remote_tunnel_delete', 'delete_remote_tunnel'], true)) {
         $response['request'] = $action === 'operation_status'
             ? ($results[$resultKey]['request'] ?? [])
             : array_diff_key($input, ['delete_ticket' => true, 'confirm' => true]);
@@ -304,6 +307,9 @@ function submitCloudflare(string $root, string $section, string $action, array $
             ];
         }
         if ($resultKey === 'delete_remote_tunnel') {
+            if ($action === 'delete_remote_tunnel') {
+                unset($results['prepare_remote_tunnel_delete']);
+            }
             $target = $response['request'];
             if (($target['account'] ?? '') === ($results['list_tunnels']['result']['account'] ?? null)) {
                 foreach ($results['list_tunnels']['result']['tunnels'] ?? [] as $index => $tunnel) {
@@ -314,10 +320,6 @@ function submitCloudflare(string $root, string $section, string $action, array $
                     if (($response['state'] ?? null) === 'succeeded' && ($deleted['deleted'] ?? false) === true
                         && ($deleted['account'] ?? null) === $target['account'] && ($deleted['tunnel_id'] ?? null) === $target['tunnel_id']) {
                         array_splice($results['list_tunnels']['result']['tunnels'], $index, 1);
-                    } elseif ($action === 'delete_remote_tunnel') {
-                        unset($results['list_tunnels']['result']['tunnels'][$index]['delete_ticket']);
-                        $results['list_tunnels']['result']['tunnels'][$index]['delete_blocker'] =
-                            'Consulte novamente a conta para atualizar a disponibilidade de exclusão.';
                     }
                     break;
                 }
@@ -377,7 +379,7 @@ function cloudflareCompletion(string $action, array $result): array
         'save_account' => 'Conta Cloudflare salva.',
         'update_tunnel' => 'Configuração do túnel salva.',
         'delete_registered_tunnel' => 'Túnel excluído.',
-        'list_dns_records' => '',
+        'list_dns_records', 'prepare_remote_tunnel_delete' => '',
         'delete_remote_tunnel' => 'Definição do túnel excluída na Cloudflare.',
         'set_tunnel_active' => ($result['active'] ?? false) === true ? 'Túnel marcado como ativo.' : 'Túnel desativado.',
         'save_zone', 'save_tunnel' => 'Configuração salva.',

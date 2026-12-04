@@ -430,6 +430,11 @@ import { createUpdateProgress } from './update-progress.js';
         const restoreTunnelDiagnostic = priorTunnelDiagnostic && !priorTunnelDiagnostic.hidden
             && priorTunnelDiagnostic.dataset.cloudflareRegisteredTunnelTestResult === body.get('alias');
         if (priorTunnelDiagnostic) priorTunnelDiagnostic.hidden = true;
+        if (action === 'cloudflare:prepare_remote_tunnel_delete') {
+            for (const result of dialog?.querySelectorAll('[data-cloudflare-remote-delete-result]') ?? []) {
+                result.hidden = true;
+            }
+        }
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
         const accountDialogForm = accountRegistration || (dialog && form.hasAttribute('data-cloudflare-account-dialog-action'));

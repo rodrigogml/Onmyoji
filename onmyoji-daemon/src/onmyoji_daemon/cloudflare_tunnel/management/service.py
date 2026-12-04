@@ -28,6 +28,7 @@ ACTIONS = {
     "status": set(), "activate": {"administrative_ports"}, "diagnose": {"account", "zone"},
     "import-gateway": {"confirm"},
     "list-tunnels": {"account"}, "list-dns-records": {"zone", "query", "record_type", "page"},
+    "prepare-delete-remote-tunnel": {"account", "tunnel_id"},
     "delete-remote-tunnel": {"account", "tunnel_id", "delete_ticket", "confirm"},
     "operations.status": {"operation_id"},
     "preview-route": {"action", "hostname", "tunnel", "origin"},
@@ -141,9 +142,10 @@ class CloudflareManagementService:
         result = credential_client(self.credentials, account).tunnels(account["account_id"], include_status=True)
         now = time.monotonic()
         self.tunnel_delete_tickets = {key: value for key, value in self.tunnel_delete_tickets.items() if value.expires_at > now}
+        claims = self._local_tunnel_claims(state, account["account_id"])
         tunnels = []
         for item in result:
-            local_alias, reserved, blocker = self._tunnel_delete_blocker(state, account, item["tunnel_id"], item["name"])
+            local_alias, reserved, blocker = self._tunnel_delete_blocker(account, item["tunnel_id"], item["name"], claims)
             if not blocker and item["status"] in ACTIVE_TUNNEL_STATUS:
                 blocker = "O túnel tem conexões ativas. Aguarde o encerramento delas antes de excluí-lo."
             row = {**item, "reserved": reserved}
@@ -152,30 +154,80 @@ class CloudflareManagementService:
             if blocker:
                 row["delete_blocker"] = blocker
             else:
-                if len(self.tunnel_delete_tickets) >= MAX_TUNNEL_DELETE_TICKETS:
-                    self.tunnel_delete_tickets.pop(next(iter(self.tunnel_delete_tickets)))
-                ticket = uuid4().hex
-                self.tunnel_delete_tickets[ticket] = TunnelDeleteTicket(account["alias"], account["account_id"], item["tunnel_id"],
-                                                                        item["name"], item["config_src"], now + TUNNEL_DELETE_TICKET_TTL)
-                row["delete_ticket"] = ticket
+                row["delete_ticket"] = self._issue_tunnel_delete_ticket(account, item, now)
             tunnels.append(row)
-        return {"account": account["alias"], "tunnels": tunnels}
+        return {"account": account["alias"], "tunnels": tunnels, "local_links_verified": True}
 
-    def _tunnel_delete_blocker(self, state, account, tunnel_id, name):
+    def _issue_tunnel_delete_ticket(self, account, tunnel, now):
+        if len(self.tunnel_delete_tickets) >= MAX_TUNNEL_DELETE_TICKETS:
+            self.tunnel_delete_tickets.pop(next(iter(self.tunnel_delete_tickets)))
+        ticket = uuid4().hex
+        self.tunnel_delete_tickets[ticket] = TunnelDeleteTicket(
+            account["alias"], account["account_id"], tunnel["tunnel_id"], tunnel["name"],
+            tunnel["config_src"], now + TUNNEL_DELETE_TICKET_TTL,
+        )
+        return ticket
+
+    def _local_tunnel_claims(self, state, account_id):
+        """Separa vínculos comprovados por UUID de criações pendentes na conta."""
+        by_id, pending_names = {}, {}
+        for key, tunnel in state["tunnels"].items():
+            if identifier := tunnel.get("tunnel_id"):
+                by_id[identifier.lower()] = key
+                continue
+            account = state["accounts"].get(tunnel["account"], {})
+            if account.get("account_id") != account_id:
+                continue
+            name = tunnel["name"].casefold()
+            if "destination_type" not in tunnel:
+                # O cadastro legado pode ter criado o túnel antes de gravar seu UUID.
+                pending_names[name] = key
+                continue
+            try:
+                journal = self.registered._read(key)
+            except TunnelError:
+                pending_names[name] = key
+                continue
+            if journal and not journal.get("retired"):
+                if identifier := journal["tunnel_id"]:
+                    by_id[identifier.lower()] = key
+                else:
+                    # A Cloudflare pode ter recebido a criação sem devolver seu UUID.
+                    pending_names[name] = key
+                    pending_names[journal["name"].casefold()] = key
+        return by_id, pending_names
+
+    def _tunnel_delete_blocker(self, account, tunnel_id, name, claims):
         try:
             self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=tunnel_id, tunnel_name=name)
         except TunnelError as error:
             if error.code == "gateway_reserved":
                 return "", True, "O túnel está reservado para a publicação integrada de Mini Apps."
             return "", False, str(error)
-        local_alias = next((key for key, tunnel in state["tunnels"].items() if tunnel.get("tunnel_id") == tunnel_id
-                            or (state["accounts"].get(tunnel["account"], {}).get("account_id") == account["account_id"]
-                                and tunnel["name"].casefold() == name.casefold())), "")
-        if local_alias:
+        by_id, pending_names = claims
+        if local_alias := by_id.get(tunnel_id.lower()):
             return local_alias, False, "O túnel está vinculado ao catálogo do Onmyōji. Gerencie-o na página Túneis do menu principal."
+        if local_alias := pending_names.get(name.casefold()):
+            return local_alias, False, "Um cadastro pendente usa esse nome. Revise o cadastro na página Túneis do menu principal."
         if account.get("gateway_only"):
             return "", False, "A conta está reservada para a publicação integrada. Configure credenciais próprias em Contas e Zonas."
         return "", False, ""
+
+    def _prepare_delete_remote_tunnel(self, account_alias, tunnel_id, progress):
+        with self.catalog.transaction() as state:
+            account = self.catalog.require(state, "accounts", account_alias)
+            progress("conferindo a identidade e as conexões do túnel para preparar a exclusão")
+            client = credential_client(self.credentials, account)
+            tunnel = client.inspect_inventory_tunnel(account["account_id"], tunnel_id)
+            claims = self._local_tunnel_claims(state, account["account_id"])
+            _, _, blocker = self._tunnel_delete_blocker(account, tunnel_id, tunnel["name"], claims)
+            if blocker:
+                raise TunnelError("tunnel_in_use", blocker)
+            client.assert_inventory_tunnel_disconnected(account["account_id"], tunnel_id, tunnel["status"])
+            now = time.monotonic()
+            ticket = self._issue_tunnel_delete_ticket(account, tunnel, now)
+        return {"account": account["alias"], "tunnel_id": tunnel_id, "name": tunnel["name"], "delete_ticket": ticket,
+                "status": tunnel["status"]}
 
     def _delete_remote_tunnel(self, account_alias, tunnel_id, identifier, progress):
         ticket = self.tunnel_delete_tickets.get(identifier)
@@ -186,7 +238,8 @@ class CloudflareManagementService:
             account = state["accounts"].get(account_alias)
             if not account or account["account_id"] != ticket.account_id:
                 raise TunnelError("stale_inventory", "A conta Cloudflare selecionada mudou. Consulte o inventário novamente.")
-            _local_alias, _reserved, blocker = self._tunnel_delete_blocker(state, account, tunnel_id, ticket.name)
+            claims = self._local_tunnel_claims(state, account["account_id"])
+            _local_alias, _reserved, blocker = self._tunnel_delete_blocker(account, tunnel_id, ticket.name, claims)
             if blocker:
                 raise TunnelError("tunnel_in_use", blocker)
             progress("conferindo a identidade e as conexões do túnel antes da exclusão")
@@ -316,11 +369,15 @@ class CloudflareManagementService:
                 return self.operations.start(action, lambda progress: self._list_tunnels(params, progress))
             if action == "list-dns-records":
                 return self.operations.start(action, lambda progress: self._list_dns_records(params, progress))
-            if action == "delete-remote-tunnel":
+            if action in {"prepare-delete-remote-tunnel", "delete-remote-tunnel"}:
                 account = alias(params, "account")
                 tunnel_id = field(params, "tunnel_id", 36)
+                if not TUNNEL_ID.fullmatch(tunnel_id):
+                    raise TunnelError("invalid_inventory_selection", "Consulte o inventário e selecione um túnel para excluir.")
+                if action == "prepare-delete-remote-tunnel":
+                    return self.operations.start(action, lambda progress: self._prepare_delete_remote_tunnel(account, tunnel_id, progress))
                 ticket = field(params, "delete_ticket", 32)
-                if not TUNNEL_ID.fullmatch(tunnel_id) or not CF_ID.fullmatch(ticket):
+                if not CF_ID.fullmatch(ticket):
                     raise TunnelError("invalid_inventory_selection", "Consulte o inventário e selecione um túnel para excluir.")
                 return self.operations.start(action, lambda progress: self._delete_remote_tunnel(account, tunnel_id, ticket, progress))
             if action == "import-gateway":

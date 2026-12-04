@@ -740,6 +740,24 @@ def test_import_explains_when_the_running_daemon_lacks_cloudflare_management(tmp
     assert caught.value.code == "service_not_registered"
 
 
+def test_remote_tunnel_delete_check_explains_when_the_running_daemon_has_older_management(tmp_path, monkeypatch):
+    setup = web.CloudflareWebSetup(tmp_path)
+    tunnel_id = "11111111-1111-4111-8111-111111111111"
+    monkeypatch.setattr(setup, "_service", lambda name, start: {"name": name, "started": start})
+
+    def call_rpc(method, payload):
+        assert method == "cloudflare-management.prepare-delete-remote-tunnel"
+        assert payload == {"account": "principal", "tunnel_id": tunnel_id}
+        raise web.RpcError("Ação ou parâmetros inválidos para a gestão Cloudflare.", "invalid_arguments")
+
+    monkeypatch.setattr(setup, "_call", call_rpc)
+
+    with pytest.raises(web.TunnelError, match="Reinicie o daemon atualizado e clique novamente na lixeira") as caught:
+        setup.perform("prepare_remote_tunnel_delete", {"account": "principal", "tunnel_id": tunnel_id})
+
+    assert caught.value.code == "rpc_method_not_found"
+
+
 def test_status_is_read_only_and_shows_local_binary(tmp_path, monkeypatch):
     binary = tmp_path / ("cloudflared.exe" if web.os.name == "nt" else "cloudflared")
     binary.write_bytes(b"not executed")

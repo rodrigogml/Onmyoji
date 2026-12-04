@@ -120,13 +120,15 @@ else:
         result = {'state': 'succeeded', 'result': {'account': data['account'],
                   'tunnels': [
                       {'name': 'Túnel remoto de teste', 'tunnel_id': '8' * 32, 'config_src': 'cloudflare', 'reserved': True},
-                      {'name': 'Túnel local', 'tunnel_id': '11111111-1111-4111-8111-111111111111', 'config_src': 'local',
-                       'status': 'down', 'delete_ticket': '0' * 32},
+                      {'name': 'Túnel local', 'tunnel_id': '11111111-1111-4111-8111-111111111111', 'config_src': 'local'},
                       {'name': 'Túnel sem origem', 'tunnel_id': 'a' * 32},
                   ]}}
     elif action == 'list_dns_records':
         assert data == {'zone': 'exemplo', 'query': 'portal', 'record_type': 'CNAME', 'page': 2}
         result = {'operation_id': '7' * 32, 'state': 'queued', 'progress': 'Consultando DNS.'}
+    elif action == 'prepare_remote_tunnel_delete':
+        assert data == {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111'}
+        result = {'operation_id': '6' * 32, 'state': 'queued', 'progress': 'Verificando a exclusão remota.'}
     elif action == 'delete_remote_tunnel':
         assert data == {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
                         'delete_ticket': '0' * 32, 'confirm': True}
@@ -160,6 +162,10 @@ else:
                              'record_type': 'CNAME', 'page': 2, 'has_next': False, 'records': [
                                  {'name': 'portal.exemplo.test', 'type': 'CNAME', 'content': 'origem.exemplo.test',
                                   'ttl': 1, 'proxied': True}]}}
+    elif action == 'management_operation_status' and data['operation_id'] == '6' * 32:
+        result = {'operation_id': '6' * 32, 'state': 'succeeded',
+                  'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
+                             'name': 'Túnel local', 'delete_ticket': '0' * 32}}
     elif action == 'management_operation_status' and data['operation_id'] == 'f' * 32:
         result = {'operation_id': 'f' * 32, 'state': 'succeeded',
                   'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
@@ -456,15 +462,28 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             }
             previous_request = request_path.read_bytes()
             assert not post_json(routes_url, deletion_from_inventory, expected_status=422)["ok"]
+            assert not post_json(routes_url, deletion_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            verification_request = {"action": "cloudflare:prepare_remote_tunnel_delete", "revision": "4",
+                                    "account": "principal", "tunnel_id": REMOTE_TUNNEL_ID}
+            assert not post_json(routes_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
+            checking = post_json(routes_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
+            assert checking["ok"] and checking["message"]["kind"] == "pending"
+            assert checking["fragments"] == ["cloudflare-notice", "cloudflare-remote-delete-confirmation"]
+            eligible = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+                                               "operation_id": "6" * 32})
+            assert eligible["ok"] and eligible["fragments"] == checking["fragments"]
+            assert f'name="delete_ticket" value="{REMOTE_DELETE_TICKET}"' in eligible["markup"]
             assert not post_json(routes_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
                                  expected_status=422)["ok"]
-            assert request_path.read_bytes() == previous_request
             started = post_json(routes_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
-            assert started["message"]["kind"] == "pending" and started["fragments"] == remote["fragments"]
-            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' not in started["markup"]
+            assert started["message"]["kind"] == "pending"
+            assert started["fragments"] == [*remote["fragments"], "cloudflare-remote-delete-confirmation"]
+            assert 'name="delete_ticket"' not in started["markup"]
             deleted_remote = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                                    "operation_id": "f" * 32})
-            assert deleted_remote["ok"] and deleted_remote["fragments"] == remote["fragments"]
+            assert deleted_remote["ok"] and deleted_remote["fragments"] == started["fragments"]
             assert "Túnel local" not in deleted_remote["markup"] and "Túnel remoto de teste" in deleted_remote["markup"]
 
             inventory_state = request_path.with_name("status.json")

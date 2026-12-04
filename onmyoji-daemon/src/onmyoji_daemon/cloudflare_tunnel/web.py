@@ -30,7 +30,10 @@ from .installer import (
     system_cloudflared_paths, windows_program_files,
 )
 from .installation_paths import ensure_cloudflared_outside_configs
-from .management.catalog import TUNNEL_REGISTRATION_FIELDS, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
+from .management.catalog import (
+    TUNNEL_ID, TUNNEL_REGISTRATION_FIELDS, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog,
+    alias, cloudflare_keepass_entry_path, dns_name, field,
+)
 from .management.remote import ManagementCloudflareClient, zone_api_token
 from .recovery import publication_backup_files
 from .web_miniapps import miniapps_bind, miniapps_status
@@ -58,6 +61,7 @@ MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
     "list_tunnels": ("list-tunnels", ("account",)),
     "list_dns_records": ("list-dns-records", ("zone", "query", "record_type", "page")),
+    "prepare_remote_tunnel_delete": ("prepare-delete-remote-tunnel", ("account", "tunnel_id")),
     "delete_remote_tunnel": ("delete-remote-tunnel", ("account", "tunnel_id", "delete_ticket", "confirm")),
     "import_gateway": ("import-gateway", ("confirm",)),
     "start_connector": ("start-connector", ("tunnel", "confirm")),
@@ -97,7 +101,7 @@ ACTIONS = {
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
                                  "test_saved_account", "diagnose_access", "list_tunnels", "list_dns_records", "operation_status", "management_operation_status",
-                                 "test_registered_tunnel"}
+                                 "test_registered_tunnel", "prepare_remote_tunnel_delete"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
 MAX_BINARY = 256 * 1024 * 1024
@@ -813,6 +817,12 @@ class CloudflareWebSetup:
                 repair_id = payload.get("repair_id")
                 if not isinstance(repair_id, str) or not ID.fullmatch(repair_id):
                     raise TunnelError("invalid_repair", "Faça um novo diagnóstico e selecione uma correção disponível.")
+        if action == "prepare_remote_tunnel_delete":
+            params["account"] = alias(payload, "account")
+            tunnel_id = field(payload, "tunnel_id", 36)
+            if not TUNNEL_ID.fullmatch(tunnel_id):
+                raise TunnelError("invalid_inventory_selection", "Consulte novamente os túneis da conta e selecione a definição a excluir.")
+            params["tunnel_id"] = tunnel_id
         try:
             if action != "management_operation_status":
                 self._service("cloudflare-management", start=True)
@@ -825,6 +835,11 @@ class CloudflareWebSetup:
                 retry = "tente importar novamente" if action == "import_gateway" else "tente novamente"
                 raise TunnelError("service_not_registered", "O Daemon em execução não tem o serviço de gestão Cloudflare (cloudflare-management) registrado. "
                                   f"Reinicie o serviço do Daemon para carregar a versão instalada e {retry}.") from error
+            outdated_inventory = (action == "prepare_remote_tunnel_delete" and error.code == "invalid_arguments"
+                                  and str(error) == "Ação ou parâmetros inválidos para a gestão Cloudflare.")
+            if outdated_inventory:
+                raise TunnelError("rpc_method_not_found", "O daemon em execução ainda não reconhece a verificação de exclusão. "
+                                  "Reinicie o daemon atualizado e clique novamente na lixeira.") from error
             if error.code == "rpc_method_not_found" or (error.code is None and str(error) == "unknown method"):
                 raise TunnelError("rpc_method_not_found", "O Daemon em execução não reconhece o comando de gestão Cloudflare. "
                                   "Reinicie o serviço do Daemon para carregar a versão instalada.") from error

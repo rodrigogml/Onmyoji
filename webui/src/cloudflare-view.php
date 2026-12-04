@@ -44,7 +44,8 @@ $cloudflareDetails = static function (array $rows) use ($escape): void { ?>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
         <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)
                   && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))
-                  && ($tab !== 'tuneis' || !array_intersect($cloudflareFragments, ['cloudflare-remote-tunnels', 'cloudflare-remote-dns']))) { continue; } ?>
+                  && ($tab !== 'tuneis' || !array_intersect($cloudflareFragments, ['cloudflare-remote-tunnels', 'cloudflare-remote-dns',
+                      'cloudflare-remote-delete-confirmation']))) { continue; } ?>
         <?php $isCurrentTab = $cloudflareTab === $tab; ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
              data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $isCurrentTab ? '' : ' hidden' ?>>

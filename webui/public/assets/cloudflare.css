@@ -74,6 +74,14 @@
     overflow: auto;
 }
 
+#cloudflare-remote-delete-confirmation {
+    display: contents;
+}
+
+#cloudflare-remote-delete-dialog [data-cloudflare-remote-delete-result][hidden] {
+    display: none;
+}
+
 .cloudflare-binary-current {
     grid-column: 1 / -1;
 }

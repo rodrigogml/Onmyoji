@@ -7,20 +7,32 @@ $zones = $management['zones'] ?? [];
 $remoteTunnelsUrl = $cloudflareUrl('tuneis');
 $remoteTunnels = $cloudflareResults['list_tunnels']['result'] ?? null;
 $remoteTunnelsRequest = $cloudflareResults['list_tunnels']['request'] ?? $remoteTunnels ?? [];
+$localTunnelAliases = array_change_key_case(array_column($management['tunnels'] ?? [], 'alias', 'tunnel_id'));
+$localLinksVerified = ($remoteTunnels['local_links_verified'] ?? false) === true;
+$reservedTunnelId = strtolower($management['gateway']['tunnel_id'] ?? '');
+$managedTunnelsUrl = $sectionUrl('tuneis');
+$remoteDelete = $cloudflareResults['prepare_remote_tunnel_delete'] ?? [];
+$remoteDeleteRequest = $remoteDelete['request'] ?? [];
+$remoteDeleteTarget = $remoteDelete['result'] ?? [];
+$remoteDeleteReady = ($remoteDelete['state'] ?? null) === 'succeeded'
+    && !empty($remoteDeleteTarget['delete_ticket'])
+    && ($remoteDeleteTarget['account'] ?? null) === ($remoteDeleteRequest['account'] ?? '')
+    && ($remoteDeleteTarget['tunnel_id'] ?? null) === ($remoteDeleteRequest['tunnel_id'] ?? '');
 $remoteDns = $cloudflareResults['list_dns_records']['result'] ?? null;
 $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remoteDns ?? [];
 ?>
 
 <?php $renderContentPanel('cloudflare-remote-tunnels', 'globe', 'Túneis na Cloudflare', static function () use (
     $cloudflareOperations, $remoteTunnelsUrl, $escape, $cloudflareForm, $icon,
-    $catalogRevision, $remoteTunnels, $remoteTunnelsRequest, $accounts, $renderDataTable
+    $catalogRevision, $remoteTunnels, $remoteTunnelsRequest, $accounts, $renderDataTable,
+    $localTunnelAliases, $localLinksVerified, $reservedTunnelId, $managedTunnelsUrl
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'list_tunnels' => 'Consultando túneis na Cloudflare…',
         'delete_remote_tunnel' => 'Excluindo túnel na Cloudflare…',
     ]); ?>
     <div class="cloudflare-block">
-        <p class="cloudflare-help">Cada item é um túnel da conta selecionada e pode atender vários hostnames. A coluna Configuração indica onde ficam as regras, na Cloudflare ou no servidor do conector.</p>
+        <p class="cloudflare-help">Cada item é um túnel da conta selecionada e pode atender vários hostnames. A coluna Configuração indica onde ficam as regras, na Cloudflare ou no servidor do conector. A lixeira verifica se um túnel externo pode ser excluído.</p>
     </div>
     <?php if ($accounts === []) : ?>
         <?php if ($catalogRevision !== '') : ?>
@@ -53,20 +65,30 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
         <div class="cloudflare-block">
             <?php $renderDataTable(
                 ['Nome', 'Estado', 'Configuração', 'Ações'],
-                static function () use ($remoteTunnels, $escape, $icon): void { ?>
+                static function () use (
+                    $remoteTunnels, $escape, $icon, $remoteTunnelsUrl, $cloudflareForm, $catalogRevision,
+                    $localTunnelAliases, $localLinksVerified, $reservedTunnelId, $managedTunnelsUrl
+                ): void { ?>
                     <?php foreach ($remoteTunnels['tunnels'] as $remoteTunnel) : ?>
-                        <?php $key = $escape(rawurlencode($remoteTunnel['tunnel_id'])); ?>
+                        <?php
+                        $tunnelId = $remoteTunnel['tunnel_id'];
+                        $key = $escape(rawurlencode($tunnelId));
+                        $localAlias = ($localTunnelAliases[strtolower($tunnelId)] ?? '')
+                            ?: ($localLinksVerified ? ($remoteTunnel['local_alias'] ?? '') : '');
+                        $reserved = !empty($remoteTunnel['reserved']) || strtolower($tunnelId) === $reservedTunnelId;
+                        $blocker = $remoteTunnel['delete_blocker'] ?? '';
+                        ?>
                         <tr>
                             <th scope="row">
                                 <?= $escape($remoteTunnel['name']) ?>
-                                <small class="catalog-row-detail"><?= $escape($remoteTunnel['tunnel_id']) ?></small>
+                                <small class="catalog-row-detail"><?= $escape($tunnelId) ?></small>
                             </th>
                             <td><?= match ($remoteTunnel['status'] ?? '') {
                                 'healthy' => 'Operacional',
                                 'degraded' => 'Degradado',
                                 'down' => 'Desconectado',
                                 'inactive' => 'Inativo',
-                                default => 'Indisponível',
+                                default => 'Não informado',
                             } ?></td>
                             <td>
                                 <?= match ($remoteTunnel['config_src'] ?? '') {
@@ -74,28 +96,32 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
                                     'local' => 'Configuração local',
                                     default => 'Origem da configuração indisponível',
                                 } ?>
-                                <?php if (!empty($remoteTunnel['local_alias'])) : ?>
-                                    <small class="catalog-row-detail">Associado a <?= $escape($remoteTunnel['local_alias']) ?> no Onmyōji</small>
-                                <?php endif; ?>
-                                <?php if (!empty($remoteTunnel['reserved']) && empty($remoteTunnel['delete_blocker'])) : ?>
+                                <?php if ($reserved) : ?>
                                     <small class="catalog-row-detail">Reservado para Mini Apps</small>
-                                <?php endif; ?>
-                                <?php if (!empty($remoteTunnel['delete_blocker'])) : ?>
-                                    <small class="catalog-row-detail"><?= $escape($remoteTunnel['delete_blocker']) ?></small>
+                                <?php elseif ($localAlias !== '') : ?>
+                                    <small class="catalog-row-detail">Associado a <?= $escape($localAlias) ?> no Onmyōji</small>
+                                <?php elseif ($blocker !== '') : ?>
+                                    <small class="catalog-row-detail"><?= $escape($blocker) ?></small>
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <?php if (!empty($remoteTunnel['delete_ticket'])) : ?>
-                                    <div class="catalog-row-actions">
-                                        <button class="primary-button catalog-icon-button danger-button" type="button"
-                                                id="cloudflare-delete-remote-tunnel-<?= $key ?>" aria-haspopup="dialog"
-                                                aria-controls="cloudflare-delete-remote-tunnel-dialog-<?= $key ?>"
-                                                data-portal-show-dialog="cloudflare-delete-remote-tunnel-dialog-<?= $key ?>"
-                                                title="Excluir túnel na Cloudflare"
-                                                aria-label="<?= $escape('Excluir túnel ' . $remoteTunnel['name'] . ' na Cloudflare') ?>"><?= $icon('delete') ?></button>
-                                    </div>
+                                <?php if ($reserved) : ?>
+                                    <span class="catalog-row-detail">Protegido</span>
+                                <?php elseif ($localAlias !== '') : ?>
+                                    <a href="<?= $escape($managedTunnelsUrl) ?>" class="catalog-row-detail">Gerenciar em Túneis</a>
                                 <?php else : ?>
-                                    —
+                                    <form class="catalog-row-actions" method="post" action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form>
+                                        <?php $cloudflareForm('prepare_remote_tunnel_delete', $catalogRevision); ?>
+                                        <input type="hidden" name="account" value="<?= $escape($remoteTunnels['account']) ?>">
+                                        <input type="hidden" name="tunnel_id" value="<?= $escape($tunnelId) ?>">
+                                        <button class="primary-button catalog-icon-button danger-button" type="submit"
+                                                id="cloudflare-delete-remote-tunnel-<?= $key ?>" aria-haspopup="dialog"
+                                                aria-controls="cloudflare-remote-delete-dialog"
+                                                data-portal-open-dialog="cloudflare-remote-delete-dialog"
+                                                data-portal-pending="Verificando se o túnel pode ser excluído…"
+                                                title="Verificar exclusão do túnel na Cloudflare"
+                                                aria-label="<?= $escape('Verificar exclusão do túnel ' . $remoteTunnel['name'] . ' na Cloudflare') ?>"><?= $icon('delete') ?></button>
+                                    </form>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -107,39 +133,41 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
             ); ?>
         </div>
     <?php endif; ?>
+<?php }, classes: 'cloudflare-panel cloudflare-tunnels-panel', fragment: true); ?>
 
-    <?php foreach ($remoteTunnels['tunnels'] ?? [] as $remoteTunnel) : ?>
-        <?php if (empty($remoteTunnel['delete_ticket'])) { continue; } ?>
-        <?php $key = $escape(rawurlencode($remoteTunnel['tunnel_id'])); ?>
-        <dialog class="cloudflare-dialog" id="cloudflare-delete-remote-tunnel-dialog-<?= $key ?>" data-portal-dialog
-                aria-labelledby="cloudflare-delete-remote-tunnel-title-<?= $key ?>"
-                aria-describedby="cloudflare-delete-remote-tunnel-description-<?= $key ?>">
-            <header class="panel-header">
-                <?= $icon('delete') ?>
-                <h2 id="cloudflare-delete-remote-tunnel-title-<?= $key ?>">Excluir túnel na Cloudflare</h2>
-            </header>
-            <div class="portal-dialog-body">
-                <form class="form-fields cloudflare-fields" id="cloudflare-delete-remote-tunnel-form-<?= $key ?>" method="post"
-                      action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form data-portal-refresh-dialog>
+<dialog class="cloudflare-dialog" id="cloudflare-remote-delete-dialog" data-portal-dialog
+        aria-labelledby="cloudflare-remote-delete-title" aria-describedby="cloudflare-remote-delete-confirmation">
+    <header class="panel-header">
+        <?= $icon('delete') ?>
+        <h2 id="cloudflare-remote-delete-title">Excluir túnel na Cloudflare</h2>
+    </header>
+    <div id="cloudflare-remote-delete-confirmation" data-portal-fragment="cloudflare-remote-delete-confirmation">
+        <div class="portal-dialog-body">
+            <?php $cloudflareOperations('tuneis', ['prepare_remote_tunnel_delete' => 'Verificando se o túnel pode ser excluído…']); ?>
+            <?php if ($remoteDeleteReady) : ?>
+                <form class="form-fields cloudflare-fields" id="cloudflare-delete-remote-tunnel-form" method="post"
+                      action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form data-portal-refresh-dialog data-cloudflare-remote-delete-result>
                     <?php $cloudflareForm('delete_remote_tunnel', $catalogRevision); ?>
-                    <input type="hidden" name="account" value="<?= $escape($remoteTunnels['account']) ?>">
-                    <input type="hidden" name="tunnel_id" value="<?= $escape($remoteTunnel['tunnel_id']) ?>">
-                    <input type="hidden" name="delete_ticket" value="<?= $escape($remoteTunnel['delete_ticket']) ?>">
+                    <input type="hidden" name="account" value="<?= $escape($remoteDeleteTarget['account']) ?>">
+                    <input type="hidden" name="tunnel_id" value="<?= $escape($remoteDeleteTarget['tunnel_id']) ?>">
+                    <input type="hidden" name="delete_ticket" value="<?= $escape($remoteDeleteTarget['delete_ticket']) ?>">
                     <input type="hidden" name="confirm" value="1">
-                    <div class="cloudflare-help" id="cloudflare-delete-remote-tunnel-description-<?= $key ?>">
-                        <p>Excluir o túnel <strong><?= $escape($remoteTunnel['name']) ?></strong> da conta <strong><?= $escape($remoteTunnels['account']) ?></strong>?</p>
+                    <div class="cloudflare-help">
+                        <p>Excluir o túnel <strong><?= $escape($remoteDeleteTarget['name']) ?></strong> da conta <strong><?= $escape($remoteDeleteTarget['account']) ?></strong>?</p>
                         <p>Os hostnames que apontam para esse túnel podem deixar de responder. Os registros DNS permanecem na Cloudflare.</p>
                     </div>
                 </form>
-            </div>
-            <footer class="form-footer">
-                <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
-                <button class="primary-button danger-button" type="submit" form="cloudflare-delete-remote-tunnel-form-<?= $key ?>"
-                        data-portal-pending="Excluindo túnel na Cloudflare…">Excluir túnel</button>
-            </footer>
-        </dialog>
-    <?php endforeach; ?>
-<?php }, classes: 'cloudflare-panel cloudflare-tunnels-panel', fragment: true); ?>
+            <?php endif; ?>
+        </div>
+        <footer class="form-footer">
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <?php if ($remoteDeleteReady) : ?>
+                <button class="primary-button danger-button" type="submit" form="cloudflare-delete-remote-tunnel-form"
+                        data-cloudflare-remote-delete-result data-portal-pending="Excluindo túnel na Cloudflare…">Excluir túnel</button>
+            <?php endif; ?>
+        </footer>
+    </div>
+</dialog>
 
 <?php $renderContentPanel('cloudflare-remote-dns', 'globe', 'Registros DNS na Cloudflare', static function () use (
     $cloudflareOperations, $remoteTunnelsUrl, $escape, $cloudflareForm, $catalogRevision,

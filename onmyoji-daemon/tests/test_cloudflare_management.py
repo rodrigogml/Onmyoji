@@ -264,6 +264,7 @@ def test_tunnel_inventory_excludes_only_confirmed_remote_tunnel_and_preserves_dn
     original_dns = deepcopy(remote.dns)
     account = "empresa"
     inventory = operation(service, "list-tunnels", account=account)
+    assert inventory["local_links_verified"] is True
     contents = {item["tunnel_id"]: item for item in inventory["tunnels"]}
     assert "never-return-this-token" not in str(inventory)
     assert contents[GATEWAY_ID]["reserved"] and contents[GATEWAY_ID]["delete_blocker"]
@@ -291,7 +292,7 @@ def test_tunnel_inventory_rechecks_dependencies_and_identity_before_deleting(con
     identifier = str(UUID(int=104))
     remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
                                   "config_src": "cloudflare", "status": "down"}
-    [tunnel] = operation(service, "list-tunnels", account="empresa")["tunnels"]
+    tunnel = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier)
     if change == "conectado":
         remote.connections[identifier] = [{"conns": [{"id": "conexao-ativa"}]}]
     elif change == "renomeado":
@@ -303,6 +304,91 @@ def test_tunnel_inventory_rechecks_dependencies_and_identity_before_deleting(con
     failed = operation(service, "delete-remote-tunnel", account="empresa", tunnel_id=identifier,
                        delete_ticket=tunnel["delete_ticket"], confirm=True, expected="failed")
     assert failed["error_code"] == error
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+@pytest.mark.parametrize("connections", [[], [{"id": "conector-antigo", "conns": []}]])
+def test_prepare_remote_deletion_checks_connections_even_without_a_list_or_health_status(configured, connections):
+    service, remote = configured
+    identifier = str(UUID(int=105))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
+    remote.connections[identifier] = connections
+    remote.dns[HOSTNAME] = {"name": HOSTNAME, "type": "CNAME", "content": f"{identifier}.cfargotunnel.com"}
+    original_dns = deepcopy(remote.dns)
+
+    target = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier)
+
+    assert target["status"] == "unknown"
+    assert target["name"] == "externo" and len(target["delete_ticket"]) == 32
+    path = f"/accounts/{ACCOUNT}/cfd_tunnel/{identifier}"
+    assert [(method, called) for _token, method, called in remote.calls] == [("GET", path), ("GET", path + "/connections")]
+    selection = {key: target[key] for key in ("account", "tunnel_id", "delete_ticket")}
+    removed = operation(service, "delete-remote-tunnel", confirm=True, **selection)
+    assert removed["deleted"] and remote.dns == original_dns
+    assert [(method, called) for _token, method, called in remote.calls[2:]] == [
+        ("GET", path), ("GET", path + "/connections"), ("DELETE", path),
+    ]
+
+
+@pytest.mark.parametrize(("protection", "error"), [
+    ("reserved", "tunnel_in_use"), ("adopted", "tunnel_in_use"),
+    ("connected", "remote_connections_active"), ("connected_without_status", "remote_connections_active"),
+    ("unverified_connections", "invalid_response"),
+])
+def test_prepare_remote_deletion_rejects_reserved_bound_or_connected_tunnels(configured, protection, error):
+    service, remote = configured
+    identifier = GATEWAY_ID if protection == "reserved" else str(UUID(int=106))
+    tunnel = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
+    remote.tunnels[identifier] = tunnel
+    if protection == "reserved":
+        gateway = service.catalog.gateway_configuration.path
+        gateway.parent.mkdir(parents=True, exist_ok=True)
+        gateway.write_text(f'schema_version = 1\naccount_id = "{ACCOUNT}"\ntunnel_id = "{identifier}"\n', encoding="utf-8")
+    elif protection == "adopted":
+        _save(service.catalog, "tunnel", alias="externo", account="empresa", name="EXTERNO", tunnel_id=identifier)
+    elif protection == "unverified_connections":
+        remote.connections[identifier] = [{"id": "conector-sem-inventario"}]
+    else:
+        remote.connections[identifier] = [{"conns": [{"id": "conexao-ativa"}]}]
+        if protection == "connected":
+            tunnel["status"] = "healthy"
+
+    failed = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier, expected="failed")
+
+    assert failed["error_code"] == error
+    assert not service.tunnel_delete_tickets
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+@pytest.mark.parametrize(("claim", "protected"), [
+    ("nome_sem_journal", False), ("uuid_distinto", False), ("journal_sem_uuid", True),
+    ("journal_sem_uuid_com_nome_antigo", True), ("uuid_em_journal_renomeado", True),
+])
+def test_remote_deletion_checks_local_tunnel_uuid_and_partial_creation(configured, claim, protected):
+    service, remote = configured
+    local = registered_forward(service)
+    alias_ = local["alias"]
+    name = service.catalog.read()["tunnels"][alias_]["name"]
+    identifier, other_identifier = (str(UUID(int=value)) for value in (107, 108))
+    remote_name = "renomeado" if claim in ("uuid_em_journal_renomeado", "journal_sem_uuid_com_nome_antigo") else name
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": remote_name, "config_src": "cloudflare"}
+    if claim == "uuid_distinto":
+        with service.catalog.transaction() as state:
+            state["tunnels"][alias_]["tunnel_id"] = other_identifier
+    elif claim.startswith("journal_") or claim == "uuid_em_journal_renomeado":
+        recorded_name = remote_name if claim == "journal_sem_uuid_com_nome_antigo" else name
+        service.registered._write({"schema_version": 1, "alias": alias_, "account_id": ACCOUNT, "name": recorded_name,
+                                   "tunnel_id": identifier if claim == "uuid_em_journal_renomeado" else "",
+                                   "deleting": False, "publication": None, "marker": "Onmyoji-route:" + "0" * 32})
+
+    [row] = operation(service, "list-tunnels", account="empresa")["tunnels"]
+    assert row.get("local_alias") == (alias_ if protected else None)
+    target = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier,
+                       expected="failed" if protected else "succeeded")
+    if protected:
+        assert target["error_code"] == "tunnel_in_use"
+    else:
+        assert target["delete_ticket"]
     assert all(method == "GET" for _token, method, _path in remote.calls)
 
 
