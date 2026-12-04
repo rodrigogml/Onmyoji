@@ -250,11 +250,79 @@ def test_installer_does_not_overwrite_existing_version(installed):
     assert config.settings()["cloudflared_executable"] == "cloudflared"
 
 
-def test_repeated_install_does_not_lose_previous_version(installed):
+def test_repeated_install_preserves_previous_version_without_downloading(installed, monkeypatch):
     installer, config, _, _ = installed
     installer.install(True)
-    installer.install(True)
+    before = config.path.read_bytes()
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.urllib.request.urlopen",
+                        lambda *args, **kwargs: pytest.fail("A versão atual já está disponível localmente."))
+
+    assert installer.install(True)["status"] == "already_current"
+    assert config.path.read_bytes() == before
     assert config.settings()["previous_executable"] == "cloudflared"
+
+
+@pytest.mark.parametrize("selected_managed", [True, False])
+def test_uninstall_preserves_external_binary_and_tunnel_configuration(installed, selected_managed):
+    installer, config, _, _ = installed
+    external = config.root / "external" / "cloudflared.exe"
+    external.parent.mkdir()
+    external.write_bytes(b"external executable")
+    external.chmod(0o700)
+    config.configure_executable({"cloudflared_executable": str(external)})
+    managed = Path(installer.install(True, adopt=True)["executable"])
+    older = managed.parent.parent / "2026.10.6" / managed.name
+    older.parent.mkdir()
+    older.write_bytes(b"older managed release")
+    unrelated = older.parent / "custom.txt"
+    unrelated.write_text("retained", encoding="utf-8")
+    if not selected_managed:
+        installer.use_existing(True, external)
+
+    with pytest.raises(TunnelError) as raised:
+        installer.uninstall(False)
+    assert raised.value.code == "confirmation_required"
+    assert managed.is_file() and older.is_file()
+
+    assert installer.uninstall(True) == {"status": "uninstalled"}
+    assert installer.uninstall(True) == {"status": "uninstalled"}
+    settings = config.settings()
+    assert settings["cloudflared_executable"] == str(external)
+    assert settings["hostname"] == "gateway.example.com"
+    assert not any(settings.get(key) for key in ("install_directory", "managed_version", "managed_digest", "previous_executable",
+                                                  "previous_version", "previous_digest"))
+    assert not managed.exists() and not older.exists()
+    assert external.read_bytes() == b"external executable"
+    assert unrelated.read_text(encoding="utf-8") == "retained"
+
+
+def test_uninstall_restores_releases_when_saving_selection_fails(installed, monkeypatch):
+    installer, config, _, binary = installed
+    managed = Path(installer.install(True)["executable"])
+    before = config.path.read_bytes()
+    monkeypatch.setattr(config, "configure_executable", Mock(side_effect=OSError("write denied")))
+
+    with pytest.raises(TunnelError) as error:
+        installer.uninstall(True)
+
+    assert error.value.code == "uninstall_permission_denied"
+    assert managed.read_bytes() == binary
+    assert config.path.read_bytes() == before
+    assert not list((config.root / "tmp").iterdir())
+
+
+def test_uninstall_does_not_fall_back_to_managed_binary_from_path(installed, monkeypatch):
+    installer, config, _, _ = installed
+    managed = Path(installer.install(True)["executable"])
+    older = managed.parent.parent / "2026.10.6" / managed.name
+    older.parent.mkdir()
+    older.write_bytes(b"another managed release")
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.shutil.which", lambda executable: str(older))
+
+    installer.uninstall(True)
+
+    assert config.settings()["cloudflared_executable"] == "cloudflared"
+    assert not managed.exists() and not older.exists()
 
 
 def test_failed_config_commit_removes_only_new_version(installed, monkeypatch):

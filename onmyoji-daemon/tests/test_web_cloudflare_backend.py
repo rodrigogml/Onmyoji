@@ -796,6 +796,53 @@ def _executable(binary: Path, body: bytes) -> str:
     return "sha256:" + hashlib.sha256(body).hexdigest()
 
 
+def test_uninstall_managed_binary_offline_preserves_external_selection(tmp_path):
+    setup = web.CloudflareWebSetup(tmp_path)
+    managed = setup._install_directory() / "versions" / "2026.11.2" / ("cloudflared.exe" if web.os.name == "nt" else "cloudflared")
+    external = tmp_path / "external" / managed.name
+    _executable(managed, b"managed executable")
+    _executable(external, b"external executable")
+    setup.configuration.configure_executable({"cloudflared_executable": str(external)})
+
+    status = setup.perform("status", {})
+    assert status["managed_installed"] and not status["managed_uninstall_blocked"]
+    assert status["active_binary"] == str(external)
+    with pytest.raises(web.TunnelError) as error:
+        setup.perform("uninstall_binary", {"confirm": True, "path": str(external)})
+    assert error.value.code == "invalid_arguments"
+
+    assert setup.perform("uninstall_binary", {"confirm": True}) == {"status": "uninstalled"}
+    assert not setup.perform("status", {})["managed_installed"]
+    assert not managed.exists()
+    assert external.read_bytes() == b"external executable"
+
+
+@pytest.mark.parametrize("connector_running", [True, False])
+def test_uninstall_managed_binary_keeps_stopped_service_stopped(tmp_path, monkeypatch, connector_running):
+    setup = web.CloudflareWebSetup(tmp_path)
+    managed = setup._install_directory() / "versions" / "2026.11.2" / ("cloudflared.exe" if web.os.name == "nt" else "cloudflared")
+    _executable(managed, b"managed executable")
+    setup.configuration.configure_executable({"cloudflared_executable": str(managed)})
+
+    def call(method, payload=None):
+        if method == "status":
+            assert payload == {"service": "cloudflare-tunnel"}
+            return {"state": "stopped", "pid": None}
+        if method == "cloudflare-management.status":
+            return {"tunnels": [{"running": connector_running, "executable": str(managed)}]}
+        pytest.fail(f"unexpected RPC while removing a stopped service's executable: {method}")
+
+    monkeypatch.setattr(setup, "_call", call)
+    if connector_running:
+        with pytest.raises(web.TunnelError) as error:
+            setup.perform("uninstall_binary", {"confirm": True})
+        assert error.value.code == "executable_in_use"
+        assert managed.exists()
+    else:
+        assert setup.perform("uninstall_binary", {"confirm": True}) == {"status": "uninstalled"}
+        assert not managed.exists()
+
+
 def test_binary_inventory_combines_daemon_paths_and_managed_versions(tmp_path, monkeypatch):
     setup = web.CloudflareWebSetup(tmp_path)
     name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"

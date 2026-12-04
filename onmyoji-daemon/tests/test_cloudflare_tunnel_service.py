@@ -8,6 +8,7 @@ import socket
 import ssl
 import subprocess
 import sys
+from threading import Event
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from unittest.mock import Mock
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import TunnelError, TunnelService
+from onmyoji_daemon.cloudflare_tunnel.installer import managed_cloudflared_removal_lock
 from onmyoji_daemon.gateway.component.tls import server_context
 from onmyoji_daemon.mcp.credentials import CredentialError
 from onmyoji_daemon.rpc import call
@@ -87,6 +89,61 @@ def confirm_existing_origin(service, ca):
 
 def activate(service, ca):
     return service.rpc("cloudflare-tunnel.activate", {"gateway_url": "https://localhost:39390", "ca_file": str(ca)})
+
+
+@pytest.mark.parametrize("connector", ["integrated", "management"])
+def test_uninstall_refuses_running_managed_connector(service, connector, monkeypatch):
+    tunnel, _, _, ca = service
+    managed = cloudflared_bin_path(tunnel.root) / "versions" / "2026.11.2" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    managed.parent.mkdir(parents=True)
+    managed.write_bytes(b"managed executable")
+    managed.chmod(0o700)
+    external = tunnel.configuration.settings()["cloudflared_executable"]
+
+    if connector == "integrated":
+        tunnel.configuration.configure_executable({"cloudflared_executable": str(managed)})
+        confirm_existing_origin(tunnel, ca)
+        assert wait_operation(tunnel, activate(tunnel, ca))["state"] == "succeeded"
+        tunnel.configuration.configure_executable({"cloudflared_executable": external})
+        assert tunnel.status()["cloudflared_running_executable"] == str(managed)
+    else:
+        monkeypatch.setattr("onmyoji_daemon.supervisor.endpoint", lambda root: ("127.0.0.1", 12345, "token"))
+
+        def rpc_call(host, port, token, method, params, *, timeout):
+            assert method == "cloudflare-management.status"
+            return {"tunnels": [{"running": True, "executable": str(managed)}]}
+
+        monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.service.call", rpc_call)
+
+    operation = tunnel.rpc("cloudflare-tunnel.uninstall-cloudflared", {"confirm": True})
+    result = wait_operation(tunnel, operation)
+    assert result["state"] == "failed" and result["error_code"] == "executable_in_use"
+    assert managed.read_bytes() == b"managed executable"
+    assert tunnel.configuration.settings()["cloudflared_executable"] == external
+
+
+def test_managed_connector_waits_for_transient_removal_lock(service, monkeypatch):
+    tunnel, _, _, ca = service
+    managed = cloudflared_bin_path(tunnel.root) / "versions" / "2026.11.2" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    managed.parent.mkdir(parents=True)
+    managed.write_bytes(b"managed executable")
+    managed.chmod(0o700)
+    tunnel.configuration.configure_executable({"cloudflared_executable": str(managed)})
+    confirm_existing_origin(tunnel, ca)
+    attempted = Event()
+
+    def lock(root, *, timeout=0):
+        attempted.set()
+        return managed_cloudflared_removal_lock(root, timeout=timeout)
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.service.managed_cloudflared_removal_lock", lock)
+    with managed_cloudflared_removal_lock(tunnel.root):
+        operation = activate(tunnel, ca)
+        assert attempted.wait(2)
+        assert not FakeProcess.instances
+
+    assert wait_operation(tunnel, operation)["state"] == "succeeded"
+    assert tunnel.status()["cloudflared_running_executable"] == str(managed)
 
 
 def test_disabled_legacy_binary_keeps_administration_available(service):

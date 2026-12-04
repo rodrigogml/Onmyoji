@@ -24,7 +24,11 @@ from ..state_layout import cloudflare_tunnel_state_path, cloudflared_bin_path
 from ..supervisor import endpoint
 from .configuration import TunnelConfiguration, TunnelDefinition
 from .exception import TunnelError
-from .installer import CloudflaredInstaller, asset_name, probe_cloudflared, runtime_cloudflared_path, system_cloudflared_paths, windows_program_files
+from .installer import (
+    CloudflaredInstaller, asset_name, is_managed_cloudflared_path, managed_cloudflared_binaries,
+    managed_cloudflared_connector_in_use, managed_cloudflared_removal_lock, probe_cloudflared, runtime_cloudflared_path,
+    system_cloudflared_paths, windows_program_files,
+)
 from .installation_paths import ensure_cloudflared_outside_configs
 from .management.catalog import TUNNEL_REGISTRATION_FIELDS, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog, alias, cloudflare_keepass_entry_path, dns_name, field
 from .management.remote import ManagementCloudflareClient, zone_api_token
@@ -65,6 +69,7 @@ ACTIONS = {
     "inspect_binary": ("path", "version", "online"),
     "use_binary": ("path", "version", "confirm"),
     "install_binary": ("path", "version", "confirm"),
+    "uninstall_binary": ("confirm",),
     "configure": (*CONFIG_FIELDS, "revision", "confirm"),
     "diagnose": (),
     "diagnose_executable": (),
@@ -518,12 +523,19 @@ class CloudflareWebSetup:
                     pass
         previous = str(settings.get("previous_executable") or "")
         previous_path = _active_binary({"cloudflared_executable": previous}, self.root) if previous else ""
+        try:
+            managed_installed = bool(managed_cloudflared_binaries(self.root))
+        except (OSError, TunnelError):
+            managed_installed = False
         result = {
             "settings": _public_settings(settings), "configuration_issue": issue, "revision": _revision(settings),
             "vault_profiles": [_text(profile, 100) for profile in profiles], "default_entry_path": self._default_entry(),
             "account_entry_path_template": _text(self._keepass_entry_path("Conta", "{alias}"), 512),
             "zone_entry_path_template": _text(self._keepass_entry_path("Zona", "{domain}"), 512),
             "install_directory": str(directory), "inspection_path": "", "daemon_running": daemon_running,
+            "managed_installed": managed_installed,
+            "managed_uninstall_blocked": tunnel.get("running") is True and
+            is_managed_cloudflared_path(self.root, str(tunnel.get("cloudflared_running_executable") or binary)),
             "active_binary": binary, "active_binary_version": registered[0] if registered else "",
             "active_binary_source": binary_source, "active_binary_available": bool(binary), "previous_binary_available": bool(previous_path),
             "binary_candidates": self._binary_candidates(settings, binary, previous_path),
@@ -531,7 +543,11 @@ class CloudflareWebSetup:
             "gateway": gateway, "rollback_previews": self._rollback_previews(),
         }
         if include_management:
-            result["management"] = self._management_status(daemon_running)
+            management = result["management"] = self._management_status(daemon_running)
+            result["managed_uninstall_blocked"] |= any(
+                item.get("running") is True and is_managed_cloudflared_path(self.root, str(item.get("executable") or ""))
+                for item in management.get("tunnels", [])
+            )
         return result
 
     def _diagnose_executable(self) -> dict[str, Any]:
@@ -693,6 +709,28 @@ class CloudflareWebSetup:
                 return installer.install(True, params["install_directory"], params.get("adopt", False),
                                          version=params.get("version"))
         return self._started_operation(action, params)
+
+    def _uninstall_binary(self) -> dict[str, Any]:
+        """Remove localmente com o serviço parado ou delega ao serviço ativo.
+
+        executable_in_use indica uso por um conector do catálogo. Uma transição
+        do serviço impede a remoção local até que seu estado seja estável.
+        """
+        installer = CloudflaredInstaller(self.configuration)
+        with initial_installation_lock(self.root), managed_cloudflared_removal_lock(self.root):
+            try:
+                service = self._service("cloudflare-tunnel")
+            except TunnelError as error:
+                if error.code != "daemon_unavailable" or not isinstance(error.__cause__, FileNotFoundError):
+                    raise
+                return installer.uninstall(True)
+            if service.get("state") in {"stopped", "failed"} and not service.get("pid"):
+                if managed_cloudflared_connector_in_use(self.root, lambda: self._call("cloudflare-management.status")):
+                    raise TunnelError("executable_in_use", "Pare os conectores que usam a instalação gerenciada antes de desinstalar.")
+                return installer.uninstall(True)
+            if service.get("state") != "running":
+                raise TunnelError("executable_status_unavailable", "Aguarde o serviço Cloudflare estabilizar antes de desinstalar.")
+        return self._started_operation("uninstall-cloudflared", {"confirm": True})
 
     def _management_operation(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Preserva as falhas do serviço e reconhece respostas de Supervisores anteriores."""
@@ -1202,6 +1240,8 @@ class CloudflareWebSetup:
                 arguments["version"] = version
             _local_path(directory / "versions", allow_missing=True)
             return self._binary_operation("install-cloudflared", arguments)
+        if action == "uninstall_binary":
+            return self._uninstall_binary()
         if action == "rollback_binary":
             previous = self.configuration.settings().get("previous_executable")
             if not isinstance(previous, str) or not previous:

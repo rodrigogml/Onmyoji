@@ -36,7 +36,7 @@ function portalPublicationFragments(string $section, string $action): array
 
     return ['cloudflare-notice', ...match ($action) {
         'diagnose_executable' => ['cloudflare-executable-diagnostic'],
-        'inspect_binary', 'use_binary', 'install_binary', 'rollback_binary' => [
+        'inspect_binary', 'use_binary', 'install_binary', 'uninstall_binary', 'rollback_binary' => [
             'cloudflare-executable-current', 'cloudflare-executable-selection', 'cloudflare-executable-install',
         ],
         'save_account', 'delete_account', 'save_zone', 'delete_zone', 'import_gateway' => ['cloudflare-contas', 'cloudflare-tuneis'],

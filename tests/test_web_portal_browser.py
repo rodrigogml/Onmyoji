@@ -63,6 +63,7 @@ if action == 'status':
               'account_entry_path_template': account_entry_path, 'zone_entry_path_template': zone_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
               'active_binary_available': True, 'active_binary_source': 'managed', 'management': management,
+              'managed_installed': True, 'managed_uninstall_blocked': True,
               'tunnel': {'cloudflared_available': True, 'running': True, 'connected': True}, 'daemon_running': True}
 elif action == 'diagnose_executable':
     time.sleep(0.65)
@@ -420,6 +421,14 @@ PORTAL_CHECK = r"""
     await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=cloudflare&tab=executavel'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-run-executable-diagnostic')", 'A aba Executável não foi aberta.');
+    if (!await evaluate(`(() => {
+        const update = document.querySelector('#cloudflare-update-binary-trigger');
+        const uninstall = document.querySelector('#cloudflare-uninstall-binary-trigger');
+        return update?.textContent.trim() === 'Atualizar' && !update.disabled && uninstall?.disabled
+            && !document.querySelector('#cloudflare-install-binary-trigger');
+    })()`)) {
+        throw new Error('A instalação gerenciada deve oferecer atualização e bloquear a desinstalação com o conector em uso.');
+    }
     if (!await evaluate("typeof testRefreshTunnelHealth === 'function'")) {
         throw new Error('A consulta periódica de saúde dos túneis não foi agendada.');
     }
@@ -522,7 +531,7 @@ PORTAL_CHECK = r"""
     await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.9.1')", 'A versão anterior não foi selecionada.');
     if (binaryRequests.get('cloudflare:use_binary') !== 1) throw new Error('Confirmar a seleção precisa enviar uma única alteração.');
     await confirmBinaryChange('#cloudflare-install-binary', '#cloudflare-install-binary-confirmation', 'cloudflare:install_binary');
-    await waitFor(hasProgress('#cloudflare-executable-install [data-portal-form-loading]', 'Instalando cloudflared'), 'A instalação não informou progresso no próprio cartão.');
+    await waitFor(hasProgress('#cloudflare-executable-install [data-portal-form-loading]', 'Atualizando cloudflared'), 'A atualização não informou progresso no próprio cartão.');
     await waitFor(hasNotification('error', 'Não foi possível consultar a instalação de teste.'), 'A falha de consulta não apareceu na notificação.');
     await evaluate("document.querySelector('#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])').click()");
     await waitFor(hasProgress('#cloudflare-executable-install [data-portal-operation-progress]', 'Validando a instalação de teste'), 'O cartão não recebeu o progresso confirmado pelo daemon.');

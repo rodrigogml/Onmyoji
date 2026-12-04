@@ -1,6 +1,7 @@
 """Processos cloudflared externos supervisionados individualmente."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import os
 import threading
@@ -9,7 +10,7 @@ from typing import Any
 
 from ...mcp.credentials import KeePassCredentialResolver
 from ..exception import TunnelError
-from ..installer import runtime_cloudflared_path
+from ..installer import is_managed_cloudflared_path, managed_cloudflared_removal_lock, runtime_cloudflared_path
 from ..process import TunnelProcess
 from .catalog import CloudflareManagementCatalog
 from .remote import credential_client
@@ -56,9 +57,10 @@ class Connectors:
 
     def stop(self, tunnel: str) -> None:
         with self.lock:
-            item = self.workers.pop(tunnel, None)
-        if item and item.process is not None:
-            item.process.stop()
+            item = self.workers.get(tunnel)
+            if item and item.process is not None:
+                item.process.stop()
+            self.workers.pop(tunnel, None)
 
     def set_registered_ready(self, tunnel: str, identifier: str = "") -> None:
         with self.lock:
@@ -176,11 +178,16 @@ class Connectors:
                         or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
                     return
                 self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
-                process = TunnelProcess(executable, token)
-                process.start()
-                item.process = process
-                item.executable = executable
-                item.observed = {"running": True, "connected": False, "last_error": None, "executable": executable}
+                managed = is_managed_cloudflared_path(self.catalog.root, executable)
+                guard = managed_cloudflared_removal_lock(self.catalog.root) if managed else nullcontext()
+                with guard:
+                    if managed and executable_status(self.catalog)["cloudflared_resolved"] != executable:
+                        raise TunnelError("executable_changed", "A seleção do cloudflared mudou durante a partida do conector.")
+                    process = TunnelProcess(executable, token)
+                    process.start()
+                    item.process = process
+                    item.executable = executable
+                    item.observed = {"running": True, "connected": False, "last_error": None, "executable": executable}
         except Exception as error:
             if process is not None:
                 try:

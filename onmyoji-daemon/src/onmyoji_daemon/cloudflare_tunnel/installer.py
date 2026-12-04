@@ -1,6 +1,7 @@
 """Instala versões oficiais verificadas sem sobrescrever um executável anterior."""
 from __future__ import annotations
 
+from contextlib import contextmanager, ExitStack
 import hashlib
 from itertools import islice
 import json
@@ -12,9 +13,11 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from typing import Any, Callable
+import time
+from typing import Any, Callable, Iterator
 import urllib.request
 
+from ..rpc import RpcError
 from ..state_layout import cloudflared_bin_path
 from .configuration import TunnelConfiguration
 from .exception import TunnelError
@@ -22,6 +25,74 @@ from .installation_paths import ensure_cloudflared_outside_configs, managed_clou
 
 
 RELEASE_URL = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+
+
+@contextmanager
+def managed_cloudflared_removal_lock(root: Path, *, timeout: float = 0) -> Iterator[None]:
+    """Serializa a remoção com a partida dos conectores do catálogo."""
+    from ..setup_initial import InitialSetupError, initial_installation_lock
+
+    deadline = time.monotonic() + timeout
+    with ExitStack() as lock:
+        while True:
+            try:
+                lock.enter_context(initial_installation_lock(root, filename="cloudflared-removal.lock"))
+                break
+            except InitialSetupError as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TunnelError("executable_busy", "Outra operação com o executável está em andamento. Tente novamente.") from error
+                time.sleep(min(0.05, remaining))
+        yield
+
+
+def is_managed_cloudflared_path(root: Path, executable: str) -> bool:
+    """Reconhece referências às releases gerenciadas, inclusive caminhos ausentes."""
+    if not executable or not (path := Path(executable)).is_absolute():
+        return False
+    versions = cloudflared_bin_path(root) / "versions"
+    try:
+        names = ("cloudflared", "cloudflared.exe", asset_name())
+        return any(candidate.parent.parent == versions and re.fullmatch(r"v?\d{4}\.\d+\.\d+", candidate.parent.name)
+                   and candidate.name.casefold() in names for candidate in (path, path.resolve()))
+    except (OSError, RuntimeError, TunnelError):
+        return False
+
+
+def managed_cloudflared_binaries(root: Path) -> list[Path]:
+    """Enumera arquivos regulares nos diretórios das releases gerenciadas."""
+    versions = managed_cloudflared_directory(root) / "versions"
+    validate_managed_cloudflared_path(root, versions)
+    binaries = []
+    if not versions.is_dir():
+        return binaries
+    names = ("cloudflared", "cloudflared.exe", asset_name())
+    for folder in versions.iterdir():
+        if not re.fullmatch(r"v?\d{4}\.\d+\.\d+", folder.name):
+            continue
+        for name in names:
+            candidate = folder / name
+            try:
+                validate_managed_cloudflared_path(root, candidate)
+                if stat.S_ISREG(candidate.lstat().st_mode):
+                    binaries.append(candidate)
+            except (FileNotFoundError, TunnelError):
+                continue
+    return binaries
+
+
+def managed_cloudflared_connector_in_use(root: Path, call_status: Callable[[], Any]) -> bool:
+    """Consulta os conectores do catálogo antes de remover uma release gerenciada."""
+    try:
+        status = call_status()
+        if not isinstance(status, dict) or not isinstance(status.get("tunnels"), list):
+            raise ValueError("tunnels")
+        return any(item.get("running") is True and is_managed_cloudflared_path(root, str(item.get("executable") or ""))
+                   for item in status["tunnels"])
+    except (RpcError, TunnelError, OSError, TypeError, ValueError, AttributeError) as error:
+        if isinstance(error, RpcError) and error.code in {"service_not_registered", "service_unavailable"}:
+            return False
+        raise TunnelError("executable_status_unavailable", "Não foi possível verificar os conectores locais. Tente novamente.") from error
 
 
 def windows_program_files() -> tuple[Path, ...]:
@@ -223,6 +294,16 @@ class CloudflaredInstaller:
         size = asset.get("size")
         if type(size) is not int or not 0 < size <= 256 * 1024 * 1024:
             raise TunnelError("invalid_release", "O tamanho declarado do binário oficial é inválido.")
+        if (previous == str(destination) and managed == version and settings.get("managed_digest") == digest.lower()
+                and destination.is_file()):
+            try:
+                if destination.stat().st_size == size:
+                    with destination.open("rb") as stream:
+                        if "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() == digest.lower():
+                            return {"status": "already_current", "version": version, "digest": digest.lower(), "executable": previous,
+                                    "previous_executable": str(settings.get("previous_executable") or "")}
+            except OSError as error:
+                raise TunnelError("invalid_executable", f"Não foi possível verificar a versão instalada ({_system_error_detail(error)}).") from error
         try:
             base.mkdir(parents=True, exist_ok=True)
             if not os.access(base, os.W_OK):
@@ -285,6 +366,67 @@ class CloudflaredInstaller:
                 destination.unlink(missing_ok=True)
             raise
         return {"version": version, "digest": digest.lower(), "executable": str(destination), "previous_executable": before.get("previous_executable", "")}
+
+    def uninstall(self, confirm: bool) -> dict[str, str]:
+        """Remove releases gerenciadas e libera suas referências no arquivo de configuração.
+
+        confirmation_required exige confirmação explícita. uninstall_permission_denied
+        informa falhas de acesso. uninstall_recovery_required informa falhas ao
+        restaurar arquivos após uma remoção interrompida.
+        """
+        if confirm is not True:
+            raise TunnelError("confirmation_required", "Desinstalar cloudflared exige confirm=true.")
+        root = self.configuration.root
+        try:
+            binaries = managed_cloudflared_binaries(root)
+            settings = self.configuration.settings()
+            current = str(settings.get("cloudflared_executable") or "cloudflared")
+            previous = str(settings.get("previous_executable") or "")
+            changes = {}
+            if is_managed_cloudflared_path(root, current):
+                fallback = ""
+                if not is_managed_cloudflared_path(root, previous):
+                    fallback = runtime_cloudflared_path(previous, root=root) if previous else ""
+                    if is_managed_cloudflared_path(root, fallback):
+                        fallback = ""
+                changes.update(cloudflared_executable=fallback or "cloudflared", managed_version="", managed_digest="",
+                               previous_executable="", previous_version="", previous_digest="")
+            elif is_managed_cloudflared_path(root, previous):
+                changes.update(previous_executable="", previous_version="", previous_digest="")
+            if settings.get("install_directory"):
+                changes["install_directory"] = ""
+            self._remove_versions(binaries, changes)
+        except OSError as error:
+            raise TunnelError("uninstall_permission_denied", f"Não foi possível remover a instalação gerenciada ({_system_error_detail(error)}).") from error
+        return {"status": "uninstalled"}
+
+    def _remove_versions(self, binaries: list[Path], changes: dict[str, str]) -> None:
+        if not binaries:
+            if changes:
+                self.configuration.configure_executable(changes)
+            return
+        root = self.configuration.root
+        temporary_root = root / "tmp"
+        validate_managed_cloudflared_path(root, temporary_root)
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix="cloudflared-uninstall-", dir=temporary_root))
+        moved = []
+        try:
+            for binary in binaries:
+                validate_managed_cloudflared_path(root, binary)
+                staged = binary.replace(stage / (binary.parent.name + "-" + binary.name))
+                moved.append((binary, staged))
+            if changes:
+                self.configuration.configure_executable(changes)
+        except BaseException:
+            try:
+                for original, staged in reversed(moved):
+                    staged.replace(original)
+            except OSError as error:
+                raise TunnelError("uninstall_recovery_required", f"Não foi possível restaurar uma versão. Os arquivos restantes estão em {stage}.") from error
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+        shutil.rmtree(stage, ignore_errors=True)
 
     def use_existing(self, confirm: bool, path: str | Path, *, expected_version: str | None = None,
                      expected_digest: str | None = None, managed_directory: str | None = None) -> dict[str, str]:

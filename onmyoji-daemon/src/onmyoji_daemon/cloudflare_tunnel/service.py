@@ -1,6 +1,7 @@
 """Serviço administrativo e proprietário único do conector cloudflared."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import socket
@@ -10,11 +11,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..mcp.credentials import CredentialError, KeePassCredentialResolver
+from ..rpc import call
 from ..state_layout import cloudflare_tunnel_state_path, gateway_tls_path
 from .client import CloudflareClient, gateway_ingress, validated_ingress
 from .configuration import TunnelConfiguration, TunnelDefinition, validate_origin
 from .exception import TunnelError
-from .installer import CloudflaredInstaller, runtime_cloudflared_path
+from .installer import (
+    CloudflaredInstaller, is_managed_cloudflared_path, managed_cloudflared_connector_in_use,
+    managed_cloudflared_removal_lock, runtime_cloudflared_path,
+)
 from .operations import TunnelOperations
 from .process import TunnelProcess
 from .recovery import PublicationRecovery
@@ -152,6 +157,7 @@ class TunnelService:
         return {"configured": TunnelConfiguration.is_configured(settings), "provisioned": TunnelConfiguration.is_configured(settings) and bool(settings.get("tunnel_id")), "hostname": settings.get("hostname"),
                 "tunnel_id": settings.get("tunnel_id"), "cloudflared_executable": executable,
                 "cloudflared_available": bool(resolved), "cloudflared_resolved": resolved,
+                "cloudflared_running_executable": process.executable if process is not None and state["running"] else "",
                 "gateway_url": settings.get("gateway_url"), "ca_file": settings.get("ca_file"),
                 "ingress_ready": self._ingress_ready(settings) and runtime_matches, "activated": self.activated,
                 "managed_version": settings.get("managed_version"), "previous_executable": settings.get("previous_executable"),
@@ -188,23 +194,30 @@ class TunnelService:
                     return self.status()
             if self.closing.is_set():
                 return self.status()
-            with self.state_lock:
-                previous, self.process = self.process, None
-            if previous is not None:
-                previous.stop()
-            process = TunnelProcess(executable, token)
-            try:
-                process.start()
-            except Exception:
-                process.stop()
-                raise
-            with self.state_lock:
-                if self.closing.is_set():
+            managed = is_managed_cloudflared_path(self.root, executable)
+            guard = managed_cloudflared_removal_lock(self.root, timeout=5) if managed else nullcontext()
+            with guard:
+                if managed:
+                    current = str(self.configuration.settings().get("cloudflared_executable") or "cloudflared")
+                    if runtime_cloudflared_path(current, root=self.root) != executable:
+                        raise TunnelError("executable_missing", "A seleção do cloudflared mudou durante a partida do conector.")
+                with self.state_lock:
+                    previous, self.process = self.process, None
+                if previous is not None:
+                    previous.stop()
+                process = TunnelProcess(executable, token)
+                try:
+                    process.start()
+                except Exception:
                     process.stop()
-                else:
-                    self.process = process
-                    self.running_identity = self._identity(settings)
-                    self.last_error, self.error_code = None, None
+                    raise
+                with self.state_lock:
+                    if self.closing.is_set():
+                        process.stop()
+                    else:
+                        self.process = process
+                        self.running_identity = self._identity(settings)
+                        self.last_error, self.error_code = None, None
             return self.status()
 
     def _stop_connector(self) -> None:
@@ -302,26 +315,55 @@ class TunnelService:
 
     def _install(self, params: dict[str, Any], progress, rollback: bool = False, use_existing: bool = False) -> dict[str, Any]:
         installer = CloudflaredInstaller(self.configuration)
-        previous_executable = str(self.configuration.settings().get("cloudflared_executable") or "cloudflared")
-        if use_existing:
-            progress("validando e selecionando o executável cloudflared existente")
-            verification = {key: params[key] for key in ("expected_version", "expected_digest", "managed_directory") if key in params}
-            result = installer.use_existing(True, params.get("executable"), **verification)
-            try:
-                unchanged = Path(previous_executable).is_absolute() and Path(previous_executable).resolve() == Path(result["executable"])
-            except OSError:
-                unchanged = False
-            if unchanged:
-                return result
-        elif rollback:
-            result = installer.rollback(True)
-        else:
-            result = installer.install(True, params.get("install_directory"), params.get("adopt") is True, progress, params.get("version"))
+        with managed_cloudflared_removal_lock(self.root):
+            if use_existing:
+                previous_executable = str(self.configuration.settings().get("cloudflared_executable") or "cloudflared")
+                progress("validando e selecionando o executável cloudflared existente")
+                verification = {key: params[key] for key in ("expected_version", "expected_digest", "managed_directory") if key in params}
+                result = installer.use_existing(True, params.get("executable"), **verification)
+                try:
+                    unchanged = Path(previous_executable).is_absolute() and Path(previous_executable).resolve() == Path(result["executable"])
+                except OSError:
+                    unchanged = False
+                if unchanged:
+                    return result
+            elif rollback:
+                result = installer.rollback(True)
+            else:
+                result = installer.install(True, params.get("install_directory"), params.get("adopt") is True, progress, params.get("version"))
+                if result.get("status") == "already_current":
+                    return result
         if self.activated and not self.closing.is_set() and self._ingress_ready(self.configuration.settings()):
             progress("reiniciando conector com o executável selecionado")
             self._stop_connector()
             self._start_with_recovery()
         return result
+
+    def _managed_executable_in_use(self) -> bool:
+        from ..supervisor import endpoint
+
+        with self.state_lock:
+            process = self.process
+        if (process is not None and process.process is not None and process.process.poll() is None
+                and is_managed_cloudflared_path(self.root, process.executable)):
+            return True
+
+        def management_status():
+            try:
+                address = endpoint(self.root)
+            except FileNotFoundError:
+                return {"tunnels": []}
+            return call(*address, "cloudflare-management.status", {}, timeout=4)
+
+        return managed_cloudflared_connector_in_use(self.root, management_status)
+
+    def _uninstall(self, progress) -> dict[str, str]:
+        """Bloqueia a remoção com executable_in_use se um conector usa a instalação."""
+        with self.start_lock, managed_cloudflared_removal_lock(self.root):
+            if self._managed_executable_in_use():
+                raise TunnelError("executable_in_use", "Pare os conectores que usam a instalação gerenciada antes de desinstalar.")
+            progress("removendo as versões gerenciadas de cloudflared")
+            return CloudflaredInstaller(self.configuration).uninstall(True)
 
     def _start_with_recovery(self) -> dict[str, Any]:
         try:
@@ -329,7 +371,7 @@ class TunnelService:
         except TunnelError as error:
             with self.state_lock:
                 self.last_error, self.error_code = str(error), error.code
-            if error.code != "executable_missing":
+            if error.code not in {"executable_missing", "executable_busy"}:
                 self.failed.set()
                 self.stopped.set()
             raise
@@ -347,7 +389,8 @@ class TunnelService:
             return self.operations.status(str(params.get("operation_id", "")))
         if action == "inspect-publication":
             return self.operations.start(action, self._inspect_publication)
-        if action not in {"configure", "provision", "adopt-publication", "rollback-publication", "install-cloudflared", "update-cloudflared", "rollback-cloudflared", "use-cloudflared"}:
+        if action not in {"configure", "provision", "adopt-publication", "rollback-publication", "install-cloudflared", "update-cloudflared",
+                          "rollback-cloudflared", "use-cloudflared", "uninstall-cloudflared"}:
             raise TunnelError("unknown_method", "Operação Cloudflare Tunnel não suportada.")
         if params.get("confirm") is not True:
             raise TunnelError("confirmation_required", "A operação administrativa exige confirm=true.")
@@ -358,6 +401,10 @@ class TunnelService:
             return self.operations.start(action, self._provision)
         if action in {"adopt-publication", "rollback-publication"}:
             return self.operations.start(action, lambda progress: self._recover_publication(params, progress, action == "rollback-publication"))
+        if action == "uninstall-cloudflared":
+            if set(params) != {"confirm"}:
+                raise TunnelError("invalid_arguments", "A desinstalação usa somente a pasta gerenciada da instância.")
+            return self.operations.start(action, self._uninstall)
         return self.operations.start(action, lambda progress: self._install(params, progress, action == "rollback-cloudflared", action == "use-cloudflared"))
 
     def _monitor(self) -> None:
