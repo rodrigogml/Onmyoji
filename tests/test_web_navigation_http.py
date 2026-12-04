@@ -18,7 +18,7 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SECTIONS = (
-    "conversas", "visao-geral", "skills", "keepass", "mcp", "daemon", "telegram",
+    "conversas", "visao-geral", "skills", "tuneis", "keepass", "mcp", "daemon", "telegram",
     "mini-apps", "agendamentos", "python",
 )
 SETTINGS_SECTIONS = ("codex", "cloudflare", "git")

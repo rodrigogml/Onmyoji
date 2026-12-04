@@ -62,6 +62,7 @@ require __DIR__ . '/../src/portal.php';
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
+    'tuneis' => ['label' => 'Túneis', 'group' => 'Integrações', 'icon' => 'tunnel'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Integrações', 'icon' => 'vault'],
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
@@ -84,7 +85,8 @@ if (!is_string($section) || !isset($sections[$section])) {
     exit('Seção não encontrada.');
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
-$isPublicationSettings = in_array($section, ['cloudflare', 'mini-apps'], true);
+$isPublicationSettings = in_array($section, ['cloudflare', 'tuneis', 'mini-apps'], true);
+$publicationNamespace = $section === 'tuneis' ? 'cloudflare' : $section;
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
 $cloudflareTab = $_GET['tab'] ?? 'executavel';
 if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis'], true)) {
@@ -99,7 +101,7 @@ if ($keepassProfile !== '') {
     $returnToSection .= '&profile=' . rawurlencode($keepassProfile);
 }
 $portalResponse = null;
-$publicationSession = 'publication_results_' . $section;
+$publicationSession = 'publication_results_' . $publicationNamespace;
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
 if ($isPortalRequest && $method === 'GET') {
     $portalResponse = $backgroundUpdate
@@ -186,8 +188,8 @@ if ($method === 'POST' && $requestError === null) {
         } elseif ($section === 'keepass' && str_starts_with($action, 'keepass:')) {
             $operation = substr($action, strlen('keepass:'));
             $success = submitKeePass($root, $operation, $_POST);
-        } elseif ($isPublicationSettings && str_starts_with($action, $section . ':')) {
-            $operation = substr($action, strlen($section) + 1);
+        } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
+            $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
             $success = $outcome['text'];
         } elseif ($section === 'skills' && str_starts_with($action, 'skill:')
@@ -353,11 +355,12 @@ switch ($section) {
         }
         break;
     case 'cloudflare':
+    case 'tuneis':
     case 'mini-apps':
         $cloudflareState = [];
         try {
             if ($portalResponse === null || $portalResponse['fragments'] !== []) {
-                $cloudflareState = cloudflareCall($root, $instance, $section === 'cloudflare' ? 'status' : 'miniapps_status');
+                $cloudflareState = cloudflareCall($root, $instance, $section === 'mini-apps' ? 'miniapps_status' : 'status');
             }
         } catch (RuntimeException $error) {
             $cloudflareState['error'] = $error->getMessage();

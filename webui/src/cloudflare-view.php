@@ -8,23 +8,12 @@ $cloudflareTabs = [
     'tuneis' => ['label' => 'Túneis e rotas', 'icon' => 'globe', 'view' => 'cloudflare-routes.php'],
 ];
 $cloudflareTab ??= 'executavel';
-$cloudflareResults ??= [];
 $cloudflareFragments = isset($portalResponse) && !($portalResponse['navigation'] ?? false)
     ? $portalResponse['fragments']
     : null;
-$cloudflareRevision = $cloudflareState['revision'] ?? '';
-$cloudflareError = $cloudflareState['error'] ?? $cloudflareState['configuration_issue']['message'] ?? '';
 $cloudflareUrl = static fn (string $tab): string => $sectionUrl('cloudflare') . '&tab=' . rawurlencode($tab);
-$management = $cloudflareState['management'] ?? [];
-$catalogRevision = isset($management['revision']) ? (string) $management['revision'] : '';
-$daemonRunning = ($cloudflareState['daemon_running'] ?? false) === true;
+require __DIR__ . '/cloudflare-view-components.php';
 $vaultProfiles = $cloudflareState['vault_profiles'] ?? [];
-
-$cloudflareForm = static function (string $action, string $revision) use ($csrf, $escape): void { ?>
-    <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-    <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
-    <input type="hidden" name="action" value="cloudflare:<?= $escape($action) ?>">
-<?php };
 
 $cloudflareHostnameForm = static function (string $tab, string $revision, array $zones) use ($cloudflareUrl, $cloudflareForm, $escape): void { ?>
     <form class="cloudflare-action-form" id="cloudflare-hostname-form-<?= $escape($tab) ?>" method="post" action="<?= $escape($cloudflareUrl($tab)) ?>" data-portal-form>
@@ -57,36 +46,7 @@ $cloudflareDetails = static function (array $rows) use ($escape): void { ?>
     </dl>
 <?php };
 
-$cloudflareStateLabel = static fn (string $state): string => match ($state) {
-    'queued', 'pending' => 'Aguardando',
-    'running' => 'Em andamento',
-    'ok', 'ready', 'passed', 'success', 'succeeded', 'completed' => 'Concluído',
-    'failed', 'error' => 'Falhou',
-    'warning', 'warn' => 'Atenção',
-    'blocked', 'missing', 'unavailable' => 'Pendente',
-    'interrupted' => 'Interrompido',
-    'cancelled', 'canceled' => 'Cancelado',
-    default => $state,
-};
-
-$cloudflareOperations = static function (string $tab, array $actions) use (
-    $cloudflareResults, $cloudflareRevision, $cloudflareForm, $cloudflareUrl, $portalOperationProgress, $escape
-): void {
-    $pending = array_filter(
-        array_intersect_key($cloudflareResults, $actions),
-        static fn (array $result): bool => isset($result['operation_id']) && in_array($result['state'] ?? '', ['queued', 'running'], true),
-    );
-    ?>
-    <?php foreach (array_reverse($pending, true) as $action => $operation) : ?>
-        <?php $portalOperationProgress($operation, $actions[$action]); ?>
-        <form method="post" action="<?= $escape($cloudflareUrl($tab)) ?>" hidden data-portal-form data-portal-poll
-              data-portal-notification-key="cloudflare:<?= $escape($action) ?>">
-            <?php $cloudflareForm('operation_status', $cloudflareRevision); ?>
-            <input type="hidden" name="operation_id" value="<?= $escape($operation['operation_id']) ?>">
-        </form>
-    <?php endforeach; ?>
-<?php }; ?>
-
+?>
 <div class="cloudflare-tabs" data-portal-tabs>
     <div class="cloudflare-tablist" role="tablist" aria-label="Opções de Cloudflare">
         <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
@@ -103,8 +63,7 @@ $cloudflareOperations = static function (string $tab, array $actions) use (
     </div>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
         <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)
-                  && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))
-                  && ($tab !== 'tuneis' || !in_array('cloudflare-registered-tunnel-diagnostic', $cloudflareFragments, true))) { continue; } ?>
+                  && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))) { continue; } ?>
         <?php $isCurrentTab = $cloudflareTab === $tab; ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
              data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $isCurrentTab ? '' : ' hidden' ?>>

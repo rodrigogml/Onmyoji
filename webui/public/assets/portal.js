@@ -89,13 +89,13 @@ import { createUpdateProgress } from './update-progress.js';
 
     const tunnelHealthSelector = '[data-cloudflare-tunnel-live-status]';
     async function refreshTunnelHealth() {
-        const panel = document.getElementById('cloudflare-panel-tuneis');
-        const records = panel?.querySelector('#cloudflare-tuneis');
-        if (document.hidden || !panel || panel.hidden || panel.querySelector('dialog[open]')
+        const page = document.querySelector('#portal-view[data-portal-view="tuneis"]');
+        const records = page?.querySelector('#cloudflare-tunnels');
+        if (document.hidden || !page || page.hidden || page.querySelector('dialog[open]')
             || !records?.querySelector(tunnelHealthSelector)) return;
         try {
-            const reply = await fetchPortal('?section=cloudflare&tab=tuneis', { signal: AbortSignal.timeout(8000) });
-            if (!reply.ok || !reply.markup || !records.isConnected || panel.hidden || panel.querySelector('dialog[open]')) return;
+            const reply = await fetchPortal('?section=tuneis', { signal: AbortSignal.timeout(8000) });
+            if (!reply.ok || !reply.markup || !records.isConnected || page.hidden || page.querySelector('dialog[open]')) return;
             const next = new DOMParser().parseFromString(reply.markup, 'text/html');
             for (const current of records.querySelectorAll(tunnelHealthSelector)) {
                 const row = current.closest('tr[id]');

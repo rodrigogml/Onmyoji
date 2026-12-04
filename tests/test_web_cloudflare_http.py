@@ -240,6 +240,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
         port = listener.getsockname()[1]
     address = f"127.0.0.1:{port}"
     url = f"http://{address}/?section=cloudflare"
+    tunnel_url = f"http://{address}/?section=tuneis"
     environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
     browser, _ = new_browser()
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
@@ -261,7 +262,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 updated_page = response.read().decode("utf-8")
             assert f'"assets/cloudflare.js?v={sha256(updated_script).hexdigest()[:16]}"' in updated_page
 
-            assert page.index('href="?section=keepass"') < page.index('href="?section=mcp"')
+            assert page.index('href="?section=tuneis"') < page.index('href="?section=keepass"') < page.index('href="?section=mcp"')
             assert page.index('href="?section=mcp"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
             layout = CloudflareLayout(page)
@@ -270,15 +271,24 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 f"cloudflare-executable-{part}": f"cloudflare-executable-{part}"
                 for part in ("current", "selection", "install")
             }
-            assert layout.panel_fragments == executable_fragments | {"cloudflare-tunnels": "cloudflare-tunnels"}
-            assert {"cloudflare-accounts-title", "cloudflare-zones-title", "cloudflare-tunnels-title",
-                    "cloudflare-routes-title"}.issubset(layout.panel_titles)
+            assert layout.panel_fragments == executable_fragments
+            assert {"cloudflare-accounts-title", "cloudflare-zones-title", "cloudflare-routes-title"}.issubset(layout.panel_titles)
+            assert "cloudflare-tunnels-title" not in layout.panel_titles
+            assert 'value="cloudflare:register_tunnel"' not in page
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
             assert escape(str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin")) in page
             assert 'Importar publicação atual' not in page and 'value="cloudflare:import_gateway"' not in page
             parser = CsrfField()
             parser.feed(page)
             assert parser.token
+
+            with browser.open(tunnel_url, timeout=5) as response:
+                tunnel_page = response.read().decode("utf-8")
+            tunnel_layout = CloudflareLayout(tunnel_page)
+            assert tunnel_layout.page_header and tunnel_layout.panel_titles == {"cloudflare-tunnels-title"}
+            assert tunnel_layout.panel_fragments == {"cloudflare-tunnels": "cloudflare-tunnels"}
+            assert 'href="?section=tuneis" aria-current="page"' in tunnel_page
+            assert 'action="?section=tuneis"' in tunnel_page and 'value="cloudflare:register_tunnel"' in tunnel_page
 
             fields = {"action": "cloudflare:save_account", "revision": "3", "confirm": "1",
                       "alias": "principal", "account_id": "1" * 32,
@@ -508,7 +518,6 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             )}
             assert json.loads(accounts_path.read_text(encoding="utf-8")) == []
 
-            tunnel_url = url + "&tab=tuneis"
             tunnel = {"action": "cloudflare:register_tunnel", "revision": "9", "confirm": "1",
                       "hostname_label": "painel", "zone": "exemplo", "destination_type": "instance"}
             registration = {"revision": 9, "confirm": True, "hostname_label": "painel", "zone": "exemplo",
@@ -516,13 +525,16 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             unconfirmed = {key: value for key, value in tunnel.items() if key != "confirm"}
             previous_request = request_path.read_bytes()
             assert not post_json(tunnel_url, unconfirmed, expected_status=422)["ok"]
+            assert not post_json(url + "&tab=tuneis", tunnel, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, fields, expected_status=422)["ok"]
             assert request_path.read_bytes() == previous_request
             saved_tunnel = post_json(tunnel_url, tunnel | {
                 "destination_url": "https://origem.exemplo.test:8443", "hostname": "forjado.exemplo.test",
                 "account": "outra-conta", "enabled": "1",
             })
             assert saved_tunnel["ok"] and saved_tunnel["message"] == {"kind": "success", "text": "Túnel cadastrado."}
-            assert saved_tunnel["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert saved_tunnel["fragments"] == ["cloudflare-notice", "cloudflare-tunnels", "cloudflare-tunnel-editors"]
+            assert "cloudflare-tunnels-title" in CloudflareLayout(saved_tunnel["markup"]).panel_titles
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "register_tunnel", "data": registration,
             }
@@ -552,8 +564,9 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             diagnostic = post_json(tunnel_url, tunnel_ref | {"action": "cloudflare:test_registered_tunnel"})
             assert diagnostic["ok"] and diagnostic["message"]["kind"] == "pending"
             assert diagnostic["fragments"] == ["cloudflare-notice", "cloudflare-registered-tunnel-diagnostic"]
-            completed = post_json(tunnel_url, {"action": "cloudflare:operation_status", "operation_id": "c" * 32,
-                                               "revision": "a" * 64})
+            diagnostic_poll = {"action": "cloudflare:operation_status", "operation_id": "c" * 32, "revision": "a" * 64}
+            assert not post_json(url + "&tab=tuneis", diagnostic_poll, expected_status=422)["ok"]
+            completed = post_json(tunnel_url, diagnostic_poll)
             assert completed["ok"] and completed["fragments"] == diagnostic["fragments"]
             assert "O registro CNAME está apontando para outro túnel." in completed["markup"]
             assert 'value="cloudflare:repair_registered_tunnel"' in completed["markup"]
@@ -618,7 +631,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                      "last_error": tunnel_error, "restart_pending": True},
                 ]},
             }), encoding="utf-8")
-            with browser.open(url + "&tab=tuneis", timeout=5) as response:
+            with browser.open(tunnel_url, timeout=5) as response:
                 workspace = response.read().decode("utf-8").split("</main>", 1)[0]
             notices = PortalMessages()
             notices.feed(workspace)
@@ -629,11 +642,13 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 assert (kind, message) in notices.notifications
                 assert message not in "".join(notices.content)
 
-            for tab, tunnel_visible in [("executavel", False), ("tuneis", True)]:
-                with browser.open(url + "&tab=" + tab, timeout=5) as response:
+            for destination_url, tunnel_visible, catalog_visible in (
+                (url + "&tab=executavel", False, False), (url + "&tab=tuneis", False, True), (tunnel_url, True, True),
+            ):
+                with browser.open(destination_url, timeout=5) as response:
                     fallback = response.read().decode("utf-8").split("</main>", 1)[1]
                 assert config_error in fallback
                 assert (tunnel_error in fallback) == tunnel_visible
-                assert (catalog_error in fallback) == tunnel_visible
+                assert (catalog_error in fallback) == catalog_visible
         finally:
             server.terminate()

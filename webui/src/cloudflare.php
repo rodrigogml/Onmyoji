@@ -46,13 +46,19 @@ function submitCloudflare(string $root, string $section, string $action, array $
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
-        'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'save_tunnel', 'register_tunnel',
-        'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel', 'test_registered_tunnel', 'repair_registered_tunnel',
-        'diagnose_access', 'diagnose_route', 'list_tunnels', 'import_gateway',
-        'preview_route', 'apply_route', 'rollback_route', 'start_connector', 'stop_connector', 'restart_connector'];
+        'save_zone', 'test_zone_credentials', 'delete_zone', 'save_hostname', 'save_origin', 'diagnose_access', 'diagnose_route',
+        'list_tunnels', 'import_gateway', 'preview_route', 'apply_route', 'rollback_route'];
+    $tunnels = ['save_tunnel', 'register_tunnel', 'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel',
+        'test_registered_tunnel', 'repair_registered_tunnel', 'start_connector', 'stop_connector', 'restart_connector'];
     $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
         'rollback_publication'];
-    $allowed = $section === 'cloudflare' ? [...$binary, ...$catalog] : $integrated;
+    $allowed = match ($section) {
+        'cloudflare' => [...$binary, ...$catalog],
+        'tuneis' => $tunnels,
+        'mini-apps' => $integrated,
+        default => [],
+    };
+    $managementActions = [...$catalog, ...$tunnels];
     if ($action !== 'operation_status' && !in_array($action, $allowed, true)) {
         throw new RuntimeException('Operação indisponível nesta seção.');
     }
@@ -115,7 +121,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
                 continue;
             }
         }
-        if ($name === 'revision' && in_array($action, $catalog, true)) {
+        if ($name === 'revision' && in_array($action, $managementActions, true)) {
             if (!preg_match('/\A[0-9]{1,14}\z/', $value)) {
                 throw new RuntimeException('Atualize a aba antes de salvar a configuração.');
             }
@@ -173,10 +179,10 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $backendAction = $action;
     if ($action === 'operation_status') {
         $resultKey = $results['_operations'][$input['operation_id']] ?? null;
-        if ($resultKey === null) {
+        if (!in_array($resultKey, $allowed, true)) {
             throw new RuntimeException('Operação Cloudflare indisponível nesta sessão.');
         }
-        if (in_array($resultKey, $catalog, true)) {
+        if (in_array($resultKey, $managementActions, true)) {
             $backendAction = 'management_operation_status';
         }
     }

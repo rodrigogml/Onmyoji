@@ -349,6 +349,7 @@ PORTAL_CHECK = r"""
     const tunnelRegistrations = [];
     const tunnelActions = [];
     const tunnelPolls = [];
+    const tunnelPostSections = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
@@ -372,14 +373,17 @@ PORTAL_CHECK = r"""
         if (action === 'cloudflare:register_tunnel') {
             tunnelRegistrations.push(['revision', 'confirm', 'hostname_label', 'zone', 'destination_type', 'destination_url']
                 .map(name => fields.get(name)));
+            tunnelPostSections.push(new URL(request.url).search);
         }
         if (['cloudflare:update_tunnel', 'cloudflare:set_tunnel_active', 'cloudflare:test_registered_tunnel',
             'cloudflare:delete_registered_tunnel', 'cloudflare:repair_registered_tunnel'].includes(action)) {
             tunnelActions.push([action, ...['revision', 'alias', 'confirm', 'active', 'hostname_label', 'zone', 'destination_type', 'destination_url', 'repair_id']
                 .map(name => fields.get(name))]);
+            tunnelPostSections.push(new URL(request.url).search);
         }
         if (action === 'cloudflare:operation_status' && /^[2-7]{32}$/.test(fields.get('operation_id') ?? '')) {
             tunnelPolls.push(fields.get('operation_id'));
+            tunnelPostSections.push(new URL(request.url).search);
         }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
@@ -883,13 +887,55 @@ PORTAL_CHECK = r"""
     await waitFor(hasNotification('warning', 'Conta Cloudflare salva sem acesso validado.'), 'O resultado da confirmação explícita não distinguiu o acesso sem validação.');
 
     const tunnelError = hasNotification('error', 'O conector perdeu a conexão de teste.');
-    if (await evaluate(tunnelError)) throw new Error('Uma aba oculta apresentou o erro de túnel.');
+    if (await evaluate(tunnelError)) throw new Error('O cadastro de contas apresentou um erro de conector.');
     await click('#cloudflare-tab-tuneis');
-    await waitFor(tunnelError, 'A aba de túneis não apresentou seu aviso ao abrir.');
-    await evaluate(`[...document.querySelectorAll('#portal-notifications [data-portal-notification=error] p')]
-        .find(text => text.textContent.includes('O conector perdeu a conexão de teste.')).click()`);
-    await waitFor('!' + tunnelError, 'O clique no texto do aviso do túnel não o dispensou.');
-    await click('#cloudflare-tab-contas');
+    await waitFor("document.querySelector('#cloudflare-panel-tuneis:not([hidden]) #cloudflare-routes')",
+        'Cloudflare deixou de exibir as rotas na aba Túneis e rotas.');
+    if (await evaluate(`document.querySelector('#cloudflare-tunnels') || ${tunnelError}`)) {
+        throw new Error('Cloudflare ainda exibe o painel ou os avisos que foram movidos para Túneis.');
+    }
+    const tunnelsLink = '#settings-drawer nav[data-drawer-view=main] a[href="?section=tuneis"]';
+    const tunnelsPage = '#portal-view[data-portal-view=tuneis]';
+    const openTunnelsPage = async () => {
+        await evaluate(`(() => {
+            const drawer = document.querySelector('#settings-drawer');
+            if (drawer.inert) document.querySelector('[data-settings-toggle]').click();
+            if (drawer.dataset.settingsView === 'settings') drawer.querySelector('[data-settings-back]').click();
+            drawer.querySelector('a[href="?section=tuneis"]').click();
+        })()`);
+        await waitFor(`location.search === '?section=tuneis' && document.querySelector('${tunnelsPage} #cloudflare-tunnels')`,
+            'O menu principal não abriu a página de Túneis.');
+    };
+    const dismissTunnelError = async () => {
+        await waitFor(tunnelError, 'A página de Túneis não apresentou o aviso de conector.');
+        await evaluate(`[...document.querySelectorAll('#portal-notifications [data-portal-notification=error] p')]
+            .find(text => text.textContent.includes('O conector perdeu a conexão de teste.')).click()`);
+        await waitFor('!' + tunnelError, 'O clique no texto do aviso do túnel não o dispensou.');
+    };
+    const openCloudflareAccounts = async () => {
+        await evaluate(`(() => {
+            const drawer = document.querySelector('#settings-drawer');
+            if (drawer.inert) document.querySelector('[data-settings-toggle]').click();
+            if (drawer.dataset.settingsView === 'main') drawer.querySelector('[data-settings-next]').click();
+            drawer.querySelector('nav[data-drawer-view=settings] a[href="?section=cloudflare"]').click();
+        })()`);
+        await waitFor("document.querySelector('#portal-view[data-portal-view=cloudflare] #cloudflare-tab-contas')",
+            'A navegação de volta para Cloudflare não carregou as abas.');
+        await click('#cloudflare-tab-contas');
+    };
+    await openTunnelsPage();
+    if (!await evaluate(`(() => {
+        const link = document.querySelector(${JSON.stringify(tunnelsLink)});
+        const group = link.closest('.navigation-group');
+        return group.querySelector('p').textContent.trim() === 'Integrações'
+            && group.querySelector('li a') === link && link.textContent.trim() === 'Túneis'
+            && link.getAttribute('aria-current') === 'page' && link.querySelector('svg')
+            && document.querySelector('${tunnelsPage} h1')?.textContent.trim() === 'Túneis'
+            && !document.querySelector('${tunnelsPage} #cloudflare-routes')
+            && window.testPageInstance === 'portal';
+    })()`)) throw new Error('Túneis não aparece no início de Integrações ou a sua página trouxe painéis de Cloudflare.');
+    await dismissTunnelError();
+    await openCloudflareAccounts();
 
     await click('#cloudflare-include-account');
     await waitFor(`document.querySelector('${registrationDialog}[open]')`, 'O diálogo de inclusão não reabriu.');
@@ -1261,16 +1307,16 @@ PORTAL_CHECK = r"""
         throw new Error('A exclusão da zona não enviou a revisão e a confirmação esperadas.');
     }
 
-    await click('#cloudflare-tab-tuneis');
-    await click('#cloudflare-tab-contas');
+    await openTunnelsPage();
+    await openCloudflareAccounts();
     await click('#cloudflare-edit-account-equipe-nova');
     await waitFor(`document.querySelector('#cloudflare-edit-account-dialog-equipe-nova[open]')`, 'A conta que permaneceu não abriu para edição.');
-    await evaluate('history.back()');
-    await waitFor(`new URLSearchParams(location.search).get('tab') === 'tuneis'
+    await evaluate('history.go(-2)');
+    await waitFor(`location.search === '?section=tuneis'
+        && document.querySelector('${tunnelsPage} #cloudflare-tunnels')
         && !document.querySelector('#cloudflare-edit-account-dialog-equipe-nova[open]')`,
-        'Voltar pelo histórico deixou um diálogo da aba Contas aberto.');
-    await click('#cloudflare-tab-tuneis');
-    if (await evaluate(tunnelError)) throw new Error('A atualização dos fragmentos reapresentou o aviso de túnel dispensado.');
+        'Voltar pelo histórico não restaurou Túneis ou deixou aberto um diálogo de Contas.');
+    await dismissTunnelError();
     const legacyTunnelDialog = '#cloudflare-manage-tunnel-dialog-teste';
     await click('#cloudflare-manage-tunnel-teste');
     await waitFor(`document.querySelector('${legacyTunnelDialog}[open] form [name=action][value="cloudflare:save_tunnel"]')`,
@@ -1611,9 +1657,11 @@ PORTAL_CHECK = r"""
         ['cloudflare:repair_registered_tunnel', repairRevision, tunnelAlias, '1', null, null, null, null, null, repairToken],
         ['cloudflare:set_tunnel_active', deactivateRevision, tunnelAlias, '1', '0', null, null, null, null, null],
         ['cloudflare:delete_registered_tunnel', removeRevision, tunnelAlias, '1', null, null, null, null, null, null],
-    ]) || tunnelPolls.join() !== ['2', '3', '5', '5', '5', '5', '7', '4', '6'].map(digit => digit.repeat(32)).join()) {
-        throw new Error('As ações de túnel não enviaram confirmação, revisão e consultas da operação como esperado.');
+    ]) || tunnelPolls.join() !== ['2', '3', '5', '5', '5', '5', '7', '4', '6'].map(digit => digit.repeat(32)).join()
+        || tunnelPostSections.some(section => section !== '?section=tuneis')) {
+        throw new Error('As ações de túnel não enviaram confirmação, revisão e consultas da operação para a nova página.');
     }
+    if (await evaluate(tunnelError)) throw new Error('A atualização dos fragmentos reapresentou o aviso de túnel dispensado.');
 
     await evaluate(`const supports = CSS.supports.bind(CSS); CSS.supports = (...args) =>
         args[0] === 'field-sizing' ? false : supports(...args);
