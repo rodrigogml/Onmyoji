@@ -424,7 +424,12 @@ RESET_CHECK = r"""
             const exhausted = Boolean(window.exhausted) && !redeemed;
             const usage = {
                 status:'available', available_reset_credits:redeemed ? 2 : 3, ordinary_usage_allowed:!exhausted,
-                buckets:[{name:'Codex',plan:'Pro',windows:[{kind:'primary',used_percent:exhausted ? 100 : 25,duration_minutes:300,resets_at:1800000000}]}],
+                ordinary_usage_block_reason:exhausted ? 'workspace_owner_credits_depleted' : null,
+                buckets:[{name:'Codex',plan:'Team',windows:[
+                    {kind:'primary',used_percent:exhausted ? 100 : 25,duration_minutes:300,
+                        resets_at:Math.floor(Date.now() / 1000) + (exhausted ? -60 : 3600)},
+                    {kind:'secondary',used_percent:20,duration_minutes:10080,resets_at:1800000000},
+                ]}],
             };
             if (search === '') return Response.json(usage);
             if (search !== '?details=1') throw Error('Consulta inesperada.');
@@ -476,7 +481,9 @@ RESET_CHECK = r"""
     await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Não foi possível voltar à Visão geral.');
     await openSection('codex', 'settings');
     await waitFor("detailReads === 3 && document.querySelector('[data-codex-reset-use]:not([hidden]):enabled')"
-        + " && document.querySelector('[data-codex-reset-reason]').hidden", 'A janela esgotada não habilitou o cupom elegível.');
+        + " && document.querySelector('[data-codex-reset-reason]').hidden"
+        + " && document.querySelector('[data-codex-usage-status]').textContent.includes('Os créditos do workspace se esgotaram.')",
+    'A janela esgotada com renovação vencida deve habilitar o cupom e exibir o aviso de créditos.');
     await click('[data-codex-reset-use]:enabled');
     await waitFor(`document.querySelector('#codex-reset-confirmation').open
         && document.querySelector('[data-codex-reset-selection]').textContent === 'Cupom mensal'
@@ -494,7 +501,7 @@ RESET_CHECK = r"""
     })()`, 'A confirmação não enviou o único resgate ou não exibiu o andamento.');
     await evaluate('window.finishResetPost()');
     await waitFor(`!document.querySelector('#codex-reset-confirmation').open && resetPosts.length === 1 && detailReads === 4
-        && document.querySelectorAll('[data-codex-usage-stat]').length === 1
+        && document.querySelectorAll('[data-codex-usage-stat]').length === 2
         && document.querySelector('[data-codex-usage-stat]').textContent.includes('25%')
         && !document.querySelector('[data-codex-reset-list]').textContent.includes('Cupom mensal')
         && document.querySelector('[data-codex-reset-list] [data-codex-reset-title]').textContent === 'Cupom posterior'

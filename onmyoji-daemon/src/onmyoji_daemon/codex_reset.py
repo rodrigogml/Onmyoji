@@ -18,8 +18,10 @@ _CREDIT_STATUS = {
     "unknown": "Desconhecido",
 }
 _CREDIT_TYPE = {"codexRateLimits": "Renovação de franquia Codex", "unknown": "Desconhecido"}
-_NON_RATE_LIMIT_STATES = frozenset({
+_DEPLETED_CREDIT_STATES = frozenset({
     "workspace_owner_credits_depleted", "workspace_member_credits_depleted",
+})
+_WORKSPACE_USAGE_LIMIT_STATES = frozenset({
     "workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached",
 })
 
@@ -80,7 +82,7 @@ def reset_needed(limits: Any, *, now: float | None = None) -> tuple[bool, str]:
 
 
 def window_reset_needed(limits: Any, *, now: float | None = None) -> tuple[bool, str]:
-    """Exige uma janela ainda vigente com pelo menos 100% de consumo medido."""
+    """Aceita a janela que o Codex ainda reporta esgotada após o horário de renovação."""
     return _reset_needed(limits, now=now, require_window=True)
 
 
@@ -90,12 +92,14 @@ def _reset_needed(limits: Any, *, now: float | None, require_window: bool) -> tu
     if limits.get("ordinaryUsageAllowed") is True:
         return False, "O Codex ainda permite o uso incluído. Não há necessidade confirmada de renovar."
     buckets = _buckets(limits)
-    if any(bucket.get("spendControlReached") is True or
-           (isinstance(bucket.get("rateLimitReachedType"), str) and
-            bucket["rateLimitReachedType"] in _NON_RATE_LIMIT_STATES)
-           for bucket in buckets):
-        return False, "Há um bloqueio de gastos ou créditos que uma renovação de franquia pode não resolver."
-    if not require_window and any(bucket.get("rateLimitReachedType") == "rate_limit_reached" for bucket in buckets):
+    reached_types = {state for bucket in buckets if isinstance(state := bucket.get("rateLimitReachedType"), str)}
+    credits_depleted = not reached_types.isdisjoint(_DEPLETED_CREDIT_STATES)
+    block_reason = "Há um bloqueio de gastos ou créditos que uma renovação de franquia pode não resolver."
+    if (any(bucket.get("spendControlReached") is True for bucket in buckets)
+            or not reached_types.isdisjoint(_WORKSPACE_USAGE_LIMIT_STATES)
+            or (credits_depleted and not require_window)):
+        return False, block_reason
+    if not require_window and "rate_limit_reached" in reached_types:
         return True, "O Codex informou que o limite de franquia foi atingido."
     now = time.time() if now is None else now
     for bucket in buckets:
@@ -104,8 +108,14 @@ def _reset_needed(limits: Any, *, now: float | None, require_window: bool) -> tu
             if not isinstance(window, Mapping):
                 continue
             used, renewal = window.get("usedPercent"), window.get("resetsAt")
-            if type(used) in (int, float) and 100 <= used <= 1_000 and type(renewal) is int and renewal > now:
+            if type(used) not in (int, float) or not 100 <= used <= 1_000 or type(renewal) is not int:
+                continue
+            if require_window and renewal >= 0:
+                return True, "O Codex ainda informa uma janela com pelo menos 100% de consumo."
+            if not require_window and renewal > now:
                 return True, "Uma janela está 100% consumida e sua renovação normal ainda não ocorreu."
+    if credits_depleted:
+        return False, block_reason
     return False, "Não há esgotamento atual de franquia comprovado; nenhum cupom será preparado."
 
 

@@ -45,10 +45,11 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
             limit_reads.append(used)
             return {
                 "accountId": account_id,
-                "ordinaryUsageAllowed": used < 100,
+                "ordinaryUsageAllowed": False,
                 "rateLimits": {
-                    "primary": {"usedPercent": 20, "windowDurationMins": 300, "resetsAt": now + 3600},
-                    "secondary": {"usedPercent": used, "windowDurationMins": 10080, "resetsAt": now + 86400},
+                    "primary": {"usedPercent": used, "windowDurationMins": 300, "resetsAt": now - 60},
+                    "secondary": {"usedPercent": 20, "windowDurationMins": 10080, "resetsAt": now + 86400},
+                    "rateLimitReachedType": "workspace_owner_credits_depleted",
                 },
                 "rateLimitResetCredits": {
                     "availableCount": 1 if redeem_calls or not show_details else 2,
@@ -105,6 +106,8 @@ def test_panel_revalidates_an_exhausted_window_before_redeeming_the_confirmed_cr
         api.server.usage.invalidate()
         current = details()
         assert current["reset_window_exhausted"]
+        assert current["reset_block_reason"] is None
+        assert current["ordinary_usage_block_reason"] == "workspace_owner_credits_depleted"
         reference = current["reset_credits"][0]["ref"]
         assert request(browser, url, USAGE, {"credit": reference, "confirm": True})[0] == 403
         assert confirm(reference, confirmed=False)[0] == 400

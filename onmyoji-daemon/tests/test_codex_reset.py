@@ -81,12 +81,12 @@ def test_reset_needed_only_when_exhaustion_confirmed(limits, expected):
 
 
 def test_window_reset_requires_measurement_and_checks_all_current_buckets():
-    stale = {"usedPercent": 100, "resetsAt": NOW - 1}
+    below_limit = {"usedPercent": 99, "resetsAt": NOW - 1}
     current = {"usedPercent": 100.1, "resetsAt": NOW + 10}
     limits = {
         "rateLimits": {"primary": current},
         "rateLimitsByLimitId": {
-            "codex": {"primary": stale, "rateLimitReachedType": "rate_limit_reached"},
+            "codex": {"primary": below_limit, "rateLimitReachedType": "rate_limit_reached"},
             "other": {"primary": {"usedPercent": 99, "resetsAt": NOW + 10}},
         },
     }
@@ -98,6 +98,26 @@ def test_window_reset_requires_measurement_and_checks_all_current_buckets():
     limits["ordinaryUsageAllowed"] = False
     limits["rateLimitsByLimitId"]["codex"]["spendControlReached"] = True
     assert window_reset_needed(limits, now=NOW)[0] is False
+    limits["rateLimitsByLimitId"]["codex"]["spendControlReached"] = False
+    limits["rateLimitsByLimitId"]["codex"]["rateLimitReachedType"] = "workspace_owner_usage_limit_reached"
+    assert window_reset_needed(limits, now=NOW)[0] is False
+
+
+@pytest.mark.parametrize(("used", "renewal", "expected"), [
+    (99, NOW - 1, False),
+    (100, NOW - 1, True),
+    (100, NOW, True),
+    (100, NOW + 1, True),
+    (100, None, False),
+    (100, -1, False),
+])
+def test_web_window_at_limit_can_be_reset_with_depleted_credits(used, renewal, expected):
+    limits = {"ordinaryUsageAllowed": False, "rateLimits": {
+        "primary": {"usedPercent": used, "resetsAt": renewal},
+        "rateLimitReachedType": "workspace_member_credits_depleted",
+    }}
+    assert window_reset_needed(limits, now=NOW)[0] is expected
+    assert reset_needed(limits, now=NOW)[0] is False
 
 
 def test_malformed_state_and_opaque_identifier_in_title():
