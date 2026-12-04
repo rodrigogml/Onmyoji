@@ -710,6 +710,9 @@ PORTAL_CHECK = r"""
 
     await evaluate("document.querySelector('#cloudflare-tab-contas').click()");
     await waitFor("document.querySelector('#cloudflare-include-account')?.checkVisibility()", 'Contas e Zonas não mostrou a inclusão de conta.');
+    if (await evaluate("document.querySelector('#cloudflare-contas #cloudflare-hostnames')")) {
+        throw new Error('Contas e Zonas ainda mostra o painel Hostnames.');
+    }
     if (!await evaluate(`(() => {
         const link = document.querySelector('#cloudflare-contas a[href^="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"]');
         return link?.target === '_blank' && link.relList.contains('noopener') && link.relList.contains('noreferrer')
@@ -888,9 +891,22 @@ PORTAL_CHECK = r"""
 
     const tunnelError = hasNotification('error', 'O conector perdeu a conexão de teste.');
     if (await evaluate(tunnelError)) throw new Error('O cadastro de contas apresentou um erro de conector.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
     await click('#cloudflare-tab-tuneis');
-    await waitFor("document.querySelector('#cloudflare-panel-tuneis:not([hidden]) #cloudflare-routes')",
-        'Cloudflare deixou de exibir as rotas na aba Túneis e rotas.');
+    await waitFor("document.querySelector('#cloudflare-panel-tuneis:not([hidden]) #cloudflare-remote-tunnels')?.checkVisibility()",
+        'A aba Túneis e rotas não exibiu os túneis da Cloudflare.');
+    if (await evaluate("document.querySelector('#cloudflare-tuneis :is(#cloudflare-origins, #cloudflare-routes)')")) {
+        throw new Error('Túneis e rotas ainda mostra os painéis de origens ou rotas externas.');
+    }
+    if (!await evaluate(`(() => {
+        const panel = document.querySelector('#cloudflare-remote-tunnels');
+        const grid = document.querySelector('#cloudflare-tuneis').getBoundingClientRect();
+        const box = panel.getBoundingClientRect();
+        const style = getComputedStyle(panel);
+        return style.gridColumnStart === '1' && style.gridColumnEnd === '-1'
+            && Math.abs(box.left - grid.left) < 1 && Math.abs(box.right - grid.right) < 1;
+    })()`)) throw new Error('O painel de túneis da Cloudflare não ocupa toda a largura da aba em tela ampla.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     if (await evaluate(`document.querySelector('#cloudflare-tunnels') || ${tunnelError}`)) {
         throw new Error('Cloudflare ainda exibe o painel ou os avisos que foram movidos para Túneis.');
     }
@@ -931,7 +947,7 @@ PORTAL_CHECK = r"""
             && group.querySelector('li a') === link && link.textContent.trim() === 'Túneis'
             && link.getAttribute('aria-current') === 'page' && link.querySelector('svg')
             && document.querySelector('${tunnelsPage} h1')?.textContent.trim() === 'Túneis'
-            && !document.querySelector('${tunnelsPage} #cloudflare-routes')
+            && !document.querySelector('${tunnelsPage} #cloudflare-remote-tunnels')
             && window.testPageInstance === 'portal';
     })()`)) throw new Error('Túneis não aparece no início de Integrações ou a sua página trouxe painéis de Cloudflare.');
     await dismissTunnelError();

@@ -108,6 +108,10 @@ else:
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert any(account['alias'] == data['account'] for account in accounts)
         result = {'alias': data.get('alias', 'interno-exemplo-test'), 'saved': True}
+    elif action == 'list_tunnels':
+        assert data == {'account': 'principal'}
+        result = {'state': 'succeeded', 'result': {'account': data['account'],
+                  'tunnels': [{'name': 'Túnel remoto de teste', 'tunnel_id': '8' * 32, 'config_src': 'cloudflare'}]}}
     elif action == 'test_zone_credentials':
         assert data['revision'] == catalog_revision and 'confirm' not in data
         if data.get('credential_path_mode') == 'standard':
@@ -272,7 +276,8 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 for part in ("current", "selection", "install")
             }
             assert layout.panel_fragments == executable_fragments
-            assert {"cloudflare-accounts-title", "cloudflare-zones-title", "cloudflare-routes-title"}.issubset(layout.panel_titles)
+            assert {"cloudflare-accounts-title", "cloudflare-zones-title"}.issubset(layout.panel_titles)
+            assert layout.panel_titles.isdisjoint({"cloudflare-hostnames-title", "cloudflare-origins-title", "cloudflare-routes-title"})
             assert "cloudflare-tunnels-title" not in layout.panel_titles
             assert 'value="cloudflare:register_tunnel"' not in page
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
@@ -312,6 +317,20 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                     return json.load(response)
 
             account_url = url + "&tab=contas"
+            routes_url = url + "&tab=tuneis"
+            for target, action in (
+                (account_url, "save_hostname"),
+                (routes_url, "save_origin"),
+                (routes_url, "diagnose_route"),
+                (routes_url, "preview_route"),
+                (routes_url, "apply_route"),
+                (routes_url, "rollback_route"),
+            ):
+                rejected = post_json(target, {"action": "cloudflare:" + action, "revision": "3", "confirm": "1"}, expected_status=422)
+                assert not rejected["ok"] and rejected["fragments"] == []
+                assert rejected["message"]["text"] == "Operação indisponível nesta seção."
+                assert not request_path.exists()
+
             account = {key: fields[key] for key in ("alias", "account_id", "credential_profile", "credential_entry_path")}
             account["credential_path_mode"] = "custom"
             account["credential_mode"] = "provided"
@@ -356,6 +375,10 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "action": "save_account",
                 "data": {**account, "revision": 3, "confirm": True, "received_fixture_token": True, "received_session_key": True},
             }
+            remote = post_json(routes_url, {"action": "cloudflare:list_tunnels", "revision": "4", "account": "principal"})
+            assert remote["ok"] and remote["fragments"] == ["cloudflare-notice", "cloudflare-tuneis"]
+            assert "cloudflare-remote-tunnels-title" in CloudflareLayout(remote["markup"]).panel_titles
+            assert "Túnel remoto de teste" in remote["markup"]
             accounts_path = request_path.with_name("accounts.json")
             original_accounts = accounts_path.read_text(encoding="utf-8")
             rejected_fields = {"action": "cloudflare:save_account", **account, "revision": "4", "confirm": "1",

@@ -36,8 +36,6 @@ CONFIG_FIELDS = ("account_id", "zone_id", "hostname", "credential_profile", "cre
 CATALOG_FIELDS = {
     "save_account": ("alias", "account_id", "credential_profile", "credential_entry_path"),
     "save_zone": ("alias", "account", "zone_id", "domain", "credential_profile", "credential_entry_path", "credential_source"),
-    "save_hostname": ("hostname", "zone"),
-    "save_origin": ("alias", "url"),
     "save_tunnel": ("alias", "account", "name", "tunnel_id"),
 }
 ACCOUNT_REFERENCE_FIELDS = ("alias", "credential_profile", "credential_entry_path", "credential_path_mode")
@@ -55,11 +53,7 @@ REGISTERED_TUNNEL_ACTIONS = {
 MANAGEMENT_ACTIONS = {
     "diagnose_access": ("diagnose", ("account", "zone")),
     "list_tunnels": ("list-tunnels", ("account",)),
-    "diagnose_route": ("diagnose-route", ("hostname",)),
     "import_gateway": ("import-gateway", ("confirm",)),
-    "preview_route": ("preview-route", ("hostname", "tunnel", "origin", "route_action")),
-    "apply_route": ("apply-route", ("preview_id", "confirm")),
-    "rollback_route": ("rollback-route", ("preview_id", "confirm")),
     "start_connector": ("start-connector", ("tunnel", "confirm")),
     "stop_connector": ("stop-connector", ("tunnel", "confirm")),
     "restart_connector": ("restart-connector", ("tunnel", "confirm")),
@@ -95,7 +89,7 @@ ACTIONS = {
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
 CONFIRMED = frozenset(ACTIONS) - {"status", "miniapps_status", "inspect_binary", "diagnose", "diagnose_executable", "test_account_credentials", "test_zone_credentials", "validate_account_keepass",
-                                 "test_saved_account", "diagnose_access", "diagnose_route", "list_tunnels", "preview_route", "operation_status", "management_operation_status",
+                                 "test_saved_account", "diagnose_access", "list_tunnels", "operation_status", "management_operation_status",
                                  "test_registered_tunnel"}
 ID = re.compile(r"[a-f0-9]{32}")
 VERSION = re.compile(r"v?\d{4}\.\d+\.\d+")
@@ -715,8 +709,6 @@ class CloudflareWebSetup:
                 repair_id = payload.get("repair_id")
                 if not isinstance(repair_id, str) or not ID.fullmatch(repair_id):
                     raise TunnelError("invalid_repair", "Faça um novo diagnóstico e selecione uma correção disponível.")
-        if action == "preview_route" and "route_action" in params:
-            params["action"] = params.pop("route_action")
         try:
             if action != "management_operation_status":
                 self._service("cloudflare-management", start=True)

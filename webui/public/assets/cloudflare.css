@@ -328,7 +328,7 @@
     overflow-wrap: anywhere;
 }
 
-.cloudflare-help a, .cloudflare-text-link {
+.cloudflare-help a {
     color: var(--gold);
     text-decoration: underline;
     text-underline-offset: 0.15em;
@@ -370,12 +370,6 @@
     font-weight: 620;
     overflow-wrap: anywhere;
     cursor: pointer;
-}
-
-.cloudflare-record summary small {
-    margin-left: 0.3rem;
-    color: var(--muted);
-    font-weight: 500;
 }
 
 .cloudflare-confirmation {

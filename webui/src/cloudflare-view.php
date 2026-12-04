@@ -15,26 +15,6 @@ $cloudflareUrl = static fn (string $tab): string => $sectionUrl('cloudflare') . 
 require __DIR__ . '/cloudflare-view-components.php';
 $vaultProfiles = $cloudflareState['vault_profiles'] ?? [];
 
-$cloudflareHostnameForm = static function (string $tab, string $revision, array $zones) use ($cloudflareUrl, $cloudflareForm, $escape): void { ?>
-    <form class="cloudflare-action-form" id="cloudflare-hostname-form-<?= $escape($tab) ?>" method="post" action="<?= $escape($cloudflareUrl($tab)) ?>" data-portal-form>
-        <?php $cloudflareForm('save_hostname', $revision); ?>
-        <input type="hidden" name="confirm" value="1">
-        <div class="form-fields cloudflare-fields">
-            <label class="cloudflare-field"><span>Hostname</span><input name="hostname" placeholder="painel.exemplo.com.br" required maxlength="253" autocomplete="off" spellcheck="false"></label>
-            <label class="cloudflare-field">
-                <span>Zona</span>
-                <select name="zone" required>
-                    <option value="" selected disabled>Selecione uma zona</option>
-                    <?php foreach ($zones as $zone) : ?>
-                        <option value="<?= $escape($zone['alias']) ?>"><?= $escape($zone['domain']) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            </label>
-        </div>
-        <footer class="form-footer"><button class="primary-button" type="submit">Cadastrar hostname</button></footer>
-    </form>
-<?php };
-
 $cloudflareDetails = static function (array $rows) use ($escape): void { ?>
     <dl class="detail-list detail-list-plain">
         <?php foreach ($rows as $label => $value) : ?>

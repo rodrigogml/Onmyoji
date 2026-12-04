@@ -13,7 +13,7 @@ from ...mcp.credentials import KeePassCredentialResolver
 from ..configuration import TunnelDefinition, write_local_json
 from ..exception import TunnelError
 from .catalog import CloudflareManagementCatalog, alias, dns_name, field
-from .remote import FALLBACK, ManagementCloudflareClient, change_route, confirm_configuration, confirm_dns, credential_client, dns_snapshot, route_rule, rule_matches, signature, zone_api_token
+from .remote import FALLBACK, ManagementCloudflareClient, change_route, confirm_configuration, confirm_dns, credential_client, dns_snapshot, route_rule, signature, zone_api_token
 
 
 PREVIEW_LIFETIME = 900
@@ -150,21 +150,6 @@ class RouteOperations:
             raise TunnelError("origin_loop", "O hostname da própria publicação não pode ser usado como origem.")
         self.validate_origin(origin_url)
         return key, origin_url
-
-    def diagnose(self, hostname: str) -> dict[str, Any]:
-        """Confirma que as regras e o CNAME ainda correspondem à última publicação."""
-        state = self.catalog.read()
-        route = self.catalog.require(state, "routes", hostname)
-        definition, account, zone = self._resources(state, hostname, route["tunnel"])
-        tunnel_client, dns_client = self._clients(account, zone)
-        configuration, dns = self._inspect(definition, tunnel_client, dns_client)
-        expected = route_rule(hostname, route["origin_url"])
-        matching = [rule for rule in configuration["ingress"] if rule.get("hostname") == hostname]
-        if len(matching) != 1 or not rule_matches(expected, matching[0]):
-            raise TunnelError("ingress_drift", "O ingress remoto diverge da rota confirmada.")
-        if dns != {"id": route["dns_record_id"], "managed_marker": route["dns_marker"]}:
-            raise TunnelError("dns_drift", "O CNAME remoto diverge da rota confirmada.")
-        return route
 
     def apply(self, identifier: str, progress) -> dict[str, Any]:
         data = self._read(identifier)

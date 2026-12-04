@@ -611,22 +611,12 @@ def test_import_gateway_reuses_verified_zone_and_reserves_hostname_without_remot
     assert remote.calls == [("fake-dns-token", "GET", f"/zones/{ZONE}")] * 2
 
 
-def test_route_diagnosis_distinguishes_prepared_ingress_from_transport(configured, monkeypatch):
+def test_route_apply_distinguishes_confirmed_configuration_from_transport(configured):
     service, _remote = configured
-    probes = []
-
-    def check_http(url, label, *, public=False):
-        probes.append((url, public))
-        return {"label": label, "state": "error" if public else "ok", "detail": "resultado da sondagem"}
-
-    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.check_http", check_http)
     preview = operation(service, "preview-route", hostname=HOSTNAME, tunnel="painel", origin="painel-lan")
     result = operation(service, "apply-route", preview_id=preview["preview_id"], confirm=True)
     assert result["verification"] == {"ingress": "confirmed", "dns": "confirmed", "connector_connected": False,
                                       "origin": "pending", "public_https": "pending"}
-    diagnosis = operation(service, "diagnose-route", hostname=HOSTNAME)
-    assert [check["state"] for check in diagnosis["checks"]] == ["ok", "pending", "ok", "error"]
-    assert probes == [("http://192.168.10.20:8080", False), ("https://painel.example.com", True)]
 
 
 def test_supervisor_starts_management_with_private_activation_and_no_gateway(tmp_path):

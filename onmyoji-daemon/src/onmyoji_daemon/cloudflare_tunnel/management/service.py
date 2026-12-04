@@ -13,7 +13,6 @@ from ..exception import TunnelError
 from ..operations import TunnelOperations
 from .catalog import CF_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
 from .connectors import Connectors, executable_status
-from .health import check_http
 from .registered import RegisteredTunnels
 from .remote import ManagementCloudflareClient, credential_client, zone_api_token
 from .routes import RouteOperations, provision_tunnel
@@ -21,7 +20,6 @@ from .routes import RouteOperations, provision_tunnel
 
 ACTIONS = {
     "status": set(), "activate": {"administrative_ports"}, "diagnose": {"account", "zone"},
-    "diagnose-route": {"hostname"},
     "import-gateway": {"confirm"},
     "list-tunnels": {"account"}, "operations.status": {"operation_id"},
     "preview-route": {"action", "hostname", "tunnel", "origin"},
@@ -173,23 +171,6 @@ class CloudflareManagementService:
         if port in self.administrative_ports:
             raise TunnelError("invalid_origin", "A porta escolhida pertence aos serviços privados da instância.")
 
-    def _diagnose_route(self, hostname, progress):
-        route = self.catalog.require(self.catalog.read(), "routes", hostname)
-        progress("verificando ingress, DNS e conector local")
-        try:
-            self.routes.diagnose(hostname)
-            checks = [{"state": "ok", "label": "Rota Cloudflare", "detail": "Ingress e CNAME correspondem à publicação confirmada."}]
-        except TunnelError as error:
-            checks = [{"state": "error", "label": "Rota Cloudflare", "detail": str(error), "error_code": error.code}]
-        connector = self.connectors.status(route["tunnel"])
-        checks.append({"state": "ok" if connector["connected"] else "pending", "label": "Conector local",
-                       "detail": "Conector conectado à Cloudflare." if connector["connected"] else "A conexão do conector local ainda não foi confirmada."})
-        self._assert_origin(route["origin_url"])
-        progress("sondando a origem autorizada e o endereço HTTPS público")
-        checks.append(check_http(route["origin_url"], "Origem HTTP(S)"))
-        checks.append(check_http("https://" + hostname, "HTTPS público", public=True))
-        return {"hostname": hostname, "checks": checks}
-
     def _apply_route(self, identifier, progress):
         result = self.routes.apply(identifier, progress)
         if result["action"] == "publish":
@@ -204,13 +185,11 @@ class CloudflareManagementService:
         action = method.removeprefix("cloudflare-management.")
         if not isinstance(params, dict):
             raise TunnelError("invalid_arguments", "Parâmetros inválidos para a gestão Cloudflare.")
-        if action.startswith("save-"):
+        if action in {"save-account", "save-zone", "save-hostname", "save-tunnel"}:
             kind = action.removeprefix("save-")
             with self.lock:
                 if self.operations.busy:
                     raise TunnelError("operation_in_progress", "Aguarde a operação Cloudflare atual para salvar o cadastro.")
-                if kind == "origin":
-                    self._assert_origin(field(params, "url", 2048))
                 return self.catalog.save(kind, params)
         if action not in ACTIONS or set(params) - ACTIONS[action]:
             raise TunnelError("invalid_arguments", "Ação ou parâmetros inválidos para a gestão Cloudflare.")
@@ -232,9 +211,6 @@ class CloudflareManagementService:
         with self.lock:
             if action == "diagnose":
                 return self.operations.start(action, lambda progress: self._diagnose(params, progress))
-            if action == "diagnose-route":
-                hostname = dns_name(field(params, "hostname", 254))
-                return self.operations.start(action, lambda progress: self._diagnose_route(hostname, progress))
             if action == "list-tunnels":
                 return self.operations.start(action, lambda progress: self._list_tunnels(params, progress))
             if action == "import-gateway":

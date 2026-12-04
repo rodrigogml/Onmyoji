@@ -5,10 +5,6 @@ declare(strict_types=1);
 $accounts = $management['accounts'] ?? [];
 $accountsByAlias = array_column($accounts, null, 'alias');
 $zones = $management['zones'] ?? [];
-$hostnames = $management['hostnames'] ?? [];
-$routesByHostname = array_column($management['routes'] ?? [], null, 'hostname');
-$zonesByAlias = array_column($zones, null, 'alias');
-$gatewayHostname = $management['gateway']['hostname'] ?? $cloudflareState['settings']['hostname'] ?? '';
 $accountsUrl = $cloudflareUrl('contas');
 $accessChecks = $cloudflareResults['diagnose_access']['result']['checks'] ?? [];
 $canIncludeAccount = $catalogRevision !== '' && $vaultProfiles !== [];
@@ -403,47 +399,6 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
         </footer>
     </dialog>
 <?php endforeach; ?>
-
-<?php $renderContentPanel('cloudflare-hostnames', 'layers', 'Hostnames', static function () use (
-    $hostnames, $gatewayHostname, $routesByHostname, $zonesByAlias, $sectionUrl, $zones,
-    $cloudflareHostnameForm, $catalogRevision, $escape
-): void { ?>
-    <?php if ($hostnames !== [] || $gatewayHostname !== '') : ?>
-        <dl class="detail-list detail-list-plain">
-            <?php foreach ($hostnames as $item) : ?>
-                <?php
-                $hostname = $item['hostname'];
-                $route = $routesByHostname[$hostname] ?? null;
-                $miniApps = $hostname === $gatewayHostname;
-                ?>
-                <div class="detail-row">
-                    <dt><?= $escape($hostname) ?></dt>
-                    <dd>
-                        <?= $escape($zonesByAlias[$item['zone']]['domain'] ?? $item['zone']) ?> ·
-                        <?php if ($miniApps) : ?>
-                            Reservado · <a class="cloudflare-text-link" href="<?= $escape($sectionUrl('mini-apps')) ?>">Mini Apps</a>
-                        <?php elseif ($route !== null) : ?>
-                            <?= !empty($route['dns_record_id']) ? 'Publicado' : 'Reservado' ?> · <?= $escape($route['tunnel']) ?>
-                        <?php else : ?>
-                            Disponível
-                        <?php endif; ?>
-                    </dd>
-                </div>
-            <?php endforeach; ?>
-            <?php if ($gatewayHostname !== '' && !in_array($gatewayHostname, array_column($hostnames, 'hostname'), true)) : ?>
-                <div class="detail-row">
-                    <dt><?= $escape($gatewayHostname) ?></dt>
-                    <dd>Reservado · <a class="cloudflare-text-link" href="<?= $escape($sectionUrl('mini-apps')) ?>">Mini Apps</a></dd>
-                </div>
-            <?php endif; ?>
-        </dl>
-    <?php endif; ?>
-    <?php if ($zones === []) : ?>
-        <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma zona para adicionar um hostname.</p></div>
-    <?php else : ?>
-        <?php $cloudflareHostnameForm('contas', $catalogRevision, $zones); ?>
-    <?php endif; ?>
-<?php }, classes: 'cloudflare-panel'); ?>
 
 <?php if ($accessChecks !== []) : ?>
     <?php $renderContentPanel('cloudflare-access', 'check', 'Último teste de acesso', static function () use (
