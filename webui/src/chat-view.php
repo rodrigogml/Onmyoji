@@ -132,7 +132,7 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
 <?php };
 
 if ($chatLive ?? false) : ?>
-<div class="chat-app" data-chat data-chat-live data-chat-agent="<?= $escape($brandName) ?>" data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="messages">
+<div class="chat-app" data-chat data-chat-live data-chat-agent="<?= $escape($brandName) ?>" data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="<?= $chatStartsInList ? 'threads' : 'messages' ?>"<?= $chatStartsInList ? ' data-chat-landing' : '' ?>>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
@@ -504,7 +504,7 @@ $renderFileCard = static function (array $file, bool $disclosure = false) use ($
 
 $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" width="34" height="34"><?php };
 ?>
-<div class="chat-app" data-chat data-chat-agent="<?= $escape($brandName) ?>" data-chat-panel="messages" data-chat-has-conversation>
+<div class="chat-app" data-chat data-chat-agent="<?= $escape($brandName) ?>" data-chat-panel="<?= $chatStartsInList ? 'threads' : 'messages' ?>"<?= $chatStartsInList ? ' data-chat-landing' : ' data-chat-has-conversation' ?>>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">
@@ -520,7 +520,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                     <ul data-chat-group-list>
                         <?php if ($group !== 'archived') : ?>
                             <?php foreach ($threads as $id => $thread) : ?>
-                                <?php if ($thread['pinned'] === ($group === 'pinned')) $renderThread($id, $thread, $id === $initialThread); ?>
+                                <?php if ($thread['pinned'] === ($group === 'pinned')) $renderThread($id, $thread, !$chatStartsInList && $id === $initialThread); ?>
                             <?php endforeach; ?>
                         <?php endif; ?>
                     </ul>
@@ -534,7 +534,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         <header class="chat-pane-header chat-conversation-header">
             <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
             <div class="chat-conversation-title">
-                <h1 id="chat-current-title" data-chat-title><?= $escape($threads[$initialThread]['title']) ?></h1>
+                <h1 id="chat-current-title" data-chat-title><?= $escape($chatStartsInList ? 'Conversas' : $threads[$initialThread]['title']) ?></h1>
             </div>
             <div class="chat-header-actions">
                 <span class="chat-preview-badge">Protótipo</span>
@@ -544,7 +544,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
 
         <div class="chat-timeline" data-chat-timeline tabindex="0" role="region" aria-label="Histórico de mensagens">
             <?php foreach ($threads as $id => $thread) : ?>
-                <div class="chat-history" data-chat-history="<?= $escape($id) ?>"<?= $id === $initialThread ? '' : ' hidden' ?>>
+                <div class="chat-history" data-chat-history="<?= $escape($id) ?>"<?= !$chatStartsInList && $id === $initialThread ? '' : ' hidden' ?>>
                     <div class="chat-date"><span><?= ($thread['yesterday'] ?? false) ? 'Ontem' : 'Hoje' ?></span></div>
                     <article class="chat-message chat-message-user">
                         <span class="chat-message-avatar" aria-hidden="true">V</span>
@@ -603,12 +603,12 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
 
     <section class="chat-details" id="chat-details" aria-labelledby="chat-files-title" data-chat-region="files" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
-            <h2 id="chat-files-title"><span data-chat-files-title>Arquivos</span> <span class="chat-file-count" data-chat-file-count><?= count($threads[$initialThread]['files']) ?></span></h2>
+            <h2 id="chat-files-title"><span data-chat-files-title>Arquivos</span> <span class="chat-file-count" data-chat-file-count><?= $chatStartsInList ? 0 : count($threads[$initialThread]['files']) ?></span></h2>
             <button class="chat-icon-button" type="button" data-chat-close-files aria-label="Fechar arquivos" title="Fechar arquivos"><?= $chatIcon('close') ?></button>
         </div>
         <div class="chat-details-scroll">
             <?php foreach ($threads as $id => $thread) : ?>
-                <div data-chat-files="<?= $escape($id) ?>"<?= $id === $initialThread ? '' : ' hidden' ?>>
+                <div data-chat-files="<?= $escape($id) ?>"<?= !$chatStartsInList && $id === $initialThread ? '' : ' hidden' ?>>
                     <div class="chat-files-list">
                         <?php foreach ($thread['files'] as $file) : ?>
                             <?php if (isset($file['preview'])) : ?>

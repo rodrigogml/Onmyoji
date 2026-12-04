@@ -85,6 +85,7 @@ if (!is_string($section) || !isset($sections[$section])) {
     exit('Seção não encontrada.');
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
+$chatStartsInList = $section === 'conversas' && !isset($_GET['section']);
 $isPublicationSettings = in_array($section, ['cloudflare', 'tuneis', 'mini-apps'], true);
 $publicationNamespace = $section === 'tuneis' ? 'cloudflare' : $section;
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';

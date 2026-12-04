@@ -217,7 +217,20 @@ DRAWER_CHECK = r"""
     await waitFor(`${select(`${selectedRow}:enabled`)} && ${select('[data-settings-toggle]:enabled')}`,
         'A lista inicial não carregou.');
     await click(selectedRow);
-    await waitFor(activeTitle, 'A conversa escolhida não abriu no desktop.');
+    const chosenHistory = `${activeTitle}
+        && ${select('[data-chat-live-history] [data-chat-message-text]')}?.textContent === 'Histórico da conversa escolhida'`;
+    await waitFor(chosenHistory, 'A conversa escolhida não abriu seu histórico no desktop.');
+
+    await command('Page.navigate', {url: base + '/'});
+    await waitFor(`!location.search && ${select(`${selectedRow}:enabled`)}
+        && ${select('[data-chat-live-catalogue]:not([aria-busy=true])')}
+        && !${select('[data-chat-has-conversation], [data-chat-thread][aria-current], [data-chat-live-history] [data-chat-message-text]')}`,
+        'A raiz deve mostrar o catálogo sem abrir a conversa usada anteriormente.');
+    await click(selectedRow);
+    await waitFor(chosenHistory, 'Selecionar uma conversa na raiz deve abrir seu histórico.');
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(chosenHistory, 'A rota explícita deve restaurar a conversa escolhida.');
+
     await openDrawer();
     await waitFor(showsMain, 'O logotipo precisa abrir o menu com o nome do Shikigami.');
     await evaluate(`window.initialDrawer = ${drawer}; window.initialDestination = location.href`);
@@ -235,7 +248,7 @@ DRAWER_CHECK = r"""
         return ${drawer} === window.initialDrawer && location.href === window.initialDestination
             && document.activeElement === ${select(back)} && !${footer}.getClientRects().length
             && ${settingsMenu}.querySelector('.navigation-group p').textContent.trim() === 'Geral'
-            && sections.join(',') === 'codex,cloudflare,git';
+            && sections.join(',') === 'keepass,codex,cloudflare,git';
     })()`)) throw Error('O menu de configurações precisa abrir Geral, focalizar Voltar e usar o mesmo painel.');
     await click(back);
     await waitFor(`(${showsMain}) && document.activeElement === ${select(next)}`, 'Voltar precisa devolver o foco à engrenagem.');
@@ -544,6 +557,11 @@ def test_drawer_opens_mobile_catalogue_and_preserves_desktop_selection(tmp_path:
     browser, cookies = new_browser()
     with closing(gateway.database):
         chosen = gateway.store.web_create(owner, "Conversa escolhida")
+        address = "web:" + chosen["id"]
+        gateway.store.web_submit(owner, chosen["id"], uuid4().hex, "Histórico da conversa escolhida")
+        inbox = gateway.store.next_input(address, 0)["id"]
+        execution = gateway.store.reserve(address, 0, inbox, 30)
+        gateway.store.save_terminal_output(execution, "completed", "Resposta registrada", "item", "text", False)
         gateway.store.web_create(owner, "Conversa recente")
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)

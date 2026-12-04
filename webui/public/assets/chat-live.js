@@ -1089,18 +1089,18 @@ export function initializeChat(chat) {
     async function restoreThread(requestNumber) {
         const key = selectionKey();
         const selectedId = readStorage(key);
-        const drafting = () => readStorage(key) === closedSelection || newDraft.sending || newDraft.draft
-            || newDraft.attachmentDraft.length || attachments.recorder.active(newDraft);
-        if (drafting()) return;
+        const keepUnselected = () => chat.hasAttribute('data-chat-landing') || readStorage(key) === closedSelection
+            || newDraft.sending || newDraft.draft || newDraft.attachmentDraft.length || attachments.recorder.active(newDraft);
+        if (keepUnselected()) return;
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
             try {
                 const page = await request(`${conversationEndpoint(selectedId)}/messages?limit=${historyPageSize}`);
-                if (active || requestNumber !== catalogueRequest || drafting()) return;
+                if (active || requestNumber !== catalogueRequest || keepUnselected()) return;
                 selected = register(page.conversation);
                 selected.prefetched = page;
             } catch (error) {
-                if (active || requestNumber !== catalogueRequest || drafting()) return;
+                if (active || requestNumber !== catalogueRequest || keepUnselected()) return;
                 if (error.status !== 404) {
                     selectionFailure = connectionMessage(error);
                     return;
@@ -1798,6 +1798,10 @@ export function initializeChat(chat) {
         event.preventDefault();
         if ((desktopFilesOpen && chat.clientWidth <= 1060) || chat.dataset.chatPanel === 'files') setFilesOpen(false);
         else openDraft();
+    });
+    chat.addEventListener('portal:chat-landing', () => {
+        closeConversationMenu();
+        clearSelection();
     });
     catalogue.addEventListener('click', (event) => {
         const pin = event.target.closest('[data-chat-live-pin]');

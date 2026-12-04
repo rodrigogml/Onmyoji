@@ -103,9 +103,11 @@ def test_panel_opens_conversations_at_root_after_login_and_on_browser_back(panel
     create_admin(php, root)
     script = r"""
     const conversations = `location.pathname === '/' && !location.search
-        && document.querySelector('#portal-view[data-portal-view=conversas]:not([hidden])')
+        && document.querySelector('#portal-view[data-portal-view=conversas][data-portal-chat-started]:not([hidden])')
         && document.querySelector('.conversations-link[aria-current=page]')
-        && document.querySelector('[data-chat-conversation-menu]:enabled')`;
+        && document.querySelectorAll('[data-chat-thread]').length > 0
+        && !document.querySelector('[data-chat-has-conversation], [data-chat-thread][aria-current], [data-chat-history]:not([hidden])')
+        && document.querySelector('[data-chat-conversation-menu]:disabled')`;
     const overview = `location.search === '?section=visao-geral'
         && document.querySelector('#portal-view[data-portal-view=visao-geral]:not([hidden])')
         && document.querySelector('.section-link[href="?section=visao-geral"][aria-current=page]')`;
@@ -120,7 +122,7 @@ def test_panel_opens_conversations_at_root_after_login_and_on_browser_back(panel
         form.elements.password.value = password;
         form.requestSubmit();
     })()`);
-    await waitFor(conversations, 'O login deve abrir Conversas na raiz.');
+    await waitFor(conversations, 'O login deve abrir a lista de Conversas sem selecionar uma conversa.');
     await evaluate(`window.conversationsAtRoot = document.getElementById('portal-view');
         document.querySelector('.section-link[href="?section=visao-geral"]').click();`);
     await waitFor(overview, 'O link explícito deve abrir Visão geral.');
@@ -131,11 +133,30 @@ def test_panel_opens_conversations_at_root_after_login_and_on_browser_back(panel
     await waitFor(overview, 'Avançar deve reabrir Visão geral.');
     await evaluate('history.back()');
     await waitFor(conversations, 'A raiz deve continuar abrindo Conversas.');
+    await evaluate("document.querySelector('[data-chat-thread]').click()");
+    await waitFor("!location.search && document.querySelector('[data-chat-has-conversation] [data-chat-history]:not([hidden])')",
+        'Selecionar uma conversa na raiz deve mostrar seu histórico.');
+    await evaluate(`(() => {
+        const input = document.querySelector('[data-chat-input]');
+        input.value = 'Rascunho da conversa';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        document.querySelector('.section-link[href="?section=visao-geral"]').click();
+    })()`);
+    await waitFor(overview, 'O link deve abrir Visão geral com uma conversa selecionada.');
+    await evaluate('history.back()');
+    await waitFor(conversations + " && document.getElementById('portal-view') === window.conversationsAtRoot",
+        'Voltar à raiz deve limpar a seleção no painel reaproveitado.');
+    await evaluate("document.querySelector('[data-chat-thread]').click()");
+    await waitFor("document.querySelector('[data-chat-input]').value === 'Rascunho da conversa'",
+        'Reabrir a conversa deve recuperar o rascunho.');
+    await command('Page.reload');
+    await waitFor(conversations, 'Recarregar a raiz deve abrir a lista sem selecionar a conversa anterior.');
 
     await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 740, deviceScaleFactor: 1, mobile: false});
     const drawer = "document.getElementById('settings-drawer')";
-    await waitFor('innerWidth === 360 && document.querySelector("[data-settings-toggle]:enabled")',
-        'O menu do painel não ficou disponível no celular.');
+    await waitFor(`innerWidth === 360 && (${conversations}) && document.querySelector('[data-chat]').dataset.chatPanel === 'threads'
+        && document.querySelector('[data-settings-toggle]:enabled')`,
+        'No celular, a raiz deve mostrar a lista de conversas.');
     await evaluate(`if (${drawer}.inert) document.querySelector('[data-settings-toggle]').click();`);
     await waitFor(`!${drawer}.inert`, 'O menu principal não abriu no celular.');
     await evaluate(`${drawer}.querySelector('a[href="?section=conversas"]').click()`);

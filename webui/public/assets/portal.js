@@ -1,5 +1,5 @@
 import { clearPortalNotifications, showPortalNotification as notify, showRenderedNotifications } from './portal-notifications.js';
-import { openMobileChatList, portalSection } from './chat-navigation.js';
+import { openChatList, portalSection } from './chat-navigation.js';
 import { createUpdateProgress } from './update-progress.js';
 
 (() => {
@@ -186,6 +186,7 @@ import { createUpdateProgress } from './update-progress.js';
 
     function currentDestination() {
         const section = currentSection();
+        if (section === 'conversas' && document.querySelector('#portal-view [data-chat-landing]')) return '/';
         const profile = document.getElementById('keepass-profiles')?.dataset.keepassProfile;
         return section === 'keepass' && profile ? section + ':' + profile : section;
     }
@@ -245,7 +246,7 @@ import { createUpdateProgress } from './update-progress.js';
             if (view.dataset.portalChat) {
                 chatView = view;
                 view.hidden = false;
-                if (next !== view) openMobileChatList(view.querySelector('[data-chat]'));
+                if (next !== view) openChatList(view.querySelector('[data-chat]'));
             }
             if (next !== view) {
                 view.replaceWith(next);
@@ -256,7 +257,13 @@ import { createUpdateProgress } from './update-progress.js';
             if (busyButton) setButtonBusy(busyButton, true);
             if (next.dataset.portalChat) chatView = next;
             if (push && location.href !== url.href) history.pushState(null, '', url);
-            if (next.dataset.portalChat) openMobileChatList(next.querySelector('[data-chat]'));
+            if (next.dataset.portalChat) {
+                const chat = next.querySelector('[data-chat]');
+                const landing = !url.searchParams.has('section');
+                chat.toggleAttribute('data-chat-landing', landing);
+                if (landing) chat.dispatchEvent(new Event('portal:chat-landing'));
+                openChatList(chat, { mobileOnly: !landing });
+            }
             document.title = reply.title;
             shell.classList.toggle('chat-shell', Boolean(reply.chat));
             main.classList.toggle('chat-content', Boolean(reply.chat));
@@ -686,7 +693,8 @@ import { createUpdateProgress } from './update-progress.js';
         const url = new URL(location.href);
         const section = portalSection(url);
         const profile = url.searchParams.get('profile');
-        const destination = section === 'keepass' && profile ? section + ':' + profile : section;
+        const destination = !url.searchParams.has('section') ? '/'
+            : section === 'keepass' && profile ? section + ':' + profile : section;
         if (destination !== currentDestination()) void navigate(url, false);
         else {
             if (navigation) {

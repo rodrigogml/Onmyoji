@@ -2,8 +2,8 @@ export function portalSection(url) {
     return url.searchParams.get('section') ?? 'conversas';
 }
 
-export function openMobileChatList(chat) {
-    if (!chat || !window.matchMedia('(max-width: 820px)').matches) return;
+export function openChatList(chat, { mobileOnly = true } = {}) {
+    if (!chat || (mobileOnly && !window.matchMedia('(max-width: 820px)').matches)) return;
     const event = new Event('portal:chat-list', { cancelable: true });
     // A seção pode chegar enquanto o módulo de conversas ainda está carregando.
     if (chat.dispatchEvent(event)) chat.dataset.chatPanel = 'threads';
@@ -28,7 +28,7 @@ export function bindChatNavigation(chat, media, showPanel) {
     chat.addEventListener('portal:chat-list', (event) => {
         event.preventDefault();
         restorePanel('threads', false);
-        if (onChatRoute() && history.state?.[key] !== 'threads') {
+        if (media.matches && onChatRoute() && history.state?.[key] !== 'threads') {
             history.replaceState({ ...history.state, [key]: 'threads' }, '');
         }
     });

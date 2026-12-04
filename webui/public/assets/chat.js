@@ -522,12 +522,16 @@ export function initializeChat(chat) {
         const id = control.dataset.chatThread;
         registerThread(control, histories.get(id), filePanels.get(id));
     }
-    const initial = [...threads.values()].find(({ control }) => control.getAttribute('aria-current') === 'true')
-        ?? threads.values().next().value;
+    const initial = chat.hasAttribute('data-chat-landing') ? null
+        : [...threads.values()].find(({ control }) => control.getAttribute('aria-current') === 'true') ?? threads.values().next().value;
     if (initial) initial.draft.text = input.value;
     filterThreads();
     activate(initial, false);
     syncRegions();
+    chat.addEventListener('portal:chat-landing', () => {
+        filesFromList = undefined;
+        activate(null, false);
+    });
 
     const chatResizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncRegions) : null;
     if (chatResizeObserver) chatResizeObserver.observe(chat);
