@@ -31,6 +31,9 @@ function mountSettings(view, { signal }) {
     const model = defaults.elements.namedItem('model');
     const effort = defaults.elements.namedItem('reasoning_effort');
     const speed = defaults.elements.namedItem('service_tier');
+    const comments = defaults.elements.namedItem('show_comments');
+    const summary = defaults.elements.namedItem('reasoning_summary');
+    const execution = defaults.elements.namedItem('show_execution');
     const speedNote = defaults.querySelector('[data-codex-speed-note]');
     const saveDefaults = defaults.querySelector('button[type="submit"]');
     const retry = defaults.querySelector('[data-codex-retry]');
@@ -91,6 +94,21 @@ function mountSettings(view, { signal }) {
         return current.resolved_executable || current.executable || '';
     }
 
+    function executionDefaultsChanged() {
+        return catalogAvailable && (model.value !== (settings?.model || '')
+            || effort.value !== (settings?.reasoning_effort || '') || speed.value !== (settings?.service_tier || ''));
+    }
+
+    function changedActivityDefaults() {
+        const showComments = comments.value === 'true';
+        const showExecution = execution.value === 'true';
+        const fields = {};
+        if (showComments !== (settings?.show_comments === true)) fields.show_comments = showComments;
+        if (summary.value !== (settings?.reasoning_summary ?? 'none')) fields.reasoning_summary = summary.value;
+        if (showExecution !== (settings?.show_execution === true)) fields.show_execution = showExecution;
+        return fields;
+    }
+
     function refreshControls() {
         const searching = Boolean(discovery);
         const busy = pending || updating;
@@ -107,12 +125,12 @@ function mountSettings(view, { signal }) {
         model.disabled = busy || !catalogAvailable;
         effort.disabled = model.disabled || effort.options.length < 2;
         speed.disabled = model.disabled || speed.options.length < 2;
+        comments.disabled = summary.disabled = execution.disabled = busy || !settings?.revision;
         speedNote.hidden = !speed.value;
         administration.setBusy(busy);
         retry.disabled = busy;
-        saveDefaults.disabled = model.disabled
-            || (model.value === (settings?.model || '') && effort.value === (settings?.reasoning_effort || '')
-                && speed.value === (settings?.service_tier || ''));
+        saveDefaults.disabled = busy || !settings?.revision
+            || (!executionDefaultsChanged() && !Object.keys(changedActivityDefaults()).length);
         for (const button of dialogForm.querySelectorAll('button')) button.disabled = busy;
     }
 
@@ -134,9 +152,10 @@ function mountSettings(view, { signal }) {
         addOptions(speed, 'Padrão', active?.service_tiers ?? [], selected);
     }
 
-    function renderSettings(next) {
+    function renderSettings(next, { preserveActivityDraft = false } = {}) {
         const changed = !settings || settings.revision !== next.revision
             || (settings.version && (configuredPath(settings) !== configuredPath(next) || settings.version !== next.version));
+        const draft = preserveActivityDraft && !changed ? changedActivityDefaults() : {};
         catalogAvailable = !next.update_job && !next.catalog_error && next.models.length > 0;
         const catalog = !changed && !next.models.length ? settings : next;
         settings = { ...next, models: catalog.models, default_model: catalog.default_model };
@@ -155,6 +174,9 @@ function mountSettings(view, { signal }) {
         addOptions(model, label, settings.models, settings.model);
         renderEfforts(settings.reasoning_effort);
         renderSpeed(settings.service_tier);
+        comments.value = String(draft.show_comments ?? (settings.show_comments === true));
+        summary.value = draft.reasoning_summary ?? settings.reasoning_summary ?? 'none';
+        execution.value = String(draft.show_execution ?? (settings.show_execution === true));
         defaultsStatus.textContent = settings.update_job ? '' : settings.catalog_error
             || (!catalogAvailable ? 'O Codex CLI não retornou modelos disponíveis.' : '');
         retry.hidden = !defaultsStatus.textContent;
@@ -270,7 +292,7 @@ function mountSettings(view, { signal }) {
         try {
             const result = await request(null, null, requestSignal);
             if (settings?.revision !== revision || updating || updateCheck || candidate) return;
-            renderSettings(result.settings);
+            renderSettings(result.settings, { preserveActivityDraft: true });
         } catch (error) {
             if (requestSignal.aborted) return;
             defaultsStatus.textContent = failureMessage(error);
@@ -478,14 +500,17 @@ function mountSettings(view, { signal }) {
     });
     effort.addEventListener('change', refreshControls);
     speed.addEventListener('change', refreshControls);
+    for (const field of [comments, summary, execution]) field.addEventListener('change', refreshControls);
     defaults.addEventListener('submit', (event) => {
         event.preventDefault();
         if (saveDefaults.disabled) return;
+        const fields = changedActivityDefaults();
+        if (executionDefaultsChanged()) Object.assign(fields, {
+            model: model.value, reasoning_effort: effort.value, service_tier: speed.value,
+        });
         void run(defaultsStatus, 'Salvando padrões das novas conversas…', async (requestSignal) => {
-            const result = await request('save_defaults', {
-                model: model.value, reasoning_effort: effort.value, service_tier: speed.value,
-            }, requestSignal);
-            renderSettings(result.settings);
+            const result = await request('save_defaults', fields, requestSignal);
+            renderSettings({ ...settings, ...result.settings });
             showPortalNotification(result.message ?? { kind: 'success', text: 'Padrões das novas conversas salvos.' });
         });
     });

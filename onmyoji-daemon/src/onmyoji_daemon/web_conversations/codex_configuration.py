@@ -18,7 +18,10 @@ from ..codex_cli_configuration import (
     probe_executable,
 )
 from ..codex_execution import CodexMaintenanceError
-from ..setup_initial import APPROVALS, SANDBOXES, config_path, load_system, resolve_writable_directory, save_system, system_path, writable_directory_relation
+from ..setup_initial import (
+    APPROVALS, SANDBOXES, WEB_REASONING_SUMMARIES, config_path, load_system, resolve_writable_directory,
+    save_system, system_path, writable_directory_relation,
+)
 from ..telegram_process import ProcessRecoveryError, authorize_executable_switch
 from .codex_diagnostics import collect_diagnostics
 from .codex_updates import WebCodexUpdates
@@ -29,14 +32,17 @@ _ACTIONS = {
     "discover": frozenset(),
     "validate": frozenset({"path"}),
     "save_executable": frozenset({"path", "version"}),
-    "save_defaults": frozenset({"model", "reasoning_effort"}),
+    "save_defaults": frozenset(),
     "save_permissions": frozenset({"sandbox_mode", "approval_policy", "additional_writable_directories"}),
     "update_plan": frozenset(),
     "install_plan": frozenset(),
     "update_start": frozenset({"plan"}),
     "update_status": frozenset({"job"}),
 }
-_OPTIONAL_FIELDS = {"discover": {"job"}, "save_defaults": {"service_tier"}}
+_OUTPUT_SETTINGS = {"show_comments": "show_comments", "reasoning_summary": "model_reasoning_summary",
+                    "show_execution": "show_execution"}
+_MODEL_FIELDS = {"model", "reasoning_effort"}
+_OPTIONAL_FIELDS = {"discover": {"job"}, "save_defaults": _MODEL_FIELDS | {"service_tier"} | _OUTPUT_SETTINGS.keys()}
 
 
 def _permission_settings(data):
@@ -105,6 +111,7 @@ class WebCodexConfiguration:
         return {"ok": True, "settings": {
             "revision": revision, "executable": data["executable"], "version": version,
             "model": data["model"], "reasoning_effort": data["model_reasoning_effort"],
+            **{public: data[key] for public, key in _OUTPUT_SETTINGS.items()},
             "service_tier": data.get("service_tier", ""), "permissions": _permission_settings(data),
             "models": models, "default_model": default_model, **errors,
         }}
@@ -287,8 +294,19 @@ class WebCodexConfiguration:
         optional = _OPTIONAL_FIELDS.get(action, set())
         if not required <= fields.keys() or fields.keys() - required - optional:
             raise ValueError
-        if (not all(_field_text(value) for key, value in fields.items() if key != "additional_writable_directories")
+        boolean_fields = {"show_comments", "show_execution"}
+        if (not all(_field_text(value) for key, value in fields.items()
+                    if key not in boolean_fields | {"additional_writable_directories"})
                 or re.fullmatch(r"[a-f0-9]{64}", revision) is None):
+            raise ValueError
+        output = {key: fields[public] for public, key in _OUTPUT_SETTINGS.items() if public in fields}
+        model_fields = fields.keys() & (_MODEL_FIELDS | {"service_tier"})
+        if action == "save_defaults" and (
+            (model_fields and not _MODEL_FIELDS <= model_fields)
+            or (not model_fields and not output)
+            or any(type(fields[key]) is not bool for key in fields.keys() & boolean_fields)
+            or ("reasoning_summary" in fields and fields["reasoning_summary"] not in WEB_REASONING_SUMMARIES)
+        ):
             raise ValueError
         if action == "save_permissions":
             directories = fields["additional_writable_directories"]
@@ -306,6 +324,12 @@ class WebCodexConfiguration:
             self._check_revision(actual, revision)
             if action == "save_permissions":
                 return self._save_permissions(current, revision, fields)
+            if action == "save_defaults" and not model_fields:
+                data = {**current, **output}
+                revision = self._save(current, data, revision)
+                return 200, {"ok": True, "settings": {
+                    "revision": revision, **{public: data[key] for public, key in _OUTPUT_SETTINGS.items()},
+                }}
             active = str(current["executable"])
             if action == "discover":
                 return self._discovery(active, fields.get("job"))
@@ -332,7 +356,7 @@ class WebCodexConfiguration:
             tier = compatible_service_tier(models, model, str(requested_tier))
             if "service_tier" in fields and requested_tier != tier:
                 raise CodexCliConfigurationError("invalid_execution_preferences", "Selecione uma velocidade oferecida pelo Codex para este modelo.")
-            data = {**current, "model": model, "model_reasoning_effort": effort, "service_tier": tier}
+            data = {**current, **output, "model": model, "model_reasoning_effort": effort, "service_tier": tier}
             if action == "save_executable":
                 data["executable"] = candidate["path"]
             revision = self._save(current, data, revision)

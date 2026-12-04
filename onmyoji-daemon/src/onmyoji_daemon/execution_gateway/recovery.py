@@ -28,6 +28,14 @@ class ExecutionRecovery:
         return next((item for item in reversed(items) if isinstance(item, dict) and item.get("type") == "agentMessage"
                      and item.get("phase") in {None, "final_answer"} and isinstance(item.get("text"), str)), {})
 
+    @staticmethod
+    def _web_turn_failure_code(turn: dict[str, Any]) -> str | None:
+        """Reconhece diagnósticos do protocolo que podem aparecer no histórico Web."""
+        error = turn.get("error")
+        if turn.get("status") == "failed" and isinstance(error, dict) and error.get("codexErrorInfo") == "usageLimitExceeded":
+            return "usage_limit_exceeded"
+        return None
+
     def _recovery_read_error(self, execution: str, error: Exception) -> None:
         reason = getattr(error, "kind", "history_unavailable")
         now = time.monotonic()
@@ -242,7 +250,8 @@ class ExecutionRecovery:
                     if current[7] == "web":
                         web_answer = final if status == "completed" and not current[6] and current[3] == self._generation(conversation) else None
                         self.store.save_terminal_output(execution, "completed_silent" if silent else status,
-                                                        web_answer, item_id, "text", False)
+                                                        web_answer, item_id, "text", False,
+                                                        web_failure_code=self._web_turn_failure_code(turn))
                     else:
                         self.store.save_terminal_output(execution, "completed_silent" if silent else status, answer, item_id, current[4] or "text", self._conversation_settings(conversation)["delete_thoughts"])
                     terminal = True

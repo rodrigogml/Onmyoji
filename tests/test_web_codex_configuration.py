@@ -126,6 +126,15 @@ def test_settings_require_authenticated_discovery_and_save_compatible_defaults(t
         assert status == 200, result
         assert result["settings"]["reasoning_effort"] == ""
         revision = result["settings"]["revision"]
+        assert act("save_defaults", show_comments="true")[0] == 400
+        assert act("save_defaults", reasoning_summary="raw")[0] == 400
+        before = probed[:]
+        status, result = act("save_defaults", show_comments=True, reasoning_summary="detailed", show_execution=True)
+        assert status == 200, result
+        assert probed == before
+        revision = result["settings"]["revision"]
+        assert result["settings"] == {"revision": revision, "show_comments": True, "reasoning_summary": "detailed",
+                                      "show_execution": True}
         changes = {"sandbox_mode": "read-only", "approval_policy": "never", "additional_writable_directories": []}
         assert act("save_permissions", **{**changes, "sandbox_mode": "unknown"})[0] == 400
         status, result = act("save_permissions", **changes)
@@ -137,6 +146,7 @@ def test_settings_require_authenticated_discovery_and_save_compatible_defaults(t
     assert system["executable"] == str(new) and Path(system["project_directory"]) == workspace
     assert system["model"] == codex["model"] == "automatic"
     assert system["model_reasoning_effort"] == ""
+    assert (system["show_comments"], system["model_reasoning_summary"], system["show_execution"]) == (True, "detailed", True)
     assert "model_reasoning_effort" not in codex
     assert system["sandbox_mode"] == codex["sandbox_mode"] == "read-only"
     assert system["approval_policy"] == codex["approval_policy"] == "never"

@@ -1,4 +1,4 @@
-"""Verifica as velocidades anunciadas para os padrões do Codex CLI."""
+"""Verifica velocidades e preferências do log nos padrões do Codex CLI."""
 
 from pathlib import Path
 import shutil
@@ -30,18 +30,31 @@ SPEED_CHECK = r"""
         window.fetch = async (resource, options) => {
             const {pathname} = new URL(resource, location.href);
             if (pathname !== '/api/codex/settings') return portalFetch(resource, options);
-            if (!options.method) return Response.json({ok:true, settings});
+            if (!options.method) {
+                await new Promise(resolve => { window.finishCatalog = resolve; });
+                return Response.json({ok:true, settings});
+            }
             const data = JSON.parse(options.body);
-            if (data.action === 'snapshot') return Response.json({ok:true, settings});
+            if (data.action === 'snapshot') return Response.json({ok:true, settings:{...settings, models:[]}});
             if (data.action !== 'save_defaults' || data.revision !== settings.revision
                 || !options.headers['X-CSRF-Token']) throw Error('Gravação de padrões inválida.');
             speedWrites.push(data);
-            settings = {...settings, revision:'saved-' + speedWrites.length, model:data.model, service_tier:data.service_tier};
+            const {action, revision, ...fields} = data;
+            settings = {...settings, ...fields, revision:'saved-' + speedWrites.length};
+            if (speedWrites.length === 2) settings = {...settings, models:[], catalog_error:'Catálogo fora do ar.'};
+            if (!Object.hasOwn(fields, 'model')) return Response.json({ok:true, settings:{...fields, revision:settings.revision}});
             return Response.json({ok:true, settings});
         };
     })()`});
     await command('Page.navigate', {url:base + '/?section=codex'});
+    await waitFor("window.finishCatalog && document.querySelector('[name=reasoning_summary]:enabled')",
+        'Os controles do log devem estar disponíveis antes do catálogo de modelos.');
+    await choose('[name=reasoning_summary]', 'auto');
+    await evaluate('window.finishCatalog()');
     await waitFor("document.querySelector('[name=service_tier]:enabled')?.value === 'fast'", 'O padrão Fast existente não apareceu.');
+    if (!await evaluate("document.querySelector('[name=reasoning_summary]').value === 'auto'")) {
+        throw Error('O catálogo substituiu o resumo escolhido enquanto carregava.');
+    }
     if (!await evaluate(`(() => {
         const select = document.querySelector('[name=service_tier]');
         return JSON.stringify([...select.options].map(option => [option.value, option.textContent]))
@@ -50,8 +63,9 @@ SPEED_CHECK = r"""
 
     await choose('[name=service_tier]', 'standard');
     await save();
-    await waitFor("speedWrites[0]?.service_tier === 'standard' && document.querySelector('[data-codex-defaults] button[type=submit]').disabled",
-        'O formulário não enviou a velocidade normal ao salvar.');
+    await waitFor(`speedWrites[0]?.service_tier === 'standard' && speedWrites[0]?.reasoning_summary === 'auto'
+        && document.querySelector('[data-codex-defaults] button[type=submit]').disabled`,
+        'O formulário não enviou a velocidade normal e o resumo automático ao salvar.');
 
     await choose('[data-codex-defaults] [name=model]', 'sem-velocidade');
     if (!await evaluate(`(() => {
@@ -62,6 +76,15 @@ SPEED_CHECK = r"""
     await waitFor("speedWrites[1]?.model === 'sem-velocidade' && speedWrites[1]?.service_tier === ''"
         + " && speedWrites[1]?.revision === 'saved-1' && document.querySelector('[data-codex-defaults] button[type=submit]').disabled",
     'Salvar o modelo sem opções precisa enviar a velocidade padrão e usar a nova revisão.');
+    await choose('[name=show_comments]', 'true');
+    await choose('[name=reasoning_summary]', 'concise');
+    await choose('[name=show_execution]', 'true');
+    await save();
+    await waitFor(`speedWrites[2]?.show_comments === true && speedWrites[2]?.reasoning_summary === 'concise'
+        && speedWrites[2]?.show_execution === true && !Object.hasOwn(speedWrites[2], 'model')
+        && document.querySelector('[name=reasoning_summary]').value === 'concise'
+        && document.querySelector('[data-codex-defaults] button[type=submit]').disabled`,
+        'Os padrões do log devem salvar sem o catálogo e sem alterar o modelo.');
 """
 
 

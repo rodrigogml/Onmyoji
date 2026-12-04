@@ -31,6 +31,7 @@ INSTANCE_SKILLS_DIRECTORY = "shikigami-skills"
 SHIKIGAMI_SKILLS_STATE = "configs/shikigami/skills.toml"
 SANDBOXES = ["read-only", "workspace-write", "danger-full-access"]
 APPROVALS = ["on-request", "never"]
+WEB_REASONING_SUMMARIES = ("none", "auto", "concise", "detailed")
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,9 @@ def default_system() -> dict[str, object]:
         "model": "gpt-6.1-sol",
         "model_reasoning_effort": "medium",
         "service_tier": "",
+        "show_comments": False,
+        "model_reasoning_summary": "none",
+        "show_execution": False,
         "project_directory": "",
         "sandbox_mode": "workspace-write",
         "approval_policy": "on-request",
@@ -329,14 +333,21 @@ def load_system(root: Path) -> dict[str, object]:
             else:
                 values["python_mode"] = "isolated"; values["python_base_executable"] = str(legacy.get("base_python") or legacy.get("executable") or sys.executable)
     for key, value in raw.get("codex", {}).items():
-        if key in values and isinstance(value, str): values[key] = value
+        if key in ("show_comments", "show_execution"):
+            if type(value) is bool:
+                values[key] = value
+        elif key == "model_reasoning_summary":
+            if value in WEB_REASONING_SUMMARIES:
+                values[key] = value
+        elif key in values and isinstance(value, str):
+            values[key] = value
         if key == "additional_writable_directories" and isinstance(value, list) and all(isinstance(item, str) for item in value): values[key] = value
     return values
 
 
 def render_system(data: dict[str, object]) -> str:
     codex_keys = tuple(key for key in default_system() if not key.startswith(("shikigami_", "python_")))
-    data = {"service_tier": "", **data}
+    data = {"service_tier": "", "show_comments": False, "model_reasoning_summary": "none", "show_execution": False, **data}
     mode = data.get("python_mode", "isolated")
     base = data.get("python_base_executable", "") if mode == "isolated" else ""
     executable = data.get("python_executable", "") if mode == "global" else ""
@@ -447,6 +458,10 @@ def validate_system(data: dict[str, object], require_ready: bool = False, root: 
     if not isinstance(data.get("model"), str) or not data["model"].strip(): return False, "Informe um modelo do Codex."
     if not isinstance(data.get("model_reasoning_effort"), str) or data["model_reasoning_effort"] and not data["model_reasoning_effort"].strip(): return False, "Esforço de raciocínio do Codex inválido."
     if not valid_service_tier(data.get("service_tier", "")): return False, "Velocidade do Codex inválida."
+    if data.get("model_reasoning_summary", "none") not in WEB_REASONING_SUMMARIES:
+        return False, "Resumo de raciocínio inválido."
+    if any(type(data.get(key, False)) is not bool for key in ("show_comments", "show_execution")):
+        return False, "Preferências do Log do Trabalho inválidas."
     if data["sandbox_mode"] not in SANDBOXES: return False, "Modo de sandbox inválido."
     if data["approval_policy"] not in APPROVALS: return False, "Política de aprovação inválida."
     executable = str(data["executable"])

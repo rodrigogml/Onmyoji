@@ -38,8 +38,18 @@ from .web_goals import WebGoalExecution, _NATIVE_GOAL_METHODS
 
 _WEB_TELEMETRY_METHODS = frozenset({"turn/plan/updated", "turn/diff/updated", "thread/tokenUsage/updated"})
 _APP_NOTIFICATION_METHODS = frozenset({
-    "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/completed", "skills/changed",
+    "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/started", "item/completed", "skills/changed",
 }) | _WEB_TELEMETRY_METHODS | _NATIVE_GOAL_METHODS
+_WEB_EXECUTION_ITEMS = {
+    "commandExecution": "Comando",
+    "mcpToolCall": "Ferramenta MCP",
+    "dynamicToolCall": "Ferramenta",
+    "fileChange": "Alteração de arquivos",
+    "webSearch": "Pesquisa na web",
+    "collabAgentToolCall": "Delegação",
+    "collabToolCall": "Delegação",
+}
+_WEB_EXECUTION_STATUSES = {"completed": "Concluído", "failed": "Falhou", "declined": "Recusado", "interrupted": "Interrompido"}
 
 
 class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
@@ -841,7 +851,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if effort:
                 params["effort"] = effort
             if web:
-                params["summary"] = "none"
+                params["summary"] = options.get("reasoning_summary", "none")
             service_tier = options.get("service_tier") if web else self._conversation_service_tier(conversation)
             params["serviceTierForTurn"] = service_tier or "default"
             if system_result:
@@ -1055,17 +1065,17 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             goal = self._goal_by_thread(params["threadId"], event.get("process_epoch"))
             if goal and goal.active.turn_id is None:
                 return
-        item = params.get("item") if method == "item/completed" else None
-        telemetry_file = isinstance(item, dict) and item.get("type") == "fileChange"
+        item = params.get("item") if method in {"item/started", "item/completed"} else None
+        telemetry_file = method == "item/completed" and isinstance(item, dict) and item.get("type") == "fileChange"
         if method in _WEB_TELEMETRY_METHODS:
             self._record_web_telemetry(method, params, event, item)
             return
-        active = self._correlate(params, event, bind_web=not telemetry_file)
+        active = self._correlate(params, event, bind_web=not telemetry_file and method != "item/started")
         if not active:
             return
-        if telemetry_file and getattr(active, "channel_type", "telegram") == "web":
+        web = getattr(active, "channel_type", "telegram") == "web"
+        if telemetry_file and web:
             self._record_web_telemetry(method, params, event, item)
-            return
         if method == "turn/started":
             return
         if method == "turn/completed":
@@ -1085,7 +1095,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 else:
                     delete = active.delete_on_finish if active.delete_on_finish is not None else self._conversation_settings(active.conversation_id)["delete_thoughts"]
                 result = "completed_silent" if active.status == "completed" and active.silent_completion else active.status
-                self.store.save_terminal_output(active.execution_id, result, self._terminal_answer(active), active.final_item_id, active.reply_mode, delete)
+                web_failure_code = self._web_turn_failure_code(turn) if web else None
+                self.store.save_terminal_output(active.execution_id, result, self._terminal_answer(active),
+                                                active.final_item_id, active.reply_mode, delete, web_failure_code=web_failure_code)
                 if active.status == "completed" and active.sticker_only_sent and getattr(active, "origin", "telegram") == "event":
                     with self.database_lock, self.database:
                         self.database.execute("UPDATE notification_receipts SET delivery_state='confirmed' WHERE inbox_id=?", (active.inbox_id,))
@@ -1101,9 +1113,15 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if detached:
                 self._wake_worker(active.conversation_id)
             return
-        if method != "item/completed" or active.completed.is_set() or active.suppressed or active.generation != self._generation(active.conversation_id):
+        if active.completed.is_set() or active.suppressed or active.generation != self._generation(active.conversation_id):
             return
         if not isinstance(item, dict):
+            return
+        if method == "item/started":
+            if web and event and params.get("turnId") == active.turn_id:
+                self._record_web_activity(active, item, started=True)
+            return
+        if method != "item/completed":
             return
         if item.get("type") == "userMessage" and self.capabilities.supports("input_reconciliation") and isinstance(item.get("clientId"), str):
             with self.database_lock:
@@ -1111,14 +1129,13 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             for operation, in operations:
                 self.store.operation_result(operation, "accepted", "event_confirmed")
             return
-        if item.get("type") in {"collabAgentToolCall", "collabToolCall"}:
-            if getattr(active, "channel_type", "telegram") != "web":
-                self._observe_work(active, item)
-            return
         item_type, identifier = item.get("type"), str(item.get("id") or "")
-        if getattr(active, "channel_type", "telegram") == "web" and not (item_type == "agentMessage" and item.get("phase") in {None, "final_answer"}):
+        if web and not (item_type == "agentMessage" and item.get("phase") in {None, "final_answer"}):
             if event and params.get("turnId") == active.turn_id:
                 self._record_web_activity(active, item)
+            return
+        if item_type in {"collabAgentToolCall", "collabToolCall"}:
+            self._observe_work(active, item)
             return
         if item_type == "reasoning":
             fragments = item.get("summary")
@@ -1210,14 +1227,28 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         except sqlite3.Error:
             self._diagnostic("web.turn_telemetry_unavailable", execution_id=active.execution_id)
 
-    def _record_web_activity(self, active: Any, item: dict[str, Any]) -> None:
-        identifier = item.get("id")
+    def _record_web_activity(self, active: Any, item: dict[str, Any], *, started: bool = False) -> None:
+        identifier, item_type = item.get("id"), item.get("type")
         if not active.inbox_id or active.cancel_requested or not isinstance(identifier, str) or not 1 <= len(identifier) <= 256:
             return
-        if item.get("type") != "agentMessage" or item.get("phase") != "commentary":
+        if not isinstance(item_type, str):
+            return
+        if item_type in _WEB_EXECUTION_ITEMS:
+            status = item.get("status")
+            label = _WEB_EXECUTION_STATUSES.get(status, "Concluído") if isinstance(status, str) else "Concluído"
+            kind, text = "execution", f"{_WEB_EXECUTION_ITEMS[item_type]} · {'Em execução' if started else label}"
+        elif started:
+            return
+        elif item_type == "agentMessage" and item.get("phase") == "commentary":
+            kind, text = "commentary", item.get("text")
+        elif item_type == "reasoning":
+            summary = item.get("summary")
+            kind = "reasoning_summary"
+            text = "\n".join(part for part in summary if isinstance(part, str)) if isinstance(summary, list) else ""
+        else:
             return
         try:
-            self.store.web_record_activity(active.execution_id, identifier, kind="commentary", text=item.get("text"))
+            self.store.web_record_activity(active.execution_id, identifier, kind=kind, text=text)
         except sqlite3.Error:
             self._diagnostic("web.activity_unavailable", execution_id=active.execution_id)
 

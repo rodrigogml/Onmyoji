@@ -1,14 +1,24 @@
 import { notifyChat } from './chat-notifications.js';
 import { renderMessageText } from './chat-format.js';
 
+const activityKinds = ['commentary', 'reasoning_summary', 'execution'];
+
+export function visibleActivityKinds({ show_activity, reasoning_summary, show_execution }) {
+    const kinds = [];
+    if (show_activity === true) kinds.push('commentary');
+    if (['auto', 'concise', 'detailed'].includes(reasoning_summary)) kinds.push('reasoning_summary');
+    if (show_execution === true) kinds.push('execution');
+    return kinds;
+}
+
 function publicComments(message) {
     if (!Array.isArray(message?.activity) || message.role !== 'user') return [];
-    return message.activity.filter((item) => item?.kind === 'commentary'
+    return message.activity.filter((item) => activityKinds.includes(item?.kind)
         && Number.isSafeInteger(item.id) && item.id > 0
         && typeof item.text === 'string' && item.text.trim() && Number.isFinite(item.updated_at));
 }
 
-// O Gateway numera os comentários públicos de cada turno a partir de 1, sem lacunas.
+// A numeração cobre o log inteiro de cada turno. Filtrar os tipos na apresentação preserva a paginação.
 function joinCommentWindows(known, page) {
     const byId = new Map(known.map((item) => [item.id, item]));
     for (const item of page) byId.set(item.id, item);
@@ -31,7 +41,7 @@ export function mergeCommentWindow(message, previous, visible) {
     }
     message.activity_before = missingBefore(comments);
     const unchanged = comments.length === older.length
-        && comments.every((item, index) => item.id === older[index].id && item.text === older[index].text)
+        && comments.every((item, index) => item.id === older[index].id && item.kind === older[index].kind && item.text === older[index].text)
         && previous?.activity_before === message.activity_before;
     if (comments.length) message.activity = unchanged ? older : comments;
     else delete message.activity;
@@ -56,6 +66,7 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
     let handledReply = completed;
     details.open = !completed;
     let lastComments;
+    let lastKinds;
     more.addEventListener('click', async () => {
         const before = Number(more.dataset.before);
         more.disabled = true;
@@ -65,17 +76,17 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
             await loadPrevious(before);
             if (pageRow.hidden && node.isConnected) summary.focus({ preventScroll: true });
         } catch {
-            more.textContent = 'Tentar carregar os comentários anteriores';
-            notifyChat(more, { kind: 'error', text: 'Não foi possível carregar os comentários anteriores.' },
+            more.textContent = 'Tentar carregar os registros anteriores';
+            notifyChat(more, { kind: 'error', text: 'Não foi possível carregar os registros anteriores.' },
                 { key: more });
         } finally {
             more.disabled = false;
-            if (more.textContent === 'Carregando…') more.textContent = 'Ver comentários anteriores';
+            if (more.textContent === 'Carregando…') more.textContent = 'Ver registros anteriores';
         }
     });
     return {
         node,
-        update(message, hasFinalReply) {
+        update(message, hasFinalReply, visibleKinds) {
             if (hasFinalReply && !handledReply) {
                 handledReply = true;
                 if (details.open && list.contains(document.activeElement)) summary.focus({ preventScroll: true });
@@ -83,20 +94,30 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
             }
             pageRow.hidden = !message.activity_before;
             more.dataset.before = message.activity_before ?? '';
-            if (lastComments === message.activity) return;
+            const kinds = visibleKinds.join(',');
+            if (lastComments === message.activity && lastKinds === kinds) return;
             const ordered = [];
+            let visibleCount = 0;
             for (const item of message.activity) {
                 if (item.id === message.activity_before) ordered.push(pageRow);
                 let entry = entries.get(item.id);
                 if (!entry) {
                     const row = document.createElement('li');
                     row.dataset.chatComment = '';
+                    const heading = document.createElement('div');
+                    heading.className = 'chat-activity-type';
                     const body = document.createElement('div');
                     body.className = 'chat-message-body';
                     body.dataset.chatMessageText = '';
-                    row.append(body);
-                    entry = { row, body };
+                    row.append(heading, body);
+                    entry = { row, heading, body };
                     entries.set(item.id, entry);
+                }
+                entry.row.hidden = !visibleKinds.includes(item.kind);
+                if (!entry.row.hidden) visibleCount++;
+                if (entry.row.dataset.chatActivityEntry !== item.kind) {
+                    entry.row.dataset.chatActivityEntry = item.kind;
+                    entry.heading.replaceChildren(node.querySelector(`[data-chat-activity-kind="${item.kind}"]`).content.cloneNode(true));
                 }
                 if (entry.text !== item.text) {
                     entry.body.replaceChildren();
@@ -110,7 +131,9 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
             for (const [id, entry] of entries) {
                 if (entry.row.parentNode !== list) entries.delete(id);
             }
+            node.hidden = visibleCount === 0 && pageRow.hidden;
             lastComments = message.activity;
+            lastKinds = kinds;
         },
     };
 }

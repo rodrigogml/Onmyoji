@@ -34,6 +34,7 @@ class AppServer:
         self.withhold_start = False
         self.catalogue_unavailable = False
         self.before_completion = None
+        self.terminal_error = None
 
     def request_tracked(self, method, params, *, observer):
         observer({"method": method, "process_epoch": self.process_epoch, "rpc_id": str(self.turns + 1)})
@@ -72,6 +73,11 @@ class AppServer:
         context = {"threadId": thread, "turnId": turn}
         if self.before_completion is not None:
             self.before_completion(context, event)
+        if self.terminal_error is not None:
+            self.gateway._app_event("turn/completed", {**context, "turn": {
+                "id": turn, "status": "failed", "error": self.terminal_error,
+            }}, event)
+            return {"turn": {"id": turn}}
         for phase, text in (("commentary", "Comentário público"), ("final_answer", f"Resposta {self.turns}")):
             self.gateway._app_event("item/completed", {
                 **context, "item": {"id": phase, "type": "agentMessage", "phase": phase, "text": text},
@@ -419,6 +425,50 @@ def test_web_recovers_terminal_output_without_a_second_start(web_gateway):
     assert gateway.store.web_message(owner, conversation, public["id"])["state"] == "completed"
 
 
+@pytest.mark.parametrize("protocol_error,expected", [
+    ({"codexErrorInfo": "usageLimitExceeded", "message": "Your workspace is out of credits. private detail"},
+     "usage_limit_exceeded"),
+    ({"message": "Your workspace is out of credits. private detail"}, "turn_failed"),
+    ({"codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}, "message": "private detail"}, "turn_failed"),
+])
+def test_web_publishes_only_recognized_terminal_failure_codes(web_gateway, protocol_error, expected):
+    gateway, app = web_gateway
+    app.terminal_error = protocol_error
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    message = gateway.store.web_submit(owner, conversation, "1" * 16, "Preserve minha mensagem")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    assert len(history) == 1
+    assert history[0]["id"] == message["id"]
+    assert (history[0]["state"], history[0]["failure_code"], history[0]["text"]) == ("failed", expected, message["text"])
+    assert "private detail" not in str(history[0])
+
+
+def test_web_recovers_usage_limit_failure_with_accepted_start(web_gateway):
+    gateway, app = web_gateway
+    owner = "b" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    public = gateway.store.web_submit(owner, conversation, "a" * 16, "Verifique a entrada")
+    internal = "web:" + conversation
+    inbox = gateway.store.next_input(internal, 0)
+    execution = gateway.store.reserve(internal, 0, inbox["id"], 3)
+    gateway.store.bind(execution, app.process_epoch, "known-thread", "known-turn")
+    operation = gateway.store.operation(inbox["id"], execution, "turn/start", None)
+    gateway.store.operation_result(operation, "accepted")
+    gateway.store.recover()
+    app.history = [{"id": "known-turn", "status": "failed", "error": {"codexErrorInfo": "usageLimitExceeded"}}]
+
+    gateway._reconcile_conversation(internal)
+    wait_idle(gateway)
+
+    assert [method for method, _ in app.calls] == ["thread/read"]
+    message = gateway.store.web_message(owner, conversation, public["id"])
+    assert (message["state"], message["failure_code"]) == ("failed", "usage_limit_exceeded")
+
+
 def test_web_preserves_uncertain_start_without_replaying_input(web_gateway):
     gateway, app = web_gateway
     app.withhold_start = True
@@ -727,6 +777,39 @@ def test_web_activity_admits_only_correlated_public_items_while_running(web_gate
     finished = gateway.store.web_message(owner, identifier, pending["id"])
     assert finished["state"] == "completed"
     assert [entry["text"] for entry in finished["activity"]] == ["Vou verificar o índice.", "**Índice** verificado.", "Comentário público"]
+
+
+@pytest.mark.parametrize("summary", ["none", "auto", "concise", "detailed"])
+def test_web_log_reports_public_summaries_and_updates_execution_in_place(web_gateway, summary):
+    gateway, app = web_gateway
+    owner = "f" * 64
+    identifier = gateway.store.web_create(owner, reasoning_summary=summary, show_execution=True)["id"]
+    pending = gateway.store.web_submit(owner, identifier, "4" * 16, "Verificar",
+                                       resolve_options=lambda *_: ("probe", "medium"))
+    during = []
+
+    def observe(context, event):
+        gateway._app_event("turn/started", {**context, "turn": {"id": context["turnId"]}}, event)
+        command = {"id": "command", "type": "commandExecution", "command": "PRIVATE_COMMAND"}
+        gateway._app_event("item/started", {**context, "item": command}, event)
+        during.extend(gateway.store.web_message(owner, identifier, pending["id"])["activity"])
+        for item in (
+            {"id": "reasoning", "type": "reasoning", "summary": ["Resumo público"], "content": ["PRIVATE_REASONING"]},
+            {**command, "status": "failed", "aggregatedOutput": "PRIVATE_OUTPUT"},
+        ):
+            gateway._app_event("item/completed", {**context, "item": item}, event)
+
+    app.before_completion = observe
+    gateway._wake_worker("web:" + identifier)
+    wait_idle(gateway)
+    assert [(item["kind"], item["text"]) for item in during] == [("execution", "Comando · Em execução")]
+    turn = next(params for method, params in app.calls if method == "turn/start")
+    assert turn["summary"] == summary
+    activity = gateway.store.web_message(owner, identifier, pending["id"])["activity"]
+    expected = [(during[0]["id"], "execution", "Comando · Falhou")]
+    if summary != "none":
+        expected.append((2, "reasoning_summary", "Resumo público"))
+    assert [(item["id"], item["kind"], item["text"]) for item in activity] == expected
 
 
 def test_web_turn_telemetry_follows_bound_turn_and_uses_authoritative_diff(web_gateway):

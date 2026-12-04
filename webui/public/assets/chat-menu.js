@@ -253,6 +253,9 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     const modelSelect = dialog.querySelector('[data-chat-model-select]');
     const effortSelect = dialog.querySelector('[data-chat-effort-select]');
     const speedSelect = dialog.querySelector('[data-chat-speed-select]');
+    const commentsSelect = dialog.querySelector('[data-chat-comments-select]');
+    const summarySelect = dialog.querySelector('[data-chat-summary-select]');
+    const executionSelect = dialog.querySelector('[data-chat-execution-select]');
     const loadingStatus = dialog.querySelector('[data-chat-model-loading]');
     const retry = dialog.querySelector('[data-chat-model-retry]');
     const cancel = dialog.querySelector('[data-chat-model-cancel]');
@@ -283,6 +286,23 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         return value ? `Herdar padrão (${value})` : 'Herdar padrão';
     }
 
+    function executionChanged() {
+        const record = target.original;
+        return target.model !== (record.model ?? '') || target.effort !== (record.reasoning_effort ?? '')
+            || target.speed !== (record.service_tier ?? '');
+    }
+
+    function changedActivityFields() {
+        const { show_activity, reasoning_summary, show_execution } = target.original;
+        const comments = commentsSelect.value === 'true';
+        const execution = executionSelect.value === 'true';
+        const fields = {};
+        if (comments !== (show_activity === true)) fields.show_activity = comments;
+        if (summarySelect.value !== (reasoning_summary ?? 'none')) fields.reasoning_summary = summarySelect.value;
+        if (execution !== (show_execution === true)) fields.show_execution = execution;
+        return fields;
+    }
+
     function render({ resetEffort = false } = {}) {
         if (!target) return;
         const { catalog, model, loading, saving } = target;
@@ -308,7 +328,9 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
             : editable && (!model || selectedModel) && (!target.effort || efforts.includes(target.effort)) && validSpeed;
         modelSelect.disabled = effortSelect.disabled = loading || saving || (!editable && !canReset);
         speedSelect.disabled = modelSelect.disabled || (!speeds.length && !target.speed);
-        submit.disabled = loading || saving || !valid;
+        commentsSelect.disabled = summarySelect.disabled = executionSelect.disabled = saving;
+        const canSaveExecution = !loading && valid;
+        submit.disabled = saving || (!canSaveExecution && (executionChanged() || !Object.keys(changedActivityFields()).length));
         cancel.disabled = saving;
         retry.hidden = loading || saving || !target.retry;
         loadingStatus.hidden = !loading;
@@ -359,6 +381,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         target.speed = speedSelect.value;
         render();
     });
+    for (const field of [commentsSelect, summarySelect, executionSelect]) field.addEventListener('change', () => render());
     cancel.addEventListener('click', () => dialog.close());
     retry.addEventListener('click', loadCatalog);
     dialog.addEventListener('close', () => {
@@ -371,23 +394,29 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         event.preventDefault();
         const request = target;
         if (!request || submit.disabled) return;
+        const fields = changedActivityFields();
+        if (executionChanged()) Object.assign(fields, {
+            model: request.model || null, reasoning_effort: request.effort || null, service_tier: request.speed || null,
+        });
+        if (!Object.keys(fields).length) {
+            dialog.close();
+            return;
+        }
         request.saving = true;
         notice();
         render();
         try {
-            await save(request.thread, {
-                model: request.model || null, reasoning_effort: request.effort || null, service_tier: request.speed || null,
-            }, request.revision);
+            await save(request.thread, fields, request.revision);
             if (target === request) {
                 dialog.close();
-                notifyChat(chat.querySelector('[data-chat-conversation-menu]'), { kind: 'success', text: 'Preferências de execução salvas.' }, { key: 'chat-model' });
+                notifyChat(chat.querySelector('[data-chat-conversation-menu]'), { kind: 'success', text: 'Preferências da conversa salvas.' }, { key: 'chat-model' });
             }
         } catch (error) {
             if (target !== request) return;
             if (error.code === 'revision_conflict' && error.conversation?.id === request.thread.id) {
                 const { revision, model, reasoning_effort: effort } = request.thread.record;
                 request.revision = revision;
-                notice(`Preferências atuais: ${model || 'modelo padrão'}, ${effortLabel(effort) || 'esforço padrão'}. Confira antes de salvar outra vez.`, 'warning');
+                notice(`A conversa foi alterada. Configuração atual: ${model || 'modelo padrão'}, ${effortLabel(effort) || 'esforço padrão'}. Confira antes de salvar outra vez.`, 'warning');
             } else if (error.code === 'execution_options_unavailable') {
                 request.retry = true;
                 notice('Catálogo indisponível. Tente novamente ou volte ao padrão.', 'warning');
@@ -403,7 +432,11 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
 
     return (thread) => {
         const { revision, model, reasoning_effort: effort, service_tier: speed } = thread.record;
-        target = { thread, revision, model: model ?? '', effort: effort ?? '', speed: speed ?? '', loading: false, saving: false };
+        target = { thread, revision, original: thread.record, model: model ?? '', effort: effort ?? '', speed: speed ?? '',
+            loading: false, saving: false };
+        commentsSelect.value = String(thread.record.show_activity === true);
+        summarySelect.value = thread.record.reasoning_summary ?? 'none';
+        executionSelect.value = String(thread.record.show_execution === true);
         render();
         dialog.showModal();
         void loadCatalog();

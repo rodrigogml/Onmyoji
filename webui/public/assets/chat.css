@@ -1771,6 +1771,23 @@ a.chat-file-card {
     content: '';
 }
 
+.chat-activity-type {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-block-end: 0.2rem;
+    color: var(--text);
+    font-size: 0.85rem;
+    font-weight: 650;
+}
+
+.chat-activity-type svg {
+    flex: none;
+    width: 0.95rem;
+    height: 0.95rem;
+    color: var(--gold);
+}
+
 .chat-activity .chat-message-body {
     gap: 0.45rem;
     padding: 0;

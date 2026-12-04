@@ -29,9 +29,14 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
         inbox = gateway.store.next_input("web:" + target, 0)["id"]
         execution = gateway.store.reserve("web:" + target, 0, inbox, 30)
         gateway.store.save_terminal_output(execution, "completed", "Resposta pronta", "item", "text", False)
+        limited = gateway.store.web_create(owner, "Limite de uso")["id"]
+        gateway.store.web_submit(owner, limited, uuid4().hex, "Pergunta sem resposta")
+        inbox = gateway.store.next_input("web:" + limited, 0)["id"]
+        execution = gateway.store.reserve("web:" + limited, 0, inbox, 30)
+        gateway.store.save_terminal_output(execution, "failed", None, "", "text", False, web_failure_code="usage_limit_exceeded")
         gateway.store.web_create(owner, "Chat aberto")
         browser, cookies = new_browser()
-        script = "const target = " + json.dumps(target) + ";\n" + r"""
+        script = f"const target = {json.dumps(target)}, limited = {json.dumps(limited)};\n" + r"""
             await command('Page.navigate', {url: base + '/?section=conversas'});
             const preview = `[data-chat-thread="${target}"] [data-chat-thread-preview]`;
             await waitFor(`document.querySelector(${JSON.stringify(preview)})?.textContent.includes('Resposta pronta')`, 'Faltou a prévia.');
@@ -59,6 +64,10 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             await waitFor(`document.querySelector('[data-chat-title]').textContent === 'Outro chat' && !document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Abrir a resposta não marcou leitura.');
             await command('Page.reload');
             await waitFor(`document.querySelector(${JSON.stringify(preview)})?.textContent === 'Resposta pronta'`, 'Leitura não persistiu após recarga.');
+            await evaluate("document.querySelector('[data-chat-show=threads]').click()");
+            await evaluate(`document.querySelector('[data-chat-thread="${limited}"]').click()`);
+            await waitFor("document.querySelector('[data-chat-message-state][data-state=failed]')?.textContent.includes('Confira os créditos e limites do workspace')",
+                'A falha de limite de uso não explicou onde conferir os créditos.');
         """
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)

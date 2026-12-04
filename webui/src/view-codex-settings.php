@@ -124,6 +124,29 @@ $renderContentPanel('codex-defaults', 'sliders', 'Padrões para novas conversas'
                 </select>
                 <small data-codex-speed-note hidden>Velocidades mais altas podem usar mais franquia.</small>
             </label>
+            <label class="form-field">
+                <span>Comentários</span>
+                <select name="show_comments" disabled>
+                    <option value="false">Desativados</option>
+                    <option value="true">Ativados</option>
+                </select>
+            </label>
+            <label class="form-field">
+                <span>Raciocínio</span>
+                <select name="reasoning_summary" disabled>
+                    <option value="none">Desativado</option>
+                    <option value="auto">Automático</option>
+                    <option value="concise">Conciso</option>
+                    <option value="detailed">Detalhado</option>
+                </select>
+            </label>
+            <label class="form-field">
+                <span>Execução</span>
+                <select name="show_execution" disabled>
+                    <option value="false">Desativada</option>
+                    <option value="true">Ativada</option>
+                </select>
+            </label>
             <p class="codex-settings-status" data-codex-defaults-status role="status">Consultando modelos…</p>
         </div>
         <footer class="form-footer">

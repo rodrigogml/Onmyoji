@@ -5,7 +5,7 @@ import { bindChatSkills } from './chat-skills.js';
 import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
-import { createCommentPanel, mergeCommentWindow, prependCommentPage } from './chat-activity.js';
+import { createCommentPanel, mergeCommentWindow, prependCommentPage, visibleActivityKinds } from './chat-activity.js';
 import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
@@ -240,13 +240,15 @@ export function initializeChat(chat) {
         }
         if (thread.record?.revision > record.revision
             || (thread.record?.revision === record.revision && thread.record.updated_at > record.updated_at)) return thread;
-        const activityChanged = thread.record?.show_activity !== record.show_activity;
+        const activityChanged = ['show_activity', 'reasoning_summary', 'show_execution']
+            .some((key) => thread.record?.[key] !== record[key]);
         const archiveChanged = thread.record?.archived !== record.archived;
         const lifecycleChanged = archiveChanged || thread.record?.sync_pending !== record.sync_pending;
         thread.record = record;
         if (activityChanged) {
-            thread.reloadComments = record.show_activity && thread.messages.size > 0;
-            if (!record.show_activity) {
+            const activityEnabled = visibleActivityKinds(record).length > 0;
+            thread.reloadComments = activityEnabled && thread.messages.size > 0;
+            if (!activityEnabled) {
                 for (const message of thread.messages.values()) {
                     delete message.activity;
                     delete message.activity_before;
@@ -579,6 +581,7 @@ export function initializeChat(chat) {
         const anchorTop = anchor?.getBoundingClientRect().top;
         const rendered = [];
         const items = thread ? [...thread.messages.values()].sort((left, right) => left.sequence - right.sequence) : [];
+        const visibleKinds = thread ? visibleActivityKinds(thread.record) : [];
         const finalReplies = new Map(items.filter((item) => item.role === 'assistant' && !item.intermediate && item.state === 'completed' && item.in_reply_to)
             .map((item) => [item.in_reply_to, item.id]));
         let previousTime = null;
@@ -642,7 +645,11 @@ export function initializeChat(chat) {
                 const state = completed ? 'completed' : item.state;
                 label.dataset.state = state;
                 const notSent = role === 'user' && state === 'failed' && item.failure_code === 'input_not_sent';
-                const userStatus = notSent ? 'Não enviada' : (states[state] ?? '');
+                let userStatus = states[state] ?? '';
+                if (notSent) userStatus = 'Não enviada';
+                else if (state === 'failed' && item.failure_code === 'usage_limit_exceeded') {
+                    userStatus = 'Limite de uso do Codex atingido. Confira os créditos e limites do workspace antes de tentar novamente.';
+                }
                 const voiceStatus = item.voice_state === 'pending' ? 'Preparando áudio…'
                     : item.voice_state === 'unavailable' ? 'Áudio indisponível' : '';
                 labelText.textContent = role === 'assistant' ? voiceStatus : userStatus;
@@ -659,13 +666,13 @@ export function initializeChat(chat) {
             const changeMessage = role === 'user' ? (hasFinalReply ? null : item)
                 : finalReplies.get(item.in_reply_to) === item.id ? thread.messages.get(item.in_reply_to) : null;
             telemetry.renderSummary(entry, thread, changeMessage, role === 'assistant');
-            if (thread.record.show_activity && item.activity?.length) {
+            if (visibleKinds.length && item.activity?.length) {
                 if (!entry.comments) {
                     entry.comments = createCommentPanel(clone('[data-chat-activity-template]'), codeTemplate, placeChildren,
                         (before) => loadEarlierComments(thread, item.id, before), completed);
                     entry.turn.append(entry.comments.node);
                 }
-                entry.comments.update(item, hasFinalReply);
+                entry.comments.update(item, hasFinalReply, visibleKinds);
             } else if (entry.comments) {
                 entry.comments.node.remove();
                 delete entry.comments;
@@ -736,7 +743,7 @@ export function initializeChat(chat) {
 
     async function loadEarlierComments(thread, messageId, before) {
         const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(messageId)}?activity_before=${before}`);
-        if (thread.deleted || !thread.record.show_activity) return;
+        if (thread.deleted || !visibleActivityKinds(thread.record).length) return;
         const merged = prependCommentPage(thread.messages.get(messageId), message, before);
         if (!merged) return;
         thread.messages.set(messageId, merged);
@@ -748,7 +755,7 @@ export function initializeChat(chat) {
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
         const attachmentsChanged = !sameAttachments(previous?.attachments, message.attachments);
-        const commentsChanged = mergeCommentWindow(message, previous, thread.record.show_activity);
+        const commentsChanged = mergeCommentWindow(message, previous, visibleActivityKinds(thread.record).length > 0);
         if (previous?.state === message.state && previous?.text === message.text
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
@@ -1262,10 +1269,6 @@ export function initializeChat(chat) {
         try {
             const { conversation } = await request(conversationEndpoint(thread.id), { revision, ...fields }, 'PATCH');
             register(conversation);
-            if ('model' in fields || 'reasoning_effort' in fields || 'service_tier' in fields) {
-                thread.pollAfter = 0;
-                void refreshHistory(thread, { retrying: true });
-            }
         } catch (error) {
             if (error.code === 'revision_conflict' && error.conversation?.id === thread.id) register(error.conversation);
             throw error;
@@ -1274,6 +1277,10 @@ export function initializeChat(chat) {
             thread.pin.disabled = false;
             syncControls();
             renderCatalogue();
+        }
+        if (thread.reloadComments || 'model' in fields || 'reasoning_effort' in fields || 'service_tier' in fields) {
+            thread.pollAfter = 0;
+            void refreshHistory(thread, { retrying: true });
         }
     }
 

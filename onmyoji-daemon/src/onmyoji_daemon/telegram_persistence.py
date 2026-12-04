@@ -24,11 +24,11 @@ from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
-    migrate_web_model_changes, migrate_web_turn_details,
+    migrate_web_model_changes, migrate_web_output_preferences, migrate_web_turn_details,
 )
 
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -167,6 +167,9 @@ class GatewayStore:
 
                 migrate_web_outbound(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (19,?)", (time.time(),))
+            if version <= 19:
+                migrate_web_output_preferences(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (20,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -461,8 +464,10 @@ class GatewayStore:
             )
 
     def web_create(self, owner: str, title: str | None = None,
-                   *, defaults: tuple[str, str] | tuple[str, str, str] | None = None) -> dict[str, Any]:
-        return self.web.create(owner, title, defaults=defaults)
+                   *, defaults: tuple[str, str] | tuple[str, str, str] | None = None,
+                   show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False) -> dict[str, Any]:
+        return self.web.create(owner, title, defaults=defaults, show_activity=show_activity,
+                               reasoning_summary=reasoning_summary, show_execution=show_execution)
 
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
         return self.web_catalog(owner, limit=limit)["conversations"]
@@ -475,10 +480,12 @@ class GatewayStore:
                                title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
                                reasoning_effort: object = OMITTED, show_activity: object = OMITTED,
                                archived: object = OMITTED, service_tier: object = OMITTED,
+                               reasoning_summary: object = OMITTED, show_execution: object = OMITTED,
                                resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
         return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned, model=model,
                                            reasoning_effort=reasoning_effort, show_activity=show_activity, archived=archived,
-                                           service_tier=service_tier, resolve_options=resolve_options)
+                                           service_tier=service_tier, resolve_options=resolve_options,
+                                           reasoning_summary=reasoning_summary, show_execution=show_execution)
 
     def web_delete(self, owner: str, conversation: str, *, revision: int) -> None:
         self.web.delete(owner, conversation, revision=revision)
@@ -647,11 +654,15 @@ class GatewayStore:
             self.db.execute("UPDATE execution_turns SET state='terminal',result=?,completed_at=? WHERE execution_id=? AND state NOT IN ('uncertain','terminal')", (result, time.time(), execution))
             self.db.execute("UPDATE inbox_items SET state='done' WHERE execution_id=? AND state='accepted'", (execution,))
 
-    def save_terminal_output(self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool) -> None:
+    def save_terminal_output(
+        self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool,
+        *, web_failure_code: str | None = None,
+    ) -> None:
         """Persiste terminalidade e conteúdo antes de liberar a espera do turno.
 
         A entrega pode ser planejada depois de um crash sem voltar a executar
-        o modelo. Incerteza de input adicional permanece na operação/inbox.
+        o modelo. Para falhas Web, pode persistir um código público do protocolo.
+        Incerteza de input adicional permanece na operação/inbox.
         """
         with self.lock, self.db:
             previous = self.db.execute("""SELECT e.state,e.result,e.turn_id,e.delivery_state,
@@ -685,7 +696,7 @@ class GatewayStore:
                 if result in {"completed", "completed_silent"}:
                     self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent")
                 else:
-                    failure = "turn_interrupted" if result == "interrupted" else "turn_failed"
+                    failure = "turn_interrupted" if result == "interrupted" else web_failure_code or "turn_failed"
                     self.web.finish(execution, state="failed", failure_code=failure)
 
     def fail_input(self, inbox: str, reason: str) -> None:

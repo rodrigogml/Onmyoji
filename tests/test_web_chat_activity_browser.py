@@ -1,4 +1,4 @@
-"""Verifica os comentários públicos do turno no histórico responsivo do chat."""
+"""Verifica o log do trabalho e os detalhes do turno no histórico responsivo."""
 from contextlib import closing
 from io import BytesIO
 import json
@@ -22,6 +22,11 @@ ACTIVITY_CHECK = r"""
     const motion = value => command('Emulation.setEmulatedMedia',
         {features: [{name: 'prefers-reduced-motion', value}]});
     const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const choose = (selector, value) => evaluate(`(() => {
+        const select = document.querySelector(${JSON.stringify(selector)});
+        select.value = ${JSON.stringify(value)};
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
     const entries = 'document.querySelectorAll("[data-chat-comment]")';
     const active = 'document.querySelector("[data-chat-context-active]")';
     const animated = `${active}?.getAnimations().some(animation => animation.animationName === 'chat-context-active')`;
@@ -44,7 +49,10 @@ ACTIVITY_CHECK = r"""
     await motion('no-preference');
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(`${entries}.length === 2 && document.querySelector('[data-chat-message-files] a')`,
-        'Os dois comentários mais recentes não abriram com os anexos.');
+        'Os dois registros mais recentes não abriram com os anexos.');
+    if (!await evaluate("document.querySelector('.chat-activity-turn summary').textContent.trim() === 'Log do Trabalho'")) {
+        throw Error('A seção recolhível deve se chamar Log do Trabalho.');
+    }
     await waitFor(`document.querySelector('.chat-activity')?.open && (${animated})
         && ${active}?.textContent === 'Executando…' && Number(getComputedStyle(${active}).fontWeight) >= 700`,
         'O turno ativo deve mostrar Executando… em negrito com brilho animado.');
@@ -61,7 +69,11 @@ ACTIVITY_CHECK = r"""
     await evaluate(`window.previousEntry = ${entries}[0]`);
     await click('[data-chat-activity-more]');
     await waitFor(`${entries}[0]?.textContent.includes('Primeiro comentário')`, 'Os comentários anteriores não foram anexados ao início.');
-    await evaluate("window.dispatchEvent(new Event('online'))");
+    await evaluate(`(() => {
+        const timeline = document.querySelector('[data-chat-timeline]');
+        timeline.scrollTop = timeline.scrollHeight;
+        window.dispatchEvent(new Event('online'));
+    })()`);
     await waitFor(`${entries}.length === 5 && document.querySelector('[data-chat-live-history] > .chat-message-assistant')?.textContent.includes('Resposta final')`,
         'A conclusão perdeu o último comentário ou substituiu a página carregada.');
     if (!await evaluate(`!document.querySelector('.chat-activity').open && !${active}`)) {
@@ -75,6 +87,14 @@ ACTIVITY_CHECK = r"""
     }
     await click('.chat-activity > summary');
     if (!await evaluate("document.querySelector('.chat-activity').open")) throw Error('O operador não conseguiu reabrir os comentários.');
+    if (!await evaluate(`(() => {
+        const firstKinds = Array.from(${entries}).slice(0, 3);
+        const headings = firstKinds.map(row => row.querySelector('.chat-activity-type'));
+        const icons = headings.map(heading => heading.querySelector('svg[aria-hidden="true"]').innerHTML);
+        return headings.map(heading => heading.textContent.trim()).join(',') === 'Comentário,Raciocínio,Execução'
+            && headings.every(heading => heading.nextElementSibling.matches('.chat-message-body'))
+            && new Set(icons).size === 3;
+    })()`)) throw Error('Cada registro do log deve ter tipo em linha própria e ícone distinto.');
     await click('[data-chat-activity-more]');
     await waitFor(`${entries}.length === 7 && ${entries}[3].textContent.includes('Intervalo 4') && ${entries}[4].textContent.includes('Intervalo 5')
         && document.querySelector('.chat-activity').open`,
@@ -84,6 +104,26 @@ ACTIVITY_CHECK = r"""
     if (!await fits() || String(await measure()) !== String(desktop)) throw Error('O comentário longo alterou o anexo no desktop.');
     await click('.chat-activity > summary');
     if (await evaluate("document.querySelector('.chat-activity').open")) throw Error('A seção não recolheu.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-model-settings]');
+    if (!await evaluate(`(() => {
+        const summary = document.querySelector('[data-chat-summary-select]');
+        return summary.value === 'detailed'
+            && [...summary.options].map(option => option.value).join(',') === 'none,auto,concise,detailed'
+            && document.querySelector('[data-chat-comments-select]').value === 'true'
+            && document.querySelector('[data-chat-execution-select]').value === 'true';
+    })()`)) throw Error('A personalização não mostrou os três controles e as opções de resumo.');
+    await choose('[data-chat-summary-select]', 'none');
+    await click('[data-chat-model-save]');
+    await waitFor(`!document.querySelector('[data-chat-model-dialog]').open
+        && document.querySelector('[data-chat-activity-entry="reasoning_summary"]').hidden
+        && !document.querySelector('[data-chat-activity-entry="execution"]').hidden`,
+        'Desativar o resumo deve ocultar apenas a linha de raciocínio.');
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-model-settings]');
+    await choose('[data-chat-execution-select]', 'false');
+    await click('[data-chat-model-save]');
+    await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'A preferência de execução não foi salva.');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
     await waitFor("!document.querySelector('.chat-activity')", 'A preferência não ocultou os comentários.');
@@ -116,7 +156,8 @@ def test_public_comments_stay_with_turn_and_preserve_user_attachment_layout(tmp_
     with closing(gateway.database):
         chat = store.web_create(owner, "Documentos")
         conversation = chat["id"]
-        store.web_update_preferences(owner, conversation, revision=chat["revision"], show_activity=True)
+        store.web_update_preferences(owner, conversation, revision=chat["revision"], show_activity=True,
+                                     reasoning_summary="detailed", show_execution=True)
         files = WebAttachmentFiles(tmp_path, gateway.settings.project)
         generation = store.web.attachments.authorize_upload(owner, conversation)
         prepared = files.prepare(BytesIO(b"oi"), 2, "guia.txt")
@@ -127,8 +168,12 @@ def test_public_comments_stay_with_turn_and_preserve_user_attachment_layout(tmp_
         execution = store.reserve(address, generation, inbox, 30)
         store.bind(execution, "epoch", "thread-fixture", "turn-fixture")
         store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
-        for index, text in enumerate(("Primeiro comentário", "Conferindo o documento.", "Encontrei o registro.")):
-            assert store.web_record_activity(execution, str(index), kind="commentary", text=text)
+        for index, (kind, text) in enumerate((
+            ("commentary", "Primeiro comentário"),
+            ("reasoning_summary", "Conferindo o documento."),
+            ("execution", "Encontrei o registro."),
+        )):
+            assert store.web_record_activity(execution, str(index), kind=kind, text=text)
         message_detail = store.web_message
         terminal = False
 

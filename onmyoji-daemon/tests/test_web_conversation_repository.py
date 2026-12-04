@@ -122,7 +122,7 @@ def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
             legacy.setattr(outbound, "migrate_web_outbound", lambda _: None)
             store = create_store(db)
         with db:
-            db.execute("DELETE FROM gateway_schema_migrations WHERE version=19")
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version>=19")
             db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,created_at,updated_at)
                 VALUES (?,?,'9','Anterior',1,1)""", (conversation, OWNER))
             db.execute("""INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,state,created_at,origin)
@@ -141,12 +141,31 @@ def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_v20_migration_keeps_existing_comments_and_disables_new_output(store):
+    conversation = store.web_create(OWNER, show_activity=True)
+    identifier = conversation["id"]
+    message = store.web_submit(OWNER, identifier, CLIENT_ID, "Pedido anterior")
+    inbox, _ = reserve_message(store, identifier)
+    with store.db:
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=20")
+        store.db.execute("ALTER TABLE web_activity DROP COLUMN kind")
+        for column in ("reasoning_summary", "show_execution"):
+            store.db.execute(f"ALTER TABLE web_conversations DROP COLUMN {column}")
+        store.db.execute("INSERT INTO web_activity VALUES (?,1,'old','Comentário anterior',2)", (inbox,))
+
+    restored = GatewayStore(store.db, store.lock)
+    result = restored.web_history(OWNER, identifier)["conversation"]
+    assert (result["show_activity"], result["show_execution"], result["reasoning_summary"]) == (True, False, "none")
+    [activity] = restored.web_message(OWNER, identifier, message["id"])["activity"]
+    assert (activity["kind"], activity["text"]) == ("commentary", "Comentário anterior")
+
+
 def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     conversation = store.web_create(OWNER, "Revisão")
     identifier = conversation["id"]
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
                                  "model", "reasoning_effort", "service_tier", "show_activity", "archived", "sync_pending",
-                                 "last_message_state", "last_reply_sequence"}
+                                 "last_message_state", "last_reply_sequence", "reasoning_summary", "show_execution"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
@@ -1355,9 +1374,13 @@ def test_web_thread_delete_reconciles_lost_ack_after_restart(tmp_path):
         db.close()
 
 
-def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store):
+def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store, tmp_path):
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "onmyoji-system.toml").write_text(
+        '[codex]\nshow_comments = true\nmodel_reasoning_summary = "concise"\nshow_execution = true\n', encoding="utf-8")
     gateway = SimpleNamespace(store=store, stop_event=threading.Event(),
-                              settings=SimpleNamespace(model="fixture", effort="medium", service_tier=""))
+                              settings=SimpleNamespace(root=tmp_path, model="fixture", effort="medium", service_tier=""))
     with _LocalServer(gateway, conversations_enabled=True) as server:
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
@@ -1374,10 +1397,14 @@ def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store
             status, created = request("POST", "/api/conversations", {"title": "Relatório arquivado"})
             assert status == 201
             conversation = created["conversation"]
+            assert (conversation["show_activity"], conversation["reasoning_summary"], conversation["show_execution"]) == (
+                True, "concise", True)
             identifier = conversation["id"]
             path = "/api/conversations/" + identifier
-            status, state = request("PATCH", path, {"revision": 1, "archived": True})
+            assert request("PATCH", path, {"revision": 1, "reasoning_summary": "raw"})[0] == 400
+            status, state = request("PATCH", path, {"revision": 1, "archived": True, "show_execution": False})
             assert status == 200 and state["conversation"]["archived"] is True
+            assert state["conversation"]["show_execution"] is False and state["conversation"]["reasoning_summary"] == "concise"
             assert request("GET", "/api/conversations?archived=true&q=relatorio&limit=10")[1]["conversations"] == [state["conversation"]]
             assert request("GET", "/api/conversations?archived=true", owner=OTHER)[1]["conversations"] == []
             assert request("GET", "/api/conversations?archived=1")[0] == 400

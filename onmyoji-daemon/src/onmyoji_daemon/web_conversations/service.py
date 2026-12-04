@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from ..codex_cli_configuration import CodexCliConfigurationError
 from ..codex_thread_lifecycle import apply_thread_lifecycle
+from ..setup_initial import load_system
 from ..state_layout import codex_home
 from ..config_publication import write_instance_text
 from .account_login import WebCodexLogin
@@ -511,7 +512,12 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             with store.lock:
                 settings = gateway.settings
-                return 201, {"conversation": store.web_create(owner, defaults=(settings.model, settings.effort, settings.service_tier), **fields)}
+                output = load_system(settings.root)
+                conversation = store.web_create(owner, defaults=(settings.model, settings.effort, settings.service_tier),
+                                                show_activity=output["show_comments"],
+                                                reasoning_summary=output["model_reasoning_summary"],
+                                                show_execution=output["show_execution"], **fields)
+                return 201, {"conversation": conversation}
         fork = FORK_PATH.fullmatch(path)
         if fork:
             if query:
@@ -547,9 +553,11 @@ class _Handler(BaseHTTPRequestHandler):
                 store.web_delete(owner, resource[1], revision=revision)
                 self.server.lifecycle.wake.set()
                 return 200, {"deleted": True}
-            if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "service_tier", "show_activity", "archived"}
+            if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "service_tier",
+                                                "show_activity", "reasoning_summary", "show_execution", "archived"}
                     or "title" in fields and not isinstance(fields["title"], str)
-                    or any(field in fields and type(fields[field]) is not bool for field in ("pinned", "show_activity", "archived"))
+                    or any(field in fields and type(fields[field]) is not bool
+                           for field in ("pinned", "show_activity", "show_execution", "archived"))
                     or any(field in fields and fields[field] is not None and not isinstance(fields[field], str)
                            for field in ("model", "reasoning_effort", "service_tier"))):
                 raise ValueError
