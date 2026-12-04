@@ -10,7 +10,7 @@ $phases = [
 ];
 
 ?>
-<ol class="update-progress" data-update-progress role="list" aria-label="Etapas da atualização" hidden
+<ol class="update-progress" data-update-progress role="list" aria-label="Etapas da atualização" tabindex="-1" hidden
     data-job-id="<?= $escape($guideJob['id'] ?? '') ?>"
     data-job-status="<?= $escape($guideJob['status'] ?? '') ?>"
     data-job-step="<?= $escape($guideJob['step'] ?? '') ?>"

@@ -28,6 +28,7 @@ import { createUpdateProgress } from './update-progress.js';
     let updateCheck;
     let deferredUpdatePanel;
     let continueUpdateGuide = false;
+    let preservingLocalChanges = false;
     let busyButtonId = null;
     let ignoredUpdateResult = '';
 
@@ -406,11 +407,15 @@ import { createUpdateProgress } from './update-progress.js';
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         const action = body.get('action');
         const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
+        const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
+        const closeForProgress = worktreeUpdate && dialog.open
+            && ['update:preserve-local', 'update:publish-local', 'update:retry-push'].includes(action);
         if (action === 'update:refresh') {
             clearUpdateResult();
             updateProgress.reset();
         }
-        const updateRequest = updateProgress.begin(action, body.get('preservation'), updateGuide);
+        const updateProgressMode = updateGuide ? 'guide' : closeForProgress ? 'preservation' : null;
+        const updateRequest = updateProgress.begin(action, body.get('preservation'), updateProgressMode);
         const trigger = submitter ?? form.querySelector('button[type="submit"]:not([disabled])');
         const busyButton = !automatic && trigger?.hasAttribute('data-portal-busy-button') ? trigger : null;
         const priorTunnelDiagnostic = action === 'cloudflare:test_registered_tunnel'
@@ -428,7 +433,6 @@ import { createUpdateProgress } from './update-progress.js';
             || (zoneDialogForm && ['cloudflare:save_zone', 'cloudflare:delete_zone'].includes(action))
             || (tunnelDialogForm && ['cloudflare:register_tunnel', 'cloudflare:update_tunnel',
                 'cloudflare:set_tunnel_active', 'cloudflare:delete_registered_tunnel'].includes(action));
-        const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
         const startsUpdateJob = worktreeUpdate && ['update:apply', 'update:resume'].includes(action);
         const feedback = {
             dialog, toFocus: trigger, passive: automatic,
@@ -457,6 +461,11 @@ import { createUpdateProgress } from './update-progress.js';
         }
         const retry = identifier ? () => retryPoll(identifier) : action === 'update:refresh' ? retryUpdateCheck : null;
         try {
+            if (closeForProgress) {
+                preservingLocalChanges = true;
+                closeUpdateDialogForReplacement(dialog);
+                main.querySelector('[data-update-progress]:not([hidden])')?.focus();
+            }
             const reply = await fetchPortal(url, { method: 'POST', body });
             const staysInSection = currentDestination() === destination;
             if (staysInSection && updateRequest) {
@@ -488,7 +497,8 @@ import { createUpdateProgress } from './update-progress.js';
             const catalogUpdated = catalogMutation && reply.ok;
             const closeSettingsDialog = dialog && form.hasAttribute('data-portal-refresh-dialog') && reply.markup;
             const replaceWorktreeDialog = worktreeUpdate && reply.markup && reply.fragments?.includes('portal-settings-panel');
-            const reopenLocalReview = replaceWorktreeDialog && !updateGuide && !reply.ok && dialog.open && staysInSection;
+            const reopenLocalReview = replaceWorktreeDialog && !updateGuide && !reply.ok && staysInSection
+                && (dialog.open || closeForProgress);
             const repairDiagnostic = dialog?.hasAttribute('data-cloudflare-repair-confirmation')
                 ? dialog.parentElement?.closest('dialog') : null;
             const closeRepairConfirmation = repairDiagnostic?.open && reply.fragments?.includes('cloudflare-registered-tunnel-diagnostic');
@@ -536,7 +546,7 @@ import { createUpdateProgress } from './update-progress.js';
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (report && staysInSection && (!dialog || dialog.open || closeReview)) {
+            if (report && staysInSection && (!dialog || dialog.open || closeReview || closeForProgress)) {
                 const result = reply.message?.kind === 'pending' ? null : reply.message;
                 const nextGuide = updateGuide
                     ? main.querySelector('dialog[data-update-guide-dialog][open]') : null;
@@ -553,8 +563,9 @@ import { createUpdateProgress } from './update-progress.js';
                     continueUpdateGuide = false;
                     closeUpdateDialogForReplacement(dialog);
                 } else if (!waitingForUpdate) {
+                    if (closeForProgress) continueUpdateGuide = false;
                     updateProgress.finish(updateRequest, { ok: false, message });
-                    if (report && (!dialog || dialog.open)) notify(message, { ...feedback, retry });
+                    if (report && (!dialog || dialog.open || closeForProgress)) notify(message, { ...feedback, retry });
                 }
             }
             if (!identifier) reportedActions.delete(feedback.key);
@@ -577,6 +588,7 @@ import { createUpdateProgress } from './update-progress.js';
                 trigger?.removeAttribute('aria-busy');
                 trigger?.removeAttribute('aria-disabled');
             }
+            preservingLocalChanges = false;
             running = false;
             schedulePoll();
         }
@@ -595,7 +607,10 @@ import { createUpdateProgress } from './update-progress.js';
         if (dialogButton) {
             const dialog = document.getElementById(dialogButton.dataset.portalShowDialog);
             if (dialog instanceof HTMLDialogElement && !dialog.open) {
-                if (dialog.hasAttribute('data-update-local-dialog')) continueUpdateGuide = dialog.hasAttribute('data-update-guide-dialog');
+                if (dialog.hasAttribute('data-update-local-dialog')) {
+                    if (preservingLocalChanges) return;
+                    continueUpdateGuide = dialog.hasAttribute('data-update-guide-dialog');
+                }
                 if (dialog.hasAttribute('data-update-guide-dialog')) {
                     clearUpdateResult();
                     updateProgress.openGuide();

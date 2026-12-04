@@ -145,6 +145,8 @@ Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à
 
 Durante a atualização, o botão mostra **Atualizando…** e o painel acompanha a preservação local, a integração do upstream, a retomada do daemon e a recarga da interface. O check marca as etapas concluídas e o X acompanha o motivo de uma falha. A retomada tem um contador de até dois minutos e uma perda temporária da conexão durante essa espera aparece no próprio painel. Quando a nova versão estiver pronta e o portal responder, o navegador recarrega a página e busca os recursos da nova versão. Consultar o upstream ou iniciar outra tentativa limpa o progresso anterior.
 
+Ao confirmar o salvamento ou a publicação das alterações locais, o diálogo fecha e a lista exibe o andamento. Quando a publicação é iniciada pela revisão manual, a lista mostra somente a etapa de salvar alterações locais.
+
 Use o ícone de setas circulares para atualização do sistema e o ícone de ramificação para criar um ramo a partir de uma resposta no chat.
 
 Na barra superior, as setas circulares ficam verdes quando a instância está atualizada e amarelas quando uma atualização está disponível. O texto do controle informa o estado e a consulta em andamento tem um indicador próprio.

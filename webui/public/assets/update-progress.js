@@ -1,6 +1,7 @@
 const phases = ['preserve', 'pull', 'daemon', 'reload'];
 const actionPhase = new Map([
     ['update:preserve-local', 'preserve'],
+    ['update:publish-local', 'preserve'],
     ['update:retry-push', 'preserve'],
     ['update:synchronize-gitignore', 'preserve'],
     ['update:restore-local', 'preserve'],
@@ -64,6 +65,7 @@ export function createUpdateProgress(main, reportTimeout) {
         if (!attempt) return;
         for (const row of progress.querySelectorAll('[data-update-phase]')) {
             const { state, detail } = attempt.steps[row.dataset.updatePhase];
+            row.hidden = attempt.preservationOnly && row.dataset.updatePhase !== 'preserve';
             row.dataset.state = state;
             if (state === 'running') row.setAttribute('aria-current', 'step');
             else row.removeAttribute('aria-current');
@@ -108,9 +110,9 @@ export function createUpdateProgress(main, reportTimeout) {
         draw();
     }
 
-    function createAttempt(previousJob = '') {
+    function createAttempt(previousJob = '', preservationOnly = false) {
         attempt = {
-            previousJob, jobId: '', phase: 'pull', request: null, awaitingJob: false,
+            previousJob, preservationOnly, jobId: '', phase: 'pull', request: null, awaitingJob: false,
             deadline: 0, disconnected: false, timedOut: false, finished: false,
             steps: Object.fromEntries(phases.map((phase) => [phase, { state: 'waiting', detail: '' }])),
         };
@@ -127,12 +129,16 @@ export function createUpdateProgress(main, reportTimeout) {
         draw();
     }
 
-    function begin(formAction, preservation, inGuide) {
+    function begin(formAction, preservation, mode) {
         const phase = actionPhase.get(formAction);
-        if (!inGuide || !phase) return null;
-        if (!attempt) openGuide();
+        if (!mode || !phase) return null;
+        if (mode === 'preservation') {
+            reset();
+            createAttempt(list()?.dataset.jobId, true);
+        } else if (!attempt) openGuide();
         if (!attempt) return null;
-        const request = { phase, method: localMethods[preservation] ?? (formAction === 'update:retry-push' ? 'Push' : '') };
+        const method = formAction === 'update:publish-local' ? 'Commit e push' : localMethods[preservation];
+        const request = { phase, method: method ?? (formAction === 'update:retry-push' ? 'Push' : '') };
         attempt.request = request;
         attempt.phase = phase;
         advance(phase, request.method);
@@ -206,7 +212,7 @@ export function createUpdateProgress(main, reportTimeout) {
         const job = progress.dataset;
         const busy = runningJobs.includes(job.jobStatus);
         if (busy && !attempt) createAttempt();
-        if (attempt && !attempt.finished && job.jobId && job.jobId !== attempt.previousJob) {
+        if (attempt && !attempt.preservationOnly && !attempt.finished && job.jobId && job.jobId !== attempt.previousJob) {
             attempt.jobId = job.jobId;
             attempt.awaitingJob = false;
             attempt.phase = job.jobPhase === 'daemon' ? 'daemon' : 'pull';

@@ -1973,14 +1973,13 @@ UPDATE_GUIDE_CHECK = r"""
         form.querySelector('input[value=commit]').click();
         if (!form.elements.commit_message.closest('.form-field') || form.elements.commit_message.offsetWidth === 0) return false;
         form.elements.commit_message.value = 'Preserva notas da instância';
-        const button = wizard.querySelector('button[type=submit]');
-        button.click();
-        return button.matches(':disabled[data-portal-busy][data-portal-busy-button="keep-label"]')
-            && form.matches('[aria-busy="true"]') && button.innerText.trim() === 'Preservar alterações';
-    })()`)) throw Error('A preservação deve usar o campo compartilhado e indicar a operação no botão.');
+        wizard.querySelector('button[type=submit]').click();
+        return !wizard.open;
+    })()`)) throw Error('A confirmação da preservação deve fechar o diálogo antes da resposta.');
     await waitForGuide(`(() => {
         const marker = (${phaseMatches('preserve', 'running')})?.querySelector('.update-progress-marker');
-        return window.resumePreservation && document.querySelector('${progress}')?.getClientRects().length
+        return window.resumePreservation && !document.querySelector('${dialog}')
+            && document.querySelector('${progress}')?.getClientRects().length
             && marker && getComputedStyle(marker, '::before').borderTopStyle === 'solid'
             && ${phaseMatches('pull', 'waiting')} && ${phaseMatches('daemon', 'waiting')} && ${phaseMatches('reload', 'waiting')};
     })()`,
@@ -2086,12 +2085,28 @@ UPDATE_REVIEW_ERROR_CHECK = r"""
     })()`);
     const {writeFile} = await import('node:fs/promises');
     await writeFile('instance/alteracao-concorrente.txt', 'Nova alteração depois da revisão.\n', 'utf8');
+    await evaluate(`(() => {
+        const fetchPortal = window.fetch.bind(window);
+        window.fetch = (resource, options) => {
+            if (options?.body?.get?.('action') !== 'update:publish-local') return fetchPortal(resource, options);
+            return new Promise((resolve, reject) => {
+                window.resumePublication = () => fetchPortal(resource, options).then(resolve, reject);
+            });
+        };
+    })()`);
     if (!await evaluate(`(() => {
-        const button = document.querySelector('${review} button[type=submit]');
-        button.click();
-        return button.matches(':disabled[data-portal-busy][data-portal-busy-button="keep-label"]')
-            && button.form.matches('[aria-busy="true"]') && button.innerText.trim() === 'Commit e push';
-    })()`)) throw Error('A publicação deve indicar a operação no botão de confirmação.');
+        const dialog = document.querySelector('${review}[open]');
+        dialog.querySelector('button[type=submit]').click();
+        return !dialog.open;
+    })()`)) throw Error('A publicação deve fechar a revisão antes da resposta.');
+    await waitFor(`window.resumePublication && !document.querySelector('${review}[open]')
+        && document.querySelector('[data-update-progress]:not([hidden]) [data-update-phase=preserve][data-state=running]')`,
+        'A publicação pendente deve aparecer na lista de etapas com a revisão fechada.');
+    if (!await evaluate(`(() => {
+        document.querySelector('${opener}').click();
+        return !document.querySelector('${review}[open]');
+    })()`)) throw Error('O botão de revisão abriu outro diálogo durante a publicação.');
+    await evaluate('window.resumePublication()');
     await waitFor(`(() => {
         const dialog = document.querySelector('${review}[open]');
         const form = dialog?.querySelector('form');
