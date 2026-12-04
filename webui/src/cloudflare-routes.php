@@ -9,7 +9,7 @@ $remoteTunnels = $cloudflareResults['list_tunnels']['result'] ?? null;
 
 <?php $renderContentPanel('cloudflare-remote-tunnels', 'globe', 'Túneis na Cloudflare', static function () use (
     $cloudflareOperations, $remoteTunnelsUrl, $escape, $cloudflareForm,
-    $catalogRevision, $remoteTunnels, $accounts, $daemonRunning
+    $catalogRevision, $remoteTunnels, $accounts, $daemonRunning, $renderDataTable
 ): void { ?>
     <?php $cloudflareOperations('tuneis', ['list_tunnels' => 'Consultando túneis na Cloudflare…']); ?>
     <?php if ($accounts === []) : ?>
@@ -41,22 +41,28 @@ $remoteTunnels = $cloudflareResults['list_tunnels']['result'] ?? null;
                                'cloudflare-remote-tunnels-empty', 'cloudflare:list_tunnels'); ?>
     <?php elseif ($remoteTunnels !== null) : ?>
         <div class="cloudflare-block">
-            <h3><?= $escape($remoteTunnels['account'] ?? '') ?></h3>
-            <dl class="detail-list detail-list-plain">
-                <?php foreach ($remoteTunnels['tunnels'] as $remoteTunnel) : ?>
-                    <div class="detail-row">
-                        <dt><?= $escape($remoteTunnel['name']) ?></dt>
-                        <dd><?= $escape($remoteTunnel['tunnel_id']) ?><br>
-                            <?= match ($remoteTunnel['config_src'] ?? '') {
-                                'cloudflare' => 'Gerenciado na Cloudflare',
-                                'local' => 'Configuração local',
-                                default => 'Origem da configuração indisponível',
-                            } ?>
-                            <?= !empty($remoteTunnel['reserved']) ? ' · Reservado para Mini Apps' : '' ?>
-                        </dd>
-                    </div>
-                <?php endforeach; ?>
-            </dl>
+            <?php $renderDataTable(
+                ['Nome', 'ID do túnel', 'Configuração'],
+                static function () use ($remoteTunnels, $escape): void { ?>
+                    <?php foreach ($remoteTunnels['tunnels'] as $remoteTunnel) : ?>
+                        <tr>
+                            <th scope="row"><?= $escape($remoteTunnel['name']) ?></th>
+                            <td><?= $escape($remoteTunnel['tunnel_id']) ?></td>
+                            <td>
+                                <?= match ($remoteTunnel['config_src'] ?? '') {
+                                    'cloudflare' => 'Gerenciado na Cloudflare',
+                                    'local' => 'Configuração local',
+                                    default => 'Origem da configuração indisponível',
+                                } ?>
+                                <?php if (!empty($remoteTunnel['reserved'])) : ?>
+                                    <small class="catalog-row-detail">Reservado para Mini Apps</small>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php },
+                caption: 'Túneis na conta ' . $remoteTunnels['account'],
+            ); ?>
         </div>
     <?php endif; ?>
 <?php }, classes: 'cloudflare-panel cloudflare-tunnels-panel'); ?>

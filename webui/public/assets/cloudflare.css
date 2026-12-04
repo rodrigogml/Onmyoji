@@ -82,6 +82,10 @@
     grid-column: 1 / -1;
 }
 
+#cloudflare-remote-tunnels .data-table {
+    overflow-wrap: anywhere;
+}
+
 #cloudflare-tunnel-editors {
     display: contents;
 }

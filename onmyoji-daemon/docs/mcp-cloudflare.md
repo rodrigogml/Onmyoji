@@ -64,6 +64,6 @@ Cada etapa pode oferecer correções para o que foi verificado, como restaurar u
 
 Para a **interface web da instância**, o daemon usa a origem registrada pelo lançador HTTPS. O arquivo de estado contém o endereço de escuta e a cadeia pública de certificados, e o túnel verifica o certificado ao conectar. O painel continua exigindo a conta administrativa. O lançador precisa estar em execução durante o uso da interface publicada.
 
-Em **Configurações > Integrações > Cloudflare > Túneis e rotas**, selecione uma conta para consultar os túneis remotos e identificar os recursos reservados. Cadastre hostnames e origens HTTP(S) no terminal em **F. Cloudflare > C. Catálogo Cloudflare**.
+Em **Configurações > Integrações > Cloudflare > Túneis e rotas**, selecione uma conta para consultar os túneis remotos. A tabela mostra o nome, o ID e a origem da configuração de cada túnel e identifica os que estão reservados para Mini Apps. Cadastre hostnames e origens HTTP(S) no terminal em **F. Cloudflare > C. Catálogo Cloudflare**.
 
 O agente pode consultar o catálogo e operar hostnames, túneis, conectores e rotas externas pelos comandos `cloudflare_management.*`. Inicie o serviço `cloudflare-management` antes das operações MCP e habilite-o para retomada após reinício. Acompanhe as ações de rede por `operation_status` e conserve o `preview_id` para aplicar ou restaurar mudanças. A prévia mostra as mudanças de ingress e DNS antes da confirmação. A publicação integrada do Gateway é administrada em **Serviços > Mini Apps**. [Publicação integrada](publicacao-externa.md)

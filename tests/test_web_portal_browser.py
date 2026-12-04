@@ -67,6 +67,11 @@ if action == 'status':
               'managed_installed': binary_available, 'managed_uninstall_blocked': binary_available,
               'tunnel': {'cloudflared_available': binary_available, 'running': binary_available, 'connected': binary_available},
               'daemon_running': True}
+elif action == 'list_tunnels':
+    assert data == {'account': 'equipe-nova'}
+    result = {'state': 'succeeded', 'result': {'account': data['account'], 'tunnels': [
+        {'name': 'Túnel remoto ' + 'x' * 42, 'tunnel_id': '12345678-abcd-4321-abcd-123456789abc', 'config_src': 'cloudflare'},
+    ]}}
 elif action == 'diagnose_executable':
     time.sleep(0.65)
     result = {'checks': [{'label': f'Plataforma {index}', 'state': 'ok', 'detail': 'cloudflared fixture'}
@@ -917,6 +922,24 @@ PORTAL_CHECK = r"""
         return style.gridColumnStart === '1' && style.gridColumnEnd === '-1'
             && Math.abs(box.left - grid.left) < 1 && Math.abs(box.right - grid.right) < 1;
     })()`)) throw new Error('O painel de túneis da Cloudflare não ocupa toda a largura da aba em tela ampla.');
+    const remoteTunnelsPanel = '#cloudflare-remote-tunnels';
+    const remoteTunnelsTable = remoteTunnelsPanel + ' .data-table-frame > table.data-table';
+    await evaluate(`document.querySelector('${remoteTunnelsPanel} select[name=account]').value = 'equipe-nova'`);
+    await click(remoteTunnelsPanel + ' button[type=submit]');
+    await waitFor(`(() => {
+        const table = document.querySelector('${remoteTunnelsTable}');
+        return table?.caption?.textContent.trim() === 'Túneis na conta equipe-nova'
+            && table.tBodies[0]?.rows[0]?.checkVisibility()
+            && table.tBodies[0].rows[0].textContent.includes('Túnel remoto');
+    })()`, 'Consultar túneis remotos não mostrou a tabela compartilhada com os resultados.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+    if (!await evaluate(`(() => {
+        const table = document.querySelector('${remoteTunnelsTable}');
+        const frame = table.parentElement;
+        const panel = document.querySelector('${remoteTunnelsPanel}');
+        return frame.scrollWidth <= frame.clientWidth + 1 && panel.scrollWidth <= panel.clientWidth + 1
+            && panel.getBoundingClientRect().right <= innerWidth + 1;
+    })()`)) throw new Error('A tabela de túneis remotos ultrapassou a largura em tela estreita.');
     await command('Emulation.setDeviceMetricsOverride', {width: 1024, height: 560, deviceScaleFactor: 1, mobile: false});
     if (await evaluate(`document.querySelector('#cloudflare-tunnels') || ${tunnelError}`)) {
         throw new Error('Cloudflare ainda exibe o painel ou os avisos que foram movidos para Túneis.');

@@ -116,7 +116,11 @@ else:
     elif action == 'list_tunnels':
         assert data == {'account': 'principal'}
         result = {'state': 'succeeded', 'result': {'account': data['account'],
-                  'tunnels': [{'name': 'Túnel remoto de teste', 'tunnel_id': '8' * 32, 'config_src': 'cloudflare'}]}}
+                  'tunnels': [
+                      {'name': 'Túnel remoto de teste', 'tunnel_id': '8' * 32, 'config_src': 'cloudflare', 'reserved': True},
+                      {'name': 'Túnel local', 'tunnel_id': '9' * 32, 'config_src': 'local'},
+                      {'name': 'Túnel sem origem', 'tunnel_id': 'a' * 32},
+                  ]}}
     elif action == 'test_zone_credentials':
         assert data['revision'] == catalog_revision and 'confirm' not in data
         if data.get('credential_path_mode') == 'standard':
@@ -412,7 +416,17 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             remote = post_json(routes_url, {"action": "cloudflare:list_tunnels", "revision": "4", "account": "principal"})
             assert remote["ok"] and remote["fragments"] == ["cloudflare-notice", "cloudflare-tuneis"]
             assert "cloudflare-remote-tunnels-title" in CloudflareLayout(remote["markup"]).panel_titles
-            assert "Túnel remoto de teste" in remote["markup"]
+            table = re.search(r'<table class="data-table"\s*[^>]*>(.*?)</table>', remote["markup"], re.S)
+            assert table is not None
+            markup = table[1]
+            assert "<caption>Túneis na conta principal</caption>" in markup
+            assert re.findall(r'<th scope="col">([^<]+)</th>', markup) == ["Nome", "ID do túnel", "Configuração"]
+            assert re.findall(r'<th scope="row">([^<]+)</th>', markup) == [
+                "Túnel remoto de teste", "Túnel local", "Túnel sem origem",
+            ]
+            assert f'<td>{"8" * 32}</td>' in markup
+            assert "Gerenciado na Cloudflare" in markup and "Reservado para Mini Apps" in markup
+            assert "Configuração local" in markup and "Origem da configuração indisponível" in markup
             accounts_path = request_path.with_name("accounts.json")
             original_accounts = accounts_path.read_text(encoding="utf-8")
             rejected_fields = {"action": "cloudflare:save_account", **account, "revision": "4", "confirm": "1",
