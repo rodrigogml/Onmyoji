@@ -13,7 +13,7 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
 
-COMMAND_CHECK = r"""
+COMMAND_ACTIONS = r"""
     const node = selector => `document.querySelector(${JSON.stringify(selector)})`;
     const click = selector => evaluate(node(selector) + '.click()');
     const input = '[data-chat-input]';
@@ -29,6 +29,10 @@ COMMAND_CHECK = r"""
         field.setSelectionRange(${caret}, ${caret});
         field.dispatchEvent(new Event('input', {bubbles: true}));
     })()`);
+"""
+
+
+COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(`${node('[data-chat-title]')}?.textContent === 'Revisão de juros' && !${node(input)}.disabled`,
@@ -152,6 +156,67 @@ COMMAND_CHECK = r"""
 """
 
 
+DRAFT_GOAL_CHECK = COMMAND_ACTIONS + r"""
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: false});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.conversationPosts = [];
+        window.fetch = (resource, options) => {
+            const url = new URL(resource, location.href);
+            if (options?.method === 'POST' && url.pathname.startsWith('/api/conversations')) {
+                window.conversationPosts.push({ path: url.pathname, goal: url.searchParams.get('goal') });
+            }
+            return originalFetch(resource, options);
+        };
+    })()`});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+
+    const button = node('[data-chat-goal-open]');
+    const form = node('[data-chat-goal-form]');
+    const noConversation = `${node('[data-chat]')} && !${node('[data-chat]')}.hasAttribute('data-chat-has-conversation') && !${node('[data-chat-thread]')}`;
+    const noCreation = `(${noConversation}) && window.conversationPosts?.length === 0`;
+    const editor = `!${goal}.hidden && !${form}.hidden && !${goalText}.readOnly && document.activeElement === ${goalText}`;
+    await waitFor(`(${noCreation}) && !${button}.disabled && ${button}.getBoundingClientRect().width > 0
+        && getComputedStyle(${button}).visibility === 'visible'`,
+        'O botão Meta deve estar visível e disponível no compositor sem conversa.');
+    await setText(input, 'Meu rascunho no compositor');
+    await click('[data-chat-goal-open]');
+    await waitFor(`(${editor}) && (${noCreation})`, 'O botão deve abrir o editor da meta sem criar uma conversa.');
+    await setText('[data-chat-goal-input]', 'Uma meta ainda não confirmada');
+    await click('[data-chat-goal-close]');
+    await waitFor(`${goal}.hidden && ${node(input)}.value === 'Meu rascunho no compositor' && (${noCreation})`,
+        'Editar e fechar a meta deve preservar o rascunho do compositor, sem criar uma conversa.');
+
+    await setText(input, '/goal');
+    await click(enter);
+    await waitFor(`(${editor}) && (${noCreation}) && ${node(input)}.value === '/goal'
+        && ${goalText}.value === 'Uma meta ainda não confirmada'`,
+        'Enviar /goal deve reabrir a edição do objetivo, sem enviar uma mensagem ou criar uma conversa.');
+    await setText('[data-chat-goal-input]', 'Revisar a meta no compositor');
+    await waitFor(`!${node('[data-chat-goal-save]')}.disabled`, 'A consulta de disponibilidade da meta não liberou a confirmação.');
+    await click('[data-chat-goal-save]');
+    await waitFor(`${confirm}.getClientRects().length && !${confirm}.disabled
+        && ${confirm}.textContent.trim() === 'Criar conversa e iniciar meta' && (${noCreation})`,
+        'A criação da conversa deve depender da confirmação explícita.');
+    await click('[data-chat-goal-confirm-submit]');
+    const started = `${node('[data-chat]')}.hasAttribute('data-chat-has-conversation') && ${goalStatus}.textContent === 'Ativa'
+        && ${goalText}.value === 'Revisar a meta no compositor' && ${button}.dataset.chatGoalActive === 'true'`;
+    await waitFor(started, 'Confirmar deve abrir a nova conversa com a meta ativa.').catch(async error => {
+        const state = await evaluate(`({posts: window.conversationPosts, hidden: ${goal}.hidden,
+            status: ${goalStatus}.textContent, objective: ${goalText}.value, feedback: ${node('[data-chat-goal-feedback]')}.textContent,
+            active: ${button}.dataset.chatGoalActive})`);
+        throw new Error(error.message + ' ' + JSON.stringify(state));
+    });
+    if (!await evaluate(`(() => {
+        const rows = document.querySelectorAll('[data-chat-thread]');
+        const [create, goal] = window.conversationPosts;
+        return rows.length === 1 && window.conversationPosts.length === 2 && create.path === '/api/conversations'
+            && goal.path === '/api/conversations/' + rows[0].dataset.chatThread + '/messages' && goal.goal === '1';
+    })()`)) throw Error('A confirmação deve criar uma conversa e chamar apenas a API nativa de meta.');
+"""
+
+
 PREFETCH_CHECK = r"""
     await command('Page.enable');
     await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
@@ -253,7 +318,7 @@ EDITOR_LOADING_CHECK = r"""
 """
 
 
-@pytest.mark.parametrize('scenario', ['commands', 'prefetch', 'prefetch-fallback', 'prefetch-cancel', 'editor-loading-active', 'editor-loading-empty'])
+@pytest.mark.parametrize('scenario', ['commands', 'draft-goal', 'prefetch', 'prefetch-fallback', 'prefetch-cancel', 'editor-loading-active', 'editor-loading-empty'])
 def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario):
     php = shutil.which("php")
     if not php:
@@ -268,11 +333,12 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
     skill.parent.mkdir(parents=True)
     skill.write_text("---\nname: revisao\ndescription: Revisão de regras\n---\nConfira os testes.\n", encoding="utf-8")
     state = {"goal": None, "revision": 0}
-    if scenario not in ('commands', 'editor-loading-empty'):
+    if scenario not in ('commands', 'draft-goal', 'editor-loading-empty'):
         state['goal'] = {'threadId': 'goal-test-thread', 'objective': 'Meta pré-carregada', 'status': 'paused', 'updatedAt': 1}
         if scenario == 'editor-loading-active':
             state['goal']['status'] = 'active'
     actions = []
+    admissions = []
 
     def rpc(method, params, **_kwargs):
         if method == "experimentalFeature/list":
@@ -287,6 +353,7 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
 
     def admit(_owner, _conversation, action, objective, _expected, confirm, **_kwargs):
         actions.append(action)
+        admissions.append((_owner, _conversation, objective, confirm))
         state["revision"] += 1
         if action == "clear":
             assert confirm
@@ -304,18 +371,21 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
     monkeypatch.setattr(gateway, "web_goal_admit", admit)
     browser, cookies = new_browser()
     with closing(gateway.database):
-        conversation = gateway.store.web_create(owner, "Revisão de juros")["id"]
+        conversation = None if scenario == 'draft-goal' else gateway.store.web_create(owner, "Revisão de juros")["id"]
         if scenario == 'prefetch-cancel':
             other = gateway.store.web_create(owner, 'Outra conversa')["id"]
             with gateway.store.lock, gateway.database:
                 gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
                                          ('goal-test-thread', 'web:' + other))
-        with gateway.store.lock, gateway.database:
-            gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
-                                     ("goal-test-thread", "web:" + conversation))
+        if conversation is not None:
+            with gateway.store.lock, gateway.database:
+                gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
+                                         ("goal-test-thread", "web:" + conversation))
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             script = COMMAND_CHECK if scenario == 'commands' else PREFETCH_CHECK
+            if scenario == 'draft-goal':
+                script = DRAFT_GOAL_CHECK
             if scenario == 'prefetch-cancel':
                 script = PREFETCH_CANCEL_CHECK
             if scenario.startswith('editor-loading-'):
@@ -327,5 +397,10 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
             message, = gateway.store.web_history(owner, conversation)["messages"]
             assert message["text"] == "Confira $revisao hoje" and len(message["skill_ids"]) == 1
             assert actions == ["start", "pause", "resume", "edit", "clear"]
+        elif scenario == 'draft-goal':
+            created, = gateway.store.web_catalog(owner)["conversations"]
+            assert gateway.store.web_history(owner, created["id"])["messages"] == []
+            assert actions == ["start"]
+            assert admissions == [(owner, created["id"], "Revisar a meta no compositor", True)]
         else:
             assert actions == []

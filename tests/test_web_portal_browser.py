@@ -954,13 +954,13 @@ PORTAL_CHECK = r"""
     if (!await evaluate(`(() => {
         const link = document.querySelector(${JSON.stringify(tunnelsLink)});
         const group = link.closest('.navigation-group');
-        return group.querySelector('p').textContent.trim() === 'Integrações'
+        return group.querySelector('p').textContent.trim() === 'Ferramentas'
             && group.querySelector('li a') === link && link.textContent.trim() === 'Túneis'
             && link.getAttribute('aria-current') === 'page' && link.querySelector('svg')
             && document.querySelector('${tunnelsPage} h1')?.textContent.trim() === 'Túneis'
             && !document.querySelector('${tunnelsPage} #cloudflare-remote-tunnels')
             && window.testPageInstance === 'portal';
-    })()`)) throw new Error('Túneis não aparece no início de Integrações ou a sua página trouxe painéis de Cloudflare.');
+    })()`)) throw new Error('Túneis não aparece no início de Ferramentas ou a sua página trouxe painéis de Cloudflare.');
     await dismissTunnelError();
     await openCloudflareAccounts();
 

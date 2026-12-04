@@ -51,7 +51,7 @@
     grid-template-rows: auto minmax(0, 1fr);
 }
 
-.chat-app:not([data-chat-has-conversation]) :is(.chat-conversation-header, .chat-timeline, [data-chat-goal-open]) {
+.chat-app:not([data-chat-has-conversation]) :is(.chat-conversation-header, .chat-timeline) {
     display: none;
 }
 

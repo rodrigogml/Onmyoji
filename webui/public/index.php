@@ -62,9 +62,9 @@ require __DIR__ . '/../src/portal.php';
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
-    'tuneis' => ['label' => 'Túneis', 'group' => 'Integrações', 'icon' => 'tunnel'],
-    'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Integrações', 'icon' => 'vault'],
-    'mcp' => ['label' => 'Integrações MCP', 'group' => 'Integrações', 'icon' => 'plug'],
+    'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
+    'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Ferramentas', 'icon' => 'vault'],
+    'mcp' => ['label' => 'Integrações MCP', 'group' => 'Ferramentas', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
     'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
     'mini-apps' => ['label' => 'Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],

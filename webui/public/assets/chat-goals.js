@@ -11,7 +11,7 @@ const resumable = new Set(['paused', 'blocked', 'usageLimited']);
 const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const owns = (object, key) => Object.hasOwn(object, key);
 
-export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }) {
+export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, startConversation }) {
     const button = chat.querySelector('[data-chat-goal-open]');
     const popup = chat.querySelector('[data-chat-goal-panel]');
     const closeButton = chat.querySelector('[data-chat-goal-close]');
@@ -66,7 +66,8 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
     }
 
     function canEdit(owner) {
-        return Boolean(owner && !owner.deleted && !owner.record.archived && !owner.record.sync_pending && !owner.mutating);
+        return Boolean(owner && !owner.deleted && !owner.record.archived && !owner.record.sync_pending && !owner.mutating
+            && (owner.id || !owner.sending));
     }
 
     function goalState(owner) {
@@ -147,6 +148,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         save.disabled = !editable || !available;
         confirmation.hidden = panel.mode !== 'confirm' || !available;
         confirm.disabled = !editable;
+        confirm.textContent = panel.thread.id ? 'Confirmar' : 'Criar conversa e iniciar meta';
         confirmBack.disabled = Boolean(mutation);
         if (panel.proposal) {
             const { action, objective: proposed } = panel.proposal;
@@ -169,6 +171,11 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
     function propose(state, action, text = undefined) {
         if (!panel || panel.state !== state) return;
         if (state.snapshot?.available !== true || state.snapshot.pending || state.mutation || !canEdit(panel.thread)) return;
+        if (!panel.thread.id && action !== 'set') {
+            state.error = 'Ainda não há uma meta para esta conversa.';
+            render(state);
+            return;
+        }
         if (typeof text === 'string' && Array.from(text).length > 4000) {
             state.error = 'O objetivo pode ter até 4.000 caracteres.';
             render(state);
@@ -186,6 +193,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         if (typeof text === 'string') {
             objectiveInput.value = text;
             panel.dirty = true;
+            if (!panel.thread.id) state.draftObjective = text;
         }
         panel.proposal = { action, objective: text, expectedRevision: goal?.revision, from: panel.mode };
         if (action === 'pause' || action === 'resume') {
@@ -203,7 +211,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         panel.intent = undefined;
         const goal = state.snapshot.goal;
         if (intent.action === 'edit') {
-            if (!panel.dirty) chooseForm(state, goal?.objective ?? '');
+            if (!panel.dirty) chooseForm(state, goal?.objective ?? state.draftObjective ?? '');
         } else if (intent.action) propose(state, intent.action, intent.objective);
         else if (!intent.action && !panel.dirty) chooseForm(state, goal?.objective ?? '');
     }
@@ -223,12 +231,13 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         state.retry = false;
         state.error = typeof response.error?.message === 'string' ? response.error.message
             : response.error ? 'O Codex não conseguiu aplicar a alteração.' : '';
+        if (owner.id && !response.pending && response.available && !state.error) delete state.draftObjective;
         if (!response.pending && state.pendingCommand) {
             if (!state.error && response.available) consumeCommand(owner, state.pendingCommand);
             state.pendingCommand = undefined;
         }
         if (panel?.state === state && panel.mode === 'form' && !panel.dirty && !panel.intent) {
-            objectiveInput.value = state.snapshot.goal?.objective ?? '';
+            objectiveInput.value = state.snapshot.goal?.objective ?? state.draftObjective ?? '';
             objectiveInput.setCustomValidity('');
         }
         applyIntent(state);
@@ -238,7 +247,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
     async function read(owner, state, { preserveError = false, priority = 'auto' } = {}) {
         if (state.request || state.mutation) return;
         const version = state.version;
-        const readRequest = request(endpoint(owner) + '?goal=1', undefined, 'GET', { timeoutMs: 12000, priority });
+        const readRequest = owner.id
+            ? request(endpoint(owner) + '?goal=1', undefined, 'GET', { timeoutMs: 12000, priority })
+            : request('/api/conversations/options?extensions=1', undefined, 'GET', { timeoutMs: 12000, priority })
+                .then(options => ({ available: options.goals?.available === true, goal: null }));
         state.request = readRequest;
         if (!preserveError) state.error = '';
         state.retry = false;
@@ -268,7 +280,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         const state = goalState(owner);
         panel = { thread: owner, trigger, intent: intent.action ? intent : undefined, command, state,
                   listeners: new AbortController(), mode: 'form', dirty: false };
-        objectiveInput.value = state.snapshot?.goal?.objective ?? '';
+        objectiveInput.value = state.snapshot?.goal?.objective ?? state.draftObjective ?? '';
         objectiveInput.setCustomValidity('');
         state.message = '';
         state.error = '';
@@ -286,13 +298,14 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         applyIntent(state);
         render(state);
         objectiveInput.focus({ preventScroll: true });
-        void read(owner, state);
+        void read(owner, state, { preserveError: !owner.id });
         return true;
     }
 
     async function mutate() {
         const current = panel;
-        const { thread: owner, state, proposal } = current;
+        let owner = current.thread;
+        const { state, proposal } = current;
         if (state.mutation || state.snapshot?.pending || !proposal || !canEdit(owner)) return;
         const { action, objective: text, expectedRevision } = proposal;
         const payload = { action, confirm: true };
@@ -305,7 +318,12 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         state.error = '';
         render(state);
         try {
-            const result = await request(endpoint(owner) + '?goal=1', payload, 'POST', { timeoutMs: 12000 });
+            const submit = (conversation) => request(endpoint(conversation) + '?goal=1', payload, 'POST', { timeoutMs: 12000 });
+            const result = owner.id ? await submit(owner) : await startConversation(owner, created => {
+                owner = created;
+                current.thread = created;
+                states.set(created, state);
+            }, submit);
             state.pendingCommand = current.command;
             if (panel === current) {
                 panel.proposal = undefined;
@@ -316,7 +334,8 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
             applySnapshot(owner, state, result);
             if (!result.pending && !state.error && result.available) state.message = action === 'clear' ? 'Meta removida.' : 'Meta atualizada.';
         } catch (error) {
-            state.error = error.code === 'goal_conflict' || error.code === 'goal_confirmation_required'
+            state.error = error.code === 'recording_in_progress' ? 'Conclua ou descarte a gravação antes de iniciar a meta.'
+                : error.code === 'goal_conflict' || error.code === 'goal_confirmation_required'
                 ? 'A meta mudou. Confira o estado atual e confirme a ação novamente.'
                 : error.code === 'goal_unavailable' ? 'O Codex não disponibilizou metas neste momento.'
                     : error.code === 'goal_busy' ? 'A conversa está executando outro trabalho. Consulte a meta antes de tentar novamente.'
@@ -362,7 +381,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
         });
     }
     objectiveInput.addEventListener('input', () => {
-        if (panel) panel.dirty = true;
+        if (panel) {
+            panel.dirty = true;
+            if (!panel.thread.id) panel.state.draftObjective = objectiveInput.value;
+        }
         objectiveInput.setCustomValidity('');
     });
     form.addEventListener('submit', (event) => {
@@ -399,10 +421,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand }
                 cancelPrefetch();
                 prefetchNeeded = Boolean(owner);
             }
-            if (panel && (owner !== thread || !visible || owner?.deleted)) close();
+            if (panel && (owner !== panel.thread || !visible || owner?.deleted)) close();
             thread = owner;
             syncButton();
-            button.disabled = !owner || Boolean(owner.record.archived || owner.mutating);
+            button.disabled = !owner || Boolean(owner.record.archived || owner.mutating || !owner.id && owner.sending);
             if (panel) render(panel.state);
             prefetchGoal(owner, visible);
         },

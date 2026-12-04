@@ -209,12 +209,28 @@ export function initializeChat(chat) {
     });
     const goals = bindChatGoals(chat, {
         input, request, endpoint,
+        async startConversation(draft, adopt, submit) {
+            if (attachments.recorder.active(draft)) throw new RequestError(409, 'recording_in_progress');
+            draft.sending = true;
+            writeStorage(selectionKey(), closedSelection);
+            syncControls();
+            let thread;
+            try {
+                thread = await createConversation(draft, { navigate: false, adopt });
+                return await submit(thread);
+            } finally {
+                draft.sending = false;
+                if (thread) thread.sending = false;
+                syncControls();
+                if (thread && thread === active) void refreshHistory(thread);
+            }
+        },
         consumeCommand(thread, command) {
             if (thread.draft !== command) return;
             thread.draft = '';
             skills.reset(thread);
             forgetAttempt(thread);
-            if (thread === active && input.value === command) {
+            if (thread === composerThread() && input.value === command) {
                 input.value = '';
                 resizeComposer();
             }
@@ -402,7 +418,7 @@ export function initializeChat(chat) {
         for (const [name, region] of regions) {
             region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
         }
-        goals.sync(active, !regions.get('messages').inert);
+        goals.sync(composerThread(), !regions.get('messages').inert);
         skills.sync(composerThread());
         const view = telemetrySelection?.view ?? 'files';
         const heading = view === 'changes' ? 'Alterações do turno' : view === 'context' ? 'Contexto da conversa'
@@ -1138,7 +1154,7 @@ export function initializeChat(chat) {
         listEmpty.textContent = 'Carregando conversas…';
         clearSelection();
         if (showList) showPanel('threads', false);
-        syncCatalogueMode(archived, true);
+        syncCatalogueMode(archived, showList);
         renderCatalogue();
         catalogue.scrollTop = 0;
         void loadConversations();
@@ -1206,7 +1222,7 @@ export function initializeChat(chat) {
         input.focus({ preventScroll: true });
     }
 
-    async function createConversation(draft) {
+    async function createConversation(draft, { navigate = true, adopt } = {}) {
         draft.creationId ??= newMessageId();
         const { conversation } = await request('/api/conversations', { client_creation_id: draft.creationId });
         const thread = register(conversation);
@@ -1215,8 +1231,9 @@ export function initializeChat(chat) {
         thread.attachmentDraft = draft.attachmentDraft;
         thread.skillDraft = draft.skillDraft;
         thread.sending = true;
-        newDraft = { draft: '', attachmentDraft: [], record: {} };
         if (shouldOpen && archivedCatalogue) changeCatalogue(false, false);
+        newDraft = { draft: '', attachmentDraft: [], record: {} };
+        adopt?.(thread);
         if (!archivedCatalogue) {
             if (catalogueQuery) catalogueIds = new Set();
             search.value = '';
@@ -1224,8 +1241,8 @@ export function initializeChat(chat) {
             renderCatalogue();
         }
         if (shouldOpen) {
-            rememberThread(thread, true);
-            input.focus({ preventScroll: true });
+            rememberThread(thread, navigate);
+            if (navigate) input.focus({ preventScroll: true });
         }
         return thread;
     }
@@ -1584,7 +1601,7 @@ export function initializeChat(chat) {
         event.preventDefault();
         let thread = composerThread();
         if (thread.sending || thread.recoveringDraft) return;
-        if (goals.command(active, input.value)) return;
+        if (goals.command(thread, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
         if (blocked === null) {
@@ -1703,6 +1720,9 @@ export function initializeChat(chat) {
         searchTimer = setTimeout(() => { void loadConversations(); }, 260);
     });
     create.addEventListener('click', openDraft);
+    chat.querySelector('[data-chat-goal-open]').addEventListener('click', () => {
+        if (!active) writeStorage(selectionKey(), closedSelection);
+    });
     more.addEventListener('click', () => { void loadConversations({ append: true }); });
     older.addEventListener('click', () => { void loadAdjacent('older'); });
     newer.addEventListener('click', () => { void loadAdjacent('newer'); });

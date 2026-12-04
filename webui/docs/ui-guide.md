@@ -70,6 +70,8 @@ O indicador **Contexto** no cabeçalho mostra a última medição da conversa ab
 
 Pressione **Esc** para fechar a conversa e voltar ao compositor. **Nova conversa** também abre o compositor sem criar um cartão. O primeiro envio de texto, arquivo ou áudio cria a conversa. O Codex sugere um título curto em paralelo à execução, usando o modelo mais leve disponível. O título provisório já permite identificar a conversa e pode ser renomeado manualmente.
 
+A ferramenta **Meta** também está disponível no compositor vazio. Edite o objetivo no painel e selecione **Criar conversa e iniciar meta** para começar. O texto e os anexos que estiverem no prompt seguem disponíveis para enviar nessa conversa.
+
 O campo de mensagem ocupa toda a largura interna do compositor. A linha abaixo reúne as ferramentas à esquerda e o botão **Enviar** à direita, dentro do mesmo componente.
 
 Digite `$` seguido de parte do nome para localizar uma skill próxima ao cursor. Escolher uma skill acrescenta a menção ao rascunho. A skill segue com a mensagem quando você a envia. O catálogo mostra o que o App Server do executável configurado oferece para o workspace. A tela administrativa **Skills** é onde se gerenciam as skills da instância.
