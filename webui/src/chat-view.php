@@ -160,6 +160,7 @@ if ($chatLive ?? false) : ?>
                     aria-describedby="chat-history-feedback" hidden>Tentar novamente</button>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-cancel-upload hidden>Cancelar envio dos arquivos</button>
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
+            <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-skill-suggestions chat-composer-popup" data-chat-skill-panel hidden>
                     <p class="chat-feedback" data-chat-skill-feedback role="status"></p>
@@ -221,7 +222,6 @@ if ($chatLive ?? false) : ?>
                     </div>
                 </div>
             </section>
-            <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
         </div>
         <div class="chat-drop-overlay chat-conversation-drop-overlay" data-chat-drop-overlay aria-hidden="true" hidden><?= $chatIcon('upload') ?><span>Solte para anexar à conversa</span></div>
     </section>
