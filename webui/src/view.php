@@ -146,7 +146,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="<?= $escape($versionedAsset('panel-resize.css')) ?>">
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('cloudflare.css')) ?>">
-    <link rel="stylesheet" href="assets/keepass.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('keepass.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('portal.css')) ?>">
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">

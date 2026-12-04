@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import urllib.parse
+from urllib.request import Request
 
 import pytest
 
@@ -18,7 +19,7 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SECTIONS = (
-    "conversas", "visao-geral", "skills", "tuneis", "mcp", "daemon", "telegram",
+    "conversas", "visao-geral", "skills", "keepass-access", "tuneis", "mcp", "daemon", "telegram",
     "mini-apps", "agendamentos", "python",
 )
 SETTINGS_SECTIONS = ("keepass", "codex", "cloudflare", "git")
@@ -152,6 +153,15 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
                 assert [route for route, _ in navigation.links["main"]] == list(MAIN_SECTIONS), section
                 assert [route for route, _ in navigation.links["settings"]] == list(SETTINGS_SECTIONS), section
                 assert navigation.active_routes() == [(section, "page")], section
+            request = Request(f"http://{address}/?section=keepass-access", headers={"Accept": "application/json"})
+            with browser.open(request, timeout=5) as response:
+                result = json.load(response)
+            assert result["navigation"] is True and result["section"] == "keepass-access"
+            assert result["fragments"] == ["portal-view"]
+            assert 'id="keepass-access-panel"' in result["markup"]
+            assert "<h1>Acessar cofre</h1>" in result["markup"]
+            assert "Em preparação" in result["markup"] and "TOTP" in result["markup"]
+            assert 'name="password"' not in result["markup"]
             assert read_section("publicacao").active_routes() == [("mini-apps", "page")]
         finally:
             server.terminate()

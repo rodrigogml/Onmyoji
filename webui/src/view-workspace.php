@@ -16,7 +16,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'codex', 'cloudflare', 'tuneis', 'git'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'codex', 'cloudflare', 'keepass', 'keepass-access', 'tuneis', 'git'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -79,6 +79,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/tuneis-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>
         <?php require __DIR__ . '/keepass-view.php'; ?>
+    <?php elseif ($section === 'keepass-access') : ?>
+        <?php require __DIR__ . '/keepass-access-view.php'; ?>
     <?php elseif ($section === 'mini-apps') : ?>
         <?php require __DIR__ . '/miniapps-view.php'; ?>
     <?php endif; ?>

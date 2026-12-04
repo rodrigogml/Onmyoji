@@ -29,7 +29,7 @@ $keepassHidden = static function (string $action, ?string $name = null) use ($cs
 <?php };
 
 $keepassExecutable = static function (?string $current = null) use ($executables, $escape): void { ?>
-    <label class="keepass-field">
+    <label class="form-field">
         <span>Executável KeePassXC</span>
         <select name="executable">
             <?php if ($current !== null) : ?>
@@ -45,9 +45,9 @@ $keepassExecutable = static function (?string $current = null) use ($executables
 <?php };
 
 $keepassRoots = static function (array $roots = []) use ($escape): void { ?>
-    <label class="keepass-field">
+    <label class="form-field">
         <span>Raízes permitidas</span>
-        <input name="roots" value="<?= $escape(implode('; ', $roots)) ?>" maxlength="4096" autocomplete="off" spellcheck="false">
+        <input type="text" name="roots" value="<?= $escape(implode('; ', $roots)) ?>" maxlength="4096" autocomplete="off" spellcheck="false">
         <small>Separe as raízes com ponto e vírgula. Em branco, permite todas.</small>
     </label>
 <?php };
@@ -56,35 +56,46 @@ $keepassTarget = static function (string $target = '') use ($isWindows, $targetP
     if (!$isWindows) {
         return;
     } ?>
-    <label class="keepass-field">
+    <label class="form-field">
         <span>Destino da credencial</span>
-        <input name="windows_target" value="<?= $escape($target) ?>" placeholder="<?= $escape($targetPrefix . 'nome-do-perfil') ?>"
+        <input type="text" name="windows_target" value="<?= $escape($target) ?>" placeholder="<?= $escape($targetPrefix . 'nome-do-perfil') ?>"
                maxlength="512" autocomplete="off" spellcheck="false">
         <small>Em branco, usa o destino padrão da instância.</small>
     </label>
 <?php };
 
 $keepassPassword = static function (bool $confirmation = false): void { ?>
-    <label class="keepass-field">
+    <label class="form-field">
         <span>Senha mestra</span>
         <input type="password" name="password" autocomplete="new-password" required maxlength="4096">
     </label>
     <?php if ($confirmation) : ?>
-        <label class="keepass-field">
+        <label class="form-field">
             <span>Confirmar senha</span>
             <input type="password" name="password_confirmation" autocomplete="new-password" required maxlength="4096">
         </label>
     <?php endif; ?>
 <?php };
 
+$keepassProfileFields = static function (array $profile) use ($escape, $keepassExecutable, $keepassRoots): void { ?>
+    <?php if ($profile['shared_vault']) : ?>
+        <p class="keepass-warning">Alterar o arquivo ou o executável afeta os outros perfis que compartilham este cofre.</p>
+    <?php endif; ?>
+    <div class="keepass-grid keepass-connection-grid">
+        <label class="form-field">
+            <span>Caminho do arquivo KDBX</span>
+            <input type="text" name="database" value="<?= $escape($profile['database']) ?>" maxlength="4096" autocomplete="off" spellcheck="false">
+        </label>
+        <?php $keepassExecutable($profile['executable']); ?>
+    </div>
+    <?php $keepassRoots($profile['roots']); ?>
+<?php };
+
 $keepassDialog = static function (
     string $id, string $title, string $submit, string $pending, callable $fields, bool $danger = false
-) use ($keepassFormUrl, $escape, $icon): void { ?>
+) use ($keepassFormUrl, $escape, $renderPanelHeading): void { ?>
     <dialog class="keepass-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
-        <header class="panel-header">
-            <?= $icon($danger ? 'alert' : 'safe') ?>
-            <h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2>
-        </header>
+        <?php $renderPanelHeading($id . '-title', $danger ? 'alert' : 'safe', $title); ?>
         <div class="portal-dialog-body">
             <form class="form-fields keepass-fields" id="<?= $escape($id . '-form') ?>" method="post"
                   action="<?= $escape($keepassFormUrl) ?>" autocomplete="off" data-portal-form data-portal-refresh-dialog>
@@ -108,10 +119,10 @@ $keepassFileName = static function (string $database) use ($root, $isWindows): s
 
 $keepassTestButton = static function (string $name, bool $compact = false, ?string $formId = null) use ($keepassProfileId, $escape, $icon): void { ?>
     <button class="primary-button secondary-button<?= $compact ? ' catalog-icon-button' : '' ?>"
-            id="<?= $escape($keepassProfileId($name) . '-test') ?>" type="submit"<?= $formId === null ? '' : ' form="' . $escape($formId) . '"' ?>
+            id="<?= $escape(($formId ?? $keepassProfileId($name)) . '-test') ?>" type="submit"<?= $formId === null ? '' : ' form="' . $escape($formId) . '"' ?>
             data-keepass-test data-portal-busy-button title="Testar acesso" aria-label="<?= $escape('Testar acesso a ' . $name) ?>">
         <?php if ($compact) : ?>
-            <span><?= $icon('check') ?></span>
+            <span><?= $icon('test') ?></span>
             <span data-portal-busy-label aria-hidden="true"></span>
         <?php else : ?>
             <span>Testar acesso</span>
@@ -139,17 +150,17 @@ $keepassRegistration = static function (string $id, string $mode, ?array $intern
             <p class="keepass-file-note"><strong><?= $escape($internal['name']) ?></strong>
                 <span><?= $escape($keepassFileName($internal['database'])) ?></span></p>
         <?php else : ?>
-            <label class="keepass-field">
+            <label class="form-field">
                 <span>Nome do perfil</span>
-                <input name="name" value="<?= $escape($keepassState['suggested_name'] ?? '') ?>" maxlength="<?= $mode === 'local' ? '200' : '1024' ?>"
+                <input type="text" name="name" value="<?= $escape($keepassState['suggested_name'] ?? '') ?>" maxlength="<?= $mode === 'local' ? '200' : '1024' ?>"
                        pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
                 <small>Letras sem acento, números, hífen e sublinhado.</small>
             </label>
         <?php endif; ?>
         <?php if ($mode === 'existing' && $internal === null) : ?>
-            <label class="keepass-field">
+            <label class="form-field">
                 <span>Caminho do arquivo KDBX</span>
-                <input name="database" required maxlength="4096" autocomplete="off" spellcheck="false">
+                <input type="text" name="database" required maxlength="4096" autocomplete="off" spellcheck="false">
                 <small>Indique o caminho do arquivo no servidor Onmyōji.</small>
             </label>
         <?php elseif ($mode === 'local') : ?>
@@ -158,9 +169,9 @@ $keepassRegistration = static function (string $id, string $mode, ?array $intern
         <?php if ($mode === 'recreate') : ?>
             <p class="keepass-warning">O novo cofre ficará vazio. As entradas do arquivo atual serão apagadas.</p>
             <input type="hidden" name="file_revision" value="<?= $escape($internal['revision']) ?>">
-            <label class="keepass-field">
+            <label class="form-field">
                 <span>Digite RECRIAR para confirmar</span>
-                <input name="confirm" required pattern="RECRIAR" maxlength="7" autocomplete="off" spellcheck="false">
+                <input type="text" name="confirm" required pattern="RECRIAR" maxlength="7" autocomplete="off" spellcheck="false">
             </label>
         <?php endif; ?>
         <div class="keepass-grid<?= $mode === 'existing' ? ' keepass-grid-single' : '' ?>">

@@ -56,9 +56,10 @@ KEEPASS_NAVIGATION = r"""
     const editorSettings = 'section[aria-labelledby="keepass-profile-title"]';
     const auth = 'section[aria-labelledby="keepass-profile-auth"]';
     const create = 'dialog#keepass-create-dialog[open]';
+    const editDialog = 'dialog[id$="-edit"][open]';
     const remove = 'dialog[id$="-remove"][open]';
-    const first = '[data-keepass-row="principal"]';
-    const second = '[data-keepass-row="equipe"]';
+    const first = '#keepass-row-principal';
+    const second = '#keepass-row-equipe';
     const edit = '[data-keepass-edit]';
     const test = '[data-keepass-test]';
     const deleteProfile = '[data-keepass-remove]';
@@ -92,8 +93,13 @@ KEEPASS_NAVIGATION = r"""
                     - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
                 return Math.abs(edge - Math.max(...controls.map(action => action.getBoundingClientRect().right))) <= 2;
             };
-            if (!rightAligned(footer, includes) || !rightAligned(row.cells[1], actions)) {
-                return 'As ações devem ficar alinhadas à direita.';
+            const actionColumn = row.cells[1].getBoundingClientRect();
+            const actionBounds = actions.map(action => action.getBoundingClientRect());
+            const columnCenter = (actionColumn.left + actionColumn.right) / 2;
+            const actionsCenter = (Math.min(...actionBounds.map(bounds => bounds.left))
+                + Math.max(...actionBounds.map(bounds => bounds.right))) / 2;
+            if (!rightAligned(footer, includes) || Math.abs(columnCenter - actionsCenter) > 2) {
+                return 'O rodapé deve ficar à direita e os ícones centrados na coluna Ações.';
             }
             if (actions.length !== 3 || !actions.every(action => {
                 const {width, height} = action.getBoundingClientRect();
@@ -137,9 +143,25 @@ KEEPASS_NAVIGATION = r"""
     await waitFor(visible(first) + ' && !' + visible(create), 'Criar o cofre não atualizou a lista.');
 
     await click(first + ' ' + edit);
+    await waitFor(`${visible(editDialog)} && ${visible(list)} && !${visible(editor)}
+        && !new URLSearchParams(location.search).has('profile')`,
+        'Editar deve abrir o diálogo sem sair da listagem.');
+    const modalForm = editDialog + ' form:not([hidden])';
+    await click(editDialog + ' ' + test);
+    await waitFor(`${visible(editDialog)} && ${submitted('success', 'Acesso ao cofre confirmado.')}`,
+        'Testar no diálogo não confirmou o acesso.');
+    await fill(modalForm, {roots: 'APIs/Operações'});
+    await click(editDialog + ' button[type=submit]:last-child');
+    await waitFor(`${visible(first)} && !${visible(editDialog)} && ${submitted('success', 'Perfil KeePass atualizado.')}`,
+        'Salvar no diálogo deve atualizar o cadastro e voltar à lista.');
+
+    await click(first + ' ' + edit);
+    await waitFor(`${visible(editDialog)} && ${by(modalForm)}.elements.roots.value === 'APIs/Operações'`,
+        'A alteração feita no diálogo não apareceu após reabri-lo.');
+    await click(editDialog + ' [data-keepass-auth-link]');
     await waitFor(`${visible(editor)} && ${visible(editorForm)} && !${visible(list)}
         && new URLSearchParams(location.search).get('profile') === 'principal'`,
-        'Editar não abriu o perfil no painel próprio.');
+        'Autenticação e senha não abriu o endereço direto do perfil.');
     if (!await evaluate(`window.keepassPageLoaded
         && document.querySelector('h1').textContent.trim() === 'Cofres KeePass'
         && ${by(editor)}.textContent.includes('principal')`)) {
@@ -152,11 +174,11 @@ KEEPASS_NAVIGATION = r"""
     await assertActionsFit('footer button', auth, true);
     await click(editorSettings + ' ' + test);
     await waitFor(submitted('success', 'Acesso ao cofre confirmado.'), 'O teste no rodapé do editor não confirmou o acesso.');
-    await fill(editorForm, {roots: 'APIs/Operações'});
+    await fill(editorForm, {roots: 'APIs/Operações; Consultas'});
     await click('#keepass-save');
     await waitFor(`${submitted('success', 'Perfil KeePass atualizado.')}`,
         'O editor não confirmou a atualização do perfil.');
-    await waitFor(`${visible(editor)} && ${by(editorForm)}?.elements.roots.value === 'APIs/Operações'`,
+    await waitFor(`${visible(editor)} && ${by(editorForm)}?.elements.roots.value === 'APIs/Operações; Consultas'`,
         'O salvamento saiu do editor ou perdeu a alteração.');
 
     await evaluate('history.back()');
@@ -175,6 +197,15 @@ KEEPASS_NAVIGATION = r"""
     await assertCatalogPattern();
     await assertActionsFit(includeActions, list, false);
     await assertActionsFit(rowActions, second, true);
+
+    await click(second + ' ' + edit);
+    await waitFor(visible(editDialog), 'O diálogo de edição não abriu no celular.');
+    if (await evaluate(`${by(editDialog)}.scrollWidth > ${by(editDialog)}.clientWidth + 1`)) {
+        throw new Error('O diálogo de edição excedeu a largura do celular.');
+    }
+    await assertActionsFit('footer button', editDialog, false);
+    await click(editDialog + ' [data-portal-close-dialog]');
+    await waitFor('!' + visible(editDialog), 'Cancelar não fechou o diálogo de edição.');
 
     await click(first + ' ' + test);
     await waitFor(submitted('success', 'Acesso ao cofre confirmado.'), 'O teste direto na lista não confirmou o acesso.');

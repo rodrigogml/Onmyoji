@@ -12,10 +12,6 @@
     color: var(--muted);
 }
 
-.keepass-recovery-actions > button {
-    padding-inline: 0.65rem;
-}
-
 .keepass-editor {
     display: grid;
     gap: 1.1rem;
@@ -41,18 +37,12 @@
     flex: none;
     inline-size: 1rem;
     block-size: 1rem;
-    transform: rotate(180deg);
 }
 
 .keepass-back:hover {
     border-color: var(--gold);
     color: var(--gold);
     background: var(--surface-hover);
-}
-
-.keepass-fields {
-    gap: 1.15rem;
-    padding: 1.25rem var(--keepass-inset);
 }
 
 .keepass-fields > :is(h3, p) {
@@ -63,6 +53,11 @@
 .keepass-fields h3 {
     font-size: 1rem;
     font-weight: 650;
+}
+
+.keepass-fields > [data-keepass-auth-link] {
+    color: var(--gold);
+    text-decoration: underline;
 }
 
 .keepass-grid {
@@ -80,33 +75,22 @@
     grid-template-columns: minmax(0, 1fr);
 }
 
-.keepass-field {
-    display: grid;
-    gap: 0.4rem;
-    inline-size: 100%;
-    min-inline-size: 0;
-}
-
-.keepass-field > span {
-    font-size: 0.9rem;
-    font-weight: 600;
-}
-
-.keepass-field :is(input, select) {
+.keepass-fields .form-field > input[type="password"] {
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: 2.75rem;
-    padding: 0.5rem 0.75rem;
+    padding: 0.45rem 0.7rem;
     border: 1px solid var(--border-strong);
     border-radius: 0.55rem;
     background: var(--field);
     color: var(--text);
-    font: inherit;
+    font-weight: 400;
 }
 
-.keepass-hint, .keepass-field small {
+.keepass-hint, .keepass-fields .form-field > small {
     color: var(--muted);
     font-size: 0.85rem;
+    font-weight: 400;
 }
 
 .keepass-warning {
@@ -120,31 +104,7 @@
     font-size: 0.9rem;
 }
 
-.keepass-auth-description {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1rem 2rem;
-    margin: 0;
-    padding: 1.05rem var(--keepass-inset);
-}
-
-.keepass-auth-description > div {
-    display: grid;
-    gap: 0.3rem;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-}
-
-.keepass-auth-description dt {
-    color: var(--muted);
-    font-size: 0.85rem;
-}
-
-.keepass-auth-description dd {
-    margin: 0;
-}
-
-.keepass-auth-actions, .keepass-dialog > .form-footer {
+.keepass-dialog > .form-footer {
     border-block-start: 1px solid var(--border);
 }
 

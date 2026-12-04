@@ -123,7 +123,7 @@ $renderContentPanel(
 
 1. Use **Visão geral**, **Codex CLI**, **Cloudflare** e **Atualização do sistema** como referências. A **Visão geral** exemplifica o atalho, o **Cloudflare** exemplifica painéis atualizados por fragmentos e **Atualização do sistema** combina dois indicadores de versão com detalhes e ações.
 2. Aplique os componentes à tela **Daemon**, mantendo seus destinos, estados e ações.
-3. Migre **KeePass** e **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
+3. Use **Cofres KeePass** como referência para o catálogo, a edição em diálogo e a configuração de autenticação do perfil. Migre **Mini Apps** por painel. Preserve IDs dos formulários e dos fragmentos AJAX, seletores de JavaScript e a ordem das ações. Mantenha as estruturas próprias de **Conversas**, login, instalação e diálogos.
 
 Em cada migração, verifique a renderização em 320 px e em desktop, a ordem das ações por teclado, o destino e o nome acessível do atalho e a atualização no lugar dos fragmentos. Exercite também o painel com o atalho desativado.
 
@@ -142,6 +142,8 @@ No desktop, arraste a alça na borda direita do menu ou da lista de conversas pa
 O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do Shikigami como título. A área dos links rola enquanto **Configurações** e **Sair deste dispositivo** ficam no rodapé.
 
 A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** começa por **Cofres KeePass**, seguido de **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
+
+No menu principal, **Ferramentas** começa por **Acessar cofre**. O painel inicial indica que a navegação pelo conteúdo do KeePass está em preparação. [Plano da ferramenta](keepass-access-plan.md)
 
 ## Abas com endereço próprio
 

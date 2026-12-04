@@ -62,6 +62,7 @@ require __DIR__ . '/../src/portal.php';
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
+    'keepass-access' => ['label' => 'Acessar cofre', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Ferramentas', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
@@ -354,6 +355,8 @@ switch ($section) {
         } catch (RuntimeException $error) {
             $keepassState['error'] = $error->getMessage();
         }
+        break;
+    case 'keepass-access':
         break;
     case 'cloudflare':
     case 'tuneis':
