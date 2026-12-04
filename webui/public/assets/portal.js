@@ -1,5 +1,5 @@
 import { clearPortalNotifications, showPortalNotification as notify, showRenderedNotifications } from './portal-notifications.js';
-import { openMobileChatList } from './chat-navigation.js';
+import { openMobileChatList, portalSection } from './chat-navigation.js';
 import { createUpdateProgress } from './update-progress.js';
 
 (() => {
@@ -684,7 +684,7 @@ import { createUpdateProgress } from './update-progress.js';
     }, true);
     window.addEventListener('popstate', () => {
         const url = new URL(location.href);
-        const section = url.searchParams.get('section') || 'visao-geral';
+        const section = portalSection(url);
         const profile = url.searchParams.get('profile');
         const destination = section === 'keepass' && profile ? section + ':' + profile : section;
         if (destination !== currentDestination()) void navigate(url, false);

@@ -18,7 +18,7 @@ import pytest
 from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.web_conversations.goals import goal_revision
 from onmyoji_daemon.web_conversations.service import ENDPOINT, start_web_conversations
-from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in, tls_certificate
+from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from webui import start
 
 
@@ -101,13 +101,17 @@ def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeyp
     browser, _ = new_browser()
     guest, _ = new_browser()
     with panel(php, tmp_path, monkeypatch) as (url, process):
-        csrf = csrf_from(sign_in(browser, url, server=process))
+        initial = sign_in(browser, url, server=process)
+        assert 'data-portal-view="conversas"' in initial and 'data-portal-chat="preview"' in initial
+        csrf = csrf_from(initial)
         assert request(guest, url, "/api/conversations")[0] == 401
         assert request(browser, url, "/api/conversations")[0] == 503
         (tmp_path / "configs/web-ui/conversations.toml").write_text("# Piloto\nenabled = true\n", encoding="utf-8")
         api = start_web_conversations(gateway)
         assert api is not None
         try:
+            status, _, page = open_panel(browser, url)
+            assert status == 200 and 'data-portal-view="conversas"' in page and 'data-portal-chat="live"' in page
             assert request(browser, url, "/api/conversations", {"title": "Conversa HTTP"})[0] == 403
             assert request(browser, url, "/api/conversations", {}, csrf=csrf,
                            headers={"Origin": "http://outro.exemplo"})[0] == 403

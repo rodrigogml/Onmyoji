@@ -75,7 +75,7 @@ $sections = [
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
-$section = $_GET['section'] ?? 'visao-geral';
+$section = $_GET['section'] ?? 'conversas';
 if ($section === 'publicacao' && $method !== 'POST') {
     header('Location: ?section=mini-apps', true, 302);
     exit;

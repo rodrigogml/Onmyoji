@@ -98,6 +98,63 @@ def test_authenticated_form_rejections_keep_the_page_and_error_status(panel):
             assert 'id="form-update:refresh-controls"' in page
 
 
+def test_panel_opens_conversations_at_root_after_login_and_on_browser_back(panel):
+    php, root, url, start = panel
+    create_admin(php, root)
+    script = r"""
+    const conversations = `location.pathname === '/' && !location.search
+        && document.querySelector('#portal-view[data-portal-view=conversas]:not([hidden])')
+        && document.querySelector('.conversations-link[aria-current=page]')
+        && document.querySelector('[data-chat-conversation-menu]:enabled')`;
+    const overview = `location.search === '?section=visao-geral'
+        && document.querySelector('#portal-view[data-portal-view=visao-geral]:not([hidden])')
+        && document.querySelector('.section-link[href="?section=visao-geral"][aria-current=page]')`;
+    await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/'});
+    await waitFor("document.querySelector('#admin-username') && !document.getElementById('portal-view')",
+        'A raiz deve mostrar o login antes de abrir o painel.');
+    await evaluate(`(() => {
+        const [username, password] = __CREDENTIALS__;
+        const form = document.querySelector('.admin-login form');
+        form.elements.username.value = username;
+        form.elements.password.value = password;
+        form.requestSubmit();
+    })()`);
+    await waitFor(conversations, 'O login deve abrir Conversas na raiz.');
+    await evaluate(`window.conversationsAtRoot = document.getElementById('portal-view');
+        document.querySelector('.section-link[href="?section=visao-geral"]').click();`);
+    await waitFor(overview, 'O link explícito deve abrir Visão geral.');
+    await evaluate('history.back()');
+    await waitFor(conversations + " && document.getElementById('portal-view') === window.conversationsAtRoot",
+        'Voltar para a raiz deve restaurar Conversas na mesma página.');
+    await evaluate('history.forward()');
+    await waitFor(overview, 'Avançar deve reabrir Visão geral.');
+    await evaluate('history.back()');
+    await waitFor(conversations, 'A raiz deve continuar abrindo Conversas.');
+
+    await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 740, deviceScaleFactor: 1, mobile: false});
+    const drawer = "document.getElementById('settings-drawer')";
+    await waitFor('innerWidth === 360 && document.querySelector("[data-settings-toggle]:enabled")',
+        'O menu do painel não ficou disponível no celular.');
+    await evaluate(`if (${drawer}.inert) document.querySelector('[data-settings-toggle]').click();`);
+    await waitFor(`!${drawer}.inert`, 'O menu principal não abriu no celular.');
+    await evaluate(`${drawer}.querySelector('a[href="?section=conversas"]').click()`);
+    const explicitPanel = panel => `location.search === '?section=conversas' && ${drawer}.inert
+        && document.querySelector('[data-chat]').dataset.chatPanel === ${JSON.stringify(panel)}`;
+    await waitFor(explicitPanel('threads'), 'O link de Conversas deve abrir a lista móvel pela rota explícita.');
+    await evaluate("document.querySelector('[data-chat-thread]').click()");
+    await waitFor(explicitPanel('messages'), 'Escolher uma conversa deve abrir as mensagens.');
+    await evaluate('history.back()');
+    await waitFor(explicitPanel('threads'), 'Voltar no celular deve restaurar a lista sem sair da rota explícita.');
+    await evaluate('history.forward()');
+    await waitFor(explicitPanel('messages'), 'Avançar no celular deve reabrir as mensagens da conversa.');
+"""
+    with start(route_panel=True) as server:
+        browser, _ = new_browser()
+        wait_for_panel(browser, url, server)
+        run_browser_check(root, url, [], script.replace("__CREDENTIALS__", json.dumps([ADMIN, PASSWORD])))
+
+
 def test_standalone_login_error_can_be_dismissed_without_moving_the_form(panel):
     php, root, url, start = panel
     create_admin(php, root)

@@ -20,6 +20,8 @@ Na raiz da instância, execute `python -B webui/start.py` ou, no PowerShell, `.\
 
 ### Navegar na Web UI
 
+Após o login, o endereço raiz `/` abre **Conversas**. A **Visão geral** está no grupo **Instância**.
+
 O logotipo do Shikigami abre ou recolhe o menu lateral, que reúne o atalho de **Conversas** e as seções de **Configurações**. Nas telas de configuração do desktop, o menu começa aberto e o navegador guarda a preferência de exibição. Em telas estreitas, o menu desliza da esquerda sobre a página e pode ser fechado pelo botão no painel, pela área externa ou pela tecla Esc.
 
 Em **Visão geral**, o card **Daemon** identifica se a instância roda como serviço ou processo e exibe a versão reportada pelo daemon que está respondendo. Assim, a tela mostra qual versão está ativa mesmo depois de o Git receber uma atualização e antes do reinício.
