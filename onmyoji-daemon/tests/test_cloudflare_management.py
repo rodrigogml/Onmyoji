@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from onmyoji_daemon.cloudflare_tunnel.client import CloudflareHTTPError
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog, cloudflare_keepass_entry_path
 from onmyoji_daemon.cloudflare_tunnel.management.remote import ManagementCloudflareClient
@@ -308,7 +309,7 @@ def test_registered_deactivation_retries_only_owned_dns_and_retains_requested_in
     assert not service.catalog.read()["tunnels"][key]["enabled"] and not service.connectors.status(key)["running"]
 
 
-def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retries_explicitly(available_connector):
+def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retries_explicitly(available_connector, monkeypatch):
     service, remote, _process = available_connector
     tunnel = registered_forward(service)
     key = tunnel["alias"]
@@ -319,6 +320,13 @@ def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retri
     assert failed["error_code"] == "remote_connections_active"
     assert not service.catalog.read()["tunnels"][key]["enabled"] and service.registered._read(key)["deleting"]
     assert not remote.dns
+    executable = Mock(return_value={"cloudflared_available": False})
+    with monkeypatch.context() as patch:
+        patch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.executable_status", executable)
+        diagnostic = operation(service, "test-registered-tunnel", alias=key)
+    connector = _finding(diagnostic, "Conector local")
+    assert connector["detail"] == "Túnel em exclusão." and "guidance" not in connector
+    executable.assert_not_called()
     before = list(remote.calls)
     service.registered.reconcile(key)
     assert remote.calls == before
@@ -371,6 +379,37 @@ def test_registered_inactive_check_validates_zone_and_defers_public_http_probes(
     checks = {item["label"]: item["state"] for item in result["checks"]}
     assert checks["Zona Cloudflare"] == "ok" and checks["HTTP público"] == checks["HTTPS público"] == "pending"
     assert set(method for _token, method, _path in remote.calls) == {"GET"}
+
+
+def test_registered_inactive_diagnosis_identifies_missing_executable(available_connector, monkeypatch):
+    service, remote, _process = available_connector
+    executable = Mock(return_value={"cloudflared_available": False})
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.executable_status", executable)
+    tunnel = registered_forward(service)
+    assert not service.catalog.read()["tunnels"][tunnel["alias"]]["enabled"]
+    executable.assert_not_called()
+
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+    connector = _finding(diagnostic, "Conector local")
+    assert connector["state"] == "error" and connector["error_code"] == "executable_missing"
+    assert "Configurações > Cloudflare > Executável" in connector["guidance"]
+    assert _finding(diagnostic, "Zona Cloudflare")["state"] == "ok"
+    assert set(method for _token, method, _path in remote.calls) == {"GET"}
+    executable.assert_called_once()
+
+
+@pytest.mark.parametrize(("status", "reason"), [(401, "recusou a autenticação"), (403, "negou acesso")])
+def test_registered_diagnosis_explains_rejected_zone_access(available_connector, monkeypatch, status, reason):
+    service, _remote, _process = available_connector
+    tunnel = registered_forward(service)
+    rejected = CloudflareHTTPError(status, "GET", f"/zones/{ZONE}", {})
+    monkeypatch.setattr(service.routes, "_clients", Mock(side_effect=rejected))
+
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+    zone = _finding(diagnostic, "Zona Cloudflare")
+    assert zone["state"] == "error" and reason in zone["detail"]
+    assert "API Token no KeePass" in zone["guidance"]
+    assert _finding(diagnostic, "CNAME Cloudflare")["state"] == "pending"
 
 
 def test_registered_check_advances_reconciliation_after_detecting_changed_ingress(available_connector):

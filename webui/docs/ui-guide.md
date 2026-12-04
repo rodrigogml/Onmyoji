@@ -162,7 +162,8 @@ A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Ger
 
 - Use `primary-button` na ação principal do painel ou do diálogo, como **Salvar**, **Salvar padrões** e **Confirmar e salvar**. O preenchimento dourado indica a ação em destaque.
 - Use `primary-button secondary-button` em ações auxiliares como **Procurar**, **Cancelar** e **Tentar novamente**. O botão usa fundo neutro, borda discreta e texto dourado.
-- Use o atributo nativo `disabled` enquanto a ação depender de um requisito ainda pendente. O botão mantém suas dimensões e apresenta fundo neutro e texto atenuado. Habilite-o assim que a ação estiver disponível.
+- Prefira manter os botões ativos. Ao acionar um botão, valide os pré-requisitos e mostre uma notificação se algo precisar ser corrigido. Informe a causa e o próximo passo. Valide também no servidor antes de alterar dados.
+- Quando precisar desabilitar um botão, deixe claro por que a ação está indisponível. Preserve as dimensões do botão e habilite-o assim que o impedimento terminar.
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
 Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal **Atualizar Shikigami**, no mesmo rodapé. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
@@ -185,11 +186,11 @@ O painel **Alterações locais** e o diálogo de revisão usam o losango do Git,
 
 ### Botão em execução
 
-Quando uma ação continuar após o clique, mantenha a aparência primária ou secundária do botão, bloqueie um novo acionamento e mostre o indicador de execução. Para uma ação que aguarda um pré-requisito, use o estado desabilitado comum.
+Quando uma ação continuar após o clique, mantenha a aparência primária ou secundária do botão, bloqueie um novo acionamento e mostre o indicador de execução.
 
 - Use `data-portal-busy-button="keep-label"` com um `data-portal-busy-label` vazio para mostrar o indicador ao lado do rótulo original, como em **Procurar** no Codex CLI. O indicador é decorativo e respeita a preferência de movimento reduzido pelo CSS compartilhado.
 - Durante a operação, aplique `disabled` e `data-portal-busy` ao botão. Marque também `aria-busy="true"` no botão ou no formulário. O portal gerencia esse estado durante requisições de `data-portal-form`. Em fluxos próprios, mantenha o estado enquanto a tarefa estiver ativa, inclusive entre consultas ao servidor.
-- Ao concluir, falhar ou cancelar, remova `data-portal-busy` e volte `aria-busy` a `false` ou remova o atributo. Recalcule `disabled` conforme os requisitos da ação.
+- Ao concluir, falhar ou cancelar, remova o bloqueio temporário e `data-portal-busy`. Volte `aria-busy` a `false` ou remova o atributo.
 - Para exibir um rótulo curto de execução como **Verificando…**, use `data-portal-busy-button` com o rótulo original no primeiro `span` e o texto de execução no `span` com `data-portal-busy-label`.
 
 ```html
@@ -207,6 +208,7 @@ Enquanto o botão sinaliza que a ação está em execução, o painel pode anunc
 - Ao carregar uma seção, mostre o indicador no corpo da página e mantenha o menu disponível. Quando um painel carregar ou atualizar dados de forma independente, coloque o indicador dentro do próprio painel. Retire o indicador quando a requisição terminar.
 - Mantenha o detalhamento do andamento perto do conteúdo afetado. Em tarefas que continuam no servidor, mantenha esse estado entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
 - Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.
+- Explique o problema com o motivo que a validação identificou e indique como resolver. Use mensagens como “Configure uma conta Cloudflare em Contas e Zonas antes de cadastrar túneis” ou “A Cloudflare recusou a autenticação. Confira o API Token da conta no KeePass”. Evite mensagens genéricas como “Falha ao inserir túnel”.
 
 ### Separadores
 

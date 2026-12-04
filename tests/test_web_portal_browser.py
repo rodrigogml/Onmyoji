@@ -52,19 +52,21 @@ def write_catalog():
     catalog_file.write_text(json.dumps(catalog), encoding='utf-8')
 
 if action == 'status':
+    binary_available = not (directory / 'cloudflared-unavailable').exists()
     accounts_with_zones = {zone['account'] for zone in [*zones, *route_zones]}
     management = {'revision': revision, 'gateway': {'hostname': hostname, 'reserved': True},
                   'accounts': [record | {'can_delete': record['alias'] not in accounts_with_zones} for record in accounts],
-                  'zones': [*zones, *route_zones], 'tunnels': tunnels}
+                  'zones': [*zones, *route_zones], 'tunnels': tunnels, 'cloudflared_available': binary_available}
     if accounts:
         management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
                                   'last_error': 'O conector perdeu a conexão de teste.'}, *tunnels]
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local', 'equipe'],
               'account_entry_path_template': account_entry_path, 'zone_entry_path_template': zone_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
-              'active_binary_available': True, 'active_binary_source': 'managed', 'management': management,
-              'managed_installed': True, 'managed_uninstall_blocked': True,
-              'tunnel': {'cloudflared_available': True, 'running': True, 'connected': True}, 'daemon_running': True}
+              'active_binary_available': binary_available, 'active_binary_source': 'managed', 'management': management,
+              'managed_installed': binary_available, 'managed_uninstall_blocked': binary_available,
+              'tunnel': {'cloudflared_available': binary_available, 'running': binary_available, 'connected': binary_available},
+              'daemon_running': True}
 elif action == 'diagnose_executable':
     time.sleep(0.65)
     result = {'checks': [{'label': f'Plataforma {index}', 'state': 'ok', 'detail': 'cloudflared fixture'}
@@ -1747,6 +1749,112 @@ def test_portal_updates_in_place_with_protected_navigation(tmp_path: Path) -> No
             assert "enabled = true" in catalog.read_text(encoding="utf-8")
         finally:
             server.terminate()
+
+
+TUNNEL_INCLUDE_CHECK = r"""
+    await command('Page.navigate', {url: base + '/?section=tuneis'});
+    const button = '#cloudflare-include-tunnel';
+    const dialog = '#cloudflare-include-tunnel-dialog';
+    const warningSelector = '[data-portal-notification=warning]';
+    await waitFor(`document.readyState === 'complete' && document.querySelector('${button}')`,
+        'A página de Túneis não carregou.');
+    const warningShown = `[...document.querySelectorAll('${warningSelector}')].some(notice =>
+        notice.getClientRects().length && notice.textContent.includes(${JSON.stringify(expectedWarning)}))`;
+    if (!await evaluate(`document.querySelector('${button}').matches(':enabled')`)) {
+        throw new Error('Incluir túnel deve continuar disponível mesmo quando faltam pré-requisitos.');
+    }
+    if (expectedWarning && await evaluate(warningShown)) {
+        throw new Error('Entrar em Túneis exibiu o aviso antes de clicar em Incluir túnel.');
+    }
+    await evaluate(`window.originalTunnelPage = document.querySelector('#portal-view'); document.querySelector('${button}').click();`);
+    if (expectedWarning) {
+        await waitFor(warningShown, 'O clique em Incluir túnel não explicou o que precisa ser configurado.');
+    }
+    if (canRegister) {
+        await waitFor(`document.querySelector('${dialog}[open]')`, 'O catálogo disponível não abriu o cadastro.');
+        if (expectedWarning && !await evaluate(`document.querySelector('${dialog}[open] ${warningSelector}')?.textContent
+            .includes(${JSON.stringify(expectedWarning)})`)) {
+            throw new Error('O aviso do executável ausente não ficou visível no diálogo de cadastro.');
+        }
+        if (!expectedWarning && await evaluate(`[...document.querySelectorAll('${warningSelector}')]
+            .some(notice => notice.textContent.includes('Selecione ou instale o cloudflared'))`)) {
+            throw new Error('A inclusão apresentou o aviso do executável mesmo com o cloudflared disponível.');
+        }
+        await evaluate(`(() => {
+            const form = document.querySelector('#cloudflare-tunnel-new');
+            form.elements.hostname_label.value = 'painelexemplo';
+            form.elements.hostname_label.dispatchEvent(new Event('input', {bubbles: true}));
+            form.elements.zone.value = 'zona-tuneis';
+            form.elements.zone.dispatchEvent(new Event('change', {bubbles: true}));
+            document.querySelector('${dialog} button[type=submit]').click();
+        })()`);
+        await waitFor(`!document.querySelector('${dialog}[open]') &&
+            document.querySelector('#cloudflare-tunnel-record-painelexemplo-tuneis-exemplo-test')`,
+            'Salvar não atualizou o cadastro local do túnel.');
+    } else if (await evaluate(`document.querySelector('${dialog}[open]')`)) {
+        throw new Error('O clique abriu um formulário sem os dados obrigatórios de conta e zona.');
+    }
+    if (!await evaluate("window.originalTunnelPage === document.querySelector('#portal-view')")) {
+        throw new Error('O clique em Incluir túnel recarregou a página.');
+    }
+"""
+
+
+@pytest.mark.parametrize(("account", "binary_available", "expected_warning"), [
+    ("", True, "Cadastre uma conta Cloudflare em Configurações > Cloudflare > Contas e Zonas antes de incluir túneis."),
+    ("equipe-sem-zona", True, "Cadastre um domínio em Configurações > Cloudflare > Contas e Zonas antes de incluir túneis."),
+    ("equipe-nova", False, "Selecione ou instale o cloudflared em Configurações > Cloudflare > Executável para ativar o túnel."),
+    ("equipe-nova", True, ""),
+], ids=["sem-conta", "sem-zona", "sem-executavel", "pronto"])
+def test_include_tunnel_explains_prerequisites_after_click(
+    tmp_path: Path, account: str, binary_available: bool, expected_warning: str,
+) -> None:
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(ROOT / "webui", tmp_path / "webui")
+    bridge = tmp_path / "onmyoji-daemon/src/onmyoji_daemon/cloudflare_tunnel/web.py"
+    bridge.parent.mkdir(parents=True)
+    bridge.write_text(PYTHON_BRIDGE, encoding="utf-8")
+    config = tmp_path / "configs/onmyoji-system.toml"
+    config.parent.mkdir()
+    config.write_text(
+        f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8",
+    )
+    directory = tmp_path / "tmp"
+    directory.mkdir()
+    catalog_file = directory / "accounts.json"
+    catalog = {"revision": 3, "accounts": [{"alias": account}] if account else [], "zones": []}
+    catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+    if not binary_available:
+        (directory / "cloudflared-unavailable").touch()
+
+    create_admin(php, tmp_path)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{listener.getsockname()[1]}"
+    base = f"http://{address}"
+    environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
+    client, cookies = new_browser()
+    can_register = account == "equipe-nova"
+    script = (
+        f"const expectedWarning = {json.dumps(expected_warning)};\n"
+        f"const canRegister = {json.dumps(can_register)};\n"
+        + TUNNEL_INCLUDE_CHECK
+    )
+    with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+        try:
+            sign_in(client, base, server=server)
+            run_browser_check(tmp_path, base, cookies, script)
+        finally:
+            server.terminate()
+    saved = json.loads(catalog_file.read_text(encoding="utf-8"))
+    if can_register:
+        assert saved["tunnels"][0]["hostname"] == "painelexemplo.tuneis.exemplo.test"
+        assert saved["tunnels"][0]["enabled"] is False
+    else:
+        assert saved == catalog
 
 
 UPDATE_GUIDE_WORKER = """<?php

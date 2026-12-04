@@ -311,6 +311,14 @@ import { showPortalNotification } from './portal-notifications.js';
             : null;
         if (!(trigger instanceof HTMLButtonElement)) return;
 
+        const includeBlocker = trigger.dataset.cloudflareIncludeBlocker;
+        if (includeBlocker) {
+            showPortalNotification({ kind: 'warning', text: includeBlocker }, {
+                key: 'cloudflare:register_tunnel', toFocus: trigger,
+            });
+            return;
+        }
+
         const binaryConfirmation = trigger.dataset.cloudflareBinaryConfirmationOpen;
         if (binaryConfirmation && !trigger.form?.reportValidity()) return;
         const dialog = document.getElementById(binaryConfirmation || trigger.dataset.cloudflareOpenDialog);
@@ -334,6 +342,12 @@ import { showPortalNotification } from './portal-notifications.js';
         dialogTriggers.set(dialog, trigger);
         trigger.focus({ preventScroll: true });
         dialog.showModal();
+        const includeWarning = trigger.dataset.cloudflareIncludeWarning;
+        if (includeWarning) {
+            showPortalNotification({ kind: 'warning', text: includeWarning }, {
+                dialog, key: 'cloudflare:register_tunnel', toFocus: tunnel?.elements.namedItem('hostname_label'),
+            });
+        }
     });
 
     document.addEventListener('submit', (event) => {

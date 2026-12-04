@@ -12,7 +12,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from ..client import validated_ingress
+from ..client import CloudflareHTTPError, validated_ingress
 from ..configuration import TunnelDefinition, write_local_json
 from ..exception import TunnelError
 from .catalog import ALIAS, CF_ID, TUNNEL_ID, CloudflareManagementCatalog, _origin_url
@@ -579,8 +579,10 @@ class RegisteredTunnels:
                     checks[-1]["guidance"] = "Confira a escuta, a porta e o certificado do serviço de destino."
             journal = self._read(key)
             publication = journal["publication"] if journal else None
-            active = entry["enabled"] and not (journal and journal["deleting"])
-            can_publish = bool(active and origin and executable_status(self.catalog)["cloudflared_available"])
+            deleting = bool(journal and journal["deleting"])
+            active = entry["enabled"] and not deleting
+            binary_available = not deleting and executable_status(self.catalog)["cloudflared_available"]
+            can_publish = bool(active and origin and binary_available)
             remote = self._remote_checks(state, entry, journal, publication, progress, origin=origin if can_publish else None)
             checks.extend(remote)
             connector = self.connectors.status(key)
@@ -588,13 +590,15 @@ class RegisteredTunnels:
             check = {"state": "ok" if connected else "pending", "label": "Conector local",
                      "detail": "Conector conectado." if connected else "O conector iniciou e aguarda confirmação da Cloudflare."
                      if connector["running"] else "O conector ainda não iniciou."}
-            if not active:
-                check["detail"] = "Túnel inativo ou em exclusão."
-                if not (journal and journal["deleting"]):
-                    check["guidance"] = "Ative o túnel na tabela para autorizar a publicação e iniciar o conector."
-            elif not executable_status(self.catalog)["cloudflared_available"]:
-                check.update(state="error", detail="O executável cloudflared selecionado está indisponível.",
-                             guidance="Selecione ou instale o cloudflared na aba Executável.")
+            if deleting:
+                check["detail"] = "Túnel em exclusão."
+            elif not binary_available:
+                check.update(state="error", error_code="executable_missing",
+                             detail="O daemon não encontrou o executável cloudflared.",
+                             guidance="Selecione ou instale o cloudflared em Configurações > Cloudflare > Executável para conectar o túnel.")
+            elif not active:
+                check.update(detail="Túnel inativo.",
+                             guidance="Ative o túnel na tabela para autorizar a publicação e iniciar o conector.")
             elif not connected or connector["restart_pending"] or connector["last_error"]:
                 if connector["last_error"]:
                     check.update(state="error", detail=connector["last_error"])
@@ -628,8 +632,15 @@ class RegisteredTunnels:
             client, dns = self.routes._clients(account, zone)
             dns.check_zone_dns(definition.zone_id)
         except TunnelError as error:
-            return [{"state": "error", "label": "Zona Cloudflare", "detail": str(error), "error_code": error.code,
-                     "guidance": "Revise o domínio, o Zone ID e a permissão DNS da conta cadastrada em Contas e Zonas."},
+            detail = str(error)
+            guidance = "Revise o domínio, o Zone ID e a permissão DNS da conta cadastrada em Contas e Zonas."
+            if isinstance(error, CloudflareHTTPError) and error.http_status == 401:
+                detail = "A Cloudflare recusou a autenticação usada para consultar a zona."
+                guidance = "Confira o API Token no KeePass e teste o acesso em Configurações > Cloudflare > Contas e Zonas."
+            elif isinstance(error, CloudflareHTTPError) and error.http_status == 403:
+                detail = "A Cloudflare negou acesso à zona ou aos registros DNS."
+                guidance = "Confira o API Token no KeePass e as permissões de leitura da zona e do DNS."
+            return [{"state": "error", "label": "Zona Cloudflare", "detail": detail, "error_code": error.code, "guidance": guidance},
                     *({"state": "pending", "label": label, "detail": "Confirme primeiro a zona Cloudflare."}
                       for label in ("Ingress Cloudflare", "CNAME Cloudflare"))]
         progress("confirmando propriedade do ingress e do CNAME")

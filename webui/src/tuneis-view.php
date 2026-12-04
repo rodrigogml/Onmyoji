@@ -14,7 +14,18 @@ $registeredTunnels = array_filter($catalogTunnels, static fn (array $record): bo
 $requiresTunnelActivationConfirmation = static fn (array $tunnel): bool => ($tunnel['active'] ?? $tunnel['enabled'] ?? false) !== true
     && empty($tunnel['delete_pending']) && (empty($tunnel['tunnel_id']) || !empty($tunnel['configuration_pending']));
 $instanceName = $instance['name'] ?? 'Shikigami';
-$canRegisterTunnel = $catalogRevision !== '' && $zonesByAlias !== [];
+$catalogIssue = trim(($management['error'] ?? '') ?: $cloudflareError);
+$tunnelIncludeBlocker = match (true) {
+    $catalogRevision === '' || !empty($management['error']) => ($catalogIssue ?: 'O catálogo Cloudflare está indisponível.')
+        . ' Confira a configuração do Cloudflare e reabra a página Túneis.',
+    $accounts === [] => 'Cadastre uma conta Cloudflare em Configurações > Cloudflare > Contas e Zonas antes de incluir túneis.',
+    $zonesByAlias === [] => 'Cadastre um domínio em Configurações > Cloudflare > Contas e Zonas antes de incluir túneis.',
+    default => '',
+};
+$binaryAvailable = $management['cloudflared_available'] ?? $cloudflareState['active_binary_available'] ?? null;
+$tunnelIncludeWarning = $binaryAvailable === false
+    ? 'Selecione ou instale o cloudflared em Configurações > Cloudflare > Executável para ativar o túnel.'
+    : '';
 
 $renderTunnelForm = static function (array $record) use (
     $tunnelsUrl, $catalogRevision, $accounts, $cloudflareForm, $escape
@@ -84,8 +95,8 @@ $connectorAction = static function (string $action, string $alias, string $label
 <?php }; ?>
 
 <?php $renderContentPanel('cloudflare-tunnels', 'server', 'Túneis e conectores', static function () use (
-    $cloudflareOperations, $accounts, $catalogTunnels, $tunnels, $zonesByAlias, $renderCatalogTable,
-    $escape, $icon, $instanceName, $canRegisterTunnel, $catalogRevision, $tunnelsUrl, $registeredTunnelAction,
+    $cloudflareOperations, $catalogTunnels, $tunnels, $renderCatalogTable, $escape, $icon, $instanceName,
+    $tunnelIncludeBlocker, $tunnelIncludeWarning, $catalogRevision, $tunnelsUrl, $registeredTunnelAction,
     $requiresTunnelActivationConfirmation
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
@@ -94,11 +105,6 @@ $connectorAction = static function (string $action, string $alias, string $label
         'set_tunnel_active' => 'Atualizando a ativação do túnel…',
         'update_tunnel' => 'Salvando túnel…', 'delete_registered_tunnel' => 'Excluindo túnel…',
     ]); ?>
-    <?php if ($accounts === []) : ?>
-        <div class="cloudflare-block"><p class="cloudflare-help">Cadastre uma conta Cloudflare para adicionar túneis.</p></div>
-    <?php elseif ($zonesByAlias === []) : ?>
-        <div class="cloudflare-block"><p class="cloudflare-help">Cadastre um domínio em Contas e Zonas para incluir um túnel.</p></div>
-    <?php endif; ?>
     <?php foreach ($tunnels as $tunnel) : ?>
         <?php if (!empty($tunnel['restart_pending'])) : ?>
             <?php renderPortalMessage('warning', 'Reinicie o conector ' . $tunnel['name'] . ' para usar a seleção atual de cloudflared.', 'cloudflare-restart-' . $tunnel['alias']); ?>
@@ -209,13 +215,21 @@ $connectorAction = static function (string $action, string $alias, string $label
         tableId: 'cloudflare-tunnel-table', renderStatus: $renderTunnelStatus);
     ?>
     <footer class="form-footer catalog-footer">
-        <button class="primary-button" id="cloudflare-include-tunnel" type="button" aria-haspopup="dialog"
-                aria-controls="cloudflare-include-tunnel-dialog" data-cloudflare-open-dialog="cloudflare-include-tunnel-dialog"<?= $canRegisterTunnel ? '' : ' disabled' ?>>Incluir túnel</button>
+        <button class="primary-button" id="cloudflare-include-tunnel" type="button"
+                data-cloudflare-open-dialog="cloudflare-include-tunnel-dialog"
+                <?php if ($tunnelIncludeBlocker !== '') : ?>
+                    data-cloudflare-include-blocker="<?= $escape($tunnelIncludeBlocker) ?>"
+                <?php else : ?>
+                    aria-haspopup="dialog" aria-controls="cloudflare-include-tunnel-dialog"
+                    <?php if ($tunnelIncludeWarning !== '') : ?>
+                        data-cloudflare-include-warning="<?= $escape($tunnelIncludeWarning) ?>"
+                    <?php endif; ?>
+                <?php endif; ?>>Incluir túnel</button>
     </footer>
 <?php }, classes: 'cloudflare-panel catalog-panel cloudflare-tunnels-panel', fragment: true); ?>
 
 <?php $renderRegisteredTunnelEditor = static function (array $record = []) use (
-    $escape, $icon, $tunnelsUrl, $cloudflareForm, $catalogRevision, $zonesByAlias, $instanceName, $canRegisterTunnel
+    $escape, $icon, $tunnelsUrl, $cloudflareForm, $catalogRevision, $zonesByAlias, $instanceName, $tunnelIncludeBlocker
 ): void {
     $alias = $record['alias'] ?? '';
     $editing = $alias !== '';
@@ -227,7 +241,7 @@ $connectorAction = static function (string $action, string $alias, string $label
     $hostname = $record['hostname'] ?? '';
     $hostnameLabel = $record['hostname_label'] ?? explode('.', $hostname, 2)[0];
     $forwards = ($record['destination_type'] ?? 'instance') === 'forward';
-    $canSave = $canRegisterTunnel && empty($record['delete_pending']);
+    $canSave = $tunnelIncludeBlocker === '' && empty($record['delete_pending']);
     ?>
 <dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-tunnel-dialog
         aria-labelledby="<?= $escape($dialogId) ?>-title">
