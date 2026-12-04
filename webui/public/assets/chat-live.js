@@ -365,7 +365,7 @@ export function initializeChat(chat) {
         input.placeholder = waitingSync ? 'Sincronizando a conversa com o Codex…' : 'Mensagem…';
         resizeComposer();
         create.hidden = archivedCatalogue;
-        create.disabled = !connected || loadingList || creating;
+        create.disabled = !connected || creating;
         more.disabled = loadingList;
         showChatFeedback(listFeedback, catalogueFailure, 'error');
         listRetry.hidden = !catalogueFailure;

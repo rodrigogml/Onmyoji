@@ -180,6 +180,23 @@ BROWSER_ACTIONS = r"""
 
 LIVE_CHECK = BROWSER_ACTIONS + r"""
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Primeira' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'O chat ativo não abriu.');
+    await waitFor("document.querySelector('[data-chat-new]:enabled')", 'A criação não ficou disponível após carregar a lista.');
+    await evaluate(`(() => {
+        const original = window.fetch.bind(window);
+        window.restoreCatalogueFetch = () => { window.fetch = original; };
+        window.fetch = async (resource, options) => {
+            if (new URL(resource, location.href).pathname === '/api/conversations'
+                && (!options?.method || options.method === 'GET')) {
+                await new Promise(resolve => { window.releaseCatalogueRefresh = resolve; });
+            }
+            return original(resource, options);
+        };
+        window.dispatchEvent(new Event('online'));
+    })()`);
+    await waitFor("typeof window.releaseCatalogueRefresh === 'function'", 'A atualização da lista não iniciou.');
+    const creationAvailableDuringRefresh = await evaluate("!document.querySelector('[data-chat-new]').disabled");
+    await evaluate('window.restoreCatalogueFetch(); window.releaseCatalogueRefresh()');
+    if (!creationAvailableDuringRefresh) throw Error('Atualizar a lista não deve desabilitar Nova conversa.');
     if (!await evaluate("!document.querySelector('.chat-thread-subtitle') && document.documentElement.scrollWidth <= innerWidth")) throw Error('O título manteve subtítulo ou o chat móvel excedeu a largura.');
     await checkTitle();
     await typeDraft('Rascunho preservado');
