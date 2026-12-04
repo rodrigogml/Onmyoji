@@ -11,7 +11,7 @@ $authLabel = $keepassAuthLabel($selectedProfile['auth_mode']);
     <a class="keepass-back" id="keepass-back" href="<?= $escape($keepassUrl) ?>"><?= $icon('arrow-right') ?>Voltar aos cofres</a>
     <section class="panel" aria-labelledby="keepass-profile-title">
         <header class="panel-header">
-            <?= $icon('vault') ?>
+            <?= $icon('safe') ?>
             <h2 id="keepass-profile-title"><?= $escape($name) ?></h2>
         </header>
         <form method="post" action="<?= $escape($keepassFormUrl) ?>" id="keepass-test-form" hidden data-portal-form>

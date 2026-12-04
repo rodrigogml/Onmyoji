@@ -2,7 +2,7 @@
 
 <section class="panel" id="keepass-list" aria-labelledby="keepass-title">
     <header class="panel-header">
-        <?= $icon('vault') ?>
+        <?= $icon('safe') ?>
         <h2 id="keepass-title">Cofres cadastrados</h2>
     </header>
     <?php if ($keepassRevision === '') : ?>

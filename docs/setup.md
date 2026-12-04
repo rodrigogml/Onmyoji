@@ -82,7 +82,7 @@ Com o canal de conversas habilitado, abra **Conversas** pelo menu do logotipo pa
 
 ### Perfis KeePass pelo navegador
 
-No menu principal do painel administrativo, abra **Ferramentas › Cofres KeePass**. No rodapé da lista, use **Novo cofre** para gerar um KDBX dentro da instância ou **Associar KDBX** para indicar um arquivo no servidor. A associação valida a senha mestra antes de cadastrar o perfil. Se um KDBX interno ficar sem perfil, ele aparece em **Cofres locais sem perfil**. A recriação exige confirmação da perda das entradas e verifica se o arquivo mudou desde que foi apresentado.
+No painel administrativo, abra **Configurações › Geral › Cofres KeePass**. No rodapé da lista, use **Novo cofre** para gerar um KDBX dentro da instância ou **Associar KDBX** para indicar um arquivo no servidor. A associação valida a senha mestra antes de cadastrar o perfil. Se um KDBX interno ficar sem perfil, ele aparece em **Cofres locais sem perfil**. A recriação exige confirmação da perda das entradas e verifica se o arquivo mudou desde que foi apresentado.
 
 Na lista, **Testar acesso** verifica se a conta do painel consegue abrir o KDBX. **Excluir perfil**, o botão vermelho com ícone de lixeira, pede confirmação e preserva o arquivo. **Editar** abre o painel do perfil, onde você pode alterar o KDBX associado, o executável KeePassXC e as raízes permitidas. Deixe as raízes em branco para liberar todas. O painel oferece os executáveis detectados ou registrados no servidor. Use o setup de terminal para instalar o KeePassXC ou registrar um executável personalizado.
 

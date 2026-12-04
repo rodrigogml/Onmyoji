@@ -139,7 +139,7 @@ No desktop, arraste a alça na borda direita do menu ou da lista de conversas pa
 
 O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do Shikigami como título. A área dos links rola enquanto **Configurações** e **Sair deste dispositivo** ficam no rodapé.
 
-A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** reúne **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
+A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** começa por **Cofres KeePass**, seguido de **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
 
 ## Abas com endereço próprio
 

@@ -82,7 +82,7 @@ $keepassDialog = static function (
 ) use ($keepassFormUrl, $escape, $icon): void { ?>
     <dialog class="keepass-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
         <header class="panel-header">
-            <?= $icon($danger ? 'alert' : 'vault') ?>
+            <?= $icon($danger ? 'alert' : 'safe') ?>
             <h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2>
         </header>
         <div class="portal-dialog-body">

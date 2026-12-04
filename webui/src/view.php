@@ -38,6 +38,8 @@ $icon = static function (string $name): string {
         'fork' => '<circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="7" r="2"/><path d="M7 7v10m0-3a10 10 0 0 0 10-5"/>',
         'update' => '<path d="M3.5 12a8.5 8.5 0 0 1 14.5-6l2.5 2.5m0-5v5h-5"/><path d="M20.5 12a8.5 8.5 0 0 1-14.5 6l-2.5-2.5m0 5v-5h5"/>',
         'vault' => '<rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5m-4 4v2"/>',
+        'safe' => '<rect x="3.5" y="4" width="17" height="15" rx="2"/><circle cx="13" cy="11.5" r="3"/>'
+            . '<path d="M13 8.5v3l2.6 1.5M13 11.5l-2.6 1.5M7 8.5v6M6 19v2m12-2v2"/>',
         'globe' => '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.1" ry="9"/><path d="M3 12h18"/>',
         'tunnel' => '<path d="M2.5 18.5v-6a9.5 9.5 0 0 1 19 0v6h-4.3v-6a5.2 5.2 0 0 0-10.4 0v6H2.5Z"/>'
             . '<path d="M12 3v4.3M3.7 7.9l3.8 2m12.8-2-3.8 2M2.5 14.5h4.3m10.4 0h4.3"/>'
