@@ -1099,11 +1099,15 @@ PORTAL_CHECK = r"""
     await waitFor(`document.querySelector('${remoteTunnelsTable}').textContent.includes('Túnel gerenciado pelo daemon')
         && document.querySelector('${remoteDeleteButton}:enabled')`,
         'A consulta atual não preservou a ação para o túnel externo com estado desconhecido.');
-    if (await evaluate(`document.querySelector('#cloudflare-delete-remote-tunnel-34567890-abcd-4321-abcd-123456789abc:enabled')
-        || document.querySelector('#cloudflare-delete-remote-tunnel-23456789-abcd-4321-abcd-123456789abc:enabled')
-        || !document.querySelector('${remoteTunnelsTable}').textContent.includes('Gerenciar em Túneis')`)) {
-        throw new Error('O inventário atualizado deixou de explicar a proteção de um túnel.');
-    }
+    const manageRemoteTunnel = remoteTunnelsTable + ' a.catalog-icon-button[href="?section=tuneis"]';
+    if (!await evaluate(`(() => {
+        const link = document.querySelector('${manageRemoteTunnel}');
+        const menuIcon = document.querySelector('#settings-drawer nav[data-drawer-view=main] a[href="?section=tuneis"] svg');
+        return !!link && !!menuIcon && link.querySelector('svg')?.innerHTML === menuIcon.innerHTML
+            && !link.textContent.trim() && !!link.getAttribute('aria-label') && !!link.title
+            && !document.querySelector('#cloudflare-delete-remote-tunnel-34567890-abcd-4321-abcd-123456789abc:enabled')
+            && !document.querySelector('#cloudflare-delete-remote-tunnel-23456789-abcd-4321-abcd-123456789abc:enabled');
+    })()`)) throw new Error('O inventário deve mostrar o ícone de Túneis para o item vinculado e proteger a publicação integrada.');
     await click(remoteDeleteButton);
     if (await evaluate(`document.querySelector('${remoteDeleteSubmit}:enabled')?.checkVisibility()`)) {
         throw new Error('A confirmação anterior permaneceu acionável durante a nova consulta de segurança.');
@@ -1156,7 +1160,9 @@ PORTAL_CHECK = r"""
             'A navegação de volta para Cloudflare não carregou as abas.');
         await click('#cloudflare-tab-contas');
     };
-    await openTunnelsPage();
+    await click(manageRemoteTunnel);
+    await waitFor(`location.search === '?section=tuneis' && document.querySelector('${tunnelsPage} #cloudflare-tunnels')`,
+        'O botão com o ícone de túnel não abriu a página de Túneis.');
     if (!await evaluate(`(() => {
         const link = document.querySelector(${JSON.stringify(tunnelsLink)});
         const group = link.closest('.navigation-group');

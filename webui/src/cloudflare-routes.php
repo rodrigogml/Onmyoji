@@ -108,7 +108,10 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
                                 <?php if ($reserved) : ?>
                                     <span class="catalog-row-detail">Protegido</span>
                                 <?php elseif ($localAlias !== '') : ?>
-                                    <a href="<?= $escape($managedTunnelsUrl) ?>" class="catalog-row-detail">Gerenciar em Túneis</a>
+                                    <div class="catalog-row-actions">
+                                        <a href="<?= $escape($managedTunnelsUrl) ?>" class="primary-button secondary-button catalog-icon-button"
+                                           title="Gerenciar em Túneis" aria-label="<?= $escape('Gerenciar o túnel ' . $remoteTunnel['name'] . ' na página Túneis') ?>"><?= $icon('tunnel') ?></a>
+                                    </div>
                                 <?php else : ?>
                                     <form class="catalog-row-actions" method="post" action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form>
                                         <?php $cloudflareForm('prepare_remote_tunnel_delete', $catalogRevision); ?>
