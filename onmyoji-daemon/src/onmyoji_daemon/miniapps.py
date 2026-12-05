@@ -30,6 +30,7 @@ from aiohttp import web
 
 from .rpc import RpcServer
 from .gateway.component.tls import ensure_material, install_trust, server_context
+from .miniapp_catalog.service import MiniAppCatalog
 
 
 STATES = {"CREATED", "PUBLISHED_UNCLAIMED", "ACTIVE", "UNPUBLISHED", "EXPIRED", "ERROR", "DELETED"}
@@ -147,6 +148,7 @@ class MiniAppsGateway:
         self.http_ready = False
         self._migrate()
         self._restore_publications()
+        self.catalog = MiniAppCatalog(self.root, self.data_dir, self._workspace, lambda: self.publication_status("a"))
 
     def _migrate(self) -> None:
         with self.lock:
@@ -694,6 +696,8 @@ class MiniAppsGateway:
 
     def rpc(self, method: str, params: dict[str, Any]) -> Any:
         action = method.removeprefix("mini-apps.")
+        if action.startswith("catalog."):
+            return self.catalog.rpc(action.removeprefix("catalog."), params)
         if action == "file-review.create": return self.create_file_review(params)
         if action == "file-review.status": return self.file_review_status(params.get("review_id"))
         if action == "file-review.cancel": return self.cancel_file_review(params)
@@ -765,6 +769,7 @@ class MiniAppsGateway:
         app.router.add_route("*", "/internal/v1/apps/{app_id}", self.admin_request)
         app.router.add_route("POST", "/internal/v1/apps/{app_id}/{action:publish|unpublish|reload}", self.admin_request)
         app.router.add_route("GET", "/internal/v1/status", self.admin_status)
+        self.catalog.register_routes(app.router)
         app.router.add_route("*", "/a/{app_id}/{tail:.*}", self.public_request)
         app.router.add_route("*", "/a/{app_id}", self.public_request)
         tls_dir = self.data_dir / "tls"; ensure_material(tls_dir)
@@ -773,6 +778,8 @@ class MiniAppsGateway:
         try:
             site = web.TCPSite(self.http_runner, "127.0.0.1", self.http_port, ssl_context=server_context(tls_dir))
             await site.start()
+            if self.http_port == 0:
+                self.http_port = self.http_runner.addresses[0][1]
             self.http_ready = True
         except BaseException:
             await self.http_runner.cleanup()
@@ -801,10 +808,17 @@ class MiniAppsGateway:
 
     def stop_http(self) -> None:
         self.http_ready = False
-        if self.http_loop and not self.http_loop.is_closed():
-            if self.http_runner: asyncio.run_coroutine_threadsafe(self.http_runner.cleanup(), self.http_loop).result(5)
-            self.http_loop.call_soon_threadsafe(self.http_loop.stop)
-        if self.http_thread: self.http_thread.join(5)
+        try:
+            if self.http_loop and not self.http_loop.is_closed():
+                try:
+                    if self.http_runner:
+                        asyncio.run_coroutine_threadsafe(self.http_runner.cleanup(), self.http_loop).result(5)
+                finally:
+                    self.http_loop.call_soon_threadsafe(self.http_loop.stop)
+            if self.http_thread:
+                self.http_thread.join(5)
+        finally:
+            self.catalog.close()
 
 
 def main(argv: list[str] | None = None) -> int:

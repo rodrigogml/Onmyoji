@@ -18,7 +18,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 if __package__:
     from .start_setup import available_port, find_php, stop_server
@@ -32,19 +32,30 @@ if DAEMON_SOURCE not in sys.path:
     sys.path.insert(0, DAEMON_SOURCE)
 
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
-from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT
+from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP
+from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
 
 
 BACKEND_HOST = "127.0.0.1"
 READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_SKILL_BODY_BYTES = 8 * 1024 * 1024
+MAX_APP_BODY_BYTES = 8 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
                   "Accept-Language", "If-None-Match", "If-Modified-Since", "Range", "X-CSRF-Token")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
+APP_SLUG_PATTERN = r"(?=[a-z0-9-]{1,63}(?:/|$))[a-z0-9]+(?:-[a-z0-9]+)*"
+APP_LAUNCH_PATTERN = re.compile(rf"/apps/{APP_SLUG_PATTERN}/?")
+APP_CONTENT_PATTERN = re.compile(rf"(?P<mount>/apps/{APP_SLUG_PATTERN}/_/[a-f0-9]{{64}}/)(?:[^\x00-\x20\x7f#]*)")
+APP_REQUEST_HEADERS = ("Accept", "Accept-Language", "Content-Type", "Content-Encoding", "Origin",
+                       "Access-Control-Request-Method", "Access-Control-Request-Headers", "Range",
+                       "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "X-Mini-App-Authorization")
+APP_RESPONSE_HEADERS = {"content-type", "content-length", "content-encoding", "content-range", "accept-ranges", "allow",
+                        "etag", "last-modified", "access-control-allow-methods", "access-control-allow-headers",
+                        "access-control-expose-headers", "vary"}
 PWA_PATHS = {
     "/manifest.webmanifest", "/service-worker.js", "/offline.html",
     "/assets/pwa-icon-180.png", "/assets/pwa-icon-192.png", "/assets/pwa-icon-512.png",
@@ -89,6 +100,29 @@ def _callbacks_connection() -> http.client.HTTPSConnection:
     return http.client.HTTPSConnection(BACKEND_HOST, CALLBACKS_HTTPS_PORT, context=context, timeout=200)
 
 
+def _miniapps_connection() -> http.client.HTTPSConnection:
+    ca_file = ROOT / "configs" / "daemon" / "services" / "mini-apps" / "tls" / "ca.pem"
+    context = ssl.create_default_context(cafile=ca_file)
+    return http.client.HTTPSConnection(BACKEND_HOST, SERVICES["mini-apps"].publication_port, context=context, timeout=35)
+
+
+def _app_location_allowed(location: str, mount: str) -> bool:
+    try:
+        target = urlsplit(location)
+    except ValueError:
+        return False
+    if re.search(r"[\\\x00-\x20\x7f]", location) or target.scheme or target.netloc or not target.path.startswith(mount):
+        return False
+    path = target.path
+    for _ in range(3):
+        path = unquote(path)
+        if not path.startswith(mount) or re.search(r"[\\\x00-\x1f\x7f]", path) or "//" in path or any(
+            part in {".", ".."} for part in path.split("/")
+        ):
+            return False
+    return "%" not in path
+
+
 class _ProxyHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "Onmyoji"
@@ -123,17 +157,29 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         headers["Connection"] = "close"
         return headers
 
-    def _request_body_length(self, upload: bool, skills_api: bool = False) -> int | None:
+    def _app_headers(self) -> dict[str, str]:
+        headers = {"Host": BACKEND_HOST, "Connection": "close"}
+        for name in APP_REQUEST_HEADERS:
+            values = self.headers.get_all(name, [])
+            if len(values) > 1 or any(re.search(r"[\x00-\x08\x0a-\x1f\x7f]", value) for value in values):
+                raise ValueError("Cabeçalhos do Mini App inválidos.")
+            if values:
+                headers[name] = values[0]
+        return headers
+
+    def _request_body_length(self, upload: bool, skills_api: bool = False, app_content: bool = False) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or len(lengths) > 1:
             raise ValueError("Enquadramento HTTP inválido.")
         if lengths and not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
             raise ValueError("Tamanho HTTP inválido.")
         length = int(lengths[0]) if lengths else 0
-        limit = _gateway_file_limit() if upload else MAX_SKILL_BODY_BYTES if skills_api else MAX_BODY_BYTES
+        limit = MAX_APP_BODY_BYTES if app_content else MAX_SKILL_BODY_BYTES if skills_api else MAX_BODY_BYTES
+        if upload:
+            limit = _gateway_file_limit()
         if length > limit:
             raise OverflowError
-        allows_body = self.command in {"POST", "PATCH", "DELETE"}
+        allows_body = self.command in {"POST", "PATCH", "DELETE"} or (self.command == "PUT" and app_content)
         if length and not allows_body:
             raise ValueError("Método sem corpo HTTP.")
         return length if allows_body else None
@@ -161,8 +207,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
         gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
-        oauth_path = path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path)
-        if not (panel_path or gateway_path or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
+        oauth_path = self.server.secure and (path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path))
+        app_launch = APP_LAUNCH_PATTERN.fullmatch(path)
+        app_content = APP_CONTENT_PATTERN.fullmatch(path)
+        if not (panel_path or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
             self.send_error(404)
             return
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
@@ -170,7 +218,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             headers = self._request_headers()
             params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}
             skills_api = params.get("section") == ["skills"] and len(params.get("api", [])) == 1
-            length = self._request_body_length(upload, skills_api)
+            length = self._request_body_length(upload, skills_api, app_content is not None)
+            if app_content:
+                headers = self._app_headers()
         except PanelLaunchError:
             self._upload_error(503, "service_unavailable")
             return
@@ -185,20 +235,29 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except OSError:
             return
+        if self.command in {"PUT", "OPTIONS"} and not app_content:
+            self.send_error(501)
+            return
         if oauth_path and self.command != "GET":
             self.send_response(405)
             self.send_header("Allow", "GET")
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if self.command in {"PATCH", "DELETE"} and not gateway_path:
+        if self.command in {"PATCH", "DELETE"} and not gateway_path and not app_content:
             self.send_response(405)
             self.send_header("Allow", "GET, HEAD, POST" if panel_path else "GET, HEAD")
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
 
-        if oauth_path:
+        if app_content:
+            try:
+                upstream = _miniapps_connection()
+            except (OSError, ValueError):
+                self.send_error(503)
+                return
+        elif oauth_path:
             try:
                 upstream = _callbacks_connection()
             except (OSError, ValueError):
@@ -221,13 +280,30 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except (http.client.HTTPException, OSError):
             upstream.close()
-            self.send_error(503 if oauth_path else 502)
+            self.send_error(503 if oauth_path or app_content else 502)
             return
         try:
+            if app_content:
+                location = response.getheader("Location")
+                if location is not None and not _app_location_allowed(location, app_content["mount"]):
+                    self.send_error(502)
+                    return
             self.send_response_only(response.status)
             for name, value in response.getheaders():
-                if name.lower() not in HOP_HEADERS and (not oauth_path or name.lower() != "set-cookie"):
+                lower = name.lower()
+                if app_content:
+                    allowed = lower in APP_RESPONSE_HEADERS or (lower == "location" and value == location) or (
+                        lower == "access-control-allow-origin" and value == "null"
+                    )
+                    if allowed and not re.search(r"[\x00-\x08\x0a-\x1f\x7f]", value):
+                        self.send_header(name, value)
+                elif lower not in HOP_HEADERS and (not oauth_path or lower != "set-cookie"):
                     self.send_header(name, value)
+            if app_content:
+                self.send_header("Content-Security-Policy", APP_CSP)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Connection", "close")
             self.end_headers()
             if self.command != "HEAD":
@@ -242,27 +318,33 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     do_POST = _forward
     do_PATCH = _forward
     do_DELETE = _forward
+    do_PUT = _forward
+    do_OPTIONS = _forward
 
 
 class _TlsProxy(ThreadingHTTPServer):
     daemon_threads = True
     timeout = 0.5
 
-    def __init__(self, address: tuple[str, int], context: ssl.SSLContext, backend_port: int, proxy_token: str, hostname: str | None = None):
+    def __init__(self, address: tuple[str, int], context: ssl.SSLContext | None, backend_port: int, proxy_token: str, hostname: str | None = None):
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
+        self.secure = context is not None
         self.backend_port = backend_port
         self.proxy_token = proxy_token
         self.allowed_hosts = {address[0], hostname}
         self.tunnel_origin = None
         self._slots = threading.BoundedSemaphore(16)
         super().__init__(address, _ProxyHandler)
-        try:
-            self.socket = context.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
-        except BaseException:
-            self.server_close()
-            raise
+        if context is not None:
+            try:
+                self.socket = context.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+            except BaseException:
+                self.server_close()
+                raise
 
     def accepts_host(self, hostname: str, port: int | None, client: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        if not self.secure:
+            return client.is_loopback and hostname in {"localhost", "127.0.0.1", "::1"} and port in {None, self.server_port}
         if hostname in self.allowed_hosts:
             return port in {None, self.server_port}
         return (self.tunnel_origin is not None and (client.is_loopback or str(client) == self.server_address[0])
@@ -312,11 +394,12 @@ def _readiness(process: subprocess.Popen, host: str, port: int, token: str) -> b
     return False
 
 
-def _start_php(php: Path, host: str, port: int, ready: str, proxy_token: str = "") -> subprocess.Popen:
-    removed = {"PHP_CLI_SERVER_WORKERS", "ONMYOJI_WEBUI_PASSWORD", "ONMYOJI_WEBUI_PROXY_TOKEN"}
+def _start_php(php: Path, host: str, port: int, ready: str, proxy_token: str = "", *, secure_proxy: bool = True) -> subprocess.Popen:
+    removed = {"PHP_CLI_SERVER_WORKERS", "ONMYOJI_WEBUI_PASSWORD", "ONMYOJI_WEBUI_PROXY_TOKEN", "ONMYOJI_WEBUI_PROXY_SCHEME"}
     environment = {key: value for key, value in os.environ.items() if key not in removed and not key.startswith("ONMYOJI_SETUP_")}
     if proxy_token:
         environment["ONMYOJI_WEBUI_PROXY_TOKEN"] = proxy_token
+        environment["ONMYOJI_WEBUI_PROXY_SCHEME"] = "https" if secure_proxy else "http"
     environment["ONMYOJI_WEBUI_READY_TOKEN"] = ready
     php_tmp = ROOT / "tmp/web-ui/php"
     if php_tmp.resolve() != php_tmp:
@@ -355,45 +438,40 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
     ready = secrets.token_urlsafe(32)
     process = None
     try:
-        if context is None:
-            process = _start_php(php, host, port, ready)
-            if not _readiness(process, host, port, ready):
-                raise PanelLaunchError("Não foi possível iniciar o PHP no endereço local informado.")
-            print(f"Painel Onmyōji em http://{_authority(host, port)}/", flush=True)
-            print("Ctrl+C encerra o painel.", flush=True)
-            process.wait()
+        for _ in range(3):
+            backend_port = available_port()
+            if backend_port == port:
+                continue
+            proxy_token = secrets.token_urlsafe(32)
+            process = _start_php(php, BACKEND_HOST, backend_port, ready, proxy_token, secure_proxy=context is not None)
+            if _readiness(process, BACKEND_HOST, backend_port, ready):
+                break
+            stop_server(process)
         else:
-            for _ in range(3):
-                backend_port = available_port()
-                proxy_token = secrets.token_urlsafe(32)
-                process = _start_php(php, BACKEND_HOST, backend_port, ready, proxy_token)
-                if _readiness(process, BACKEND_HOST, backend_port, ready):
-                    break
-                stop_server(process)
-            else:
-                raise PanelLaunchError("Não foi possível iniciar o PHP em uma porta local para o proxy HTTPS.")
-            try:
-                with _TlsProxy((host, port), context, backend_port, proxy_token, hostname) as proxy:
-                    registration = _register_tunnel_origin(host, port, certificate, hostname) if certificate else None
-                    proxy.tunnel_origin = registration
-                    print(f"Painel Onmyōji em https://{_authority(hostname or host, port)}/", flush=True)
-                    print("Ctrl+C encerra o painel.", flush=True)
-                    try:
-                        while process.poll() is None:
-                            if registration is not None:
-                                try:
-                                    registration.refresh()
-                                except OSError:
-                                    pass  # Mantém o painel acessível e repete no próximo heartbeat.
-                            proxy.handle_request()
-                    finally:
+            raise PanelLaunchError("Não foi possível iniciar o PHP em uma porta local para o proxy do painel.")
+        try:
+            with _TlsProxy((host, port), context, backend_port, proxy_token, hostname) as proxy:
+                registration = _register_tunnel_origin(host, port, certificate, hostname) if certificate else None
+                proxy.tunnel_origin = registration
+                scheme = "https" if context is not None else "http"
+                print(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/", flush=True)
+                print("Ctrl+C encerra o painel.", flush=True)
+                try:
+                    while process.poll() is None:
                         if registration is not None:
                             try:
-                                registration.close()
+                                registration.refresh()
                             except OSError:
-                                pass  # O daemon descarta registros que deixarem de receber heartbeats.
-            except OSError as error:
-                raise PanelLaunchError("Não foi possível abrir o endereço informado para o painel HTTPS.") from error
+                                pass  # O painel continua acessível e o registro tenta novamente.
+                        proxy.handle_request()
+                finally:
+                    if registration is not None:
+                        try:
+                            registration.close()
+                        except OSError:
+                            pass  # O daemon descarta registros sem heartbeat.
+        except OSError as error:
+            raise PanelLaunchError("Não foi possível abrir o endereço informado para o painel.") from error
         raise PanelLaunchError("O servidor PHP encerrou durante a execução do painel.")
     finally:
         if process is not None:

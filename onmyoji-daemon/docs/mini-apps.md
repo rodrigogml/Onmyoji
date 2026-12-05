@@ -1,8 +1,11 @@
 # Gateway Mini Apps
 
-O Gateway publica uma Mini App por referência: recebe `root_path`,
-`entrypoint` e as políticas de publicação, mas não recebe, copia ou armazena
-os arquivos da aplicação.
+O serviço atende o [catálogo de Mini Apps](plans/catalogo-mini-apps.md) e o fluxo
+legado por referência, usado também pela revisão de arquivos. O catálogo oferece
+versões estáticas ou backends isolados, com abertura privada na Web UI. O fluxo
+por referência recebe `root_path`, `entrypoint` e políticas de publicação.
+
+## Publicações por referência
 
 ## Separação de responsabilidades
 

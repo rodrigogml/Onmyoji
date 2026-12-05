@@ -153,6 +153,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <title><?= $escape($instance['name']) ?></title>
     <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('miniapps-catalog.css')) ?>">
     <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('chat.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('panel-resize.css')) ?>">

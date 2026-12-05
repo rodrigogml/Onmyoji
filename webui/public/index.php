@@ -17,9 +17,13 @@ header('Referrer-Policy: no-referrer');
 
 $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
 require __DIR__ . '/../src/conversations.php';
+require __DIR__ . '/../src/miniapps-catalog.php';
+$miniAppLaunch = [];
+preg_match('~\A/apps/(' . WEB_MINI_APP_SLUG . ')/?\z~D', $path, $miniAppLaunch);
+$opensMiniApp = webMiniAppSlug($miniAppLaunch[1] ?? null);
 $conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1;
-$skillsApi = ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
-if (!$conversationApi && !in_array($path, ['/', '/index.php'], true)) {
+$skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
+if (!$conversationApi && !$opensMiniApp && !in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
 }
@@ -31,7 +35,7 @@ if (!$conversationApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     exit;
 }
 
-if (!$conversationApi && !$skillsApi && isset($_GET['asset'])) {
+if (!$conversationApi && !$skillsApi && !$opensMiniApp && isset($_GET['asset'])) {
     $logo = $root . '/etc/ID Visual/logo_small.png';
     if ($_GET['asset'] !== 'logo' || $method === 'POST' || !is_file($logo)) {
         http_response_code(404);
@@ -46,9 +50,17 @@ if (!$conversationApi && !$skillsApi && isset($_GET['asset'])) {
 }
 
 require __DIR__ . '/../src/auth.php';
-requireWebAdministrator($root, $secure, $method, $conversationApi || $skillsApi);
+requireWebAdministrator(
+    $root, $secure, $method, $conversationApi || $skillsApi,
+    $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
+);
 
 require_once __DIR__ . '/../src/instance.php';
+require __DIR__ . '/../src/daemon.php';
+if ($opensMiniApp) {
+    session_write_close();
+    webMiniAppLaunch($root, $miniAppLaunch[1], $method);
+}
 if ($conversationApi) {
     handleWebConversations($root, $path, $method, $secure);
 }
@@ -58,7 +70,6 @@ if ($skillsApi) {
     require __DIR__ . '/../src/skills-api.php';
     handleSkillsApi($root, $method, $secure, $_GET['api']);
 }
-require __DIR__ . '/../src/daemon.php';
 require __DIR__ . '/../src/update.php';
 require __DIR__ . '/../src/update-guide.php';
 require __DIR__ . '/../src/cloudflare.php';
@@ -69,12 +80,13 @@ require __DIR__ . '/../src/keepass-vault.php';
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
+    'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Ferramentas', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
     'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
-    'mini-apps' => ['label' => 'Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
+    'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
@@ -262,6 +274,8 @@ if ($method === 'POST' && $requestError === null) {
             keepassVaultSelectProfile($root, $_POST);
             $success = 'Selecione um cofre para abrir.';
             $keepassAccessFragments = ['portal-view'];
+        } elseif ($section === 'apps' && $action === 'apps:set-external') {
+            $success = webMiniAppsToggleExternal($root, $_POST);
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
             $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -289,8 +303,11 @@ if ($method === 'POST' && $requestError === null) {
         } else {
             $submittedMessage['retry'] = $action === 'update:refresh';
         }
-        if (!$isPortalRequest && $error->getCode() === 400) {
-            http_response_code(400);
+        if ($section === 'apps' && $error->getCode() === 409) {
+            $portalStatus = 409;
+        }
+        if (!$isPortalRequest && ($error->getCode() === 400 || ($portalStatus ?? null) === 409)) {
+            http_response_code($error->getCode());
             $requestError = $submittedMessage;
         }
         $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
@@ -341,6 +358,10 @@ if ($method === 'POST' && $requestError === null) {
         }
         if ($keepassAccessFragments !== []) {
             $portalResponse['fragments'] = $keepassAccessFragments;
+        }
+        if ($section === 'apps' && $action === 'apps:set-external'
+            && ($portalResponse['ok'] || ($portalStatus ?? null) === 409)) {
+            $portalResponse['fragments'] = ['portal-view'];
         }
     } elseif ($requestError === null) {
         $_SESSION['message'] = $submittedMessage;
@@ -422,7 +443,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'keepass', 'daemon', 'git'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'keepass', 'daemon', 'git'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -450,6 +471,25 @@ switch ($section) {
         }
         if (isset($skillState['error'])) {
             $message ??= ['kind' => 'error', 'text' => $skillState['error']];
+        }
+        break;
+    case 'apps':
+        $miniAppsCatalog = [];
+        $miniAppsCatalogError = null;
+        if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+            try {
+                $catalog = webMiniAppsCall($root, 'list')['apps'] ?? null;
+                if (!is_array($catalog) || !array_is_list($catalog)) {
+                    throw new RuntimeException('O Daemon retornou um catálogo inválido.');
+                }
+                $miniAppsCatalog = array_filter(
+                    $catalog,
+                    static fn ($app): bool => is_array($app) && webMiniAppSlug($app['slug'] ?? null)
+                        && is_string($app['title'] ?? null)
+                );
+            } catch (RuntimeException $error) {
+                $miniAppsCatalogError = $error->getMessage();
+            }
         }
         break;
     case 'daemon':

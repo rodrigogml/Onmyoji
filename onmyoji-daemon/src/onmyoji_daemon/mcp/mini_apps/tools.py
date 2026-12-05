@@ -6,6 +6,17 @@ from typing import Any
 from .service import MiniAppsMcpError, MiniAppsMcpService
 
 
+SLUG = {"type": "string", "minLength": 1, "maxLength": 63, "pattern": r"^[a-z0-9]+(?:-[a-z0-9]+)*$"}
+CATALOG_APP_FIELDS = {
+    "title": {"type": "string", "minLength": 1, "maxLength": 120},
+    "description": {"type": "string", "maxLength": 600},
+    "root_path": {"type": "string", "minLength": 1, "description": "Subdiretório absoluto do workspace."},
+    "source_path": {"type": "string", "description": "Pasta publicável relativa a root_path. Padrão public para estático e . para backend."},
+    "image": {"type": "string", "description": "Alias de imagem aprovada pelo operador para o backend."},
+    "command": {"type": "array", "items": {"type": "string"}, "description": "Executável e argumentos do backend no contêiner, sem shell implícito."},
+}
+
+
 class MiniAppsToolRegistry:
     """Publica uma ferramenta por operação administrativa, sem transferência de arquivos."""
 
@@ -30,6 +41,22 @@ class MiniAppsToolRegistry:
         "oauth_status": ("oauth.status", "Consulta uma sessão OAuth BTG.", False, {"session_id": {"type": "string", "minLength": 1}, "profile": {"type": "string"}}),
         "oauth_cancel": ("oauth.cancel", "Cancela uma sessão OAuth BTG pendente.", True, {"session_id": {"type": "string", "minLength": 1}, "profile": {"type": "string"}}),
         "oauth_cancel_active": ("oauth.cancel-active", "Cancela a autorização OAuth BTG ativa de um perfil.", True, {"profile": {"type": "string", "minLength": 1}}),
+        "catalog_list": ("catalog.list", "Lista o catálogo de Mini Apps desta instância.", False, {}),
+        "catalog_inspect": ("catalog.inspect", "Consulta estado e endereços de uma Mini App do catálogo.", False, {"slug": SLUG}),
+        "catalog_create": ("catalog.create", "Registra uma Mini App privada a partir do workspace.", True, {
+            "slug": SLUG, "kind": {"type": "string", "enum": ["static", "backend"], "default": "static"}, **CATALOG_APP_FIELDS,
+        }),
+        "catalog_update": ("catalog.update", "Atualiza os metadados ou a origem da próxima versão.", True, {
+            "slug": SLUG, "values": {"type": "object", "minProperties": 1, "properties": CATALOG_APP_FIELDS, "additionalProperties": False},
+        }),
+        "catalog_publish": ("catalog.publish", "Copia a origem validada e publica uma nova versão da Mini App.", True, {"slug": SLUG}),
+        "catalog_unpublish": ("catalog.unpublish", "Encerra o acesso privado e externo à versão ativa.", True, {"slug": SLUG}),
+        "catalog_rollback": ("catalog.rollback", "Ativa a versão imediatamente anterior da Mini App.", True, {"slug": SLUG}),
+        "catalog_set_external": ("catalog.set-external", "Habilita ou desabilita o endereço externo da Mini App publicada.", True, {
+            "slug": SLUG, "enabled": {"type": "boolean"},
+            "expected_release": {"type": "string", "pattern": r"^[a-f0-9]{32}$",
+                                 "description": "Versão conferida. A ativação é recusada se a publicação já tiver mudado."},
+        }),
     }
 
     def __init__(self, root):
@@ -41,10 +68,12 @@ class MiniAppsToolRegistry:
             schema_properties = dict(properties)
             if writes:
                 schema_properties["confirm"] = {"type": "boolean", "description": "Obrigatório e deve ser true para alterar estado."}
-            required = [key for key, value in properties.items() if value.get("minLength") == 1]
+            required = [key for key, value in properties.items() if value.get("minLength") == 1 or value.get("minProperties") == 1]
+            if name == "catalog_set_external":
+                required.append("enabled")
             if writes:
                 required.append("confirm")
-            definitions.append({"name": "mini_apps." + name, "description": description, "input_schema": {"type": "object", "properties": schema_properties, "required": required, "additionalProperties": True}})
+            definitions.append({"name": "mini_apps." + name, "description": description, "input_schema": {"type": "object", "properties": schema_properties, "required": required, "additionalProperties": not name.startswith("catalog_")}})
         return definitions
 
     def call(self, name: str, arguments: dict[str, Any]) -> Any:

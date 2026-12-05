@@ -1,12 +1,12 @@
 # Catálogo e publicação de Mini Apps
 
-O agente poderá publicar mini sites, painéis e ferramentas a partir de diretórios do workspace. A Web UI terá **Mini Apps** no menu principal, com o catálogo das aplicações disponíveis para a conta autenticada. A configuração do serviço, do hostname e do túnel continua em **Serviços > Mini Apps**.
+O agente publica minisites, painéis e ferramentas a partir de diretórios do workspace. A Web UI tem **Mini Apps** no menu principal, com o catálogo da instância para a conta autenticada. A configuração do serviço, do hostname e do túnel fica em **Serviços > Mini Apps**.
 
 ## Endereços e acesso
 
-Cada app terá um identificador interno estável e um slug único por instância. A página de abertura ficará no próprio hostname da Web UI, em `/apps/<slug>`. Um atalho na raiz, como `/<slug>`, pode ser avaliado depois. Ele precisaria respeitar os caminhos reservados do portal e do Gateway. O catálogo poderá mostrar título, descrição, dono, versão ativa, estado e as ações disponíveis para a conta.
+Cada app tem um identificador interno e um slug único por instância. A página em `/apps/<slug>` exige a sessão do portal e abre a versão ativa em um iframe. O catálogo mostra título, descrição, tipo, estado e disponibilidade externa.
 
-Salvar um app, disponibilizá-lo no menu e publicar uma URL externa são operações distintas. Um app novo começa privado. A política da instância determina quem pode publicar e despublicar a URL externa e quais modos de acesso pode usar. Um link protegido com autenticação e uma URL anônima são opções distintas. Desabilitar a URL externa preserva o acesso autorizado pelo catálogo.
+Crie o registro como rascunho e publique uma versão para abrir pelo menu. A URL externa, `https://<host-da-publicação>/a/catalog/<slug>/`, é desabilitada por padrão. Ative-a por app pelo menu ou pelo MCP, com confirmação. O endereço usa a publicação integrada que a instância já administra pelo Gateway e pelo túnel. Quem alcança essa URL pode acessar todas as rotas que o app oferecer publicamente. Desabilitar o endereço preserva o acesso autenticado pelo menu.
 
 O catálogo é próprio de cada Shikigami. A Web UI consulta os metadados necessários e autoriza cada abertura. O caminho privado tem o mesmo alcance de rede do painel. Quando o painel só está disponível na rede interna, a abertura também fica restrita a essa rede. Quando o painel estiver publicado em um hostname fixo ou túnel, a abertura funciona pelo mesmo hostname e exige a sessão autorizada. A URL externa independente é opcional e tem sua própria política de acesso.
 
@@ -16,27 +16,34 @@ O catálogo é próprio de cada Shikigami. A Web UI consulta os metadados necess
 | --- | --- |
 | Diretório de origem | O agente edita as fontes em um subdiretório do workspace configurado. |
 | Diretório publicável | O agente indica a saída estática, como `public/` ou `dist/`. O serviço valida os arquivos publicáveis e os limites da publicação. |
-| Versão ativa | O serviço guarda uma cópia validada em área gerenciada do workspace, ativa a versão inteira e mantém a anterior para recuperação. |
-| Registro operacional | O serviço guarda slug, proprietário, metadados, estado, permissões, versão ativa e eventos no seu registro local. |
+| Versão ativa | O serviço copia a origem validada para `.onmyoji/mini-apps/releases/` no workspace e troca a versão inteira. A interface permite voltar à versão anterior. |
+| Registro operacional | O serviço guarda metadados, estado, versões e opção externa em `configs/daemon/services/mini-apps/catalog.sqlite3`. |
 
-Publicar por referência, como hoje, tem baixo custo de armazenamento e reflete mudanças rapidamente. Uma versão validada mantém a mudança local em prévia até a publicação, permite voltar a uma versão conhecida e facilita identificar os arquivos enviados. Em contrapartida, exige espaço e uma política de retenção. A primeira versão do catálogo deve prever recuperação após falha ou interrupção de um publish.
+A edição da origem passa a valer quando uma nova versão é ativada. Uma falha de validação ou cópia deixa a versão ativa disponível. O rollback troca a versão do código. Dados persistentes gravados pelo backend têm seu próprio ciclo de vida. Registros e snapshots históricos ficam disponíveis no disco para inspeção. A remoção automática dessas cópias depende de uma política de retenção.
 
 ## Servir o conteúdo
 
-O serviço HTTP de Mini Apps pode começar servindo HTML, CSS, JavaScript, imagens e outros assets da versão ativa. A entrega usa apenas arquivos da publicação. A leitura fica confinada ao diretório aprovado, com rejeição de links que escapem da raiz, listagem de diretório desabilitada e limite de tamanho. Aplicações que usam navegação no cliente podem declarar um fallback de navegação para o `index.html`. O Gateway pode encaminhar a publicação externa pelo túnel existente quando a política de host e caminho permitir.
+O modo estático serve HTML, CSS, JavaScript, imagens e outros assets da versão ativa. A publicação exige `index.html` e rejeita arquivos ocultos, elos e formatos fora da lista permitida. Use URLs relativas e o ponto de entrada `index.html` nos diretórios navegáveis.
 
 > [!IMPORTANT]
-> A rota `/apps/<slug>` pertence à Web UI. JavaScript escrito pelo agente deve rodar com uma origem diferente da sessão e das APIs administrativas, mesmo quando aparece dentro da página de abertura do app.
+> A Web UI abre a versão com uma credencial de 30 minutos vinculada à ativação do app. Uma nova publicação, rollback ou despublicação invalida os endereços de conteúdo anteriores. Use `/apps/<slug>` para reabrir a aplicação após expirar a sessão de acesso.
 
-Uma forma de preservar o endereço do portal é renderizar a página de abertura em `/apps/<slug>` e apresentar o conteúdo em um iframe com sandbox e permissões mínimas. Se os assets forem entregues pelo mesmo hostname, o iframe deve manter uma origem opaca e bloquear acesso direto autenticado a documentos ativos como páginas do portal. Esse modo limita recursos que precisam de origem própria, como armazenamento persistente. Uma origem dedicada para os apps permite abrir em nova aba ou integrar dentro da página de abertura. Se for necessário isolar os apps entre si, cada app pode ter sua própria origem. O controle de acesso pode trocar a sessão do portal por uma credencial de abertura curta e restrita ao app.
-
-Uma publicação externa reutilizável exige validar o hostname recebido e o prefixo permitido. Hoje o Gateway reserva o primeiro segmento do caminho por serviço e a publicação integrada usa uma origem pública. Adicionar outro hostname ao Tunnel exige uma política de roteamento que vincule essa origem às rotas autorizadas. [Contrato de listeners](../publicacao-externa.md#contrato-de-listeners) · [Gateway HTTP](../../src/onmyoji_daemon/gateway/component/proxy.py)
+O iframe e o cabeçalho de resposta aplicam sandbox ao conteúdo servido. Scripts e formulários funcionam com origem opaca. O app usa URLs relativas à sua publicação e pode fazer requisições com `Origin: null` pelas rotas do seu backend. Cookies e autorização administrativa do portal ficam fora do encaminhamento. Para estado persistente, use dados do próprio backend. [Sandbox do navegador](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox)
 
 ## Aplicações com código de servidor
 
-O modo inicial atende minisites e webapps que executam no navegador. Antes de oferecer execução no servidor, identifique quais apps precisam de banco, tarefas em background ou APIs próprias. Uma primeira extensão pode oferecer APIs administradas com permissões por app e segredos resolvidos pelo serviço.
+Use `kind: backend` quando o app tiver rotas HTTP, formulários, API ou dados persistentes. Instale e disponibilize ao daemon um Docker local com contêineres Linux. O operador prepara e aprova imagens locais em `configs/daemon/services/mini-apps/backend-images.toml`. Use o identificador imutável apontado por `docker image inspect --format '{{.Id}}' <imagem-local>`. Cada imagem inclui `python3` para a ponte HTTP e as dependências do app. Uma publicação vincula o identificador aprovado à versão. Se o Docker estiver em outro local, configure `docker_executable` com o caminho absoluto no início do arquivo, antes de `[images]`. Em Docker rootless, habilite a delegação de cgroups para aplicar os limites do runtime.
 
-Um runtime completo exige um processo ou contêiner sem privilégios por aplicação, com diretório gravável próprio, limites de CPU e memória, rede de saída controlada e ciclo de implantação e recuperação. PHP, Python e outros runtimes podem usar esse modelo atrás do Gateway. Caso um app precise de PHP, a publicação externa deve usar um servidor próprio para produção. O servidor embutido `php -S` serve a prévias e testes locais. A revisão de arquivos existente continua como aplicação operacional confiável, sob o contrato atual. [Manual do PHP](https://www.php.net/commandline.webserver) · [Revisão de arquivos](../file-review.md)
+```toml
+[images]
+python = "sha256:<id-completo-da-imagem-local>"
+```
+
+O registro do app usa o alias `image: "python"` e o comando em argv, como `command: ["python3", "-B", "server.py"]`. O comando é iniciado em `/app` e deve escutar em `127.0.0.1:8080` dentro do contêiner. Sirva as páginas e rotas da aplicação sob a raiz interna e use links e formulários relativos. O proxy remove o prefixo público ao encaminhar a requisição e fornece o prefixo em `X-Forwarded-Prefix`.
+
+O código é montado para leitura. O processo roda sem privilégios, com limites de CPU, memória e processos. A ponte chama somente o listener interno, sem publicar portas, com a rede do contêiner desabilitada. O volume em `/data` pertence ao app e permanece após publicar, fazer rollback ou despublicar. Use-o para arquivos e bancos como SQLite. Cabeçalhos de autenticação administrativa ficam no Onmyōji. [Isolamento de rede do Docker](https://docs.docker.com/engine/network/drivers/none/)
+
+A interface aceita HTTP com respostas em buffer e limite de 8 MiB para o corpo. WebSocket e respostas contínuas ficam para uma evolução do runtime. O fluxo existente de revisão de arquivos segue o contrato de aplicação operacional confiável. [Revisão de arquivos](../file-review.md)
 
 ## Callbacks
 
@@ -48,7 +55,8 @@ Uma etapa posterior pode registrar webhooks de integrações em `/callbacks/inte
 
 | Entrega | Critério de aceite |
 | --- | --- |
-| Callbacks OAuth | Autorizar com Mini Apps parado, mantendo a URI já cadastrada. Conferir disponibilidade e reversão da migração. |
-| Catálogo privado e publicação estática | Criar pelo agente, abrir pelo menu após login, validar acesso remoto autorizado e trocar ou restaurar uma versão sem desligar o serviço. Conferir que o conteúdo do app fica fora da origem administrativa. |
-| Publicação externa por app | Disponibilizar um app pelo túnel com política explícita. Encerrar a exposição sem perder o acesso privado. |
-| Webhooks e execução no servidor | Aplicar o primeiro contrato real de webhook ou de backend. Verificar isolamento e recuperação conforme os recursos habilitados. |
+| Callbacks OAuth | Autorizar com Mini Apps parado, mantendo a URI já cadastrada. |
+| Catálogo privado e publicação estática | Criar pelo MCP, abrir pelo menu após login e trocar ou restaurar uma versão. |
+| Publicação externa por app | Ativar o endereço pelo túnel e revogá-lo sem perder o acesso privado. |
+| Backend | Atender HTTP em contêiner isolado e preservar o volume em uma troca de versão. |
+| Webhooks | Planejar o cadastro por dono quando houver um consumidor com contrato conhecido. |

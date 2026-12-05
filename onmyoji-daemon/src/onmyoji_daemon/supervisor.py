@@ -408,6 +408,8 @@ class Supervisor:
                     return call(*address, method, params, timeout=None, abandon=disconnected)
                 if method.startswith("callbacks.oauth."):
                     timeout = 200
+                elif method in {"mini-apps.catalog.publish", "mini-apps.catalog.rollback", "mini-apps.catalog.unpublish"}:
+                    timeout = 120
                 elif method == "mini-apps.file-review.create":
                     timeout = 30
                 elif method == "cloudflare-management.release-executable":

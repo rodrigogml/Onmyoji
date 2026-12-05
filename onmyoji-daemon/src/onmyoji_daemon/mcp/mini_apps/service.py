@@ -2,7 +2,7 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
-from ...rpc import call
+from ...rpc import RpcError, call
 from ...supervisor import endpoint
 
 class MiniAppsMcpError(ValueError): pass
@@ -16,9 +16,15 @@ class MiniAppsMcpService:
         namespace = "callbacks." if oauth_alias else "mini-apps."
         try:
             host, port, token = self.endpoint_reader(self.root)
-            timeout = 200 if oauth_alias else 30 if action == "tls.install-trust" else 5
+            timeout = 200 if oauth_alias else {"catalog.publish": 120, "tls.install-trust": 30}.get(action, 5)
             return self.rpc(host, port, token, namespace + action, params or {}, timeout=timeout)
         except Exception as error:
             if oauth_alias:
                 raise MiniAppsMcpError("Serviço de Callbacks indisponível ou recusou a operação.") from error
+            if action.startswith("catalog.") and isinstance(error, RpcError) and error.code in {
+                "confirmation_required", "invalid_action", "invalid_app", "invalid_directory", "invalid_release",
+                "invalid_slug", "invalid_source", "app_not_found", "release_not_found", "release_too_large",
+                "slug_in_use", "source_changed", "invalid_backend", "backend_unavailable", "release_changed",
+            }:
+                raise MiniAppsMcpError(str(error)) from error
             raise MiniAppsMcpError("Gateway Mini Apps indisponível ou recusou a operação.") from error

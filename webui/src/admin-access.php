@@ -15,7 +15,7 @@ function webUiUsesHttps(): bool
     if (PHP_SAPI === 'cli-server') {
         if ($proxyToken !== false && $proxyToken !== '') {
             if ($address === '127.0.0.1' && hash_equals($proxyToken, $_SERVER['HTTP_X_ONMYOJI_PROXY_TOKEN'] ?? '')) {
-                return true;
+                return getenv('ONMYOJI_WEBUI_PROXY_SCHEME', true) !== 'http';
             }
         } elseif (in_array($address, ['127.0.0.1', '::1'], true)
             && !isset($_SERVER['HTTP_X_ONMYOJI_PROXY_TOKEN'])
@@ -27,8 +27,9 @@ function webUiUsesHttps(): bool
     exit('Abra o painel pelo endereço informado pelo lançador.');
 }
 
-function requireWebAdministrator(string $root, bool $secure, string $method, bool $json = false): void
+function requireWebAdministrator(string $root, bool $secure, string $method, bool $json = false, ?string $miniAppPath = null): void
 {
+    $loginDestination = $miniAppPath ?? '/';
     $action = $json ? null : ($_GET['auth'] ?? null);
     if ($action !== null && !in_array($action, ['entrar', 'sair'], true)) {
         http_response_code(404);
@@ -65,7 +66,7 @@ function requireWebAdministrator(string $root, bool $secure, string $method, boo
                     ($_POST['remember'] ?? '') === '1', $client
                 );
                 if ($result === 'authenticated') {
-                    header('Location: /', true, 303);
+                    header('Location: ' . $loginDestination, true, 303);
                     exit;
                 }
                 $loginError = $result === 'limited'
@@ -74,7 +75,7 @@ function requireWebAdministrator(string $root, bool $secure, string $method, boo
             }
             if ($administrator !== null) {
                 if ($action !== null) {
-                    header('Location: /', true, 303);
+                    header('Location: ' . $loginDestination, true, 303);
                     exit;
                 }
                 return;

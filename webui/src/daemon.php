@@ -58,36 +58,14 @@ function readDaemon(string $root): array
         return ['status' => $status, 'services' => []];
     }
 
-    $status = 'Sem resposta';
-    $raw = @file_get_contents($path, false, null, 0, 4097);
-    $endpoint = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 8) : null;
-    $port = $endpoint['port'] ?? null;
-    $token = $endpoint['token'] ?? null;
-    if (($endpoint['host'] ?? null) !== '127.0.0.1' || !is_int($port) || $port < 1 || $port > 65535
-        || !is_string($token) || !preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token)) {
-        return ['status' => $status, 'services' => []];
-    }
-
-    $socket = @stream_socket_client("tcp://127.0.0.1:$port", $errorCode, $errorMessage, 0.25);
-    if ($socket === false) {
-        return ['status' => $status, 'services' => []];
-    }
-
     try {
-        stream_set_timeout($socket, 0, 450000);
-        $request = json_encode(['token' => $token, 'method' => 'list-services']) . "\n";
-        if (@fwrite($socket, $request) !== strlen($request)) {
-            return ['status' => $status, 'services' => []];
-        }
-        $raw = @fgets($socket, 65537);
-    } finally {
-        fclose($socket);
+        $response = webDaemonRpc($path, 'list-services', timeout: 0.45);
+    } catch (RuntimeException) {
+        return ['status' => 'Sem resposta', 'services' => []];
     }
-
-    $response = is_string($raw) && str_ends_with($raw, "\n") ? json_decode($raw, true, 16) : null;
     $services = $response['result'] ?? null;
     if (($response['ok'] ?? null) !== true || !is_array($services) || !array_is_list($services)) {
-        return ['status' => $status, 'services' => []];
+        return ['status' => 'Sem resposta', 'services' => []];
     }
 
     $labels = [
@@ -116,4 +94,40 @@ function readDaemon(string $root): array
         }
     }
     return ['status' => 'Em execução', 'services' => $visible];
+}
+
+/** Consulta o socket local autenticado usando somente comandos escolhidos pela Web UI. */
+function webDaemonRpc(string $path, string $method, array $params = [], float $timeout = 4.0): array
+{
+    $raw = @file_get_contents($path, false, null, 0, 4097);
+    $endpoint = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 8) : null;
+    $port = $endpoint['port'] ?? null;
+    $token = $endpoint['token'] ?? null;
+    if (($endpoint['host'] ?? null) !== '127.0.0.1' || !is_int($port) || $port < 1 || $port > 65535
+        || !is_string($token) || !preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token)) {
+        throw new RuntimeException('O Daemon está indisponível.', 503);
+    }
+
+    $socket = @stream_socket_client("tcp://127.0.0.1:$port", $errorCode, $errorMessage, 0.25);
+    if ($socket === false) {
+        throw new RuntimeException('O Daemon está indisponível.', 503);
+    }
+
+    try {
+        $seconds = (int) $timeout;
+        stream_set_timeout($socket, $seconds, (int) (($timeout - $seconds) * 1000000));
+        $request = json_encode(['token' => $token, 'method' => $method, 'params' => (object) $params], JSON_THROW_ON_ERROR) . "\n";
+        if (@fwrite($socket, $request) !== strlen($request)) {
+            throw new RuntimeException('O Daemon está indisponível.', 503);
+        }
+        $raw = @fgets($socket, 1048577);
+    } finally {
+        fclose($socket);
+    }
+
+    $response = is_string($raw) && str_ends_with($raw, "\n") ? json_decode($raw, true, 16) : null;
+    if (!is_array($response) || !is_bool($response['ok'] ?? null)) {
+        throw new RuntimeException('O Daemon retornou uma resposta inválida.', 503);
+    }
+    return $response;
 }

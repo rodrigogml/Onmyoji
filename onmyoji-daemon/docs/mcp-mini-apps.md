@@ -25,6 +25,14 @@ Todos os nomes usam o prefixo `mini_apps.`. Operações que alteram estado exige
 
 Uma publicação informa `root_path`, `entrypoint` e as políticas de autenticação e duração. A raiz deve ser um diretório dentro do workspace; o entrypoint deve ser um arquivo Python dessa raiz que exporte `create_app`. O gateway valida novamente essas referências ao publicar e atender a aplicação.
 
+## Catálogo por instância
+
+Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`. Para estáticos, a origem publicável é `public/` por padrão e pode ser indicada com `source_path`. Para backends, informe `kind="backend"`, o alias de `image` aprovado e `command` em argv.
+
+`catalog_publish` copia e ativa a versão. `catalog_list` e `catalog_inspect` retornam o caminho privado do portal e o estado da URL externa. `catalog_update` altera metadados e a origem da próxima versão. Use `catalog_rollback` para reativar a anterior e `catalog_unpublish` para encerrar os dois acessos.
+
+Para abrir, envie ao usuário o caminho `/apps/<slug>`. Para disponibilizar uma URL externa de um app publicado, use `catalog_set_external` com `slug`, `enabled=true` e `confirm=true`. O endereço usa o túnel integrado da instância. Volte a `enabled=false` para revogar a exposição externa. [Catálogo e runtime de Mini Apps](plans/catalogo-mini-apps.md)
+
 ## Revisão de arquivos
 
 O grupo `file_review` oferece `create`, `status` e `cancel` para abrir e acompanhar
