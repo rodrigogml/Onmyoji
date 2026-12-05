@@ -27,4 +27,6 @@ Para retomar uma revisão, use o workspace externo configurado da instância. El
 
 ## Manutenção
 
+O fragmento de Skills carrega suas próprias folhas de estilo com a revisão dos arquivos, inclusive ao navegar em uma aba que já estava aberta durante uma atualização.
+
 O portal carrega o pacote local do editor ao abrir a tela individual. As dependências estão fixadas em `webui/editor-vendor/package-lock.json`. Para refazer o pacote, copie `webui/editor-vendor/` para uma pasta em `tmp/`, execute `npm ci` e `npm run build` nela e copie os dois arquivos gerados para `webui/public/assets/skills-code-editor.js` e `webui/licenses/skills-code-editor.txt`.

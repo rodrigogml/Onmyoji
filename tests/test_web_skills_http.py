@@ -169,22 +169,46 @@ def test_skill_file_import_and_download_at_limit(tmp_path):
 
 
 SKILLS_COMPACT_HEADER_CHECK = r"""
-    const compactSwitch = "(() => {"
-        + "const header = document.querySelector('[data-skills-list] .panel-header');"
-        + "const control = header.querySelector('[role=switch]');"
-        + "const heading = header.getBoundingClientRect(), toggle = control.getBoundingClientRect();"
-        + "const label = getComputedStyle(control.parentElement), style = getComputedStyle(header);"
-        + "return header.textContent.trim() === header.querySelector('h2').textContent.trim()"
-        + " && !!control.getAttribute('aria-label') && label.backgroundColor === 'rgba(0, 0, 0, 0)'"
-        + " && label.borderRightWidth === '0px' && getComputedStyle(control).borderRightWidth === '0px'"
-        + " && Math.abs(heading.right - parseFloat(style.paddingRight) - toggle.right) <= 2"
-        + " && Math.abs((heading.top + heading.bottom - toggle.top - toggle.bottom) / 2) <= 2;})()";
-    await command('Page.navigate', {url: base + '/?section=skills'});
+    const compactSwitch = '(' + (() => {
+        const view = document.querySelector('#portal-view');
+        const stylesheet = view.querySelector('link[rel=stylesheet][href^="/assets/skills.css?v="]');
+        const header = view.querySelector('[data-skills-list] .panel-header');
+        const control = header?.querySelector(':scope > input[role=switch]');
+        if (!stylesheet?.sheet || !control) return false;
+        const heading = header.getBoundingClientRect();
+        const toggle = control.getBoundingClientRect();
+        const title = header.querySelector('h2');
+        const style = getComputedStyle(header);
+        const track = getComputedStyle(control, '::before');
+        const thumb = getComputedStyle(control, '::after');
+        return header.textContent.trim() === 'barinella'
+            && title.getBoundingClientRect().height <= parseFloat(getComputedStyle(title).lineHeight) + 1
+            && Boolean(control.getAttribute('aria-label'))
+            && getComputedStyle(control).backgroundColor === 'rgba(0, 0, 0, 0)'
+            && getComputedStyle(control).borderRightWidth === '0px'
+            && track.content !== 'none' && parseFloat(track.borderRadius) > 10
+            && parseFloat(thumb.width) > 0
+            && parseFloat(getComputedStyle(view.querySelector('.skills-card-detail')).paddingInlineStart) > 0
+            && getComputedStyle(view.querySelector('[data-skill-status]')).clipPath === 'inset(50%)'
+            && Math.abs(heading.right - parseFloat(style.paddingRight) - toggle.right) <= 2
+            && Math.abs((heading.top + heading.bottom - toggle.top - toggle.bottom) / 2) <= 2;
+    }).toString() + ')()';
+    await command('Page.navigate', {url: base + '/?section=visao-geral'});
+    await waitFor("document.readyState === 'complete' && document.querySelector('#portal-view[data-portal-view=visao-geral]')",
+        'A página inicial do portal não abriu.');
+    await evaluate('(' + (() => {
+        window.beforeSkillsNavigation = true;
+        for (const link of document.head.querySelectorAll('link[href*="/skills"]')) link.remove();
+        document.querySelector('a[href="?section=skills"]').click();
+    }).toString() + ')()');
     await waitFor("document.querySelector('[data-skill-switch]:enabled')", 'O catálogo não habilitou o switch.');
-    if (!await evaluate(compactSwitch)) throw new Error('O cabeçalho do cartão não exibiu apenas o switch à direita e centralizado.');
+    await waitFor('window.beforeSkillsNavigation && ' + compactSwitch, 'O cartão navegável não carregou o switch sozinho à direita no cabeçalho.');
+    const thumb = "getComputedStyle(document.querySelector('[data-skill-switch]'), '::after').insetInlineEnd";
+    const before = await evaluate(thumb);
     await evaluate("document.querySelector('[data-skill-switch]').click()");
     await waitFor("document.querySelector('[data-skill-switch]:checked') && document.querySelector('[data-skill-status]').textContent.includes('Salvo para a próxima sincronização')",
         'O switch compacto não confirmou o salvamento automático.');
+    if (await evaluate(thumb) === before) throw new Error('O deslizante não mudou de posição.');
     if (!await evaluate(compactSwitch)) throw new Error('O retorno da gravação inseriu texto no cabeçalho do cartão.');
     await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
     await waitFor(compactSwitch, 'O switch do cartão perdeu o alinhamento na largura móvel.');
@@ -193,9 +217,10 @@ SKILLS_COMPACT_HEADER_CHECK = r"""
 
 def test_skill_catalog_shows_only_the_compact_switch_in_each_header(tmp_path):
     with skill_panel(tmp_path) as (_root, source, catalog, base, _browser, _csrf, cookies):
+        catalog.write_text(catalog.read_text(encoding="utf-8").replace("[skills.guia]", "[skills.barinella]"), encoding="utf-8")
         (source / "SKILL.md").write_text("# Guia\n", encoding="utf-8")
         run_browser_check(tmp_path, base, cookies, SKILLS_COMPACT_HEADER_CHECK)
-        assert tomllib.loads(catalog.read_text(encoding="utf-8"))["skills"]["guia"]["enabled"] is True
+        assert tomllib.loads(catalog.read_text(encoding="utf-8"))["skills"]["barinella"]["enabled"] is True
 
 
 SKILLS_BROWSER_CHECK = r"""

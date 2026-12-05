@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 $renderSkillSwitch = static function (array $skill, bool $compact = false) use ($escape): void {
     ?>
-    <label class="switch-field skills-switch<?= $compact ? ' skills-card-switch' : '' ?>">
-        <?php if (!$compact) : ?><span>Publicar no workspace</span><?php endif; ?>
-        <input type="checkbox" role="switch" name="enabled" data-skill-switch
-               data-can-enable="<?= $skill['definitionAvailable'] ? '1' : '0' ?>"
-               aria-label="<?= $escape('Publicar ' . $skill['id'] . ' no workspace') ?>"
-               <?= $skill['enabled'] ? ' checked' : '' ?> disabled>
-    </label>
+    <input type="checkbox" role="switch" name="enabled" data-skill-switch<?= $compact ? ' class="skills-card-switch"' : '' ?>
+           data-can-enable="<?= $skill['definitionAvailable'] ? '1' : '0' ?>"
+           aria-label="<?= $escape('Publicar ' . $skill['id'] . ' no workspace') ?>"
+           <?= $skill['enabled'] ? ' checked' : '' ?> disabled>
     <?php
 };
 
@@ -30,6 +27,11 @@ $renderSkillSourceStatus = static function (array $skill): void {
     <?php endif;
 };
 ?>
+<link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills.css')) ?>">
+<?php if ($selectedSkill !== null && $selectedSkill['sourceAvailable']) : ?>
+    <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-editor.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-review.css')) ?>">
+<?php endif; ?>
 <?php if ($selectedSkillId === null) : ?>
     <?php $renderPageHeader('skills', 'Skills'); ?>
     <div class="workspace-panels skills-catalog" data-skills-list data-skills-publications
@@ -82,7 +84,10 @@ $renderSkillSourceStatus = static function (array $skill): void {
                     <?= $icon('sliders') ?>
                     <h2 id="skill-config-title">Configurações</h2>
                     <div class="skills-publication" data-skill-publication="<?= $escape($selectedSkill['id']) ?>">
-                        <?php $renderSkillSwitch($selectedSkill); ?>
+                        <label class="switch-field skills-switch">
+                            <span>Publicar no workspace</span>
+                            <?php $renderSkillSwitch($selectedSkill); ?>
+                        </label>
                         <?php $renderSkillPublicationFeedback($selectedSkill); ?>
                     </div>
                 </header>
