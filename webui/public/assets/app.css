@@ -259,7 +259,7 @@ svg {
     overflow-wrap: anywhere;
 }
 
-.sidebar-close, .settings-backdrop, .settings-edge {
+.sidebar-close, .settings-backdrop {
     display: none;
 }
 
@@ -1187,17 +1187,9 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
         opacity: 1;
     }
 
-    .app-shell[data-settings-ready]:not([data-settings-open]) .settings-edge {
-        position: fixed;
-        top: 50%;
-        left: 0;
-        z-index: 6;
-        display: block;
-        width: 2.5rem;
-        height: min(8rem, 28dvh);
-        transform: translateY(-50%);
-        background: transparent;
-        touch-action: pan-y pinch-zoom;
+    .app-shell[data-settings-edge-press], .app-shell[data-settings-edge-press] * {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
         user-select: none;
     }
 

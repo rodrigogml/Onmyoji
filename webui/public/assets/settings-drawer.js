@@ -6,7 +6,6 @@
     const toggle = shell.querySelector('[data-settings-toggle]');
     const close = drawer?.querySelector('[data-settings-close]');
     const backdrop = shell.querySelector('[data-settings-backdrop]');
-    const edge = shell.querySelector('[data-settings-edge]');
     const title = drawer?.querySelector('[data-settings-title]');
     const next = drawer?.querySelector('[data-settings-next]');
     const back = drawer?.querySelector('[data-settings-back]');
@@ -14,10 +13,11 @@
 
     const mobile = window.matchMedia('(max-width: 820px)');
     const views = [...drawer.querySelectorAll('[data-drawer-view]')];
+    const topbar = shell.querySelector('.topbar');
     const initialView = drawer.dataset.settingsView === 'settings' ? 'settings' : 'main';
     let chat = shell.classList.contains('chat-shell');
     const preference = () => chat ? 'onmyoji.settings-drawer.desktop.chat' : 'onmyoji.settings-drawer.desktop';
-    const background = [shell.querySelector('.topbar'), shell.querySelector('#main-content'), document.querySelector('.skip-link')]
+    const background = [topbar, shell.querySelector('#main-content'), document.querySelector('.skip-link')]
         .filter(Boolean);
     const previousInert = new Map();
     let desktopOpen = initialView === 'settings' || readPreference(!chat);
@@ -28,6 +28,7 @@
     const pressTime = 300;
     const pressTolerance = 10;
     const previewWidth = 28;
+    const edgeWidth = 40;
 
     function readPreference(fallback) {
         try {
@@ -61,9 +62,10 @@
         if (!gesture) return;
         edgeGesture = undefined;
         clearTimeout(gesture.timer);
+        shell.removeAttribute('data-settings-edge-press');
         shell.removeAttribute('data-settings-preview');
         shell.style.removeProperty('--settings-preview-width');
-        if (edge.hasPointerCapture(gesture.id)) edge.releasePointerCapture(gesture.id);
+        shell.removeEventListener('touchmove', moveEdgeGesture, true);
     }
 
     function previewEdge(gesture, distance = 0) {
@@ -73,12 +75,18 @@
     }
 
     function beginEdgeGesture(event) {
-        if (!mobile.matches || isOpen() || edgeGesture || !event.isPrimary || event.button !== 0
+        if (event.touches.length !== 1) {
+            cancelEdgeGesture();
+            return;
+        }
+        if (!mobile.matches || isOpen() || edgeGesture || event.target.closest('.topbar, input, textarea, select, [contenteditable]')
             || document.querySelector('dialog:modal')) return;
-        event.preventDefault();
-        const gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, width: drawer.offsetWidth, active: false };
-        edge.setPointerCapture(event.pointerId);
+        const touch = event.changedTouches[0];
+        if (touch.clientX >= edgeWidth) return;
+        const gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, width: drawer.offsetWidth, active: false };
         edgeGesture = gesture;
+        shell.setAttribute('data-settings-edge-press', '');
+        shell.addEventListener('touchmove', moveEdgeGesture, { capture: true, passive: false });
         gesture.timer = setTimeout(() => {
             gesture.active = true;
             previewEdge(gesture);
@@ -87,25 +95,34 @@
 
     function moveEdgeGesture(event) {
         const gesture = edgeGesture;
-        if (gesture?.id !== event.pointerId) return;
-        const distance = event.clientX - gesture.x;
-        const vertical = Math.abs(event.clientY - gesture.y);
+        if (!gesture) return;
+        const touch = Array.from(event.changedTouches).find(({ identifier }) => identifier === gesture.id);
+        if (!touch) return;
+        const distance = touch.clientX - gesture.x;
+        const vertical = Math.abs(touch.clientY - gesture.y);
         if (!gesture.active) {
             if (Math.hypot(distance, vertical) > pressTolerance) cancelEdgeGesture();
             return;
         }
-        if (vertical > Math.max(18, Math.abs(distance) * 1.2)) cancelEdgeGesture();
-        else previewEdge(gesture, distance);
+        if (vertical > Math.max(18, Math.abs(distance) * 1.2)) {
+            cancelEdgeGesture();
+            return;
+        }
+        event.preventDefault();
+        previewEdge(gesture, distance);
     }
 
     function finishEdgeGesture(event) {
         const gesture = edgeGesture;
-        if (gesture?.id !== event.pointerId) return;
-        if (event.type === 'pointerup' && gesture.active && event.clientX - gesture.x >= Math.min(72, gesture.width / 3)) {
-            setView('main');
-            setOpen(true);
-        }
+        if (!gesture) return;
+        const touch = Array.from(event.changedTouches).find(({ identifier }) => identifier === gesture.id);
+        if (!touch) return;
         cancelEdgeGesture();
+        if (event.type !== 'touchend' || !gesture.active) return;
+        event.preventDefault();
+        if (touch.clientX - gesture.x < Math.min(72, gesture.width / 3)) return;
+        setView('main');
+        setOpen(true);
     }
 
     function focusableControls() {
@@ -174,20 +191,16 @@
 
     bindView(next, 'settings');
     bindView(back, 'main');
-    if (edge) {
-        edge.addEventListener('pointerdown', beginEdgeGesture);
-        edge.addEventListener('pointermove', moveEdgeGesture);
-        edge.addEventListener('pointerup', finishEdgeGesture);
-        edge.addEventListener('pointercancel', finishEdgeGesture);
-        edge.addEventListener('lostpointercapture', finishEdgeGesture);
-        edge.addEventListener('contextmenu', (event) => event.preventDefault());
-        edge.addEventListener('click', (event) => event.preventDefault());
-        document.addEventListener('pointerdown', (event) => {
-            if (edgeGesture && event.pointerId !== edgeGesture.id) cancelEdgeGesture();
+    shell.addEventListener('touchstart', beginEdgeGesture, { capture: true, passive: true });
+    shell.addEventListener('touchend', finishEdgeGesture, { capture: true, passive: false });
+    shell.addEventListener('touchcancel', finishEdgeGesture, true);
+    for (const type of ['contextmenu', 'selectstart']) {
+        shell.addEventListener(type, (event) => {
+            if (edgeGesture) event.preventDefault();
         }, true);
-        window.addEventListener('resize', cancelEdgeGesture);
-        window.addEventListener('pagehide', cancelEdgeGesture);
     }
+    window.addEventListener('resize', cancelEdgeGesture);
+    window.addEventListener('pagehide', cancelEdgeGesture);
     toggle.addEventListener('click', () => {
         if (!isOpen()) {
             setView('main');

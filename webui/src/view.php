@@ -227,7 +227,6 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
                 </form>
             </div>
         </aside>
-        <span class="settings-edge" data-settings-edge aria-hidden="true"></span>
         <button class="settings-backdrop" type="button" data-settings-backdrop tabindex="-1" aria-hidden="true"></button>
 
         <main class="content<?= $isChat ? ' chat-content' : '' ?>" id="main-content" tabindex="-1">

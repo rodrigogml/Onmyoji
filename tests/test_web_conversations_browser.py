@@ -167,7 +167,7 @@ DRAWER_CHECK = r"""
     const select = selector => `document.querySelector(${JSON.stringify(selector)})`;
     const click = selector => evaluate(`${select(selector)}.click()`);
     const drawer = select('[data-settings-drawer]');
-    const edge = select('[data-settings-edge]');
+    const edge = select('[data-settings-edge], .settings-edge');
     const preview = select('[data-settings-preview]');
     const brand = '[data-settings-toggle]';
     const next = '[data-settings-next]';
@@ -222,7 +222,7 @@ DRAWER_CHECK = r"""
     const chosenHistory = `${activeTitle}
         && ${select('[data-chat-live-history] [data-chat-message-text]')}?.textContent === 'Histórico da conversa escolhida'`;
     await waitFor(chosenHistory, 'A conversa escolhida não abriu seu histórico no desktop.');
-    if (!await evaluate(`${edge} && !${edge}.getClientRects().length`)) throw Error('A faixa do gesto deve ficar oculta no desktop.');
+    if (await evaluate(edge)) throw Error('O gesto não deve depender de uma alça no desktop.');
 
     await command('Page.navigate', {url: base + '/'});
     await waitFor(`!location.search && ${select(`${selectedRow}:enabled`)}
@@ -262,60 +262,98 @@ DRAWER_CHECK = r"""
         'O chat não abriu no celular.');
     await evaluate(`${input}.value = 'Rascunho de navegação'; ${input}.dispatchEvent(new Event('input', {bubbles: true}))`);
 
-    await command('Emulation.setTouchEmulationEnabled', {enabled: true});
-    const edgePoint = await evaluate(`(() => {
-        const hitArea = ${edge};
-        const rect = hitArea.getBoundingClientRect();
-        const style = getComputedStyle(hitArea);
-        const x = 3;
+    if (await evaluate(edge)) throw Error('O gesto deve funcionar sem alça na borda do celular.');
+    const reply = select('.chat-message-assistant [data-chat-message-text]');
+    const selectionAllowed = await evaluate(`(() => {
+        const text = ${reply}.querySelector('p').firstChild;
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, 'Resposta'.length);
+        const rect = range.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
         const y = rect.top + rect.height / 2;
-        if (hitArea.getAttribute('aria-hidden') !== 'true' || Math.abs(rect.left) > 1 || Math.abs(rect.width - 40) > 1
-            || rect.height <= 0 || rect.height >= innerHeight / 2 || Math.abs(y - innerHeight / 2) > 20
-            || style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none'
-            || ['::before', '::after'].some(pseudo => getComputedStyle(hitArea, pseudo).content !== 'none')
-            || ![x, rect.right - 4].every(touchX => hitArea.contains(document.elementFromPoint(touchX, y)))) return null;
-        return {x, y, outsideX: rect.right + 15};
+        return x > 40 && ${reply}.contains(document.elementFromPoint(x, y))
+            && getComputedStyle(text.parentElement).userSelect !== 'none'
+            && text.parentElement.dispatchEvent(new Event('selectstart', {bubbles: true, cancelable: true}));
     })()`);
-    if (!edgePoint) throw Error('A área invisível do gesto deve ocupar os primeiros 40 px da borda esquerda, no centro da altura.');
+    if (!selectionAllowed) throw Error('O texto fora da área do gesto deve continuar selecionável.');
+
+    await command('Emulation.setTouchEmulationEnabled', {enabled: true});
     const touch = (type, point) => command('Input.dispatchTouchEvent', {type, touchPoints: point ? [{...point, id: 1}] : []});
-    const point = (delta = 0, outside = false) => ({x: (outside ? edgePoint.outsideX : edgePoint.x) + delta, y: edgePoint.y});
+    const point = (fraction, delta = 0, origin = 25) => ({x: origin + delta, y: Math.round(740 * fraction)});
     const closed = `${drawer}.inert && ${drawer}.getAttribute('aria-hidden') === 'true'
         && ${select(brand)}.getAttribute('aria-expanded') === 'false'
         && !document.documentElement.hasAttribute('data-settings-modal') && !${select('#main-content')}.inert`;
     const revealed = `(${preview}) && getComputedStyle(${drawer}).visibility === 'visible' && ${drawer}.getBoundingClientRect().right`;
     const waitClosed = detail => waitFor(`(${closed}) && !${preview}`, detail);
-    const holdEdge = async () => {
-        await touch('touchStart', point());
-        await waitFor(`(${closed}) && (${revealed}) >= 24 && (${revealed}) <= 32`,
-            'Pressionar a faixa deve revelar parte da barra lateral sem abri-la como modal.');
+    const holdEdge = async fraction => {
+        const start = point(fraction);
+        if (!await evaluate(`(() => {
+            const text = ${select('#fixture-edge-text')};
+            text.style.top = '${start.y - 8}px';
+            return document.elementFromPoint(${start.x}, ${start.y}) === text;
+        })()`)) throw Error('O ponto do gesto precisa atingir o texto junto à borda.');
+        await touch('touchStart', start);
+        await waitFor(`(${closed}) && (${revealed}) >= 24 && (${revealed}) <= 32 && !getSelection().toString()`,
+            'Pressionar a borda deve revelar parte da barra lateral sem selecionar texto ou abrir o modal.');
+        if (!await evaluate(`(() => {
+            const text = ${select('#fixture-edge-text')};
+            return getComputedStyle(text).userSelect === 'none'
+                && !text.dispatchEvent(new Event('selectstart', {bubbles: true, cancelable: true}));
+        })()`)) throw Error('O toque sustentado precisa impedir seleção no texto atingido pela borda.');
     };
-    const pullDrawer = async () => {
-        for (const delta of [30, 65, 95]) await touch('touchMove', point(delta));
-        await waitFor(`(${closed}) && (${revealed}) >= 75`, 'O arrasto deve ampliar a prévia, mantendo o menu fechado até soltar.');
+    const pullDrawer = async fraction => {
+        for (const delta of [30, 65, 95]) await touch('touchMove', point(fraction, delta));
+        await waitFor(`(${closed}) && (${revealed}) >= 75 && !getSelection().toString()`,
+            'O arrasto deve ampliar a prévia sem selecionar texto nem abrir o menu antes de soltar.');
     };
 
-    await touch('touchStart', point());
-    await touch('touchMove', point(95));
+    const backToList = select('[data-chat-show=threads]');
+    const tapPoint = await evaluate(`(() => {
+        const button = ${backToList};
+        const rect = button.getBoundingClientRect();
+        const x = (rect.left + Math.min(rect.right, 40)) / 2;
+        const y = rect.top + rect.height / 2;
+        return x < 40 && button.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+    })()`);
+    if (!tapPoint) throw Error('O botão de voltar à lista deve ser alcançável perto da borda.');
+    await touch('touchStart', tapPoint);
+    await touch('touchEnd');
+    await waitFor(`(${mobileList}) && !${preview}`, 'Um toque rápido perto da borda deve continuar acionando o botão de voltar.');
+    await click(selectedRow);
+    await waitFor(`(${chosenHistory}) && ${chat}.dataset.chatPanel === 'messages'`, 'A conversa não reabriu após testar o toque.');
+
+    await touch('touchStart', point(1 / 3));
+    await touch('touchMove', point(1 / 3, 95));
     await touch('touchEnd');
     await waitClosed('Um arrasto rápido não deve abrir o menu.');
-    await touch('touchStart', point(0, true));
+    await touch('touchStart', point(1 / 3, 0, 65));
     await new Promise(resolve => setTimeout(resolve, 420));
-    await touch('touchMove', point(95, true));
+    await waitClosed('Pressionar fora dos primeiros 40 px não deve revelar o menu.');
+    await touch('touchMove', point(1 / 3, 95, 65));
     await touch('touchEnd');
     await waitClosed('Um gesto iniciado fora da faixa não deve abrir o menu.');
-    await holdEdge();
+    await evaluate(`(() => {
+        const text = document.createElement('span');
+        text.id = 'fixture-edge-text';
+        text.textContent = 'Texto junto à borda';
+        Object.assign(text.style, {position: 'fixed', left: '18px', zIndex: '3'});
+        document.querySelector('#main-content').appendChild(text);
+    })()`);
+    await holdEdge(1 / 3);
     await touch('touchEnd');
     await waitClosed('Soltar após a prévia, sem arrastar, deve manter o menu fechado.');
-    await holdEdge();
-    await pullDrawer();
+    await holdEdge(2 / 3);
+    await pullDrawer(2 / 3);
     await touch('touchCancel');
     await waitClosed('Cancelar o toque depois de arrastar deve recolher a prévia.');
-    await holdEdge();
-    await pullDrawer();
+    await holdEdge(1 / 3);
+    await pullDrawer(1 / 3);
     await touch('touchEnd');
     await waitFor(`!${drawer}.inert && ${drawer}.getAttribute('aria-modal') === 'true' && ${select(brand)}.getAttribute('aria-expanded') === 'true'
-        && ${select('#main-content')}.inert && !${preview} && !${edge}.getClientRects().length
+        && ${select('#main-content')}.inert && !${preview}
         && ${drawer}.contains(document.activeElement)`, 'O gesto completo deve abrir o mesmo menu modal e transferir o foco.');
+    await evaluate(`${select('#fixture-edge-text')}.remove()`);
     await command('Emulation.setTouchEmulationEnabled', {enabled: false});
 
     await openSection('conversas');

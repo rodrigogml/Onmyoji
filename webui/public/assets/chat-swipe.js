@@ -27,6 +27,7 @@ export function bindThreadSwipe(chat, { findThread, chooseAction }) {
 
     catalogue.addEventListener('pointermove', (event) => {
         if (!gesture || gesture.pointer !== event.pointerId) return;
+        if (chat.closest('[data-settings-preview]')) { reset(); return; }
         const dx = event.clientX - gesture.x;
         const dy = event.clientY - gesture.y;
         if (!gesture.locked) {
