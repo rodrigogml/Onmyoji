@@ -406,7 +406,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
             void initializeSkills(next);
             main.focus({ preventScroll: true });
             window.scrollTo(0, 0);
-            if (reply.section === 'git') checkForUpdates(true);
+            if (reply.section === 'git') checkForUpdates('screen');
         } catch (error) {
             if (error.name !== 'AbortError' && navigation === controller) {
                 notify({ kind: 'error', text: 'Não foi possível carregar esta seção. Tente novamente.' }, navigationFeedback);
@@ -417,20 +417,33 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         }
     }
 
-    async function checkForUpdates(refreshPanel = false) {
+    async function checkForUpdates(mode = 'header') {
         const indicator = document.querySelector('[data-update-indicator]');
-        if (updateCheck || busyButtonId || !indicator || (!refreshPanel && indicator.hasAttribute('data-update-checked'))) return;
-        const controller = new AbortController();
-        updateCheck = controller;
-        indicator.setAttribute('data-update-loading', '');
+        if (busyButtonId || !indicator || (mode === 'header' && indicator.hasAttribute('data-update-checked'))
+            || (updateCheck && mode !== 'screen')) return;
+        const pendingJob = updateProgress.hasPendingJob();
+        const refreshUpstream = mode === 'screen' && !pendingJob;
         const refreshButton = document.querySelector('#update-refresh-button:enabled');
         if (refreshButton) setButtonBusy(refreshButton, true);
-        const timeout = updateProgress.hasPendingJob() ? setTimeout(() => controller.abort(), 8000) : null;
+        if (updateCheck) {
+            // Aguarde a consulta atual liberar o lock do upstream antes de forçar outra.
+            updateCheck.refreshAfter ||= refreshUpstream && !updateCheck.refreshUpstream;
+            updateCheck.button = refreshButton ?? updateCheck.button;
+            return;
+        }
+        const controller = new AbortController();
+        const check = { controller, refreshUpstream, button: refreshButton, refreshAfter: false };
+        updateCheck = check;
+        indicator.setAttribute('data-update-loading', '');
+        const timeout = pendingJob ? setTimeout(() => controller.abort(), 8000) : null;
         try {
-            const reply = await fetchPortal('?section=git&check-update=1', { signal: controller.signal });
+            const url = '?section=git&check-update=1' + (refreshUpstream ? '&refresh-upstream=1' : '');
+            const reply = await fetchPortal(url, { signal: controller.signal });
             if (!reply.ok) throw new Error();
-            if (updateCheck === controller) {
-                if (main.querySelector('dialog[data-update-local-dialog][open]')) {
+            if (updateCheck === check) {
+                if (check.refreshAfter && currentSection() === 'git') {
+                    applyFragments({ ...reply, fragments: ['portal-update'] }, null);
+                } else if (main.querySelector('dialog[data-update-local-dialog][open]')) {
                     deferredUpdatePanel = reply;
                     applyFragments({ ...reply, fragments: ['portal-update'] }, null);
                 } else {
@@ -438,16 +451,20 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 }
             }
         } catch {
-            if (updateCheck === controller && currentSection() === 'git' && !updateProgress.transportFailure()) {
+            if (updateCheck === check && !check.refreshAfter && currentSection() === 'git' && !updateProgress.transportFailure()) {
                 notify({ kind: 'error', text: 'Não foi possível consultar o upstream.' },
                     { key: 'update:refresh', retry: retryUpdateCheck, passive: true });
             }
         } finally {
             clearTimeout(timeout);
-            if (updateCheck === controller) updateCheck = null;
+            const queuedRefresh = updateCheck === check && check.refreshAfter;
+            if (updateCheck === check) updateCheck = null;
             indicator.removeAttribute('data-update-loading');
-            if (refreshButton?.isConnected && busyButtonId !== refreshButton.id) setButtonBusy(refreshButton, false);
-            if (currentSection() === 'git') schedulePoll();
+            if (check.button?.isConnected && busyButtonId !== check.button.id) setButtonBusy(check.button, false);
+            if (currentSection() === 'git') {
+                if (queuedRefresh) void checkForUpdates('screen');
+                else schedulePoll();
+            }
         }
     }
 
@@ -506,7 +523,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         if (document.hidden || running || navigation || cloudflareCatalogDialogOpen()) return;
         if (currentSection() === 'git' && (updateProgress.hasPendingJob()
             || main.querySelector('[data-update-job="queued"], [data-update-job="running"]'))) {
-            pollTimer = setTimeout(() => checkForUpdates(true), 2500);
+            pollTimer = setTimeout(() => checkForUpdates('job'), 2500);
             return;
         }
         const form = [...document.querySelectorAll(`${formSelector}[data-portal-poll]`)]
@@ -522,7 +539,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const section = currentSection();
         const destination = currentDestination();
         if (url.searchParams.get('section') === 'git') {
-            updateCheck?.abort();
+            updateCheck?.controller.abort();
             updateCheck = null;
         }
         running = true;
@@ -874,7 +891,10 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         }
     });
     window.addEventListener('pageshow', (event) => {
-        if (event.persisted && ['keepass-access', 'keepass'].includes(currentSection())) {
+        if (!event.persisted) return;
+        if (currentSection() === 'git') {
+            void checkForUpdates('screen');
+        } else if (['keepass-access', 'keepass'].includes(currentSection())) {
             const view = document.getElementById('portal-view');
             if (keepass.canPresent(view)) location.reload();
             else void navigate(new URL(location.href), false);
@@ -891,7 +911,8 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     keepass.observe(initialView);
     initializeChat(initialView);
     void initializeSkills(initialView);
-    const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(checkForUpdates));
+    const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(() =>
+        checkForUpdates(currentSection() === 'git' ? 'screen' : 'header')));
     if (document.readyState === 'complete') afterPaint();
     else window.addEventListener('load', afterPaint, { once: true });
 })();

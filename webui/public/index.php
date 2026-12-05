@@ -413,7 +413,8 @@ $version = $instance['version'];
 $updateChecked = $backgroundUpdate || $updateResult !== null;
 $activeUpdateJob = $section === 'git' ? updateReadJob($root) : null;
 $update = match (true) {
-    $backgroundUpdate && !in_array($activeUpdateJob['status'] ?? null, ['queued', 'running'], true) => checkUpdate($root),
+    $backgroundUpdate && !in_array($activeUpdateJob['status'] ?? null, ['queued', 'running'], true) =>
+        checkUpdate($root, refreshUpstream: ($_GET['refresh-upstream'] ?? null) === '1'),
     $updateResult !== null => $updateResult,
     $section === 'git' => readUpdate($root),
     default => ['status' => 'unknown', 'version' => $version, 'available' => '', 'missing' => 0, 'revision' => ''],

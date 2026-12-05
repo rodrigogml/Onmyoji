@@ -215,9 +215,13 @@ def update_preview(tmp_path, *, windows_layout, gitignore_policy=False):
     else:
         browser, _ = new_browser()
 
-    def request(fields=None, *, check=False, ajax=False):
+    def request(fields=None, *, check=False, refresh_upstream=False, ajax=False):
         starts_job = fields is not None and fields.get("action") in {"update:apply", "update:resume"}
-        url = address + "/?section=git" + ("&check-update=1" if check else "")
+        url = address + "/?section=git"
+        if check or refresh_upstream:
+            url += "&check-update=1"
+        if refresh_upstream:
+            url += "&refresh-upstream=1"
         headers = {}
         if ajax:
             headers["Accept"] = "application/json"
@@ -470,6 +474,55 @@ def test_web_reports_pending_commits_without_a_newer_version(local_preview, inst
     assert "Há uma nova versão disponível" not in page
     assert "Versão mais recente disponível" not in page
     assert fields(page, "update:apply")["revision"]
+
+
+def test_web_update_refresh_detects_a_new_upstream_commit_with_a_recent_cache(local_preview):
+    root, _, target, web, fields, _, _, _ = local_preview
+    git(root, "merge", "--no-edit", target)
+    installed = git(root, "rev-parse", "HEAD")
+    upstream = root.parent / "upstream"
+    layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.10"\n', encoding="utf-8")
+    git(upstream, "commit", "-qam", "Publica outra revisão da base")
+    latest = git(upstream, "rev-parse", "HEAD")
+
+    assert 'title="Instância atualizada"' in web(check=True)
+    assert git(root, "rev-parse", "refs/remotes/upstream/main") == target
+
+    status, reply = web(refresh_upstream=True, ajax=True)
+
+    assert status == 200 and reply["ok"], reply
+    assert reply["fragments"] == ["portal-update", "portal-settings-panel"]
+    page = reply["markup"]
+    assert 'title="Atualização disponível"' in page
+    assert "Há uma nova versão disponível, 2026.11.29.10." in page
+    assert re.search(r"<dt>Commits pendentes</dt>\s*<dd>1</dd>", page)
+    assert fields(page, "update:apply")["revision"]
+    assert git(root, "rev-parse", "refs/remotes/upstream/main") == latest
+    assert git(root, "rev-parse", "HEAD") == installed
+    assert not git(root, "status", "--porcelain")
+
+
+def test_web_update_refresh_retries_after_a_recent_upstream_failure(local_preview):
+    root, _, target, web, _, _, _, _ = local_preview
+    git(root, "merge", "--no-edit", target)
+    upstream = git(root, "remote", "get-url", "upstream")
+    assert 'title="Instância atualizada"' in web(check=True)
+    git(root, "remote", "set-url", "upstream", str(root.parent / "upstream-indisponivel"))
+
+    page = web(refresh_upstream=True)
+
+    assert 'title="Consulta indisponível"' in page
+    assert "Não foi possível consultar o upstream." in page
+    assert "Todos os commits do upstream estão integrados ao Shikigami." not in page
+    git(root, "remote", "set-url", "upstream", upstream)
+    assert 'title="Consulta indisponível"' in web(check=True)
+
+    page = web(refresh_upstream=True)
+
+    assert 'title="Instância atualizada"' in page
+    assert "Todos os commits do upstream estão integrados ao Shikigami." in page
+    assert "Não foi possível consultar o upstream." not in page
 
 
 def test_windows_update_reports_conflicting_paths_before_touching_daemon(windows_preview):

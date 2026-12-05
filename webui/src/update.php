@@ -171,7 +171,7 @@ function updateReadLocalState(string $root, array $state): array
     return $state;
 }
 
-function checkUpdate(string $root): array
+function checkUpdate(string $root, bool $refreshUpstream = false): array
 {
     $state = updateReadReferences($root);
     if ($state['status'] === 'unavailable') {
@@ -180,9 +180,9 @@ function checkUpdate(string $root): array
 
     try {
         $cache = updateReadCache($root);
-        if (!updateCacheIsRecent($cache)) {
-            updateWithLock($root, static function () use ($root) {
-                if (!updateCacheIsRecent(updateReadCache($root))) {
+        if ($refreshUpstream || !updateCacheIsRecent($cache)) {
+            updateWithLock($root, static function () use ($root, $refreshUpstream) {
+                if ($refreshUpstream || !updateCacheIsRecent(updateReadCache($root))) {
                     updateFetch($root);
                 }
             }, upstream: true);
@@ -412,6 +412,8 @@ function updateMerge(string $root, string $branch, string $head, string $target,
 function updateUnknown(array $state, string $message): array
 {
     $state['status'] = 'unknown';
+    $state['available'] = '';
+    $state['missing'] = 0;
     $state['revision'] = '';
     $state['error'] = $message;
     return $state;
@@ -425,7 +427,7 @@ function updateFetch(string $root): void
             '+refs/heads/main:' . WEBUI_UPDATE_UPSTREAM], 18);
         $fetched = $result['code'] === 0 && updateCommit($root, WEBUI_UPDATE_UPSTREAM) !== null;
     } catch (RuntimeException) {
-        // O status de falha também vence depois do TTL, evitando repetição a cada página.
+        // O cache evita repetir falhas nas consultas em segundo plano.
     }
     updateWriteCache($root, $fetched);
     if (!$fetched) {

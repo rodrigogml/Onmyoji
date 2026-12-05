@@ -2188,6 +2188,15 @@ UPDATE_GUIDE_CHECK = r"""
                 });
             }
             if (query.get('check-update') === '1') {
+                if (query.get('refresh-upstream') === '1') {
+                    window.liveUpstreamChecks = (window.liveUpstreamChecks ?? 0) + 1;
+                    if (window.pauseUpstreamCheck) {
+                        window.pauseUpstreamCheck = false;
+                        return new Promise((resolve, reject) => {
+                            window.resumeUpstreamCheck = () => fetchPortal(resource, options).then(resolve, reject);
+                        });
+                    }
+                }
                 if (!sessionStorage.getItem('fixtureUpdateCheckStarted') && !window.resumeInitialUpdateCheck) {
                     return new Promise((resolve, reject) => {
                         window.resumeInitialUpdateCheck = () => {
@@ -2283,10 +2292,11 @@ UPDATE_GUIDE_CHECK = r"""
     };
     await waitFor("typeof window.resumeInitialUpdateCheck === 'function'", 'A Visão geral não iniciou a consulta existente.');
     await checkSystemKpi('pending', '2026.12.02.9');
-    await evaluate('window.resumeInitialUpdateCheck()');
-    await checkSystemKpi('current', '2026.12.02.9');
     await evaluate("document.querySelector('[data-update-indicator]').click()");
-    await waitFor(`document.querySelector('${guide}[data-update-guide=current]') &&
+    await waitFor(`document.querySelector('${refresh}:disabled[data-portal-busy]')`,
+        'A tela deveria indicar a espera durante a consulta do cabeçalho.');
+    await evaluate('window.resumeInitialUpdateCheck()');
+    await waitFor(`window.liveUpstreamChecks === 1 && document.querySelector('${guide}[data-update-guide=current]') &&
         document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
         document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')`,
         'A versão corrente não deixou a consulta disponível.');
@@ -2345,15 +2355,23 @@ UPDATE_GUIDE_CHECK = r"""
     }
     await command('Emulation.clearDeviceMetricsOverride');
 
+    const {execFileSync} = await import('node:child_process');
+    execFileSync('git', ['switch', '--quiet', '-C', 'main', 'next-version'], {cwd: 'upstream'});
+    await openOverview();
+    await evaluate(`(() => {
+        window.pauseUpstreamCheck = true;
+        document.querySelector('[data-update-indicator]').click();
+    })()`);
+    await waitFor("typeof window.resumeUpstreamCheck === 'function'", 'Ao abrir a tela, a consulta deve ignorar o cache.');
     if (!await evaluate(`(() => {
         const button = document.querySelector('${refresh}');
-        button.click();
         const label = button.querySelector('[data-portal-busy-label]');
         return button.matches(':disabled[data-portal-busy].secondary-button')
             && button.form.matches('[aria-busy="true"]')
             && label.textContent.trim() === 'Verificando…' && getComputedStyle(label).visibility === 'visible'
             && getComputedStyle(label, '::before').borderTopStyle === 'solid';
     })()`)) throw Error('Consultar upstream deve mostrar o carregamento no próprio botão secundário.');
+    await evaluate('window.resumeUpstreamCheck()');
     await waitFor(`document.querySelector('${guide}[data-update-guide=local]') &&
         document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled:not([data-portal-busy])')`,
         'A consulta não liberou a atualização no próprio cartão.');
@@ -2516,15 +2534,16 @@ UPDATE_GUIDE_CHECK = r"""
     await openOverview();
     await checkSystemKpi('current', '2026.12.02.10', '2026.12.02.10');
 
-    const {execFileSync} = await import('node:child_process');
     await writeFile('upstream/onmyoji-daemon/src/onmyoji_daemon/state_layout.py',
         'LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.8"\n', 'utf8');
     execFileSync('git', ['-c', 'user.name=Teste', '-c', 'user.email=teste@example.invalid',
         'commit', '-qam', 'Publica revisão com versão menor'], {cwd: 'upstream'});
-    execFileSync('git', ['fetch', '--quiet', 'upstream'], {cwd: 'instance'});
-
-    await command('Page.navigate', {url: base + '/?section=visao-geral'});
     const pendingLabel = 'Integração do upstream pendente';
+    await command('Page.navigate', {url: base + '/?section=git'});
+    await waitForGuide(`window.liveUpstreamChecks === 1 && document.querySelector('${trigger}:enabled')
+        && document.querySelector('[data-update-indicator][data-update-checked]')?.title === ${JSON.stringify(pendingLabel)}`,
+        'O acesso direto à tela não detectou a revisão pendente publicada com o cache recente.');
+    await openOverview();
     await checkSystemKpi('available', '2026.12.02.10', '2026.12.02.10', pendingLabel);
     await evaluate(`document.querySelector('${systemKpi} [data-system-update=available]').click()`);
     await waitFor("document.querySelector('#update-guide-trigger:enabled')",
@@ -2589,12 +2608,13 @@ UPDATE_REVIEW_ERROR_CHECK = r"""
     await waitFor(`document.activeElement.matches('${opener}') && !document.querySelector('dialog[open]')`,
         'Fechar a revisão após o erro deve restaurar o foco sem abrir o guia.');
 
+    const {execFileSync} = await import('node:child_process');
+    execFileSync('git', ['switch', '--quiet', '-C', 'main', 'next-version'], {cwd: 'upstream'});
     await evaluate("document.querySelector('#update-refresh-button').click()");
     await waitFor("document.querySelector('[data-update-guide=local] #update-guide-trigger:enabled')",
         'O guia não ficou disponível após consultar a atualização pendente.');
     await evaluate("document.querySelector('#update-guide-trigger').click()");
     await waitFor(`document.querySelector('${guide}[data-update-guide-stage=local]')`, 'A atualização não abriu o guia.');
-    const {execFileSync} = await import('node:child_process');
     execFileSync('git', ['update-ref', 'refs/remotes/upstream/main', 'HEAD'], {cwd: 'instance'});
     await writeFile('instance/alteracao-durante-guia.txt', 'A revisão mudou durante o guia.\n', 'utf8');
     await evaluate(`(() => {
@@ -2658,6 +2678,7 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
         origin = tmp_path / "origin"
         git(tmp_path, "init", "--bare", str(origin))
         git(instance, "remote", "add", "origin", str(origin))
+    git(upstream, "switch", "--quiet", "-c", "next-version")
     layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.10"\n', encoding="utf-8")
     (upstream / "webui/daemon_status.py").write_text(
         'print(\'{"running": true, "mode": "process", "version": "2026.12.02.10"}\')\n', encoding="utf-8",
