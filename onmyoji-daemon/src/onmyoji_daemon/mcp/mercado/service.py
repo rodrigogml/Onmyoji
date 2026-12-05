@@ -46,13 +46,15 @@ class MercadoService:
         integration = provider
         action = {"get_oauth_callback": "callback-url", "start_authorization": "start", "get_authorization_status": "status", "cancel_authorization": "cancel"}[operation]
         params: dict[str, Any] = {"integration": integration, "profile": profile}
+        if action == "callback-url":
+            params["redirect_uri"] = oauth.application["redirect_uri"]
         if action in {"start", "cancel"}:
             params["confirm"] = arguments.get("confirm") is True
         session = arguments.get("session_id")
         try:
             host, port, token = endpoint(self.root)
             if action in {"status", "cancel"} and not session:
-                active = call(host, port, token, "mini-apps.oauth.active", params, timeout=10)
+                active = call(host, port, token, "callbacks.oauth.active", params, timeout=10)
                 session = active.get("id") if isinstance(active, dict) else None
                 if not session:
                     if action == "status":
@@ -60,11 +62,11 @@ class MercadoService:
                     raise MercadoError("remote_not_found", "Não há autorização pendente para cancelar.")
             if session:
                 params["session_id"] = session
-            return call(host, port, token, "mini-apps.oauth." + action, params, timeout=200)
+            return call(host, port, token, "callbacks.oauth." + action, params, timeout=200)
         except MercadoError:
             raise
         except (OSError, ValueError, KeyError, RuntimeError, RpcError) as error:
-            raise MercadoError("network_error", "Gateway OAuth Mercado indisponível.") from error
+            raise MercadoError("network_error", "Serviço de Callbacks OAuth do Mercado indisponível.") from error
 
     def _mercadolivre(self, client: MercadoClient, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         user = client.user_id()

@@ -252,7 +252,7 @@ def diagnose(root: Path, progress: Callable[[str], None] | None = None) -> list[
     step("Consultando Mini Apps como consumidor opcional.")
     miniapps = service_states.get("mini-apps", {})
     if miniapps.get("state") != "running":
-        add("ok", "Mini Apps (opcional)", "Execução local não confirmada; Mini Apps não é requisito para configurar Gateway e Tunnel.", "Para publicar aplicações ou OAuth, use Daemon > MiniApps > Wizard.")
+        add("ok", "Mini Apps (opcional)", "Execução local não confirmada; Mini Apps não é requisito para configurar Gateway e Tunnel.", "Para publicar aplicações, use Daemon > MiniApps > Wizard.")
     else:
         try:
             value = call(*address, "mini-apps.diagnose", {}, timeout=3)

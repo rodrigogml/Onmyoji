@@ -146,7 +146,9 @@ class Supervisor:
     def _load_state(self) -> None:
         try: values = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError): return
-        for name, service in self.services.items(): service.enabled = bool(values.get(name, {}).get("enabled", False))
+        for name, service in self.services.items():
+            saved = values.get(name, values.get("mini-apps", {}) if name == "callbacks" else {})
+            service.enabled = bool(saved.get("enabled", False))
 
     def _save_state(self) -> None:
         self.state_file.write_text(json.dumps({name: {"enabled": item.enabled} for name, item in self.services.items()}, indent=2), encoding="utf-8")
@@ -382,7 +384,7 @@ class Supervisor:
             if params:
                 raise RpcError("A consulta de versão do executável não recebe parâmetros.", "invalid_arguments")
             return self._cloudflared_executable_version()
-        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update"}:
+        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update", "callbacks.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:
             name = str(params.get("service") or "telegram")
@@ -394,6 +396,8 @@ class Supervisor:
             if method == "enable": self.services[name].enabled = True; self._save_state(); return self.status(name)
             if method == "disable": self.services[name].enabled = False; self.stop(name); self._save_state(); return self.status(name)
             return self.status(name)
+        if method.startswith("mini-apps.oauth."):
+            method = "callbacks." + method.removeprefix("mini-apps.")
         for name, service in self.services.items():
             if method.startswith(service.spec.namespaces):
                 if not service.process or service.process.poll() is not None:
@@ -402,7 +406,7 @@ class Supervisor:
                     with service.lifecycle_lock:
                         address = (self.host, service.port, service.token)
                     return call(*address, method, params, timeout=None, abandon=disconnected)
-                if method.startswith("mini-apps.oauth."):
+                if method.startswith("callbacks.oauth."):
                     timeout = 200
                 elif method == "mini-apps.file-review.create":
                     timeout = 30

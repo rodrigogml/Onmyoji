@@ -33,10 +33,12 @@ class BtgService:
         client = self.client(name)
         try:
             host, port, token = endpoint(self.root)
-            result = call(host, port, token, "mini-apps.oauth.callback-url", {}, timeout=10)
+            result = call(host, port, token, "callbacks.oauth.callback-url", {
+                "integration": "btg", "redirect_uri": client.profile["redirect_uri"],
+            }, timeout=10)
+            return {field: result[field] for field in ("callbackUrl", "configuredRedirectUri", "redirectMatches")}
         except (OSError, ValueError, KeyError, RuntimeError, RpcError) as error:
-            raise BtgError("remote_oauth_unavailable", "Inicie o Gateway e o Tunnel para calcular o callback BTG MCP.") from error
-        return {"callbackUrl": result["callbackUrl"], "configuredRedirectUri": client.profile["redirect_uri"], "redirectMatches": result["callbackUrl"] == client.profile["redirect_uri"]}
+            raise BtgError("remote_oauth_unavailable", "Verifique Callbacks e a publicação HTTPS para obter a URI do BTG MCP.") from error
 
     def invoke(self, name: str, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Executa somente operações registradas e sanitiza falhas de persistência."""

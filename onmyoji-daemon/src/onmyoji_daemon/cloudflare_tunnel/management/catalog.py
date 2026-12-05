@@ -14,6 +14,7 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from ...instance import identity
+from ...registry import CALLBACKS_HTTPS_PORT
 from ...setup_initial import InitialSetupError, initial_installation_lock
 from ..configuration import TunnelConfiguration, TunnelDefinition, write_local_json
 from ..exception import TunnelError
@@ -38,7 +39,7 @@ ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 NUMERIC_HOST_PART = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)")
 NO_CONTROL = re.compile(r"[^\x00-\x1f\x7f]+")
-BLOCKED_ORIGIN_PORTS = {39390, 39391, 39392, 8200}
+BLOCKED_ORIGIN_PORTS = {39390, 39391, 39392, CALLBACKS_HTTPS_PORT, 8200}
 DEFAULT_REVALIDATION_MINUTES = 1.5
 TUNNEL_REGISTRATION_FIELDS = ("hostname_label", "zone", "destination_type", "destination_url",
                               "origin_windows_service", "revalidation_interval_minutes", "revision", "confirm")

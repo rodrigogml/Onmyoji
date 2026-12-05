@@ -1973,7 +1973,7 @@ def manage_btg_profile(config: McpConfiguration, name: str) -> None:
             btg_payment_settings(config, name)
             continue
         elif action == "8":
-            origin = flow_choice("URI de retorno BTG", ["Calcular pelo Gateway/Tunnel", "Informar manualmente"], "Calcular pelo Gateway/Tunnel")
+            origin = flow_choice("URI de retorno BTG", ["Calcular pelo serviço Callbacks", "Informar manualmente"], "Calcular pelo serviço Callbacks")
             if origin is None:
                 continue
             if origin.startswith("Calcular"):
@@ -2500,15 +2500,18 @@ def choose_mercado_modules(current: list[str]) -> list[str] | None:
         note("Selecionados: " + (", ".join(selected) if selected else "nenhum módulo"))
 
 
-def _mercado_callback(config: McpConfiguration, provider: str) -> str:
+def _mercado_callback(config: McpConfiguration, provider: str, redirect_uri: str | None = None) -> str:
     from onmyoji_daemon.rpc import RpcError, call
     from onmyoji_daemon.supervisor import endpoint
     try:
         host, port, token = endpoint(config.root)
-        response = call(host, port, token, "mini-apps.oauth.callback-url", {"integration": provider}, timeout=10)
+        params = {"integration": provider}
+        if redirect_uri is not None:
+            params["redirect_uri"] = redirect_uri
+        response = call(host, port, token, "callbacks.oauth.callback-url", params, timeout=10)
         return str(response["callbackUrl"])
     except (OSError, ValueError, KeyError, RuntimeError, RpcError) as error:
-        raise MercadoError("network_error", "Inicie o Gateway e o Tunnel para calcular o callback HTTPS.") from error
+        raise MercadoError("network_error", "Inicie Callbacks e confira o endereço HTTPS da Web UI ou do Gateway integrado.") from error
 
 
 def _mercado_app_references(data: dict, provider: str, application: str) -> list[str]:
@@ -2584,7 +2587,7 @@ def manage_mercado_application(config: McpConfiguration, provider: str, name: st
             application["credential_profile"], application["credential_entry_path"] = vault, saved[0]
         elif action == "3":
             try:
-                note("Callback calculado pelo Gateway: " + _mercado_callback(config, provider))
+                note("Callback da integração " + _mercado_callback(config, provider, application["redirect_uri"]))
             except MercadoError as error: note(str(error))
             value = ask("Redirect URI cadastrada", application["redirect_uri"], True)
             if not value: continue

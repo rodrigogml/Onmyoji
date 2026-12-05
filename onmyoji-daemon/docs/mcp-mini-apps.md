@@ -15,7 +15,7 @@ O módulo não tem perfis MCP independentes. Suas ferramentas administrativas s�
 | Diagnóstico | `status`, `diagnose`, `list`, `inspect` e `events`. |
 | Publicações | `create`, `update`, `publish`, `unpublish`, `reload` e `delete`. |
 | TLS local | `tls_status` e `tls_install_trust`. |
-| OAuth remoto | `oauth_callback_url`, `oauth_info`, `oauth_active`, `oauth_start`, `oauth_status`, `oauth_cancel` e `oauth_cancel_active`. |
+| Compatibilidade OAuth BTG | `oauth_callback_url`, `oauth_info`, `oauth_active`, `oauth_start`, `oauth_status`, `oauth_cancel` e `oauth_cancel_active`. |
 
 Todos os nomes usam o prefixo `mini_apps.`. Operações que alteram estado exigem `confirm=true`.
 
@@ -40,4 +40,6 @@ de aprovação.
 
 Atualizações nos arquivos publicados são consumidas no próprio workspace. Remover ou despublicar uma Mini App altera seu registro e disponibilidade, sem apagar seu código. URLs de claim e segredos de callback retornados na criação devem ser tratados como credenciais de acesso.
 
-O broker interno também recebe callbacks OAuth de BTG e E-mail sem exigir uma aplicação de arquivos publicada. As ferramentas `mini_apps.oauth_*` existentes descrevem o fluxo BTG; a integração E-mail fornece suas próprias ferramentas de autorização e usa internamente o broker compartilhado. Esses contratos e as URLs existentes foram preservados. Consulte [Gateway Mini Apps](mini-apps.md) para armazenamento, limites de caminhos e callbacks.
+As ferramentas legadas `mini_apps.oauth_*` continuam encaminhando as operações
+BTG ao serviço [Callbacks](../../docs/integrations/mcp-oauth.md). Os callbacks
+configurados por uma Mini App seguem o contrato em [Gateway Mini Apps](mini-apps.md).

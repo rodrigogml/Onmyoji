@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import urllib.parse
+from contextlib import closing
 
 import pytest
 
@@ -40,7 +41,7 @@ def callback_query(session):
     return {"state": values["state"], "code": ["private-code"], "iss": ["https://id.example.com"]}
 
 
-def test_btg_is_the_only_oauth_integration_and_uses_mcp_callback(broker):
+def test_btg_uses_its_own_callback_and_unknown_integrations_are_rejected(broker):
     service, _ = broker
     session = service.start(BTG_INTEGRATION, "company", True)
     assert session["callbackUrl"] == "https://apps.example.com" + BTG_CALLBACK_PATH
@@ -57,6 +58,27 @@ def test_oauth_state_is_stored_only_in_configs_and_never_keeps_code(broker):
         stored = json.dumps(con.execute("SELECT * FROM authorization").fetchall())
     assert service.path.is_relative_to(service.root / "configs")
     assert "private-code" not in stored
+
+
+def test_pending_session_in_legacy_database_survives_move_to_callbacks(broker, tmp_path):
+    """Uma atualização conserva o state já enviado ao provedor no banco anterior."""
+    service, _ = broker
+    session = service.start(BTG_INTEGRATION, "company", True)
+    upgraded_root = tmp_path / "upgraded"
+    legacy = upgraded_root / "configs/daemon/services/mini-apps/oauth/sessions.sqlite3"
+    legacy.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(service.path)) as source, closing(sqlite3.connect(legacy)) as destination:
+        source.backup(destination)
+
+    migrated = McpOAuthBroker(upgraded_root, lambda: ("https://portal.example.com", "https://apps.example.com"))
+    migrated.adapter = Adapter(upgraded_root)
+    assert migrated.path == legacy
+    assert not (upgraded_root / "configs/daemon/services/callbacks/oauth/sessions.sqlite3").exists()
+    assert migrated.status(session["sessionId"])["status"] == "awaiting"
+    with pytest.raises(OAuthError, match="Origem do retorno OAuth divergente"):
+        migrated.callback(BTG_INTEGRATION, callback_query(session), observed_origin="https://portal.example.com")
+    assert migrated.callback(BTG_INTEGRATION, callback_query(session), observed_origin="https://apps.example.com") == session["sessionId"]
+    assert migrated.status(session["sessionId"])["status"] == "completed"
 
 
 def test_callback_is_single_use_and_cancellation_requires_confirmation(broker):

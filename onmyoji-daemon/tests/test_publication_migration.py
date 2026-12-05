@@ -51,10 +51,13 @@ def configured_migration(tmp_path: Path, *, dns_exists: bool = True):
             assert confirm is True and record_id == record["id"]
             calls.append(("dns.delete", tunnel_id))
             dns_present[0] = False
-    gateway = {"ready": True, "http_url": "https://localhost:39390", "ca_file": str(ca), "listeners": [{"path_prefix": prefix, "owner": "mini-apps", "enabled": True, "ready": True} for prefix in ("a", "oauth")]}
+    gateway = {"ready": True, "http_url": "https://localhost:39390", "ca_file": str(ca), "listeners": [
+        {"path_prefix": "a", "owner": "mini-apps", "enabled": True, "ready": True},
+        {"path_prefix": "oauth", "owner": "callbacks", "enabled": True, "ready": True},
+    ]}
     def rpc(method, params):
         calls.append((method, params))
-        if method == "list-services": return [{"name": name, "enabled": name == "mini-apps", "state": "running" if name == "mini-apps" else "stopped"} for name in ("mini-apps", "gateway", "cloudflare-tunnel")]
+        if method == "list-services": return [{"name": name, "enabled": name == "mini-apps", "state": "running" if name == "mini-apps" else "stopped"} for name in ("mini-apps", "callbacks", "gateway", "cloudflare-tunnel")]
         if method == "mini-apps.diagnose": return {"tunnel": {"pid": 42}}
         if method == "gateway.status": return gateway
         if method == "cloudflare-tunnel.status": return {"running": True, "ingress_ready": True, "connected": True}
@@ -135,6 +138,7 @@ def test_migration_preserves_identity_references_and_urls(tmp_path):
     assert values["provisioned_gateway_url"] == "https://localhost:39390"
     assert source.read_bytes() == original
     assert calls.index(("stop", {"service": "mini-apps"})) < calls.index(("remote.switch", "https://localhost:39390"))
+    assert calls.index(("start", {"service": "callbacks"})) < calls.index(("remote.switch", "https://localhost:39390"))
     assert calls.index(("probe", "forwarded")) < calls.index(("remote.switch", "https://localhost:39390"))
     assert "never-persist-this-token" not in migration.manifest.read_text(encoding="utf-8")
     assert "never-persist-this-token" not in migration.destination.read_text(encoding="utf-8")
@@ -193,6 +197,7 @@ def test_rollback_restores_ingress_and_requires_previous_code_version(tmp_path):
     assert source.exists()
     assert ("disable", {"service": "cloudflare-tunnel"}) in calls
     assert ("disable", {"service": "gateway"}) in calls
+    assert ("disable", {"service": "callbacks"}) in calls
     count = len(calls)
     migration.rollback(True)
     assert len(calls) == count

@@ -11,6 +11,6 @@ Este índice reúne as referências da base e dos projetos do monorepo.
 | Excel | [MCP de leitura, edição, cálculo e validação](../onmyoji-daemon/docs/mcp-excel.md), [plano técnico](../onmyoji-daemon/docs/plans/mcp-excel.md) |
 | Telegram | [Gateway](../onmyoji-daemon/docs/Telegram.md), [MCP](../onmyoji-daemon/docs/mcp-telegram.md), [localização fixa](../onmyoji-daemon/docs/telegram-location.md), [plano de delegação](../onmyoji-daemon/docs/plans/delegacao-gateway-subagentes.md), [aceite](../onmyoji-daemon/docs/implementation/delegacao-gateway-subagentes.md) |
 | Publicação externa | [Gateway HTTP, Cloudflare Tunnel e migração](../onmyoji-daemon/docs/publicacao-externa.md) |
-| Mini Apps | [Gateway Mini Apps](../onmyoji-daemon/docs/mini-apps.md), [ferramentas MCP](../onmyoji-daemon/docs/mcp-mini-apps.md) |
-| OAuth MCP | [Broker e callbacks](integrations/mcp-oauth.md) |
+| Mini Apps | [Gateway Mini Apps](../onmyoji-daemon/docs/mini-apps.md), [ferramentas MCP](../onmyoji-daemon/docs/mcp-mini-apps.md), [plano do catálogo](../onmyoji-daemon/docs/plans/catalogo-mini-apps.md) |
+| Callbacks | [OAuth das integrações MCP](integrations/mcp-oauth.md) |
 | Mercado Livre e Mercado Pago | [Perfis, módulos, OAuth, compras, pagamentos e relatórios](../onmyoji-daemon/docs/mcp-mercado.md) |

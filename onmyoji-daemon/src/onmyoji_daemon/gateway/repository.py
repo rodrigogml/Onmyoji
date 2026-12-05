@@ -57,6 +57,18 @@ class ListenerRegistry:
                 CREATE UNIQUE INDEX IF NOT EXISTS listener_reservation
                     ON listeners(path_prefix) WHERE removed=0;
             """)
+            self.db.execute("BEGIN IMMEDIATE")
+            legacy = self.db.execute(
+                """SELECT enabled, removed FROM listeners WHERE owner='mini-apps' AND path_prefix='oauth'
+                   AND NOT EXISTS (SELECT 1 FROM listeners WHERE owner='callbacks' AND path_prefix='oauth')"""
+            ).fetchone()
+            if legacy:
+                # Preserve a reserva anterior para rollback explícito e mantenha as decisões do operador.
+                self.db.execute("UPDATE listeners SET removed=1 WHERE owner='mini-apps' AND path_prefix='oauth'")
+                self.db.execute(
+                    "INSERT INTO listeners(owner,path_prefix,enabled,removed) VALUES('callbacks','oauth',?,?)",
+                    (legacy["enabled"], legacy["removed"]),
+                )
 
     @staticmethod
     def _owner(value: Any) -> str:

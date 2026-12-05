@@ -226,6 +226,10 @@ class PublicationCoordinator:
                         "public_ready": bool(gateway.get("ready") and self.tunnel.get("provisioned") and self.tunnel.get("ingress_ready") and self.tunnel.get("running") and self.tunnel.get("connected") is True),
                         "listeners": listeners, "tunnel": self.tunnel, "checked_at": time.time(),
                         "confirmed_at": confirmed_at, "error_code": error_code, "last_error": last_error}
+            if owner == "callbacks":
+                from ..cloudflare_tunnel.management.panel_origin import read_panel_oauth_origin
+
+                snapshot["web_origin"] = read_panel_oauth_origin(self.root)
             with self.lock:
                 if generation == service.generation and self.alive(service):
                     try:

@@ -1,18 +1,19 @@
 """Compatibilidade de URLs e callbacks do consumidor do Gateway compartilhado."""
 import asyncio
 import json
-import socket
 import ssl
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from aiohttp import ClientSession, TCPConnector
 import pytest
 
+from onmyoji_daemon.callbacks.service import CallbacksService
 from onmyoji_daemon.gateway.service import PublicGateway
+from onmyoji_daemon.mcp.oauth_broker import OAUTH_ADAPTERS
 from onmyoji_daemon.miniapps import MiniAppsGateway
 from onmyoji_daemon.rpc import RpcServer, call
-from onmyoji_daemon.mcp.oauth_broker import BTG_INTEGRATION, EMAIL_INTEGRATION, OAuthError
 
 
 def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_path):
@@ -32,8 +33,7 @@ def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_pat
         assert publication["public_url"] == "https://gateway.example.com/a/" + publication["id"] + "/"
         assert publication["local_url"].startswith("https://localhost:39391/a/")
         assert not publication["public_available"]
-        with pytest.raises(OAuthError):
-            mini._oauth_origin()
+        assert [item["path_prefix"] for item in mini.rpc("mini-apps.publication.describe", {})["listeners"]] == ["a"]
         for method in ("status", "configure", "start", "stop", "restart", "provision"):
             with pytest.raises(ValueError, match="unknown"):
                 mini.rpc("mini-apps.tunnel." + method, {})
@@ -41,75 +41,116 @@ def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_pat
         mini.db.close()
 
 
-@pytest.mark.parametrize("integration,callback", [(EMAIL_INTEGRATION, "/oauth/mcp/email/callback"), (BTG_INTEGRATION, "/oauth/mcp/btg/callback")])
+@pytest.mark.parametrize("integration,callback", [
+    ("btg", "/oauth/mcp/btg/callback"),
+    ("email", "/oauth/mcp/email/callback"),
+    ("mercadolivre", "/oauth/mcp/mercadolivre/callback"),
+    ("mercadopago", "/oauth/mcp/mercadopago/callback"),
+])
 @pytest.mark.parametrize("scope", ["gateway", "mini-apps"])
-def test_oauth_callbacks_and_redirect_keep_original_paths_through_proxy(tmp_path, integration, callback, scope):
+def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatch, integration, callback, scope):
+    """Exercita o Gateway HTTPS, as sessões reais e adaptadores simulados."""
     root = tmp_path / "instance"
     root.mkdir()
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        mini_port = probe.getsockname()[1]
-    mini = MiniAppsGateway(root, root / "configs/daemon/services/mini-apps", "mini-token", mini_port)
+    callbacks = CallbacksService(root, root / "configs/daemon/services/callbacks", 0)
     gateway = PublicGateway(root, root / "configs/daemon/services/gateway", "gateway-token", http_port=0)
-    calls = []
-    oauth_started, oauth_finished, rpc_stopped = threading.Event(), threading.Event(), threading.Event()
-    rpc_server = RpcServer("127.0.0.1", 0, "mini-token", mini.rpc)
+    oauth_started, allow_rpc_reply, rpc_stopped = threading.Event(), threading.Event(), threading.Event()
+    rpc_server = RpcServer("127.0.0.1", 0, "callbacks-token", callbacks.rpc)
     rpc_worker = threading.Thread(target=rpc_server.serve_forever, args=(rpc_stopped,), daemon=True)
     rpc_worker.start()
     executor = ThreadPoolExecutor(max_workers=1)
-
-    class Broker:
-        def start(self, integration, profile, confirm):
-            assert profile == "test" and confirm is True
-            assert mini._oauth_origin() == "https://gateway.example.com"
-            oauth_started.set()
-            assert oauth_finished.wait(5), "O callback público foi bloqueado pelo RPC OAuth."
-            return {"session_id": "session-id"}
-        def callback(self, integration, query):
-            assert oauth_started.is_set() and not oauth_finished.is_set()
-            calls.append((integration, query))
-            oauth_finished.set()
-            return "session-id"
-        def result(self, session_id):
-            assert session_id == "session-id"
-            return "Autorização concluída."
-
-    mini.oauth_broker = Broker()
     try:
-        mini.start_http()
+        callbacks.start_http()
         gateway.start_http()
-        gateway.rpc("gateway.publication.context", {"public_origin": "https://gateway.example.com", "tunnel": {"configured": True, "publication_scope": scope}})
-        listeners = mini.rpc("mini-apps.publication.describe", {})["listeners"]
-        result = gateway.rpc("gateway.publication.sync", {"owner": "mini-apps", "generation": "one", "listeners": listeners})
-        mini.rpc("mini-apps.publication.update", {"public_origin": "https://gateway.example.com", "public_ready": True, "gateway_ready": True, "listeners": result["listeners"], "tunnel": {"running": True}})
-        pending = executor.submit(call, "127.0.0.1", rpc_server.port, "mini-token", "mini-apps.oauth.start", {"integration": integration, "profile": "test", "confirm": True}, 10)
+        origin = "https://gateway.example.com"
+        portal = "https://panel.example.com"
+        gateway.rpc("gateway.publication.context", {"public_origin": origin, "tunnel": {"configured": True, "publication_scope": scope}})
+        listeners = callbacks.rpc("callbacks.publication.describe", {})["listeners"]
+        assert [item["path_prefix"] for item in listeners] == ["oauth"]
+        result = gateway.rpc("gateway.publication.sync", {"owner": "callbacks", "generation": "one", "listeners": listeners})
+        callbacks.rpc("callbacks.publication.update", {"web_origin": portal, "public_origin": origin, "public_ready": True, "listeners": result["listeners"]})
+        assert callbacks.rpc("callbacks.oauth.callback-url", {"integration": integration}) == {"integration": integration, "callbackUrl": portal + callback}
+        assert callbacks.rpc("callbacks.oauth.callback-url", {"integration": integration, "redirect_uri": origin + callback}) == {
+            "integration": integration, "callbackUrl": origin + callback, "configuredRedirectUri": origin + callback, "redirectMatches": True,
+        }
+
+        broker = callbacks._oauth_broker()
+        issuer = "https://id.example.com"
+        endpoint = issuer + "/authorize"
+        exchanges, sessions = [], []
+
+        def adapter(provider, profile, action, **values):
+            assert provider == integration and profile == "test"
+            if action == "describe":
+                return {"issuer": issuer, "authorizationEndpoint": endpoint, "redirectUri": origin + callback, "storage_root": str(root / "configs" / "mcp" / OAUTH_ADAPTERS[provider][1]), "binding": "test-binding", "requireIssuer": provider == "btg"}
+            if action == "start":
+                return {"authorizationUrl": endpoint + "?" + urlencode({"state": values["state"], "redirect_uri": values["redirectUri"], "response_type": "code"}), "expiresIn": 60}
+            if action == "complete":
+                exchanges.append(values)
+                return {"authenticated": True}
+            raise AssertionError(action)
+
+        original_start = broker.start
+
+        def start_and_wait(*args):
+            receipt = original_start(*args)
+            sessions.append(receipt)
+            oauth_started.set()
+            assert allow_rpc_reply.wait(5), "O callback público foi bloqueado pelo RPC OAuth."
+            return receipt
+
+        monkeypatch.setattr(broker, "adapter", adapter)
+        monkeypatch.setattr(broker, "start", start_and_wait)
+        pending = executor.submit(call, "127.0.0.1", rpc_server.port, "callbacks-token", "callbacks.oauth.start", {"integration": integration, "profile": "test", "confirm": True}, 10)
         assert oauth_started.wait(2)
+        authorization = sessions[0]
+        assert authorization["callbackUrl"] == origin + callback
+        state = parse_qs(urlsplit(authorization["authorizationUrl"]).query)["state"][0]
+        parameters = {"code": "private-code", "state": state, "iss": issuer}
+        result_path = "/oauth/result/" + authorization["sessionId"]
 
         async def verify():
-            context = ssl.create_default_context(cafile=gateway.status()["ca_file"])
+            gateway_status = gateway.status()
+            origin_url = gateway_status["http_url"]
+            context = ssl.create_default_context(cafile=gateway_status["ca_file"])
+            headers = {"Host": "gateway.example.com"}
             async with ClientSession(connector=TCPConnector(ssl=context)) as session:
                 if scope == "mini-apps":
-                    headers = {"Host": "external.example.com", "X-Forwarded-Host": "gateway.example.com"}
-                    async with session.get(gateway.status()["http_url"] + callback, headers=headers) as response:
+                    spoofed_host = {"Host": "external.example.com", "X-Forwarded-Host": "gateway.example.com"}
+                    async with session.get(origin_url + callback, headers=spoofed_host) as response:
                         assert response.status == 404
-                async with session.get(gateway.status()["http_url"] + callback + "?code=example&state=one&state=two", headers={"Host": "gateway.example.com"}, allow_redirects=False) as response:
+                duplicate_state = [(key, value) for key, value in parameters.items()] + [("state", "another-state")]
+                async with session.get(origin_url + callback, params=duplicate_state, headers=headers) as response:
+                    assert response.status == 400
+                async with session.get(origin_url + callback, params=parameters, headers=headers, allow_redirects=False) as response:
                     assert response.status == 303
-                    assert response.headers["Location"] == "/oauth/result/session-id"
-                async with session.get(gateway.status()["http_url"] + "/oauth/result/session-id", headers={"Host": "gateway.example.com"}) as response:
+                    assert response.headers["Location"] == result_path
+                async with session.get(origin_url + result_path, headers=headers) as response:
                     assert response.status == 200
-                    assert "Autorização concluída" in await response.text()
-                async with session.get(gateway.status()["http_url"] + "/internal/v1/tunnel", headers={"Host": "gateway.example.com"}) as response:
+                    message = await response.text()
+                    assert "Autorização concluída" in message
+                    assert "private-code" not in message and state not in message
+                async with session.get(origin_url + callback, params=parameters, headers=headers) as response:
+                    assert response.status == 400
+                async with session.get(origin_url + "/internal/v1/tunnel", headers=headers) as response:
                     assert response.status == 404
 
         asyncio.run(verify())
-        assert pending.result(timeout=2) == {"session_id": "session-id"}
-        assert calls == [(integration, {"code": ["example"], "state": ["one", "two"]})]
+        allow_rpc_reply.set()
+        assert pending.result(timeout=2) == authorization
+        assert exchanges == [{"code": "private-code", "state": state, "sessionId": authorization["sessionId"], "redirectUri": origin + callback}]
+
+        callbacks.rpc("callbacks.publication.update", {"web_origin": portal})
+        publication = callbacks.rpc("callbacks.status", {})["publication"]
+        assert publication["web_ready"] and not publication["legacy_ready"]
+        assert callbacks.rpc("callbacks.oauth.callback-url", {"integration": integration, "redirect_uri": origin + callback}) == {
+            "integration": integration, "callbackUrl": portal + callback, "configuredRedirectUri": origin + callback, "redirectMatches": False,
+        }
     finally:
-        oauth_finished.set()
+        allow_rpc_reply.set()
         executor.shutdown(wait=True)
         rpc_stopped.set()
         rpc_worker.join(2)
         rpc_server.close()
         gateway.close()
-        mini.stop_http()
-        mini.db.close()
+        callbacks.stop_http()

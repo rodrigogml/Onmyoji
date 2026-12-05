@@ -10,13 +10,14 @@ import sys
 import threading
 import urllib.request
 from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
-from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import read_panel_origin
+from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import read_panel_oauth_origin, read_panel_origin
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from webui import start
 
@@ -40,6 +41,12 @@ def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_
         assert published.is_relative_to(tmp_path / "state/web-ui/panel-origins")
         assert published.read_text(encoding="ascii") == certificate.read_text(encoding="ascii")
         ssl.create_default_context(cafile=origin["ca_file"])
+        assert read_panel_oauth_origin(tmp_path) == "https://painel.lan:8443"
+
+        with registration.catalog.transaction() as state:
+            state["tunnels"]["panel"] = {"hostname": "panel.example.test", "destination_type": "instance",
+                                         "enabled": True, "configuration_pending": False, "tunnel_id": "a" * 32}
+        assert read_panel_oauth_origin(tmp_path) == "https://panel.example.test"
 
         value = json.loads(registration.path.read_text(encoding="utf-8"))
         registration.path.write_text(json.dumps({**value, "observed_at": 0}), encoding="utf-8")
@@ -52,6 +59,7 @@ def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_
         registration.close()
     with pytest.raises(TunnelError, match="Inicie o painel web"):
         read_panel_origin(tmp_path)
+    assert read_panel_oauth_origin(tmp_path) is None
 
 
 def _request(port, path="/", *, method="GET", context=None, headers=None, body=None):
@@ -216,6 +224,75 @@ def test_tls_proxy_accepts_only_active_instance_tunnel_host_from_its_own_machine
             proxy.shutdown()
             worker.join(timeout=5)
             proxy.tunnel_origin.close()
+
+
+def test_tls_panel_serves_only_registered_oauth_paths_without_portal_credentials(panel_root, monkeypatch):
+    """Usa origens TLS independentes e verifica os cabeçalhos no listener de Callbacks."""
+    certificate, key = tls_certificate(panel_root)
+    panel_context = start._tls_context(certificate, key)
+    client_context = ssl.create_default_context(cafile=str(certificate))
+    callback_directory = panel_root / "configs/daemon/services/callbacks/tls"
+    callback_directory.mkdir(parents=True)
+    callback_certificate, callback_key = tls_certificate(callback_directory)
+    shutil.copyfile(callback_certificate, callback_directory / "ca.pem")
+    callback_context = start._tls_context(callback_certificate, callback_key)
+    result_path = "/oauth/result/" + "a" * 32
+    received = []
+
+    class CallbackOrigin(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def do_GET(self):
+            received.append((self.path, dict(self.headers.items())))
+            if self.path == result_path:
+                body = b"Resultado OAuth"
+                self.send_response(200)
+            else:
+                body = b""
+                self.send_response(303)
+                self.send_header("Location", result_path)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    token = "portal-private-proxy-token"
+    with ThreadingHTTPServer(("127.0.0.1", 0), CallbackOrigin) as callbacks, _php_server(token) as backend:
+        callbacks.socket = callback_context.wrap_socket(callbacks.socket, server_side=True, do_handshake_on_connect=False)
+        monkeypatch.setattr(start, "CALLBACKS_HTTPS_PORT", callbacks.server_port)
+        callback_worker = threading.Thread(target=callbacks.serve_forever, daemon=True)
+        callback_worker.start()
+        try:
+            with start._TlsProxy(("127.0.0.1", 0), panel_context, backend, token, "panel.lan") as proxy:
+                panel_worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+                panel_worker.start()
+                try:
+                    port = proxy.server_port
+                    request_headers = {"Host": "panel.lan", "Cookie": "session=private", "Authorization": "Basic private",
+                                       "X-Onmyoji-Client": "forged", "X-Onmyoji-Proxy-Token": "forged", "X-CSRF-Token": "portal-token"}
+                    paths = [f"/oauth/mcp/{provider}/callback?state=one%2Btwo&code=fixture" for provider in ("btg", "email", "mercadolivre", "mercadopago")]
+                    for path in paths:
+                        status, _, headers = _request(port, path, context=client_context, headers=request_headers)
+                        assert status == 303
+                        assert dict(headers)["Location"] == result_path
+                        assert dict(headers)["Cache-Control"] == "no-store"
+                    assert _request(port, result_path, context=client_context, headers=request_headers)[0:2] == (200, b"Resultado OAuth")
+                    for path in ("/oauth/mcp/unknown/callback", "/oauth/mcp/email/callback/extra", "/oauth/result/invalid", "/internal/v1/status"):
+                        assert _request(port, path, context=client_context, headers=request_headers)[0] == 404
+                    for method in ("HEAD", "POST"):
+                        assert _request(port, paths[0], method=method, context=client_context, headers=request_headers)[0] == 405
+                    assert [path for path, _ in received] == [*paths, result_path]
+                    private_headers = {"cookie", "authorization", "x-csrf-token", "x-onmyoji-client", "x-onmyoji-proxy-token"}
+                    assert all(not private_headers.intersection(name.lower() for name in headers) for _, headers in received)
+                    status, data, _ = _request(port, context=client_context, headers=request_headers)
+                    assert status == 200 and json.loads(data)["cookie"] == "session=private"
+                finally:
+                    proxy.shutdown()
+                    panel_worker.join(timeout=5)
+        finally:
+            callbacks.shutdown()
+            callback_worker.join(timeout=5)
 
 
 def test_admin_devices_keep_separate_secure_logins_over_tls(tmp_path, monkeypatch):

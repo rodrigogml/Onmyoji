@@ -27,6 +27,14 @@ else:
 
 
 ROOT = Path(__file__).resolve().parent.parent
+DAEMON_SOURCE = str(ROOT / "onmyoji-daemon" / "src")
+if DAEMON_SOURCE not in sys.path:
+    sys.path.insert(0, DAEMON_SOURCE)
+
+from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
+from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT
+
+
 BACKEND_HOST = "127.0.0.1"
 READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -48,6 +56,7 @@ CONVERSATION_PATTERN = re.compile(
     rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
     rf"(?:/(?:messages|attachments)(?:/{CONVERSATION_ID})?|/fork/{CONVERSATION_ID})?)?"
 )
+OAUTH_RESULT_PATTERN = re.compile(r"/oauth/result/[a-f0-9]{32}")
 UPLOAD_PATTERN = re.compile(rf"/api/conversations/{CONVERSATION_ID}/attachments")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
@@ -72,6 +81,12 @@ def _gateway_file_limit() -> int:
     except (OSError, ValueError, AttributeError):
         pass
     raise PanelLaunchError("Gateway de anexos indisponível.")
+
+
+def _callbacks_connection() -> http.client.HTTPSConnection:
+    ca_file = ROOT / "configs" / "daemon" / "services" / "callbacks" / "tls" / "ca.pem"
+    context = ssl.create_default_context(cafile=ca_file)
+    return http.client.HTTPSConnection(BACKEND_HOST, CALLBACKS_HTTPS_PORT, context=context, timeout=200)
 
 
 class _ProxyHandler(BaseHTTPRequestHandler):
@@ -146,7 +161,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
         gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
-        if not (panel_path or gateway_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
+        oauth_path = path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path)
+        if not (panel_path or gateway_path or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
             self.send_error(404)
             return
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
@@ -169,6 +185,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except OSError:
             return
+        if oauth_path and self.command != "GET":
+            self.send_response(405)
+            self.send_header("Allow", "GET")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.command in {"PATCH", "DELETE"} and not gateway_path:
             self.send_response(405)
             self.send_header("Allow", "GET, HEAD, POST" if panel_path else "GET, HEAD")
@@ -176,7 +198,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=510)
+        if oauth_path:
+            try:
+                upstream = _callbacks_connection()
+            except (OSError, ValueError):
+                self.send_error(503)
+                return
+            # A requisição OAuth usa o host validado e dispensa qualquer sessão administrativa.
+            headers = {"Host": headers["Host"], "Connection": "close"}
+        else:
+            upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=510)
         try:
             body = None
             if length is not None:
@@ -190,12 +221,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except (http.client.HTTPException, OSError):
             upstream.close()
-            self.send_error(502)
+            self.send_error(503 if oauth_path else 502)
             return
         try:
             self.send_response_only(response.status)
             for name, value in response.getheaders():
-                if name.lower() not in HOP_HEADERS:
+                if name.lower() not in HOP_HEADERS and (not oauth_path or name.lower() != "set-cookie"):
                     self.send_header(name, value)
             self.send_header("Connection", "close")
             self.end_headers()
@@ -309,9 +340,6 @@ def _tls_context(certificate: Path, key: Path) -> ssl.SSLContext:
 
 
 def _register_tunnel_origin(host: str, port: int, certificate: Path, hostname: str | None):
-    source = str(ROOT / "onmyoji-daemon" / "src")
-    if source not in sys.path:
-        sys.path.insert(0, source)
     try:
         from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import PanelOriginRegistration
 

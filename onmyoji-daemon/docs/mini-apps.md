@@ -40,7 +40,7 @@ contratos e ferramentas MCP.
 ## Publicação externa compartilhada
 
 Mini Apps continua funcionando por HTTPS local quando o Gateway compartilhado
-ou o Tunnel estão parados. Ele declara os prefixos `a` e `oauth` ao Supervisor,
+ou o Tunnel estão parados. Ele declara o prefixo `a` ao Supervisor,
 que os associa ao processo conhecido e sincroniza o Gateway HTTP independente.
 O proxy preserva o path completo: as aplicações mantêm `/a/{app_id}/...`.
 
@@ -53,18 +53,12 @@ As respostas de publicação distinguem `local_url`, `public_url` configurada e
 `public_available`. Uma origem pública configurada pode permanecer consultável
 durante uma indisponibilidade. O diagnóstico separa prontidão local da pública.
 
-## Callbacks OAuth de integrações MCP
+## Callbacks
 
-Mini Apps recebe callbacks HTTPS para integrações explicitamente registradas no
-broker interno: BTG e E-mail. Cada uma possui seu próprio caminho, adaptador,
-vínculo de configuração e armazenamento autorizado. Nenhum miniapp de arquivos
-precisa ser publicado para realizar o consentimento.
+As rotas `public_callbacks` registradas por uma Mini App ficam sob
+`/a/{app_id}/...`. Cada rota exige o método, o caminho e o cabeçalho
+`X-Onmyoji-Callback-Secret` definidos na publicação.
 
-O callback do E-mail usa `/oauth/mcp/email/callback`; BTG usa
-`/oauth/mcp/btg/callback`. O Gateway compartilhado encaminha ambos, além de
-`/oauth/result/...`, pelo listener `oauth`. O broker continua em Mini Apps e
-obtém do Supervisor a origem e a disponibilidade públicas, sem ler a configuração
-interna do Tunnel. O setup permite cadastrar a mesma URI no cliente OAuth do provedor.
-O broker encaminha o retorno ao runtime MCP, onde tokens e PKCE são tratados
-internamente; credenciais e refresh tokens não são retornados ao navegador.
-O modo local de OAuth do E-mail funciona diretamente no setup sem o Gateway.
+O [serviço Callbacks](../../docs/integrations/mcp-oauth.md) atende ao OAuth
+das integrações MCP. O [plano do catálogo](plans/catalogo-mini-apps.md)
+descreve a evolução da biblioteca e dos pontos de entrada.

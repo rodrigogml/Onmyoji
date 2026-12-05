@@ -7,6 +7,9 @@ import sys
 from typing import Callable
 
 
+CALLBACKS_HTTPS_PORT = 39393
+
+
 @dataclass(frozen=True)
 class ServiceSpec:
     identifier: str
@@ -41,6 +44,11 @@ def miniapps_command(data_dir: Path) -> list[str]:
     return [runtime_python(data_dir), "-m", "onmyoji_daemon.miniapps", "--data-dir", str(data_dir)]
 
 
+def callbacks_command(data_dir: Path) -> list[str]:
+    return [runtime_python(data_dir), "-m", "onmyoji_daemon.callbacks", "--data-dir", str(data_dir),
+            "--http-port", str(CALLBACKS_HTTPS_PORT)]
+
+
 def btg_monitor_command(data_dir: Path) -> list[str]:
     return [runtime_python(data_dir), "-m", "onmyoji_daemon.btg_payments_monitor", "--data-dir", str(data_dir)]
 
@@ -63,7 +71,8 @@ def task_scheduler_command(data_dir: Path) -> list[str]:
 
 SERVICES: dict[str, ServiceSpec] = {
     "telegram": ServiceSpec("telegram", "telegram.", telegram_command, "Gateway de execução da instância", additional_namespaces=("notification.",)),
-    "mini-apps": ServiceSpec("mini-apps", "mini-apps.", miniapps_command, "Gateway de Mini Apps da instância", True, 39391, ("a", "oauth")),
+    "mini-apps": ServiceSpec("mini-apps", "mini-apps.", miniapps_command, "Gateway de Mini Apps da instância", True, 39391, ("a",)),
+    "callbacks": ServiceSpec("callbacks", "callbacks.", callbacks_command, "Callbacks das integrações da instância", True, CALLBACKS_HTTPS_PORT, ("oauth",)),
     "btg-payments-monitor": ServiceSpec("btg-payments-monitor", "btg-monitor.", btg_monitor_command, "Acompanhamento de pagamentos BTG por consultas"),
     "gateway": ServiceSpec("gateway", "gateway.", gateway_command, "Gateway HTTP compartilhado da instância"),
     "cloudflare-tunnel": ServiceSpec("cloudflare-tunnel", "cloudflare-tunnel.", cloudflare_tunnel_command, "Publicação Cloudflare Tunnel da instância", contain_process_tree=True),

@@ -4156,7 +4156,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         show_publication_diagnosis()
         print("\n  8. Confirmar o acesso pelo link público")
         test_publication()
-        note("Para publicar Mini Apps e OAuth, abra Daemon > M. Mini Apps > W. O acesso local pode ser validado separadamente.")
+        note("Para publicar aplicações, abra Daemon > M. Mini Apps > W. Para OAuth, abra Daemon > C. Callbacks.")
 
     def publication_listeners() -> None:
         if not start_publication_service("gateway"): return
@@ -4319,6 +4319,27 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             elif choice == "5": publication_menu()
             else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
+    def callbacks_menu() -> None:
+        while True:
+            screen("Callbacks", "Rotas OAuth das integrações da instância")
+            item("1.", "Consultar estado e origem OAuth")
+            item("2.", "Habilitar e iniciar")
+            item("3.", "Desabilitar e parar")
+            item("X.", "Voltar")
+            choice = prompt("Opção: ").strip().casefold()
+            if choice in {"x", "\x1b"}: return
+            if choice == "1":
+                flow_heading("Estado de Callbacks", "Serviço e endereço da Web UI ou do Gateway")
+                completed = publication_command("callbacks", "status")
+                result(completed.returncode == 0, (completed.stdout or completed.stderr).strip())
+            elif choice == "2":
+                if lifecycle("enable", ["callbacks"]):
+                    lifecycle("start", ["callbacks"])
+            elif choice == "3":
+                lifecycle("disable", ["callbacks"])
+            else:
+                alert("Opção inválida. Escolha uma das alternativas ou cancele.")
+
     def uninstall_instance() -> None:
         """Confirma a remoção sem abrir um submenu de opção única."""
         if not installed():
@@ -4344,7 +4365,8 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         item("3.", "Desinstalar daemon da instância", "Remove configurações e estado locais")
         print()
         item("T.", "Telegram", "Configuração, teste e pareamento")
-        item("M.", "MiniApps", "Aplicações, HTTPS local e OAuth")
+        item("M.", "MiniApps", "Aplicações e HTTPS local")
+        item("C.", "Callbacks", "Rotas OAuth das integrações")
         item("P.", "Publicação externa", "Gateway HTTP e Cloudflare Tunnel compartilhados")
         item("N.", "Eventos do agente", "Listener HTTP local e incidentes")
         item("A.", "Agendamentos", "Consulta somente leitura das definições TOML")
@@ -4360,10 +4382,11 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             if not installed(): result(False, "Instale o daemon pela opção 1 antes de operá-lo.")
             else: operation_menu()
         elif choice == "3": uninstall_instance()
-        elif choice in {"t", "m", "p", "n", "a"}:
+        elif choice in {"t", "m", "c", "p", "n", "a"}:
             if not installed(): result(False, "Instale o daemon pela opção 1 antes de configurar serviços.")
             elif choice == "t": telegram_menu()
             elif choice == "m": miniapps_menu()
+            elif choice == "c": callbacks_menu()
             elif choice == "n": notification_menu(root)
             elif choice == "a": scheduler_menu(root)
             else: publication_menu()

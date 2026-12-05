@@ -11,6 +11,7 @@ import tomllib
 from .contracts import EmailError
 from .scheduling import interval_seconds
 from .oauth import EmailOAuth
+from ..callback_client import invoke_oauth
 from ..runtime import mcp_runtime_python
 from setupOnmyoji import vault_entry_path
 
@@ -66,9 +67,11 @@ def edit_endpoint(config, ui, current, kind, account_name, reuse_auth=None):
         auth = {"mode": "password", "credential_profile": vault, "credential_entry_path": credential[0], **credential[1]}
     else:
         provider = "google" if mode == "OAuth2 Google" else "microsoft"
-        callback = ui.flow_choice("Callback OAuth", ["Local (navegador nesta máquina)", "MiniApps / Tunnel (HTTPS público)"], "Local (navegador nesta máquina)")
+        local_callback = "Local (navegador nesta máquina)"
+        remote_callback = "Serviço de Callbacks (HTTPS público)"
+        callback = ui.flow_choice("Callback OAuth", [local_callback, remote_callback], local_callback)
         if not callback: return None
-        client_type = ui.flow_choice("Tipo do cliente cadastrado no provedor", ["Público / Desktop", "Confidencial / Web"], "Confidencial / Web" if callback == "MiniApps / Tunnel (HTTPS público)" else "Público / Desktop")
+        client_type = ui.flow_choice("Tipo do cliente cadastrado no provedor", ["Público / Desktop", "Confidencial / Web"], "Confidencial / Web" if callback == remote_callback else "Público / Desktop")
         if not client_type: return None
         ui.note("Use entrada dedicada: Client ID em username e Client Secret em password. As notas são reservadas ao estado OAuth.")
         fields = [("client_id_field", "Client ID", "username")]
@@ -80,7 +83,7 @@ def edit_endpoint(config, ui, current, kind, account_name, reuse_auth=None):
         from ..credentials import KeePassCredentialResolver
         client_id = KeePassCredentialResolver(config.root).resolve(vault, credential[0], "username")
         auth = {"mode": "oauth2", "credential_profile": vault, "credential_entry_path": credential[0], "provider": provider,
-                "client_id": client_id, "client_type": "public" if client_type == "Público / Desktop" else "confidential", "client_secret_field": "password", "callback_mode": "local" if callback == "Local (navegador nesta máquina)" else "remote"}
+                "client_id": client_id, "client_type": "public" if client_type == "Público / Desktop" else "confidential", "client_secret_field": "password", "callback_mode": "local" if callback == local_callback else "remote"}
         if provider == "microsoft":
             tenant = ui.ask("Tenant Microsoft", value.get("auth", {}).get("tenant", "common"), True)
             if not tenant: return None
@@ -91,9 +94,13 @@ def edit_endpoint(config, ui, current, kind, account_name, reuse_auth=None):
             auth["callback_port"] = int(callback_port)
             ui.note(f"Cadastre no provedor: http://127.0.0.1:{callback_port}/oauth/mcp/email/callback")
         else:
-            from ..mini_apps.service import MiniAppsMcpService
-            try: suggestion = MiniAppsMcpService(config.root).invoke("oauth.callback-url", {"integration": "email"})["callbackUrl"]
-            except ValueError: suggestion = value.get("auth", {}).get("redirect_uri", "")
+            configured_redirect = value.get("auth", {}).get("redirect_uri", "")
+            try:
+                suggestion = invoke_oauth(config.root, "callback-url", {
+                    "integration": "email", "redirect_uri": configured_redirect,
+                })["callbackUrl"]
+            except (KeyError, ValueError):
+                suggestion = configured_redirect
             uri = ui.ask("Callback HTTPS cadastrado no provedor", suggestion, True)
             if not uri: return None
             auth["redirect_uri"] = uri
@@ -215,18 +222,17 @@ def manage(config, ui, name):
                     if choice == "10": ui.note("O consentimento local é concluído no próprio setup."); continue
                     run_admin(config, ui, name, "authorize-local", kind)
                 else:
-                    from ..mini_apps.service import MiniAppsMcpService
-                    service = MiniAppsMcpService(config.root); params = {"integration": "email", "profile": name + "--" + kind, "confirm": True}
+                    params = {"integration": "email", "profile": name + "--" + kind, "confirm": True}
                     if choice == "6":
                         ui.note(ui.ensure_mcp_runtime(config.root))
-                        result = service.invoke("oauth.start", params)
+                        result = invoke_oauth(config.root, "start", params)
                         ui.note("Abra o endereço para autorizar: " + result["authorizationUrl"])
                         ui.note("Sessão: " + result["sessionId"])
                     else:
                         session = ui.ask("Identificador da sessão", required=True)
                         action = ui.flow_choice("Autorização remota", ["Consultar", "Cancelar"], "Consultar")
                         if not session or not action: continue
-                        result = service.invoke("oauth.status" if action == "Consultar" else "oauth.cancel", {**params, "session_id": session})
+                        result = invoke_oauth(config.root, "status" if action == "Consultar" else "cancel", {**params, "session_id": session})
                         ui.note(json.dumps(result, ensure_ascii=False))
                 continue
             elif choice == "7":

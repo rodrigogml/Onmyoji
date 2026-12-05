@@ -51,14 +51,25 @@ OAUTH_ADAPTERS = {
 OAUTH_CALLBACKS = {values[2]: integration for integration, values in OAUTH_ADAPTERS.items()}
 
 
+def oauth_callback_urls(integration: str, origins: tuple[str, ...]) -> tuple[str, ...]:
+    """Gera as URIs exatas da integração na ordem preferida de exposição."""
+    ensure(bool(origins), "Origem OAuth pública indisponível")
+    for origin in origins:
+        parsed = urllib.parse.urlsplit(origin)
+        ensure(parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password and parsed.path in {"", "/"} and not parsed.query and not parsed.fragment, "Origem OAuth pública inválida")
+    return tuple(origin.rstrip("/") + OAUTH_ADAPTERS[integration][2] for origin in origins)
+
+
 class McpOAuthBroker:
-    def __init__(self, root: Path, public_origin: Callable[[], str]):
+    def __init__(self, root: Path, public_origin: Callable[[], str | tuple[str, ...]]):
         self.root = root.resolve()
         self.public_origin = public_origin
-        directory = self.root / "configs" / "daemon" / "services" / "mini-apps" / "oauth"
-        ensure(directory.resolve().is_relative_to(self.root / "configs"), "Estado OAuth deve permanecer em configs.")
-        directory.mkdir(parents=True, exist_ok=True)
-        self.path = directory / "sessions.sqlite3"
+        services = self.root / "configs" / "daemon" / "services"
+        current = services / "callbacks" / "oauth" / "sessions.sqlite3"
+        legacy = services / "mini-apps" / "oauth" / "sessions.sqlite3"
+        self.path = legacy if not current.exists() and legacy.exists() else current
+        ensure(self.path.resolve().is_relative_to(self.root / "configs"), "Estado OAuth deve permanecer em configs.")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         with self.connection() as con:
             con.executescript("""
@@ -99,9 +110,8 @@ class McpOAuthBroker:
 
     def describe(self, integration: str, profile: str) -> dict[str, Any]:
         ensure(integration in OAUTH_ADAPTERS, "Integração OAuth MCP inválida")
-        origin = self.public_origin()
-        parsed = urllib.parse.urlsplit(origin)
-        ensure(parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password and parsed.path in {"", "/"} and not parsed.query and not parsed.fragment, "Origem OAuth pública inválida")
+        provided = self.public_origin()
+        callbacks = oauth_callback_urls(integration, (provided,) if isinstance(provided, str) else provided)
         metadata = self.adapter(integration, profile, "describe")
         fields = {"issuer", "authorizationEndpoint", "redirectUri", "binding"}
         location = "storage_root"
@@ -114,8 +124,8 @@ class McpOAuthBroker:
         declared = Path(metadata[location]).resolve()
         expected = self.root / "configs" / "mcp" / OAUTH_ADAPTERS[integration][1]
         ensure(declared == expected.resolve(), "Estado OAuth MCP inválido")
-        callback = origin.rstrip("/") + OAUTH_ADAPTERS[integration][2]
-        return {**metadata, "callbackUrl": callback, "redirectMatches": callback == metadata["redirectUri"]}
+        matches = metadata["redirectUri"] in callbacks
+        return {**metadata, "callbackUrl": metadata["redirectUri"] if matches else callbacks[0], "redirectMatches": matches}
 
     @staticmethod
     def expire(con: sqlite3.Connection) -> None:
@@ -204,7 +214,8 @@ class McpOAuthBroker:
             raise
         return self.status(identifier, integration, profile)
 
-    def callback(self, integration: str, query: dict[str, list[str]]) -> str:
+    def callback(self, integration: str, query: dict[str, list[str]], *, observed_origin: str | None = None) -> str:
+        """Consome uma sessão válida vinculada à origem observada pelo listener."""
         ensure(len(query.get("state", [])) == 1, "Callback OAuth sem state único")
         state = query["state"][0]
         ensure(isinstance(state, str) and 20 <= len(state) <= 200, "State OAuth inválido")
@@ -212,6 +223,8 @@ class McpOAuthBroker:
             self.expire(con)
             row = con.execute("SELECT * FROM authorization WHERE stateHash=? AND integration=?", (hash_value(state), integration)).fetchone()
             ensure(row is not None and row["status"] == "awaiting", "Callback OAuth expirado, consumido ou desconhecido")
+            if observed_origin is not None:
+                ensure(observed_origin + OAUTH_ADAPTERS[integration][2] == row["redirectUri"], "Origem do retorno OAuth divergente")
             code, error, issuer = query.get("code", []), query.get("error", []), query.get("iss", [])
             ensure(len(issuer) <= 1 and (not issuer or issuer == [row["issuer"]]), "Emissor OAuth divergente")
             ensure(not row["issuerRequired"] or issuer == [row["issuer"]] or len(error) == 1 and not code, "Emissor OAuth ausente")

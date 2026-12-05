@@ -3,12 +3,12 @@
 O Daemon oferece dois serviços independentes para publicar listeners locais em
 um hostname Cloudflare. `gateway` recebe HTTP e roteia pelo primeiro segmento do
 path; `cloudflare-tunnel` administra a conexão Cloudflare e o processo
-`cloudflared`. Mini Apps hospeda aplicações e o OAuth Broker como consumidor.
+`cloudflared`. Mini Apps hospeda aplicações e Callbacks atende as integrações OAuth.
 
 ```text
 Cloudflare → cloudflared → Gateway HTTPS → listener local
                                           ├─ /a/...     → Mini Apps
-                                          ├─ /oauth/... → OAuth em Mini Apps
+                                          ├─ /oauth/... → Callbacks (compatibilidade)
                                           └─ outro prefixo → serviço registrado
 ```
 
@@ -16,7 +16,8 @@ O Gateway integrado mantém um Tunnel e um hostname por instância. Seu ingress
 contém uma única origem Gateway e o fallback final `http_status:404`. Os
 listeners são selecionados no Gateway pelo primeiro segmento do caminho.
 Túneis externos da instância encaminham diretamente à origem cadastrada em
-Cloudflare.
+Cloudflare. Na publicação da Web UI, seu proxy HTTPS encaminha as rotas OAuth
+conhecidas diretamente a Callbacks. Consulte [OAuth remoto](../../docs/integrations/mcp-oauth.md).
 
 ## Configuração e operação
 
@@ -44,7 +45,7 @@ continua disponível para recuperação e preserva os listeners já expostos.
 
 Em uma publicação já provisionada, associe a conta, a zona e o hostname em uso.
 A troca desse endereço exige migração própria, pois os links das Mini Apps e
-as URIs de callback cadastradas nos provedores OAuth dependem dele. Quando uma
+as URIs OAuth ainda cadastradas com o endereço legado dependem dele. Quando uma
 referência KeePass for movida no catálogo, salve o vínculo outra vez para
 atualizar a seleção usada pela publicação.
 
@@ -358,7 +359,7 @@ removidos; `Host` usa a autoridade configurada, e headers de encaminhamento não
 são aceitos como identidade do cliente. Logs HTTP não registram query strings,
 cookies ou credenciais.
 
-Os trechos cloudflared → Gateway e Gateway → Mini Apps validam TLS por CAs
+Os trechos cloudflared → Gateway e Gateway → Mini Apps ou Callbacks validam TLS por CAs
 privadas explícitas. Não há `noTLSVerify` global. Autenticação e autorização de
 negócio permanecem no serviço destinatário, incluindo Basic, claim, sessões,
 segredos de callback, `state` OAuth e PKCE.
@@ -369,8 +370,8 @@ com origem pública configurada, disponibilidade, `checked_at`, `confirmed_at`
 (última sincronização confirmada para a geração atual) e erro sanitizado.
 `public_url` configurada não
 prova acesso externo: consulte também `public_available` e o diagnóstico. Mini
-Apps continua local quando a publicação falha; OAuth remoto exige o caminho
-público pronto. URLs existentes e callbacks cadastrados são preservados.
+Apps continua local quando a publicação falha. OAuth remoto exige que o
+navegador possa alcançar o endereço HTTPS registrado no provedor.
 
 ### Recuperação de conectividade
 
@@ -461,7 +462,7 @@ substitui configurações divergentes. Conta, zona, Tunnel ID, nome, hostname,
 referências KeePass e executável são preservados.
 
 Após encerrar o proprietário antigo e confirmar a saída do seu conector, a
-migração prepara Mini Apps e Gateway, espera as reservas `a` e `oauth` e testa
+migração prepara Mini Apps, Callbacks e Gateway, espera as reservas `a` e `oauth` e testa
 HTTPS/encaminhamento local. Só então troca o ingress e inicia o novo proprietário.
 A conclusão exige o conector ativo, ingress confirmado, DNS compatível e conexão estabelecida. A troca do ingress só é aplicada se a configuração remota ainda corresponder ao snapshot validado no diagnóstico.
 Nenhum hostname ou callback cadastrado no provedor é alterado.

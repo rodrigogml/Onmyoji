@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import ssl
 import time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from ...state_layout import state_path
@@ -64,13 +65,17 @@ class PanelOriginRegistration:
 
     def allows_public_hostname(self, hostname: str) -> bool:
         """Aceita apenas o hostname público de uma publicação pronta deste painel."""
-        try:
-            tunnels = self.catalog.read()["tunnels"].values()
-        except TunnelError:
-            return False
-        return any(entry.get("destination_type") == "instance" and entry.get("enabled") is True
-                   and entry.get("configuration_pending") is False and entry.get("tunnel_id")
-                   and entry.get("hostname") == hostname for entry in tunnels)
+        return hostname in _published_hostnames(self.catalog)
+
+
+def _published_hostnames(catalog: CloudflareManagementCatalog) -> set[str]:
+    try:
+        tunnels = catalog.read()["tunnels"].values()
+    except TunnelError:
+        return set()
+    return {entry["hostname"] for entry in tunnels
+            if entry.get("destination_type") == "instance" and entry.get("enabled") is True
+            and entry.get("configuration_pending") is False and entry.get("tunnel_id") and entry.get("hostname")}
 
 
 def _read_lease(directory: Path, lease: Path, now: float) -> dict[str, str] | None:
@@ -115,3 +120,24 @@ def read_panel_origin(root: Path) -> dict[str, str]:
     if len(origins) > 1:
         raise TunnelError("panel_origin_ambiguous", "Há mais de um lançador HTTPS ativo para esta instância. Mantenha apenas o painel que deseja publicar.")
     return origins[0]
+
+
+def read_panel_oauth_origin(root: Path) -> str | None:
+    """Resolve o endereço canônico a partir do painel HTTPS e de seu túnel cadastrado.
+
+    Com mais de um hostname público pronto, a origem fica indefinida.
+    Sem hostname público, usa o nome e a porta HTTPS registrados na rede local.
+    """
+    try:
+        panel = read_panel_origin(root)
+    except TunnelError:
+        return None
+    public_hosts = _published_hostnames(CloudflareManagementCatalog(root))
+    if len(public_hosts) == 1:
+        return "https://" + next(iter(public_hosts))
+    if public_hosts:
+        return None
+    server = panel["server_name"]
+    port = urlsplit(panel["url"]).port
+    authority = f"[{server}]" if ":" in server else server
+    return "https://" + (authority if port == 443 else f"{authority}:{port}")

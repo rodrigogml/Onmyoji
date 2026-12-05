@@ -7,6 +7,7 @@ from email import policy
 from email.utils import getaddresses, make_msgid, formatdate
 from pathlib import Path
 
+from ..callback_client import invoke_oauth
 from ..configuration import McpConfiguration
 from ..artifacts import ArtifactPathError, default_output
 from .configuration import validate_configuration, validate_roots
@@ -64,11 +65,10 @@ class EmailService:
             if operation in {"start_authorization", "get_authorization_status", "cancel_authorization"}:
                 connection = args["connection"]
                 require(connection in {"incoming", "smtp"} and account.get(connection, {}).get("auth", {}).get("callback_mode") == "remote", "remote_mode_required", "Escolha uma conexão com OAuth remoto.")
-                from ..mini_apps.service import MiniAppsMcpService
                 params = {"integration": "email", "profile": name + "--" + connection, "confirm": args.get("confirm", False)}
                 if args.get("session_id"): params["session_id"] = args["session_id"]
                 action = {"start_authorization": "start", "get_authorization_status": "status", "cancel_authorization": "cancel"}[operation]
-                return MiniAppsMcpService(self.root).invoke("oauth." + action, params)
+                return invoke_oauth(self.root, action, params)
             if operation in COMMON: return self.diagnose(account, connections, operation)
             if operation == "get_submission_status":
                 return SubmissionStore(self.root).status(name, args["request_id"], digest(account["smtp"]))

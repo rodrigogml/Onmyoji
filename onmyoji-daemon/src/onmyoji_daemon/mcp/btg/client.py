@@ -263,15 +263,15 @@ class Client:
         try:
             from onmyoji_daemon.supervisor import endpoint
             from onmyoji_daemon.rpc import RpcError, call
-            params = {"profile": self.profile["_profile"], "confirm": confirm}
+            params = {"integration": "btg", "profile": self.profile["_profile"], "confirm": confirm}
             if session_id:
                 params["session_id"] = session_id
             host, port, token = endpoint(root)
-            return call(host, port, token, "mini-apps.oauth." + action, params, timeout=200)
+            return call(host, port, token, "callbacks.oauth." + action, params, timeout=200)
         except RpcError as error:
-            raise BtgError("remote_oauth_rejected", "OAuth remoto recusado pelo Gateway: " + str(error)) from error
+            raise BtgError("remote_oauth_rejected", "OAuth remoto recusado pelo serviço de Callbacks: " + str(error)) from error
         except (OSError, ValueError, ImportError, RuntimeError) as error:
-            raise BtgError("remote_oauth_unavailable", "OAuth remoto indisponível; confira Gateway, Tunnel, callback e perfil.") from error
+            raise BtgError("remote_oauth_unavailable", "OAuth remoto indisponível. Confira Callbacks, a publicação HTTPS e o perfil.") from error
 
     def token(self) -> dict[str, Any]:
         with credential_lock(self.profile):

@@ -92,7 +92,8 @@ function readDaemon(string $root): array
 
     $labels = [
         'telegram' => 'Gateway Telegram',
-        'mini-apps' => 'Mini Apps e OAuth',
+        'mini-apps' => 'Mini Apps',
+        'callbacks' => 'Callbacks',
         'btg-payments-monitor' => 'Monitor de pagamentos BTG',
         'gateway' => 'Gateway HTTP',
         'cloudflare-tunnel' => 'Cloudflare Tunnel',

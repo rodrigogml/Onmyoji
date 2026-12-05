@@ -30,7 +30,6 @@ from aiohttp import web
 
 from .rpc import RpcServer
 from .gateway.component.tls import ensure_material, install_trust, server_context
-from .mcp.oauth_broker import BTG_INTEGRATION, OAUTH_ADAPTERS, OAUTH_CALLBACKS, McpOAuthBroker, OAuthError
 
 
 STATES = {"CREATED", "PUBLISHED_UNCLAIMED", "ACTIVE", "UNPUBLISHED", "EXPIRED", "ERROR", "DELETED"}
@@ -146,8 +145,6 @@ class MiniAppsGateway:
         self.http_runner: web.AppRunner | None = None; self.last_error: str | None = None
         self.publication: dict[str, Any] = {"public_origin": None, "gateway_ready": False, "public_ready": False, "listeners": [], "tunnel": {"configured": False}}
         self.http_ready = False
-        self.oauth_broker: McpOAuthBroker | None = None
-        self.oauth_callback_hits: dict[str, list[float]] = {}
         self._migrate()
         self._restore_publications()
 
@@ -224,9 +221,8 @@ class MiniAppsGateway:
     def publication_status(self, prefix: str) -> dict[str, Any]:
         """Retorna a origem configurada e a disponibilidade confirmada pelo Daemon.
 
-        O snapshot não consulta serviços durante uma operação OAuth, evitando
-        chamadas RPC aninhadas. Uma URL configurada permanece consultável
-        quando o transporte externo está indisponível.
+        Uma URL configurada permanece consultável quando o transporte externo
+        está indisponível.
         """
         with self.lock:
             snapshot = dict(self.publication)
@@ -702,24 +698,11 @@ class MiniAppsGateway:
         if action == "file-review.status": return self.file_review_status(params.get("review_id"))
         if action == "file-review.cancel": return self.cancel_file_review(params)
         if action == "publication.describe":
-            return {"schema_version": 1, "listeners": [{"path_prefix": prefix, "target": f"https://127.0.0.1:{self.http_port}", "ca_file": str(self.data_dir / "tls" / "ca.pem"), "ready": self.http_ready} for prefix in ("a", "oauth")]}
+            return {"schema_version": 1, "listeners": [{"path_prefix": "a", "target": f"https://127.0.0.1:{self.http_port}", "ca_file": str(self.data_dir / "tls" / "ca.pem"), "ready": self.http_ready}]}
         if action == "publication.update":
             with self.lock:
                 self.publication = {key: params.get(key) for key in ("public_origin", "gateway_ready", "public_ready", "listeners", "tunnel", "checked_at", "confirmed_at", "error_code", "last_error")}
             return {"updated": True}
-        if action.startswith("oauth."):
-            integration = params.get("integration", BTG_INTEGRATION)
-            if integration not in OAUTH_ADAPTERS: raise ValueError("Integração OAuth inválida")
-            if action == "oauth.callback-url":
-                return {"integration": integration, "callbackUrl": self._oauth_origin().rstrip("/") + OAUTH_ADAPTERS[integration][2]}
-            broker = self._oauth_broker()
-            if action == "oauth.info": return broker.info(integration, str(params["profile"]))
-            if action == "oauth.active": return broker.active(integration, str(params["profile"]))
-            if action == "oauth.cancel-active": return broker.cancel_active(integration, str(params["profile"]), params.get("confirm") is True)
-            if action == "oauth.start": return broker.start(integration, str(params["profile"]), params.get("confirm") is True)
-            if action == "oauth.status": return broker.status(str(params["session_id"]), integration, params.get("profile"))
-            if action == "oauth.cancel": return broker.cancel(str(params["session_id"]), params.get("confirm") is True, integration, params.get("profile"))
-            raise ValueError("unknown OAuth method")
         if action == "status": return {"state": "running", "http_port": self.http_port, "apps": len(self.list()), "last_error": self.last_error}
         if action == "diagnose": return self.diagnose()
         if action == "list": return self.list()
@@ -762,48 +745,6 @@ class MiniAppsGateway:
     async def admin_status(self, request: web.Request) -> web.StreamResponse:
         self._admin(request); return web.json_response(self.rpc("mini-apps.status", {}))
 
-    def _oauth_origin(self) -> str:
-        publication = self.publication_status("oauth")
-        if not self.http_ready or not publication.get("available") or not publication.get("public_origin"):
-            raise OAuthError("Inicie o Gateway e o Tunnel provisionado para OAuth remoto")
-        return str(publication["public_origin"]).rstrip("/")
-
-    def _oauth_broker(self) -> McpOAuthBroker:
-        with self.lock:
-            if self.oauth_broker is None:
-                self.oauth_broker = McpOAuthBroker(self.root, self._oauth_origin)
-            return self.oauth_broker
-
-    @staticmethod
-    def _oauth_page(message: str, status: int = 200) -> web.Response:
-        import html
-        body = '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autorização da integração</title><main><h1>Autorização da integração</h1><p>' + html.escape(message) + '</p></main></html>'
-        return web.Response(text=body, content_type="text/html", status=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff"})
-
-    async def mcp_oauth_callback(self, request: web.Request) -> web.StreamResponse:
-        peer, stamp = request.remote or "unknown", time.time()
-        hits = [value for value in self.oauth_callback_hits.get(peer, []) if value > stamp - 60]
-        if len(hits) >= 30:
-            return self._oauth_page("Muitas tentativas. Aguarde antes de tentar novamente.", 429)
-        hits.append(stamp); self.oauth_callback_hits[peer] = hits
-        try:
-            broker = self._oauth_broker()
-            query = {key: request.query.getall(key) for key in request.query.keys()}
-            integration = OAUTH_CALLBACKS.get(request.path)
-            if integration is None:
-                raise ValueError("Rota OAuth desconhecida")
-            identifier = await asyncio.to_thread(broker.callback, integration, query)
-        except (ValueError, OSError, sqlite3.Error):
-            return self._oauth_page("Retorno inválido, expirado ou já utilizado. Consulte o agente no chat.", 400)
-        raise web.HTTPSeeOther("/oauth/result/" + identifier, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
-
-    async def mcp_oauth_result(self, request: web.Request) -> web.Response:
-        try:
-            message = self._oauth_broker().result(request.match_info["session_id"])
-        except (ValueError, OSError, sqlite3.Error):
-            return self._oauth_page("Autorização não encontrada.", 404)
-        return self._oauth_page(message)
-
     async def _http_main(self) -> None:
         app = web.Application(client_max_size=MAX_BODY_BYTES)
         async def start_cleanup(_app: web.Application) -> None:
@@ -824,9 +765,6 @@ class MiniAppsGateway:
         app.router.add_route("*", "/internal/v1/apps/{app_id}", self.admin_request)
         app.router.add_route("POST", "/internal/v1/apps/{app_id}/{action:publish|unpublish|reload}", self.admin_request)
         app.router.add_route("GET", "/internal/v1/status", self.admin_status)
-        for callback_path in OAUTH_CALLBACKS:
-            app.router.add_route("GET", callback_path, self.mcp_oauth_callback)
-        app.router.add_route("GET", "/oauth/result/{session_id}", self.mcp_oauth_result)
         app.router.add_route("*", "/a/{app_id}/{tail:.*}", self.public_request)
         app.router.add_route("*", "/a/{app_id}", self.public_request)
         tls_dir = self.data_dir / "tls"; ensure_material(tls_dir)

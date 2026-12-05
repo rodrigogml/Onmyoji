@@ -1,35 +1,38 @@
-# OAuth remoto do MCP no Gateway Mini Apps
+# Serviço Callbacks e OAuth das integrações MCP
 
-O Gateway HTTP compartilhado encaminha retornos OAuth pelo listener `oauth` para o broker em Mini Apps. O Cloudflare Tunnel tem ciclo de vida independente. A rota pública é estável por integração, enquanto cada autorização tem uma sessão temporária. O agente apresenta a URL de autorização ao usuário no chat ou Telegram; o usuário autentica no site do provedor e retorna à página de resultado. Consulte [Publicação externa](../../onmyoji-daemon/docs/publicacao-externa.md) para preparação e migração.
-
-O primeiro consumidor é o MCP BTG Empresas. O gateway cuida de sessão, callback, expiração e encaminhamento. O módulo MCP cuida de escopos, troca do código, conferência do recurso autorizado, renovação e armazenamento seguro dos tokens.
+Callbacks recebe os retornos de autorização e exibe o resultado no navegador. Os adaptadores MCP mantêm a identidade do provedor, a troca do código, as credenciais e o armazenamento de tokens. O agente apresenta a URL de consentimento no canal atual e acompanha a sessão no daemon.
 
 ## Endereços e requisitos
 
-Callback BTG MCP: `https://<hostname-do-tunnel>/oauth/mcp/btg/callback`.
+Em **Daemon > Callbacks**, habilite o serviço e consulte o endereço HTTPS da Web UI. O lançador HTTPS encaminha as rotas abaixo, além de `/oauth/result/<sessionId>`, ao serviço local. Quando existir uma publicação única da Web UI no catálogo Cloudflare, o serviço sugere esse hostname. Sem essa publicação, usa o endereço HTTPS que o lançador registrou na rede local. O navegador que abre o consentimento precisa alcançar o endereço, e o provedor pode exigir DNS público ou um domínio verificável.
 
-Esse endereço não depende de UUID de publicação, cookies de Mini App ou criação de novos apps. O gateway hospeda a página de resultado como parte da extensão OAuth. Não é necessário publicar uma Mini App separada por consentimento. Os callbacks `public_callbacks` existentes continuam exigindo seu cabeçalho secreto; sua autenticação não foi relaxada.
+| Integração | Caminho da URI de retorno |
+| --- | --- |
+| BTG Empresas | `/oauth/mcp/btg/callback` |
+| E-mail remoto | `/oauth/mcp/email/callback` |
+| Mercado Livre | `/oauth/mcp/mercadolivre/callback` |
+| Mercado Pago | `/oauth/mcp/mercadopago/callback` |
 
-Requisitos para iniciar:
+Cadastre a URI completa no provedor e no perfil MCP com correspondência exata. A política de autenticação do painel se aplica às páginas e APIs administrativas. O callback usa o estado OAuth de sua própria sessão, com o hostname validado pelo proxy HTTPS. Ao publicar a Web UI, configure a política de borda para permitir o retorno pelas rotas de OAuth. A consulta local identifica a configuração disponível e a validação externa confirma DNS, TLS e política de borda.
 
-- Mini Apps, Gateway HTTP compartilhado e Tunnel provisionado em execução, com hostname estável e listener `oauth` disponível.
-- Perfil MCP BTG configurado.
-- Callback completo cadastrado no aplicativo do provedor e no perfil MCP, com correspondência exata.
-- Execução do gateway/adapter sob identidade capaz de acessar o provedor de segredos do perfil.
-- Rota pública OAuth acessível pelo navegador externo; políticas Cloudflare Access/WAF adicionais não podem impedir esse retorno.
+## Atualização e compatibilidade
 
-O setup do Tunnel não cadastra aplicativos ou redirect URIs nos provedores. Mudar hostname exige atualizar esses cadastros e perfis. O estado local de prontidão não substitui teste real de DNS, TLS e eventual política de borda.
+Perfis já cadastrados no hostname do Gateway integrado continuam autorizando no mesmo endereço enquanto o listener `oauth` e o túnel anterior estiverem disponíveis. Novos perfis recebem a sugestão da Web UI quando a origem é conhecida. Alterar a URI de um perfil existente exige registrar a nova URI no provedor. O OAuth local de E-mail continua disponível no setup.
+
+Na primeira abertura do registro do Gateway após a atualização, a reserva `oauth` passa de `mini-apps` para `callbacks`, preservando habilitação ou remoção. O estado de retomada de Callbacks herda a preferência anterior de Mini Apps até ser salvo separadamente. O broker abre o banco legado já existente em `configs/daemon/services/mini-apps/oauth/sessions.sqlite3`. Instalações novas usam `configs/daemon/services/callbacks/oauth/sessions.sqlite3`. Tokens e referências de cofre seguem nos perfis MCP.
+
+Em um rollback de código, use a versão anterior do Gateway para remover a reserva `oauth` de `callbacks` e restaurar a reserva de `mini-apps` se ela estava habilitada ou desabilitada. Preserve o estado anterior de remoção quando esse era o estado da rota. [Publicação externa](../../onmyoji-daemon/docs/publicacao-externa.md#contrato-de-listeners)
 
 ## Comandos para o agente
 
 ```powershell
-python -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> mini-apps oauth info --profile <perfil>
-python -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> mini-apps oauth start --profile <perfil> --confirm
-python -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> mini-apps oauth status --session-id <id>
-python -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> mini-apps oauth cancel --session-id <id> --confirm
+python -B -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> callbacks oauth info --profile <perfil>
+python -B -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> callbacks oauth start --profile <perfil> --confirm
+python -B -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> callbacks oauth status --session-id <id>
+python -B -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> callbacks oauth cancel --session-id <id> --confirm
 ```
 
-O CLI administrativo oferece as mesmas ações com `oauth`, `--profile`, `--session-id` e `--confirm`.
+Use `--integration email`, `--integration mercadolivre` ou `--integration mercadopago` para escolher outro adaptador. BTG é o padrão. A CLI `mini-apps oauth`, o RPC `mini-apps.oauth.*` e as ferramentas MCP `mini_apps.oauth_*` permanecem como aliases.
 
 `info` retorna callback esperado, URI configurada e `redirectMatches`. `start` exige autorização explícita, devolve sessionId, authorizationUrl, callbackUrl, expiresIn e status. Apresente authorizationUrl no canal atual sem abrir navegador no servidor. A infraestrutura não envia mensagens externas nem notificações sozinha.
 
@@ -43,13 +46,13 @@ O callback aceita GET com exatamente um state e um code, ou um error do provedor
 
 A URI/issuer/binding do adaptador são conferidos novamente antes da troca. Se o perfil mudou, a sessão falha sem trocar o código. O adaptador recebe o código somente por stdin de um subprocesso local fixo; URLs, comandos e arquivos arbitrários não podem ser fornecidos pelo agente para escolher o receptor.
 
-Após o processamento, o gateway redireciona para `/oauth/result/<sessionId>`, removendo code/state da URL da página final. A página informa apenas o resultado e orienta voltar ao chat. Usa no-store, no-referrer, CSP sem recursos externos e bloqueio de enquadramento. Access logs HTTP do gateway ficam desligados para não registrar query strings OAuth; os eventos funcionais dos Mini Apps permanecem disponíveis. Políticas de logs na borda Cloudflare devem receber a mesma atenção.
+Após o processamento, Callbacks redireciona para `/oauth/result/<sessionId>`, removendo code/state da URL da página final. A página informa apenas o resultado e orienta voltar ao chat. Usa no-store, no-referrer, CSP sem recursos externos e bloqueio de enquadramento. O listener OAuth e o proxy da Web UI omitem query strings OAuth de seus logs. Aplique o mesmo critério ao configurar logs de borda.
 
 Callbacks inválidos não consomem uma sessão válida. Sessões em processamento interrompidas por mais de 5 minutos ficam interrupted; não retomam a troca automaticamente. Falha após o provedor consumir o código ou gravar o token exige conferir a situação pelo adaptador MCP, sem repetir o callback. Cancelamento bloqueia o retorno primeiro; se a limpeza de estado falhar, status informa cancellation_cleanup_failed.
 
 ## Adaptador MCP BTG
 
-Fonte: `onmyoji_daemon.mcp.btg.oauth_adapter`, executada no runtime privado do MCP. O Gateway aceita apenas a integração interna `btg`; perfil e módulo são restritos pelo código.
+Fonte: `onmyoji_daemon.mcp.btg.oauth_adapter`, executada no runtime privado do MCP. O broker restringe cada integração a um módulo e caminho registrados no código.
 
 O gateway executa o módulo com o Python privado do MCP e `--onmyoji-root <CODEX_HOME>`. Um objeto JSON v1 chega pelo stdin. A saída deve ser exatamente `{ "ok": true, "data": {...} }` ou um erro sanitizado. Operações:
 
@@ -66,7 +69,7 @@ O adaptador mantém o vínculo local no cofre, valida a sessão antes da troca, 
 
 ## BTG Empresas
 
-Perfis MCP usam `oauth_mode="remote"`. Configure `redirect_uri` com o callback retornado por `btg.get_oauth_callback` e cadastre-o no BTG. A chamada `btg.start_authorization` com `confirm=true` cria a sessão no gateway. `btg.get_authorization_status` acompanha o resultado; `btg.cancel_authorization` encerra a sessão. `btg.get_auth_status` informa somente metadados locais do vault.
+Perfis MCP usam `oauth_mode="remote"`. Configure `redirect_uri` com o callback retornado por `btg.get_oauth_callback` e cadastre-o no BTG. A chamada `btg.start_authorization` com `confirm=true` cria a sessão em Callbacks. `btg.get_authorization_status` acompanha o resultado; `btg.cancel_authorization` encerra a sessão. `btg.get_auth_status` informa somente metadados locais do vault.
 
 O adaptador exige o issuer do BTG no retorno com código, preserva tokens existentes ao cancelar e confere empresa/conta consentidas antes de substituir os tokens. Segredos e verifier continuam no KeePass. O monitor de pagamentos não recebe callbacks nem executa OAuth.
 
@@ -74,10 +77,10 @@ Para Banking, o aplicativo BTG precisa ser confidencial. PKCE adicional no aplic
 
 ## Validação
 
-Os testes usam o adaptador BTG simulado, retorno HTTPS sem cookie/cabeçalho secreto, expiração, recusa, duplicidade, concorrência, issuer divergente, configuração alterada e troca recusada. O BTG é testado com tokens/contas simulados, incluindo proteção de tokens antigos e persistência após conferir a conta.
+Os testes locais cobrem os quatro retornos por HTTPS com os adaptadores simulados e Mini Apps parado, o encaminhamento pelo hostname da Web UI, a proteção contra repetição e a transferência do listener.
 
 ```powershell
-python -m pytest onmyoji-daemon/tests/test_mcp_oauth_broker.py onmyoji-daemon/tests/test_mcp_btg_oauth.py -q
+python -B -m pytest onmyoji-daemon/tests/test_mcp_oauth_broker.py onmyoji-daemon/tests/test_miniapps_publication.py tests/test_web_panel_launcher.py -q
 ```
 
-O teste local HTTPS simula a chegada pelo Tunnel; não provisiona Cloudflare nem concede autorização bancária real. A validação externa exige Tunnel/aplicativo/credenciais configurados na instância. [Diretrizes OAuth](https://www.rfc-editor.org/rfc/rfc9700.html).
+A homologação real usa o provedor e o perfil de cada integração na instância. [Diretrizes OAuth](https://www.rfc-editor.org/rfc/rfc9700.html).

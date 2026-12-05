@@ -22,7 +22,7 @@ def running(service, generation="one"):
 
 def test_internal_publication_writes_cannot_be_forwarded_by_administrative_rpc(tmp_path):
     supervisor = Supervisor(tmp_path)
-    for method in ("gateway.publication.sync", "gateway.publication.unavailable", "gateway.publication.context", "mini-apps.publication.update", "cloudflare-tunnel.activate"):
+    for method in ("gateway.publication.sync", "gateway.publication.unavailable", "gateway.publication.context", "mini-apps.publication.update", "callbacks.publication.update", "cloudflare-tunnel.activate"):
         with pytest.raises(RpcError) as caught:
             supervisor.handle(method, {"owner": "mini-apps"})
         assert caught.value.code == "internal_operation"
@@ -305,7 +305,7 @@ def test_supervisor_publishes_real_miniapps_through_gateway(tmp_path):
         created = supervisor.handle("mini-apps.create", {"root_path": str(app), "entrypoint": "app.py", "auth": {"type": "basic", "username": "u", "password": "p"}})
         supervisor.publications.reconcile()
         status = supervisor.handle("gateway.status", {})
-        assert {item["path_prefix"] for item in status["listeners"] if item["ready"]} == {"a", "oauth"}
+        assert {item["path_prefix"] for item in status["listeners"] if item["ready"]} == {"a"}
 
         async def verify():
             context = ssl.create_default_context(cafile=status["ca_file"])

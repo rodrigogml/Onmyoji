@@ -119,6 +119,47 @@ def test_missing_declaration_keeps_prefix_reserved_but_unavailable(registry):
     assert failure.value.code == "prefix_conflict"
 
 
+@pytest.mark.parametrize("previous", ["enabled", "disabled", "removed"])
+def test_oauth_reservation_moves_to_callbacks_on_upgrade(tmp_path, previous):
+    """A mudança preserva a decisão do operador e permite restaurar o dono anterior."""
+    path = tmp_path / "listeners.sqlite3"
+    legacy = ListenerRegistry(path)
+    try:
+        legacy.sync("mini-apps", "legacy", [declaration("a"), declaration("oauth")])
+        if previous == "disabled":
+            legacy.change("disable", "oauth", "mini-apps")
+        if previous == "removed":
+            legacy.change("remove", "oauth", "mini-apps", True)
+    finally:
+        legacy.close()
+
+    current = ListenerRegistry(path)
+    try:
+        assert current.inspect("a")["owner"] == "mini-apps"
+        assert current.inspect("oauth", "mini-apps")["removed"]
+        moved = current.inspect("oauth", "callbacks")
+        assert moved["enabled"] is (previous != "disabled")
+        assert moved["removed"] is (previous == "removed")
+        assert moved["target"] is None
+        current.sync("callbacks", "upgrade", [declaration("oauth")])
+        assert current.inspect("oauth", "callbacks")["ready"] is (previous == "enabled")
+        if previous != "removed":
+            with pytest.raises(GatewayError) as failure:
+                current.change("restore", "oauth", "mini-apps", True)
+            assert failure.value.code == "prefix_conflict"
+            current.change("remove", "oauth", "callbacks", True)
+        assert not current.change("restore", "oauth", "mini-apps", True)["removed"]
+    finally:
+        current.close()
+
+    restarted = ListenerRegistry(path)
+    try:
+        assert restarted.inspect("oauth")["owner"] == "mini-apps"
+        assert restarted.inspect("oauth", "callbacks")["removed"]
+    finally:
+        restarted.close()
+
+
 def test_remove_is_sticky_across_sync_and_frees_prefix_for_another_owner(registry):
     registry.sync("first", "g1", [declaration()])
     with pytest.raises(GatewayError) as failure:

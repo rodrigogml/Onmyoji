@@ -28,6 +28,9 @@ from .rpc import call
 from .supervisor import endpoint
 
 
+LISTENER_OWNERS = {"a": "mini-apps", "oauth": "callbacks"}
+
+
 class MigrationError(ValueError):
     """A migração não pode continuar sem corrigir o pré-requisito informado."""
 
@@ -49,9 +52,9 @@ def _process_alive(pid: int) -> bool:
 
 
 def _verify_forwarding(status: dict[str, Any]) -> None:
-    listeners = {item.get("path_prefix"): item for item in status.get("listeners", [])}
-    if not status.get("ready") or any(not listeners.get(key, {}).get("ready") or listeners[key].get("owner") != "mini-apps" for key in ("a", "oauth")):
-        raise MigrationError("Gateway ainda não encaminha os listeners a e oauth do Mini Apps.")
+    listeners = {item.get("path_prefix"): item for item in status.get("listeners", []) if not item.get("removed")}
+    if not status.get("ready") or any(not listeners.get(key, {}).get("ready") or listeners[key].get("owner") != owner for key, owner in LISTENER_OWNERS.items()):
+        raise MigrationError("Gateway ainda não encaminha os listeners de Mini Apps e Callbacks.")
     context = ssl.create_default_context(cafile=str(status["ca_file"]))
     request = urllib.request.Request(str(status["http_url"]).rstrip("/") + "/oauth/result/__onmyoji_migration_probe__")
     try:
@@ -239,9 +242,9 @@ class PublicationMigration:
                 raise MigrationError("Configuração independente conflita com a legada; nenhum arquivo foi sobrescrito.")
         services = self.rpc("list-services", {})
         if isinstance(services, dict): services = services.get("services", [])
-        if not isinstance(services, list) or not {"gateway", "cloudflare-tunnel", "mini-apps"}.issubset({item.get("name") for item in services if isinstance(item, dict)}):
-            raise MigrationError("Atualize e reinicie o Daemon para registrar Gateway e Cloudflare Tunnel antes de migrar.")
-        previous = {item["name"]: {"enabled": bool(item.get("enabled")), "running": item.get("state") == "running"} for item in services if isinstance(item, dict) and item.get("name") in {"gateway", "cloudflare-tunnel", "mini-apps"}}
+        if not isinstance(services, list) or not {"gateway", "cloudflare-tunnel", "mini-apps", "callbacks"}.issubset({item.get("name") for item in services if isinstance(item, dict)}):
+            raise MigrationError("Atualize e reinicie o Daemon para registrar Gateway, Cloudflare Tunnel, Mini Apps e Callbacks antes de migrar.")
+        previous = {item["name"]: {"enabled": bool(item.get("enabled")), "running": item.get("state") == "running"} for item in services if isinstance(item, dict) and item.get("name") in {"gateway", "cloudflare-tunnel", "mini-apps", "callbacks"}}
         if previous.get("cloudflare-tunnel", {}).get("running"):
             raise MigrationError("Pare o serviço Cloudflare Tunnel independente antes de migrar.")
         old_pid = None
@@ -282,10 +285,11 @@ class PublicationMigration:
             from .cloudflare_tunnel import TunnelConfiguration
             TunnelConfiguration(self.root).configure(values, validate_credentials=False)
             self.rpc("start", {"service": "mini-apps"})
+            self.rpc("start", {"service": "callbacks"})
             self.rpc("start", {"service": "gateway"})
             def gateway_ready(status: dict[str, Any]) -> bool:
-                listeners = {item.get("path_prefix"): item for item in status.get("listeners", [])}
-                return bool(status.get("ready") and all(listeners.get(key, {}).get("ready") and listeners[key].get("enabled") and listeners[key].get("owner") == "mini-apps" for key in ("a", "oauth")))
+                listeners = {item.get("path_prefix"): item for item in status.get("listeners", []) if not item.get("removed")}
+                return bool(status.get("ready") and all(listeners.get(key, {}).get("ready") and listeners[key].get("enabled") and listeners[key].get("owner") == owner for key, owner in LISTENER_OWNERS.items()))
             gateway = self._wait("gateway.status", gateway_ready, "Gateway não confirmou os listeners a e oauth; execute rollback explícito.")
             self.probe(gateway)
             if self.source.read_bytes() != source_bytes:
@@ -309,7 +313,7 @@ class PublicationMigration:
             data["applied_remote_configuration"] = applied
             TunnelConfiguration(self.root).configure({"gateway_url": gateway["http_url"], "ca_file": gateway["ca_file"], "provisioned_gateway_url": gateway["http_url"], "provisioned_ca_file": gateway["ca_file"]}, validate_credentials=False)
             self._checkpoint(data, "ingress-switched")
-            for service in ("gateway", "cloudflare-tunnel"):
+            for service in ("gateway", "cloudflare-tunnel", "callbacks"):
                 self.rpc("enable", {"service": service})
             started = self.rpc("start", {"service": "cloudflare-tunnel"})
             if not isinstance(started, dict) or started.get("state") != "running":

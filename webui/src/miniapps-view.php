@@ -132,7 +132,7 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
                     <?php endif; ?>
                 </label>
                 <?php if ($miniAppsIsProvisioned) : ?>
-                    <p class="cloudflare-help">Preserve a conta, a zona e o hostname em uso para manter links e callbacks OAuth.</p>
+                    <p class="cloudflare-help">Preserve o hostname para manter os links de Mini Apps e as URIs OAuth que ainda usam esse endereço.</p>
                 <?php else : ?>
                     <label class="cloudflare-confirmation cloudflare-field-wide">
                         <input type="checkbox" name="register_hostname" value="1">
