@@ -29,6 +29,7 @@ ACTIONS = {
     "import-gateway": {"confirm"},
     "list-tunnels": {"account"}, "list-dns-records": {"zone", "query", "record_type", "page"},
     "prepare-delete-remote-tunnel": {"account", "tunnel_id"},
+    "cleanup-remote-tunnel-connections": {"account", "tunnel_id", "cleanup_ticket", "confirm"},
     "delete-remote-tunnel": {"account", "tunnel_id", "delete_ticket", "confirm"},
     "operations.status": {"operation_id"},
     "preview-route": {"action", "hostname", "tunnel", "origin"},
@@ -50,7 +51,7 @@ MAX_TUNNEL_DELETE_TICKETS = 5000
 
 @dataclass(frozen=True)
 class TunnelDeleteTicket:
-    """Vincula uma exclusão de inventário à conta e ao túnel exibidos na consulta."""
+    """Vincula a confirmação ao túnel consultado e aos conectores escolhidos para remoção."""
 
     account: str
     account_id: str
@@ -58,6 +59,7 @@ class TunnelDeleteTicket:
     name: str
     config_source: str
     expires_at: float
+    connector_ids: tuple[str, ...] = ()
 
 
 class CloudflareManagementService:
@@ -159,13 +161,13 @@ class CloudflareManagementService:
             tunnels.append(row)
         return {"account": account["alias"], "tunnels": tunnels, "local_links_verified": True}
 
-    def _issue_tunnel_delete_ticket(self, account, tunnel, now):
+    def _issue_tunnel_delete_ticket(self, account, tunnel, now, connector_ids=()):
         if len(self.tunnel_delete_tickets) >= MAX_TUNNEL_DELETE_TICKETS:
             self.tunnel_delete_tickets.pop(next(iter(self.tunnel_delete_tickets)))
         ticket = uuid4().hex
         self.tunnel_delete_tickets[ticket] = TunnelDeleteTicket(
             account["alias"], account["account_id"], tunnel["tunnel_id"], tunnel["name"],
-            tunnel["config_src"], now + TUNNEL_DELETE_TICKET_TTL,
+            tunnel["config_src"], now + TUNNEL_DELETE_TICKET_TTL, connector_ids,
         )
         return ticket
 
@@ -219,26 +221,71 @@ class CloudflareManagementService:
             account = self.catalog.require(state, "accounts", account_alias)
             progress("conferindo a identidade e as conexões do túnel para preparar a exclusão")
             client = credential_client(self.credentials, account)
-            tunnel = client.inspect_inventory_tunnel(account["account_id"], tunnel_id)
-            claims = self._local_tunnel_claims(state, account["account_id"])
-            _, _, blocker = self._tunnel_delete_blocker(account, tunnel_id, tunnel["name"], claims)
-            if blocker:
-                raise TunnelError("tunnel_in_use", blocker)
-            client.assert_inventory_tunnel_disconnected(account["account_id"], tunnel_id, tunnel["status"])
-            now = time.monotonic()
-            ticket = self._issue_tunnel_delete_ticket(account, tunnel, now)
-        return {"account": account["alias"], "tunnel_id": tunnel_id, "name": tunnel["name"], "delete_ticket": ticket,
-                "status": tunnel["status"]}
+            tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
+            connectors = client.inventory_tunnel_connections(account["account_id"], tunnel_id)
+            return self._remote_delete_options(account, tunnel, connectors)
+
+    def _inspect_external_tunnel(self, state, account, client, tunnel_id):
+        tunnel = client.inspect_inventory_tunnel(account["account_id"], tunnel_id)
+        claims = self._local_tunnel_claims(state, account["account_id"])
+        _, _, blocker = self._tunnel_delete_blocker(account, tunnel_id, tunnel["name"], claims)
+        if blocker:
+            raise TunnelError("tunnel_in_use", blocker)
+        return tunnel
+
+    def _remote_delete_options(self, account, tunnel, connectors):
+        target = {"account": account["alias"], "tunnel_id": tunnel["tunnel_id"], "name": tunnel["name"], "status": tunnel["status"]}
+        now = time.monotonic()
+        # A listagem dedicada confirma as conexões mesmo quando o resumo do túnel está defasado.
+        if not connectors:
+            return {**target, "delete_ticket": self._issue_tunnel_delete_ticket(account, tunnel, now)}
+        target.update(
+            connector_count=len(connectors),
+            blocked_reason="A Cloudflare ainda registra conexões deste túnel. Pare o cloudflared nos servidores de origem e clique em Verificar novamente.",
+        )
+        if None not in connectors:
+            target["cleanup_ticket"] = self._issue_tunnel_delete_ticket(account, tunnel, now, tuple(dict.fromkeys(connectors)))
+        return target
+
+    def _take_tunnel_delete_ticket(self, account_alias, tunnel_id, identifier, *, cleanup=False):
+        ticket = self.tunnel_delete_tickets.get(identifier)
+        if (ticket is None or ticket.account != account_alias or ticket.tunnel_id != tunnel_id
+                or ticket.expires_at <= time.monotonic() or bool(ticket.connector_ids) != cleanup):
+            raise TunnelError("stale_inventory", "A confirmação expirou ou mudou. Clique em Verificar novamente.")
+        self.tunnel_delete_tickets.pop(identifier)
+        return ticket
+
+    def _remote_delete_account(self, state, ticket):
+        account = state["accounts"].get(ticket.account)
+        if not account or account["account_id"] != ticket.account_id:
+            raise TunnelError("stale_inventory", "A conta Cloudflare selecionada mudou. Consulte o inventário novamente.")
+        return account
+
+    def _cleanup_remote_tunnel_connections(self, account_alias, tunnel_id, identifier, progress):
+        ticket = self._take_tunnel_delete_ticket(account_alias, tunnel_id, identifier, cleanup=True)
+        with self.catalog.transaction() as state:
+            account = self._remote_delete_account(state, ticket)
+            client = credential_client(self.credentials, account)
+            progress("conferindo os conectores selecionados antes de remover suas conexões")
+            tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
+            if tunnel["name"] != ticket.name or (ticket.config_source and tunnel["config_src"] != ticket.config_source):
+                raise TunnelError("stale_inventory", "A identidade do túnel mudou na Cloudflare. Consulte o inventário novamente.")
+            connectors = client.inventory_tunnel_connections(ticket.account_id, tunnel_id)
+            if not connectors or not set(connectors).issubset(ticket.connector_ids):
+                return self._remote_delete_options(account, tunnel, connectors)
+            progress("removendo as conexões dos conectores confirmados na Cloudflare")
+            for connector_id in ticket.connector_ids:
+                if connector_id in connectors:
+                    client.cleanup_inventory_tunnel_connector(ticket.account_id, tunnel_id, connector_id)
+            progress("verificando as conexões restantes antes de oferecer a exclusão")
+            tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
+            connectors = client.inventory_tunnel_connections(ticket.account_id, tunnel_id)
+            return self._remote_delete_options(account, tunnel, connectors)
 
     def _delete_remote_tunnel(self, account_alias, tunnel_id, identifier, progress):
-        ticket = self.tunnel_delete_tickets.get(identifier)
-        if ticket is None or ticket.account != account_alias or ticket.tunnel_id != tunnel_id or ticket.expires_at <= time.monotonic():
-            raise TunnelError("stale_inventory", "A seleção de exclusão expirou ou mudou. Consulte novamente os túneis da conta.")
-        self.tunnel_delete_tickets.pop(identifier)
+        ticket = self._take_tunnel_delete_ticket(account_alias, tunnel_id, identifier)
         with self.catalog.transaction() as state:
-            account = state["accounts"].get(account_alias)
-            if not account or account["account_id"] != ticket.account_id:
-                raise TunnelError("stale_inventory", "A conta Cloudflare selecionada mudou. Consulte o inventário novamente.")
+            account = self._remote_delete_account(state, ticket)
             claims = self._local_tunnel_claims(state, account["account_id"])
             _local_alias, _reserved, blocker = self._tunnel_delete_blocker(account, tunnel_id, ticket.name, claims)
             if blocker:
@@ -376,17 +423,19 @@ class CloudflareManagementService:
                 return self.operations.start(action, lambda progress: self._list_tunnels(params, progress))
             if action == "list-dns-records":
                 return self.operations.start(action, lambda progress: self._list_dns_records(params, progress))
-            if action in {"prepare-delete-remote-tunnel", "delete-remote-tunnel"}:
+            if action in {"prepare-delete-remote-tunnel", "cleanup-remote-tunnel-connections", "delete-remote-tunnel"}:
                 account = alias(params, "account")
                 tunnel_id = field(params, "tunnel_id", 36)
                 if not TUNNEL_ID.fullmatch(tunnel_id):
                     raise TunnelError("invalid_inventory_selection", "Consulte o inventário e selecione um túnel para excluir.")
                 if action == "prepare-delete-remote-tunnel":
                     return self.operations.start(action, lambda progress: self._prepare_delete_remote_tunnel(account, tunnel_id, progress))
-                ticket = field(params, "delete_ticket", 32)
+                cleanup = action == "cleanup-remote-tunnel-connections"
+                ticket = field(params, "cleanup_ticket" if cleanup else "delete_ticket", 32)
                 if not CF_ID.fullmatch(ticket):
                     raise TunnelError("invalid_inventory_selection", "Consulte o inventário e selecione um túnel para excluir.")
-                return self.operations.start(action, lambda progress: self._delete_remote_tunnel(account, tunnel_id, ticket, progress))
+                callback = self._cleanup_remote_tunnel_connections if cleanup else self._delete_remote_tunnel
+                return self.operations.start(action, lambda progress: callback(account, tunnel_id, ticket, progress))
             if action == "import-gateway":
                 return self.operations.start(action, self._import_gateway)
             if action == "preview-route":

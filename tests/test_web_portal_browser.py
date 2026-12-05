@@ -61,7 +61,10 @@ connected_tunnel = {'name': 'Túnel externo conectado', 'tunnel_id': '45678901-a
 dns_operation = 'd' * 32
 delete_remote_operation = 'e' * 32
 prepare_remote_delete_operation = '8' * 32
+cleanup_remote_connections_operation = '9' * 32
 remote_delete_ticket = 'f' * 32
+remote_cleanup_ticket = 'a' * 32
+connected_check_file = directory / 'remote-connected-check-count'
 
 def write_catalog():
     catalog['revision'] += 1
@@ -102,7 +105,7 @@ elif action == 'list_tunnels':
             remote_tunnels.insert(0, remote_tunnel)
         verified_links = {'local_links_verified': True}
     result = {'state': 'succeeded', 'result': {'account': data['account'], 'tunnels': remote_tunnels, **verified_links}}
-elif action in {'list_dns_records', 'prepare_remote_tunnel_delete', 'delete_remote_tunnel'}:
+elif action in {'list_dns_records', 'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections', 'delete_remote_tunnel'}:
     if action == 'list_dns_records':
         assert data == {'zone': 'zona-tuneis', 'query': 'api', 'record_type': data['record_type'], 'page': data['page']}
         assert data['record_type'] in {'', 'CNAME'} and data['page'] in {1, 2}
@@ -111,7 +114,14 @@ elif action in {'list_dns_records', 'prepare_remote_tunnel_delete', 'delete_remo
     elif action == 'prepare_remote_tunnel_delete':
         assert data == {'account': 'equipe-nova', 'tunnel_id': data['tunnel_id']}
         assert data['tunnel_id'] in {remote_tunnel['tunnel_id'], connected_tunnel['tunnel_id']}
+        if data['tunnel_id'] == connected_tunnel['tunnel_id']:
+            previous = int(connected_check_file.read_text(encoding='utf-8')) if connected_check_file.exists() else 0
+            connected_check_file.write_text(str(previous + 1), encoding='utf-8')
         operation = prepare_remote_delete_operation
+    elif action == 'cleanup_remote_tunnel_connections':
+        assert data == {'account': 'equipe-nova', 'tunnel_id': connected_tunnel['tunnel_id'],
+                        'cleanup_ticket': remote_cleanup_ticket, 'confirm': True}
+        operation = cleanup_remote_connections_operation
     else:
         assert data == {'account': 'equipe-nova', 'tunnel_id': remote_tunnel['tunnel_id'],
                         'delete_ticket': remote_delete_ticket, 'confirm': True}
@@ -119,7 +129,7 @@ elif action in {'list_dns_records', 'prepare_remote_tunnel_delete', 'delete_remo
     tunnel_operation_file.write_text(json.dumps(data), encoding='utf-8')
     result = {'operation_id': operation, 'state': 'queued', 'progress': 'Consultando a Cloudflare'}
 elif action == 'management_operation_status' and data['operation_id'] in {
-    dns_operation, prepare_remote_delete_operation, delete_remote_operation,
+    dns_operation, prepare_remote_delete_operation, cleanup_remote_connections_operation, delete_remote_operation,
 }:
     params = json.loads(tunnel_operation_file.read_text(encoding='utf-8'))
     if data['operation_id'] == dns_operation:
@@ -135,11 +145,19 @@ elif action == 'management_operation_status' and data['operation_id'] in {
                     'has_next': params['page'] == 1 and not params['record_type'], 'records': filtered}
     elif data['operation_id'] == prepare_remote_delete_operation:
         if params['tunnel_id'] == connected_tunnel['tunnel_id']:
-            result = {'operation_id': data['operation_id'], 'state': 'failed', 'error_code': 'remote_connections_active',
-                      'error': 'O túnel tem conexões ativas. Encerre os conectores antes de excluir.'}
-            print(json.dumps({'ok': True, 'data': result}))
-            sys.exit(0)
-        contents = {**params, 'name': remote_tunnel['name'], 'delete_ticket': remote_delete_ticket}
+            if connected_check_file.read_text(encoding='utf-8') == '2':
+                result = {'operation_id': data['operation_id'], 'state': 'failed', 'error_code': 'cloudflare_api',
+                          'error': 'A Cloudflare recusou a consulta dos conectores. Confira as permissões do token.'}
+                print(json.dumps({'ok': True, 'data': result}))
+                sys.exit(0)
+            contents = {**params, 'name': connected_tunnel['name'], 'status': 'healthy', 'connector_count': 1,
+                        'blocked_reason': 'O túnel tem conexões ativas. Encerre os conectores antes de excluir.',
+                        'cleanup_ticket': remote_cleanup_ticket}
+        else:
+            contents = {**params, 'name': remote_tunnel['name'], 'delete_ticket': remote_delete_ticket}
+    elif data['operation_id'] == cleanup_remote_connections_operation:
+        contents = {'account': params['account'], 'tunnel_id': params['tunnel_id'],
+                    'name': connected_tunnel['name'], 'status': 'down', 'delete_ticket': 'b' * 32}
     else:
         (directory / 'remote-tunnel-deleted').touch()
         contents = {'account': params['account'], 'tunnel_id': params['tunnel_id'],
@@ -433,6 +451,7 @@ PORTAL_CHECK = r"""
     const tunnelPostSections = [];
     const dnsSearches = [];
     const remoteDeletePreparations = [];
+    const remoteConnectionCleanups = [];
     const remoteDeletions = [];
     await command('Network.enable', {maxPostDataSize: 4096});
     socket.addEventListener('message', event => {
@@ -474,6 +493,9 @@ PORTAL_CHECK = r"""
         }
         if (action === 'cloudflare:prepare_remote_tunnel_delete') {
             remoteDeletePreparations.push(['account', 'tunnel_id', 'delete_ticket', 'confirm'].map(name => fields.get(name)));
+        }
+        if (action === 'cloudflare:cleanup_remote_tunnel_connections') {
+            remoteConnectionCleanups.push(['account', 'tunnel_id', 'cleanup_ticket', 'confirm'].map(name => fields.get(name)));
         }
         if (action === 'cloudflare:delete_remote_tunnel') {
             remoteDeletions.push(['account', 'tunnel_id', 'delete_ticket', 'confirm'].map(name => fields.get(name)));
@@ -1073,6 +1095,10 @@ PORTAL_CHECK = r"""
     const remoteDeleteDialog = '#cloudflare-remote-delete-dialog';
     const remoteDeleteConfirmation = '#cloudflare-remote-delete-confirmation';
     const remoteDeleteSubmit = remoteDeleteDialog + ' button[form="cloudflare-delete-remote-tunnel-form"]';
+    const remoteDeleteRecheck = '#cloudflare-remote-delete-recheck';
+    const remoteCleanupForm = '#cloudflare-remote-cleanup-form';
+    const remoteCleanupSubmit = '#cloudflare-remote-cleanup-submit';
+    const remoteCleanupConfirmation = remoteCleanupForm + ' input[type="checkbox"][name="confirm"]';
     const remoteDeleteReady = `document.querySelector('${remoteDeleteDialog}[open] ${remoteDeleteConfirmation}')?.textContent.includes('Túnel remoto')
         && document.querySelector('${remoteDeleteDialog} #cloudflare-delete-remote-tunnel-form')?.checkVisibility()
         && document.querySelector('${remoteDeleteSubmit}:enabled')?.checkVisibility()`;
@@ -1083,11 +1109,35 @@ PORTAL_CHECK = r"""
         throw new Error('O inventário antigo, sem estado ou ticket e com um alias homônimo, ocultou a ação do túnel externo.');
     }
     await click('#cloudflare-delete-remote-tunnel-' + connectedInventoryId);
-    await waitFor(hasNotification('error', 'O túnel tem conexões ativas.', remoteDeleteDialog + '[open]'),
-        'A consulta de segurança não explicou as conexões ativas do túnel.');
-    if (await evaluate(`document.querySelector('${remoteDeleteSubmit}:enabled')?.checkVisibility()`)) {
-        throw new Error('O túnel com conexões ativas ofereceu confirmação de exclusão.');
+    const connectedTunnelBlocked = `document.querySelector('${remoteDeleteDialog}[open] ${remoteDeleteConfirmation}')?.textContent.includes('O túnel tem conexões ativas.')
+        && document.querySelector('${remoteDeleteRecheck}:enabled')?.checkVisibility()
+        && document.querySelector('${remoteCleanupSubmit}')?.checkVisibility()`;
+    await waitFor(connectedTunnelBlocked, 'O diálogo não explicou as conexões ativas nem ofereceu opções.');
+    if (await evaluate(`document.querySelector('${remoteDeleteSubmit}:enabled')?.checkVisibility()
+        || !document.querySelector('${remoteCleanupConfirmation}')?.required
+        || document.querySelector('${remoteCleanupConfirmation}')?.checked`)) {
+        throw new Error('O túnel conectado ofereceu exclusão ou desconexão sem confirmação.');
     }
+    await click(remoteDeleteRecheck);
+    const remoteCheckError = 'A Cloudflare recusou a consulta dos conectores. Confira as permissões do token.';
+    await waitFor(`document.querySelector('${remoteDeleteDialog}[open] ${remoteDeleteConfirmation}')?.textContent.includes('${remoteCheckError}')
+        && [...document.querySelectorAll('${remoteDeleteDialog} button[data-portal-close-dialog]')]
+            .some(button => button.checkVisibility() && button.textContent.trim() === 'Fechar')`,
+        'A falha da nova consulta não apareceu no diálogo com a ação Fechar.');
+    if (await evaluate(hasNotification('error', remoteCheckError))
+        || await evaluate(`document.querySelector('${remoteDeleteSubmit}:enabled')?.checkVisibility()
+            || document.querySelector('${remoteCleanupSubmit}:enabled')?.checkVisibility()`)) {
+        throw new Error('A falha duplicou a notificação ou manteve uma operação destrutiva disponível.');
+    }
+    await click(remoteDeleteDialog + ' [data-portal-close-dialog]');
+    await click('#cloudflare-delete-remote-tunnel-' + connectedInventoryId);
+    await waitFor(connectedTunnelBlocked, 'A confirmação não permitiu consultar o túnel novamente após a falha.');
+    await click(remoteCleanupConfirmation);
+    await click(remoteCleanupSubmit);
+    await waitFor(`document.querySelector('${remoteDeleteDialog}[open] ${remoteDeleteConfirmation}')?.textContent.includes('Túnel externo conectado')
+        && document.querySelector('${remoteDeleteSubmit}:enabled')?.checkVisibility()`,
+        'Desconectar os conectores não abriu uma confirmação separada de exclusão.');
+    if (remoteDeletions.length) throw new Error('A desconexão solicitou a exclusão antes de confirmação separada.');
     await click(remoteDeleteDialog + ' [data-portal-close-dialog]');
     await click(remoteDeleteButton);
     await waitFor(remoteDeleteReady, 'A consulta de segurança não preparou a confirmação do túnel externo da lista antiga.');
@@ -1122,8 +1172,10 @@ PORTAL_CHECK = r"""
     if (JSON.stringify(dnsSearches) !== JSON.stringify([
         ['zona-tuneis', 'api', '', '1', null], ['zona-tuneis', 'api', '', '2', null], ['zona-tuneis', 'api', 'CNAME', '1', null],
     ]) || JSON.stringify(remoteDeletePreparations) !== JSON.stringify([
-        ['equipe-nova', connectedInventoryId, null, null], ['equipe-nova', inventoryId, null, null],
-        ['equipe-nova', inventoryId, null, null],
+        ['equipe-nova', connectedInventoryId, null, null], ['equipe-nova', connectedInventoryId, null, null],
+        ['equipe-nova', connectedInventoryId, null, null], ['equipe-nova', inventoryId, null, null], ['equipe-nova', inventoryId, null, null],
+    ]) || JSON.stringify(remoteConnectionCleanups) !== JSON.stringify([
+        ['equipe-nova', connectedInventoryId, 'a'.repeat(32), '1'],
     ]) || JSON.stringify(remoteDeletions) !== JSON.stringify([['equipe-nova', inventoryId, 'f'.repeat(32), '1']])) {
         throw new Error('As buscas DNS ou a confirmação de exclusão não enviaram os parâmetros esperados.');
     }

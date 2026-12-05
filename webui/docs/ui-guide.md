@@ -218,6 +218,7 @@ Enquanto o botão sinaliza que a ação está em execução, o painel pode anunc
 - Ao carregar uma seção, mostre o indicador no corpo da página e mantenha o menu disponível. Quando um painel carregar ou atualizar dados de forma independente, coloque o indicador dentro do próprio painel. Retire o indicador quando a requisição terminar.
 - Mantenha o detalhamento do andamento perto do conteúdo afetado. Em tarefas que continuam no servidor, mantenha esse estado entre as consultas. Anuncie estados transitórios em uma região local com `role="status"`.
 - Reserve as notificações do portal para avisos, falhas e resultados de ações. Use o diálogo para escolhas ou confirmações que exigem uma decisão antes de continuar.
+- Se uma verificação impedir a confirmação, mostre no diálogo o motivo e as ações disponíveis. Se a falha encerrar o fluxo, feche o diálogo ao notificar ou exiba o motivo nele com **Fechar**. Use **Cancelar** enquanto houver uma ação pendente que o usuário possa abandonar.
 - Explique o problema com o motivo que a validação identificou e indique como resolver. Use mensagens como “Configure uma conta Cloudflare em Contas e Zonas antes de cadastrar túneis” ou “A Cloudflare recusou a autenticação. Confira o API Token da conta no KeePass”. Evite mensagens genéricas como “Falha ao inserir túnel”.
 
 ### Separadores

@@ -197,25 +197,48 @@ class ManagementCloudflareClient(CloudflareClient):
                 "config_src": config_source if config_source in ("local", "cloudflare") else "",
                 "status": status if status in TUNNEL_STATUS else "unknown"}
 
-    def assert_inventory_tunnel_disconnected(self, account_id: str, tunnel_id: str, status: str) -> None:
-        """Exige confirmação das conexões antes de preparar ou executar a exclusão remota."""
-        path = f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}"
-        connections = self._call("GET", path + "/connections")
+    def inventory_tunnel_connections(self, account_id: str, tunnel_id: str) -> list[str | None]:
+        """Retorna os IDs dos conectores com conexões registradas, incluindo os sem ID verificável."""
+        path = f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections"
+        connections = self._call("GET", path)
         if not isinstance(connections, list) or any(
             not isinstance(connector, dict) or not isinstance(connector.get("conns"), list)
             for connector in connections
         ):
             raise TunnelError("invalid_response", "A Cloudflare não confirmou as conexões do túnel. Consulte o inventário novamente.")
-        if status in ACTIVE_TUNNEL_STATUS or any(connector["conns"] for connector in connections):
-            raise TunnelError("remote_connections_active", "A Cloudflare ainda identifica conexões deste túnel. Aguarde o encerramento delas antes de excluí-lo.")
+        active = []
+        for connector in connections:
+            if connector["conns"]:
+                identifier = connector.get("id")
+                active.append(identifier.lower() if isinstance(identifier, str) and TUNNEL_ID.fullmatch(identifier.lower()) else None)
+        return active
+
+    def cleanup_inventory_tunnel_connector(self, account_id: str, tunnel_id: str, connector_id: str) -> None:
+        """Remove da Cloudflare o registro de um conector identificado no túnel."""
+        if not TUNNEL_ID.fullmatch(connector_id):
+            raise TunnelError("invalid_connector", "A Cloudflare não confirmou o identificador do conector.")
+        path = f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections"
+        self._call("DELETE", path + "?" + urlencode({"client_id": connector_id}))
+
+    def assert_inventory_tunnel_disconnected(self, account_id: str, tunnel_id: str) -> None:
+        if self.inventory_tunnel_connections(account_id, tunnel_id):
+            raise TunnelError(
+                "remote_connections_active",
+                "A Cloudflare voltou a registrar conexões deste túnel. Clique em Verificar novamente para revisar os conectores.",
+            )
 
     def delete_inventory_tunnel(self, account_id: str, tunnel_id: str, name: str, config_source: str) -> None:
         """Reconfirma a identidade e as conexões imediatamente antes da exclusão."""
         current = self.inspect_inventory_tunnel(account_id, tunnel_id)
         if current["name"] != name or (config_source and current["config_src"] != config_source):
             raise TunnelError("stale_inventory", "A identidade do túnel mudou na Cloudflare. Consulte o inventário novamente.")
-        self.assert_inventory_tunnel_disconnected(account_id, tunnel_id, current["status"])
-        removed = self._call("DELETE", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
+        self.assert_inventory_tunnel_disconnected(account_id, tunnel_id)
+        try:
+            removed = self._call("DELETE", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
+        except CloudflareHTTPError as error:
+            if error.http_status in (400, 409):
+                self.assert_inventory_tunnel_disconnected(account_id, tunnel_id)
+            raise
         if not isinstance(removed, dict) or removed.get("id") != tunnel_id:
             raise TunnelError("invalid_response", "A Cloudflare não confirmou a exclusão do túnel. Consulte o inventário antes de tentar novamente.")
 

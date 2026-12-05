@@ -11,13 +11,30 @@ $localTunnelAliases = array_change_key_case(array_column($management['tunnels'] 
 $localLinksVerified = ($remoteTunnels['local_links_verified'] ?? false) === true;
 $reservedTunnelId = strtolower($management['gateway']['tunnel_id'] ?? '');
 $managedTunnelsUrl = $sectionUrl('tuneis');
-$remoteDelete = $cloudflareResults['prepare_remote_tunnel_delete'] ?? [];
+$remoteDeleteStep = $cloudflareResults['_remote_tunnel_delete_step'] ?? 'prepare_remote_tunnel_delete';
+$remoteDelete = $cloudflareResults[$remoteDeleteStep] ?? [];
 $remoteDeleteRequest = $remoteDelete['request'] ?? [];
+$remoteDeleteAccount = $remoteDeleteRequest['account'] ?? '';
+$remoteDeleteId = $remoteDeleteRequest['tunnel_id'] ?? '';
+$remoteDeleteInventoryTunnel = $remoteDeleteAccount === ($remoteTunnels['account'] ?? null)
+    ? (array_column($remoteTunnels['tunnels'] ?? [], null, 'tunnel_id')[$remoteDeleteId] ?? null) : null;
 $remoteDeleteTarget = $remoteDelete['result'] ?? [];
-$remoteDeleteReady = ($remoteDelete['state'] ?? null) === 'succeeded'
-    && !empty($remoteDeleteTarget['delete_ticket'])
-    && ($remoteDeleteTarget['account'] ?? null) === ($remoteDeleteRequest['account'] ?? '')
-    && ($remoteDeleteTarget['tunnel_id'] ?? null) === ($remoteDeleteRequest['tunnel_id'] ?? '');
+$remoteDeleteState = $remoteDelete['state'] ?? '';
+$remoteDeleteMatches = $remoteDeleteState === 'succeeded'
+    && ($remoteDeleteTarget['account'] ?? null) === $remoteDeleteAccount
+    && ($remoteDeleteTarget['tunnel_id'] ?? null) === $remoteDeleteId;
+$remoteDeletePending = in_array($remoteDeleteState, ['queued', 'running'], true);
+$remoteDeleteDone = $remoteDeleteStep === 'delete_remote_tunnel' && $remoteDeleteMatches
+    && ($remoteDeleteTarget['deleted'] ?? false) === true;
+$remoteDeleteReady = $remoteDeleteInventoryTunnel !== null && $remoteDeleteMatches && !empty($remoteDeleteTarget['delete_ticket']);
+$remoteDeleteBlocker = $remoteDeleteMatches ? ($remoteDeleteTarget['blocked_reason'] ?? '') : '';
+$remoteDeleteCanCleanup = $remoteDeleteInventoryTunnel !== null && $remoteDeleteBlocker !== '' && !empty($remoteDeleteTarget['cleanup_ticket']);
+$remoteDeleteCanRecheck = $remoteDeleteInventoryTunnel !== null && !$remoteDeletePending && !$remoteDeleteReady && !$remoteDeleteDone;
+$remoteDeleteProgressLabels = [
+    'prepare_remote_tunnel_delete' => 'Verificando se o túnel pode ser excluído…',
+    'cleanup_remote_tunnel_connections' => 'Desconectando conectores na Cloudflare…',
+    'delete_remote_tunnel' => 'Excluindo túnel na Cloudflare…',
+];
 $remoteDns = $cloudflareResults['list_dns_records']['result'] ?? null;
 $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remoteDns ?? [];
 ?>
@@ -29,7 +46,6 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'list_tunnels' => 'Consultando túneis na Cloudflare…',
-        'delete_remote_tunnel' => 'Excluindo túnel na Cloudflare…',
     ]); ?>
     <div class="cloudflare-block">
         <p class="cloudflare-help">Cada item é um túnel da conta selecionada e pode atender vários hostnames. A coluna Configuração indica onde ficam as regras, na Cloudflare ou no servidor do conector. A lixeira verifica se um túnel externo pode ser excluído.</p>
@@ -138,32 +154,88 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
     <?php endif; ?>
 <?php }, classes: 'cloudflare-panel cloudflare-tunnels-panel', fragment: true); ?>
 
-<dialog class="cloudflare-dialog" id="cloudflare-remote-delete-dialog" data-portal-dialog
+<dialog class="cloudflare-dialog" id="cloudflare-remote-delete-dialog" data-portal-dialog data-cloudflare-remote-delete-dialog
         aria-labelledby="cloudflare-remote-delete-title" aria-describedby="cloudflare-remote-delete-confirmation">
     <header class="panel-header">
         <?= $icon('delete') ?>
         <h2 id="cloudflare-remote-delete-title">Excluir túnel na Cloudflare</h2>
     </header>
-    <div id="cloudflare-remote-delete-confirmation" data-portal-fragment="cloudflare-remote-delete-confirmation">
+    <div id="cloudflare-remote-delete-confirmation" data-portal-fragment="cloudflare-remote-delete-confirmation"<?= $remoteDeleteDone ? ' data-cloudflare-remote-delete-completed' : '' ?>>
         <div class="portal-dialog-body">
-            <?php $cloudflareOperations('tuneis', ['prepare_remote_tunnel_delete' => 'Verificando se o túnel pode ser excluído…']); ?>
-            <?php if ($remoteDeleteReady) : ?>
-                <form class="form-fields cloudflare-fields" id="cloudflare-delete-remote-tunnel-form" method="post"
-                      action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form data-portal-refresh-dialog data-cloudflare-remote-delete-result>
-                    <?php $cloudflareForm('delete_remote_tunnel', $catalogRevision); ?>
-                    <input type="hidden" name="account" value="<?= $escape($remoteDeleteTarget['account']) ?>">
-                    <input type="hidden" name="tunnel_id" value="<?= $escape($remoteDeleteTarget['tunnel_id']) ?>">
-                    <input type="hidden" name="delete_ticket" value="<?= $escape($remoteDeleteTarget['delete_ticket']) ?>">
-                    <input type="hidden" name="confirm" value="1">
-                    <div class="cloudflare-help">
-                        <p>Excluir o túnel <strong><?= $escape($remoteDeleteTarget['name']) ?></strong> da conta <strong><?= $escape($remoteDeleteTarget['account']) ?></strong>?</p>
-                        <p>Os hostnames que apontam para esse túnel podem deixar de responder. Os registros DNS permanecem na Cloudflare.</p>
-                    </div>
-                </form>
-            <?php endif; ?>
+            <?php $cloudflareOperations('tuneis', array_intersect_key($remoteDeleteProgressLabels, [$remoteDeleteStep => true])); ?>
+            <div class="cloudflare-block cloudflare-help" data-cloudflare-remote-delete-result>
+                <?php if ($remoteDeleteReady) : ?>
+                    <form id="cloudflare-delete-remote-tunnel-form" method="post"
+                          action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form>
+                        <?php $cloudflareForm('delete_remote_tunnel', $catalogRevision); ?>
+                        <input type="hidden" name="account" value="<?= $escape($remoteDeleteAccount) ?>">
+                        <input type="hidden" name="tunnel_id" value="<?= $escape($remoteDeleteId) ?>">
+                        <input type="hidden" name="delete_ticket" value="<?= $escape($remoteDeleteTarget['delete_ticket']) ?>">
+                        <input type="hidden" name="confirm" value="1">
+                        <div>
+                            <p>Excluir o túnel <strong><?= $escape($remoteDeleteTarget['name']) ?></strong> da conta <strong><?= $escape($remoteDeleteAccount) ?></strong>?</p>
+                            <p>Os hostnames que apontam para esse túnel podem deixar de responder. Os registros DNS permanecem na Cloudflare.</p>
+                        </div>
+                    </form>
+                <?php elseif ($remoteDeleteDone) : ?>
+                    <p>A Cloudflare confirmou a exclusão do túnel.</p>
+                <?php elseif ($remoteDeleteState === '') : ?>
+                    <p>Selecione um túnel no inventário para verificar a exclusão.</p>
+                <?php else : ?>
+                    <?php if ($remoteDeleteInventoryTunnel !== null) : ?>
+                        <p>Túnel <strong><?= $escape($remoteDeleteInventoryTunnel['name']) ?></strong> na conta <strong><?= $escape($remoteDeleteAccount) ?></strong>.</p>
+                    <?php endif; ?>
+                    <?php if ($remoteDeleteBlocker !== '') : ?>
+                        <p role="status"><?= $escape($remoteDeleteBlocker) ?></p>
+                        <?php if (($remoteDeleteTarget['connector_count'] ?? 0) > 0) : ?>
+                            <p>Conectores identificados <strong><?= $escape((string) $remoteDeleteTarget['connector_count']) ?></strong></p>
+                        <?php endif; ?>
+                        <p>A seção de réplicas do túnel no painel da Cloudflare ajuda a identificar os conectores.</p>
+                        <?php if (!$remoteDeleteCanCleanup) : ?>
+                            <p>A Cloudflare precisa identificar os conectores para permitir a desconexão pelo portal.</p>
+                        <?php endif; ?>
+                    <?php elseif (!$remoteDeletePending && $remoteDeleteState !== '') : ?>
+                        <p role="alert"><?= $escape($remoteDelete['error'] ?? 'A Cloudflare não confirmou o estado do túnel. Consulte novamente antes de continuar.') ?></p>
+                    <?php endif; ?>
+                <?php endif; ?>
+                <?php if ($remoteDeleteCanRecheck) : ?>
+                    <form id="cloudflare-remote-delete-recheck-form" method="post"
+                          action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form>
+                        <?php $cloudflareForm('prepare_remote_tunnel_delete', $catalogRevision); ?>
+                        <input type="hidden" name="account" value="<?= $escape($remoteDeleteAccount) ?>">
+                        <input type="hidden" name="tunnel_id" value="<?= $escape($remoteDeleteId) ?>">
+                    </form>
+                <?php endif; ?>
+                <?php if ($remoteDeleteCanCleanup) : ?>
+                    <form id="cloudflare-remote-cleanup-form" method="post"
+                          action="<?= $escape($remoteTunnelsUrl) ?>" data-portal-form>
+                        <?php $cloudflareForm('cleanup_remote_tunnel_connections', $catalogRevision); ?>
+                        <input type="hidden" name="account" value="<?= $escape($remoteDeleteAccount) ?>">
+                        <input type="hidden" name="tunnel_id" value="<?= $escape($remoteDeleteId) ?>">
+                        <input type="hidden" name="cleanup_ticket" value="<?= $escape($remoteDeleteTarget['cleanup_ticket']) ?>">
+                        <div>
+                            <p>Desconectar os conectores pela Cloudflare pode interromper os endereços publicados. O <code>cloudflared</code> pode reconectar se continuar rodando no servidor de origem.</p>
+                            <label class="cloudflare-confirmation">
+                                <input type="checkbox" name="confirm" value="1" required>
+                                <span>Confirmo que quero desconectar os conectores deste túnel.</span>
+                            </label>
+                        </div>
+                    </form>
+                <?php endif; ?>
+            </div>
         </div>
         <footer class="form-footer">
-            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus><?= $remoteDeleteReady ? 'Cancelar' : 'Fechar' ?></button>
+            <?php if ($remoteDeleteCanRecheck) : ?>
+                <button class="primary-button secondary-button" id="cloudflare-remote-delete-recheck" type="submit"
+                        form="cloudflare-remote-delete-recheck-form" data-cloudflare-remote-delete-result
+                        data-portal-pending="Verificando conexões novamente…">Verificar novamente</button>
+            <?php endif; ?>
+            <?php if ($remoteDeleteCanCleanup) : ?>
+                <button class="primary-button danger-button" id="cloudflare-remote-cleanup-submit" type="submit"
+                        form="cloudflare-remote-cleanup-form" data-cloudflare-remote-delete-result
+                        data-portal-pending="Desconectando conectores na Cloudflare…">Desconectar conectores</button>
+            <?php endif; ?>
             <?php if ($remoteDeleteReady) : ?>
                 <button class="primary-button danger-button" type="submit" form="cloudflare-delete-remote-tunnel-form"
                         data-cloudflare-remote-delete-result data-portal-pending="Excluindo túnel na Cloudflare…">Excluir túnel</button>

@@ -73,7 +73,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
 
     function showFormProgress(form, trigger, dialog) {
         const triggerFooter = trigger?.closest('.form-footer');
-        const container = dialog?.open && !dialog.contains(form)
+        const container = dialog?.open && (!dialog.contains(form) || dialog.hasAttribute('data-cloudflare-remote-delete-dialog'))
             ? dialog.querySelector('.portal-dialog-body') ?? dialog
             : (triggerFooter && !triggerFooter.closest('dialog:not([open])') ? triggerFooter
                 : form.querySelector('.form-footer') ?? (form.hidden ? form.parentElement : form));
@@ -427,7 +427,8 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         clearTimeout(pollTimer);
         const openId = submitter?.dataset.portalOpenDialog || form.dataset.portalOpenDialog;
         const dialog = (openId ? document.getElementById(openId) : form.closest('dialog'));
-        if (dialog instanceof HTMLDialogElement && !dialog.open) {
+        const remoteDeleteDialog = dialog?.hasAttribute('data-cloudflare-remote-delete-dialog');
+        if (dialog instanceof HTMLDialogElement && !dialog.open && (!automatic || !remoteDeleteDialog)) {
             dialogTriggers.set(dialog, submitter);
             dialog.showModal();
         }
@@ -454,10 +455,11 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const restoreTunnelDiagnostic = priorTunnelDiagnostic && !priorTunnelDiagnostic.hidden
             && priorTunnelDiagnostic.dataset.cloudflareRegisteredTunnelTestResult === body.get('alias');
         if (priorTunnelDiagnostic) priorTunnelDiagnostic.hidden = true;
-        if (action === 'cloudflare:prepare_remote_tunnel_delete') {
-            for (const result of dialog?.querySelectorAll('[data-cloudflare-remote-delete-result]') ?? []) {
+        if (remoteDeleteDialog && !automatic) {
+            for (const result of dialog.querySelectorAll('[data-cloudflare-remote-delete-result]')) {
                 result.hidden = true;
             }
+            dialog.querySelector('[data-portal-close-dialog]').textContent = 'Fechar';
         }
         const submittedView = form.closest('[data-portal-view]');
         const accountRegistration = dialog && form.hasAttribute('data-cloudflare-account-form');
@@ -564,6 +566,13 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                     applyFragments(reply, automatic || !reply.ok ? null : form, report ? feedback.key : undefined, automatic);
                 }
             }
+            const remoteDeleteFragment = remoteDeleteDialog && reply.markup
+                && reply.fragments?.includes('cloudflare-remote-delete-confirmation');
+            if (remoteDeleteDialog && dialog.open && staysInSection
+                && (dialog.querySelector('[data-cloudflare-remote-delete-completed]')
+                    || (!reply.ok && (!remoteDeleteFragment || reply.conflict)))) {
+                dialog.close();
+            }
             let nextLocalReview = null;
             if (reopenLocalReview) {
                 const next = document.getElementById(dialog.id);
@@ -589,11 +598,12 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 if (reply.ok) pollFailures.delete(identifier);
                 else pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
             }
-            if (report && staysInSection && (!dialog || dialog.open || closeReview || closeForProgress)) {
+            const showFeedback = remoteDeleteDialog ? !dialog.open : !dialog || dialog.open || closeReview || closeForProgress;
+            if (report && staysInSection && showFeedback) {
                 const result = reply.message?.kind === 'pending' ? null : reply.message;
                 const nextGuide = updateGuide
                     ? main.querySelector('dialog[data-update-guide-dialog][open]') : null;
-                notify(result, { ...feedback, dialog: nextLocalReview ?? nextGuide ?? (closeReview ? repairDiagnostic : dialog),
+                notify(result, { ...feedback, dialog: nextLocalReview ?? nextGuide ?? (remoteDeleteDialog ? null : closeReview ? repairDiagnostic : dialog),
                     retry: !reply.ok && (!reply.markup || reply.message?.retry) ? retry : null });
             }
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
@@ -608,7 +618,10 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 } else if (!waitingForUpdate) {
                     if (closeForProgress) continueUpdateGuide = false;
                     updateProgress.finish(updateRequest, { ok: false, message });
-                    if (report && (!dialog || dialog.open || closeForProgress)) notify(message, { ...feedback, retry });
+                    if (remoteDeleteDialog) dialog.close();
+                    if (report && (remoteDeleteDialog || !dialog || dialog.open || closeForProgress)) {
+                        notify(message, { ...feedback, dialog: remoteDeleteDialog ? null : dialog, retry });
+                    }
                 }
             }
             if (!identifier) reportedActions.delete(feedback.key);

@@ -64,6 +64,7 @@ MANAGEMENT_ACTIONS = {
     "list_tunnels": ("list-tunnels", ("account",)),
     "list_dns_records": ("list-dns-records", ("zone", "query", "record_type", "page")),
     "prepare_remote_tunnel_delete": ("prepare-delete-remote-tunnel", ("account", "tunnel_id")),
+    "cleanup_remote_tunnel_connections": ("cleanup-remote-tunnel-connections", ("account", "tunnel_id", "cleanup_ticket", "confirm")),
     "delete_remote_tunnel": ("delete-remote-tunnel", ("account", "tunnel_id", "delete_ticket", "confirm")),
     "import_gateway": ("import-gateway", ("confirm",)),
     "start_connector": ("start-connector", ("tunnel", "confirm")),
@@ -926,7 +927,7 @@ class CloudflareWebSetup:
                 repair_id = payload.get("repair_id")
                 if not isinstance(repair_id, str) or not ID.fullmatch(repair_id):
                     raise TunnelError("invalid_repair", "Faça um novo diagnóstico e selecione uma correção disponível.")
-        if action == "prepare_remote_tunnel_delete":
+        if action in {"prepare_remote_tunnel_delete", "cleanup_remote_tunnel_connections"}:
             params["account"] = alias(payload, "account")
             tunnel_id = field(payload, "tunnel_id", 36)
             if not TUNNEL_ID.fullmatch(tunnel_id):
@@ -944,7 +945,7 @@ class CloudflareWebSetup:
                 retry = "tente importar novamente" if action == "import_gateway" else "tente novamente"
                 raise TunnelError("service_not_registered", "O Daemon em execução não tem o serviço de gestão Cloudflare (cloudflare-management) registrado. "
                                   f"Reinicie o serviço do Daemon para carregar a versão instalada e {retry}.") from error
-            outdated_inventory = (action == "prepare_remote_tunnel_delete" and error.code == "invalid_arguments"
+            outdated_inventory = (action in {"prepare_remote_tunnel_delete", "cleanup_remote_tunnel_connections"} and error.code == "invalid_arguments"
                                   and str(error) == "Ação ou parâmetros inválidos para a gestão Cloudflare.")
             if outdated_inventory:
                 raise TunnelError("rpc_method_not_found", "O daemon em execução ainda não reconhece a verificação de exclusão. "

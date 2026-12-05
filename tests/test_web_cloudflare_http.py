@@ -479,9 +479,15 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "action": "cloudflare:delete_remote_tunnel", "revision": "4", "account": "principal",
                 "tunnel_id": REMOTE_TUNNEL_ID, "delete_ticket": REMOTE_DELETE_TICKET,
             }
+            cleanup_from_inventory = {
+                "action": "cloudflare:cleanup_remote_tunnel_connections", "revision": "4", "account": "principal",
+                "tunnel_id": REMOTE_TUNNEL_ID, "cleanup_ticket": REMOTE_DELETE_TICKET,
+            }
             previous_request = request_path.read_bytes()
             assert not post_json(routes_url, deletion_from_inventory, expected_status=422)["ok"]
             assert not post_json(routes_url, deletion_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(routes_url, cleanup_from_inventory, expected_status=422)["ok"]
+            assert not post_json(routes_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
             verification_request = {"action": "cloudflare:prepare_remote_tunnel_delete", "revision": "4",
                                     "account": "principal", "tunnel_id": REMOTE_TUNNEL_ID}
             assert not post_json(routes_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
@@ -494,6 +500,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                                                "operation_id": "6" * 32})
             assert eligible["ok"] and eligible["fragments"] == checking["fragments"]
             assert f'name="delete_ticket" value="{REMOTE_DELETE_TICKET}"' in eligible["markup"]
+            assert not post_json(routes_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
             assert not post_json(routes_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
                                  expected_status=422)["ok"]
             started = post_json(routes_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
