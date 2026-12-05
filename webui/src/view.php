@@ -183,7 +183,10 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
             <img src="?asset=logo" alt="" width="56" height="56">
             <span class="brand-name"><?= $escape($brandName) ?></span>
         </button>
-        <?php require __DIR__ . '/view-update.php'; ?>
+        <div class="header-tools">
+            <?php require __DIR__ . '/view-topbar-codex-usage.php'; ?>
+            <?php require __DIR__ . '/view-update.php'; ?>
+        </div>
     </header>
 
     <div class="workspace">

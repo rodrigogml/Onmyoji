@@ -128,16 +128,16 @@ USAGE_CHECK = r"""
         window.fetch = async (resource, options) => {
             const {pathname, search} = new URL(resource, location.href);
             if (pathname === '/api/codex/settings') {
-                if (!options?.method || options.method === 'GET') {
+                const settings = {revision:'codex-revision', executable:'fixture/codex', resolved_executable:'/local/fixture/codex',
+                    version:'1.0.0', model:'', reasoning_effort:'', default_model:'modelo-teste',
+                    models:[{id:'modelo-teste', label:'Modelo de teste', efforts:[]}]};
+                if (!options?.method || options.method === 'GET') return Response.json({ok:true, settings});
+                const payload = JSON.parse(options.body);
+                if (payload.action === 'snapshot') {
                     return new Promise(resolve => {
-                        window.releaseCodexSettings = () => resolve(Response.json({ok:true, settings:{
-                            revision:'codex-revision', executable:'fixture/codex', resolved_executable:'/local/fixture/codex', version:'1.0.0',
-                            model:'', reasoning_effort:'', default_model:'modelo-teste',
-                            models:[{id:'modelo-teste', label:'Modelo de teste', efforts:[]}]
-                        }}));
+                        window.releaseCodexSettings = () => resolve(Response.json({ok:true, settings}));
                     });
                 }
-                const payload = JSON.parse(options.body);
                 if (options.method !== 'POST' || payload.action !== 'discover') throw Error('Ação inesperada do Codex CLI.');
                 window.codexDiscovery = {revision:payload.revision, csrf:new Headers(options.headers).has('X-CSRF-Token')
                     && Boolean(new Headers(options.headers).get('X-CSRF-Token'))};
@@ -390,6 +390,138 @@ def test_overview_retries_and_displays_zero_resets_on_mobile(tmp_path, monkeypat
     with panel(usage_panel, tmp_path, monkeypatch) as (url, process):
         sign_in(operator, url, server=process)
         run_browser_check(tmp_path, url, cookies, USAGE_CHECK)
+
+
+TOPBAR_USAGE_CHECK = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width:360, height:740, deviceScaleFactor:1, mobile:false});
+    await command('Emulation.setTouchEmulationEnabled', {enabled: true});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const portalFetch = window.fetch.bind(window);
+        const setTimer = window.setTimeout.bind(window);
+        const clearTimer = window.clearTimeout.bind(window);
+        const periodic = new Map();
+        window.setTimeout = (callback, delay, ...args) => {
+            if (delay !== 20000) return setTimer(callback, delay, ...args);
+            const fire = () => {
+                window.clearTimeout(id);
+                callback(...args);
+            };
+            const id = setTimer(fire, delay);
+            periodic.set(id, fire);
+            return id;
+        };
+        window.clearTimeout = (id) => { periodic.delete(id); clearTimer(id); };
+        window.advanceTopbarPoll = () => periodic.values().next().value?.();
+        window.topbarUsageReads = [];
+        window.fetch = (resource, options) => {
+            const {pathname, search} = new URL(resource, location.href);
+            if (pathname !== '/api/codex/usage' || search || (options?.method ?? 'GET') !== 'GET') {
+                return portalFetch(resource, options);
+            }
+            return new Promise(resolve => window.topbarUsageReads.push(resolve));
+        };
+    })()`});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+
+    const button = "document.querySelector('[data-topbar-codex-usage]')";
+    const popup = "document.querySelector('#topbar-codex-usage')";
+    const windowUsage = (kind, duration_minutes, used_percent) => ({kind, duration_minutes, used_percent, resets_at: null});
+    const summary = (...windows) => ({status: 'available', buckets: [
+        {name: 'Outro produto', windows: [windowUsage('primary', 300, 90)]},
+        {name: 'Codex', windows},
+    ]});
+    const reply = (index, data) => evaluate(`window.topbarUsageReads[${index}](Response.json(${JSON.stringify(data)}))`);
+    const drawing = expected => `(() => {
+        const used = ${JSON.stringify(expected)};
+        return ['left', 'right', 'full'].every(shape => {
+            const track = ${button}.querySelector('[data-topbar-usage-track="' + shape + '"]');
+            const fill = ${button}.querySelector('[data-topbar-usage-fill="' + shape + '"]');
+            if (!track || !fill) return false;
+            if (!Object.hasOwn(used, shape)) return track.hasAttribute('hidden') && fill.hasAttribute('hidden');
+            return !track.hasAttribute('hidden') && fill.hasAttribute('hidden') === (used[shape] === 0)
+                && fill.getAttribute('pathLength') === '100'
+                && parseFloat(fill.getAttribute('stroke-dasharray')) === used[shape];
+        });
+    })()`;
+    const description = (...pieces) => `(() => {
+        const values = ${JSON.stringify(pieces.map(value => value.replace(/\s/g, '')))};
+        return ['title', 'aria-label'].every(attribute => {
+            const label = ${button}.getAttribute(attribute)?.replace(/\\s/g, '');
+            return label && values.every(value => label.includes(value));
+        });
+    })()`;
+    const popupText = (...pieces) => `(() => {
+        const label = ${popup}.textContent.replace(/\\s/g, '');
+        return ${JSON.stringify(pieces.map(value => value.replace(/\s/g, '')))}.every(value => label.includes(value));
+    })()`;
+
+    await waitFor(`${button} && window.topbarUsageReads?.length === 1`, 'A top bar deve consultar o consumo resumido já na área de conversas.');
+    await reply(0, summary(windowUsage('secondary', 10080, 73), windowUsage('primary', 300, 17)));
+    const dualDrawing = drawing({left: 17, right: 73});
+    const dualDescription = description('5 h', '17%', 'Semanal', '73%');
+    await waitFor(`(${dualDrawing}) && (${dualDescription})`, 'As janelas de 5 h e semanal devem ocupar as metades corretas, independentemente da ordem dos dados.');
+    const point = await evaluate(`(() => {
+        const button = ${button};
+        const update = document.querySelector('[data-update-indicator]');
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        return button.matches('button[popovertarget="topbar-codex-usage"]:enabled') && ${popup}.popover === 'auto'
+            && update && rect.right <= update.getBoundingClientRect().left
+            && button.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+    })()`);
+    if (!point) throw Error('O botão do Codex deve ser acessível à esquerda do indicador de atualização.');
+    await command('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]});
+    await command('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await waitFor(`${popup}.matches(':popover-open') && (${popupText('5 h', '17%', 'Semanal', '73%')})
+        && window.topbarUsageReads.length === 2`, 'Um toque no celular deve abrir o popover nativo com as duas janelas e iniciar uma atualização.');
+    if (!await evaluate(`(() => {
+        const rect = ${popup}.getBoundingClientRect();
+        return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+    })()`)) throw Error('O popover deve caber na largura do celular.');
+
+    const preservesUsage = `(${dualDrawing}) && (${dualDescription}) && ${popup}.matches(':popover-open')
+        && (${popupText('5 h', '17%', 'Semanal', '73%')})`;
+    await evaluate(`(() => {
+        const observer = new MutationObserver(() => {
+            if (!(${preservesUsage})) window.usageFlickered = true;
+        });
+        observer.observe(${button}, {attributes: true, subtree: true});
+        observer.observe(${popup}, {attributes: true, childList: true, subtree: true});
+        window.stopMonitoringUsage = () => observer.disconnect();
+    })()`);
+    await reply(1, {status: 'loading'});
+    await waitFor('window.topbarUsageReads.length === 3', 'O estado de carregamento do serviço deve agendar nova consulta.');
+    if (!await evaluate(`(${preservesUsage}) && !window.usageFlickered`)) throw Error('A nova consulta ocultou ou alterou os valores já apresentados.');
+    await evaluate('window.stopMonitoringUsage()');
+    await reply(2, summary(windowUsage('primary', 10080, 41)));
+    await waitFor(`(${drawing({full: 41})}) && (${description('Semanal', '41%')})
+        && (${popupText('Semanal', '41%')}) && !(${popupText('5 h')})`,
+        'Quando só houver janela semanal, deve aparecer um círculo inteiro e apenas a linha Semanal.');
+
+    await command('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await command('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await waitFor(`!${popup}.matches(':popover-open') && document.activeElement === ${button}
+        && document.querySelector('[data-chat][data-chat-has-conversation]')`,
+        'Escape deve recolher o popover e devolver o foco ao botão, mantendo a conversa aberta.');
+    await evaluate("window.dispatchEvent(new Event('online'))");
+    await waitFor('window.topbarUsageReads.length === 4', 'Voltar à rede deve atualizar a top bar com o popover fechado.');
+    await reply(3, summary(windowUsage('secondary', 10080, 52)));
+    await waitFor(`(${drawing({full: 52})}) && (${description('Semanal', '52%')})`, 'A nova franquia não chegou ao indicador recolhido.');
+    await evaluate('window.advanceTopbarPoll()');
+    await waitFor('window.topbarUsageReads.length === 5', 'O temporizador deve atualizar o indicador sem clique, abertura ou reconexão.');
+    await reply(4, summary(windowUsage('primary', 10080, 0)));
+    await waitFor(`(${drawing({full: 0})}) && (${description('Semanal', '0%')})`,
+        'Com uso zero, deve permanecer somente o traço de fundo, sem um ponto pintado.');
+"""
+
+
+def test_topbar_codex_usage_tracks_windows_without_flickering_on_mobile(tmp_path, monkeypatch, usage_panel):
+    operator, cookies = new_browser()
+    with panel(usage_panel, tmp_path, monkeypatch) as (url, process):
+        sign_in(operator, url, server=process)
+        run_browser_check(tmp_path, url, cookies, TOPBAR_USAGE_CHECK)
 
 
 RESET_CHECK = r"""

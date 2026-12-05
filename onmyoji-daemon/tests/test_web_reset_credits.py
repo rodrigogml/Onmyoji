@@ -12,6 +12,7 @@ import pytest
 from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.web_conversations.repository import WebConversationError
 from onmyoji_daemon.web_conversations.reset_credits import WebResetSelection, consume_reset_credit
+from onmyoji_daemon.web_conversations.usage import WebCodexUsage
 
 
 ACCOUNT = "account-private"
@@ -42,7 +43,7 @@ class AppServer:
     def running(self):
         return True
 
-    def request(self, method, params, *, timeout, process_epoch):
+    def request(self, method, params, *, timeout, process_epoch=None):
         self.calls.append((method, params, process_epoch))
         outcome = self.responses[method]
         if isinstance(outcome, Exception):
@@ -73,6 +74,35 @@ def test_confirms_fresh_account_and_exhausted_window_then_consumes_only_selected
     payload = client.calls[-1][1]
     assert payload["creditId"] == CREDIT and UUID(payload["idempotencyKey"]).version == 4
     assert not gateway._reset_usage_inflight
+
+
+def test_summary_refresh_keeps_the_detailed_confirmation(scenario):
+    gateway, client, _ = scenario
+    usage = WebCodexUsage(gateway)
+    usage._load(usage.revision)
+    reference = usage.public(details=True, owner="operator")["reset_credits"][0]["ref"]
+    assert reference
+
+    limits = client.responses["account/rateLimits/read"]
+    client.responses["account/rateLimits/read"] = {**limits, "ordinaryUsageAllowed": False}
+    with usage.lock:
+        usage.expires = 0
+    assert usage.public()["status"] == "loading"
+    deadline = time.monotonic() + 5
+    while (summary := usage.public())["status"] == "loading" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert summary["status"] == "available" and summary["ordinary_usage_allowed"] is False
+
+    with pytest.raises(WebConversationError) as error:
+        usage.redeem("another-operator", reference)
+    assert error.value.code == "reset_selection_stale"
+    assert usage.redeem("operator", reference)["status"] == "reset"
+    assert [call[0] for call in client.calls[-3:]] == ["account/read", "account/rateLimits/read", CONSUME]
+    assert all(epoch == EPOCH for _, _, epoch in client.calls[-3:])
+    with pytest.raises(WebConversationError) as error:
+        usage.redeem("operator", reference)
+    assert error.value.code == "reset_selection_stale"
+    assert sum(call[0] == CONSUME for call in client.calls) == 1
 
 
 @pytest.mark.parametrize("change,code", [

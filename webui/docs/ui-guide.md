@@ -23,6 +23,8 @@ A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários
 
 O menu **Codex CLI** e o painel **Codex** usam a cabeça de robô do catálogo do portal para identificar o agente, com a cor do contexto.
 
+No cabeçalho do portal, **Uso do Codex** apresenta o consumo das janelas à esquerda de **Atualização do sistema**. Quando há duas janelas, o arco esquerdo acompanha a janela de 5 h e o direito acompanha a semanal. Quando há somente a semanal, ela ocupa o círculo inteiro. Abra o indicador para ver os percentuais usados. A interface atualiza a leitura a cada 20 segundos com a aba visível, e o Gateway compartilha o resultado de uma consulta por até 30 segundos.
+
 **Estado atual** mostra o e-mail da conta ChatGPT em uso quando o Codex o informa. O workspace aparece para consulta e seu caminho é somente leitura nesta tela. Use **Fazer login** para vincular uma conta ou **Alterar** para entrar com outra. O botão **Copiar** confirma a cópia do código temporário com uma notificação que desaparece automaticamente. Abra o link da OpenAI em uma nova aba e informe o código para autorizar esta instância. A autorização pode ser concluída em outro dispositivo. Ao voltar ao portal, a conta e a franquia são atualizadas após a confirmação do Codex. A conta em uso fica conectada enquanto a nova autorização está pendente.
 
 Use **Desconectar** e confirme para encerrar o login do Codex compartilhado pelo painel, pelo Telegram e pelo CLI da instância. A sessão administrativa do painel continua aberta. Se houver execução ou operação da conta em andamento, aguarde o término e tente novamente. A conta e a franquia são atualizadas após a confirmação do App Server.

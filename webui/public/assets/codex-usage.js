@@ -1,8 +1,8 @@
 import { showPortalNotification } from './portal-notifications.js';
 import { mountCodexLogin } from './codex-login.js';
+import { queryCodexUsage, usagePercent, usageStatusMessage, usageUrl } from './codex-usage-query.js';
+import { mountTopbarCodexUsage } from './topbar-codex-usage.js';
 
-const usageUrl = '/api/codex/usage';
-const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
 const localTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const blockReasons = new Map([
     ['spend_control', 'O limite de gastos do Codex foi atingido.'],
@@ -19,6 +19,7 @@ let openCard;
 let request;
 let redeeming = false;
 let closeLogin;
+const topbar = mountTopbarCodexUsage({ isCardLoading: () => Boolean(request), durationLabel });
 
 function refreshUsage() {
     if (!openCard?.isConnected) return;
@@ -44,7 +45,7 @@ function renderWindow(template, window) {
     row.querySelector('[data-codex-usage-duration]').textContent = label;
     const stat = row.querySelector('[data-codex-usage-stat]');
     const used = window.used_percent;
-    stat.textContent = Number.isFinite(used) ? `${percent.format(used / 100)} usado` : 'Uso não informado';
+    stat.textContent = Number.isFinite(used) ? `${usagePercent.format(used / 100)} usado` : 'Uso não informado';
     if (Number.isFinite(used)) {
         const meter = row.querySelector('meter');
         meter.value = used;
@@ -270,6 +271,7 @@ function renderUsage(card, usage) {
 
 async function readUsage(card, explicit = false) {
     if (request || !card.isConnected) return;
+    topbar?.suspend();
     const controller = new AbortController();
     const { signal } = controller;
     request = controller;
@@ -280,12 +282,10 @@ async function readUsage(card, explicit = false) {
     const summary = card.querySelector('[data-codex-usage-summary]');
     const resetCount = card.querySelector('[data-codex-reset-count]');
     const account = card.closest('[data-portal-view="codex"]')?.querySelector('[data-codex-account-email]');
-    const resource = account ? usageUrl + '?details=1' : usageUrl;
     const restoreFocus = explicit && retry === document.activeElement;
-    let accountSnapshot;
-    let result = 'unavailable';
-    let message = 'Limites do Codex indisponíveis.';
-    status.textContent = 'Consultando limites do Codex…';
+    let usage = { status: 'unavailable' };
+    let message = usageStatusMessage(usage.status);
+    status.textContent = usageStatusMessage('loading');
     status.hidden = false;
     retry.disabled = true;
     const resetCredits = card.querySelector('[data-codex-reset-credits]');
@@ -298,35 +298,20 @@ async function readUsage(card, explicit = false) {
     }
     body.setAttribute('aria-busy', 'true');
     try {
-        while (!signal.aborted) {
-            const response = await fetch(resource, {
-                signal, cache: 'no-store', mode: 'same-origin', redirect: 'error', headers: { Accept: 'application/json' },
-            });
-            if (response.status === 401) {
-                message = 'Sessão expirada. Entre novamente no portal.';
-                break;
-            }
-            if (!response.ok) break;
-            const usage = await response.json();
-            if (signal.aborted || !card.isConnected) break;
-            result = usage.status;
-            if (result === 'loading') {
-                await new Promise((resolve) => setTimeout(resolve, 1200));
-                continue;
-            }
-            accountSnapshot = usage;
-            if (result === 'available') message = renderUsage(card, usage);
-            else if (result === 'signed_out') message = 'Conecte a conta ChatGPT no Codex para consultar a franquia.';
-            else if (result === 'unsupported') message = 'A conta ou a versão do Codex não oferece esta consulta.';
-            break;
+        const snapshot = await queryCodexUsage(signal, { details: Boolean(account) });
+        if (!signal.aborted && card.isConnected) {
+            message = snapshot.status === 'available' ? renderUsage(card, snapshot) : usageStatusMessage(snapshot.status);
+            usage = snapshot;
         }
     } catch {
-        result = 'unavailable';
+        // A mensagem de indisponibilidade permanece no painel.
     } finally {
         clearTimeout(timeout);
         const current = request === controller;
         if (current) request = undefined;
         if (current && card.isConnected) {
+            const result = usage.status;
+            topbar?.update(usage);
             body.removeAttribute('aria-busy');
             status.textContent = message;
             status.hidden = !message;
@@ -336,7 +321,7 @@ async function readUsage(card, explicit = false) {
                 card.querySelector('[data-codex-usage-limits]').hidden = true;
                 if (summary) summary.hidden = true;
             }
-            renderAccount(account, accountSnapshot);
+            renderAccount(account, usage);
             if (restoreFocus && document.activeElement === document.body) {
                 (retry.hidden ? card.querySelector('#codex-usage-title') : retry).focus({ preventScroll: true });
             }
@@ -358,6 +343,8 @@ function openUsageCard() {
         mountResetDialog(card);
         card.querySelector('[data-codex-usage-retry]').addEventListener('click', () => { void readUsage(card, true); });
         void readUsage(card);
+    } else {
+        void topbar?.refresh();
     }
 }
 

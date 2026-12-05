@@ -51,9 +51,9 @@ class _UsageSnapshot:
         value = self.limits.get("accountId") if self.limits is not None else None
         return value if isinstance(value, str) and 0 < len(value) <= 512 and value.isprintable() else None
 
-    def detailed(self, owner):
+    def detailed(self, owner, *, select=True):
         now = time.time()
-        selection = self.selection(owner, now=now)
+        selection = self.selection(owner, now=now) if select else None
         references = {selection[0]: selection[1]} if selection is not None else {}
         return {**self.public, "account_status": self.account_status, "account_email": self.email,
                 **project_reset_details(self.limits, references, now=now)}
@@ -93,7 +93,10 @@ class WebCodexUsage:
         self.lock = threading.Lock()
         self.snapshot = None
         self.loading = False
+        self.cached_at = 0.0
         self.expires = 0.0
+        self.selection_snapshot = None
+        self.selection_epoch = None
         self.selection_expires = 0.0
         self.revision = 0
         self.epoch = None
@@ -102,6 +105,7 @@ class WebCodexUsage:
         with self.lock:
             self.revision += 1
             self.snapshot = None
+            self.selection_snapshot = None
 
     def _active_epoch(self):
         client = self.gateway.app_server
@@ -125,33 +129,40 @@ class WebCodexUsage:
                     self.snapshot = snapshot
                     self.epoch = epoch
                     ttl = _FAILURE_CACHE_SECONDS if snapshot.public["status"] == "unavailable" else _CACHE_SECONDS
-                    cached_at = time.monotonic()
-                    self.expires = cached_at + ttl
-                    self.selection_expires = cached_at + _SELECTION_SECONDS
+                    self.cached_at = time.monotonic()
+                    self.expires = self.cached_at + ttl
                 self.loading = False
 
-    def _current_snapshot(self, expires):
-        if self.snapshot is not None and time.monotonic() < expires and self.epoch == self._active_epoch():
-            return self.snapshot
-        return None
+    def _detailed(self, snapshot, owner):
+        selected = self.selection_snapshot
+        if selected is not None and selected.claimed and self.selection_epoch == self.epoch:
+            return snapshot.detailed(owner, select=False)
+        self.selection_snapshot = snapshot
+        self.selection_epoch = self.epoch
+        self.selection_expires = self.cached_at + _SELECTION_SECONDS
+        return snapshot.detailed(owner)
 
     def public(self, *, details=False, owner=""):
         with self.lock:
-            snapshot = self._current_snapshot(self.expires)
-            if snapshot is None and not self.loading:
+            epoch = self._active_epoch()
+            now = time.monotonic()
+            selected = self.selection_snapshot
+            if selected is not None and not selected.claimed and (self.selection_epoch != epoch or now >= self.selection_expires):
+                self.selection_snapshot = None
+            if self.snapshot is not None and now < self.expires and self.epoch == epoch:
+                return self._detailed(self.snapshot, owner) if details else self.snapshot.public
+            if not self.loading:
                 self.snapshot = None
                 self.loading = True
                 threading.Thread(target=self._load, args=(self.revision,), daemon=True, name="web-codex-usage").start()
-            if snapshot is not None:
-                return snapshot.detailed(owner) if details else snapshot.public
         loading = _snapshot("loading")
         return loading.detailed(owner) if details else loading.public
 
     def redeem(self, owner, reference):
         """Reivindica uma seleção da sessão e consome apenas após revalidar a conta."""
         with self.lock:
-            snapshot = self._current_snapshot(self.selection_expires)
-            if snapshot is None:
+            snapshot, epoch = self.selection_snapshot, self.selection_epoch
+            if snapshot is None or time.monotonic() >= self.selection_expires or self._active_epoch() != epoch:
                 raise WebConversationError("reset_selection_stale", "Consulte os cupons novamente antes de confirmar.")
             first = snapshot.selection(owner)
             if first is None or not hmac.compare_digest(first[1], reference):
@@ -161,13 +172,13 @@ class WebCodexUsage:
             if not allowed:
                 raise WebConversationError("reset_not_eligible", reason)
             snapshot.claimed.add(identifier)
-            revision, epoch = self.revision, self.epoch
+            revision = self.revision
             selection = WebResetSelection(credit_id=identifier, epoch=epoch, account_id=snapshot.account_id,
                                           account_email=snapshot.email)
 
         def still_current():
             with self.lock:
-                return self.snapshot is snapshot and self.revision == revision and self._active_epoch() == epoch
+                return self.selection_snapshot is snapshot and self.revision == revision and self._active_epoch() == epoch
 
         invalidate = True
         try:
