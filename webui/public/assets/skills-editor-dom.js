@@ -12,17 +12,70 @@ export function button(label, onClick, { primary = false, className = '' } = {})
     return node;
 }
 
-export function dialog(root, { title, description, controls = [], confirm, danger = false, body }) {
+function followVisualViewport(modal, content) {
+    const viewport = window.visualViewport;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let frame = 0;
+
+    function update() {
+        frame = 0;
+        if (!modal.open) return;
+        const height = viewport?.height || window.innerHeight;
+        const width = viewport?.width || window.innerWidth;
+        modal.style.setProperty('--skills-dialog-viewport-height', height + 'px');
+        modal.style.setProperty('--skills-dialog-viewport-width', width + 'px');
+        modal.style.setProperty('--skills-dialog-center-y', ((viewport?.offsetTop ?? 0) + height / 2) + 'px');
+        modal.style.setProperty('--skills-dialog-center-x', ((viewport?.offsetLeft ?? 0) + width / 2) + 'px');
+        const short = height < 176;
+        modal.toggleAttribute('data-skills-short-viewport', short);
+
+        const field = document.activeElement;
+        if (!field || !content.contains(field) || !field.matches('input, textarea')) return;
+        const scroller = short ? modal : content;
+        const area = scroller.getBoundingClientRect();
+        const bounds = field.getBoundingClientRect();
+        const top = area.top + 6;
+        const bottom = area.bottom - 6;
+        if (bounds.top < top || bounds.height > bottom - top) {
+            scroller.scrollTop += bounds.top - top;
+        } else if (bounds.bottom > bottom) {
+            scroller.scrollTop += bounds.bottom - bottom;
+        }
+    }
+
+    function schedule() {
+        if (!frame) frame = requestAnimationFrame(update);
+    }
+
+    viewport?.addEventListener('resize', schedule, options);
+    viewport?.addEventListener('scroll', schedule, options);
+    window.addEventListener('resize', schedule, options);
+    modal.addEventListener('focusin', schedule, options);
+    update();
+    return () => {
+        listeners.abort();
+        cancelAnimationFrame(frame);
+    };
+}
+
+export function dialog(root, { title, description, controls = [], confirm, danger = false, body, keyboardAware = false }) {
     const modal = element('dialog', 'skills-editor-dialog');
     const opener = document.activeElement;
     const form = element('form', 'skills-dialog-body');
     form.method = 'dialog';
+    const content = keyboardAware ? element('div') : form;
+    if (keyboardAware) {
+        modal.classList.add('skills-keyboard-dialog');
+        content.setAttribute('data-skills-dialog-scroll', '');
+        form.append(content);
+    }
     const heading = element('h3', '', title);
     heading.id = `${root.id || 'skills-editor'}-dialog-heading`;
     modal.setAttribute('aria-labelledby', heading.id);
-    form.append(heading);
-    if (description) form.append(element('p', '', description));
-    if (body) form.append(body);
+    content.append(heading);
+    if (description) content.append(element('p', '', description));
+    if (body) content.append(body);
     for (const { name, label, value = '', type = 'text' } of controls) {
         const field = element('label', 'form-field', label);
         const input = element(type === 'textarea' ? 'textarea' : 'input');
@@ -32,7 +85,7 @@ export function dialog(root, { title, description, controls = [], confirm, dange
         input.value = value;
         input.required = true;
         field.append(input);
-        form.append(field);
+        content.append(field);
     }
     const footer = element('div', 'skills-dialog-footer');
     const cancel = button(confirm ? 'Cancelar' : 'Fechar', () => modal.close());
@@ -48,17 +101,20 @@ export function dialog(root, { title, description, controls = [], confirm, dange
     root.append(modal);
     return new Promise((resolve) => {
         let value = null;
+        let stopFollowing;
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             if (confirm) value = Object.fromEntries(new FormData(form));
             modal.close();
         });
         modal.addEventListener('close', () => {
+            stopFollowing?.();
             modal.remove();
             if (opener?.isConnected) opener.focus({ preventScroll: true });
             resolve(value);
         }, { once: true });
         modal.showModal();
+        if (keyboardAware) stopFollowing = followVisualViewport(modal, content);
     });
 }
 

@@ -146,6 +146,7 @@ export function mountSkillsCatalog(root) {
                 controls: fields.map(([name, label]) => ({ name, label, value: resume?.[name] ?? original[name],
                     type: name === 'description' ? 'textarea' : 'text' })),
                 confirm: hasDraft ? 'Aplicar ao rascunho' : 'Conferir alterações',
+                keyboardAware: true,
             });
             if (disposed) return;
             if (!values) {
@@ -179,6 +180,7 @@ export function mountSkillsCatalog(root) {
                 description: 'Confira as alterações que serão gravadas no cabeçalho de SKILL.md.',
                 body: fileComparison(skillMetadataHeader(source) || 'Sem cabeçalho YAML', skillMetadataHeader(content), 'Versão gravada', 'Resultado'),
                 confirm: 'Confirmar e salvar',
+                keyboardAware: true,
             });
             if (!confirmation || disposed) return;
             if (!draftStillMatches()) {

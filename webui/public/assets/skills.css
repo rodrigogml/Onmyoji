@@ -207,6 +207,61 @@
 .skills-file-comparison h4 { margin: 0 0 .3rem; font-size: .9rem; }
 .skills-file-comparison pre { overflow: auto; max-block-size: 37vh; margin: 0; padding: .5rem; background: var(--field); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.skills-keyboard-dialog {
+    --skills-dialog-height: max(0px, calc(var(--skills-dialog-viewport-height, 100dvh) - 1.5rem));
+    position: fixed;
+    inset: auto;
+    top: var(--skills-dialog-center-y, 50%);
+    left: var(--skills-dialog-center-x, 50%);
+    translate: -50% -50%;
+    inline-size: min(50rem, max(0px, calc(var(--skills-dialog-viewport-width, 100vw) - 1.5rem)));
+    max-inline-size: none;
+    max-block-size: var(--skills-dialog-height);
+    margin: 0;
+    overflow: hidden;
+}
+
+.skills-keyboard-dialog > .skills-dialog-body {
+    display: flex;
+    flex-direction: column;
+    max-block-size: max(0px, calc(var(--skills-dialog-height) - 2px));
+    gap: 0;
+    padding: 0;
+}
+
+.skills-keyboard-dialog [data-skills-dialog-scroll] {
+    display: grid;
+    align-content: start;
+    min-block-size: 0;
+    gap: .75rem;
+    padding: 1rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.skills-keyboard-dialog .skills-dialog-footer {
+    flex: none;
+    padding: .65rem 1rem;
+    border-block-start: 1px solid var(--border);
+}
+
+.skills-keyboard-dialog .form-field > :is(input, textarea) {
+    font-size: 1rem;
+}
+
+.skills-keyboard-dialog[data-skills-short-viewport] {
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.skills-keyboard-dialog[data-skills-short-viewport] > .skills-dialog-body {
+    max-block-size: none;
+}
+
+.skills-keyboard-dialog[data-skills-short-viewport] [data-skills-dialog-scroll] {
+    overflow: visible;
+}
+
 @media (width <= 820px) {
     .skills-tool-button { min-block-size: 2.55rem; }
 }

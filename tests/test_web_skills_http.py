@@ -316,6 +316,104 @@ def test_skill_catalog_compact_layout_and_metadata_editing_in_chromium(tmp_path)
         )
 
 
+SKILLS_METADATA_KEYBOARD_CHECK = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
+    await command('Page.enable');
+    // Mantém o layout em 780 px e altera somente a área visível, como no Safari com teclado.
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `
+        const viewport = new EventTarget();
+        Object.assign(viewport, {width:320,height:780,offsetTop:0,offsetLeft:0,scale:1});
+        Object.defineProperty(window, 'visualViewport', {value:viewport});
+    `});
+    await command('Page.navigate', {url: base + '/?section=skills'});
+    await waitFor("document.querySelector('[data-skills-edit-metadata]:enabled')", 'Editar metadados não ficou disponível.');
+    const layoutHeight = await evaluate('window.innerHeight');
+    if (layoutHeight !== 780) throw new Error('A simulação não começou com o viewport de layout de 780 px.');
+
+    const viewport = async (height, offsetTop, event = 'resize') => {
+        await evaluate(`Object.assign(visualViewport, {height:${height},offsetTop:${offsetTop}});
+            visualViewport.dispatchEvent(new Event('${event}'));
+            new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));`);
+    };
+    const fits = (action, focused) => `(${((action, focused, layoutHeight) => {
+        const dialog = document.querySelector('dialog[open]');
+        const visibleArea = window.visualViewport;
+        if (!dialog || window.innerHeight !== layoutHeight) return false;
+        const top = visibleArea.offsetTop;
+        const bottom = top + visibleArea.height;
+        const dialogBox = dialog.getBoundingClientRect();
+        if (dialogBox.top < top - 1 || dialogBox.bottom > bottom + 1) return false;
+        if (!action) return true;
+        const buttons = [...dialog.querySelectorAll('.skills-dialog-footer button:enabled')];
+        const controls = [buttons.find(button => button.textContent.trim() === 'Cancelar'),
+            buttons.find(button => button.textContent.trim() === action)];
+        if (focused) {
+            const field = dialog.querySelector('[name=' + focused + ']');
+            if (document.activeElement !== field) return false;
+            controls.push(field);
+        }
+        return controls.every(control => {
+            if (!control) return false;
+            const box = control.getBoundingClientRect();
+            const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+            return box.height > 0 && box.top >= top - 1 && box.bottom <= bottom + 1 && control.contains(hit);
+        });
+    }).toString()})(${JSON.stringify(action)}, ${JSON.stringify(focused)}, ${layoutHeight})`;
+    const clickAction = async text => {
+        const point = await evaluate(`(() => {
+            const button = [...document.querySelectorAll('dialog[open] .skills-dialog-footer button:enabled')]
+                .find(button => button.textContent.trim() === ${JSON.stringify(text)});
+            const rect = button.getBoundingClientRect();
+            return {x:(rect.left + rect.right) / 2,y:(rect.top + rect.bottom) / 2};
+        })()`);
+        await command('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', clickCount:1});
+        await command('Input.dispatchMouseEvent', {type:'mouseReleased', ...point, button:'left', clickCount:1});
+    };
+
+    await evaluate("(() => { const edit = document.querySelector('[data-skills-edit-metadata]'); edit.focus(); edit.click(); })()");
+    await waitFor("document.querySelector('dialog[open] [name=description]')", 'O formulário de metadados não abriu.');
+    await evaluate("document.querySelector('dialog[open] [name=description]').focus()");
+    const editFits = fits('Conferir alterações', 'description');
+    await waitFor(editFits, 'O formulário não ficou acessível antes do teclado.');
+    const initialDialogHeight = await evaluate("document.querySelector('dialog[open]').getBoundingClientRect().height");
+    await viewport(300, 0);
+    await waitFor(editFits, 'O teclado encobriu o campo em foco ou o rodapé do formulário.');
+    await viewport(300, 116, 'scroll');
+    await waitFor(editFits, 'O deslocamento da área visível encobriu o campo ou as ações do formulário.');
+    await viewport(780, 0);
+    await waitFor(editFits + ` && document.querySelector('dialog[open]').getBoundingClientRect().height >= ${initialDialogHeight - 1}`,
+        'Ao fechar o teclado, o formulário não restaurou a altura e o foco.');
+
+    await viewport(290, 68);
+    await waitFor(editFits, 'O formulário não se ajustou à segunda abertura do teclado.');
+    await command('Input.insertText', {text:' atualizada'});
+    await clickAction('Conferir alterações');
+    const previewFits = fits('Confirmar e salvar', null);
+    await waitFor(previewFits, 'A conferência aberta sobre a área reduzida encobriu os botões.');
+    await viewport(290, 153, 'scroll');
+    await waitFor(previewFits, 'A conferência não acompanhou o deslocamento da área visível.');
+    await viewport(150, 165);
+    await waitFor(fits(null, null), 'A conferência ficou maior que a área disponível com o teclado.');
+    await evaluate("(() => { const dialog = document.querySelector('dialog[open]'); dialog.scrollTop = dialog.scrollHeight; })()");
+    await waitFor(previewFits, 'Com a área muito baixa, rolar a conferência não revelou as ações.');
+    await viewport(780, 0);
+    await waitFor(previewFits, 'As ações da conferência ficaram inacessíveis após fechar o teclado.');
+    await clickAction('Cancelar');
+    await waitFor("!document.querySelector('dialog[open]')", 'O botão Cancelar não fechou a conferência.');
+    await waitFor("document.activeElement.matches('[data-skills-edit-metadata]')",
+        'Cancelar a conferência não devolveu o foco ao cartão.');
+"""
+
+
+def test_skill_metadata_dialogs_follow_the_keyboard_in_chromium(tmp_path):
+    with skill_panel(tmp_path) as (_root, source, _catalog, base, _browser, _csrf, cookies):
+        definition = source / "SKILL.md"
+        original = "---\nname: guia\ndescription: Descrição do teste\n---\n\n# Guia\n"
+        definition.write_text(original, encoding="utf-8")
+        run_browser_check(tmp_path, base, cookies, SKILLS_METADATA_KEYBOARD_CHECK)
+        assert definition.read_text(encoding="utf-8") == original
+
+
 SKILLS_BROWSER_CHECK = r"""
     const buttons = 'Array.from(document.querySelectorAll("button:not([disabled])")).filter(b => b.getClientRects().length)';
     const findButton = text => buttons + '.find(b => b.textContent.trim() === ' + JSON.stringify(text) + ')';

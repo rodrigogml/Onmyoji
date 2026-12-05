@@ -4,6 +4,8 @@ Em **Instância › Skills**, use o switch à direita do título de cada cartão
 
 Cada cartão mostra a **Fonte**, o **Nome** e a **Descrição**. Use **Editar metadados** para alterar o cabeçalho YAML de `SKILL.md` e conferir o resultado antes de salvar. Se já houver um rascunho aberto para esse arquivo, o editor incorpora os metadados ao rascunho para salvar as alterações juntas. **Configurar** abre diretamente os arquivos da fonte registrada em `shikigami-skills/<source>`.
 
+Quando o teclado virtual abre, o diálogo de metadados acompanha a área visível. Role dentro do diálogo para acessar os campos e as ações de confirmação.
+
 ## Arquivos
 
 Use a árvore para navegar pelas pastas da skill ou busque por nome ou caminho. Em telas estreitas, abra a árvore pelo controle **Arquivos**. A árvore também oferece ações de criação, importação, movimentação e exclusão conforme o tipo e a situação do arquivo. Os arquivos de definição e as propostas seguem o fluxo de revisão.
