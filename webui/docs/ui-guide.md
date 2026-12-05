@@ -143,7 +143,9 @@ O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do 
 
 A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** começa por **Cofres KeePass**, seguido de **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
 
-No menu principal, **Ferramentas** começa por **Acessar cofre**. O painel inicial indica que a navegação pelo conteúdo do KeePass está em preparação. [Plano da ferramenta](keepass-access-plan.md)
+No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Em **Configurações › Geral › Cofres KeePass**, abra **Acesso à ferramenta** para cadastrar as duas senhas. Volte à ferramenta, desbloqueie o acesso e selecione um perfil. **Abrir cofre** verifica a abertura do KDBX. **Bloquear** encerra o acesso à ferramenta sem encerrar a sessão do painel.
+
+Use a senha real para acessar o cofre e executar o diagnóstico de versão e capacidades do KeePassXC. A senha de disfarce mostra o mesmo seletor e devolve **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** em toda tentativa de abertura. [Plano da ferramenta](keepass-access-plan.md)
 
 ## Abas com endereço próprio
 

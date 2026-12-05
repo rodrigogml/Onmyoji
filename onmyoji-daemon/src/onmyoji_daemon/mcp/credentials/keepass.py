@@ -139,13 +139,20 @@ class KeePassCredentialResolver:
         finally:
             del password
 
-    def test_profile_access(self, profile_name: str) -> None:
-        """Confirma que o perfil abre seu KDBX sem consultar uma entrada secreta."""
+    def test_profile_access(self, profile_name: str, *, timeout_seconds: float | None = None) -> None:
+        """Confirma que o perfil abre seu KDBX sem consultar uma entrada secreta.
+
+        Quando informado, ``timeout_seconds`` limita cada subprocesso usado
+        para obter a senha e abrir o KDBX. Um limite inválido lança
+        ``CredentialError`` com código ``invalid_config``.
+        """
+        if timeout_seconds is not None and (not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds < float("inf")):
+            raise CredentialError("invalid_config", "Timeout do cofre inválido.")
         profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
         defaults, profile, vault = self._settings(profile_id)
-        password = self._master_password(profile)
+        password = self._master_password(profile, timeout_seconds=timeout_seconds)
         try:
-            self.validate_vault_access(vault, defaults, password)
+            self.validate_vault_access(vault, defaults, password, max_timeout_seconds=timeout_seconds)
         finally:
             del password
 
@@ -512,7 +519,7 @@ class KeePassCredentialResolver:
         if not _is_allowed_entry(entry_path, roots, literal=literal):
             raise CredentialError("entry_denied", "Entrada de credencial não permitida para este perfil.")
 
-    def _master_password(self, profile: dict[str, Any]) -> str:
+    def _master_password(self, profile: dict[str, Any], *, timeout_seconds: float | None = None) -> str:
         auth = profile.get("auth", {})
         platform = _platform_name()
         configured = auth.get(platform, {}) if isinstance(auth, dict) else {}
@@ -525,8 +532,9 @@ class KeePassCredentialResolver:
             command = configured.get("command")
             if not isinstance(command, list) or not command or not all(isinstance(item, str) and item for item in command):
                 raise CredentialError("invalid_config", "Comando de credencial Linux inválido.")
+            timeout = 15 if timeout_seconds is None else min(15, timeout_seconds)
             try:
-                result = subprocess.run(command, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=15, check=True)
+                result = subprocess.run(command, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, check=True)
             except (OSError, subprocess.SubprocessError) as error:
                 raise CredentialError("auth_unavailable", "Não foi possível obter a senha no provedor do sistema operacional.") from error
             password = result.stdout.rstrip("\r\n")
@@ -714,11 +722,12 @@ class KeePassCredentialResolver:
         cls._run_write_command(vault, defaults, arguments, password, extra, modified_database=True)
 
     @staticmethod
-    def validate_vault_access(vault: dict[str, Any], defaults: dict[str, Any], password: str) -> None:
+    def validate_vault_access(vault: dict[str, Any], defaults: dict[str, Any], password: str, *, max_timeout_seconds: float | None = None) -> None:
         """Valida a abertura de um KDBX com a senha informada.
 
         A validação não exige um perfil já persistido e não consulta entradas
-        do cofre. Erros de configuração, execução do KeePassXC ou senha
+        do cofre. ``max_timeout_seconds``, quando informado, limita o timeout
+        configurado. Erros de configuração, execução do KeePassXC ou senha
         incorreta são relatados como :class:`CredentialError`.
         """
         platform = _platform_name()
@@ -729,6 +738,8 @@ class KeePassCredentialResolver:
             raise CredentialError("invalid_config", "Comando KeePassXC inválido.")
         try:
             timeout = float(defaults.get("timeout_seconds", 30))
+            if max_timeout_seconds is not None:
+                timeout = min(timeout, max_timeout_seconds)
             if timeout <= 0: raise ValueError
         except (TypeError, ValueError) as error:
             raise CredentialError("invalid_config", "Timeout do cofre inválido.") from error

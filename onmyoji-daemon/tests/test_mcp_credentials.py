@@ -46,6 +46,24 @@ def test_configuration_is_scoped_to_configs_mcp(tmp_path):
     assert mcp_credentials_path(tmp_path) == tmp_path.resolve() / "configs" / "mcp" / "credentials.toml"
 
 
+@pytest.mark.parametrize(("limit", "provider_timeout", "cli_timeout"), [(None, 15, 12), (2, 2, 2), (20, 15, 12)])
+def test_profile_access_bounds_provider_and_keepass_timeouts(tmp_path, monkeypatch, limit, provider_timeout, cli_timeout):
+    write_config(tmp_path)
+    resolver = KeePassCredentialResolver(tmp_path)
+    calls = []
+    monkeypatch.setattr("onmyoji_daemon.mcp.credentials.keepass._platform_name", lambda: "linux")
+
+    def run(command, **options):
+        calls.append((command[:2], options["timeout"]))
+        return SimpleNamespace(returncode=0, stdout="sample-password\n" if command[0] == "secret-tool" else "")
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.credentials.keepass.subprocess.run", run)
+
+    resolver.test_profile_access("example", timeout_seconds=limit)
+
+    assert calls == [(["secret-tool", "lookup"], provider_timeout), (["keepassxc-cli", "ls"], cli_timeout)]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Bits de permissão POSIX não são representados por chmod no Windows.")
 def test_linux_resolves_master_password_from_protected_file(tmp_path, monkeypatch):
     secret = tmp_path / "configs" / "mcp" / "secrets" / "profile.secret"

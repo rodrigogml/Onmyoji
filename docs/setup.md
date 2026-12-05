@@ -67,6 +67,16 @@ Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescent
 
 Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual.
 
+#### Recuperar o acesso ao Cofre & 2FA
+
+Se perder a senha real de **Cofre & 2FA**, redefina o acesso pelo terminal, na raiz da instância, com a conta que executa o painel. No Windows, se o PHP do setup estiver fora do `PATH`, use o `php.exe` da pasta `configs/web-runtime/php/<versão>-<arquitetura>/`.
+
+```text
+php webui/reset_keepass_unlock.php --confirm
+```
+
+O comando remove as duas senhas da ferramenta e revoga suas sessões, preservando os perfis, os arquivos KDBX e as senhas mestras. Cadastre as novas senhas em **Configurações › Geral › Cofres KeePass › Acesso à ferramenta**.
+
 No Windows, o setup concede durante o cadastro os direitos de partida e parada do serviço à conta que executa o painel. A conta padrão é a que executa o setup. Informe outra conta no cadastro quando o painel usar uma identidade diferente, inclusive quando o setup for aberto com credenciais de outro administrador. A conta de logon do daemon é escolhida à parte.
 
 Em instalações existentes, **Operação do daemon › Serviço do sistema operacional › Reparar permissões** reaplica os direitos à conta registrada no Windows. Na primeira reparação de um serviço legado, o setup usa a conta que o executa. Para registrar outra conta, execute o comando abaixo em um terminal administrativo a partir da raiz da instância e com o Python do daemon disponível.

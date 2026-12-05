@@ -710,6 +710,9 @@ import { createUpdateProgress } from './update-progress.js';
             schedulePoll();
         }
     });
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted && ['keepass-access', 'keepass'].includes(currentSection())) location.reload();
+    });
     document.addEventListener('visibilitychange', schedulePoll);
     syncTabs();
     updateProgress.sync();

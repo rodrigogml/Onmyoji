@@ -57,12 +57,13 @@ require __DIR__ . '/../src/update.php';
 require __DIR__ . '/../src/update-guide.php';
 require __DIR__ . '/../src/cloudflare.php';
 require __DIR__ . '/../src/keepass.php';
+require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/portal.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
     'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
-    'keepass-access' => ['label' => 'Acessar cofre', 'group' => 'Ferramentas', 'icon' => 'safe'],
+    'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
     'mcp' => ['label' => 'Integrações MCP', 'group' => 'Ferramentas', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
@@ -120,7 +121,7 @@ if ($method === 'POST') {
     if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
         http_response_code(403);
         $requestError = ['kind' => 'error', 'text' => 'Sessão inválida. Recarregue a página.'];
-    } elseif (!is_string($action) || !is_string($revision)) {
+    } elseif (!is_string($action) || (!is_string($revision) && !($section === 'keepass-access' && $action === 'keepass-access:open'))) {
         http_response_code(400);
         $requestError = ['kind' => 'error', 'text' => 'Operação inválida.'];
     }
@@ -136,6 +137,7 @@ if ($method === 'POST' && $requestError === null) {
     $updateResult = null;
     $settingsAction = false;
     $submittedKind = 'success';
+    $keepassAccessFragments = [];
     try {
         if ($section === 'git' && $action === 'update:refresh') {
             $settingsAction = true;
@@ -190,6 +192,25 @@ if ($method === 'POST' && $requestError === null) {
         } elseif ($section === 'keepass' && str_starts_with($action, 'keepass:')) {
             $operation = substr($action, strlen('keepass:'));
             $success = submitKeePass($root, $operation, $_POST);
+        } elseif ($section === 'keepass' && $action === 'keepass-access:configure') {
+            keepassUnlockSave($root, $_POST);
+            $success = 'Senhas de acesso salvas.';
+            $keepassAccessFragments = ['keepass-unlock-panel'];
+        } elseif ($section === 'keepass' && $action === 'keepass-access:diagnose') {
+            keepassAccessDiagnose($root, $_POST);
+            $success = 'Diagnóstico do KeePass concluído.';
+            $keepassAccessFragments = ['keepass-unlock-panel'];
+        } elseif ($section === 'keepass-access' && $action === 'keepass-access:unlock') {
+            keepassUnlockStart($root, $_POST['password'] ?? null);
+            $success = 'Cofre desbloqueado.';
+            $keepassAccessFragments = ['keepass-access-panel'];
+        } elseif ($section === 'keepass-access' && $action === 'keepass-access:open') {
+            keepassAccessOpen($root, $_POST);
+            $success = 'Acesso ao cofre confirmado.';
+        } elseif ($section === 'keepass-access' && $action === 'keepass-access:lock') {
+            keepassUnlockClear();
+            $success = 'Cofre bloqueado.';
+            $keepassAccessFragments = ['keepass-access-panel'];
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
             $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -206,7 +227,17 @@ if ($method === 'POST' && $requestError === null) {
     } catch (UpdateCancelled $error) {
         $submittedMessage = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
-        $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage(), 'retry' => $action === 'update:refresh'];
+        $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage()];
+        if (str_starts_with($action, 'keepass-access:')) {
+            if (in_array($error->getCode(), [403, 429], true)) {
+                $portalStatus = $error->getCode();
+                if ($action === 'keepass-access:open') {
+                    $keepassAccessFragments = ['keepass-access-panel'];
+                }
+            }
+        } else {
+            $submittedMessage['retry'] = $action === 'update:refresh';
+        }
         if (!$isPortalRequest && $error->getCode() === 400) {
             http_response_code(400);
             $requestError = $submittedMessage;
@@ -256,6 +287,9 @@ if ($method === 'POST' && $requestError === null) {
         if ($section === 'keepass' && ($revisionConflict || $keepassCatalogChanged || ($submittedMessage['kind'] === 'success' && $operation !== 'test'))) {
             $portalResponse['fragments'] = ['keepass-profiles'];
         }
+        if ($keepassAccessFragments !== []) {
+            $portalResponse['fragments'] = $keepassAccessFragments;
+        }
     } elseif ($requestError === null) {
         $_SESSION['message'] = $submittedMessage;
         if ($updateResult !== null) {
@@ -272,9 +306,24 @@ if (!$backgroundUpdate && !$isPortalRequest) {
     unset($_SESSION['message'], $_SESSION['update_result']);
 }
 $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];
+$instance = readInstance($root);
+$keepassAccessError = null;
+if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+    if ($section === 'keepass-access' || $section === 'keepass') {
+        try {
+            if ($section === 'keepass-access') {
+                $keepassAccessState = keepassAccessPanelState($root, $instance);
+            } else {
+                $keepassAccessConfigured = keepassUnlockConfigured($root);
+                $keepassDiagnostic = keepassAccessDiagnostic($root);
+            }
+        } catch (RuntimeException $error) {
+            $keepassAccessError = $error->getMessage();
+        }
+    }
+}
 session_write_close();
 
-$instance = readInstance($root);
 $workspaceTitle = $instance['name'];
 $brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
 $version = $instance['version'];

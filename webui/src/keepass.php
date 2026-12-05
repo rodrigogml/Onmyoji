@@ -17,6 +17,8 @@ function keepassCall(string $root, array $instance, string $action, array $input
     $timeout = match ($action) {
         'status' => 20,
         'create' => 180,
+        'access_profiles', 'access_open' => 5,
+        'access_diagnose' => 12,
         default => 90,
     };
     try {

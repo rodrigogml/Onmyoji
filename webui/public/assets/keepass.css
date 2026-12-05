@@ -1,5 +1,9 @@
-.keepass-catalog {
+.keepass-catalog,
+.keepass-dialog {
     --keepass-inset: clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
+.keepass-catalog {
     display: grid;
     gap: 1.25rem;
     min-inline-size: 0;
@@ -114,6 +118,10 @@
 
 .keepass-dialog .portal-dialog-body {
     scrollbar-gutter: auto;
+}
+
+#keepass-unlock-dialog .portal-dialog-body {
+    container-type: inline-size;
 }
 
 .keepass-file-note {

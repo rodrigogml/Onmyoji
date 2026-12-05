@@ -110,6 +110,10 @@ if ($portalResponse !== null) {
             require __DIR__ . '/view-workspace.php';
         } elseif ($section === 'keepass' && in_array('keepass-profiles', $fragments, true)) {
             require __DIR__ . '/keepass-view.php';
+        } elseif ($section === 'keepass' && in_array('keepass-unlock-panel', $fragments, true)) {
+            require __DIR__ . '/keepass-unlock-view.php';
+        } elseif ($section === 'keepass-access') {
+            require __DIR__ . '/keepass-access-view.php';
         } elseif ($section === 'tuneis') {
             require __DIR__ . '/tuneis-view.php';
         } elseif ($isPublicationSettings) {
@@ -122,7 +126,7 @@ if ($portalResponse !== null) {
         $portalResponse['title'] = $instance['name'];
         $portalResponse['chat'] = $isChat ? (($chatLive ?? false) ? 'live' : 'preview') : null;
     }
-    portalJson($portalResponse, $portalResponse['ok'] ? 200 : (!empty($portalResponse['conflict']) ? 409 : 422));
+    portalJson($portalResponse, $portalStatus ?? ($portalResponse['ok'] ? 200 : (!empty($portalResponse['conflict']) ? 409 : 422)));
 }
 $showSettingsMenu = ($_GET['menu'] ?? null) === 'settings';
 $menuUrl = static fn (string $menu): string => '?menu=' . $menu . '&' . substr($returnToSection, 1);
