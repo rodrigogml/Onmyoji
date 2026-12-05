@@ -423,13 +423,17 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         panel.append(element('p', '', file.conflict ? 'O arquivo foi alterado fora do editor. Seu rascunho está preservado.' : file.error.message));
         if (file.conflict) {
             panel.append(button('Comparar versões', async () => {
-                const confirmed = await showFileDiffDialog(root, {
-                    title: 'Comparar com a versão atual',
-                    description: 'Use a revisão atual como base para continuar com seu rascunho. Confira e salve o texto resultante quando estiver pronto.',
-                    original: file.conflict.content || '', proposed: file.draft, left: 'Versão atual', right: 'Seu rascunho',
-                    confirm: 'Usar revisão atual como base',
-                });
-                if (confirmed) applyRemote(file, true);
+                try {
+                    const confirmed = await showFileDiffDialog(root, {
+                        title: 'Comparar com a versão atual',
+                        description: 'Use a revisão atual como base para continuar com seu rascunho. Confira e salve o texto resultante quando estiver pronto.',
+                        original: file.conflict.content || '', proposed: file.draft, left: 'Versão atual', right: 'Seu rascunho',
+                        confirm: 'Usar revisão atual como base',
+                    });
+                    if (confirmed) applyRemote(file, true);
+                } catch (error) {
+                    announce(error.message, 'error');
+                }
             }), button('Recarregar versão atual', async () => {
                 if (await dialog(root, { title: 'Recarregar arquivo', description: 'Descartar o rascunho e abrir a versão atual?',
                     confirm: 'Descartar rascunho', danger: true })) applyRemote(file, false);
@@ -574,25 +578,44 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         if (file.saving || !file.editable || file.conflict || file.error) return false;
         file.saving = true;
         renderControls?.();
-        const content = file.draft;
-        const input = { path: file.path, content, revision: file.revision };
+        const draft = file.draft;
+        const input = { path: file.path, content: draft, revision: file.revision };
+        const post = { method: 'POST' };
+        let writesChanges = true;
         try {
             if (file.kind === 'markdown') {
-                const prepared = await request('prepare-save', input, { method: 'POST' });
+                let prepared = await request('prepare-save', input, post);
                 if (stopped) return false;
                 const approved = await showFileDiffDialog(root, {
                     title: `Confirmar alterações em ${file.name}`,
                     description: 'Confira o resultado que será gravado na fonte da skill.',
-                    original: file.content, proposed: content, chunks: prepared.chunks, left: 'Versão gravada', right: 'Resultado',
+                    original: file.content, proposed: draft, chunks: prepared.chunks, left: 'Versão gravada', right: 'Rascunho',
+                    selectable: true,
                     confirm: 'Confirmar e salvar',
                 });
                 if (!approved || stopped) return false;
+                if (typeof approved.content !== 'string') throw new Error('Não foi possível identificar o resultado confirmado.');
+                if (approved.content !== draft) {
+                    input.content = approved.content;
+                    prepared = await request('prepare-save', input, post);
+                    if (stopped) return false;
+                }
                 input.resultHash = prepared.resultHash;
+                writesChanges = prepared.changed;
             }
-            const saved = await request('save', input, { method: 'POST' });
-            Object.assign(file, saved, { content: saved.content ?? content });
-            if (file.draft === content) file.draft = file.content;
-            announce('Arquivo salvo na fonte da skill.', 'success');
+            const saved = await request('save', input, post);
+            Object.assign(file, saved, { content: saved.content ?? input.content });
+            if (file.draft === draft && file.content !== draft) {
+                if (editing === file && editor) {
+                    const anchor = Math.min(editor.state.selection.main.head, file.content.length);
+                    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: file.content },
+                        selection: { anchor }, userEvent: 'input.skills-confirmed-save' });
+                } else {
+                    file.draft = file.content;
+                    file.editorState = undefined;
+                }
+            }
+            announce(writesChanges ? 'Arquivo salvo na fonte da skill.' : 'A fonte já contém o resultado confirmado.', 'success');
             return !changed(file);
         } catch (error) {
             if (error.status === 409 || error.status === 404) {

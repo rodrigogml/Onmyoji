@@ -494,6 +494,16 @@ SKILLS_BROWSER_CHECK = r"""
     const referenceRow = treeLine('references/guia.md');
     await evaluate(referenceRow + '.querySelector(".skills-tree-more-button").click()');
     await waitFor("document.querySelector('.skills-tree-menu:popover-open [role=menuitem]')", 'As reticências não abriram o menu de ações.');
+    if (!await evaluate(`(() => {
+        const menu = document.querySelector('.skills-tree-menu:popover-open');
+        const remove = [...menu.children].find(button => button.textContent === 'Excluir');
+        const palette = document.createElement('span');
+        palette.style.color = 'var(--danger-text)';
+        menu.append(palette);
+        const matches = remove && getComputedStyle(remove).color === getComputedStyle(palette).color;
+        palette.remove();
+        return matches;
+    })()`)) throw new Error('Excluir não usou o vermelho padrão.');
     if (!await evaluate(active('SKILL.md'))) throw new Error('O menu trocou o arquivo no editor.');
     await clickButton('Renomear ou mover');
     await waitFor("document.querySelector('dialog input[name=path]')?.value === 'references/guia.md'", 'O menu não usou o caminho da própria linha.');
@@ -548,7 +558,7 @@ SKILLS_BROWSER_CHECK = r"""
     await clickButton('Arquivos completos');
     await waitFor("document.querySelector('.file-diff-rows')?.textContent.includes('Uma definição')", 'A comparação completa não mostrou o início do original.');
     await clickButton('Alterações');
-    await clickButton('Usar proposta');
+    await evaluate("document.querySelector('[data-hunk=\"0\"] [data-choice=accepted]').click()");
     await evaluate("document.querySelector('[aria-label=\"Próxima alteração\"]').click()");
     await waitFor("document.querySelector('.file-diff-current')?.textContent.includes('Alteração 2 de 2')", 'O diff não navegou até a próxima alteração.');
     await evaluate("document.querySelector('.skills-back a').click()");
@@ -566,7 +576,7 @@ SKILLS_BROWSER_CHECK = r"""
     await clickButton('Revisar proposta');
     await waitFor("document.querySelector('.file-diff-choices [data-choice=accepted][aria-pressed=true]')", 'A escolha salva não foi retomada.');
     await evaluate("document.querySelector('[aria-label=\"Próxima alteração\"]').click()");
-    await clickButton('Usar original');
+    await evaluate("document.querySelector('[data-hunk=\"1\"] [data-choice=rejected]').click()");
     await clickButton('Resultado');
     await evaluate(`(() => {
         const input = document.querySelector('.skills-review-result-input');
@@ -628,7 +638,7 @@ def test_skill_editor_and_proposal_in_chromium(tmp_path):
 
 
 SKILLS_SAVE_DIFF_CHECK = r"""
-    await command('Emulation.setDeviceMetricsOverride', {width:1600,height:900,deviceScaleFactor:1,mobile:false});
+    await command('Emulation.setDeviceMetricsOverride', {width:3840,height:1800,deviceScaleFactor:1,mobile:false});
     await command('Page.navigate', {url: base + '/?section=skills&skill=guia&file=SKILL.md&mode=raw'});
     const editor = "document.querySelector('.cm-content')";
     await waitFor(editor + "?.textContent.includes('Relatório v12')", 'O editor não abriu a versão gravada.');
@@ -637,7 +647,10 @@ SKILLS_SAVE_DIFF_CHECK = r"""
     await command('Input.dispatchKeyEvent', {type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
     await command('Input.insertText', {text: EDITED_TEXT});
     await waitFor("document.querySelector('[data-skills-document][data-dirty]')", 'O arquivo não recebeu as edições.');
-    await evaluate("document.querySelector('button[aria-label=\"Salvar arquivo\"]').click()");
+    await evaluate(`(() => {
+        for (const node of document.querySelectorAll('link[href*="skills-diff.css"]')) node.remove();
+        document.querySelector('button[aria-label="Salvar arquivo"]').click();
+    })()`);
     const modal = "document.querySelector('.skills-diff-dialog[open]')";
     await waitFor(modal + "?.querySelector('.file-diff-inline-removed')", 'Salvar não abriu um diff com destaque intralinha.');
     const geometry = `(() => {
@@ -646,7 +659,7 @@ SKILLS_SAVE_DIFF_CHECK = r"""
         const grid = dialog.querySelector('.file-diff-grid');
         const viewport = grid.getBoundingClientRect();
         const footer = dialog.querySelector('.skills-dialog-footer').getBoundingClientRect();
-        const [left,right] = dialog.querySelector('.file-diff-row-change').children;
+        const [left,,right] = dialog.querySelector('.file-diff-row-change').children;
         return bounds.width >= innerWidth * .91 && bounds.height >= innerHeight * .9
             && viewport.width >= bounds.width * .95 && footer.bottom <= bounds.bottom + 1
             && left.offsetHeight === right.offsetHeight && left.getBoundingClientRect().right <= right.getBoundingClientRect().left
@@ -655,6 +668,17 @@ SKILLS_SAVE_DIFF_CHECK = r"""
             && !dialog.querySelector('pre');
     })()`;
     if (!await evaluate(geometry)) throw new Error('O diff não ocupou a tela nem destacou apenas o caractere alterado.');
+    const folded = `(() => {
+        const dialog = ${modal};
+        const fold = dialog.querySelector('.file-diff-fold[aria-expanded=false]');
+        return fold?.textContent.includes('linhas sem alterações') && dialog.querySelectorAll('[data-hunk]').length === 2
+            && !dialog.querySelector('.file-diff-rows').textContent.includes('Linha de contexto 80.');
+    })()`;
+    if (!await evaluate(folded)) throw new Error('Os blocos não apareceram juntos com contexto recolhido.');
+    await evaluate(modal + ".querySelector('.file-diff-fold').click()");
+    await waitFor(modal + "?.querySelector('.file-diff-rows')?.textContent.includes('Linha de contexto 80.')", 'Expandir o contexto não revelou as linhas sem alterações.');
+    await evaluate(modal + ".querySelector('.file-diff-fold[aria-expanded=true]').click()");
+    await waitFor(folded, 'Recolher o contexto não retomou a visão compacta.');
     const press = async label => {
         await evaluate(`(() => {
             const dialog = ${modal};
@@ -662,9 +686,8 @@ SKILLS_SAVE_DIFF_CHECK = r"""
         })()`);
     };
     await evaluate(modal + ".querySelector('[aria-label=\"Próxima alteração\"]').click()");
-    await waitFor(modal + "?.querySelector('.file-diff-line-removed')?.textContent.includes('Remover esta linha')",
-        'A navegação não mostrou a linha removida.');
-    await waitFor(modal + "?.querySelector('.file-diff-line-removed + .file-diff-empty')", 'Faltou a lacuna do outro lado da remoção.');
+    await waitFor(modal + "?.querySelector('[data-hunk=\"1\"].file-diff-current-marker')", 'A navegação não destacou a segunda alteração.');
+    await waitFor(modal + "?.querySelector('[data-chunk=\"1\"] .file-diff-right.file-diff-empty')", 'Faltou a lacuna do outro lado da remoção.');
     await press('Arquivos completos');
     await waitFor(`(() => {
         const grid = (${modal}).querySelector('.file-diff-grid');
@@ -673,7 +696,7 @@ SKILLS_SAVE_DIFF_CHECK = r"""
     const sharedScroll = await evaluate(`(() => {
         const grid = (${modal}).querySelector('.file-diff-grid');
         grid.scrollTop = 0;
-        const [left,right] = grid.querySelector('.file-diff-row').children;
+        const [left,,right] = grid.querySelector('.file-diff-row').children;
         const top = left.getBoundingClientRect().top;
         grid.scrollTop = 100;
         return left.getBoundingClientRect().top === right.getBoundingClientRect().top
@@ -683,18 +706,27 @@ SKILLS_SAVE_DIFF_CHECK = r"""
     await press('Cancelar');
     await waitFor('!(' + modal + ') && document.querySelector("[data-skills-document][data-dirty]")',
         'Cancelar perdeu o rascunho a partir do diff.');
+    await evaluate("document.querySelector('button[aria-label=\"Salvar arquivo\"]').click()");
+    const keepFirst = modal + "?.querySelector('[data-hunk=\"0\"] [data-choice=rejected]')";
+    await waitFor(keepFirst, 'A seta para usar a versão gravada não apareceu sobre o bloco.');
+    await evaluate(keepFirst + '.click()');
+    await waitFor(keepFirst + ".getAttribute('aria-pressed') === 'true' && " + modal + ".querySelector('[data-hunk=\"1\"] [data-choice=accepted]').getAttribute('aria-pressed') === 'true'",
+        'Escolher a versão gravada em um bloco alterou outro bloco.');
+    await press('Confirmar e salvar');
+    await waitFor('!(' + modal + ') && !document.querySelector("[data-skills-document][data-dirty]") && ' + editor + '.textContent.includes("Relatório v12")',
+        'O editor não exibiu o resultado da gravação parcial.');
 """
 
 
 def test_skill_markdown_save_shows_a_full_size_aligned_diff_in_chromium(tmp_path):
     with skill_panel(tmp_path) as (_root, source, _catalog, base, _browser, _csrf, cookies):
         definition = source / "SKILL.md"
-        context = "".join(f"Linha de contexto {index}.\n" for index in range(1, 85))
+        context = "".join(f"Linha de contexto {index}.\n" for index in range(1, 201))
         saved = "# Guia\n\nRelatório v12.\n" + context + "Remover esta linha.\nFechamento.\n"
         draft = "# Guia\n\nRelatório v13.\n" + context + "Fechamento.\n"
         definition.write_text(saved, encoding="utf-8")
         run_browser_check(tmp_path, base, cookies, SKILLS_SAVE_DIFF_CHECK.replace("EDITED_TEXT", json.dumps(draft)))
-        assert definition.read_text(encoding="utf-8") == saved
+        assert definition.read_text(encoding="utf-8") == saved.replace("Remover esta linha.\n", "")
 
 
 SKILLS_MOBILE_EDITOR_CHECK = r"""

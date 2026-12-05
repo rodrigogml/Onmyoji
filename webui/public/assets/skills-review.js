@@ -1,6 +1,7 @@
 import { button, dialog, element, leafName } from './skills-editor-dom.js';
 import { editorIcon } from './skills-editor-tools.js';
-import { composeDiff, createFileDiff, diffLines, showFileDiffDialog } from './file-diff.js';
+import { composeDiff, createFileDiff, diffBlockChoices, diffLines, showFileDiffDialog } from './file-diff.js';
+import { ensureSkillsDiffStyle } from './skills-diff-style.js';
 
 function action(label, icon, handler, options) {
     const control = button(label, handler, options);
@@ -204,23 +205,16 @@ export function mountReview({ root, request, onReturn, onChange = () => {}, noti
     }
 
     function renderChoices(chunk) {
-        const group = element('div', 'skills-review-actions skills-review-choices');
-        group.setAttribute('role', 'group');
-        group.setAttribute('aria-label', 'Texto a usar no resultado');
-        for (const [choice, label] of [['rejected', 'Usar original'], ['accepted', 'Usar proposta'], ['pending', 'Deixar pendente']]) {
-            const control = action(label, decisions[chunk.id] === choice ? 'check' : null, () => {
+        return diffBlockChoices({
+            selected: decisions[chunk.id], original: 'Usar original', proposed: 'Usar proposta', pending: 'Deixar pendente',
+            disabled: manualResult !== null,
+            onChoice: (choice) => {
                 decisions[chunk.id] = choice;
                 composedText = undefined;
-                comparison.updateChoices();
+                comparison.updateChoices(chunk.id, choice);
                 updateControls();
-                root.querySelector('[data-choice=' + choice + ']')?.focus();
-            });
-            control.dataset.choice = choice;
-            control.disabled = manualResult !== null;
-            control.setAttribute('aria-pressed', String(decisions[chunk.id] === choice));
-            group.append(control);
-        }
-        return group;
+            },
+        });
     }
 
     function updateControls() {
@@ -396,6 +390,8 @@ export function mountReview({ root, request, onReturn, onChange = () => {}, noti
         render();
         const currentSession = session;
         await perform(async () => {
+            await ensureSkillsDiffStyle(root);
+            if (closed || currentSession !== session) return;
             const data = await request('review-open', parameters());
             if (!closed && currentSession === session) adopt(data);
         });

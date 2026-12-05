@@ -28,7 +28,9 @@ $renderSkillSourceStatus = static function (array $skill): void {
 };
 ?>
 <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills.css')) ?>">
-<link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-diff.css')) ?>">
+<?php if ($portalResponse !== null) : ?>
+    <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-diff.css')) ?>" data-skills-diff-style>
+<?php endif; ?>
 <?php if ($selectedSkill !== null && $selectedSkill['sourceAvailable']) : ?>
     <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-editor.css')) ?>">
     <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-editor-tools.css')) ?>">

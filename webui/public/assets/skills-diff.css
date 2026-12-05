@@ -1,4 +1,7 @@
+:root { --skills-diff-style: continuous; }
+
 .file-diff {
+    --file-diff-gutter-width: .9rem;
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     min-inline-size: 0;
@@ -104,8 +107,17 @@
 .file-diff-grid-header,
 .file-diff-row {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) var(--file-diff-gutter-width) minmax(0, 1fr);
     min-inline-size: 0;
+}
+
+.file-diff-grid-header > :last-child,
+.file-diff-row > .file-diff-right { grid-column: 3; }
+
+.file-diff-gutter {
+    grid-column: 2;
+    border-inline: 1px solid var(--border);
+    background: var(--surface);
 }
 
 .file-diff-grid-header {
@@ -129,8 +141,6 @@
 }
 
 .file-diff-column-head h5 { margin: 0; font-size: .84rem; font-weight: 650; }
-.file-diff-column-head + .file-diff-column-head,
-.file-diff-cell + .file-diff-cell { border-inline-start: 1px solid var(--border); }
 .file-diff-range { color: var(--muted); font-size: .74rem; }
 .file-diff-message { margin: 0; padding: .65rem; color: var(--muted); }
 
@@ -139,6 +149,69 @@
     font-size: .84rem;
     line-height: 1.55;
     tab-size: 4;
+}
+
+.file-diff .file-diff-fold {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45rem;
+    inline-size: 100%;
+    min-block-size: 2.15rem;
+    padding: .3rem .65rem;
+    border: 0;
+    border-block: 1px dashed var(--border);
+    border-radius: 0;
+    background: var(--surface-hover);
+    color: var(--info);
+}
+
+.file-diff .file-diff-fold:is(:hover, :focus-visible) { color: var(--gold); }
+.file-diff-fold svg { inline-size: 1rem; block-size: 1rem; flex: none; }
+
+.file-diff-row-hunk {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: .45rem;
+    min-inline-size: 0;
+    padding: .25rem .55rem;
+    border-block: 1px solid var(--border);
+    background: var(--surface-hover);
+}
+
+.file-diff-chunk-label { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.file-diff-block-controls { display: flex; align-items: center; gap: .25rem; }
+
+.file-diff .file-diff-block-action {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    inline-size: 2.1rem;
+    min-block-size: 2rem;
+    padding: 0;
+}
+
+.file-diff-block-action svg { inline-size: 1rem; block-size: 1rem; }
+.file-diff-action-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.file-diff .file-diff-block-action[aria-pressed='true'][data-choice='accepted'] {
+    border-color: var(--mint);
+    color: var(--mint);
+    background: color-mix(in srgb, var(--mint) 14%, var(--field));
+}
+
+.file-diff .file-diff-block-action[aria-pressed='true'][data-choice='rejected'] {
+    border-color: var(--info);
+    color: var(--info);
+    background: color-mix(in srgb, var(--info) 14%, var(--field));
 }
 
 .file-diff-cell {
@@ -200,7 +273,7 @@
 .file-diff-confirmation { block-size: clamp(11rem, 42dvh, 24rem); }
 
 /* A comparação ocupa o centro. O rodapé fica fora da área de rolagem. */
-dialog.skills-diff-dialog {
+dialog:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) {
     --skills-diff-gutter: clamp(.35rem, 1.2vw, 1.25rem);
     --skills-diff-height: max(0px, calc(var(--skills-dialog-viewport-height, 100dvh) - 2 * var(--skills-diff-gutter)));
     position: fixed;
@@ -217,9 +290,9 @@ dialog.skills-diff-dialog {
     container: skills-diff-dialog / size;
 }
 
-dialog.skills-diff-dialog[data-skills-short-viewport] { overflow: clip; }
+dialog:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation))[data-skills-short-viewport] { overflow: clip; }
 
-.skills-diff-dialog > .skills-dialog-body {
+:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) > .skills-dialog-body {
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     block-size: 100%;
@@ -229,7 +302,7 @@ dialog.skills-diff-dialog[data-skills-short-viewport] { overflow: clip; }
     padding: 0;
 }
 
-dialog.skills-diff-dialog > .skills-dialog-body > [data-skills-dialog-scroll] {
+dialog:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) > .skills-dialog-body > [data-skills-dialog-scroll] {
     display: flex;
     flex-direction: column;
     min-block-size: 0;
@@ -238,13 +311,13 @@ dialog.skills-diff-dialog > .skills-dialog-body > [data-skills-dialog-scroll] {
     overflow: clip;
 }
 
-.skills-diff-dialog [data-skills-dialog-scroll] > .file-diff {
+:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) [data-skills-dialog-scroll] > .file-diff {
     flex: 1 1 0;
     min-block-size: 0;
     block-size: auto;
 }
 
-.skills-diff-dialog .skills-dialog-footer {
+:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .skills-dialog-footer {
     padding: .55rem clamp(.45rem, 1vw, .85rem);
     border-block-start: 1px solid var(--border);
     background: var(--surface);
@@ -258,48 +331,53 @@ dialog.skills-diff-dialog > .skills-dialog-body > [data-skills-dialog-scroll] {
 }
 
 @media (max-width: 560px) {
+    .file-diff-grid-header { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .file-diff-row {
         grid-template-columns: minmax(0, 1fr);
         border-block-end: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     }
-    .file-diff-row > .file-diff-cell { border-inline-start: 0; }
+    .file-diff-grid-header > :last-child,
+    .file-diff-row > .file-diff-right { grid-column: auto; }
+    .file-diff-gutter,
     .file-diff-row > .file-diff-empty,
     .file-diff-row-context > .file-diff-right { display: none; }
+    .file-diff-row-hunk { grid-template-columns: minmax(0, 1fr) auto; }
+    .file-diff .file-diff-block-action { inline-size: 2.75rem; }
     .file-diff-arrow { min-inline-size: 2.75rem; }
     .file-diff-jump { inline-size: 4.75rem; }
 }
 
 @container skills-diff-dialog (height < 390px) {
-    dialog.skills-diff-dialog > .skills-dialog-body > [data-skills-dialog-scroll] {
+    dialog:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) > .skills-dialog-body > [data-skills-dialog-scroll] {
         gap: .35rem;
         padding: .35rem;
     }
-    .skills-diff-dialog [data-skills-dialog-scroll] > h3 { font-size: 1rem; }
-    .skills-diff-dialog [data-skills-dialog-scroll] > p { font-size: .82rem; line-height: 1.35; }
-    .skills-diff-dialog .file-diff-bar {
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) [data-skills-dialog-scroll] > h3 { font-size: 1rem; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) [data-skills-dialog-scroll] > p { font-size: .82rem; line-height: 1.35; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .file-diff-bar {
         flex-wrap: nowrap;
         overflow-x: auto;
         scrollbar-width: thin;
     }
-    .skills-diff-dialog .file-diff-bar > * { flex: none; flex-wrap: nowrap; }
-    .skills-diff-dialog :is(.file-diff-bar, .file-diff-block-header) { padding-block: .25rem; }
-    .skills-diff-dialog .file-diff-column-head { flex-wrap: nowrap; padding: .22rem .4rem; }
-    .skills-diff-dialog .file-diff-column-head h5 {
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .file-diff-bar > * { flex: none; flex-wrap: nowrap; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) :is(.file-diff-bar, .file-diff-block-header) { padding-block: .25rem; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .file-diff-column-head { flex-wrap: nowrap; padding: .22rem .4rem; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .file-diff-column-head h5 {
         min-inline-size: 0;
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
     }
-    .skills-diff-dialog .file-diff-range { flex: none; font-size: .69rem; white-space: nowrap; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .file-diff-range { flex: none; font-size: .69rem; white-space: nowrap; }
 }
 
 @container skills-diff-dialog (height < 240px) {
-    dialog.skills-diff-dialog > .skills-dialog-body > [data-skills-dialog-scroll] {
+    dialog:is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) > .skills-dialog-body > [data-skills-dialog-scroll] {
         overflow: auto;
         overscroll-behavior: contain;
     }
-    .skills-diff-dialog [data-skills-dialog-scroll] > .file-diff { flex: none; overflow: visible; }
-    .skills-diff-dialog .file-diff-grid { overflow: visible; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) [data-skills-dialog-scroll] > .file-diff { flex: none; overflow: visible; }
+    :is(.skills-diff-dialog, .skills-keyboard-dialog:has(.file-diff-confirmation)) .file-diff-grid { overflow: visible; }
 }
 
 @media (forced-colors: active) {

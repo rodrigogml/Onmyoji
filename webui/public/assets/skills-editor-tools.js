@@ -5,6 +5,7 @@ const outlines = {
     'arrow-left': 'M20 12H4m6-6-6 6 6 6',
     'arrow-right': 'M4 12h16m-6-6 6 6-6 6',
     'chevron-down': 'm6 9 6 6 6-6',
+    'chevron-up': 'm6 15 6-6 6 6',
     'more-vertical': 'M12 5.5h.01M12 12h.01m-.01 6.5h.01',
     check: 'm5 12 4 4L19 6',
     save: 'M5 3.5h11l4.5 4.5v11.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM7 3.5v6h10V4.5m0 16v-7H7v7',

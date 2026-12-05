@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildDiffRows, computeLineChunks, inlineSegments } from '../webui/public/assets/file-diff-model.js';
+import { buildDiffRows, computeLineChunks, diffContextRanges, inlineSegments } from '../webui/public/assets/file-diff-model.js';
 
 test('retains common words and marks only the altered graphemes inside replacement words', () => {
     const before = 'Cor antiga e Cafe\u0301';
@@ -83,4 +83,24 @@ test('uses ordered unique lines to retain context without a large matrix', () =>
     assert.deepEqual(chunks.map(({ original_start, original_end }) => [original_start, original_end]), [
         [2, 101], [102, 201], [202, 301], [302, 401], [402, 501], [502, 601],
     ]);
+});
+
+test('folds only unchanged runs and materializes disjoint windows in document order', () => {
+    const original = Array.from({ length: 60 }, (_, index) => `Contexto ${index}\n`);
+    const proposed = original.slice();
+    proposed[9] = 'Primeira mudança\n';
+    proposed.splice(49, 1);
+    const chunks = computeLineChunks(original, proposed);
+    const { total, chunkOffsets } = buildDiffRows(original, proposed, chunks, { limit: 0 });
+    assert.equal(total, 60);
+    assert.deepEqual(chunkOffsets, [9, 49]);
+    const ranges = diffContextRanges(total, chunkOffsets, chunks);
+    assert.deepEqual(ranges, [
+        { offset: 0, limit: 6, fold: true }, { offset: 6, limit: 7, fold: false },
+        { offset: 13, limit: 33, fold: true }, { offset: 46, limit: 7, fold: false },
+        { offset: 53, limit: 7, fold: true },
+    ]);
+    const visible = buildDiffRows(original, proposed, chunks, { windows: ranges.filter((range) => !range.fold) });
+    assert.deepEqual(visible.rows.map((row) => row.left.number), [7, 8, 9, 10, 11, 12, 13, 47, 48, 49, 50, 51, 52, 53]);
+    assert.deepEqual(visible.rows.filter((row) => row.chunkIndex !== null).map((row) => row.right?.text), ['Primeira mudança', undefined]);
 });

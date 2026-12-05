@@ -198,12 +198,15 @@ function cell(value, index, kind) {
     return { number: index + 1, text, kind, segments: span(text, false), eof: text === value };
 }
 
-/** Alinha as linhas em duas colunas. Offset, primeira alteração e blocos são relativos à visão antes de paginar. */
-export function buildDiffRows(originalLines, proposedLines, chunks, { index = null, context = 3, offset = 0, limit = Infinity } = {}) {
+/** Alinha as linhas em duas colunas, com janelas ordenadas e disjuntas antes da paginação. */
+export function buildDiffRows(originalLines, proposedLines, chunks, {
+    index = null, context = 3, offset = 0, limit = Infinity, windows = [{ offset, limit }],
+} = {}) {
     const rows = [];
     const chunkOffsets = new Array(chunks.length).fill(null);
     let total = 0;
     let firstChange = null;
+    let windowIndex = 0;
 
     function append(leftStart, leftEnd, rightStart, rightEnd, chunkIndex = null) {
         const count = Math.max(leftEnd - leftStart, rightEnd - rightStart);
@@ -212,19 +215,23 @@ export function buildDiffRows(originalLines, proposedLines, chunks, { index = nu
             chunkOffsets[chunkIndex] = total;
             firstChange ??= total;
         }
-        const start = Math.max(0, offset - total);
-        const end = Math.min(count, offset + limit - total);
-        for (let row = start; row < end; row += 1) {
-            const a = leftStart + row;
-            const b = rightStart + row;
-            const left = cell(a < leftEnd ? originalLines[a] : undefined, a, changed ? 'removed' : 'context');
-            const right = cell(b < rightEnd ? proposedLines[b] : undefined, b, changed ? 'added' : 'context');
-            if (changed && left && right) {
-                const segments = inlineSegments(left.text, right.text);
-                left.segments = segments.before;
-                right.segments = segments.after;
+        for (let window = windows[windowIndex]; window && window.offset < total + count; window = windows[windowIndex]) {
+            const start = Math.max(0, window.offset - total);
+            const end = Math.min(count, window.offset + window.limit - total);
+            for (let row = start; row < end; row += 1) {
+                const a = leftStart + row;
+                const b = rightStart + row;
+                const left = cell(a < leftEnd ? originalLines[a] : undefined, a, changed ? 'removed' : 'context');
+                const right = cell(b < rightEnd ? proposedLines[b] : undefined, b, changed ? 'added' : 'context');
+                if (changed && left && right) {
+                    const segments = inlineSegments(left.text, right.text);
+                    left.segments = segments.before;
+                    right.segments = segments.after;
+                }
+                rows.push({ left, right, chunkIndex });
             }
-            rows.push({ left, right, chunkIndex });
+            if (window.offset + window.limit > total + count) break;
+            windowIndex += 1;
         }
         total += count;
     }
@@ -253,4 +260,25 @@ export function buildDiffRows(originalLines, proposedLines, chunks, { index = nu
         append(leftEnd, leftEnd + after, rightEnd, rightEnd + after);
     }
     return { rows, total, firstChange, chunkOffsets };
+}
+
+/** Define trechos sem alterações recolhíveis, preservando contexto ao redor dos blocos. */
+export function diffContextRanges(total, chunkOffsets, chunks, context = 3) {
+    const ranges = [];
+    let cursor = 0;
+    for (const [index, chunk] of chunks.entries()) {
+        const start = Math.max(0, chunkOffsets[index] - context);
+        const count = Math.max(chunk.original_end - chunk.original_start, chunk.proposed_end - chunk.proposed_start);
+        const end = Math.min(total, chunkOffsets[index] + count + context);
+        if (start > cursor + 1) {
+            ranges.push({ offset: cursor, limit: start - cursor, fold: true });
+            cursor = start;
+        }
+        const last = ranges.at(-1);
+        if (last && !last.fold) last.limit = end - last.offset;
+        else ranges.push({ offset: cursor, limit: end - cursor, fold: false });
+        cursor = end;
+    }
+    if (cursor < total) ranges.push({ offset: cursor, limit: total - cursor, fold: true });
+    return ranges;
 }

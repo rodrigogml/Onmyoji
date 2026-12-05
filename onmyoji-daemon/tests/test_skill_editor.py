@@ -139,6 +139,30 @@ def test_markdown_confirmation_binds_path_revision_result_and_session(instance):
     assert caught.value.code == 'stale_revision'
 
 
+def test_markdown_partial_save_requires_ticket_for_the_selected_content(instance):
+    _, source, _ = instance
+    definition = source / 'SKILL.md'
+    original = 'Primeiro anterior\r\nPonte\r\nÚltimo anterior\r\n'.encode('utf-8')
+    definition.write_bytes(original)
+    current = call(instance, 'file', path=definition.name)
+    payload = {'path': definition.name, 'revision': current['revision'], '_confirmationKey': 'a' * 64}
+    complete = 'Primeiro novo\nPonte\nÚltimo novo\n'
+    selected = 'Primeiro novo\nPonte\nÚltimo anterior\n'
+
+    preview = call(instance, 'prepare-save', **payload, content=complete)
+    assert len(preview['chunks']) == 2
+    with pytest.raises(SkillEditorError) as rejected:
+        call(instance, 'save', **payload, content=selected, resultHash=preview['resultHash'])
+    assert rejected.value.code == 'confirmation_required'
+    assert definition.read_bytes() == original
+
+    narrowed = call(instance, 'prepare-save', **payload, content=selected)
+    assert len(narrowed['chunks']) == 1
+    saved = call(instance, 'save', **payload, content=selected, resultHash=narrowed['resultHash'])
+    assert saved['content'] == selected
+    assert definition.read_bytes() == selected.replace('\n', '\r\n').encode('utf-8')
+
+
 def test_markdown_preview_uses_normalized_lines_for_encoded_document(instance):
     _, source, _ = instance
     definition = source / 'SKILL.md'

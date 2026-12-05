@@ -67,6 +67,13 @@
     background: var(--surface-hover);
 }
 
+.skills-tree-menu .skills-tool-button.skills-danger-button { color: var(--danger-text); }
+
+.skills-tree-menu .skills-tool-button.skills-danger-button:is(:hover, :focus-visible) {
+    color: var(--danger-text);
+    background: var(--danger-subtle);
+}
+
 @media (pointer: coarse), (max-width: 820px) {
     .skills-tree-line .skills-tree-more-button {
         inline-size: 2.75rem;
