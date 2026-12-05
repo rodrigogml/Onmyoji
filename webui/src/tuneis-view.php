@@ -311,6 +311,12 @@ $connectorAction = static function (string $action, string $alias, string $label
                        autocomplete="off" spellcheck="false"<?= $forwards ? '' : ' disabled' ?>>
                 <small>Use o nome interno do serviço. Em um destino de loopback, o daemon pode iniciá-lo se estiver parado.</small>
             </label>
+            <label class="form-field cloudflare-field cloudflare-field-wide">
+                <span>Intervalo de revalidação (minutos)</span>
+                <input type="number" name="revalidation_interval_minutes" min="0.5" max="1440" step="0.1" required
+                       value="<?= $escape((string) ($record['revalidation_interval_minutes'] ?? 1.5)) ?>">
+                <small>Define a frequência de verificação de DNS, ingress, origem e HTTPS público.</small>
+            </label>
         </form>
     </div>
     <footer class="form-footer">

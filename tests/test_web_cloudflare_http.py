@@ -380,6 +380,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert tunnel_layout.panel_fragments == {"cloudflare-tunnels": "cloudflare-tunnels"}
             assert 'href="?section=tuneis" aria-current="page"' in tunnel_page
             assert 'action="?section=tuneis"' in tunnel_page and 'value="cloudflare:register_tunnel"' in tunnel_page
+            assert 'name="revalidation_interval_minutes"' in tunnel_page
 
             fields = {"action": "cloudflare:save_account", "revision": "3", "confirm": "1",
                       "alias": "principal", "account_id": "1" * 32,
@@ -953,6 +954,10 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert post_json(tunnel_url, tunnel | local_destination)["ok"]
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "register_tunnel", "data": registration | local_destination,
+            }
+            assert post_json(tunnel_url, tunnel | local_destination | {"revalidation_interval_minutes": "2,5"})["ok"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "register_tunnel", "data": registration | local_destination | {"revalidation_interval_minutes": 2.5},
             }
 
             tunnel_ref = {"alias": "painel", "revision": "9"}

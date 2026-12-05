@@ -405,6 +405,14 @@ separadamente. Uma recusa de conexão na origem aponta para o serviço que
 deveria escutar na porta configurada. O conector pode continuar pronto mesmo
 quando o acesso público retorna HTTP 502.
 
+No cadastro de cada túnel, **Intervalo de revalidação (minutos)** define a
+frequência de verificação de DNS, ingress, origem e HTTPS público. O padrão é
+1,5 minuto (90 segundos), inclusive para cadastros existentes sem valor
+explícito. Aceita de 0,5 a 1440 minutos, com até uma casa decimal. Alterar
+somente o intervalo preserva a publicação e o conector em execução. Falhas
+podem agendar uma tentativa mais cedo. A sondagem contínua de prontidão do
+conector continua independente desse intervalo.
+
 Para uma origem Windows já operada como serviço neste host, preencha
 **Serviço Windows da origem** com o nome interno registrado no Windows.
 O destino deve usar um IP de loopback literal. Depois de duas observações

@@ -69,7 +69,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $savedAccountReference = ['credential_profile', 'credential_entry_path'];
     $zoneAction = in_array($action, ['save_zone', 'test_zone_credentials'], true);
     $zoneReference = ($form['credential_source'] ?? null) === 'account' ? ['alias'] : $credentialReference;
-    $tunnelDefinition = ['revision', 'hostname_label', 'zone', 'destination_type',
+    $tunnelDefinition = ['revision', 'hostname_label', 'zone', 'destination_type', 'revalidation_interval_minutes',
         ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url', 'origin_windows_service'] : [])];
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
@@ -101,7 +101,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     };
     $input = [];
     foreach ($fields as $name) {
-        if ($name === 'origin_windows_service' && !array_key_exists($name, $form)) {
+        if (in_array($name, ['origin_windows_service', 'revalidation_interval_minutes'], true) && !array_key_exists($name, $form)) {
             continue;
         }
         if ($zoneAction && $name !== 'revision') {
@@ -132,6 +132,15 @@ function submitCloudflare(string $root, string $section, string $action, array $
                 throw new RuntimeException('Atualize a aba antes de salvar a configuração.');
             }
             $input[$name] = (int) $value;
+        } elseif ($name === 'revalidation_interval_minutes') {
+            if (!preg_match('/\A[0-9]{1,4}(?:[.,][0-9])?\z/', $value)) {
+                throw new RuntimeException('Informe de 0,5 a 1440 minutos, com até uma casa decimal.');
+            }
+            $minutes = (float) str_replace(',', '.', $value);
+            if ($minutes < 0.5 || $minutes > 1440) {
+                throw new RuntimeException('Informe de 0,5 a 1440 minutos.');
+            }
+            $input[$name] = $minutes;
         } elseif ($name === 'binary_revision') {
             if (!preg_match('/\A[a-f0-9]{64}\z/', $value)) {
                 throw new RuntimeException('Recarregue a aba para confirmar o executável em uso.');

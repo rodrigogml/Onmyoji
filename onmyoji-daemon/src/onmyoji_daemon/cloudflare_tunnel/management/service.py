@@ -15,7 +15,10 @@ from ...state_layout import state_path
 from ..client import CloudflareHTTPError
 from ..exception import TunnelError
 from ..operations import TunnelOperations
-from .catalog import CF_ID, TUNNEL_ID, CloudflareManagementCatalog, alias, dns_name, field, within_zone, zone_credential_reference
+from .catalog import (
+    CF_ID, TUNNEL_ID, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog, alias, dns_name, field, within_zone,
+    zone_credential_reference,
+)
 from .connectors import Connectors, executable_status
 from .registered import RegisteredTunnels
 from .remote import (
@@ -37,7 +40,7 @@ ACTIONS = {
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
     "restart-connector": {"tunnel", "confirm"},
     "release-executable": {"executable", "confirm"},
-    "update-registered-tunnel": {"alias", "revision", "confirm", "hostname_label", "zone", "destination_type", "destination_url", "origin_windows_service"},
+    "update-registered-tunnel": set(TUNNEL_UPDATE_FIELDS),
     "set-registered-tunnel-active": {"alias", "revision", "confirm", "active"},
     "delete-registered-tunnel": {"alias", "revision", "confirm"},
     "test-registered-tunnel": {"alias", "revision", "confirm"},

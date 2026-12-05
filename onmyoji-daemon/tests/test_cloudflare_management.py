@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -12,6 +13,7 @@ import pytest
 from onmyoji_daemon.cloudflare_tunnel.client import CloudflareHTTPError
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.installer import managed_cloudflared_removal_lock
+from onmyoji_daemon.cloudflare_tunnel.management import registered
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog, cloudflare_keepass_entry_path
 from onmyoji_daemon.cloudflare_tunnel.management.remote import ManagementCloudflareClient
 from onmyoji_daemon.cloudflare_tunnel.management.service import CloudflareManagementService
@@ -497,9 +499,10 @@ def test_local_registration_cannot_provision_a_tunnel_or_claim_its_hostname_via_
     assert not remote.calls and not service.connectors.workers
 
 
-def registered_forward(service, label="registro", url="http://127.0.0.1:3000"):
+def registered_forward(service, label="registro", url="http://127.0.0.1:3000", **options):
     return service.catalog.register_tunnel({"hostname_label": label, "zone": "main", "destination_type": "forward",
-                                            "destination_url": url, "revision": service.catalog.read()["revision"], "confirm": True})
+                                            "destination_url": url, "revision": service.catalog.read()["revision"], "confirm": True,
+                                            **options})
 
 
 def change_registered(service, action, tunnel, **params):
@@ -523,6 +526,52 @@ def retry_registered(service, key):
     with service.registered.observation_lock:
         service.registered.observed[key].next_attempt = 0
     service.registered.wake.set()
+
+
+@pytest.mark.parametrize("interval", [None, True, "2", 0, 0.4, 2.55, 1441, float("nan")])
+def test_registered_tunnel_rejects_invalid_revalidation_intervals(configured, interval):
+    service, remote = configured
+    with pytest.raises(TunnelError) as failure:
+        registered_forward(service, revalidation_interval_minutes=interval)
+    assert failure.value.code == "invalid_revalidation_interval"
+    assert not remote.calls
+
+
+def test_registered_tunnels_schedule_independent_revalidations(available_connector, monkeypatch):
+    service, remote, process = available_connector
+    old = registered_forward(service, label="padrao")
+    custom = registered_forward(service, label="personalizado", revalidation_interval_minutes=2.5)
+    old_key, custom_key = old["alias"], custom["alias"]
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(registered, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(service.connectors, "status", lambda _key: {"connected": True})
+    for tunnel in (old, custom):
+        change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+
+    state = service.catalog.read()["tunnels"]
+    assert "revalidation_interval_minutes" not in state[old_key]
+    baseline = {item["alias"]: item for item in service.status()["tunnels"]}
+    assert baseline[old_key]["revalidation_interval_minutes"] == 1.5
+    assert baseline[old_key]["revalidation_in_seconds"] == 90
+    assert baseline[custom_key]["revalidation_in_seconds"] == 150
+    before = [call for call in remote.calls if call[1] != "GET"]
+    process.stop.reset_mock()
+
+    change_registered(service, "update-registered-tunnel", custom, hostname_label="personalizado", zone="main",
+                      destination_type="forward", destination_url="http://127.0.0.1:3000", revalidation_interval_minutes=4)
+    assert 0 <= service.registered.observed[custom_key].next_attempt - clock.now <= 5
+    assert service.registered.observed[old_key].next_attempt == 1090
+    clock.now = 1005
+    service.registered.reconcile(custom_key, automatic=True)
+    assert service.registered.observed[custom_key].next_attempt == 1245
+    assert service.catalog.read()["tunnels"][custom_key]["revalidation_interval_minutes"] == 4
+    clock.now = 1090
+    service.connectors.activated.set()
+    service.registered.wake.set()
+    wait_until(lambda: service.registered.observed[old_key].next_attempt == 1180)
+    assert service.registered.observed[custom_key].next_attempt == 1245
+    assert [call for call in remote.calls if call[1] != "GET"] == before
+    process.stop.assert_not_called()
 
 
 def test_registered_tunnel_reconciles_its_dns_ingress_and_connector(available_connector, monkeypatch):
