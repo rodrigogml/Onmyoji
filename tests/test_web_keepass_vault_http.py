@@ -5,6 +5,7 @@ from __future__ import annotations
 from base64 import b32decode
 from dataclasses import dataclass
 from datetime import datetime
+from html.parser import HTMLParser
 import hmac
 import json
 from pathlib import Path
@@ -24,6 +25,7 @@ from tests.web_admin_http import csrf_from, new_browser, open_panel, sign_in
 
 
 PROFILE = "interno"
+OPEN_EVENTS = ["catalog", "provider:read"]
 USERNAME = "conta-privada-da-fixture"
 ENTRY_PASSWORD = "senha-da-entrada-privada-fixture"
 DUPLICATE_PASSWORD = "senha-distinta-do-titulo-duplicado"
@@ -117,26 +119,57 @@ def vault_request(browser, url: str, csrf: str, grant: str, action: str, expecte
     assert "no-store" in headers.get("Cache-Control", "")
     result = json.loads(body)
     assert result["ok"] is (expected == 200)
-    if action in {"browse", "search"} or expected != 200:
+    if action in {"catalog", "browse", "search"} or expected != 200:
         no_entry_secrets(result)
     return result
 
 
-def open_real_vault(browser, url: str, csrf: str) -> str:
+class PreloadedCatalog(HTMLParser):
+    def __init__(self, markup: str) -> None:
+        super().__init__()
+        self.catalog: dict | None = None
+        self.feed(markup)
+
+    def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
+        fields = dict(attributes)
+        if fields.get("id") == "keepass-vault" and (catalog := fields.get("data-keepass-vault-initial")):
+            assert self.catalog is None
+            self.catalog = json.loads(catalog)
+
+
+def open_real_vault(root: Path, browser, url: str, csrf: str) -> tuple[str, dict]:
+    before = gateway_events(root)
     submit(browser, url, csrf, "unlock", password=SETTINGS_PASSWORD)
     chooser = read_chooser(browser, url)
-    opened = submit(browser, url, csrf, "open", name=PROFILE, revision=chooser.revision,
-                    grant=chooser.require_grant("access").token)
+    grant = chooser.require_grant("access").token
+    opened = submit(browser, url, csrf, "open", name=PROFILE, revision=chooser.revision, grant=grant)
+    assert gateway_events(root) == before + OPEN_EVENTS
     no_entry_secrets(opened)
-    return chooser.require_grant("access").token
+    catalog = PreloadedCatalog(opened["markup"]).catalog
+    assert catalog is not None
+    no_entry_secrets(catalog)
+    return grant, catalog
 
 
 def test_vault_browses_only_allowed_metadata_and_reveals_one_field_on_demand(vault_panel) -> None:
     root, url, browser, csrf, vault = vault_panel
     original_database = vault.path.read_bytes()
-    grant = open_real_vault(browser, url, csrf)
+    grant, catalog = open_real_vault(root, browser, url, csrf)
     scratch = root / "tmp/web-ui"
     before = {path.relative_to(scratch) for path in scratch.rglob("*") if path.is_file()}
+
+    assert catalog["rootId"] == vault.root
+    assert {group["id"]: group["parentId"] for group in catalog["groups"]} == {
+        vault.root: None, vault.parent: vault.root, vault.allowed: vault.parent, vault.paginated: vault.allowed,
+    }
+    assert {entry["id"] for entry in catalog["entries"] if entry["groupId"] == vault.allowed} == {
+        vault.first, vault.duplicate,
+    }
+    assert [entry["name"] for entry in catalog["entries"] if entry["groupId"] == vault.paginated] == [
+        f"Entrada {number:03d}" for number in range(101)
+    ]
+    assert len(catalog["entries"]) == 103 and all(entry["id"] != vault.hidden for entry in catalog["entries"])
+    assert catalog == vault_request(browser, url, csrf, grant, "catalog")["data"]
 
     top = vault_request(browser, url, csrf, grant, "browse")["data"]
     assert top == vault_request(browser, url, csrf, grant, "browse", group_id="")["data"]
@@ -205,8 +238,8 @@ def test_vault_browses_only_allowed_metadata_and_reveals_one_field_on_demand(vau
 
 
 def test_vault_searches_all_allowed_paths_and_details_mask_protected_fields(vault_panel) -> None:
-    _, url, browser, csrf, vault = vault_panel
-    grant = open_real_vault(browser, url, csrf)
+    root, url, browser, csrf, vault = vault_panel
+    grant, _ = open_real_vault(root, browser, url, csrf)
 
     search = vault_request(browser, url, csrf, grant, "search", query="  PRINCIPAL    servicos EqUiPe  ")["data"]
     assert {entry["id"] for entry in search["entries"]} == {vault.first, vault.duplicate}
@@ -253,6 +286,7 @@ def test_vault_searches_all_allowed_paths_and_details_mask_protected_fields(vaul
 def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vault_panel) -> None:
     root, url, browser, csrf, vault = vault_panel
     arbitrary_grant = "f" * 64
+    vault_request(browser, url, csrf, arbitrary_grant, "catalog", 403)
     vault_request(browser, url, csrf, arbitrary_grant, "browse", 403)
     vault_request(browser, url, csrf, arbitrary_grant, "reveal", 403, entry_id=vault.first, field="password")
 
@@ -261,6 +295,8 @@ def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vaul
     decoy = chooser.require_grant("access")
     failure = submit(browser, url, csrf, "open", 422, name=PROFILE, revision=chooser.revision, grant=decoy.token)
     assert failure["message"]["text"] == GENERIC_FAILURE
+    assert "data-keepass-vault-initial" not in failure.get("markup", "")
+    vault_request(browser, url, csrf, decoy.token, "catalog", 403)
     vault_request(browser, url, csrf, decoy.token, "browse", 403)
     vault_request(browser, url, csrf, decoy.token, "reveal", 403, entry_id=vault.first, field="password")
     vault_request(browser, url, csrf, decoy.token, "search", 403, query="Principal")
@@ -271,14 +307,14 @@ def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vaul
     initial_grant = chooser.require_grant("access")
     stale = submit(browser, url, csrf, "open", 403, name=PROFILE, revision=chooser.revision, grant=decoy.token)
     assert "markup" not in stale
+    vault_request(browser, url, csrf, initial_grant.token, "catalog", 403)
     vault_request(browser, url, csrf, initial_grant.token, "browse", 403)
     vault_request(browser, url, csrf, initial_grant.token, "reveal", 403, entry_id=vault.first, field="password")
     vault_request(browser, url, csrf, initial_grant.token, "search", 403, query="Principal")
     vault_request(browser, url, csrf, initial_grant.token, "details", 403, entry_id=vault.first)
     assert gateway_events(root) == []
     submit(browser, url, csrf, "open", name=PROFILE, revision=chooser.revision, grant=initial_grant.token)
-    open_events = ["browse", "provider:read"]
-    assert gateway_events(root) == open_events
+    assert gateway_events(root) == OPEN_EVENTS
 
     vault_request(browser, url, csrf, initial_grant.token, "browse", 403, route=SETTINGS)
     vault_request(browser, url, csrf, initial_grant.token, "reveal", 403, route=SETTINGS,
@@ -288,14 +324,15 @@ def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vaul
                   entry_id=vault.first, field="password")
     vault_request(browser, url, "csrf-invalido", initial_grant.token, "reveal", 403,
                   entry_id=vault.first, field="password")
-    assert gateway_events(root) == open_events
+    assert gateway_events(root) == OPEN_EVENTS
 
     screen_lock(browser, url, csrf, initial_grant)
-    current_grant = open_real_vault(browser, url, csrf)
+    current_grant, _ = open_real_vault(root, browser, url, csrf)
     assert current_grant != initial_grant.token
+    vault_request(browser, url, csrf, initial_grant.token, "catalog", 403)
     vault_request(browser, url, csrf, initial_grant.token, "browse", 403)
     vault_request(browser, url, csrf, initial_grant.token, "reveal", 403, entry_id=vault.first, field="password")
-    assert gateway_events(root) == open_events * 2
+    assert gateway_events(root) == OPEN_EVENTS * 2
     assert vault_request(browser, url, csrf, current_grant, "browse")["data"]["group"]["id"] == vault.root
 
     revision, _ = read_keepass(browser, url)

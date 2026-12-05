@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from lxml.etree import SubElement
 import pytest
-from pykeepass import create_database
+from pykeepass import PyKeePass, create_database
 
 from onmyoji_daemon.gateway.keepass import _execute
 from onmyoji_daemon.mcp.configuration import McpConfiguration
@@ -72,6 +72,38 @@ def test_group_listing_filters_roots_and_paginates_metadata(prepared_vault):
     assert {node["id"] for node in listing["entries"] if node["hasTotp"]} == {str(owner.uuid)}
     serialized = json.dumps(listing, ensure_ascii=False)
     assert all(secret not in serialized for secret in ("usuario-", "senha-", "GEZDGNBV", "otp://", "Segmento/"))
+
+
+def test_catalog_opens_vault_once_and_returns_all_allowed_metadata(prepared_vault, monkeypatch):
+    browser, revision, database, authorized, allowed, owner, second, single, denied, archived = prepared_vault
+    beta = database.add_group(allowed, "Beta")
+    alpha = database.add_group(allowed, "alfa")
+    added = [database.add_entry(alpha, f"Item {number:03d}", "usuario-extra", "senha-extra") for number in reversed(range(105))]
+    database.save()
+    opened = []
+
+    def open_database(filename, **options):
+        opened.append(filename)
+        return PyKeePass(filename, **options)
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.credentials.vault_browser.PyKeePass", open_database)
+    catalog = _execute(browser, "catalog", {"profile": "restricted", "revision": revision})
+
+    assert opened == [database.filename]
+    assert catalog["rootId"] == str(database.root_group.uuid)
+    assert [(node["id"], node["parentId"]) for node in catalog["groups"]] == [
+        (str(database.root_group.uuid), None), (str(authorized.uuid), str(database.root_group.uuid)),
+        (str(allowed.uuid), str(authorized.uuid)), (str(alpha.uuid), str(allowed.uuid)), (str(beta.uuid), str(allowed.uuid)),
+    ]
+    entries = catalog["entries"]
+    assert len(entries) == 108
+    assert entries[0]["id"] == str(single.uuid) and entries[0]["groupId"] == str(authorized.uuid)
+    assert {entry["id"] for entry in entries[1:3]} == {str(owner.uuid), str(second.uuid)}
+    assert all(entry["path"] is None and entry["groupId"] == str(allowed.uuid) for entry in entries[1:3])
+    assert [entry["id"] for entry in entries[3:]] == [str(entry.uuid) for entry in reversed(added)]
+    assert all(entry["groupId"] == str(alpha.uuid) for entry in entries[3:])
+    serialized = json.dumps(catalog, ensure_ascii=False)
+    assert all(value not in serialized for value in (str(denied.uuid), str(archived.uuid), "usuario-", "senha-", "GEZDGNBV"))
 
 
 def test_search_matches_tokens_across_paths_without_exposing_fields(prepared_vault):

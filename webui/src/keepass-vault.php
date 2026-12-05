@@ -11,6 +11,9 @@ function keepassVaultUuid(mixed $value): bool
 
 function keepassVaultArguments(string $action, array $form): array
 {
+    if ($action === 'catalog') {
+        return [];
+    }
     if ($action === 'browse' || $action === 'search') {
         $offset = $form['offset'] ?? '0';
         if (!is_string($offset) || preg_match('/\A[0-9]{1,9}\z/', $offset) !== 1) {

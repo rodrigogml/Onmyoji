@@ -360,11 +360,11 @@ def test_tool_decoy_keeps_its_chooser_and_settings_decoy_never_loads_profiles(ac
     assert real_failure["message"]["text"] == GENERIC_FAILURE
     failure_events = read_events(root)[before_real:]
     assert all(not event.startswith(("cli:", "provider:")) for event in failure_events)
-    assert gateway_events(root) == ["browse", "provider:read"]
+    assert gateway_events(root) == ["catalog", "provider:read"]
 
     submit(administrator, url, csrf, "open", name="acessivel", revision=real_chooser.revision,
            grant=real_chooser.require_grant("access").token)
-    assert gateway_events(root) == ["browse", "provider:read", "browse", "provider:read"]
+    assert gateway_events(root) == ["catalog", "provider:read", "catalog", "provider:read"]
 
 
 def test_rotation_requires_the_current_real_password_and_revokes_other_sessions(access_panel) -> None:

@@ -13,9 +13,15 @@ from ..mcp.credentials.keepass import CredentialError
 from ..mcp.credentials.vault_browser import VaultBrowser
 
 
+_RESPONSE_LIMIT = 1024 * 1024
+_CATALOG_RESPONSE_LIMIT = 8 * _RESPONSE_LIMIT
+
+
 def _execute(browser: VaultBrowser, action: str, request: dict[str, Any]) -> dict:
     keys = request.keys()
     scope = {"profile", "revision"}
+    if action == "catalog" and keys == scope:
+        return browser.catalog(request["profile"], revision=request["revision"])
     if action == "browse" and scope <= keys <= scope | {"group_id", "offset"}:
         return browser.list_group(request["profile"], revision=request["revision"],
                                   group_id=request.get("group_id"), offset=request.get("offset", 0))
@@ -37,7 +43,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", required=True, type=Path)
     parser.add_argument("--port", required=True, type=int)
-    parser.add_argument("action", choices=("browse", "search", "details", "reveal"))
+    parser.add_argument("action", choices=("catalog", "browse", "search", "details", "reveal"))
     arguments = parser.parse_args()
     if not 1 <= arguments.port <= 65535:
         return 2
@@ -54,8 +60,9 @@ def main() -> int:
 
     try:
         result = _execute(VaultBrowser(arguments.home), arguments.action, envelope["request"])
-        body = json.dumps({"ok": True, "data": result}, ensure_ascii=False).encode("utf-8")
-        if len(body) > 1_048_576:
+        body = json.dumps({"ok": True, "data": result}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        limit = _CATALOG_RESPONSE_LIMIT if arguments.action == "catalog" else _RESPONSE_LIMIT
+        if len(body) > limit:
             body = b'{"ok":false,"code":"response_too_large"}'
     except CredentialError as error:
         body = json.dumps({"ok": False, "code": error.code}).encode("ascii")

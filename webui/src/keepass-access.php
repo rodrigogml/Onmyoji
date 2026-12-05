@@ -79,7 +79,7 @@ function keepassAccessPanelState(string $root, array $instance): array
     }
 }
 
-/** A ponte recebe a seleção somente depois de validar a autorização real no servidor. */
+/** Retorna o índice do perfil depois de validar a autorização real no servidor. */
 function keepassAccessOpen(string $root, array $form): array
 {
     $deadline = hrtime(true) + 6_000_000_000;
@@ -93,11 +93,11 @@ function keepassAccessOpen(string $root, array $form): array
             if ($grant['revision'] !== null && !hash_equals($grant['revision'], $selection['revision'])) {
                 keepassUnlockClear('access');
             } else {
-                $listing = keepassGatewayCall($root, readInstance($root), 'browse', [
+                $catalog = keepassGatewayCall($root, readInstance($root), 'catalog', [
                     'profile' => $selection['name'], 'revision' => $selection['revision'],
                 ], 5);
                 keepassUnlockTouch($root, $selection['revision'], $selection['name']);
-                return $listing;
+                return $catalog;
             }
         } catch (RuntimeException) {
             // O erro público e o prazo de resposta são compartilhados com a sessão de disfarce.

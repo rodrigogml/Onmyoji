@@ -85,6 +85,12 @@ class _GroupNode:
     groups: list[_GroupNode] = field(default_factory=list)
     entries: list[_EntryNode] = field(default_factory=list)
 
+    def visible_groups(self) -> list[_GroupNode]:
+        return sorted((child for child in self.groups if child.visible), key=lambda child: (child.name.casefold(), child.group.uuid))
+
+    def sorted_entries(self) -> list[_EntryNode]:
+        return sorted(self.entries, key=lambda entry: (entry.name.casefold(), entry.entry.uuid))
+
 
 class _VaultIndex:
     """Indexa UUIDs únicos e calcula a visibilidade por ancestralidade."""
@@ -377,6 +383,26 @@ class VaultBrowser:
                 del password
             yield index, profile
 
+    def catalog(self, profile_name: str, *, revision: str) -> dict:
+        """Projeta a árvore autorizada em uma única abertura do KDBX.
+
+        A raiz precede os filhos. Grupos irmãos e entradas de cada grupo seguem
+        a ordem da navegação. Os metadados incluem vínculos por UUID e permitem
+        navegar sem manter o KDBX aberto.
+        """
+        with self._index(profile_name, revision) as (index, _):
+            groups = []
+            entries = []
+            pending = [index.root]
+            while pending:
+                group = pending.pop()
+                group_id = str(group.group.uuid)
+                parent_id = str(group.parent.group.uuid) if group.parent is not None else None
+                groups.append(index.group_view(group) | {"parentId": parent_id})
+                entries.extend(index.entry_view(entry) | {"groupId": group_id} for entry in group.sorted_entries())
+                pending.extend(reversed(group.visible_groups()))
+            return {"rootId": str(index.root.group.uuid), "groups": groups, "entries": entries}
+
     def list_group(self, profile_name: str, *, revision: str, group_id: str | None = None,
                    offset: int = 0, limit: int = _MAX_PAGE_SIZE) -> dict:
         """Lista os filhos visíveis e os ancestrais do grupo escolhido.
@@ -396,8 +422,8 @@ class VaultBrowser:
             while current is not None:
                 ancestors.append(index.group_view(current))
                 current = current.parent
-            groups = sorted((child for child in group.groups if child.visible), key=lambda child: (child.name.casefold(), child.group.uuid))
-            entries = sorted(group.entries, key=lambda entry: (entry.name.casefold(), entry.entry.uuid))
+            groups = group.visible_groups()
+            entries = group.sorted_entries()
             end = offset + limit
             entry_offset = max(0, offset - len(groups))
             entry_end = max(0, end - len(groups))

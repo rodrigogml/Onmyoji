@@ -147,9 +147,9 @@ No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas se
 
 Em **Cofres KeePass**, a senha real libera o cadastro, a edição e o teste de acesso de cada perfil. A senha de disfarce mostra o painel vazio com a mensagem **“Não foi possível localizar a ferramenta KeePassXC. Verifique a instalação.”** As senhas das telas e as senhas mestras dos cofres são gerenciadas separadamente.
 
-Em **Cofre & 2FA**, as duas senhas exibem o mesmo seletor. Com a autorização real, **Abrir cofre** mostra as pastas e entradas permitidas pelo perfil. Navegue pela árvore ou busque por título e caminho. Separe os termos por espaços. Uma busca por `rodrigo msn` encontra entradas que contenham ambos os termos, em qualquer ordem, independentemente de maiúsculas e acentos.
+Em **Cofre & 2FA**, as duas senhas exibem o mesmo seletor. Com a autorização real, **Abrir cofre** carrega o índice de nomes e caminhos permitidos pelo perfil. O navegador usa esse índice em memória para navegar e buscar enquanto o cofre estiver aberto. Separe os termos por espaços. Uma busca por `rodrigo msn` encontra entradas que contenham ambos os termos, em qualquer ordem, independentemente de maiúsculas e acentos. A busca mostra apenas os resultados. **Fechar busca** restaura a árvore e a pasta selecionada.
 
-O ícone ao lado do caminho da pasta ou da entrada copia aquele caminho. Os ícones de usuário, chave e relógio copiam o usuário, a senha e o TOTP vigente da entrada. O olho abre a tabela de detalhes. A senha começa mascarada e pode ser exibida ou ocultada pelo olho ao lado do valor. **Trocar cofre** volta ao seletor. Com a senha de disfarce, a tentativa de abertura sempre exibe **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** [Plano da ferramenta](keepass-access-plan.md)
+O ícone ao lado do caminho da pasta ou da entrada copia aquele caminho. Os ícones de usuário, chave e relógio consultam o Gateway para copiar o usuário, a senha e o TOTP vigente. O olho abre a tabela de detalhes. A senha começa mascarada e pode ser exibida ou ocultada pelo olho ao lado do valor. **Trocar cofre** volta ao seletor. Com a senha de disfarce, a tentativa de abertura sempre exibe **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** [Plano da ferramenta](keepass-access-plan.md)
 
 ## Abas com endereço próprio
 

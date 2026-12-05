@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.test_web_keepass_access_http import gateway_events
 from tests.test_web_keepass_http import SETTINGS_PASSWORD, keepass_panel
 from tests.test_web_keepass_vault_http import CUSTOM_VALUE, ENTRY_PASSWORD, LEGACY_TOTP_SEED, PROFILE, TOTP_SEED, USERNAME, vault_panel
 from tests.web_admin_http import new_browser, sign_in
@@ -22,8 +23,10 @@ VAULT_SCENARIO = r"""
     const action = (name, id) => vault + ' [data-vault-action="' + name + '"]' +
         (id ? '[data-vault-id="' + id + '"]' : '');
     const body = form => 'button[type="submit"][form="' + form.slice(1) + '"]';
-    const status = vault + ' [data-vault-status]';
     const entries = vault + ' [data-vault-entries]';
+    const contents = vault + ' [data-vault-contents]';
+    const tree = vault + ' [data-vault-tree]';
+    const breadcrumb = vault + ' [data-vault-breadcrumb]';
     const search = vault + ' form[data-vault-search] input[name="query"]';
     const details = vault + ' dialog[data-vault-detail]';
     const detailStatus = details + ' [data-vault-detail-status]';
@@ -37,6 +40,13 @@ VAULT_SCENARIO = r"""
         }
     };
     const assertCopied = (expected, message) => waitFor('window.fixtureClipboard === ' + JSON.stringify(expected), message);
+    const assertCatalogLocal = async () => {
+        const requests = await evaluate('window.fixtureVaultRequests');
+        if (requests.some(({action}) => ['keepass-vault:catalog', 'keepass-vault:browse', 'keepass-vault:search'].includes(action))) {
+            throw new Error('A navegação ou busca voltou a consultar o servidor.');
+        }
+        return requests;
+    };
     const assertIconButton = async selector => {
         if (!await evaluate(`(() => {
             const button = ${node(selector)};
@@ -55,9 +65,13 @@ VAULT_SCENARIO = r"""
             write: async items => { window.fixtureClipboard = await (await items[0].getType('text/plain')).text(); },
         }});
         window.fixtureTotpReplies = 0;
+        window.fixtureVaultRequests = [];
         const realFetch = window.fetch.bind(window);
         window.fetch = async (url, options) => {
             const action = options?.body?.get?.('action');
+            if (action?.startsWith('keepass-vault:')) {
+                window.fixtureVaultRequests.push({action, field: options.body.get('field')});
+            }
             if (action === 'keepass-vault:details') await new Promise(resolve => setTimeout(resolve, 550));
             const response = await realFetch(url, options);
             if (!response.ok || action !== 'keepass-vault:reveal' || options.body.get('field') !== 'totp') return response;
@@ -86,6 +100,10 @@ VAULT_SCENARIO = r"""
     }
     await click(action('tree', FIXTURE.allowed));
     await waitFor(visible(action('entry', FIXTURE.first)), 'A entrada não apareceu na pasta.');
+    if (await evaluate(node(vault) + '.hasAttribute("data-keepass-vault-initial")')) {
+        throw new Error('O catálogo inicial não foi consumido pela ferramenta.');
+    }
+    await assertCatalogLocal();
     for (const selector of [action('copy-group'), action('copy-path', FIXTURE.first), action('row-copy-username', FIXTURE.first),
         action('row-copy-password', FIXTURE.first), action('row-copy-totp', FIXTURE.first), action('entry', FIXTURE.first)]) {
         await assertIconButton(selector);
@@ -175,32 +193,40 @@ VAULT_SCENARIO = r"""
         'Fechar detalhes não devolveu o foco ao atalho da entrada.');
     await assertNoSecret();
 
-    const entriesTop = await evaluate(node(entries) + '.getBoundingClientRect().top');
+    await click(action('tree', FIXTURE.paginated));
+    await waitFor(visible(action('more')) + ' && !' + visible(details),
+        'Abrir outra pasta deixou os detalhes da entrada anterior.');
+    await evaluate(node(action('more')) + '.focus()');
+    await click(action('more'));
+    await waitFor('!' + visible(action('more')) + ' && ' + node(entries) + '?.textContent.includes("Entrada 100")'
+        + ' && document.activeElement.getAttribute("aria-label")?.includes("Entrada 100")',
+        'A paginação local não anexou e focou a última entrada.');
+    const folderSnapshot = () => evaluate(`[${node(tree)}.innerHTML, ${node(breadcrumb)}.innerHTML, ${node(entries)}.innerHTML]`);
+    const beforeSearch = await folderSnapshot();
     await evaluate(`(() => {
-        const fetchNow = window.fetch.bind(window);
-        window.fetch = (url, options) => {
-            if (options?.body?.get?.('action') !== 'keepass-vault:search') return fetchNow(url, options);
-            window.fixtureSearchStarted = true;
-            return new Promise(resolve => setTimeout(resolve, 700)).then(() => fetchNow(url, options));
-        };
         const input = ${node(search)};
-        input.value = '100 SERVICOS';
+        input.value = 'PRINCIPAL   SERVICOS equipe';
         input.form.requestSubmit();
     })()`);
-    await waitFor('window.fixtureSearchStarted && ' + visible(status) + ' && ' + node(status) + '?.textContent.trim()',
-        'A busca não mostrou seu carregamento no painel.');
-    if (!await evaluate(node(status) + '.closest("[data-vault-results]") !== null && '
-        + node(entries) + '.getAttribute("aria-busy") === "true"')) {
-        throw new Error('O carregamento precisa ficar dentro do conteúdo do cofre.');
-    }
-    if (Math.abs(await evaluate(node(entries) + '.getBoundingClientRect().top') - entriesTop) > 1) {
-        throw new Error('O carregamento deslocou a listagem.');
-    }
-    await waitFor(node(entries) + '?.textContent.includes("Entrada 100") && !' + visible(action('entry', FIXTURE.first)),
-        'A busca não encontrou a entrada de outra pasta pelo título e caminho.');
+    await waitFor(node(contents) + '.classList.contains("is-searching")'
+        + ' && ' + visible(search) + ' && !' + visible(tree) + ' && !' + visible(breadcrumb)
+        + ' && ' + visible(action('entry', FIXTURE.first)) + ' && ' + visible(action('entry', FIXTURE.duplicate)),
+        'A busca local deve encontrar entradas de outra pasta pelo título e caminho e ocultar a árvore e o caminho atual.');
     await click(action('clear-search'));
-    await waitFor(visible(action('entry', FIXTURE.first)), 'Limpar a busca não retornou à pasta.');
+    await waitFor('!' + node(contents) + '.classList.contains("is-searching") && ' + visible(tree) + ' && ' + visible(breadcrumb),
+        'Limpar a busca não restaurou a navegação.');
+    if (JSON.stringify(await folderSnapshot()) !== JSON.stringify(beforeSearch)) {
+        throw new Error('Limpar a busca não restaurou a mesma pasta, árvore expandida e página.');
+    }
+    const vaultRequests = await assertCatalogLocal();
+    const revealed = new Set(vaultRequests.filter(({action}) => action === 'keepass-vault:reveal').map(({field}) => field));
+    if (!vaultRequests.some(({action}) => action === 'keepass-vault:details')
+        || !['username', 'password', 'totp', 'custom'].every(field => revealed.has(field))) {
+        throw new Error('Detalhes ou revelações deixaram de consultar o servidor.');
+    }
 
+    await click(action('tree', FIXTURE.allowed));
+    await waitFor(visible(rowEye), 'Voltar à pasta anterior não restaurou suas entradas.');
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 740, deviceScaleFactor: 1, mobile: true});
     await waitFor('innerWidth === 320', 'O Chromium não aplicou a largura móvel.');
     if (await evaluate(node(vault) + '.scrollWidth > ' + node(vault) + '.clientWidth + 1'
@@ -218,14 +244,7 @@ VAULT_SCENARIO = r"""
     })()`)) throw new Error('O modal excedeu a largura móvel ou quebrou a máscara da senha.');
     await click(action('close-entry'));
     await assertNoSecret();
-    await click(action('tree', FIXTURE.paginated));
-    await waitFor(visible(action('more')) + ' && !' + visible(details),
-        'Abrir outra pasta deixou os detalhes da entrada anterior.');
-    await evaluate(node(action('more')) + '.focus()');
-    await click(action('more'));
-    await waitFor('!' + visible(action('more')) + ' && ' + node(entries) + '?.textContent.includes("Entrada 100")'
-        + ' && document.activeElement.getAttribute("aria-label")?.includes("Entrada 100")',
-        'A paginação não anexou e focou a última entrada.');
+    await assertCatalogLocal();
     await click(vault + ' form[data-portal-form] button[type="submit"]');
     await waitFor(visible(picker) + ' && !' + visible(vault), 'Trocar cofre não voltou ao seletor.');
     if (await evaluate(node(portal) + '.dataset.keepassGrant') !== grant) {
@@ -237,10 +256,13 @@ VAULT_SCENARIO = r"""
 
 
 def test_keepass_vault_in_chromium(tmp_path: Path, vault_panel) -> None:
-    _, url, _, _, vault = vault_panel
+    root, url, _, _, vault = vault_panel
     browser, cookies = new_browser()
     sign_in(browser, url)
-    fixture = dict(parent=vault.parent, allowed=vault.allowed, first=vault.first, paginated=vault.paginated,
+    fixture = dict(parent=vault.parent, allowed=vault.allowed, first=vault.first, duplicate=vault.duplicate, paginated=vault.paginated,
                    profile=PROFILE, unlock=SETTINGS_PASSWORD, username=USERNAME, password=ENTRY_PASSWORD,
                    custom=CUSTOM_VALUE, seed=TOTP_SEED, legacySeed=LEGACY_TOTP_SEED)
     run_browser_check(tmp_path, url, cookies, f"const FIXTURE = {json.dumps(fixture)};\n" + VAULT_SCENARIO)
+    events = gateway_events(root)
+    assert events.count("catalog") == 1
+    assert not {"browse", "search"}.intersection(events)

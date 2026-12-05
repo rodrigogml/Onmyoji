@@ -69,7 +69,7 @@ function keepassGatewayCall(string $root, array $instance, string $action, array
             throw new RuntimeException($unavailable);
         }
         stream_set_timeout($reply, intdiv($remaining, 1_000_000_000), intdiv($remaining % 1_000_000_000, 1000));
-        $limit = 1_048_576;
+        $limit = $action === 'catalog' ? 8_388_608 : 1_048_576;
         $raw = stream_get_contents($reply, $limit + 1);
         $decoded = is_string($raw) && strlen($raw) <= $limit && !stream_get_meta_data($reply)['timed_out']
             ? json_decode($raw, true, 24) : null;

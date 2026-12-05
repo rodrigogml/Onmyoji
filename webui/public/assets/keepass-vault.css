@@ -78,6 +78,14 @@
     gap: 1.2rem;
 }
 
+.keepass-vault-layout.is-searching {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.keepass-vault-layout.is-searching > .keepass-vault-folders {
+    display: none;
+}
+
 .keepass-vault-layout[hidden],
 .keepass-vault-panel [hidden] {
     display: none;

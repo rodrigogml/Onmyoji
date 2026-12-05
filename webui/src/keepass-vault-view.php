@@ -5,7 +5,7 @@ declare(strict_types=1);
 $vaultProfile = $keepassGrant['selected'];
 $vaultUrl = $sectionUrl('keepass-access');
 $vaultInitial = isset($keepassVaultInitial)
-    ? json_encode($keepassVaultInitial, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)
+    ? json_encode($keepassVaultInitial, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)
     : null;
 $renderContentPanel('keepass-vault', 'safe', $vaultProfile, static function () use (
     $vaultProfile, $vaultUrl, $keepassGrant, $csrf, $escape, $icon
@@ -18,7 +18,7 @@ $renderContentPanel('keepass-vault', 'safe', $vaultProfile, static function () u
                     <input type="text" id="keepass-vault-query" name="query" inputmode="search" maxlength="256"
                            placeholder="Título ou caminho" autocomplete="off" spellcheck="false">
                     <button type="button" class="keepass-vault-icon" data-vault-action="clear-search"
-                            aria-label="Limpar busca" title="Limpar busca" hidden><?= $icon('close') ?></button>
+                            aria-label="Fechar busca" title="Fechar busca" hidden><?= $icon('close') ?></button>
                     <button type="submit" class="keepass-vault-icon" aria-label="Buscar" title="Buscar"><?= $icon('search') ?></button>
                 </div>
             </form>

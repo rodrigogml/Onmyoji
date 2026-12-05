@@ -11,6 +11,7 @@ const fields = {
 };
 const mask = '••••••••';
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
+const pageSize = 100;
 
 function element(tag, className = '', text = '') {
     const node = document.createElement(tag);
@@ -31,20 +32,46 @@ function pathOf(item) {
     return item?.path || item?.displayPath || '';
 }
 
-function listing(data, groups = false) {
-    const item = (value) => value && typeof value.id === 'string' && typeof value.name === 'string';
-    const items = (values) => Array.isArray(values) && values.every(item);
-    if (!items(data?.entries) || (groups && (!item(data.group) || !items(data.breadcrumbs) || !items(data.groups)))
-        || (data.nextOffset !== null && (!Number.isSafeInteger(data.nextOffset) || data.nextOffset <= 0))) {
-        throw new Error('invalid-keepass-listing');
-    }
-    return data;
+function searchText(value) {
+    return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replaceAll('ß', 'ss').replaceAll('ς', 'σ');
 }
 
-function appendPage(items, added) {
-    const byId = new Map(items.map((item) => [item.id, item]));
-    for (const item of added) byId.set(item.id, item);
-    return [...byId.values()];
+function indexCatalog(data) {
+    const item = (value) => value && typeof value.id === 'string' && typeof value.name === 'string';
+    const invalid = () => new Error('invalid-keepass-catalog');
+    if (!Array.isArray(data?.groups) || !Array.isArray(data.entries)) {
+        throw invalid();
+    }
+    const root = data.groups[0];
+    if (!item(root) || root.id !== data.rootId || root.parentId !== null) throw invalid();
+
+    const groups = new Map();
+    const byFolder = new Map();
+    for (const group of data.groups) {
+        if (!item(group) || groups.has(group.id)) throw invalid();
+        if (group !== root) {
+            const parent = byFolder.get(group.parentId);
+            if (!parent) throw invalid();
+            parent.groups.push(group);
+        }
+        groups.set(group.id, group);
+        byFolder.set(group.id, { groups: [], entries: [] });
+    }
+    const entries = new Map();
+    const corpus = [];
+    for (const entry of data.entries) {
+        if (!item(entry) || entries.has(entry.id)) throw invalid();
+        const folder = byFolder.get(entry.groupId);
+        if (!folder) throw invalid();
+        folder.entries.push(entry);
+        entries.set(entry.id, entry);
+        const path = searchText(entry.displayPath || pathOf(entry));
+        corpus.push({ entry, path, text: path + '\n' + searchText(entry.name) });
+    }
+
+    const compare = (left, right) => left < right ? -1 : Number(left > right);
+    corpus.sort((left, right) => compare(left.path, right.path) || compare(left.entry.id, right.entry.id));
+    return { root, groups, byFolder, entries, corpus };
 }
 
 function formatDate(value) {
@@ -78,22 +105,23 @@ function createVaultView(panel) {
     const detailBody = get('detail-body');
     const query = get('search').elements.namedItem('query');
     const expanded = new Set();
-    const folderChildren = new Map();
-    const literalValues = new WeakMap();
-    const protectedValues = new WeakMap();
-    let rootGroup;
+    let literalValues = new WeakMap();
+    let protectedValues = new WeakMap();
+    let catalog;
     let page;
     let search;
     let loading;
-    let retry;
     let selection;
     let listSecrets = new AbortController();
     let detailSecrets = new AbortController();
     let codeTimer;
+    let suspended = false;
+    let inactive = false;
 
-    const visible = () => panel.isConnected && !panel.hidden && !portal.hidden && !document.hidden
+    const authorized = () => panel.isConnected && !panel.hidden && !portal.hidden
         && portal.dataset.keepassGrant === grant;
-    const rows = () => search?.entries ?? page?.entries ?? [];
+    const visible = () => authorized() && !document.hidden;
+    const rows = () => search?.entries ?? catalog.byFolder.get(page.group.id).entries;
     const tokenIsCurrent = (signal) => visible() && !signal.aborted;
     const notice = (text) => { get('status').textContent = text; };
     const detailNotice = (text) => { get('detail-status').textContent = text; };
@@ -142,23 +170,41 @@ function createVaultView(panel) {
         if (restoreFocus && opener?.isConnected && visible()) opener.focus({ preventScroll: true });
     }
 
-    function stopListing() {
-        loading?.abort();
-        loading = null;
+    function stopListingSecrets() {
         listSecrets.abort();
         listSecrets = new AbortController();
-        results.removeAttribute('aria-busy');
-        notice('');
-        for (const trigger of get('entries').querySelectorAll('[aria-busy]')) {
-            trigger.removeAttribute('aria-busy');
-            trigger.removeAttribute('aria-disabled');
-        }
+        for (const trigger of panel.querySelectorAll('button[data-vault-action][aria-busy]')) setBusy(trigger, false);
     }
 
     function suspend() {
-        stopListing();
+        stopListingSecrets();
         clearDetail();
         notify(null, { key: 'keepass-vault-copy' });
+    }
+
+    function discard() {
+        if (inactive) return;
+        inactive = true;
+        suspend();
+        loading?.abort();
+        loading = null;
+        catalog = page = search = null;
+        expanded.clear();
+        literalValues = new WeakMap();
+        protectedValues = new WeakMap();
+        delete panel.dataset.keepassVaultInitial;
+        query.value = '';
+        get('tree').replaceChildren();
+        get('breadcrumb').replaceChildren();
+        get('entries').replaceChildren();
+        results.removeAttribute('aria-busy');
+        control('retry').hidden = true;
+        control('more').hidden = true;
+        control('clear-search').hidden = true;
+        get('contents').classList.remove('is-searching');
+        get('breadcrumb').hidden = true;
+        showError('error');
+        notice('');
     }
 
     function post(action, args, options) {
@@ -170,8 +216,8 @@ function createVaultView(panel) {
     }
 
     async function revokeAndReload() {
-        suspend();
         panel.hidden = true;
+        discard();
         try {
             await post('keepass-screen:lock', {}, { signal: AbortSignal.timeout(5000), keepalive: true });
         } catch {
@@ -181,17 +227,18 @@ function createVaultView(panel) {
     }
 
     async function request(action, args, signal) {
-        if (!tokenIsCurrent(signal)) throw new DOMException('', 'AbortError');
+        const current = action === 'catalog' ? () => authorized() && !signal.aborted : () => tokenIsCurrent(signal);
+        if (!current()) throw new DOMException('', 'AbortError');
         const started = performance.now();
         const response = await post('keepass-vault:' + action, args, { signal });
-        if (!tokenIsCurrent(signal)) throw new DOMException('', 'AbortError');
+        if (!current()) throw new DOMException('', 'AbortError');
         if (response.status === 403) {
             await revokeAndReload();
             throw new DOMException('', 'AbortError');
         }
         if (!response.ok) throw new Error('keepass-request-failed');
         const result = await response.json();
-        if (!tokenIsCurrent(signal)) throw new DOMException('', 'AbortError');
+        if (!current()) throw new DOMException('', 'AbortError');
         if (result.ok !== true || !result.data) throw new Error('invalid-keepass-response');
         return { data: result.data, serverTimeMs: result.serverTimeMs, elapsed: performance.now() - started };
     }
@@ -201,21 +248,21 @@ function createVaultView(panel) {
         list.setAttribute('role', 'list');
         for (const group of groups) {
             const item = element('li');
-            const children = folderChildren.get(group.id);
+            const children = catalog.byFolder.get(group.id).groups;
             const open = expanded.has(group.id);
             const opener = button('tree', group.name, group.id, 'keepass-vault-link keepass-vault-tree-button');
-            if (!children || children.length) opener.setAttribute('aria-expanded', String(open));
+            if (children.length) opener.setAttribute('aria-expanded', String(open));
             if (group.id === page.group.id) opener.setAttribute('aria-current', 'location');
             item.append(opener);
-            if (open && children?.length) item.append(renderBranch(children, depth + 1));
+            if (open && children.length) item.append(renderBranch(children, depth + 1));
             list.append(item);
         }
         return list;
     }
 
-    function renderBreadcrumb() {
+    function renderBreadcrumb(ancestors) {
         const crumbs = element('ol', 'keepass-vault-crumbs');
-        for (const ancestor of page.breadcrumbs) {
+        for (const ancestor of ancestors) {
             const item = element('li');
             item.append(button('group', ancestor.name, ancestor.id));
             crumbs.append(item);
@@ -228,19 +275,19 @@ function createVaultView(panel) {
         if (path) current.append(literalCopy('Copiar caminho da pasta', path, 'copy-group'));
         crumbs.append(current);
         get('breadcrumb').replaceChildren(crumbs);
-        get('breadcrumb').hidden = false;
     }
 
     function renderEntries() {
-        const entries = rows();
-        const nextOffset = (search ?? page)?.nextOffset ?? null;
+        const matching = rows();
+        const entries = matching.slice(0, (search ?? page).limit);
         const title = panel.querySelector('#keepass-vault-entries-title');
         title.textContent = search ? 'Resultados da busca' : 'Entradas';
-        control('more').hidden = nextOffset === null;
+        control('more').hidden = entries.length === matching.length;
         control('clear-search').hidden = !search && !query.value;
+        get('contents').classList.toggle('is-searching', Boolean(search));
+        get('breadcrumb').hidden = Boolean(search);
         if (!entries.length) {
-            const label = search ? 'Nenhuma entrada encontrada.'
-                : nextOffset === null ? 'Nenhuma entrada nesta pasta.' : 'Nenhuma entrada nesta página.';
+            const label = search ? 'Nenhuma entrada encontrada.' : 'Nenhuma entrada nesta pasta.';
             get('entries').replaceChildren(element('p', 'keepass-vault-empty', label));
             return;
         }
@@ -280,73 +327,45 @@ function createVaultView(panel) {
         get('entries').replaceChildren(table);
     }
 
-    function showPage(data, append) {
-        const next = listing(data, true);
-        search = null;
-        if (append && page?.group.id === next.group.id) {
-            page = { ...next, groups: appendPage(page.groups, next.groups), entries: appendPage(page.entries, next.entries) };
-        } else {
-            query.value = '';
-            page = next;
-        }
-        rootGroup = page.breadcrumbs[0] ?? page.group;
-        for (const [index, ancestor] of page.breadcrumbs.entries()) {
-            const child = page.breadcrumbs[index + 1] ?? page.group;
-            const known = folderChildren.get(ancestor.id) ?? [];
-            if (!known.some((group) => group.id === child.id)) folderChildren.set(ancestor.id, [...known, child]);
-            expanded.add(ancestor.id);
-        }
-        folderChildren.set(page.group.id, page.groups);
-        expanded.add(page.group.id);
-        get('tree').replaceChildren(renderBranch([rootGroup]));
-        renderBreadcrumb();
-        renderEntries();
-        get('contents').hidden = false;
-    }
-
-    function showSearch(data, text, append) {
-        const next = listing(data);
-        search = { ...next, query: text, entries: append ? appendPage(search.entries, next.entries) : next.entries };
-        renderEntries();
-        get('contents').hidden = false;
-    }
-
     function focusItem(action, id) {
         if (!id) return;
         panel.querySelector('[data-vault-action="' + action + '"][data-vault-id="' + CSS.escape(id) + '"]')
             ?.focus({ preventScroll: true });
     }
 
-    async function load(action, args, focusGroup = false) {
-        if (!visible()) return;
-        stopListing();
-        clearDetail();
-        const offset = args.offset ?? 0;
-        const moreHadFocus = offset !== 0 && document.activeElement === control('more');
+    function showGroup(group) {
+        const ancestors = [];
+        for (let current = catalog.groups.get(group.parentId); current; current = catalog.groups.get(current.parentId)) {
+            ancestors.push(current);
+            expanded.add(current.id);
+        }
+        expanded.add(group.id);
+        page = { group, limit: pageSize };
+        get('tree').replaceChildren(renderBranch([catalog.root]));
+        renderBreadcrumb(ancestors.reverse());
+        renderEntries();
+    }
+
+    function useCatalog(data) {
+        catalog = indexCatalog(data);
+        showGroup(catalog.root);
+    }
+
+    async function loadCatalog() {
+        if (!visible() || loading || catalog) return;
         const controller = new AbortController();
         loading = controller;
         results.setAttribute('aria-busy', 'true');
         control('retry').hidden = true;
         showError('error');
-        notice(action === 'search' ? 'Buscando entradas…' : 'Carregando conteúdo do cofre…');
+        notice('Carregando conteúdo do cofre…');
         try {
-            const { data } = await request(action, args, controller.signal);
-            if (action === 'search') {
-                showSearch(data, args.query, offset !== 0);
-            } else {
-                if (args.group_id && data.group?.id !== args.group_id) throw new Error('invalid-keepass-group');
-                showPage(data, offset !== 0);
-                if (focusGroup) focusItem('tree', data.group.id);
-            }
-            if (moreHadFocus) {
-                if (data.groups?.length) focusItem('tree', data.groups[0].id);
-                else if (data.entries.length) focusItem('entry', data.entries[0].id);
-                else control('more').blur();
-            }
+            const { data } = await request('catalog', {}, controller.signal);
+            useCatalog(data);
         } catch (failure) {
             if (failure.name === 'AbortError') return;
-            retry = { action, args };
-            showError('error', action === 'search' ? 'Não foi possível carregar o resultado da busca.' : 'Não foi possível carregar esta pasta.');
+            catalog = page = null;
+            showError('error', 'Não foi possível carregar o conteúdo do cofre.');
             control('retry').hidden = false;
         } finally {
             if (loading === controller) {
@@ -357,18 +376,45 @@ function createVaultView(panel) {
         }
     }
 
-    const browse = (id = '', offset = 0, focus = false) => load('browse', { group_id: id, offset }, focus);
-    const find = (text, offset = 0) => load('search', { query: text, offset });
-
     function openGroup(id, toggle) {
-        if (toggle && !search && page?.group.id === id && !loading) {
+        const group = catalog?.groups.get(id);
+        if (!group || search) return;
+        stopListingSecrets();
+        clearDetail();
+        if (toggle && page.group.id === id) {
             if (expanded.has(id)) expanded.delete(id);
             else expanded.add(id);
-            get('tree').replaceChildren(renderBranch([rootGroup]));
-            focusItem('tree', id);
+            get('tree').replaceChildren(renderBranch([catalog.root]));
         } else {
-            void browse(id, 0, true);
+            query.value = '';
+            showGroup(group);
         }
+        focusItem('tree', id);
+    }
+
+    function find(text) {
+        if (!catalog) return;
+        const terms = searchText(text).trim().split(/\s+/u).filter(Boolean);
+        if (!terms.length) {
+            clearSearch();
+            return;
+        }
+        stopListingSecrets();
+        clearDetail();
+        const entries = catalog.corpus.filter(({ text }) => terms.every((term) => text.includes(term))).map(({ entry }) => entry);
+        search = { entries, limit: pageSize };
+        renderEntries();
+    }
+
+    function showMore() {
+        const current = search ?? page;
+        const firstAdded = rows()[current.limit];
+        if (!firstAdded) return;
+        const moreHadFocus = document.activeElement === control('more');
+        stopListingSecrets();
+        current.limit += pageSize;
+        renderEntries();
+        if (moreHadFocus) focusItem('entry', firstAdded.id);
     }
 
     async function reveal(entry, field, signal, key) {
@@ -407,8 +453,8 @@ function createVaultView(panel) {
         const line = detailRow(table, label, field);
         const text = element('span', 'keepass-vault-detail-value', value);
         if (field) text.setAttribute('data-vault-' + field, '');
-        line.append(text, literalCopy('Copiar ' + label.toLocaleLowerCase('pt-BR'), value,
-            field === 'username' ? 'copy-username' : 'copy-value'));
+        const title = 'Copiar ' + label.toLocaleLowerCase('pt-BR');
+        line.append(text, field === 'username' ? iconButton('copy-username', title, 'copy') : literalCopy(title, value));
     }
 
     function protectedRow(table, label, field, key) {
@@ -570,14 +616,12 @@ function createVaultView(panel) {
     }
 
     function clearSearch() {
-        stopListing();
+        stopListingSecrets();
         clearDetail();
         search = null;
         query.value = '';
-        showError('error');
-        control('retry').hidden = true;
         if (page) renderEntries();
-        else void browse();
+        else control('clear-search').hidden = true;
         query.focus();
     }
 
@@ -587,9 +631,10 @@ function createVaultView(panel) {
     panel.addEventListener('submit', (event) => {
         if (event.target !== get('search')) return;
         event.preventDefault();
+        if (!visible()) return;
         const text = query.value.trim();
-        if (text) void find(text);
-        else if (search) clearSearch();
+        if (text) find(text);
+        else clearSearch();
     });
 
     detail.addEventListener('cancel', (event) => {
@@ -618,16 +663,18 @@ function createVaultView(panel) {
         }
         if (loading) return;
         if (action === 'more') {
-            if (search) {
-                if (search.nextOffset) void find(search.query, search.nextOffset);
-            } else if (page?.nextOffset) void browse(page.group.id, page.nextOffset);
-        } else if (action === 'retry' && retry) {
-            void load(retry.action, retry.args);
+            showMore();
+        } else if (action === 'retry') {
+            void loadCatalog();
         } else if (action === 'entry') {
-            const entry = rows().find((item) => item.id === id);
+            const entry = catalog?.entries.get(id);
             if (entry) void openDetail(entry, trigger);
+        } else if (action === 'copy-username' && selection) {
+            const { entry } = selection;
+            const signal = detailSecrets.signal;
+            void copy(trigger, 'username', async () => (await reveal(entry, 'username', signal)).value, signal);
         } else if (literalValues.has(trigger)) {
-            const type = action === 'copy-path' || action === 'copy-group' ? 'path' : action === 'copy-username' ? 'username' : 'value';
+            const type = action === 'copy-path' || action === 'copy-group' ? 'path' : 'value';
             void copy(trigger, type, () => Promise.resolve(literalValues.get(trigger)), detail.contains(trigger) ? detailSecrets.signal : listSecrets.signal);
         } else if (protectedValues.has(trigger)) {
             const field = protectedValues.get(trigger);
@@ -641,7 +688,7 @@ function createVaultView(panel) {
             }
         } else if (action.startsWith('row-copy-')) {
             const field = action.slice('row-copy-'.length);
-            const entry = rows().find((item) => item.id === id);
+            const entry = catalog?.entries.get(id);
             if (entry?.[fields[field]?.flag]) {
                 const signal = listSecrets.signal;
                 void copy(trigger, field, async () => (await reveal(entry, field, signal)).value, signal);
@@ -649,30 +696,36 @@ function createVaultView(panel) {
         }
     });
 
-    const initial = panel.dataset.keepassVaultInitial;
-    delete panel.dataset.keepassVaultInitial;
-    if (initial) {
+    function consumeInitialCatalog() {
+        const initial = panel.dataset.keepassVaultInitial;
+        delete panel.dataset.keepassVaultInitial;
+        if (!initial || !authorized()) return;
         try {
-            showPage(JSON.parse(initial), false);
+            useCatalog(JSON.parse(initial));
             notice('');
         } catch {
-            page = null;
+            catalog = page = null;
         }
     }
 
-    let suspended = false;
     function synchronize() {
-        if (!visible()) {
+        if (!authorized()) {
+            discard();
+            return;
+        }
+        inactive = false;
+        if (document.hidden) {
             if (!suspended) suspend();
             suspended = true;
         } else {
             suspended = false;
-            if (!page && !search && !loading && control('retry').hidden) void browse();
+            if (!catalog && !loading && control('retry').hidden) void loadCatalog();
         }
     }
 
+    consumeInitialCatalog();
     synchronize();
-    return { panel, synchronize, suspend };
+    return { panel, synchronize, discard };
 }
 
 const main = document.getElementById('main-content');
@@ -681,15 +734,15 @@ if (main) {
     const synchronize = () => {
         const panel = main.querySelector('#keepass-vault[data-keepass-vault]');
         if (viewer?.panel !== panel) {
-            viewer?.suspend();
+            viewer?.discard();
             viewer = panel ? createVaultView(panel) : null;
         }
         viewer?.synchronize();
     };
     new MutationObserver(synchronize).observe(main, {
-        subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'],
+        subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'data-keepass-grant'],
     });
     document.addEventListener('visibilitychange', synchronize);
-    window.addEventListener('pagehide', () => viewer?.suspend());
+    window.addEventListener('pagehide', () => viewer?.discard());
     synchronize();
 }
