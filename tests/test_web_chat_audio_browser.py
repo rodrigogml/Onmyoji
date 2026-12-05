@@ -22,13 +22,28 @@ AUDIO_CHECK = r"""
         window.micCalls = 0;
         window.micMode = 'denied';
         window.testStreams = [];
+        window.previewBlobs = new Map();
         const createUrl = URL.createObjectURL.bind(URL);
-        URL.createObjectURL = blob => { window.draftBlob = blob; return createUrl(blob); };
+        URL.createObjectURL = blob => {
+            const url = createUrl(blob);
+            previewBlobs.set(url, blob);
+            return url;
+        };
         window.sentPayloads = [];
+        window.uploads = [];
+        window.createdConversations = 0;
         window.failFirstVoiceSend = true;
         const transport = window.fetch.bind(window);
-        window.fetch = (input, options) => {
-            if (options?.method === 'POST' && new URL(input, location.href).pathname.endsWith('/messages')) {
+        window.fetch = async (input, options) => {
+            const url = new URL(input, location.href);
+            if (options?.method === 'POST' && url.pathname === '/api/conversations') createdConversations++;
+            if (options?.method === 'POST' && url.pathname.endsWith('/attachments')) {
+                const name = url.searchParams.get('name');
+                const upload = {name, type: options.body.type};
+                uploads.push(upload);
+                if (name === 'pauta.txt') upload.text = await options.body.text();
+            }
+            if (options?.method === 'POST' && url.pathname.endsWith('/messages')) {
                 sentPayloads.push(JSON.parse(options.body));
                 if (sentPayloads.length === 1 && window.failFirstVoiceSend) return Promise.resolve(new Response('{}', {status:503}));
             }
@@ -66,7 +81,25 @@ AUDIO_CHECK = r"""
     };
     const mic = '[data-chat-record]', finish = '[data-chat-recording-finish]', discard = '[data-chat-recording-discard]';
     const send = '[data-chat-send]', preview = '[data-chat-draft-files] audio';
+    const chips = "Array.from(document.querySelectorAll('[data-chat-draft-name]'), node => node.textContent)";
+    const draftReady = q('[data-chat-draft-files]:not([aria-busy=true])');
+    const emptyComposer = `!${q('[data-chat]')}?.hasAttribute('data-chat-has-conversation')`;
+    const historyReady = `${q('[data-chat-live-history]')}?.textContent.includes('Escreva uma mensagem para começar.')`;
     const operator = '.chat-message-user audio', assistant = '.chat-message-assistant audio';
+    const hardReload = async () => {
+        const originalDocument = await evaluate('performance.timeOrigin');
+        const loaded = new Promise(resolve => {
+            const onMessage = ({data}) => {
+                if (JSON.parse(data).method !== 'Page.loadEventFired') return;
+                socket.removeEventListener('message', onMessage);
+                resolve();
+            };
+            socket.addEventListener('message', onMessage);
+        });
+        await command('Page.reload', {ignoreCache:true});
+        await loaded;
+        await waitFor(`performance.timeOrigin !== ${originalDocument}`, 'A recarga não abriu um novo documento.');
+    };
     const startRecording = async () => {
         await click(mic);
         await waitFor("!document.querySelector('[data-chat-recording-time]').hidden", 'A gravação não começou.');
@@ -77,6 +110,15 @@ AUDIO_CHECK = r"""
         if (result.exceptionDetails) throw Error('O player não conseguiu reproduzir o áudio: ' + result.exceptionDetails.exception?.description);
         await waitFor(q(selector) + '.currentTime > 0', 'O player não avançou.');
         await evaluate(q(selector) + '.pause()');
+    };
+    const previewData = () => evaluate(`(async () => {
+        const blob = previewBlobs.get(${q(preview)}.src);
+        return {type: blob.type, bytes: Array.from(new Uint8Array(await blob.arrayBuffer()))};
+    })()`);
+    const assertLocalDraft = async () => {
+        if (!await evaluate('uploads.length === 0 && sentPayloads.length === 0 && createdConversations === 0')) {
+            throw Error('O rascunho criou uma conversa, iniciou um upload ou enviou uma mensagem antes de Enviar.');
+        }
     };
     await waitFor(q(mic) + ' && !' + q(mic) + '.disabled', 'O microfone não ficou disponível.');
     if (await evaluate('micCalls') !== 0) throw Error('A página pediu microfone sem ação do operador.');
@@ -110,18 +152,52 @@ AUDIO_CHECK = r"""
     await click(finish);
     await waitFor(q(preview) + ' && !' + q(send) + '.disabled', 'O áudio concluído não entrou no rascunho.');
     await listen(preview);
-    await evaluate("(() => {const blob = window.draftBlob;"
+    const originalRecording = await previewData();
+    if (!originalRecording.type.startsWith('audio/') || !originalRecording.bytes.length) throw Error('A prévia deve ter áudio e conteúdo.');
+    await evaluate(`(() => {const blob = previewBlobs.get(${q(preview)}.src);`
         + "const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'arquivo.webm', {type:blob.type}));"
+        + "transfer.items.add(new File(['Pauta da reunião.'], 'pauta.txt', {type:'text/plain'}));"
+        + "transfer.items.add(new File(['Descartar.'], 'remover.txt', {type:'text/plain'}));"
         + "document.querySelector('[data-chat-timeline]').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));})()");
-    await waitFor("document.querySelectorAll('[data-chat-draft-files] audio').length === 2", 'O áudio importado não entrou como anexo.');
+    await waitFor(`${chips}.length === 4 && document.querySelectorAll('[data-chat-draft-files] audio').length === 2 && ${draftReady}`,
+        'O áudio importado e os arquivos não entraram como anexos.');
+    await assertLocalDraft();
+    await hardReload();
+    await waitFor(`${q('[data-chat-title]')}?.textContent === 'Voz principal' && ${chips}.length === 4
+        && ${chips}.includes('pauta.txt') && ${chips}.includes('remover.txt') && ${q(preview)}?.src.startsWith('blob:')`,
+        'A recarga não recuperou a gravação e os arquivos da conversa que estava aberta.');
+    await assertLocalDraft();
+    if (!await evaluate('micCalls === 0') || JSON.stringify(await previewData()) !== JSON.stringify(originalRecording)) {
+        throw Error('A recarga pediu acesso ao microfone ou alterou o MIME e os bytes da prévia.');
+    }
+    await listen(preview);
+    await click('[data-chat-remove-file][aria-label="Remover remover.txt"]');
+    await waitFor(`${chips}.length === 3 && ${draftReady} && ${historyReady}`, 'A remoção do arquivo ou a abertura do histórico não terminou.');
+    await assertLocalDraft();
     await click(send);
     await waitFor("sentPayloads.length === 1 && document.querySelector('#portal-notifications [data-portal-notification=error]')?.textContent.includes('indisponível') && !document.querySelector('[data-chat-input]').readOnly", 'O rascunho não ficou disponível após falha de transporte.');
+    const {failedPayload, preparedUploads} = await evaluate('({failedPayload: sentPayloads[0], preparedUploads: uploads})');
+    if (preparedUploads.length !== 3 || preparedUploads.some(file => file.name === 'remover.txt')
+        || !preparedUploads.some(file => file.name === 'pauta.txt' && file.type === 'text/plain' && file.text === 'Pauta da reunião.')) {
+        throw Error('A preparação mudou um anexo ou incluiu o arquivo removido.');
+    }
+    await hardReload();
+    await waitFor(`${chips}.length === 3 && ${chips}.includes('pauta.txt') && !${chips}.includes('remover.txt')
+        && ${q(preview)} && ${draftReady} && ${historyReady}`, 'A recarga após falha não restaurou o rascunho já preparado.');
+    await assertLocalDraft();
+    await evaluate('window.failFirstVoiceSend = false');
     await click(send);
-    await waitFor(q(operator) + '?.src.endsWith("?view=audio")', 'A mensagem de voz não apareceu no histórico.');
-    if (!await evaluate("JSON.stringify(sentPayloads[0]) === JSON.stringify(sentPayloads[1]) && sentPayloads[1].reply_mode === 'audio'"
-        + " && sentPayloads[1].voice_note_ids.length === 1 && sentPayloads[1].voice_note_ids[0] === sentPayloads[1].attachment_ids[0]"
-        + " && sentPayloads[1].attachment_ids.length === 2 && document.querySelector('.chat-message-user [data-chat-audio-name]').textContent === 'Mensagem de voz'")) {
-        throw Error('O retry perdeu a identidade do envio ou confundiu um arquivo importado com a fala do operador.');
+    await waitFor(`${q(operator)}?.src.endsWith('?view=audio') && ${chips}.length === 0 && ${draftReady}`,
+        'O envio aceito não limpou o rascunho ou exibiu a mensagem de voz no histórico.');
+    const retry = await evaluate(`({
+        payload: sentPayloads[0], messageCount: sentPayloads.length, uploadCount: uploads.length,
+        voiceLabel: ${q('.chat-message-user [data-chat-audio-name]')}?.textContent
+    })`);
+    if (retry.messageCount !== 1 || retry.uploadCount !== 0 || JSON.stringify(retry.payload) !== JSON.stringify(failedPayload)
+        || retry.payload.reply_mode !== 'audio' || retry.payload.attachment_ids.length !== 3
+        || retry.payload.voice_note_ids.length !== 1 || retry.payload.voice_note_ids[0] !== retry.payload.attachment_ids[0]
+        || retry.voiceLabel !== 'Mensagem de voz') {
+        throw Error('A nova tentativa refez uploads ou alterou a gravação, os anexos ou a identidade da mensagem.');
     }
     await waitFor(q('.chat-message-assistant') + '?.textContent.includes("Resposta falada")', 'O texto não apareceu enquanto o áudio era sintetizado.');
     await waitFor(q(assistant) + '?.src.endsWith("?view=audio")', 'O áudio do assistente não foi atualizado após a síntese.');
@@ -131,22 +207,30 @@ AUDIO_CHECK = r"""
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-menu-action="files"]');
     await waitFor("document.querySelectorAll('[data-chat-files-list] audio').length === 3", 'Os áudios não apareceram nos arquivos da conversa.');
-    await command('Page.reload');
-    await waitFor(q(assistant) + ' && ' + q(operator), 'Recarregar perdeu um dos áudios.');
+    await hardReload();
+    await waitFor(`${q(assistant)} && ${q(operator)} && ${chips}.length === 0 && ${draftReady}`,
+        'Recarregar perdeu um áudio enviado ou recuperou anexos de um rascunho já enviado.');
+    await assertLocalDraft();
     if (!await evaluate(q(replies) + ".getAttribute('aria-checked') === 'true' && micCalls === 0")) throw Error('A preferência ou permissão não foi preservada corretamente.');
     for (const type of ['keyDown', 'keyUp']) {
         await command('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
     }
-    await waitFor(`!${q('[data-chat]')}.hasAttribute('data-chat-has-conversation') && !${q(mic)}.disabled`,
+    await waitFor(`${emptyComposer} && !${q(mic)}.disabled`,
         'O compositor sem conversa deve manter a gravação disponível.');
-    await evaluate("window.micMode = 'record'; window.failFirstVoiceSend = false;");
+    await evaluate("window.micMode = 'record'");
     await startRecording();
     await click(finish);
-    await waitFor(q(preview) + ` && !${q('[data-chat]')}.hasAttribute('data-chat-has-conversation')`,
+    await waitFor(`${q(preview)} && ${emptyComposer} && ${draftReady}`,
         'Gravar áudio deve preencher o rascunho, sem criar conversa.');
+    await assertLocalDraft();
+    await hardReload();
+    await waitFor(`${q(preview)}?.src.startsWith('blob:') && ${emptyComposer} && ${draftReady} && !${q(send)}.disabled && micCalls === 0`,
+        'A recarga deve recuperar a gravação sem criar conversa.');
+    await assertLocalDraft();
+    await evaluate('window.failFirstVoiceSend = false');
     await click(send);
     await waitFor(`${q('[data-chat]')}.hasAttribute('data-chat-has-conversation') && ${q(operator)}?.src.endsWith('?view=audio')
-        && sentPayloads.at(-1).text === '' && sentPayloads.at(-1).voice_note_ids.length === 1`,
+        && createdConversations === 1 && uploads.length === 1 && sentPayloads.at(-1).text === '' && sentPayloads.at(-1).voice_note_ids.length === 1`,
         'Enviar a primeira gravação deve criar a conversa com a mensagem de voz.');
 """
 

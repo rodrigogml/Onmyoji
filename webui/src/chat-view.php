@@ -132,7 +132,8 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
 <?php };
 
 if ($chatLive ?? false) : ?>
-<div class="chat-app" data-chat data-chat-live data-chat-agent="<?= $escape($brandName) ?>" data-chat-csrf="<?= $escape($csrf) ?>" data-chat-panel="<?= $chatStartsInList ? 'threads' : 'messages' ?>"<?= $chatStartsInList ? ' data-chat-landing' : '' ?>>
+<div class="chat-app" data-chat data-chat-live data-chat-agent="<?= $escape($brandName) ?>" data-chat-csrf="<?= $escape($csrf) ?>"
+     data-chat-draft-scope="<?= hash('sha256', $csrf) ?>" data-chat-panel="<?= $chatStartsInList ? 'threads' : 'messages' ?>"<?= $chatStartsInList ? ' data-chat-landing' : '' ?>>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">

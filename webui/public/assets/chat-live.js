@@ -92,7 +92,7 @@ export function initializeChat(chat) {
     let searchTimer;
     let renameTarget;
     let active;
-    let newDraft = { draft: '', attachmentDraft: [], record: {} };
+    let newDraft = { draft: readStorage(draftKey()) ?? '', attachmentDraft: [], record: {} };
     const composerThread = () => active ?? newDraft;
     const closedSelection = 'closed';
     let loadingList = false;
@@ -151,7 +151,7 @@ export function initializeChat(chat) {
     function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
         const current = thread === composerThread();
         const visible = current && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
-        const inline = !visible || kind === 'pending' || source === 'queue';
+        const inline = !visible || kind === 'pending' || source === 'queue' || source === 'draft-storage';
         if (thread) thread.sendFeedback = text ? { text, source, kind, inline } : null;
         if (current) {
             showChatFeedback(composerFeedback, inline ? text : '', kind);
@@ -171,12 +171,12 @@ export function initializeChat(chat) {
     }
 
     function draftKey(id) {
-        return `onmyoji.chat.draft.${id}`;
+        return id ? `onmyoji.chat.draft.${id}` : `onmyoji.chat.draft.new.${chat.dataset.chatDraftScope}`;
     }
 
     function setDraft(thread, text) {
         thread.draft = text;
-        if (thread.id) writeStorage(draftKey(thread.id), text || null);
+        writeStorage(draftKey(thread.id), text || null);
     }
 
     function conversationEndpoint(id) {
@@ -419,11 +419,11 @@ export function initializeChat(chat) {
         syncHistoryControls();
         input.disabled = isArchived;
         input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.queueAction);
-        send.setAttribute('aria-busy', String(Boolean(draft.sending)));
+        send.setAttribute('aria-busy', String(Boolean(draft.sending || draft.attachmentDraftRestore)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
-        send.disabled = Boolean(draft.queueAction);
+        send.disabled = Boolean(draft.queueAction || draft.attachmentDraftRestore);
         syncComposerState();
         syncRegions();
         markVisibleReplyRead();
@@ -443,7 +443,7 @@ export function initializeChat(chat) {
         queue.hidden = !queued;
         queueMenu.hidden = queued?.queue_routing === true;
         queueMenu.disabled = !Number.isFinite(queued?.queue_revision) || Boolean(thread?.queueAction || thread?.sending
-            || thread?.recoveringDraft || thread?.mutating || thread?.record.sync_pending);
+            || thread?.recoveringDraft || thread?.attachmentDraftRestore || thread?.mutating || thread?.record.sync_pending);
         if (queued) {
             const [firstLine, ...remaining] = queued.text.split(/\r?\n/);
             const count = queued.attachments?.length ?? 0;
@@ -817,6 +817,7 @@ export function initializeChat(chat) {
         syncThreadSelection();
         title.textContent = thread.title;
         input.value = thread.draft;
+        void attachments.restoreDraft(thread);
         attachments.renderDraft(thread);
         syncControls();
         const notice = thread.sendFeedback;
@@ -1181,10 +1182,13 @@ export function initializeChat(chat) {
     }
 
     async function restoreThread(requestNumber) {
+        await attachments.restoreDraft(newDraft);
+        if (active || requestNumber !== catalogueRequest) return;
         const key = selectionKey();
         const selectedId = readStorage(key);
         const keepUnselected = () => chat.hasAttribute('data-chat-landing') || readStorage(key) === closedSelection
-            || newDraft.sending || newDraft.draft || newDraft.attachmentDraft.length || attachments.recorder.active(newDraft);
+            || newDraft.sending || attachments.recorder.active(newDraft)
+            || (!selectedId && (newDraft.draft || newDraft.attachmentDraft.length));
         if (keepUnselected()) return;
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
@@ -1317,16 +1321,18 @@ export function initializeChat(chat) {
     }
 
     async function createConversation(draft, { navigate = true, adopt } = {}) {
+        await attachments.restoreDraft(draft);
         draft.creationId ??= newMessageId();
         const { conversation } = await request('/api/conversations', { client_creation_id: draft.creationId });
         const thread = register(conversation);
-        const shouldOpen = composerThread() === draft || active === thread;
         setDraft(thread, draft.draft);
-        thread.attachmentDraft = draft.attachmentDraft;
         thread.skillDraft = draft.skillDraft;
         thread.sending = true;
+        await attachments.moveDraft(draft, thread);
+        const shouldOpen = composerThread() === draft || active === thread;
         if (shouldOpen && archivedCatalogue) changeCatalogue(false, false);
-        newDraft = { draft: '', attachmentDraft: [], record: {} };
+        writeStorage(draftKey(), null);
+        newDraft = { draft: '', attachmentDraft: [], attachmentDraftRestore: null, record: {} };
         adopt?.(thread);
         if (!archivedCatalogue) {
             if (catalogueQuery) catalogueIds = new Set();
@@ -1697,7 +1703,7 @@ export function initializeChat(chat) {
     async function submitMessage(event) {
         event.preventDefault();
         let thread = composerThread();
-        if (thread.sending || thread.recoveringDraft || thread.queueAction) return;
+        if (thread.sending || thread.recoveringDraft || thread.attachmentDraftRestore || thread.queueAction) return;
         if (goals.command(thread, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
@@ -1759,10 +1765,10 @@ export function initializeChat(chat) {
             mergeMessage(thread, message);
             if (queued && thread.hasNewer) thread.messages.delete(message.id);
             else boundHistoryWindow(thread, 'newer');
+            await attachments.clearDraft(thread);
             forgetAttempt(thread);
             setDraft(thread, '');
             skills.reset(thread);
-            attachments.clearDraft(thread);
             setSendFeedback(thread);
             if (thread === active) {
                 input.value = '';
@@ -1838,6 +1844,8 @@ export function initializeChat(chat) {
     }
 
     async function recoverDraft(thread, message, queued = false) {
+        await attachments.restoreDraft(thread);
+        if (thread.deleted || thread.record.archived || thread.sending || thread.recoveringDraft) return;
         if (!queued && (thread.draft.trim() || thread.attachmentDraft.length || attachments.recorder.active(thread))) {
             setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', 'warning');
             input.focus({ preventScroll: true });
@@ -1995,9 +2003,17 @@ export function initializeChat(chat) {
         draftChanged(thread) {
             forgetAttempt(thread);
             if (thread.sendFeedback?.source === 'attachments') setSendFeedback(thread);
-            if (thread === composerThread()) syncControls();
+            if (thread === composerThread()) {
+                if (!thread.id && thread.attachmentDraft.length) writeStorage(selectionKey(), closedSelection);
+                syncControls();
+            }
         },
         draftFeedback: (thread, message, kind = 'error') => setSendFeedback(thread, message, 'attachments', kind),
+        storageFeedback(thread, message) {
+            if (message || thread.sendFeedback?.source === 'draft-storage') {
+                setSendFeedback(thread, message, 'draft-storage', 'warning');
+            }
+        },
     });
     const openLifecycle = bindConversationLifecycle(chat, { apply: applyLifecycle, completed: finishLifecycle, failure: lifecycleFailure });
     function chooseLifecycle(action, thread = active) {
@@ -2051,6 +2067,7 @@ export function initializeChat(chat) {
     input.addEventListener('input', () => {
         const draft = composerThread();
         setDraft(draft, input.value);
+        if (!draft.id && draft.draft) writeStorage(selectionKey(), closedSelection);
         if (draft.attempt && input.value.trim() !== draft.attempt.text) forgetAttempt(draft);
         skills.update(draft);
         syncControls();
@@ -2116,6 +2133,8 @@ export function initializeChat(chat) {
     });
     setInterval(refreshVisibleHistory, 2200);
     syncCatalogueMode(archivedCatalogue);
+    input.value = newDraft.draft;
+    void attachments.restoreDraft(newDraft);
     syncControls();
     showPanel(chat.dataset.chatPanel, false);
     void loadConversations();

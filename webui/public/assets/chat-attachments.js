@@ -1,5 +1,6 @@
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindChatRecorder } from './chat-recorder.js';
+import { openAttachmentDrafts } from './chat-draft-attachments.js';
 
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const attachmentId = /^[A-Za-z0-9_-]{16,64}$/;
@@ -35,7 +36,7 @@ export function sameAttachments(left = [], right = []) {
         file.id === right[index].id && file.media_type === right[index].media_type);
 }
 
-export function bindChatAttachments(chat, { getThread, request, newId, draftChanged, draftFeedback, controlsChanged }) {
+export function bindChatAttachments(chat, { getThread, request, newId, draftChanged, draftFeedback, storageFeedback, controlsChanged }) {
     const composer = chat.querySelector('[data-chat-composer]');
     const conversation = chat.querySelector('[data-chat-region="messages"]');
     const picker = composer.querySelector('[data-chat-picker]');
@@ -55,6 +56,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     const imageTemplate = chat.querySelector('[data-chat-image-template]');
     const audioTemplate = chat.querySelector('[data-chat-audio-template]');
     const draftRows = new Map();
+    const draftStorage = openAttachmentDrafts(chat.dataset.chatDraftScope);
     const viewer = chat.querySelector('[data-chat-image-dialog]');
     const original = viewer.querySelector('[data-chat-original]');
     const imageStatus = viewer.querySelector('[data-chat-image-status]');
@@ -68,7 +70,61 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     }
 
     function canAttach(thread) {
-        return Boolean(thread && !thread.deleted && !thread.record.archived && !thread.sending && !thread.recoveringDraft);
+        return Boolean(thread && !thread.deleted && !thread.record.archived && !thread.sending && !thread.recoveringDraft
+            && !thread.attachmentDraftRestore);
+    }
+
+    function syncStorageStatus(thread) {
+        if (thread !== getThread()) return;
+        if (thread.attachmentDraftRestore || thread.attachmentDraftWrite) chips.setAttribute('aria-busy', 'true');
+        else chips.removeAttribute('aria-busy');
+    }
+
+    function restoreDraft(thread) {
+        if (thread.attachmentDraftRestore !== undefined) return thread.attachmentDraftRestore;
+        const pending = draftStorage.load(thread.id ?? 'new')
+            .then((entries) => {
+                if (thread.attachmentDraftRestore === pending && !thread.deleted) thread.attachmentDraft = entries;
+            })
+            .catch(() => {
+                if (thread.attachmentDraftRestore === pending && !thread.deleted) {
+                    storageFeedback(thread, 'O navegador não conseguiu restaurar os anexos do rascunho.');
+                }
+            })
+            .finally(() => {
+                if (thread.attachmentDraftRestore !== pending) return;
+                thread.attachmentDraftRestore = null;
+                if (thread === getThread() && chat.isConnected) {
+                    renderDraft(thread);
+                    controlsChanged();
+                }
+            });
+        thread.attachmentDraftRestore = pending;
+        syncStorageStatus(thread);
+        return pending;
+    }
+
+    function persistDraft(thread, operation = draftStorage.save(thread.id ?? 'new', thread.attachmentDraft)) {
+        const pending = operation.then(
+            () => storageFeedback(thread, ''),
+            () => {
+                if (!thread.deleted) storageFeedback(thread, 'O navegador não conseguiu salvar os anexos do rascunho para a próxima recarga.');
+            },
+        );
+        thread.attachmentDraftWrite = pending;
+        syncStorageStatus(thread);
+        return pending.finally(() => {
+            if (thread.attachmentDraftWrite !== pending) return;
+            thread.attachmentDraftWrite = null;
+            syncStorageStatus(thread);
+        });
+    }
+
+    function moveDraft(source, destination) {
+        destination.attachmentDraft = source.attachmentDraft;
+        destination.attachmentDraftRestore = null;
+        if (!destination.attachmentDraft.length) return source.attachmentDraftWrite;
+        return persistDraft(destination, draftStorage.move(source.id ?? 'new', destination.id, destination.attachmentDraft));
     }
 
     function applyCapabilities(thread, page) {
@@ -151,6 +207,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             draftRows.set(uploadId, row);
         }
         chips.hidden = !entries.length;
+        syncStorageStatus(thread);
         syncDraftControls();
     }
 
@@ -182,6 +239,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             added++;
         }
         if (added) {
+            void persistDraft(thread);
             if (thread === getThread()) renderDraft(thread);
             draftChanged(thread);
             if (thread === getThread()) status.textContent = added === 1 ? 'Arquivo anexado ao rascunho.' : `${added} arquivos anexados ao rascunho.`;
@@ -200,6 +258,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         if (index < 0) return;
         const [removed] = thread.attachmentDraft.splice(index, 1);
         discardUpload(thread, removed);
+        void persistDraft(thread);
         renderDraft(thread);
         draftChanged(thread);
         status.textContent = 'Anexo removido.';
@@ -208,8 +267,11 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     }
 
     function clearDraft(thread) {
+        const clearStored = thread.deleted || thread.attachmentDraftRestore !== null || thread.attachmentDraft.length > 0;
+        thread.attachmentDraftRestore = null;
         thread.attachmentDraft = [];
         if (thread === getThread()) renderDraft(thread);
+        return clearStored ? persistDraft(thread) : thread.attachmentDraftWrite;
     }
 
     function resetUploads(thread) {
@@ -218,6 +280,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
             entry.stored = null;
             entry.uploadId = newId();
         }
+        void persistDraft(thread);
         if (thread === getThread()) renderDraft(thread);
     }
 
@@ -234,6 +297,7 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
                     const { attachment } = await request(`${attachmentPath(thread)}?${query}`, entry.file, 'POST', { signal });
                     if (!validAttachment(attachment)) throw new Error('invalid_attachment_response');
                     entry.stored = attachment;
+                    await persistDraft(thread);
                 } catch (error) {
                     error.attachmentName = entry.file.name;
                     throw error;
@@ -511,5 +575,6 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     panelMore.addEventListener('click', () => { void loadDirectory(viewedThread, true); });
     panelRetry.addEventListener('click', () => { void loadDirectory(viewedThread); });
 
-    return { addFiles, clearDraft, primeCapabilities, recorder, recoverFiles, refreshDirectory, renderDraft, renderFile, renderMessageFiles, resetUploads, showDirectory, stage, syncDraftControls };
+    return { addFiles, clearDraft, moveDraft, primeCapabilities, recorder, recoverFiles, refreshDirectory, renderDraft, renderFile,
+        renderMessageFiles, resetUploads, restoreDraft, showDirectory, stage, syncDraftControls };
 }
