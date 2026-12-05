@@ -403,7 +403,8 @@ def test_remote_deletion_blocker_does_not_offer_cleanup_when_active_connector_id
     assert all(method == "GET" for _token, method, _path in remote.calls)
 
 
-def test_remote_deletion_diagnosis_reports_replica_dns_ingress_and_private_routes(configured, monkeypatch):
+@pytest.mark.parametrize("action", ["prepare-delete-remote-tunnel", "inspect-remote-tunnel"])
+def test_remote_tunnel_diagnosis_reports_replica_dns_ingress_and_private_routes(configured, monkeypatch, action):
     service, remote = configured
     identifier, client_id, other = (str(UUID(int=n)) for n in (120, 121, 122))
     remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
@@ -424,9 +425,11 @@ def test_remote_deletion_diagnosis_reports_replica_dns_ingress_and_private_route
     probe = Mock(return_value={"http_status": 404})
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.inventory_diagnostics.check_http", probe)
 
-    result = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier)
+    result = operation(service, action, account="empresa", tunnel_id=identifier)
     report = result["diagnostics"]
-    assert result["status"] == "healthy" and "cleanup_ticket" in result and "delete_ticket" not in result
+    assert result["status"] == "healthy" and "delete_ticket" not in result
+    assert ("cleanup_ticket" in result) == (action == "prepare-delete-remote-tunnel")
+    assert bool(service.tunnel_delete_tickets) == (action == "prepare-delete-remote-tunnel")
     assert report["connection_count"] == 2 and result["connector_count"] == 1
     [replica] = report["replicas"]
     assert replica["id"] == client_id and replica["architecture"] == "linux_amd64" and replica["version"] == "2026.11.0"
@@ -438,6 +441,32 @@ def test_remote_deletion_diagnosis_reports_replica_dns_ingress_and_private_route
     assert report["private_routes"] == {"state": "ok", "networks": ["10.200.0.0/24"]}
     assert "private-token" not in repr(result) and "token=secret" not in repr(result)
     assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+def test_inspect_remote_tunnel_does_not_offer_details_for_a_locally_managed_tunnel(configured):
+    service, remote = configured
+    identifier = str(UUID(int=124))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
+    _save(service.catalog, "tunnel", alias="externo", account="empresa", name="externo", tunnel_id=identifier)
+    result = operation(service, "inspect-remote-tunnel", account="empresa", tunnel_id=identifier, expected="failed")
+    assert result["error_code"] == "tunnel_in_use"
+    assert not service.tunnel_delete_tickets
+    assert [method for _token, method, _path in remote.calls] == ["GET"]
+
+
+def test_inspect_remote_tunnel_reports_other_evidence_when_replicas_are_unavailable(configured):
+    service, remote = configured
+    identifier = str(UUID(int=125))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
+    remote.connections[identifier] = [{"id": "conector-sem-inventario"}]
+
+    result = operation(service, "inspect-remote-tunnel", account="empresa", tunnel_id=identifier)
+
+    assert result["connector_count"] is None
+    report = result["diagnostics"]
+    assert report["connection_count"] is None and report["replicas"] == []
+    assert report["private_routes"] == {"state": "ok", "networks": []}
+    assert not service.tunnel_delete_tickets
 
 
 def test_remote_deletion_marks_optional_evidence_unavailable_when_access_is_denied(configured, monkeypatch):

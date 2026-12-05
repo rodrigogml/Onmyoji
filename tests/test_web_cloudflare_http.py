@@ -128,9 +128,10 @@ else:
     elif action == 'list_dns_records':
         assert data == {'zone': 'exemplo', 'query': 'portal', 'record_type': 'CNAME', 'page': 2}
         result = {'operation_id': '7' * 32, 'state': 'queued', 'progress': 'Consultando DNS.'}
-    elif action == 'prepare_remote_tunnel_delete':
+    elif action in {'inspect_remote_tunnel', 'prepare_remote_tunnel_delete'}:
         assert data == {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111'}
-        result = {'operation_id': '6' * 32, 'state': 'queued', 'progress': 'Verificando a exclusão remota.'}
+        result = {'operation_id': ('5' if action == 'inspect_remote_tunnel' else '6') * 32,
+                  'state': 'queued', 'progress': 'Consultando o túnel remoto.'}
     elif action == 'delete_remote_tunnel':
         assert data == {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
                         'delete_ticket': '0' * 32, 'confirm': True}
@@ -164,11 +165,12 @@ else:
                              'record_type': 'CNAME', 'page': 2, 'has_next': False, 'records': [
                                  {'name': 'portal.exemplo.test', 'type': 'CNAME', 'content': 'origem.exemplo.test',
                                   'ttl': 1, 'proxied': True}]}}
-    elif action == 'management_operation_status' and data['operation_id'] == '6' * 32:
-        result = {'operation_id': '6' * 32, 'state': 'succeeded',
+    elif action == 'management_operation_status' and data['operation_id'] in {'5' * 32, '6' * 32}:
+        details_only = data['operation_id'] == '5' * 32
+        result = {'operation_id': data['operation_id'], 'state': 'succeeded',
                   'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
                              'name': 'Túnel local', 'delete_ticket': '0' * 32}}
-        if request_path.with_name('blocked-tunnel').exists():
+        if details_only or request_path.with_name('blocked-tunnel').exists():
             result['result'].pop('delete_ticket')
             result['result'].update(status='healthy', connector_count=1, blocked_reason='Há conexões registradas.',
                                      cleanup_ticket='9' * 32, diagnostics={
@@ -183,6 +185,8 @@ else:
                          'target': '11111111-1111-4111-8111-111111111111.cfargotunnel.com', 'proxied': True, 'https_status': 404}]},
                 'private_routes': {'state': 'ok', 'networks': []},
             })
+            if details_only:
+                result['result'].pop('cleanup_ticket')
     elif action == 'management_operation_status' and data['operation_id'] == 'f' * 32:
         result = {'operation_id': 'f' * 32, 'state': 'succeeded',
                   'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
@@ -509,6 +513,20 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert not post_json(routes_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
             assert request_path.read_bytes() == previous_request
             assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
+            assert f'id="cloudflare-inspect-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
+            assert f'id="cloudflare-inspect-remote-tunnel-{"8" * 32}"' not in remote["markup"]
+            details_request = verification_request | {"action": "cloudflare:inspect_remote_tunnel"}
+            assert not post_json(routes_url, details_request | {"account": "outra"}, expected_status=422)["ok"]
+            opening = post_json(routes_url, details_request)
+            assert opening["ok"] and opening["message"]["kind"] == "pending"
+            assert opening["fragments"] == ["cloudflare-notice", "cloudflare-remote-tunnel-details"]
+            details_only = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+                                                   "operation_id": "5" * 32})
+            assert details_only["ok"] and details_only["fragments"] == opening["fragments"]
+            details_dialog = details_only["markup"].split('id="cloudflare-remote-tunnel-details"', 1)[1].split('</dialog>', 1)[0]
+            for evidence in ("linux_amd64", "portal.exemplo.test", "Rotas privadas", "Atualizar detalhes"):
+                assert evidence in details_dialog, details_dialog
+            assert 'name="delete_ticket"' not in details_dialog and 'name="cleanup_ticket"' not in details_dialog
             checking = post_json(routes_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
             assert checking["ok"] and checking["message"]["kind"] == "pending"
             assert checking["fragments"] == ["cloudflare-notice", "cloudflare-remote-delete-confirmation"]

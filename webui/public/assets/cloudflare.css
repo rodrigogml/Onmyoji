@@ -74,7 +74,8 @@
     overflow: auto;
 }
 
-#cloudflare-remote-delete-confirmation {
+#cloudflare-remote-delete-confirmation,
+#cloudflare-remote-tunnel-details {
     display: contents;
 }
 
@@ -82,17 +83,17 @@
     display: none;
 }
 
-.cloudflare-delete-diagnostics {
+.cloudflare-tunnel-diagnostics {
     display: grid;
     gap: 0.6rem;
     overflow-wrap: anywhere;
 }
 
-.cloudflare-delete-diagnostics :is(h3, ul, p, dl) {
+.cloudflare-tunnel-diagnostics :is(h3, ul, p, dl) {
     margin-block: 0;
 }
 
-.cloudflare-delete-diagnostics h3 {
+.cloudflare-tunnel-diagnostics h3 {
     margin-block-start: 0.45rem;
     font-size: 0.95rem;
 }

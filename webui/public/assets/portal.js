@@ -428,7 +428,8 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const openId = submitter?.dataset.portalOpenDialog || form.dataset.portalOpenDialog;
         const dialog = (openId ? document.getElementById(openId) : form.closest('dialog'));
         const remoteDeleteDialog = dialog?.hasAttribute('data-cloudflare-remote-delete-dialog');
-        if (dialog instanceof HTMLDialogElement && !dialog.open && (!automatic || !remoteDeleteDialog)) {
+        const remoteDetailsDialog = dialog?.hasAttribute('data-cloudflare-remote-tunnel-details-dialog');
+        if (dialog instanceof HTMLDialogElement && !dialog.open && (!automatic || (!remoteDeleteDialog && !remoteDetailsDialog))) {
             dialogTriggers.set(dialog, submitter);
             dialog.showModal();
         }
@@ -455,6 +456,10 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const restoreTunnelDiagnostic = priorTunnelDiagnostic && !priorTunnelDiagnostic.hidden
             && priorTunnelDiagnostic.dataset.cloudflareRegisteredTunnelTestResult === body.get('alias');
         if (priorTunnelDiagnostic) priorTunnelDiagnostic.hidden = true;
+        if (action === 'cloudflare:inspect_remote_tunnel') {
+            const details = dialog?.querySelector('[data-cloudflare-remote-tunnel-details-result]');
+            if (details) details.hidden = true;
+        }
         if (remoteDeleteDialog && !automatic) {
             for (const result of dialog.querySelectorAll('[data-cloudflare-remote-delete-result]')) {
                 result.hidden = true;

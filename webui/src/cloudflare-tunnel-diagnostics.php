@@ -2,21 +2,28 @@
 
 declare(strict_types=1);
 
-$diagnostics = $remoteDeleteTarget['diagnostics'];
+$diagnostics = $tunnelDetails['diagnostics'];
 $replicas = $diagnostics['replicas'];
+$replicasAvailable = isset($diagnostics['connection_count']);
 $ingress = $diagnostics['ingress'];
 $dns = $diagnostics['dns'];
 $privateRoutes = $diagnostics['private_routes'];
-$tunnelStateLabel = match ($remoteDeleteTarget['status'] ?? '') {
+$tunnelStateLabel = match ($tunnelDetails['status'] ?? '') {
     'healthy' => 'Operacional', 'degraded' => 'Degradado', 'down' => 'Desconectado', 'inactive' => 'Inativo',
     default => 'Sem estado informado',
 };
+$sourceLabel = match ($tunnelDetails['config_src'] ?? '') {
+    'cloudflare' => 'Gerenciada na Cloudflare', 'local' => 'Gerenciada no servidor de origem',
+    default => 'Não informada',
+};
 ?>
-<section class="cloudflare-delete-diagnostics" aria-label="Diagnóstico do túnel">
+<section class="cloudflare-tunnel-diagnostics" aria-label="Diagnóstico do túnel">
     <dl class="detail-list">
-        <div class="detail-row"><dt>ID do túnel</dt><dd><code><?= $escape($remoteDeleteTarget['tunnel_id']) ?></code></dd></div>
+        <div class="detail-row"><dt>ID do túnel</dt><dd><code><?= $escape($tunnelDetails['tunnel_id']) ?></code></dd></div>
         <div class="detail-row"><dt>Estado na Cloudflare</dt><dd><?= $escape($tunnelStateLabel) ?></dd></div>
-        <div class="detail-row"><dt>Conexões registradas</dt><dd><?= $escape((string) $diagnostics['connection_count']) ?></dd></div>
+        <div class="detail-row"><dt>Origem da configuração</dt><dd><?= $escape($sourceLabel) ?></dd></div>
+        <div class="detail-row"><dt>Réplicas com conexões</dt><dd><?= $replicasAvailable ? (int) $tunnelDetails['connector_count'] : 'Indisponível' ?></dd></div>
+        <div class="detail-row"><dt>Conexões registradas</dt><dd><?= $replicasAvailable ? (int) $diagnostics['connection_count'] : 'Indisponível' ?></dd></div>
     </dl>
     <p>O túnel está no inventário da Cloudflare, sem vínculo com o catálogo desta instância.</p>
 
@@ -41,7 +48,11 @@ $tunnelStateLabel = match ($remoteDeleteTarget['status'] ?? '') {
         <?php if ($diagnostics['replicas_limited']) : ?>
             <p>A lista exibe as primeiras 50 réplicas registradas.</p>
         <?php endif; ?>
-        <p>O IP de saída pode ser compartilhado. Confirme o ID da réplica no servidor antes de parar o processo.</p>
+        <?php if (!empty($remoteDeletionDiagnostics)) : ?>
+            <p>O IP de saída pode ser compartilhado. Confirme o ID da réplica no servidor antes de parar o processo.</p>
+        <?php endif; ?>
+    <?php elseif (!$replicasAvailable) : ?>
+        <p>A Cloudflare não disponibilizou as réplicas para esta consulta. Atualize os detalhes ou confira a permissão de leitura de túneis da conta.</p>
     <?php endif; ?>
 
     <h3>Hostnames e destinos</h3>
@@ -94,7 +105,11 @@ $tunnelStateLabel = match ($remoteDeleteTarget['status'] ?? '') {
     <?php endif; ?>
 
     <?php if ($dns['records'] !== [] || $privateRoutes['networks'] !== []) : ?>
-        <p>A resposta da raiz HTTPS descreve apenas a página inicial. As demais rotas podem continuar em uso.</p>
-        <p>Para preservar os acessos acima, migre as publicações e rotas que ainda usa antes de parar o conector.</p>
+        <?php if ($dns['records'] !== []) : ?>
+            <p>A sondagem HTTPS consulta a página inicial. Outros caminhos podem ter respostas diferentes.</p>
+        <?php endif; ?>
+        <?php if (!empty($remoteDeletionDiagnostics)) : ?>
+            <p>Para preservar os acessos acima, migre as publicações e rotas que ainda usa antes de parar o conector.</p>
+        <?php endif; ?>
     <?php endif; ?>
 </section>

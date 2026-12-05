@@ -427,9 +427,10 @@ timeout, erro HTTP ou falha de certificado geram diagnóstico. A ação de
 recuperação se limita à partida de um serviço parado, sem mudar DNS,
 ingress ou o processo do conector.
 
-### Diagnóstico antes de excluir um túnel
+### Diagnóstico dos túneis externos
 
-Em **Configurações > Cloudflare > Túneis**, a verificação de exclusão mostra
+Em **Configurações > Cloudflare > Túneis e rotas**, use **Detalhes** em um túnel do
+inventário sem vínculo no Onmyōji. A consulta e a verificação de exclusão mostram
 o ID e o estado do túnel, as réplicas com conexões registradas, seus IPs de
 saída, versões, plataformas, horários e locais da borda. Um IP de saída pode
 ser compartilhado por vários servidores. Use o ID da réplica para localizar
@@ -438,9 +439,10 @@ o processo correto.
 O diagnóstico consulta o ingress remoto, CNAMEs que apontam para o ID do
 túnel, a raiz HTTPS dos primeiros nomes com proxy e as rotas privadas.
 Resultados parciais ou indisponíveis indicam os limites da consulta,
-inclusive as permissões da credencial. A resposta da raiz HTTPS não mede
-o uso de outras rotas. Migre as publicações que ainda usa antes de parar a
-réplica. A verificação por si só não desconecta nem exclui recursos.
+inclusive as permissões da credencial. Em **Detalhes**, uma falha na consulta
+das réplicas mantém visíveis os demais resultados. A exclusão exige a confirmação
+das conexões. A resposta da raiz HTTPS não mede o uso de outras rotas. Migre as
+publicações que ainda usa antes de parar a réplica. A consulta é somente leitura.
 
 ## Migração da configuração antiga
 
