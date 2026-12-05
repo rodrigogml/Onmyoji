@@ -91,6 +91,10 @@ $chatStartsInList = $section === 'conversas' && !isset($_GET['section']);
 $isPublicationSettings = in_array($section, ['cloudflare', 'tuneis', 'mini-apps'], true);
 $publicationNamespace = $section === 'tuneis' ? 'cloudflare' : $section;
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
+$keepassScope = keepassScreenScope($section);
+if ($method === 'GET') {
+    keepassScreenLeave($root, $keepassScope, $_SERVER['HTTP_X_ONMYOJI_KEEPASS_LEAVING'] ?? null);
+}
 $cloudflareTab = $_GET['tab'] ?? 'executavel';
 if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis'], true)) {
     $cloudflareTab = 'executavel';
@@ -130,6 +134,29 @@ if ($method === 'POST') {
     }
 }
 if ($method === 'POST' && $requestError === null) {
+    if ($keepassScope !== null && in_array($action, ['keepass-screen:lock', 'keepass-screen:activity'], true)) {
+        $grantToken = $_POST['grant'] ?? null;
+        $grant = keepassScreenGrant($root, $keepassScope, $grantToken);
+        if ($action === 'keepass-screen:lock') {
+            if ($grant !== null) {
+                keepassUnlockClear($keepassScope);
+            }
+            http_response_code(204);
+            exit;
+        }
+        if ($grant !== null) {
+            try {
+                keepassUnlockTouch($root, scope: $keepassScope);
+                $grant = keepassScreenGrant($root, $keepassScope, $grantToken);
+            } catch (RuntimeException) {
+                $grant = null;
+            }
+        }
+        if ($grant === null) {
+            portalJson(['ok' => false], 403);
+        }
+        portalJson(['ok' => true, 'expiresAt' => $grant['expiresAt'], 'serverTime' => time()]);
+    }
     $operation = '';
     $revisionConflict = false;
     $accountConfirmation = null;
@@ -202,21 +229,17 @@ if ($method === 'POST' && $requestError === null) {
             keepassUnlockStart($root, $_POST['password'] ?? null, 'settings');
             $success = 'Configurações desbloqueadas.';
             $keepassAccessFragments = ['portal-view'];
-        } elseif ($section === 'keepass' && $action === 'keepass-settings:lock') {
-            keepassUnlockClear('settings');
-            $success = 'Configurações bloqueadas.';
+        } elseif ($section === 'keepass' && $action === 'keepass-settings:save-idle') {
+            keepassUnlockSaveIdleMinutes($root, $_POST['idle_minutes'] ?? null);
+            $success = 'Tempo de inatividade salvo.';
             $keepassAccessFragments = ['portal-view'];
         } elseif ($section === 'keepass-access' && $action === 'keepass-access:unlock') {
             keepassUnlockStart($root, $_POST['password'] ?? null);
             $success = 'Cofre desbloqueado.';
-            $keepassAccessFragments = ['keepass-access-panel'];
+            $keepassAccessFragments = ['portal-view'];
         } elseif ($section === 'keepass-access' && $action === 'keepass-access:open') {
             keepassAccessOpen($root, $_POST);
             $success = 'Acesso ao cofre confirmado.';
-        } elseif ($section === 'keepass-access' && $action === 'keepass-access:lock') {
-            keepassUnlockClear('access');
-            $success = 'Cofre bloqueado.';
-            $keepassAccessFragments = ['keepass-access-panel'];
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
             $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -241,7 +264,7 @@ if ($method === 'POST' && $requestError === null) {
                 if ($section === 'keepass' && $portalStatus === 403) {
                     $keepassAccessFragments = ['portal-view'];
                 } elseif ($action === 'keepass-access:open') {
-                    $keepassAccessFragments = ['keepass-access-panel'];
+                    $keepassAccessFragments = ['portal-view'];
                 }
             }
         } else {
@@ -319,15 +342,17 @@ $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ??
 $instance = readInstance($root);
 $keepassAccessError = null;
 $keepassSettingsMode = 'locked';
-if (($section === 'keepass-access' || $section === 'keepass')
-    && ($portalResponse === null || $portalResponse['fragments'] !== [])) {
+$keepassGrant = null;
+if ($keepassScope !== null && ($portalResponse === null || $portalResponse['fragments'] !== [])) {
     try {
         if ($section === 'keepass-access') {
             $keepassAccessState = keepassAccessPanelState($root, $instance);
+            $keepassGrant = keepassUnlockState($root, 'access');
         } elseif (!keepassUnlockConfigured($root)) {
             $keepassSettingsMode = 'initial';
         } else {
-            $keepassSettingsMode = keepassUnlockState($root, 'settings')['mode'] ?? 'locked';
+            $keepassGrant = keepassUnlockState($root, 'settings');
+            $keepassSettingsMode = $keepassGrant['mode'] ?? 'locked';
         }
     } catch (RuntimeException $error) {
         $keepassAccessError = $error->getMessage();

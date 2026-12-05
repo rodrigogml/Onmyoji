@@ -3,7 +3,12 @@
 declare(strict_types=1);
 
 ?>
-<div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '" data-portal-chat-module="/' . $escape($versionedAsset(($chatLive ?? false) ? 'chat-live.js' : 'chat.js')) . '"' : '' ?>>
+<div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '" data-portal-chat-module="/' . $escape($versionedAsset(($chatLive ?? false) ? 'chat-live.js' : 'chat.js')) . '"' : '' ?>
+     <?php if ($keepassGrant !== null) : ?>
+         data-keepass-scope="<?= $escape($keepassScope) ?>" data-keepass-grant="<?= $escape($keepassGrant['grant']) ?>"
+         data-keepass-expires="<?= $escape($keepassGrant['expiresAt']) ?>" data-keepass-server-time="<?= time() ?>"
+         data-keepass-csrf="<?= $escape($csrf) ?>"
+     <?php endif; ?>>
 <?php
 if ($message !== null && $message['kind'] !== 'pending') {
     $refresh = ($message['retry'] ?? false) === true;

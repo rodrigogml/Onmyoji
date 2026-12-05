@@ -51,17 +51,11 @@ $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofr
                 </label>
             </form>
         <?php endif; ?>
-        <form id="keepass-lock-form" method="post" action="<?= $escape($accessUrl) ?>" data-portal-form>
-            <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-            <input type="hidden" name="revision" value="">
-            <input type="hidden" name="action" value="keepass-access:lock">
-        </form>
-        <footer class="form-footer">
-            <button type="submit" class="primary-button secondary-button" form="keepass-lock-form">Bloquear</button>
-            <?php if (!empty($catalog['profiles'])) : ?>
+        <?php if (!empty($catalog['profiles'])) : ?>
+            <footer class="form-footer">
                 <button type="submit" class="primary-button" form="keepass-open-form"
                         data-portal-pending="Acessando o cofre…">Abrir cofre</button>
-            <?php endif; ?>
-        </footer>
+            </footer>
+        <?php endif; ?>
     <?php endif; ?>
 <?php }, fragment: true);

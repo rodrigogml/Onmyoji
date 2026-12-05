@@ -11,12 +11,3 @@ $renderKeepassSecret = static function (string $field, string $label, ?int $mini
                <?= $minimum === null ? '' : 'minlength="' . $minimum . '"' ?> required hidden>
     </label>
 <?php };
-
-$renderKeepassSettingsLock = static function () use ($sectionUrl, $csrf, $escape): void { ?>
-    <form method="post" action="<?= $escape($sectionUrl('keepass')) ?>" data-portal-form>
-        <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-        <input type="hidden" name="revision" value="">
-        <input type="hidden" name="action" value="keepass-settings:lock">
-        <button type="submit" class="primary-button secondary-button">Bloquear</button>
-    </form>
-<?php };

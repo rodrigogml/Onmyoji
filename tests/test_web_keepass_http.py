@@ -26,6 +26,7 @@ INVALID_PASSWORD = "senha-incorreta-fixture-ç"
 PRIVATE_OUTPUT = "conteudo-privado-keepass-fixture"
 SETTINGS_PASSWORD = "chave-real-do-painel-ç"
 SETTINGS_DECOY = "chave-alternativa-do-painel-ç"
+ADMIN_SESSION_DIRECTORY = Path("tmp/web-ui/admin-sessions/http")
 
 # O CLI simulado aceita apenas as chamadas esperadas e emite conteúdo privado
 # inclusive na falha, para detectar se a ponte repassa sua saída ao navegador.
@@ -151,9 +152,7 @@ def keepass_panel(tmp_path: Path):
         "ONMYOJI_WEBUI_PROXY_TOKEN", "PHP_CLI_SERVER_WORKERS", "ONMYOJI_SETUP_PASSWORD",
     }}
     environment["PATH"] = os.pathsep.join((str(fixture), environment.get("PATH", "")))
-    sessions = tmp_path / "tmp/php-sessions"
-    sessions.mkdir()
-    command = [php, "-d", f"session.save_path={sessions}", "-S", address, "-t", "webui/public"]
+    command = [php, "-S", address, "-t", "webui/public"]
     with subprocess.Popen(command, cwd=tmp_path, env=environment, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL) as server:
         try:
@@ -274,7 +273,9 @@ def test_web_keepass_manages_profiles_without_exposing_the_master_password(keepa
     _, removed_editor = read_keepass(browser, url, editor)
     assert 'id="keepass-list"' in removed_editor and 'id="keepass-editor"' not in removed_editor
     assert database.read_bytes() == new_database.read_bytes() == expected_content
-    for session in (root / "tmp/php-sessions").iterdir():
+    sessions = list((root / ADMIN_SESSION_DIRECTORY).glob("sess_*"))
+    assert sessions
+    for session in sessions:
         assert_private(session.read_text(encoding="utf-8"))
 
 

@@ -5,11 +5,10 @@ declare(strict_types=1);
 $settingsUrl = $sectionUrl('keepass');
 
 if ($keepassSettingsMode === 'decoy') {
-    $renderContentPanel('keepass-settings-unavailable', 'safe', 'Cofres cadastrados', static function () use ($renderKeepassSettingsLock): void { ?>
+    $renderContentPanel('keepass-settings-unavailable', 'safe', 'Cofres cadastrados', static function (): void { ?>
         <div class="form-fields keepass-fields">
             <p role="alert">Não foi possível localizar a ferramenta KeePassXC. Verifique a instalação.</p>
         </div>
-        <footer class="form-footer"><?php $renderKeepassSettingsLock(); ?></footer>
     <?php });
     return;
 }
@@ -38,22 +37,37 @@ if ($keepassSettingsMode === 'locked') {
 }
 
 $changingPasswords = $keepassSettingsMode === 'real';
+$idleMinutes = $keepassGrant['idleMinutes'] ?? KEEPASS_UNLOCK_DEFAULT_IDLE_MINUTES;
 $editAccessLabel = $changingPasswords ? 'Alterar senhas' : 'Configurar senhas';
 $renderContentPanel('keepass-unlock-panel', 'safe', 'Senhas de acesso às telas', static function () use (
     $changingPasswords, $settingsUrl, $editAccessLabel, $renderPanelHeading, $renderKeepassSecret,
-    $renderKeepassSettingsLock, $escape, $csrf
+    $idleMinutes, $escape, $csrf
 ): void { ?>
-    <div class="form-fields keepass-fields">
-        <p><?= $changingPasswords ? 'As senhas protegem esta página e Cofre &amp; 2FA.' : 'Cadastre as senhas para habilitar esta página e Cofre &amp; 2FA.' ?></p>
-    </div>
+    <?php if ($changingPasswords) : ?>
+        <form class="form-fields keepass-fields" id="keepass-idle-form" method="post" action="<?= $escape($settingsUrl) ?>" data-portal-form>
+            <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+            <input type="hidden" name="revision" value="">
+            <input type="hidden" name="action" value="keepass-settings:save-idle">
+            <label class="form-field">
+                <span>Bloquear após (minutos)</span>
+                <input type="number" name="idle_minutes" value="<?= $escape($idleMinutes) ?>" step="1" required
+                       min="<?= KEEPASS_UNLOCK_MIN_IDLE_MINUTES ?>" max="<?= KEEPASS_UNLOCK_MAX_IDLE_MINUTES ?>">
+                <small>Vale para as duas telas. Sair da tela também encerra seu acesso.</small>
+            </label>
+        </form>
+    <?php else : ?>
+        <div class="form-fields keepass-fields">
+            <p>Cadastre as senhas para habilitar esta página e Cofre &amp; 2FA.</p>
+        </div>
+    <?php endif; ?>
     <footer class="form-footer">
-        <?php if ($changingPasswords) : ?>
-            <?php $renderKeepassSettingsLock(); ?>
-        <?php endif; ?>
-        <button type="button" class="primary-button" id="keepass-edit-access" data-portal-show-dialog="keepass-unlock-dialog"
+        <button type="button" class="primary-button<?= $changingPasswords ? ' secondary-button' : '' ?>" id="keepass-edit-access" data-portal-show-dialog="keepass-unlock-dialog"
                 aria-haspopup="dialog" aria-controls="keepass-unlock-dialog">
             <?= $escape($editAccessLabel) ?>
         </button>
+        <?php if ($changingPasswords) : ?>
+            <button type="submit" class="primary-button" form="keepass-idle-form" data-portal-pending="Salvando tempo…">Salvar tempo</button>
+        <?php endif; ?>
     </footer>
     <dialog class="keepass-dialog" id="keepass-unlock-dialog" data-portal-dialog aria-labelledby="keepass-unlock-dialog-title">
         <?php $renderPanelHeading('keepass-unlock-dialog-title', 'safe', $editAccessLabel); ?>

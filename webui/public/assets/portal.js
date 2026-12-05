@@ -1,6 +1,7 @@
 import { clearPortalNotifications, showPortalNotification as notify, showRenderedNotifications } from './portal-notifications.js';
 import { openChatList, portalSection } from './chat-navigation.js';
 import { createUpdateProgress } from './update-progress.js';
+import { createKeepassLifecycle } from './keepass-lifecycle.js';
 
 (() => {
     if (typeof fetch !== 'function') return;
@@ -23,6 +24,7 @@ import { createUpdateProgress } from './update-progress.js';
     main.prepend(sectionLoading);
     let chatView = null;
     let navigation;
+    let navigationSection;
     let running = false;
     let pollTimer;
     let updateCheck;
@@ -31,6 +33,9 @@ import { createUpdateProgress } from './update-progress.js';
     let preservingLocalChanges = false;
     let busyButtonId = null;
     let ignoredUpdateResult = '';
+    const keepass = createKeepassLifecycle((view) => {
+        if (!navigation && view.isConnected) void navigate(new URL(location.href), false);
+    });
 
     function setButtonBusy(button, busy) {
         button.disabled = busy;
@@ -82,8 +87,10 @@ import { createUpdateProgress } from './update-progress.js';
     }
 
     function fetchPortal(url, options = {}) {
+        const headers = new Headers(options.headers);
+        headers.set('Accept', 'application/json');
         return fetch(url, { ...options, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
-            headers: { Accept: 'application/json' }, cache: 'no-store',
+            headers, cache: 'no-store',
         }).then((response) => response.json());
     }
 
@@ -158,6 +165,7 @@ import { createUpdateProgress } from './update-progress.js';
             const current = document.getElementById(name);
             const replacement = next.getElementById(name);
             if (current?.dataset.portalFragment === name && replacement?.dataset.portalFragment === name) {
+                if (name === 'portal-view' && !keepass.canPresent(replacement)) continue;
                 if (name === 'portal-update') {
                     if (currentSection() === 'git') replacement.querySelector('[data-update-indicator]')?.setAttribute('aria-current', 'page');
                     else replacement.querySelector('[data-update-indicator]')?.removeAttribute('aria-current');
@@ -174,6 +182,7 @@ import { createUpdateProgress } from './update-progress.js';
                     if (guide) closeUpdateDialogForReplacement(guide);
                 }
                 replacePart(current, replacement, form);
+                if (name === 'portal-view') keepass.observe(replacement);
             }
         }
         syncTabs(action, passive);
@@ -208,10 +217,11 @@ import { createUpdateProgress } from './update-progress.js';
     function finishNavigation(controller) {
         if (navigation !== controller) return;
         navigation = null;
+        navigationSection = null;
         sectionLoading.textContent = '';
         const view = document.getElementById('portal-view');
         if (view) {
-            view.hidden = false;
+            if (keepass.canPresent(view)) view.hidden = false;
             view.removeAttribute('aria-busy');
         }
         schedulePoll();
@@ -225,6 +235,8 @@ import { createUpdateProgress } from './update-progress.js';
         notify(null, navigationFeedback);
         const controller = new AbortController();
         navigation = controller;
+        navigationSection = portalSection(url);
+        const headers = keepass.leaving(view, navigationSection);
         view.setAttribute('aria-busy', 'true');
         clearTimeout(pollTimer);
         const loading = setTimeout(() => {
@@ -233,7 +245,7 @@ import { createUpdateProgress } from './update-progress.js';
             sectionLoading.textContent = 'Carregando seção…';
         }, 180);
         try {
-            const reply = await fetchPortal(url, { signal: controller.signal });
+            const reply = await fetchPortal(url, { signal: controller.signal, headers });
             if (navigation !== controller) return;
             if (!reply.ok || !reply.navigation || !reply.markup) {
                 notify({ kind: 'error', text: reply.message?.text || 'Não foi possível carregar esta seção.' }, navigationFeedback);
@@ -244,6 +256,11 @@ import { createUpdateProgress } from './update-progress.js';
             const existingChat = reply.chat && cachedChat?.dataset.portalChat === reply.chat ? cachedChat : null;
             const next = existingChat || parsed.getElementById('portal-view');
             if (!next || next.dataset.portalView !== reply.section) throw new Error('invalid_portal_view');
+            if (!keepass.canPresent(next)) {
+                if (!await keepass.retryLock(next)) throw new Error('stale_keepass_grant');
+                if (navigation === controller) void navigate(url, push);
+                return;
+            }
             if (view.dataset.portalChat) {
                 chatView = view;
                 view.hidden = false;
@@ -254,6 +271,7 @@ import { createUpdateProgress } from './update-progress.js';
                 view.hidden = false;
                 view.removeAttribute('aria-busy');
             }
+            keepass.observe(next);
             const busyButton = busyButtonId && document.getElementById(busyButtonId);
             if (busyButton) setButtonBusy(busyButton, true);
             if (next.dataset.portalChat) chatView = next;
@@ -399,6 +417,7 @@ import { createUpdateProgress } from './update-progress.js';
         if (running) return;
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
+        const section = currentSection();
         const destination = currentDestination();
         if (url.searchParams.get('section') === 'git') {
             updateCheck?.abort();
@@ -484,7 +503,14 @@ import { createUpdateProgress } from './update-progress.js';
                 main.querySelector('[data-update-progress]:not([hidden])')?.focus();
             }
             const reply = await fetchPortal(url, { method: 'POST', body });
-            const staysInSection = currentDestination() === destination;
+            if (reply.ok && reply.markup && ['keepass-settings:unlock', 'keepass-access:unlock'].includes(action)
+                && (navigationSection ?? currentSection()) !== section) {
+                const abandonedView = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById('portal-view');
+                keepass.discard(abandonedView);
+                reportedActions.delete(feedback.key);
+                return;
+            }
+            const staysInSection = currentDestination() === destination && keepass.canPresent(submittedView);
             if (staysInSection && updateRequest) {
                 updateProgress.finish(updateRequest, reply);
                 if (!reply.ok || reply.message?.kind === 'cancelled') continueUpdateGuide = false;
@@ -573,7 +599,7 @@ import { createUpdateProgress } from './update-progress.js';
             if (reply.message?.kind !== 'pending' && (!identifier || reply.markup)) reportedActions.delete(feedback.key);
         } catch {
             if (identifier) pollFailures.set(identifier, (pollFailures.get(identifier) ?? 0) + 1);
-            if (currentDestination() === destination) {
+            if (currentDestination() === destination && keepass.canPresent(submittedView)) {
                 const message = { kind: 'error', text: 'Não foi possível confirmar o resultado. Consulte o estado antes de tentar novamente.' };
                 const waitingForUpdate = updateRequest && updateProgress.transportFailure(updateRequest);
                 if (waitingForUpdate && dialog?.open) {
@@ -716,7 +742,11 @@ import { createUpdateProgress } from './update-progress.js';
         }
     });
     window.addEventListener('pageshow', (event) => {
-        if (event.persisted && ['keepass-access', 'keepass'].includes(currentSection())) location.reload();
+        if (event.persisted && ['keepass-access', 'keepass'].includes(currentSection())) {
+            const view = document.getElementById('portal-view');
+            if (keepass.canPresent(view)) location.reload();
+            else void navigate(new URL(location.href), false);
+        }
     });
     window.addEventListener('pagehide', () => {
         for (const field of document.querySelectorAll('input[data-portal-secret]')) field.value = '';
@@ -725,7 +755,9 @@ import { createUpdateProgress } from './update-progress.js';
     syncTabs();
     updateProgress.sync();
     schedulePoll();
-    initializeChat(document.getElementById('portal-view'));
+    const initialView = document.getElementById('portal-view');
+    keepass.observe(initialView);
+    initializeChat(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(checkForUpdates));
     if (document.readyState === 'complete') afterPaint();
     else window.addEventListener('load', afterPaint, { once: true });

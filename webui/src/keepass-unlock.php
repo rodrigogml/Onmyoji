@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/auth.php';
 
-const KEEPASS_UNLOCK_IDLE_SECONDS = 5 * 60;
+const KEEPASS_UNLOCK_MIN_IDLE_MINUTES = 1;
+const KEEPASS_UNLOCK_MAX_IDLE_MINUTES = 30;
+const KEEPASS_UNLOCK_DEFAULT_IDLE_MINUTES = 5;
 const KEEPASS_UNLOCK_MAX_SECONDS = 30 * 60;
 const KEEPASS_UNLOCK_REAL_MIN_LENGTH = 6;
 const KEEPASS_UNLOCK_DECOY_MIN_LENGTH = 4;
@@ -16,6 +18,31 @@ const KEEPASS_UNLOCK_ATTEMPTS = 'keepass-unlock-attempts.json';
 function keepassUnlockConfigured(string $root): bool
 {
     return keepassUnlockCredentials($root) !== null;
+}
+
+/** Retorna o limite de inatividade compartilhado pelas duas telas. */
+function keepassUnlockIdleMinutes(string $root): int
+{
+    return keepassUnlockCredentials($root)['idleMinutes'] ?? KEEPASS_UNLOCK_DEFAULT_IDLE_MINUTES;
+}
+
+/** Grava o limite com o grant real de Configurações e conserva os verificadores e seu epoch. */
+function keepassUnlockSaveIdleMinutes(string $root, mixed $value): void
+{
+    webAuthLocked($root, static function () use ($root, $value): void {
+        $record = keepassUnlockCredentials($root);
+        if ($record === null || (keepassUnlockState($root, 'settings')['mode'] ?? null) !== 'real') {
+            throw new RuntimeException('Desbloqueie as configurações dos cofres para alterar o bloqueio automático.', 403);
+        }
+        $minutes = is_string($value) && preg_match('/\A[0-9]{1,2}\z/', $value) === 1 ? (int) $value : 0;
+        if (!keepassUnlockValidIdleMinutes($minutes)) {
+            throw new RuntimeException('Informe um tempo de inatividade entre ' . KEEPASS_UNLOCK_MIN_IDLE_MINUTES
+                . ' e ' . KEEPASS_UNLOCK_MAX_IDLE_MINUTES . ' minutos inteiros.');
+        }
+        $record['idleMinutes'] = $minutes;
+        keepassUnlockPublishCredentials($root, $record);
+        $_SESSION[keepassUnlockSessionKey('settings')]['touched'] = time();
+    });
 }
 
 /** Publica os verificadores. A troca exige a autorização real das configurações e confirma a senha atual. */
@@ -54,8 +81,10 @@ function keepassUnlockSave(string $root, #[SensitiveParameter] array $form): voi
             'realHash' => password_hash(keepassUnlockProof($id, $real), $algorithm, $options),
             'decoyHash' => password_hash(keepassUnlockProof($id, $decoy), $algorithm, $options),
         ];
-        $directory = webAuthDirectory($root, ['configs', 'web-ui'], true);
-        webAuthPublishFile($root, $directory . DIRECTORY_SEPARATOR . KEEPASS_UNLOCK_CONFIG, json_encode($next, JSON_THROW_ON_ERROR) . "\n");
+        if (isset($previous['idleMinutes'])) {
+            $next['idleMinutes'] = $previous['idleMinutes'];
+        }
+        keepassUnlockPublishCredentials($root, $next);
         keepassUnlockClear();
     });
 }
@@ -110,16 +139,21 @@ function keepassUnlockState(string $root, string $scope = 'access'): ?array
             && ($state['boot'] ?? null) === keepassUnlockBoot()
             && is_int($state['started'] ?? null) && $state['started'] <= $now && $state['started'] > $now - KEEPASS_UNLOCK_MAX_SECONDS
             && is_int($state['touched'] ?? null) && $state['touched'] >= $state['started'] && $state['touched'] <= $now
-            && $state['touched'] > $now - KEEPASS_UNLOCK_IDLE_SECONDS
             && in_array($state['mode'] ?? null, ['real', 'decoy'], true) && keepassUnlockIdentifier($state['grant'] ?? null)
-            && ($state['account'] ?? null) === keepassUnlockRequireAdministrator($root)
-            && ($state['epoch'] ?? null) === (keepassUnlockCredentials($root)['id'] ?? '')) {
-            return [
-                'mode' => $state['mode'],
-                'grant' => $state['grant'],
-                'selected' => $selected,
-                'revision' => $revision,
-            ];
+            && ($state['account'] ?? null) === keepassUnlockRequireAdministrator($root)) {
+            $record = keepassUnlockCredentials($root);
+            $idleMinutes = $record['idleMinutes'] ?? KEEPASS_UNLOCK_DEFAULT_IDLE_MINUTES;
+            $expiresAt = min($state['touched'] + $idleMinutes * 60, $state['started'] + KEEPASS_UNLOCK_MAX_SECONDS);
+            if ($record !== null && ($state['epoch'] ?? null) === $record['id'] && $expiresAt > $now) {
+                return [
+                    'mode' => $state['mode'],
+                    'grant' => $state['grant'],
+                    'selected' => $selected,
+                    'revision' => $revision,
+                    'expiresAt' => $expiresAt,
+                    'idleMinutes' => $idleMinutes,
+                ];
+            }
         }
     } catch (RuntimeException) {
         // Registros indisponíveis invalidam a autorização local.
@@ -234,6 +268,11 @@ function keepassUnlockRequireAdministrator(string $root): string
     return $account['id'];
 }
 
+function keepassUnlockValidIdleMinutes(mixed $minutes): bool
+{
+    return is_int($minutes) && $minutes >= KEEPASS_UNLOCK_MIN_IDLE_MINUTES && $minutes <= KEEPASS_UNLOCK_MAX_IDLE_MINUTES;
+}
+
 function keepassUnlockCredentials(string $root): ?array
 {
     $directory = webAuthDirectory($root, ['configs', 'web-ui'], false);
@@ -245,7 +284,9 @@ function keepassUnlockCredentials(string $root): ?array
     if ($record === null) {
         return null;
     }
-    if (count($record) !== 4 || ($record['version'] ?? null) !== 1 || !keepassUnlockIdentifier($record['id'] ?? null)
+    $hasIdleMinutes = array_key_exists('idleMinutes', $record);
+    if (count($record) !== ($hasIdleMinutes ? 5 : 4) || ($record['version'] ?? null) !== 1 || !keepassUnlockIdentifier($record['id'] ?? null)
+        || ($hasIdleMinutes && !keepassUnlockValidIdleMinutes($record['idleMinutes']))
         || !is_string($record['realHash'] ?? null) || !is_string($record['decoyHash'] ?? null)) {
         throw new RuntimeException($invalid);
     }
@@ -255,6 +296,13 @@ function keepassUnlockCredentials(string $root): ?array
         throw new RuntimeException($invalid);
     }
     return $record;
+}
+
+/** Deve ser chamado com a trava administrativa. */
+function keepassUnlockPublishCredentials(string $root, array $record): void
+{
+    $directory = webAuthDirectory($root, ['configs', 'web-ui'], true);
+    webAuthPublishFile($root, $directory . DIRECTORY_SEPARATOR . KEEPASS_UNLOCK_CONFIG, json_encode($record, JSON_THROW_ON_ERROR) . "\n");
 }
 
 function keepassUnlockReadRecord(string $path, string $invalid): ?array

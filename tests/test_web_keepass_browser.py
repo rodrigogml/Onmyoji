@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
-from tests.test_web_keepass_http import PASSWORD, keepass_panel, post_keepass, read_keepass, unlock_keepass_settings
+from tests.test_web_keepass_http import (
+    PASSWORD, SETTINGS_DECOY, SETTINGS_PASSWORD, keepass_panel, post_keepass, read_keepass, unlock_keepass_settings,
+)
 from tests.web_admin_http import csrf_from, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -254,3 +257,137 @@ def test_keepass_catalog_and_editor_on_desktop_and_mobile(tmp_path: Path, keepas
 
     run_browser_check(tmp_path, url, cookies, KEEPASS_NAVIGATION)
     assert (root / "configs/mcp/vaults/principal.kdbx").read_bytes() == hashlib.sha256(b"fixture-keEpass").digest()
+
+
+KEEPASS_LIFECYCLE = r"""
+    const recordTraffic = '(' + (() => {
+        const originalNow = Date.now.bind(Date);
+        window.keepassOffset = 0;
+        Date.now = () => originalNow() + window.keepassOffset;
+        window.keepassTraffic = [];
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+            const action = options?.body?.get?.('action');
+            const leaving = new Headers(options?.headers).get('X-Onmyoji-KeePass-Leaving');
+            const watched = leaving || action?.startsWith('keepass-screen:');
+            const record = watched ? {action, leaving, keepalive: options.keepalive,
+                concealed: document.getElementById('portal-view')?.hidden} : null;
+            if (record) window.keepassTraffic.push(record);
+            const response = await originalFetch(url, options);
+            if (record) record.status = response.status;
+            if (action === 'keepass-settings:unlock' && window.keepassDelayUnlock) {
+                await new Promise(resolve => { window.keepassReleaseUnlock = resolve; });
+            }
+            return response;
+        };
+    }).toString() + ')()';
+    const settingsGate = '#keepass-settings-unlock-form';
+    const accessGate = '#keepass-unlock-form';
+    const portal = '#portal-view';
+    const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+    const visible = selector => 'Boolean(' + query(selector) + '?.getClientRects().length)';
+    const go = section => evaluate('(() => {' +
+        'const link = document.createElement("a"); link.href = ' + JSON.stringify('?section=' + section) + ';' +
+        'document.querySelector("main").append(link); link.click(); link.remove(); })()');
+    const requestUnlock = async (form, password) => {
+        await evaluate(query(form + ' [data-portal-secret="password"]') + '.value = ' + JSON.stringify(password));
+        await evaluate(query('button[form="' + form.slice(1) + '"][type="submit"]') + '.click()');
+    };
+    const unlock = async (form, password, target) => {
+        await requestUnlock(form, password);
+        await waitFor(visible(target), 'O desbloqueio da tela falhou.');
+    };
+    const traffic = (filter) => 'window.keepassTraffic.' + filter;
+
+    await command('Page.navigate', {url: base + '/?section=keepass'});
+    await waitFor(visible('#keepass-list') + ' && Boolean(' + query('[data-portal-section-loading]') + ')',
+        'O catálogo protegido não abriu.');
+    await evaluate(recordTraffic);
+    const firstGrant = await evaluate(query(portal) + '.dataset.keepassGrant');
+    if (!firstGrant) throw new Error('A tela autorizada não publicou seu grant.');
+
+    await command('Page.bringToFront');
+    const interact = async () => {
+        await command('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Shift', code: 'ShiftLeft',
+            windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16});
+        await command('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Shift', code: 'ShiftLeft',
+            windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16});
+    };
+    if (await evaluate(traffic("some(item => item.action === 'keepass-screen:activity')"))) {
+        throw new Error('A tela enviou atividade sem interação.');
+    }
+    await evaluate('document.addEventListener("keydown", event => window.keepassTrustedKey = event.isTrusted, {once: true}); true');
+    await interact();
+    await waitFor('window.keepassTrustedKey === true && '
+        + traffic("some(item => item.action === 'keepass-screen:activity' && item.status === 200)"),
+        'Uma interação real não atualizou a sessão.').catch(async (error) => {
+            const state = await evaluate('({hidden: document.hidden, trusted: window.keepassTrustedKey, requests: window.keepassTraffic})');
+            throw new Error(error.message + ' ' + JSON.stringify(state));
+        });
+    await interact();
+    if (await evaluate(traffic("filter(item => item.action === 'keepass-screen:activity').length")) !== 1) {
+        throw new Error('Interações sucessivas não respeitaram o intervalo.');
+    }
+
+    await go('keepass&profile=amostra');
+    await waitFor(visible('#keepass-editor'), 'A navegação interna não abriu o editor.');
+    if (await evaluate(query(portal) + '.dataset.keepassGrant') !== firstGrant
+        || await evaluate(traffic('some(item => item.leaving)'))) {
+        throw new Error('A navegação dentro das configurações revogou o grant.');
+    }
+    await go('keepass-access');
+    await waitFor(visible(accessGate), 'A ferramenta não iniciou bloqueada.');
+    if (!await evaluate(traffic('some(item => item.concealed && item.leaving === ' +
+        JSON.stringify('settings:' + firstGrant) + ')'))) {
+        throw new Error('Trocar de tela não ocultou nem revogou as configurações.');
+    }
+    await unlock(accessGate, SETTINGS_DECOY, '#keepass-open-form');
+    await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}))');
+    await waitFor(traffic("some(item => item.action === 'keepass-screen:lock' && item.keepalive"
+        + " && item.concealed && item.status === 204)"), 'O pagehide não bloqueou a tela de disfarce com keepalive.');
+    if (await evaluate(visible('#keepass-open-form'))) throw new Error('O pagehide manteve a tela protegida à vista.');
+    await evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}))');
+    await waitFor(visible(accessGate), 'A restauração manteve a tela de disfarce desbloqueada.');
+
+    await go('keepass');
+    await waitFor(visible(settingsGate), 'Sair da configuração não revogou seu grant.');
+    await unlock(settingsGate, SETTINGS_PASSWORD, '#keepass-list');
+    const before = await evaluate(traffic("filter(item => item.action === 'keepass-screen:activity').length"));
+    await evaluate('window.keepassOffset += 31 * 60 * 1000; document.dispatchEvent(new Event("visibilitychange"));');
+    await waitFor(traffic("some(item => item.action === 'keepass-screen:lock' && !item.keepalive"
+        + " && item.concealed && item.status === 204)"), 'O vencimento não ocultou e bloqueou as configurações.');
+    await waitFor(visible(settingsGate), 'O vencimento não atualizou a tela com o pedido de senha.');
+    if (await evaluate(traffic("filter(item => item.action === 'keepass-screen:activity').length")) !== before) {
+        throw new Error('A expiração simulada produziu uma atividade automática.');
+    }
+
+    const keepaliveLocks = traffic("filter(item => item.action === 'keepass-screen:lock'"
+        + " && item.keepalive && item.status === 204).length");
+    const earlierLocks = await evaluate(keepaliveLocks);
+    await evaluate('window.keepassDelayUnlock = true');
+    await requestUnlock(settingsGate, SETTINGS_PASSWORD);
+    await waitFor('typeof window.keepassReleaseUnlock === "function"', 'O teste não reteve o retorno do desbloqueio.');
+    await go('keepass-access');
+    await waitFor(visible(accessGate), 'A seção de destino não abriu.');
+    await evaluate('window.keepassReleaseUnlock()');
+    await waitFor(keepaliveLocks + ' > ' + earlierLocks, 'O grant que chegou após a saída não foi revogado.');
+    await go('keepass');
+    await waitFor(visible(settingsGate), 'O resultado atrasado desbloqueou novamente as configurações.');
+"""
+
+
+def test_keepass_lifecycle_locks_on_departure_and_expiration(tmp_path: Path, keepass_panel) -> None:
+    root, url, server = keepass_panel
+    browser, cookies = new_browser()
+    csrf = csrf_from(sign_in(browser, url, server=server))
+    unlock_keepass_settings(browser, url, csrf)
+    revision, _ = read_keepass(browser, url)
+    post_keepass(browser, url, csrf, revision, "create", name="amostra", mode="local", executable="native",
+                 roots="", password=PASSWORD, password_confirmation=PASSWORD)
+
+    script = (
+        f"const SETTINGS_PASSWORD = {json.dumps(SETTINGS_PASSWORD)};\n"
+        f"const SETTINGS_DECOY = {json.dumps(SETTINGS_DECOY)};\n"
+        + KEEPASS_LIFECYCLE
+    )
+    run_browser_check(tmp_path, url, cookies, script)

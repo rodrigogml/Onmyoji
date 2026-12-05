@@ -6,6 +6,34 @@ require_once __DIR__ . '/keepass-unlock.php';
 
 const KEEPASS_ACCESS_FAILURE = 'Falha ao acessar o KeePass. Verifique a versão da ferramenta.';
 
+function keepassScreenScope(string $section): ?string
+{
+    return match ($section) {
+        'keepass' => 'settings',
+        'keepass-access' => 'access',
+        default => null,
+    };
+}
+
+/** Confirma a autorização que originou o evento, inclusive após novo desbloqueio em outra aba. */
+function keepassScreenGrant(string $root, string $scope, mixed $token): ?array
+{
+    if (!keepassUnlockIdentifier($token)) {
+        return null;
+    }
+    $grant = keepassUnlockState($root, $scope);
+    return $grant !== null && hash_equals($grant['grant'], $token) ? $grant : null;
+}
+
+/** Revoga a tela de origem apenas quando a navegação atravessa o seu escopo. */
+function keepassScreenLeave(string $root, ?string $destination, mixed $header): void
+{
+    if (is_string($header) && preg_match('/\A(access|settings):([a-f0-9]{64})\z/', $header, $source) === 1
+        && $destination !== $source[1] && keepassScreenGrant($root, $source[1], $source[2]) !== null) {
+        keepassUnlockClear($source[1]);
+    }
+}
+
 /** Exige uma autorização real da tela de configuração antes de executar uma operação de perfil. */
 function keepassSettingsRequireReal(string $root): void
 {
