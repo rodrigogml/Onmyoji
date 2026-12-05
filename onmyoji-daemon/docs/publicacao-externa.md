@@ -372,9 +372,77 @@ prova acesso externo: consulte também `public_available` e o diagnóstico. Mini
 Apps continua local quando a publicação falha; OAuth remoto exige o caminho
 público pronto. URLs existentes e callbacks cadastrados são preservados.
 
-Uma morte inesperada do conector aciona a recuperação do serviço habilitado pelo
-Supervisor. A árvore de processos é contida para impedir conectores órfãos ou
-duas gerações simultâneas. Paradas explícitas encerram normalmente.
+### Recuperação de conectividade
+
+O Onmyōji verifica `/ready` nas métricas locais de cada conector habilitado.
+Isso cobre mudanças de rede e de IP público mesmo quando o processo continua
+vivo. Com pelo menos uma conexão pronta, o conector permanece em operação.
+Se a perda for sustentada depois da janela de reconexão nativa, o serviço
+substitui apenas o `cloudflared` afetado. O túnel integrado ao Gateway tem
+supervisão independente dos conectores do catálogo e uma janela de recuperação
+menor. O primeiro início tem uma janela maior para a tentativa nativa de
+conexão e fallback de protocolo.
+
+Falhas de partida são repetidas com espera progressiva de até 60 segundos.
+A retomada usa a identidade e a publicação existentes. Na primeira
+substituição elegível, pode reaproveitar em memória o token de execução
+do conector. A recuperação respeita a seleção do executável e a parada
+administrativa. O Supervisor continua responsável por recuperar os serviços
+que encerram com falha, com contenção da árvore de processos.
+
+Consulte `cloudflare-tunnel status` para distinguir processo ativo, resposta
+de `/ready`, conexões prontas e tempo até a próxima tentativa. Em
+`gateway status`, `publication_health` mostra se uma sondagem HTTPS com
+caminho efêmero chegou ao Gateway local e pelo hostname publicado. Essa
+sondagem também aparece em **Mini Apps**. Uma política de acesso, uma falha
+de origem ou um erro público podem impedir a confirmação HTTPS enquanto o
+`cloudflared` continua conectado. As sondagens HTTPS são diagnósticas.
+
+### Recuperação da origem em túneis cadastrados
+
+Em **Túneis**, o Daemon consulta a origem HTTP(S) e o hostname público
+separadamente. Uma recusa de conexão na origem aponta para o serviço que
+deveria escutar na porta configurada. O conector pode continuar pronto mesmo
+quando o acesso público retorna HTTP 502.
+
+No cadastro de cada túnel, **Intervalo de revalidação (minutos)** define a
+frequência de verificação de DNS, ingress, origem e HTTPS público. O padrão é
+1,5 minuto (90 segundos), inclusive para cadastros existentes sem valor
+explícito. Aceita de 0,5 a 1440 minutos, com até uma casa decimal. Alterar
+somente o intervalo preserva a publicação e o conector em execução. Falhas
+podem agendar uma tentativa mais cedo. A sondagem contínua de prontidão do
+conector continua independente desse intervalo.
+
+Para uma origem Windows já operada como serviço neste host, preencha
+**Serviço Windows da origem** com o nome interno registrado no Windows.
+O destino deve usar um IP de loopback literal. Depois de duas observações
+separadas por pelo menos 10 segundos de recusa TCP, o Daemon pode solicitar
+a partida do serviço parado com a própria conta. A próxima tentativa de
+partida respeita um intervalo de 60 segundos. O Daemon verifica novamente a
+origem e a resposta pública e informa permissões insuficientes, serviço
+ausente, desabilitado ou ativo sem escuta.
+
+O vínculo é opcional e pode ser removido no cadastro. Ausência de vínculo,
+timeout, erro HTTP ou falha de certificado geram diagnóstico. A ação de
+recuperação se limita à partida de um serviço parado, sem mudar DNS,
+ingress ou o processo do conector.
+
+### Diagnóstico dos túneis externos
+
+Em **Configurações > Cloudflare > Túneis e rotas**, use **Detalhes** em um túnel do
+inventário sem vínculo no Onmyōji. A consulta e a verificação de exclusão mostram
+o ID e o estado do túnel, as réplicas com conexões registradas, seus IPs de
+saída, versões, plataformas, horários e locais da borda. Um IP de saída pode
+ser compartilhado por vários servidores. Use o ID da réplica para localizar
+o processo correto.
+
+O diagnóstico consulta o ingress remoto, CNAMEs que apontam para o ID do
+túnel, a raiz HTTPS dos primeiros nomes com proxy e as rotas privadas.
+Resultados parciais ou indisponíveis indicam os limites da consulta,
+inclusive as permissões da credencial. Em **Detalhes**, uma falha na consulta
+das réplicas mantém visíveis os demais resultados. A exclusão exige a confirmação
+das conexões. A resposta da raiz HTTPS não mede o uso de outras rotas. Migre as
+publicações que ainda usa antes de parar a réplica. A consulta é somente leitura.
 
 ## Migração da configuração antiga
 

@@ -166,7 +166,7 @@ Todoist, Omie, BTG Empresas, EccoVox, Cloudflare, Forward Email, Notion, AWS, My
 
 ## Validação em uma instância Shikigami
 
-1. Desenvolva e valide as alterações da base no repositório Onmyōji. Publique-as no `origin` da base.
+1. Desenvolva e valide as alterações da base no repositório Onmyōji. Integre-as à `main` do Onmyōji e publique essa branch no `origin` da base. Use essa publicação como referência para distribuir a mesma versão às instâncias.
 2. Na instância de validação, confirme que `upstream` aponta para o repositório Onmyōji e incorpore `upstream/main` pela tela **Atualização do sistema** ou pelo menu **U. Atualizar Onmyōji** do setup.
 3. Confirme a versão incorporada e valide a funcionalidade na própria instância. Para mudanças na Web UI, sirva o diretório público da instância e confira se a página identifica o Shikigami esperado. [Prévia da Web UI](draft/web-ui.md#iniciar-a-prévia)
 

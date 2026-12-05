@@ -335,7 +335,7 @@ def test_windows_update_completes_merge_and_restart_in_the_same_remote_job(windo
         ["migrate", "LAYOUT_VERSION = 3"],
         ["start", "LAYOUT_VERSION = 3"],
     ]
-    assert "Você já está executando a última versão disponível." in request()
+    assert "Todos os commits do upstream estão integrados ao Shikigami." in request()
 
 
 def test_windows_update_checks_service_access_before_changing_git(windows_preview):
@@ -454,6 +454,51 @@ def test_windows_update_does_not_continue_after_checkout_changes_during_stop(win
     assert operations(read_state()) == ["stop"]
     assert "update:resume" not in UpdateForms(request()).forms
     assert read_state()["service"] == "stopped"
+
+
+@pytest.mark.parametrize("installed_version", ["2026.11.29.9", "2026.11.29.10"])
+def test_web_reports_pending_commits_without_a_newer_version(local_preview, installed_version):
+    root, _, _, web, fields, _, _, _ = local_preview
+    layout = root / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    layout.write_text(f'LAYOUT_VERSION = 2\nSETUP_VERSION = "{installed_version}"\n', encoding="utf-8")
+    git(root, "commit", "-qam", "Instala outra revisão da base")
+
+    page = web()
+
+    assert 'title="Integração do upstream pendente"' in page
+    assert "Há commits do upstream pendentes de integração." in page
+    assert "Há uma nova versão disponível" not in page
+    assert "Versão mais recente disponível" not in page
+    assert fields(page, "update:apply")["revision"]
+
+
+def test_windows_update_reports_conflicting_paths_before_touching_daemon(windows_preview):
+    root, _, _, web, fields, first, _, read_state = windows_preview
+    layout = "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    conflict = "observação & revisão.txt"
+    (root / layout).write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.10"\n', encoding="utf-8")
+    (root / conflict).write_text("conteúdo exclusivo da instância\n", encoding="utf-8")
+    git(root, "commit", "-qam", "Instala alterações da instância")
+    head = git(root, "rev-parse", "HEAD")
+    upstream = root.parent / "upstream"
+    (upstream / conflict).write_text("conteúdo exclusivo do upstream\n", encoding="utf-8")
+    git(upstream, "commit", "-qam", "Publica outra alteração da base")
+    web(fields(first, "update:refresh"))
+
+    status, reply = web(fields(web(), "update:apply"), ajax=True)
+
+    assert status == 422 and not reply["ok"]
+    message = reply["message"]["text"]
+    assert reply["message"]["kind"] == "error"
+    assert "O merge foi interrompido." in message
+    assert f"“{layout}”" in message
+    assert f"“{conflict}”" in message
+    assert "conteúdo exclusivo" not in message
+    assert "observação &amp; revisão.txt" in web()
+    assert git(root, "rev-parse", "HEAD") == head
+    assert not git(root, "status", "--porcelain")
+    assert not operations(read_state())
+    assert read_state()["service"] == "running"
 
 
 def test_windows_update_leaves_service_running_after_safe_merge_abort(windows_preview):

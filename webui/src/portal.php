@@ -42,6 +42,7 @@ function portalPublicationFragments(string $section, string $action): array
         'save_account', 'delete_account', 'save_zone', 'delete_zone', 'import_gateway' => ['cloudflare-contas', 'cloudflare-tuneis'],
         'diagnose_access' => ['cloudflare-contas'],
         'list_tunnels' => ['cloudflare-remote-tunnels'],
+        'inspect_remote_tunnel' => ['cloudflare-remote-tunnel-details'],
         'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections' => ['cloudflare-remote-delete-confirmation'],
         'delete_remote_tunnel' => ['cloudflare-remote-tunnels', 'cloudflare-remote-delete-confirmation'],
         'list_dns_records' => ['cloudflare-remote-dns'],

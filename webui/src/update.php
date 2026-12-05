@@ -289,15 +289,40 @@ function updateMergeMessage(string $message): string
 
 function updatePlanMerge(string $root, string $head, string $target): string
 {
-    $result = updateGit($root, ['merge-tree', '--write-tree', $head, $target], 20);
+    $result = updateGit($root, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', $head, $target], 20);
+    $records = explode("\0", $result['stdout']);
+    $tree = array_shift($records);
     if ($result['code'] === 1) {
-        throw new RuntimeException('A atualização teria conflitos. O merge foi interrompido.');
+        throw new RuntimeException(updateMergeConflictMessage($records));
     }
-    $tree = trim($result['stdout']);
     if ($result['code'] !== 0 || !updateObjectId($tree)) {
         throw new RuntimeException('Não foi possível simular o merge. Verifique o histórico e a versão do Git no host.');
     }
     return $tree;
+}
+
+/** Limita o tamanho do diagnóstico para manter o registro da atualização legível pela Web UI. */
+function updateMergeConflictMessage(array $records): string
+{
+    $paths = array_unique(array_filter($records, static fn (string $path): bool => $path !== ''));
+    $shown = [];
+    $bytes = 0;
+    foreach ($paths as $path) {
+        $display = '“' . updateLocalDisplayPath($path) . '”';
+        $bytes += strlen($display);
+        if ($bytes > 1600 || count($shown) === 5) {
+            break;
+        }
+        $shown[] = $display;
+    }
+    $message = 'A atualização teria conflitos. O merge foi interrompido.';
+    if ($shown !== []) {
+        $message .= ' Arquivos em conflito: ' . implode(', ', $shown) . '.';
+    }
+    if (count($shown) < count($paths)) {
+        $message .= ' Consulte o Git para ver a lista completa.';
+    }
+    return $message;
 }
 
 function updateApplyMergePlan(string $root, string $branch, string $head, string $target, string $tree, string $message,

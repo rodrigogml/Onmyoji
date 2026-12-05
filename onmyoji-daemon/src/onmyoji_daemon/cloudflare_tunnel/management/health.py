@@ -29,7 +29,8 @@ def validate_origin_address(url: str) -> None:
 
 
 def check_http(url: str, label: str, *, public: bool = False, ca_file: str = "", host_header: str = "",
-               server_name: str = "", timeout: float = 3, max_addresses: int = 3) -> dict[str, Any]:
+               server_name: str = "", timeout: float = 3, max_addresses: int = 3, path: str = "/",
+               expected_status: int | None = None) -> dict[str, Any]:
     try:
         target = urlsplit(url)
         host = target.hostname
@@ -41,21 +42,31 @@ def check_http(url: str, label: str, *, public: bool = False, ca_file: str = "",
         context = ssl.create_default_context(cafile=ca_file or None) if tls else None
         if context is not None and ca_file:
             context.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
-        for address in addresses[:max_addresses]:
+        candidates = addresses[:max_addresses]
+        refused = 0
+        for address in candidates:
             connection = HTTPConnection(host, port, timeout=timeout)
             try:
-                sock = socket.create_connection((str(address), port), timeout=timeout)
+                try:
+                    sock = socket.create_connection((str(address), port), timeout=timeout)
+                except ConnectionRefusedError:
+                    refused += 1
+                    continue
                 connection.sock = sock
                 if context is not None:
                     connection.sock = context.wrap_socket(sock, server_hostname=server_name or host)
-                connection.request("HEAD", "/", headers={"Host": host_header} if host_header else {})
+                connection.request("HEAD", path, headers={"Host": host_header} if host_header else {})
                 status = connection.getresponse().status
             except (OSError, HTTPException):
                 continue
             finally:
                 connection.close()
-            return {"state": "ok" if status < 500 else "error", "label": label,
+            success = status == expected_status if expected_status is not None else status < 500
+            return {"state": "ok" if success else "error", "label": label,
                     "detail": f"O destino respondeu HTTP {status}.", "http_status": status}
+        if refused == len(candidates) == len(addresses) and refused:
+            return {"state": "error", "label": label, "detail": "O destino recusou a conexão TCP.",
+                    "error_code": "tcp_connection_refused"}
     except TunnelError as error:
         return {"state": "error", "label": label, "detail": str(error)}
     except (OSError, ValueError):

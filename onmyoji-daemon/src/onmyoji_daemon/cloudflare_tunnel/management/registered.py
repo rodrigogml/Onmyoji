@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import logging
+from math import ceil
 from pathlib import Path
 import re
 import threading
@@ -15,14 +17,21 @@ from uuid import uuid4
 from ..client import CloudflareHTTPError, validated_ingress
 from ..configuration import TunnelDefinition, write_local_json
 from ..exception import TunnelError
-from .catalog import ALIAS, CF_ID, TUNNEL_ID, CloudflareManagementCatalog, _origin_url
+from .catalog import (
+    ALIAS, CF_ID, DEFAULT_REVALIDATION_MINUTES, TUNNEL_ID, CloudflareManagementCatalog, _origin_url,
+    revalidation_minutes,
+)
 from .connectors import Connectors, executable_status
 from .health import check_http, validate_origin_address
+from .origin_service import start_stopped_service, validate_service_binding
 from .remote import FALLBACK, change_route, confirm_configuration, confirm_dns, credential_client, dns_snapshot, route_rule, rule_matches, signature
 from .routes import RouteOperations
 
 
-RECONCILE_INTERVAL = 90
+DEFAULT_REVALIDATION_SECONDS = DEFAULT_REVALIDATION_MINUTES * 60
+ORIGIN_START_GRACE = 10
+ORIGIN_START_INTERVAL = 60
+LOG = logging.getLogger(__name__)
 REPAIR_LIFETIME = 300
 MAX_REPAIRS = 256
 OWNERSHIP_ERRORS = {"gateway_reserved", "gateway_only", "tunnel_ownership_unknown", "unsupported_remote_tunnel",
@@ -37,6 +46,11 @@ class Observation:
     error: TunnelError | None = None
     origin_url: str = ""
     public_https_state: str = "pending"
+    origin_health: dict[str, Any] | None = None
+    origin_recovery: str | None = None
+    binding: tuple[str, str] | None = None
+    refused_since: float | None = None
+    next_origin_start: float = 0
 
 
 @dataclass(frozen=True)
@@ -150,13 +164,22 @@ class RegisteredTunnels:
         return rule
 
     def _record(self, key, *, error: TunnelError | None = None, origin: str = "", public_https_state: str = "pending",
-                interval: float = RECONCILE_INTERVAL):
+                interval: float = DEFAULT_REVALIDATION_SECONDS, retry_limit: float = 300, origin_health: dict | None = None):
         with self.observation_lock:
             item = self.observed.setdefault(key, Observation())
+            previous_origin = item.origin_health
+            if origin_health and origin_health["state"] == "error" and (
+                not previous_origin or previous_origin.get("detail") != origin_health.get("detail")
+            ):
+                LOG.warning("A sondagem da origem de %s falhou (%s).", key,
+                            error.code if error else "origin_http_unhealthy")
+            elif origin_health and origin_health["state"] == "ok" and previous_origin and previous_origin["state"] == "error":
+                LOG.info("A origem HTTP(S) de %s voltou a responder.", key)
             item.failures = item.failures + 1 if error else 0
-            item.next_attempt = time.monotonic() + (min(300, 5 * 2 ** min(item.failures, 6)) if error else interval)
+            item.next_attempt = time.monotonic() + (min(interval, retry_limit, 5 * 2 ** min(item.failures, 6)) if error else interval)
             item.error = error
             item.public_https_state = public_https_state
+            item.origin_health = origin_health
             if origin:
                 item.origin_url = origin
 
@@ -165,6 +188,8 @@ class RegisteredTunnels:
         with self.observation_lock:
             item = self.observed.get(key, Observation())
             error, origin, https = item.error, item.origin_url, item.public_https_state
+            origin_health, origin_recovery = item.origin_health, item.origin_recovery
+            next_attempt = item.next_attempt
         try:
             journal = self._read(key)
         except TunnelError as failure:
@@ -187,20 +212,72 @@ class RegisteredTunnels:
         if not origin and journal and journal["publication"]:
             origin = journal["publication"]["rule"].get("service", "")
         return {"active": active, "operational_state": state, "operational_error_code": error.code if error else None,
-                "operational_error": str(error) if error else connector.get("last_error"),
-                "origin_url": origin, "delete_pending": pending_delete, "public_https_state": https}
+                "operational_error": str(error) if error else None if connector["connected"] else connector.get("last_error"),
+                "origin_url": origin, "delete_pending": pending_delete, "public_https_state": https,
+                "revalidation_interval_minutes": entry.get("revalidation_interval_minutes", DEFAULT_REVALIDATION_MINUTES),
+                "revalidation_in_seconds": ceil(max(0.0, next_attempt - time.monotonic())) if active and not pending_delete else None,
+                "origin_health": origin_health if active else None, "origin_recovery": origin_recovery if active else None}
 
-    def _public_health(self, entry, origin):
+    @staticmethod
+    def _probe_origin(entry, origin, *, timeout=3):
+        return check_http(origin["url"], "Origem HTTP(S)", ca_file=origin.get("ca_file", ""),
+                          host_header=origin.get("public_host") or entry["hostname"],
+                          server_name=origin.get("server_name", ""), timeout=timeout)
+
+    def _recover_origin(self, entry, origin: str, refused: bool, *, automatic: bool):
+        key = entry["alias"]
+        name = entry.get("origin_windows_service")
+        binding = (origin, name) if name else None
+        now = time.monotonic()
+        with self.observation_lock:
+            observation = self.observed.setdefault(key, Observation())
+            if observation.binding != binding:
+                observation.binding = binding
+                observation.refused_since = None
+                observation.next_origin_start = 0
+                observation.origin_recovery = None
+            if not refused or binding is None:
+                observation.refused_since = None
+                observation.origin_recovery = None
+                return
+            if observation.refused_since is None:
+                observation.refused_since = now
+            if (not automatic or self.stopped.is_set() or now < observation.next_origin_start
+                    or now - observation.refused_since < ORIGIN_START_GRACE):
+                return
+            observation.next_origin_start = now + ORIGIN_START_INTERVAL
+        try:
+            validate_service_binding(origin, name)
+            action = start_stopped_service(name)
+        except TunnelError:
+            action = "invalid_binding"
+        with self.observation_lock:
+            if observation.origin_recovery != action or action == "start_requested":
+                LOG.info("Recuperação da origem de %s: %s.", key, action)
+            observation.origin_recovery = action
+
+    def _public_health(self, entry, origin, *, automatic: bool, interval: float):
         key = entry["alias"]
         if not entry["enabled"]:
+            self._recover_origin(entry, "", False, automatic=False)
             self._record(key)
             return
-        if not self.connectors.status(key)["connected"]:
-            self._record(key, origin=origin, interval=10)
+        url = origin["url"]
+        local = self._probe_origin(entry, origin, timeout=2)
+        refused = local.get("error_code") == "tcp_connection_refused"
+        self._recover_origin(entry, url, refused, automatic=automatic)
+        public = (check_http("https://" + entry["hostname"], "HTTPS público", public=True, timeout=2, max_addresses=1)
+                  if self.connectors.status(key)["connected"] else {"state": "pending"})
+        if local["state"] == "error":
+            code = "origin_connection_refused" if refused else "origin_http_unhealthy"
+            message = "A origem recusou a conexão TCP." if refused else f"Falha na origem HTTP(S). {local['detail']}"
+            self._record(key, origin=url, error=TunnelError(code, message), public_https_state=public["state"],
+                         interval=interval, retry_limit=15, origin_health=local)
             return
-        result = check_http("https://" + entry["hostname"], "HTTPS público", public=True, timeout=2, max_addresses=1)
-        error = TunnelError("public_https_unhealthy", result["detail"]) if result["state"] == "error" else None
-        self._record(key, origin=origin, error=error, public_https_state=result["state"])
+        error = TunnelError("public_https_unhealthy", public["detail"]) if public["state"] == "error" else None
+        self._record(key, origin=url, error=error, public_https_state=public["state"],
+                     interval=10 if public["state"] == "pending" else interval,
+                     origin_health=local)
 
     def _owned_dns(self, client, definition, journal, publication):
         current = dns_snapshot(client.inspect_dns(definition, definition.tunnel_id))
@@ -346,10 +423,11 @@ class RegisteredTunnels:
             self._write(journal)
         entry.update(tunnel_id=definition.tunnel_id, configuration_pending=False)
 
-    def reconcile(self, key, progress=lambda _message: None, *, revision=None, dns_repair=None):
+    def reconcile(self, key, progress=lambda _message: None, *, revision=None, dns_repair=None, automatic=False):
         """Atualiza o estado remoto e agenda novamente em caso de falha."""
         with self.serial:
             origin = {}
+            interval = DEFAULT_REVALIDATION_SECONDS
             try:
                 if self.stopped.is_set():
                     raise TunnelError("service_stopping", "O serviço Cloudflare está encerrando.")
@@ -364,6 +442,7 @@ class RegisteredTunnels:
                         if journal and journal["publication"]:
                             self._withdraw(state, entry, self._identity(state, entry, journal), journal, progress)
                     else:
+                        interval = revalidation_minutes(entry) * 60
                         account = self._identity(state, entry, journal)
                         if not executable_status(self.catalog)["cloudflared_available"]:
                             raise TunnelError("executable_missing", "Selecione ou instale cloudflared para conectar o túnel.")
@@ -380,12 +459,12 @@ class RegisteredTunnels:
                             self._withdraw(state, entry, account, journal, progress)
                         self._publish(state, entry, account, journal, origin, progress, dns_repair=dns_repair)
                 self.connectors.set_registered_ready(key, entry["tunnel_id"] if entry["enabled"] else "")
-                self._public_health(entry, origin.get("url", ""))
+                self._public_health(entry, origin, automatic=automatic, interval=interval)
                 return entry
             except (TunnelError, OSError) as failure:
                 error = failure if isinstance(failure, TunnelError) else TunnelError("tunnel_reconcile_failed", "Não foi possível reconciliar o túnel Cloudflare.")
                 if error.code not in {"stale_config", "stale_repair"}:
-                    self._record(key, error=error, origin=origin.get("url", ""))
+                    self._record(key, error=error, origin=origin.get("url", ""), interval=interval)
                 if error.code in OWNERSHIP_ERRORS:
                     self.connectors.set_registered_ready(key)
                 raise error
@@ -410,6 +489,11 @@ class RegisteredTunnels:
                 if action == "update-registered-tunnel":
                     replacement = self.catalog.prepare_registered_tunnel_update(state, params)
                     if replacement == entry:
+                        return {"alias": key, "hostname": entry["hostname"], "active": entry["enabled"]}
+                    if all(entry.get(field) == replacement.get(field) for field in
+                           ("account", "zone", "hostname", "destination_type", "destination_url")):
+                        state["tunnels"][key] = replacement
+                        self._advance_monitor(key)
                         return {"alias": key, "hostname": entry["hostname"], "active": entry["enabled"]}
                     if replacement["destination_type"] == "forward":
                         self._origin(state, replacement)
@@ -573,8 +657,7 @@ class RegisteredTunnels:
                                "guidance": "Revise o destino no cadastro ou inicie o painel web HTTPS da instância."})
             else:
                 progress("sondando o endereço da origem")
-                checks.append(check_http(origin["url"], "Origem HTTP(S)", ca_file=origin.get("ca_file", ""),
-                                         host_header=origin.get("host_header", ""), server_name=origin.get("server_name", "")))
+                checks.append(self._probe_origin(entry, origin))
                 if checks[-1]["state"] == "error":
                     checks[-1]["guidance"] = "Confira a escuta, a porta e o certificado do serviço de destino."
             journal = self._read(key)
@@ -599,13 +682,13 @@ class RegisteredTunnels:
             elif not active:
                 check.update(detail="Túnel inativo.",
                              guidance="Ative o túnel na tabela para autorizar a publicação e iniciar o conector.")
-            elif not connected or connector["restart_pending"] or connector["last_error"]:
-                if connector["last_error"]:
+            elif not connected or connector["restart_pending"]:
+                if not connected and connector["last_error"]:
                     check.update(state="error", detail=connector["last_error"])
                 elif connected and connector["restart_pending"]:
                     check.update(state="pending", detail="O conector ainda usa o executável selecionado anteriormente.")
                 snapshot = self.connectors.repair_snapshot(key, entry["tunnel_id"])
-                if can_publish and snapshot is not None and all(item["state"] == "ok" for item in remote):
+                if can_publish and checks[0]["state"] == "ok" and snapshot is not None and all(item["state"] == "ok" for item in remote):
                     self._offer(check, state, entry, "restart_connector", "Reiniciar conector" if snapshot[1] else "Iniciar conector",
                                 "Reinicia somente o conector deste túnel supervisionado pela instância.", snapshot)
                 else:
@@ -727,7 +810,7 @@ class RegisteredTunnels:
                         due = self.observed.get(key, Observation()).next_attempt <= time.monotonic()
                     if due and self.serial.acquire(blocking=False):
                         try:
-                            self.reconcile(key)
+                            self.reconcile(key, automatic=True)
                         except TunnelError:
                             pass
                         finally:

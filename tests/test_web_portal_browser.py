@@ -2219,7 +2219,7 @@ UPDATE_GUIDE_CHECK = r"""
         await waitFor(`performance.timeOrigin === ${previousDocument} && document.querySelector('${systemKpi}')`,
             'A Visão geral não mostrou o indicador do sistema pela navegação AJAX.');
     };
-    const checkSystemKpi = async (state, version, daemonVersion = '2026.12.02.7') => {
+    const checkSystemKpi = async (state, version, daemonVersion = '2026.12.02.7', label = 'Atualização disponível') => {
         await waitFor(`(() => {
             const kpi = document.querySelector('${systemKpi}');
             const topbar = document.querySelector('#portal-update [data-update-indicator]');
@@ -2239,8 +2239,8 @@ UPDATE_GUIDE_CHECK = r"""
                 && getComputedStyle(visible).color === getComputedStyle(topbar).color
                 && (expected === 'current'
                     ? current.getAttribute('aria-label') === 'Sistema atualizado'
-                    : available.matches('a[href="?section=git"][title="Atualização disponível"]')
-                        && available.getAttribute('aria-label') === 'Atualização disponível. Abrir atualização do sistema');
+                    : available.matches('a[href="?section=git"]') && available.title === ${JSON.stringify(label)}
+                        && available.getAttribute('aria-label') === ${JSON.stringify(label + '. Abrir atualização do sistema')});
         })()`, 'O indicador do sistema não mostrou a versão instalada e o estado esperado: ' + state + '.');
     };
     const checkUpdateIndicator = async (kind, token, label) => {
@@ -2509,6 +2509,22 @@ UPDATE_GUIDE_CHECK = r"""
     await checkUpdateIndicator('current', '--mint', 'Instância atualizada');
     await openOverview();
     await checkSystemKpi('current', '2026.12.02.10', '2026.12.02.10');
+
+    const {execFileSync} = await import('node:child_process');
+    await writeFile('upstream/onmyoji-daemon/src/onmyoji_daemon/state_layout.py',
+        'LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.8"\n', 'utf8');
+    execFileSync('git', ['-c', 'user.name=Teste', '-c', 'user.email=teste@example.invalid',
+        'commit', '-qam', 'Publica revisão com versão menor'], {cwd: 'upstream'});
+    execFileSync('git', ['fetch', '--quiet', 'upstream'], {cwd: 'instance'});
+
+    await command('Page.navigate', {url: base + '/?section=visao-geral'});
+    const pendingLabel = 'Integração do upstream pendente';
+    await checkSystemKpi('available', '2026.12.02.10', '2026.12.02.10', pendingLabel);
+    await evaluate(`document.querySelector('${systemKpi} [data-system-update=available]').click()`);
+    await waitFor("document.querySelector('#update-guide-trigger:enabled')",
+        'O alerta de integração do KPI não abriu a atualização pendente.');
+    await openOverview();
+    await checkSystemKpi('available', '2026.12.02.10', '2026.12.02.10', pendingLabel);
 """
 
 

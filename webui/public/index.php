@@ -394,13 +394,18 @@ $update = match (true) {
     default => ['status' => 'unknown', 'version' => $version, 'available' => '', 'missing' => 0, 'revision' => ''],
 };
 $update['job'] = $activeUpdateJob;
+$installedVersion = $update['version'] ?: $version;
+$upstreamVersion = $update['available'];
+$hasNewerVersion = $update['status'] === 'available' && $installedVersion !== '' && $upstreamVersion !== ''
+    && version_compare($upstreamVersion, $installedVersion, '>');
 $headerUpdate = match (true) {
     in_array($activeUpdateJob['status'] ?? null, ['queued', 'running'], true) =>
         ['label' => 'Atualização em andamento', 'kind' => 'pending'],
     isset($update['recovery']) => ['label' => 'Atualização pendente de retomada', 'kind' => 'pending'],
     default => match ($update['status']) {
         'current' => ['label' => 'Instância atualizada', 'kind' => 'current'],
-        'available' => ['label' => 'Atualização disponível', 'kind' => 'available'],
+        'available' => ['label' => $hasNewerVersion ? 'Atualização disponível' : 'Integração do upstream pendente',
+            'kind' => 'available'],
         'unknown' => isset($update['error'])
             ? ['label' => 'Consulta indisponível', 'kind' => 'error']
             : ['label' => 'Verificar atualização', 'kind' => 'pending'],
@@ -495,11 +500,7 @@ switch ($section) {
         break;
     case 'git':
         $revision = $update['revision'];
-        $updateGuide = buildUpdateGuide($update, $activeUpdateJob);
-        $installedVersion = $update['version'] ?: $version;
-        $upstreamVersion = $update['available'];
-        $hasNewerVersion = $update['status'] === 'available' && $installedVersion !== '' && $upstreamVersion !== ''
-            && version_compare($upstreamVersion, $installedVersion, '>');
+        $updateGuide = buildUpdateGuide($update, $activeUpdateJob, $hasNewerVersion);
         $summary = [
             ['label' => 'Versão instalada', 'value' => $installedVersion ?: 'Indisponível', 'icon' => 'instance'],
             [

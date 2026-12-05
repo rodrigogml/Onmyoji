@@ -117,8 +117,10 @@ $connectorAction = static function (string $action, string $alias, string $label
     $rows = array_map(static function (array $tunnel) use ($instanceName, $requiresTunnelActivationConfirmation): array {
         $registered = isset($tunnel['destination_type']);
         $active = ($tunnel['active'] ?? $tunnel['enabled'] ?? false) === true;
+        $retryIn = $tunnel['recovery']['retry_in_seconds'] ?? null;
         $legacyStatus = match (true) {
             !empty($tunnel['connected']) => 'Conectado',
+            $active && $retryIn !== null => 'Nova tentativa em ' . (int) $retryIn . ' s',
             !empty($tunnel['running']) => 'Conectando',
             empty($tunnel['tunnel_id']) => 'A criar',
             default => 'Parado',
@@ -126,10 +128,23 @@ $connectorAction = static function (string $action, string $alias, string $label
         $health = $tunnel['operational_state'] ?? (empty($tunnel['configuration_pending']) ? 'inactive' : 'pending');
         $healthLabel = match ($health) {
             'active' => 'Conectado',
-            'degraded' => 'Conexão instável',
+            'degraded' => 'Publicação degradada',
             'error' => 'Falha operacional',
             'pending' => !empty($tunnel['configuration_pending']) ? 'Aguardando validação' : 'Aguardando conexão',
             default => !empty($tunnel['configuration_pending']) ? 'Aguardando validação' : 'Conector parado',
+        };
+        if ($active && $retryIn !== null && empty($tunnel['connected'])) {
+            $healthLabel .= ' · Nova tentativa em ' . (int) $retryIn . ' s';
+        }
+        $originRecovery = match ($tunnel['origin_recovery'] ?? '') {
+            'start_requested', 'pending' => 'Aguardando a partida do serviço de origem.',
+            'running' => 'O serviço de origem está ativo, mas a porta recusa conexões.',
+            'access_denied' => 'A conta do daemon não tem permissão no serviço de origem.',
+            'disabled' => 'O serviço de origem está desabilitado no Windows.',
+            'missing' => 'O serviço de origem não foi encontrado no Windows.',
+            'unsupported' => 'O runtime não tem acesso ao gerenciador de serviços Windows.',
+            'failed', 'invalid_binding' => 'Não foi possível iniciar o serviço de origem.',
+            default => '',
         };
         $reference = match ($tunnel['destination_type'] ?? '') {
             'instance' => ($tunnel['origin_url'] ?? '') ?: $instanceName,
@@ -149,7 +164,7 @@ $connectorAction = static function (string $action, string $alias, string $label
             'health_label' => $registered
                 ? (!empty($tunnel['delete_pending']) ? 'Exclusão pendente' : $healthLabel)
                 : $legacyStatus . (!empty($tunnel['restart_pending']) ? ' · Reinício pendente' : ''),
-            'health_error' => $tunnel['operational_error'] ?? '',
+            'health_error' => implode(' ', array_filter([$tunnel['operational_error'] ?? '', $originRecovery])),
         ];
     }, $catalogTunnels);
     $disabled = $catalogRevision === '' ? ' disabled' : '';
@@ -289,6 +304,18 @@ $connectorAction = static function (string $action, string $alias, string $label
                 <span>URL de destino</span>
                 <input type="url" name="destination_url" maxlength="1024" value="<?= $escape($record['destination_url'] ?? '') ?>"
                        placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"<?= $forwards ? ' required' : ' disabled' ?>>
+            </label>
+            <label class="form-field cloudflare-field cloudflare-field-wide" data-cloudflare-origin-service<?= $forwards ? '' : ' hidden' ?>>
+                <span>Serviço Windows da origem (opcional)</span>
+                <input type="text" name="origin_windows_service" maxlength="128" value="<?= $escape($record['origin_windows_service'] ?? '') ?>"
+                       autocomplete="off" spellcheck="false"<?= $forwards ? '' : ' disabled' ?>>
+                <small>Use o nome interno do serviço. Em um destino de loopback, o daemon pode iniciá-lo se estiver parado.</small>
+            </label>
+            <label class="form-field cloudflare-field cloudflare-field-wide">
+                <span>Intervalo de revalidação (minutos)</span>
+                <input type="number" name="revalidation_interval_minutes" min="0.5" max="1440" step="0.1" required
+                       value="<?= $escape((string) ($record['revalidation_interval_minutes'] ?? 1.5)) ?>">
+                <small>Define a frequência de verificação de DNS, ingress, origem e HTTPS público.</small>
             </label>
         </form>
     </div>

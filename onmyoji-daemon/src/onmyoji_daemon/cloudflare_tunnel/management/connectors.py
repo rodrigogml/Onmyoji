@@ -2,18 +2,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 import os
 from pathlib import Path
+import subprocess
 import threading
 import time
 from typing import Any
 
 from ...mcp.credentials import KeePassCredentialResolver
+from ..connector_recovery import ConnectorRecovery
 from ..exception import TunnelError
 from ..installer import managed_cloudflared_removal_lock, runtime_cloudflared_path
 from ..process import TunnelProcess
 from .catalog import CloudflareManagementCatalog
 from .remote import credential_client
+
+
+logger = logging.getLogger(__name__)
 
 
 def executable_status(catalog: CloudflareManagementCatalog) -> dict[str, Any]:
@@ -29,9 +35,14 @@ def executable_status(catalog: CloudflareManagementCatalog) -> dict[str, Any]:
 class Connector:
     process: TunnelProcess | None = None
     launching: bool = False
-    retries: int = 0
-    next_attempt: float = 0
+    removing: bool = False
+    replace_unready: bool = False
+    recovery: ConnectorRecovery = field(default_factory=ConnectorRecovery)
+    lifecycle: threading.Lock = field(default_factory=threading.Lock, repr=False)
     executable: str = ""
+    token: str = field(default="", repr=False)
+    token_identity: tuple[str, ...] = field(default=(), repr=False)
+    token_reused: bool = False
     observed: dict[str, Any] = field(default_factory=dict)
 
 
@@ -52,15 +63,33 @@ class Connectors:
         with self.lock:
             item = self.workers.get(tunnel)
             return {"running": False, "connected": False, "pid": None, "last_error": None,
-                    "executable": "", "restart_pending": False,
+                    "executable": "", "restart_pending": False, "launching": bool(item and item.launching),
+                    "recovery": item.recovery.status(time.monotonic()) if item is not None else None,
                     **(item.observed if item is not None else {})}
 
     def stop(self, tunnel: str) -> None:
         with self.lock:
             item = self.workers.get(tunnel)
-            if item and item.process is not None:
-                item.process.stop()
-            self.workers.pop(tunnel, None)
+            if item is None:
+                return
+            item.removing = True
+        self._remove(tunnel, item)
+
+    def _remove(self, tunnel: str, item: Connector) -> None:
+        with item.lifecycle:
+            with self.lock:
+                if self.workers.get(tunnel) is not item:
+                    return
+                process = item.process
+            try:
+                if process is not None:
+                    process.stop()
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                with self.lock:
+                    item.removing = False
+                raise
+            with self.lock:
+                self.workers.pop(tunnel)
 
     def release_executable(self, executable: Path) -> None:
         """Libera um executável em troca sem alterar as definições do catálogo.
@@ -69,9 +98,14 @@ class Connectors:
         reconciliação retoma os conectores habilitados após a liberação.
         """
         with self.lock:
-            for tunnel, item in list(self.workers.items()):
-                if item.executable and Path(item.executable) == executable:
-                    self.stop(tunnel)
+            selected = [(tunnel, item) for tunnel, item in self.workers.items()
+                        if item.executable and Path(item.executable) == executable]
+        for tunnel, item in selected:
+            with self.lock:
+                if self.workers.get(tunnel) is not item:
+                    continue
+                item.removing = True
+            self._remove(tunnel, item)
         self.wake.set()
 
     def set_registered_ready(self, tunnel: str, identifier: str = "") -> None:
@@ -103,10 +137,11 @@ class Connectors:
                 return
             if any(previous is not live for previous, live in zip(snapshot, current, strict=True)):
                 raise TunnelError("stale_repair", "O conector mudou depois do diagnóstico. Execute o diagnóstico novamente.")
-            _item, process = current
-            if process is not None:
-                process.stop()
-            self.workers.pop(tunnel, None)
+            item, _process = current
+            if item is not None:
+                item.removing = True
+        if item is not None:
+            self._remove(tunnel, item)
         self.wake.set()
 
     def _monitor(self) -> None:
@@ -120,7 +155,7 @@ class Connectors:
             if self.activated.is_set() and not self.stopped.is_set():
                 try:
                     self._reconcile()
-                except (OSError, TunnelError):
+                except (OSError, TunnelError, subprocess.SubprocessError):
                     continue
 
     def _reconcile(self) -> None:
@@ -132,11 +167,9 @@ class Connectors:
         status = executable_status(self.catalog)
         with self.lock:
             obsolete = set(self.workers) - set(desired)
-        for key in obsolete:
-            self.stop(key)
-        for key, entry in desired.items():
-            account = self.catalog.require(state, "accounts", entry["account"])
+        for key, entry in sorted(desired.items(), key=lambda pair: pair[1].get("destination_type") != "instance"):
             try:
+                account = self.catalog.require(state, "accounts", entry["account"])
                 self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
             except TunnelError as error:
                 self.stop(key)
@@ -144,30 +177,36 @@ class Connectors:
                     self.workers[key] = Connector(observed={"last_error": str(error), "error_code": error.code})
                 continue
             self._check_connector(key, entry, account, status)
+        for key in obsolete:
+            self.stop(key)
 
     def _check_connector(self, key, entry, account, binary) -> None:
         executable = binary["cloudflared_resolved"]
         with self.lock:
             item = self.workers.setdefault(key, Connector())
+            if item.launching or item.removing:
+                return
             process = item.process
         observed = process.status() if process is not None else None
         with self.lock:
-            if (self.workers.get(key) is not item or self.stopped.is_set()
+            if (self.workers.get(key) is not item or item.launching or item.removing or self.stopped.is_set()
                     or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
                 return
+            now = time.monotonic()
             if observed is not None:
                 item.observed = {**observed, "executable": item.executable,
                                  "restart_pending": bool(observed.get("running") and item.executable != executable)}
                 if observed.get("running"):
-                    if observed.get("connected"):
-                        item.retries = 0
-                    return
-                item.process = None
-                self._failed(item, "connector_exited", "O conector encerrou. Uma nova partida será tentada.")
-            if item.launching or time.monotonic() < item.next_attempt:
+                    if not self._check_transport(key, item, bool(observed.get("connected")), now):
+                        return
+                else:
+                    item.process = None
+                    item.replace_unready = False
+                    self._failed(key, item, "connector_exited", "O conector encerrou. Uma nova partida será tentada.", now)
+            if not item.recovery.due(now):
                 return
             if not binary["cloudflared_available"]:
-                self._failed(item, "executable_missing", "Configure um executável cloudflared válido.")
+                self._failed(key, item, "executable_missing", "Configure um executável cloudflared válido.", now)
                 return
             item.launching = True
             starter = threading.Thread(target=self._launch, args=(key, item, entry, account, executable),
@@ -175,41 +214,105 @@ class Connectors:
             starter.start()
 
     @staticmethod
-    def _failed(item: Connector, code: str, message: str) -> None:
-        item.observed = {"running": False, "connected": False, "pid": None, "last_error": message, "error_code": code}
-        item.retries += 1
-        item.next_attempt = time.monotonic() + min(60, 2 ** min(item.retries, 6))
+    def _check_transport(key: str, item: Connector, connected: bool, now: float) -> bool:
+        recovering = item.recovery.unready_since is not None and item.recovery.failed_attempts > 0
+        replace = item.recovery.observe(connected, now)
+        if connected:
+            if recovering:
+                logger.info("Conector Cloudflare %s recuperou a prontidão.", key)
+            item.replace_unready = False
+            item.token_reused = False
+            return False
+        if replace and not item.replace_unready:
+            item.replace_unready = True
+            item.recovery.failed(now)
+            logger.warning("Conector Cloudflare %s perdeu a prontidão; nova partida agendada.", key)
+        if item.replace_unready:
+            item.observed.update(error_code="connector_unready", last_error="O conector perdeu a prontidão. Uma nova partida será tentada.")
+        return replace and item.recovery.due(now)
+
+    @staticmethod
+    def _failed(key: str, item: Connector, code: str, message: str, now: float) -> None:
+        if item.process is None:
+            item.observed = {}
+        item.observed.update(last_error=message, error_code=code)
+        item.recovery.failed(now)
+        logger.warning("Conector Cloudflare %s aguarda nova tentativa (%s).", key, code)
+
+    @staticmethod
+    def _identity(entry, account) -> tuple[str, ...]:
+        return (entry["tunnel_id"], account["account_id"], account.get("credential_profile", ""),
+                account.get("credential_entry_path", ""))
+
+    def _current(self, key, item, identity) -> bool:
+        """Revalida a identidade e a intenção persistida com o lock dos conectores adquirido."""
+        if self.stopped.is_set() or self.workers.get(key) is not item or item.removing:
+            return False
+        state = self.catalog.read()
+        entry = state["tunnels"].get(key, {})
+        if (not entry.get("enabled") or entry.get("configuration_pending") or not entry.get("tunnel_id")
+                or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
+            return False
+        account = self.catalog.require(state, "accounts", entry["account"])
+        return self._identity(entry, account) == identity
 
     def _launch(self, key, item, entry, account, executable) -> None:
-        process = None
+        identity = self._identity(entry, account)
         try:
-            client = credential_client(self.credentials, account)
-            token = client.tunnel_token(account["account_id"], entry["tunnel_id"])
             with self.lock:
-                if (self.stopped.is_set() or self.workers.get(key) is not item
-                        or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
+                if not self._current(key, item, identity):
                     return
-                self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
-                with managed_cloudflared_removal_lock(self.catalog.root):
+                previous = item.process
+                token = item.token if item.token_identity == identity and not item.token_reused else ""
+            reused = bool(token)
+            if not reused:
+                client = credential_client(self.credentials, account)
+                token = client.tunnel_token(account["account_id"], entry["tunnel_id"])
+            with managed_cloudflared_removal_lock(self.catalog.root), item.lifecycle:
+                observed = previous.status() if previous is not None else {}
+                with self.lock:
+                    if not self._current(key, item, identity):
+                        return
+                    if observed.get("connected"):
+                        item.observed = {**observed, "executable": item.executable, "restart_pending": item.executable != executable}
+                        self._check_transport(key, item, True, time.monotonic())
+                        return
+                    self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
                     if executable_status(self.catalog)["cloudflared_resolved"] != executable:
                         raise TunnelError("executable_changed", "A seleção do cloudflared mudou durante a partida do conector.")
                     process = TunnelProcess(executable, token)
+                if previous is not None:
+                    logger.info("Substituindo o conector Cloudflare %s após perda sustentada da prontidão.", key)
+                    previous.stop()
+                with self.lock:
+                    item.process = None
+                    if not self._current(key, item, identity):
+                        return
+                    if reused:
+                        item.token_reused = True
+                    item.process, item.executable = process, executable
+                try:
                     process.start()
-                    item.process = process
-                    item.executable = executable
+                except Exception:
+                    process.stop()
+                    with self.lock:
+                        item.process = None
+                    raise
+                with self.lock:
+                    item.token, item.token_identity, item.token_reused = token, identity, reused
+                    item.replace_unready = False
+                    item.recovery.started(time.monotonic())
                     item.observed = {"running": True, "connected": False, "last_error": None, "executable": executable}
         except Exception as error:
-            if process is not None:
-                try:
-                    process.stop()
-                except (OSError, RuntimeError):
-                    pass
             with self.lock:
-                self._failed(item, error.code if isinstance(error, TunnelError) else "executable_failed",
-                             str(error) if isinstance(error, TunnelError) else "Não foi possível iniciar o conector local.")
+                if self.workers.get(key) is item and not item.removing:
+                    self._failed(key, item, error.code if isinstance(error, TunnelError) else "executable_failed",
+                                 str(error) if isinstance(error, TunnelError) else "Não foi possível iniciar o conector local.",
+                                 time.monotonic())
         finally:
             with self.lock:
                 item.launching = False
+            self.wake.set()
 
     def close(self) -> None:
         self.stopped.set()

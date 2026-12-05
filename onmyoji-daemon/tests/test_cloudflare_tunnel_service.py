@@ -17,6 +17,7 @@ from unittest.mock import Mock
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import TunnelError, TunnelService
+from onmyoji_daemon.cloudflare_tunnel.connector_recovery import ConnectorRecovery
 from onmyoji_daemon.cloudflare_tunnel.installer import managed_cloudflared_removal_lock
 from onmyoji_daemon.cloudflare_tunnel.service import active_binary_revision
 from onmyoji_daemon.gateway.component.tls import server_context
@@ -82,6 +83,14 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.service.TunnelProcess", FakeProcess)
     yield result, resolver, client, ca
     result.close()
+
+
+@pytest.fixture
+def controlled_service(request, monkeypatch):
+    monkeypatch.setattr(TunnelService, "_monitor", lambda self: None)
+    service = request.getfixturevalue("service")
+    service[0].recovery = ConnectorRecovery(grace_seconds=2)
+    return service
 
 
 def confirm_existing_origin(service, ca):
@@ -523,15 +532,131 @@ def test_async_configure_preserves_identity_and_returns_operation(service):
     assert settings["tunnel_id"] == "existing" and settings["credential_entry_path"] == "APIs/Outra"
 
 
-def test_credential_error_does_not_expose_provider_details(service):
-    tunnel, resolver, client, ca = service
+def test_credential_error_retries_without_exposing_provider_details(controlled_service):
+    tunnel, resolver, client, ca = controlled_service
     confirm_existing_origin(tunnel, ca)
     resolver.resolve.side_effect = CredentialError("private", "password=api-private")
     result = wait_operation(tunnel, activate(tunnel, ca))
     assert result["state"] == "failed"
     assert result["error_code"] == "credential_unavailable"
     assert "api-private" not in str(result)
-    assert tunnel.failed.is_set() and tunnel.stopped.is_set()
+    assert not tunnel.failed.is_set() and not tunnel.stopped.is_set()
+    assert tunnel.status()["recovery"]["retry_in_seconds"] > 0
+
+    resolver.resolve.side_effect = None
+    tunnel._monitor_once(time.monotonic() + 3)
+    assert tunnel.status()["connected"] is True
+    client.tunnel_token.assert_called_once_with("account", "existing")
+
+
+def test_monitor_leaves_connector_running_after_native_reconnect(controlled_service):
+    tunnel, _, client, ca = controlled_service
+    confirm_existing_origin(tunnel, ca)
+    wait_operation(tunnel, activate(tunnel, ca))
+    connector = FakeProcess.instances[0]
+    now = time.monotonic()
+    tunnel._monitor_once(now)
+    connector.connected = False
+
+    tunnel._monitor_once(now + 1)
+    tunnel._monitor_once(now + 2)
+    assert tunnel.status()["running"] and not tunnel.status()["connected"]
+
+    connector.connected = True
+    tunnel._monitor_once(now + 3)
+    assert tunnel.status()["connected"]
+    assert tunnel.status()["recovery"]["unready_seconds"] is None
+    assert connector.stops == 0
+    client.tunnel_token.assert_called_once()
+
+
+def test_monitor_fetches_new_token_when_reused_token_does_not_reconnect(controlled_service):
+    tunnel, _, client, ca = controlled_service
+    confirm_existing_origin(tunnel, ca)
+    wait_operation(tunnel, activate(tunnel, ca))
+    now = time.monotonic()
+    tunnel._monitor_once(now)
+    original = FakeProcess.instances[0]
+    original.connected = False
+    client.tunnel_token.return_value = "new-runtime-token"
+
+    tunnel._monitor_once(now + 1)
+    tunnel._monitor_once(now + 3)
+    replacement = FakeProcess.instances[1]
+    assert original.stops == 1
+    assert replacement.token == "runtime-private"
+    client.tunnel_token.assert_called_once()
+
+    replacement.connected = False
+    tunnel._monitor_once(now + 9)
+    assert replacement.stops == 1
+    assert FakeProcess.instances[2].token == "new-runtime-token"
+    assert client.tunnel_token.call_count == 2
+    assert not tunnel.failed.is_set() and not tunnel.stopped.is_set()
+    client.ensure_dns.assert_not_called()
+    client.configure_ingress.assert_not_called()
+
+
+def test_monitor_keeps_connector_that_reconnected_during_token_fetch(controlled_service):
+    tunnel, _, client, ca = controlled_service
+    confirm_existing_origin(tunnel, ca)
+    wait_operation(tunnel, activate(tunnel, ca))
+    connector = FakeProcess.instances[0]
+    connector.connected = False
+
+    def fetch_token(*_args):
+        connector.connected = True
+        return "unused-token"
+
+    client.tunnel_token.side_effect = fetch_token
+    tunnel._monitor_once(time.monotonic() + 5)
+
+    assert tunnel.status()["connected"]
+    assert len(FakeProcess.instances) == 1
+    assert connector.stops == 0
+    assert client.tunnel_token.call_count == 2
+
+
+def test_monitor_honors_activation_received_during_operation(controlled_service):
+    tunnel, _, client, ca = controlled_service
+    confirm_existing_origin(tunnel, ca)
+    release_operation = Event()
+    operation = tunnel.operations.start("inspect-publication", lambda _progress: release_operation.wait(5))
+    try:
+        activation = activate(tunnel, ca)
+        assert activation["activated"] and not activation["running"]
+        tunnel._monitor_once(time.monotonic())
+        client.tunnel_token.assert_not_called()
+    finally:
+        release_operation.set()
+
+    assert wait_operation(tunnel, operation)["state"] == "succeeded"
+    tunnel._monitor_once(time.monotonic())
+    assert tunnel.status()["connected"]
+    client.tunnel_token.assert_called_once()
+
+
+def test_connector_cannot_start_after_close_during_token_fetch(controlled_service):
+    tunnel, _, client, ca = controlled_service
+    confirm_existing_origin(tunnel, ca)
+    fetching_token, release_token = Event(), Event()
+
+    def fetch_token(*_args):
+        fetching_token.set()
+        assert release_token.wait(5)
+        return "late-token"
+
+    client.tunnel_token.side_effect = fetch_token
+    operation = activate(tunnel, ca)
+    try:
+        assert fetching_token.wait(2)
+        tunnel.close()
+    finally:
+        release_token.set()
+    tunnel.operations.worker.join(timeout=2)
+
+    assert not FakeProcess.instances
+    assert wait_operation(tunnel, operation)["state"] == "interrupted"
 
 
 def test_unexpected_connector_death_requests_supervisor_recovery(service):

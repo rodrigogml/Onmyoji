@@ -17,6 +17,7 @@ from ...instance import identity
 from ...setup_initial import InitialSetupError, initial_installation_lock
 from ..configuration import TunnelConfiguration, TunnelDefinition, write_local_json
 from ..exception import TunnelError
+from .origin_service import validate_service_binding
 
 
 GROUPS = {
@@ -38,7 +39,9 @@ DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 NUMERIC_HOST_PART = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)")
 NO_CONTROL = re.compile(r"[^\x00-\x1f\x7f]+")
 BLOCKED_ORIGIN_PORTS = {39390, 39391, 39392, 8200}
-TUNNEL_REGISTRATION_FIELDS = ("hostname_label", "zone", "destination_type", "destination_url", "revision", "confirm")
+DEFAULT_REVALIDATION_MINUTES = 1.5
+TUNNEL_REGISTRATION_FIELDS = ("hostname_label", "zone", "destination_type", "destination_url",
+                              "origin_windows_service", "revalidation_interval_minutes", "revision", "confirm")
 TUNNEL_UPDATE_FIELDS = ("alias", *TUNNEL_REGISTRATION_FIELDS)
 
 
@@ -56,6 +59,14 @@ def alias(values: dict[str, Any], key: str) -> str:
     value = field(values, key, 64).lower()
     if not ALIAS.fullmatch(value):
         raise TunnelError("invalid_alias", f"Informe um alias válido para {key}.")
+    return value
+
+
+def revalidation_minutes(values: dict[str, Any]) -> int | float:
+    """Valida a periodicidade de 0,5 a 1440 minutos, com uma casa decimal."""
+    value = values.get("revalidation_interval_minutes", DEFAULT_REVALIDATION_MINUTES)
+    if type(value) not in (int, float) or not 0.5 <= value <= 1440 or round(value, 1) != value:
+        raise TunnelError("invalid_revalidation_interval", "Informe de 0,5 a 1440 minutos, com até uma casa decimal.")
     return value
 
 
@@ -393,6 +404,10 @@ class CloudflareManagementCatalog:
         entry = {**previous, **definition}
         if definition["destination_type"] == "instance":
             entry.pop("destination_url", None)
+        if "origin_windows_service" not in definition and (
+            "origin_windows_service" in params or previous.get("destination_url") != definition.get("destination_url")
+        ):
+            entry.pop("origin_windows_service", None)
         return entry
 
     def _registered_tunnel_definition(self, state: dict[str, Any], params: dict[str, Any], *,
@@ -405,6 +420,7 @@ class CloudflareManagementCatalog:
         if destination not in ("instance", "forward"):
             raise TunnelError("invalid_destination_type", "Escolha a instância ou o redirecionamento como destino do túnel.")
         target = field(params, "destination_url", 2048, optional=True)
+        service = field(params, "origin_windows_service", 128, optional=True)
         if destination == "forward":
             target = _forward_destination(target)
         elif target:
@@ -425,6 +441,11 @@ class CloudflareManagementCatalog:
         entry = {"account": account_key, "zone": zone_key, "hostname": hostname, "destination_type": destination}
         if target:
             entry["destination_url"] = target
+        if service:
+            validate_service_binding(target, service)
+            entry["origin_windows_service"] = service
+        if "revalidation_interval_minutes" in params:
+            entry["revalidation_interval_minutes"] = revalidation_minutes(params)
         return entry
 
     def _new_tunnel_key(self, state: dict[str, Any], hostname: str, zone: str, account: str, account_id: str) -> str:

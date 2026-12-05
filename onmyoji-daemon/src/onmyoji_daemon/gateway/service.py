@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+import logging
 import os
+import secrets
 import ssl
 import threading
 import tomllib
@@ -18,8 +21,13 @@ from .component.publication_test import PublicationTest
 from .component.tls import ensure_material, server_context
 from .exception import GatewayError
 from .repository import ListenerRegistry
+from ..cloudflare_tunnel.management.health import check_http
 from ..config_publication import write_instance_text
 from ..state_layout import gateway_tls_path
+
+
+_LOG = logging.getLogger(__name__)
+_HEALTH_PATH = "/internal/publication-health/"
 
 
 class PublicGateway:
@@ -52,6 +60,9 @@ class PublicGateway:
         self.last_error: str | None = None
         self.proxy = HttpProxy(self.registry, self._origin, lambda: f"localhost:{self.http_port}", route_policy=self._authorize_publication)
         self.publication_test = PublicationTest()
+        self.publication_health: dict[str, Any] = {}
+        self.health_path: str | None = None
+        self.health_stop = threading.Event()
 
     def _configuration(self) -> dict:
         try:
@@ -118,6 +129,8 @@ class PublicGateway:
         with self.context_lock:
             if origin != self.public_origin:
                 self.publication_test.close()
+                self.publication_health = {}
+                self.health_path = None
             self.public_origin = origin
             self.tunnel = {key: value for key, value in tunnel.items() if key in fields and isinstance(value, (str, bool, int, type(None)))}
         return self.status()
@@ -126,7 +139,38 @@ class PublicGateway:
         ca_file = self.tls_dir / "ca.pem"
         listeners = self.registry.list()
         with self.context_lock:
-            return {"service": "gateway", "ready": self.ready, "http_url": f"https://localhost:{self.http_port}", "http_port": self.http_port, "ca_file": str(ca_file), "public_origin": self.public_origin, "tunnel": dict(self.tunnel), "listeners": listeners, "publications": listeners, "last_error": self.last_error}
+            return {"service": "gateway", "ready": self.ready, "http_url": f"https://localhost:{self.http_port}", "http_port": self.http_port, "ca_file": str(ca_file), "public_origin": self.public_origin, "tunnel": dict(self.tunnel), "listeners": listeners, "publications": listeners, "last_error": self.last_error,
+                    "publication_health": dict(self.publication_health)}
+
+    def _probe_publication(self) -> None:
+        with self.context_lock:
+            origin = self.public_origin
+            if not self.ready or not origin or not self.tunnel.get("provisioned"):
+                self.publication_health = {}
+                return
+            path = _HEALTH_PATH + secrets.token_urlsafe(24)
+            self.health_path = path
+        local = check_http(f"https://localhost:{self.http_port}", "Gateway local",
+                           ca_file=str(self.tls_dir / "ca.pem"), path=path, expected_status=204,
+                           timeout=2)
+        public = check_http(origin, "Rota pública do Gateway", public=True, path=path, expected_status=204,
+                            timeout=2, max_addresses=2) if local["state"] == "ok" else None
+        with self.context_lock:
+            if self.health_path != path:
+                return
+            self.health_path = None
+            if self.publication_health.get("origin") != local or self.publication_health.get("public") != public:
+                _LOG.info("Saúde da publicação HTTPS do Gateway. Origem HTTP=%s, rota pública HTTP=%s.",
+                          local.get("http_status"), public.get("http_status") if public else None)
+            self.publication_health = {
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "origin": local,
+                "public": public,
+            }
+
+    def _monitor_publication(self, stopped: threading.Event) -> None:
+        while not stopped.wait(15):
+            self._probe_publication()
 
     def _validate_ca_files(self, listeners: Any) -> None:
         if not isinstance(listeners, list):
@@ -190,6 +234,12 @@ class PublicGateway:
             if request.raw_path.startswith(PublicationTest.PATH_PREFIX):
                 self._authorize_publication(request, None)
                 return await self.publication_test.handle(request)
+            if request.raw_path.startswith(_HEALTH_PATH):
+                self._authorize_publication(request, None)
+                with self.context_lock:
+                    if request.method in {"GET", "HEAD"} and request.raw_path == self.health_path:
+                        return web.Response(status=204, headers={"Cache-Control": "no-store"})
+                raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
             return await self.proxy.handle(request)
         app.router.add_route("*", "/{tail:.*}", handle)
         ensure_material(self.tls_dir)
@@ -234,11 +284,17 @@ class PublicGateway:
         self.http_thread.start()
         if not started.wait(10) or not self.ready:
             raise GatewayError("http_start_failed", self.last_error or "O listener HTTPS não iniciou.")
+        self.health_stop = threading.Event()
+        threading.Thread(target=self._monitor_publication, args=(self.health_stop,),
+                         name="onmyoji-publication-health", daemon=True).start()
 
     def stop_http(self) -> None:
         with self.context_lock:
             self.ready = False
             self.publication_test.close()
+            self.health_stop.set()
+            self.health_path = None
+            self.publication_health = {}
         if self.http_loop and self.http_loop.is_running():
             if self.http_runner:
                 asyncio.run_coroutine_threadsafe(self.http_runner.cleanup(), self.http_loop).result(10)

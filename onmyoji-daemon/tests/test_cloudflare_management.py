@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -11,6 +13,7 @@ import pytest
 from onmyoji_daemon.cloudflare_tunnel.client import CloudflareHTTPError
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.installer import managed_cloudflared_removal_lock
+from onmyoji_daemon.cloudflare_tunnel.management import registered
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog, cloudflare_keepass_entry_path
 from onmyoji_daemon.cloudflare_tunnel.management.remote import ManagementCloudflareClient
 from onmyoji_daemon.cloudflare_tunnel.management.service import CloudflareManagementService
@@ -42,6 +45,8 @@ class Cloudflare:
         self.connections = {}
         self.configurations = {}
         self.dns = {}
+        self.remote_zones = []
+        self.private_routes = []
         self.dns_token = "fake-dns-token"
         self.add_dns_then_timeout = False
         self.add_ingress_then_timeout = False
@@ -57,8 +62,14 @@ class Cloudflare:
         pieces = parsed.path.split("/")[1:]
         if pieces[:1] == ["user"]:
             return {"status": "active"}
+        if pieces == ["zones"]:
+            assert token == "fake-tunnel-token"
+            return deepcopy(self.remote_zones)
+        if pieces[:4] == ["accounts", ACCOUNT, "teamnet", "routes"]:
+            assert token == "fake-tunnel-token"
+            return deepcopy(self.private_routes)
         if pieces[0] == "zones":
-            assert token == self.dns_token
+            assert token == self.dns_token or (token == "fake-tunnel-token" and any(z["id"] == pieces[1] for z in self.remote_zones))
             zone = pieces[1]
             if len(pieces) == 2:
                 return {"id": zone, "name": "example.com", "account": {"id": ACCOUNT}}
@@ -68,6 +79,8 @@ class Cloudflare:
                     records = [record for record in records if query["name.contains"][0].lower() in record["name"].lower()]
                 if "type" in query:
                     records = [record for record in records if record["type"] == query["type"][0]]
+                if "content.exact" in query:
+                    records = [record for record in records if record["content"].lower().rstrip(".") == query["content.exact"][0]]
                 if query.get("order") == ["name"]:
                     records.sort(key=lambda record: record["name"])
                 if "page" in query:
@@ -124,7 +137,7 @@ class Cloudflare:
             self.configurations[identifier] = deepcopy(body["config"])
             if self.add_ingress_then_timeout and len(body["config"]["ingress"]) > 1:
                 raise TunnelError("cloudflare_unavailable", "Cloudflare não informou o resultado da mudança de ingress.")
-        return {"config": deepcopy(self.configurations[identifier])}
+        return {"config": deepcopy(self.configurations.get(identifier, {"ingress": []}))}
 
 
 @pytest.fixture
@@ -333,11 +346,16 @@ def test_prepare_remote_deletion_checks_current_connections_without_a_prior_list
     assert target["status"] == status
     assert target["name"] == "externo" and len(target["delete_ticket"]) == 32
     path = f"/accounts/{ACCOUNT}/cfd_tunnel/{identifier}"
-    assert [(method, called) for _token, method, called in remote.calls] == [("GET", path), ("GET", path + "/connections")]
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+    assert [called for _token, _method, called in remote.calls if called in {path, path + "/connections"}] == [
+        path, path + "/connections",
+    ]
+    assert not any(called.startswith(f"/accounts/{ACCOUNT}/cfd_tunnel?") for _token, _method, called in remote.calls)
     selection = {key: target[key] for key in ("account", "tunnel_id", "delete_ticket")}
+    prepare_calls = len(remote.calls)
     removed = operation(service, "delete-remote-tunnel", confirm=True, **selection)
     assert removed["deleted"] and remote.dns == original_dns
-    assert [(method, called) for _token, method, called in remote.calls[2:]] == [
+    assert [(method, called) for _token, method, called in remote.calls[prepare_calls:]] == [
         ("GET", path), ("GET", path + "/connections"), ("DELETE", path),
     ]
 
@@ -382,6 +400,93 @@ def test_remote_deletion_blocker_does_not_offer_cleanup_when_active_connector_id
 
     assert target["name"] == "externo" and target["connector_count"] == 1 and target["blocked_reason"]
     assert "delete_ticket" not in target and "cleanup_ticket" not in target
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+@pytest.mark.parametrize("action", ["prepare-delete-remote-tunnel", "inspect-remote-tunnel"])
+def test_remote_tunnel_diagnosis_reports_replica_dns_ingress_and_private_routes(configured, monkeypatch, action):
+    service, remote = configured
+    identifier, client_id, other = (str(UUID(int=n)) for n in (120, 121, 122))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
+                                  "config_src": "cloudflare", "status": "healthy"}
+    remote.connections[identifier] = [{"id": client_id, "version": "2026.11.0", "arch": "linux_amd64",
+        "run_at": "2026-11-29T17:11:35.148055Z", "token": "private-token",
+        "conns": [{"origin_ip": "203.0.113.10", "colo_name": "gru13", "opened_at": "2026-12-05T15:04:00Z"},
+                  {"origin_ip": "203.0.113.10", "colo_name": "gru11", "opened_at": "2026-12-05T15:03:18Z"}]}]
+    remote.configurations[identifier] = {"ingress": [
+        {"hostname": "public.laveli.test", "service": "https://user:private-token@localhost:39390/?token=secret"},
+        {"service": "http_status:404"},
+    ]}
+    remote.remote_zones = [{"id": OTHER_ZONE, "name": "laveli.test", "account": {"id": ACCOUNT}}]
+    target = f"{identifier}.cfargotunnel.com"
+    remote.dns["public.laveli.test"] = {"name": "public.laveli.test", "type": "CNAME", "content": target, "proxied": True}
+    remote.dns["other.laveli.test"] = {"name": "other.laveli.test", "type": "CNAME", "content": f"{other}.cfargotunnel.com"}
+    remote.private_routes = [{"network": "10.200.0.0/24", "tunnel_id": identifier}, {"network": "10.201.0.0/24", "tunnel_id": other}]
+    probe = Mock(return_value={"http_status": 404})
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.inventory_diagnostics.check_http", probe)
+
+    result = operation(service, action, account="empresa", tunnel_id=identifier)
+    report = result["diagnostics"]
+    assert result["status"] == "healthy" and "delete_ticket" not in result
+    assert ("cleanup_ticket" in result) == (action == "prepare-delete-remote-tunnel")
+    assert bool(service.tunnel_delete_tickets) == (action == "prepare-delete-remote-tunnel")
+    assert report["connection_count"] == 2 and result["connector_count"] == 1
+    [replica] = report["replicas"]
+    assert replica["id"] == client_id and replica["architecture"] == "linux_amd64" and replica["version"] == "2026.11.0"
+    assert replica["origin_ips"] == ["203.0.113.10"] and replica["colos"] == ["gru11", "gru13"]
+    assert replica["first_connection_at"] == "2026-12-05T15:03:18+00:00"
+    assert report["ingress"]["rules"][0]["origin"] == "https://localhost:39390"
+    assert report["dns"]["records"] == [{"hostname": "public.laveli.test", "target": target, "proxied": True, "https_status": 404}]
+    probe.assert_called_once_with("https://public.laveli.test", "HTTPS público", public=True, timeout=2, max_addresses=1)
+    assert report["private_routes"] == {"state": "ok", "networks": ["10.200.0.0/24"]}
+    assert "private-token" not in repr(result) and "token=secret" not in repr(result)
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+def test_inspect_remote_tunnel_does_not_offer_details_for_a_locally_managed_tunnel(configured):
+    service, remote = configured
+    identifier = str(UUID(int=124))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
+    _save(service.catalog, "tunnel", alias="externo", account="empresa", name="externo", tunnel_id=identifier)
+    result = operation(service, "inspect-remote-tunnel", account="empresa", tunnel_id=identifier, expected="failed")
+    assert result["error_code"] == "tunnel_in_use"
+    assert not service.tunnel_delete_tickets
+    assert [method for _token, method, _path in remote.calls] == ["GET"]
+
+
+def test_inspect_remote_tunnel_reports_other_evidence_when_replicas_are_unavailable(configured):
+    service, remote = configured
+    identifier = str(UUID(int=125))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
+    remote.connections[identifier] = [{"id": "conector-sem-inventario"}]
+
+    result = operation(service, "inspect-remote-tunnel", account="empresa", tunnel_id=identifier)
+
+    assert result["connector_count"] is None
+    report = result["diagnostics"]
+    assert report["connection_count"] is None and report["replicas"] == []
+    assert report["private_routes"] == {"state": "ok", "networks": []}
+    assert not service.tunnel_delete_tickets
+
+
+def test_remote_deletion_marks_optional_evidence_unavailable_when_access_is_denied(configured, monkeypatch):
+    service, remote = configured
+    identifier = str(UUID(int=123))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
+                                  "config_src": "cloudflare"}
+    read = remote.request
+
+    def request(token, method, path, **kwargs):
+        if "/teamnet/routes?" in path or path.startswith("/zones") or path.endswith("/configurations"):
+            raise TunnelError("cloudflare_forbidden", "Escopo de leitura insuficiente.")
+        return read(token, method, path, **kwargs)
+
+    monkeypatch.setattr(remote, "request", request)
+    result = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier)
+    assert result["delete_ticket"]
+    assert result["diagnostics"]["connection_count"] == 0
+    for section in ("ingress", "dns", "private_routes"):
+        assert result["diagnostics"][section]["state"] == "unavailable"
     assert all(method == "GET" for _token, method, _path in remote.calls)
 
 
@@ -496,9 +601,10 @@ def test_local_registration_cannot_provision_a_tunnel_or_claim_its_hostname_via_
     assert not remote.calls and not service.connectors.workers
 
 
-def registered_forward(service, label="registro", url="http://127.0.0.1:3000"):
+def registered_forward(service, label="registro", url="http://127.0.0.1:3000", **options):
     return service.catalog.register_tunnel({"hostname_label": label, "zone": "main", "destination_type": "forward",
-                                            "destination_url": url, "revision": service.catalog.read()["revision"], "confirm": True})
+                                            "destination_url": url, "revision": service.catalog.read()["revision"], "confirm": True,
+                                            **options})
 
 
 def change_registered(service, action, tunnel, **params):
@@ -524,6 +630,52 @@ def retry_registered(service, key):
     service.registered.wake.set()
 
 
+@pytest.mark.parametrize("interval", [None, True, "2", 0, 0.4, 2.55, 1441, float("nan")])
+def test_registered_tunnel_rejects_invalid_revalidation_intervals(configured, interval):
+    service, remote = configured
+    with pytest.raises(TunnelError) as failure:
+        registered_forward(service, revalidation_interval_minutes=interval)
+    assert failure.value.code == "invalid_revalidation_interval"
+    assert not remote.calls
+
+
+def test_registered_tunnels_schedule_independent_revalidations(available_connector, monkeypatch):
+    service, remote, process = available_connector
+    old = registered_forward(service, label="padrao")
+    custom = registered_forward(service, label="personalizado", revalidation_interval_minutes=2.5)
+    old_key, custom_key = old["alias"], custom["alias"]
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(registered, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(service.connectors, "status", lambda _key: {"connected": True})
+    for tunnel in (old, custom):
+        change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+
+    state = service.catalog.read()["tunnels"]
+    assert "revalidation_interval_minutes" not in state[old_key]
+    baseline = {item["alias"]: item for item in service.status()["tunnels"]}
+    assert baseline[old_key]["revalidation_interval_minutes"] == 1.5
+    assert baseline[old_key]["revalidation_in_seconds"] == 90
+    assert baseline[custom_key]["revalidation_in_seconds"] == 150
+    before = [call for call in remote.calls if call[1] != "GET"]
+    process.stop.reset_mock()
+
+    change_registered(service, "update-registered-tunnel", custom, hostname_label="personalizado", zone="main",
+                      destination_type="forward", destination_url="http://127.0.0.1:3000", revalidation_interval_minutes=4)
+    assert 0 <= service.registered.observed[custom_key].next_attempt - clock.now <= 5
+    assert service.registered.observed[old_key].next_attempt == 1090
+    clock.now = 1005
+    service.registered.reconcile(custom_key, automatic=True)
+    assert service.registered.observed[custom_key].next_attempt == 1245
+    assert service.catalog.read()["tunnels"][custom_key]["revalidation_interval_minutes"] == 4
+    clock.now = 1090
+    service.connectors.activated.set()
+    service.registered.wake.set()
+    wait_until(lambda: service.registered.observed[old_key].next_attempt == 1180)
+    assert service.registered.observed[custom_key].next_attempt == 1245
+    assert [call for call in remote.calls if call[1] != "GET"] == before
+    process.stop.assert_not_called()
+
+
 def test_registered_tunnel_reconciles_its_dns_ingress_and_connector(available_connector, monkeypatch):
     service, remote, process = available_connector
     tunnel = registered_forward(service)
@@ -544,10 +696,12 @@ def test_registered_tunnel_reconciles_its_dns_ingress_and_connector(available_co
     observed = next(item for item in service.status()["tunnels"] if item["alias"] == key)
     assert observed["active"] and observed["operational_state"] == "active" and observed["origin_url"] == published["service"]
 
-    unhealthy = Mock(return_value={"state": "error", "detail": "O destino respondeu HTTP 502.", "http_status": 502})
+    unhealthy = Mock(side_effect=lambda _url, label, **options:
+                     {"state": "error", "detail": "O destino respondeu HTTP 502.", "http_status": 502}
+                     if options.get("public") else {"state": "ok", "label": label, "detail": "Origem disponível."})
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", unhealthy)
     service.registered.reconcile(key)
-    unhealthy.assert_called_once_with(f"https://{hostname}", "HTTPS público", public=True, timeout=2, max_addresses=1)
+    unhealthy.assert_any_call(f"https://{hostname}", "HTTPS público", public=True, timeout=2, max_addresses=1)
     observed = next(item for item in service.status()["tunnels"] if item["alias"] == key)
     assert observed["connected"] and observed["operational_state"] == "degraded"
     assert observed["operational_error_code"] == "public_https_unhealthy"
@@ -557,6 +711,75 @@ def test_registered_tunnel_reconciles_its_dns_ingress_and_connector(available_co
     process.stop.assert_called_once()
     assert hostname not in remote.dns and remote.configurations[identifier]["ingress"] == [fallback]
     assert not remote.tunnels[identifier].get("deleted_at")
+
+
+def test_502_from_refused_origin_starts_only_the_linked_service(available_connector, monkeypatch):
+    service, remote, process = available_connector
+    tunnel = registered_forward(service, url="http://127.0.0.1:8000")
+    key = tunnel["alias"]
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    remote_before = [item for item in remote.calls if item[1] != "GET"]
+    origin_ready = False
+
+    def probe(_url, label, **options):
+        if origin_ready:
+            return {"state": "ok", "label": label, "detail": "HTTP 200.", "http_status": 200}
+        if options.get("public"):
+            return {"state": "error", "label": label, "detail": "HTTP 502.", "http_status": 502}
+        return {"state": "error", "label": label, "error_code": "tcp_connection_refused", "detail": "Conexão recusada."}
+
+    def start(_name):
+        nonlocal origin_ready
+        origin_ready = True
+        return "start_requested"
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", probe)
+    starter = Mock(side_effect=start)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.start_stopped_service", starter)
+    rpc(service, "activate")
+    wait_until(lambda: service.connectors.status(key)["connected"])
+    retry_registered(service, key)
+    wait_until(lambda: service.registered.observed[key].public_https_state == "error")
+    status = next(item for item in service.status()["tunnels"] if item["alias"] == key)
+    assert status["connected"] and status["operational_error_code"] == "origin_connection_refused"
+    assert status["public_https_state"] == "error" and status["origin_health"]["error_code"] == "tcp_connection_refused"
+    starter.assert_not_called()
+
+    change_registered(service, "update-registered-tunnel", tunnel, hostname_label="registro", zone="main",
+                      destination_type="forward", destination_url="http://127.0.0.1:8000",
+                      origin_windows_service="LocalBackend")
+    service.registered.reconcile(key)
+    starter.assert_not_called()
+    with service.registered.observation_lock:
+        service.registered.observed[key].refused_since -= 11
+    retry_registered(service, key)
+    wait_until(lambda: service.registered.observed[key].public_https_state == "ok")
+    starter.assert_called_once_with("LocalBackend")
+    retry_registered(service, key)
+    wait_until(lambda: service.registered.observed[key].public_https_state == "ok" and
+               service.registered.observed[key].error is None)
+    assert [item for item in remote.calls if item[1] != "GET"] == remote_before
+    process.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["http", "tls"])
+def test_origin_http_and_tls_errors_do_not_start_services(available_connector, monkeypatch, failure):
+    service, _remote, _process = available_connector
+    tunnel = registered_forward(service)
+    key = tunnel["alias"]
+    change_registered(service, "update-registered-tunnel", tunnel, hostname_label="registro", zone="main",
+                      destination_type="forward", destination_url="http://127.0.0.1:3000",
+                      origin_windows_service="LocalBackend")
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    result = {"state": "error", "detail": "Falha da origem."}
+    if failure == "http":
+        result["http_status"] = 502
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", lambda *_args, **_options: result)
+    starter = Mock()
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.start_stopped_service", starter)
+    service.registered.reconcile(key, automatic=True)
+    assert service.registered.observed[key].error.code == "origin_http_unhealthy"
+    starter.assert_not_called()
 
 
 def test_registered_tunnel_recovers_after_new_ingress_was_accepted_without_response(available_connector):
@@ -650,8 +873,8 @@ def test_registered_instance_uses_the_panel_origin_and_tls_parameters(available_
     before = len([method for _token, method, _path in remote.calls if method != "GET"])
     result = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
     assert result["hostname"] == tunnel["hostname"] and len(result["checks"]) == 7
-    check.assert_any_call(panel["url"], "Origem HTTP(S)", ca_file=panel["ca_file"], host_header=panel["host_header"],
-                          server_name=panel["server_name"])
+    check.assert_any_call(panel["url"], "Origem HTTP(S)", ca_file=panel["ca_file"], host_header=tunnel["hostname"],
+                          server_name=panel["server_name"], timeout=3)
     check.assert_any_call("https://" + tunnel["hostname"], "HTTPS público", public=True)
     check.assert_any_call("http://" + tunnel["hostname"], "HTTP público", public=True)
     assert len([method for _token, method, _path in remote.calls if method != "GET"]) == before
@@ -1012,3 +1235,137 @@ def test_connectors_start_after_activation_keep_independent_state_and_mark_binar
     operation(service, "stop-connector", tunnel="outro", confirm=True)
     assert not service.connectors.status("outro")["running"] and service.connectors.status("painel")["running"]
     assert not service.catalog.read()["tunnels"]["outro"]["enabled"]
+
+
+def test_panel_connector_recovers_after_sustained_readiness_loss_without_republishing(available_connector, monkeypatch):
+    service, remote, first = available_connector
+    other = Mock()
+    other.status.return_value = {"running": True, "connected": True, "pid": 101}
+    reused = Mock()
+    reused.status.return_value = {"running": True, "connected": False, "pid": 102}
+    recovered = Mock()
+    recovered.status.return_value = {"running": True, "connected": True, "pid": 103}
+    launcher = Mock(side_effect=[first, other, reused, recovered])
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.TunnelProcess", launcher)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
+                        lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.panel_origin.read_panel_origin",
+                        lambda _root: {"url": "https://127.0.0.1:8443", "server_name": "akuma.local"})
+    tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
+                                              "revision": service.catalog.read()["revision"], "confirm": True})
+    key = tunnel["alias"]
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    rpc(service, "activate", administrative_ports=[39390])
+    wait_until(lambda: service.connectors.status(key)["connected"])
+    operation(service, "start-connector", tunnel="painel", confirm=True)
+    wait_until(lambda: service.connectors.status("painel")["connected"])
+    identifier = service.catalog.read()["tunnels"][key]["tunnel_id"]
+    writes = [call for call in remote.calls if call[1] != "GET"]
+
+    first.status.return_value = {"running": True, "connected": False, "pid": 100}
+    wait_until(lambda: not service.connectors.status(key)["connected"])
+    first.status.return_value = {"running": True, "connected": True, "pid": 100}
+    wait_until(lambda: service.connectors.status(key)["connected"])
+    first.stop.assert_not_called()
+    assert launcher.call_count == 2
+
+    with service.connectors.lock:
+        recovery = service.connectors.workers[key].recovery
+        recovery.grace_seconds = 0
+    first.status.return_value = {"running": True, "connected": False, "pid": 100}
+    wait_until(lambda: service.connectors.status(key).get("error_code") == "connector_unready")
+    assert service.connectors.status(key)["running"]
+    assert service.connectors.status(key)["recovery"]["retry_in_seconds"] > 0
+    first.stop.assert_not_called()
+    with service.connectors.lock:
+        recovery.next_attempt_at = 0
+    service.connectors.wake.set()
+
+    wait_until(lambda: service.connectors.status(key).get("pid") == 102)
+    first.stop.assert_called_once()
+    assert sum(path.endswith(f"/{identifier}/token") for _, _, path in remote.calls) == 1
+    wait_until(lambda: service.connectors.status(key).get("error_code") == "connector_unready")
+    with service.connectors.lock:
+        recovery.next_attempt_at = 0
+    service.connectors.wake.set()
+
+    wait_until(lambda: service.connectors.status(key).get("pid") == 103 and service.connectors.status(key)["connected"])
+    reused.stop.assert_called_once()
+    recovered.stop.assert_not_called()
+    other.stop.assert_not_called()
+    assert service.connectors.status("painel")["pid"] == 101
+    assert sum(path.endswith(f"/{identifier}/token") for _, _, path in remote.calls) == 2
+    assert [call for call in remote.calls if call[1] != "GET"] == writes
+
+
+def test_disabling_connector_during_token_lookup_prevents_a_late_launch(available_connector, monkeypatch):
+    service, _remote, process = available_connector
+    requested = threading.Event()
+    release_request = threading.Event()
+
+    def fetch_token(_account, _tunnel):
+        requested.set()
+        assert release_request.wait(5)
+        return "simulated-connector-token"
+
+    client = Mock()
+    client.tunnel_token.side_effect = fetch_token
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.credential_client",
+                        lambda _credentials, _account: client)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
+                        lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
+    operation(service, "start-connector", tunnel="painel", confirm=True)
+    rpc(service, "activate", administrative_ports=[39390])
+    try:
+        assert requested.wait(5)
+        with service.connectors.lock:
+            pending = service.connectors.workers["painel"]
+        operation(service, "stop-connector", tunnel="painel", confirm=True)
+    finally:
+        release_request.set()
+    wait_until(lambda: not pending.launching)
+    process.start.assert_not_called()
+    assert not service.connectors.status("painel")["running"]
+    assert not service.catalog.read()["tunnels"]["painel"]["enabled"]
+
+
+def test_connector_recovers_natively_while_fresh_token_is_requested(available_connector, monkeypatch):
+    service, _remote, process = available_connector
+    requested = threading.Event()
+    release_request = threading.Event()
+
+    def fetch_token(_account, _tunnel):
+        requested.set()
+        assert release_request.wait(5)
+        return "simulated-fresh-token"
+
+    client = Mock()
+    client.tunnel_token.side_effect = fetch_token
+    launcher = Mock(return_value=process)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.TunnelProcess", launcher)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
+                        lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
+    operation(service, "start-connector", tunnel="painel", confirm=True)
+    rpc(service, "activate", administrative_ports=[39390])
+    wait_until(lambda: service.connectors.status("painel")["connected"])
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.credential_client",
+                        lambda _credentials, _account: client)
+    process.status.return_value = {"running": True, "connected": False, "pid": 100}
+    with service.connectors.lock:
+        item = service.connectors.workers["painel"]
+        item.token_reused = True
+        item.recovery.grace_seconds = 0
+    wait_until(lambda: service.connectors.status("painel").get("error_code") == "connector_unready")
+    with service.connectors.lock:
+        item.recovery.next_attempt_at = 0
+    service.connectors.wake.set()
+    try:
+        assert requested.wait(5)
+        process.stop.assert_not_called()
+        process.status.return_value = {"running": True, "connected": True, "pid": 100}
+    finally:
+        release_request.set()
+    wait_until(lambda: not item.launching and service.connectors.status("painel")["connected"])
+    process.stop.assert_not_called()
+    assert launcher.call_count == 1

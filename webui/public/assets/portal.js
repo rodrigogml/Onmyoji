@@ -157,6 +157,15 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         }
     }
 
+    function syncSystemUpdateLabel() {
+        const indicator = document.querySelector('[data-update-indicator][data-update-state="available"]');
+        const link = main.querySelector('[data-system-update="available"]');
+        if (indicator && link) {
+            link.title = indicator.title;
+            link.setAttribute('aria-label', indicator.title + '. Abrir atualização do sistema');
+        }
+    }
+
     function applyFragments(reply, form, action, passive = false) {
         if (!reply.markup || !Array.isArray(reply.fragments)) return;
         const next = new DOMParser().parseFromString(reply.markup, 'text/html');
@@ -185,6 +194,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 if (name === 'portal-view') keepass.observe(replacement);
             }
         }
+        syncSystemUpdateLabel();
         syncTabs(action, passive);
         updateProgress.sync();
         reopenUpdateGuide();
@@ -299,6 +309,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 reportedActions.clear();
             }
             document.dispatchEvent(new Event('portal:section'));
+            syncSystemUpdateLabel();
             syncTabs();
             updateProgress.sync();
             initializeChat(next);
@@ -428,7 +439,8 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const openId = submitter?.dataset.portalOpenDialog || form.dataset.portalOpenDialog;
         const dialog = (openId ? document.getElementById(openId) : form.closest('dialog'));
         const remoteDeleteDialog = dialog?.hasAttribute('data-cloudflare-remote-delete-dialog');
-        if (dialog instanceof HTMLDialogElement && !dialog.open && (!automatic || !remoteDeleteDialog)) {
+        const remoteDetailsDialog = dialog?.hasAttribute('data-cloudflare-remote-tunnel-details-dialog');
+        if (dialog instanceof HTMLDialogElement && !dialog.open && (!automatic || (!remoteDeleteDialog && !remoteDetailsDialog))) {
             dialogTriggers.set(dialog, submitter);
             dialog.showModal();
         }
@@ -455,6 +467,10 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const restoreTunnelDiagnostic = priorTunnelDiagnostic && !priorTunnelDiagnostic.hidden
             && priorTunnelDiagnostic.dataset.cloudflareRegisteredTunnelTestResult === body.get('alias');
         if (priorTunnelDiagnostic) priorTunnelDiagnostic.hidden = true;
+        if (action === 'cloudflare:inspect_remote_tunnel') {
+            const details = dialog?.querySelector('[data-cloudflare-remote-tunnel-details-result]');
+            if (details) details.hidden = true;
+        }
         if (remoteDeleteDialog && !automatic) {
             for (const result of dialog.querySelectorAll('[data-cloudflare-remote-delete-result]')) {
                 result.hidden = true;

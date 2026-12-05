@@ -2,18 +2,22 @@
 
 declare(strict_types=1);
 
-function buildUpdateGuide(array $update, ?array $job): array
+function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion): array
 {
     $available = $update['status'] === 'available';
     $current = $update['status'] === 'current';
     $version = $update['available'];
     $guide = [
         'stage' => $current ? 'current' : 'unavailable',
-        'title' => $available ? 'Atualização disponível' : 'Atualização do Shikigami',
+        'title' => match (true) {
+            $hasNewerVersion => 'Atualização disponível',
+            $available => 'Integração do upstream pendente',
+            default => 'Atualização do Shikigami',
+        },
         'message' => match (true) {
-            $available && $version !== '' => 'Há uma nova versão disponível, ' . $version . '.',
-            $available => 'Há uma nova revisão disponível no upstream.',
-            $current => 'Você já está executando a última versão disponível.',
+            $hasNewerVersion => 'Há uma nova versão disponível, ' . $version . '.',
+            $available => 'Há commits do upstream pendentes de integração.',
+            $current => 'Todos os commits do upstream estão integrados ao Shikigami.',
             default => 'Consulte o upstream para verificar a versão disponível.',
         },
         'detail' => '',
@@ -102,7 +106,8 @@ function buildUpdateGuide(array $update, ?array $job): array
             'detail' => $update['blocked'] ?? ''] + $guide;
     }
     return [
-        'stage' => 'merge', 'dialogTitle' => 'Baixar a atualização do Shikigami',
+        'stage' => 'merge',
+        'dialogTitle' => $hasNewerVersion ? 'Baixar a atualização do Shikigami' : 'Integrar alterações do upstream',
         'dialogMessage' => 'O painel integra o upstream à branch atual e reinicia o daemon quando necessário.',
         'revision' => $update['revision'], 'canRun' => true,
     ] + $guide;

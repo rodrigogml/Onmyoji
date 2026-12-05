@@ -5,6 +5,8 @@ declare(strict_types=1);
 $miniAppsSettings = $cloudflareState['settings'] ?? [];
 $miniAppsTunnel = $cloudflareState['tunnel'] ?? [];
 $miniAppsGateway = $cloudflareState['gateway'] ?? [];
+$miniAppsGatewayHealth = $miniAppsGateway['publication_health'] ?? [];
+$miniAppsTunnelRecovery = $miniAppsTunnel['recovery'] ?? [];
 $miniAppsZones = $cloudflareState['miniapps_zones'] ?? [];
 $miniAppsVaults = $cloudflareState['vault_profiles'] ?? [];
 $miniAppsPublicationOp = $cloudflareResults['inspect_publication'] ?? [];
@@ -79,10 +81,17 @@ $miniAppsRows = static function (array $rows) use ($escape): void { ?>
         },
         'Conector' => match (true) {
             ($miniAppsTunnel['connected'] ?? false) === true => 'Conectado',
+            isset($miniAppsTunnelRecovery['retry_in_seconds']) => 'Nova tentativa em ' . (int) $miniAppsTunnelRecovery['retry_in_seconds'] . ' s',
             ($miniAppsTunnel['running'] ?? false) === true => 'Aguardando conexão',
             default => 'Parado',
         },
-        'Origem' => ($miniAppsTunnel['ingress_ready'] ?? false) ? 'Confirmada' : 'Aguardando confirmação',
+        'Configuração da origem' => ($miniAppsTunnel['ingress_ready'] ?? false) ? 'Confirmada' : 'Aguardando confirmação',
+        'Sondagem HTTPS local' => $miniAppsGatewayHealth['origin']['detail'] ?? 'Aguardando',
+        'Sondagem HTTPS pública' => match ($miniAppsGatewayHealth['public']['state'] ?? '') {
+            'ok' => 'Confirmada',
+            'error' => $miniAppsGatewayHealth['public']['detail'] ?? 'Indisponível',
+            default => 'Aguardando',
+        },
     ]); ?>
 </section>
 
