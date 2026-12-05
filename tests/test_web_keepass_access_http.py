@@ -18,7 +18,9 @@ from tests.web_admin_http import csrf_from, new_browser, open_panel, sign_in
 ACCESS = "/?section=keepass-access"
 REAL = "chave-real-do-painel-ç"
 DECOY = "chave-alternativa-do-painel-ç"
-REPLACEMENT = "nova-chave-real-do-painel-ç"
+MINIMUM_REAL = "abçdêf"
+MINIMUM_DECOY = "4837"
+REPLACEMENT = "nova-chave-real-do-painel-ç-" * 20 + "fim"
 REPLACEMENT_DECOY = "nova-chave-alternativa-do-painel-ç"
 GENERIC_FAILURE = "Falha ao acessar o KeePass. Verifique a versão da ferramenta."
 
@@ -117,7 +119,7 @@ class Chooser(HTMLParser):
 
 def verify_secret_absence(body: str) -> None:
     assert_private(body)
-    assert all(value not in body for value in (REAL, DECOY, REPLACEMENT, REPLACEMENT_DECOY))
+    assert all(value not in body for value in (REAL, DECOY, MINIMUM_REAL, REPLACEMENT, REPLACEMENT_DECOY))
 
 
 def read_chooser(browser, url: str) -> Chooser:
@@ -165,13 +167,20 @@ def test_decoy_lists_real_profiles_without_opening_or_diagnosing_the_vault(acces
     add_profile(administrator, url, csrf, "inacessivel")
     (root / "configs/mcp/vaults/inacessivel.kdbx").write_bytes(b"cofre que o CLI deve recusar")
     catalog_revision, _ = read_keepass(administrator, url)
-    submit(administrator, url, csrf, "configure", **configured_passwords())
+    submit(administrator, url, csrf, "configure", 422, **configured_passwords(real="áêîôç"))
+    submit(administrator, url, csrf, "configure", 422, **configured_passwords(decoy="é4ç"))
+    credentials = root / "configs/web-ui/keepass-unlock.json"
+    assert not credentials.exists()
+    submit(administrator, url, csrf, "configure", **configured_passwords(MINIMUM_REAL, MINIMUM_DECOY))
+    record = json.loads(credentials.read_text(encoding="utf-8"))
+    assert MINIMUM_DECOY not in record.values()
 
     decoy, _ = new_browser()
     decoy_csrf = csrf_from(sign_in(decoy, url))
     assert read_chooser(decoy, url).values == []
     before_decoy = len(read_events(root))
-    submit(decoy, url, decoy_csrf, "unlock", password=DECOY)
+    unlocked = submit(decoy, url, decoy_csrf, "unlock", password=MINIMUM_DECOY)
+    assert f'value="{MINIMUM_DECOY}"' not in unlocked["markup"]
     decoy_chooser = read_chooser(decoy, url)
     start = perf_counter()
     decoy_failure = submit(decoy, url, decoy_csrf, "open", 422, name="acessivel", revision=decoy_chooser.revision)
@@ -183,7 +192,7 @@ def test_decoy_lists_real_profiles_without_opening_or_diagnosing_the_vault(acces
     assert "bridge:access_open" not in decoy_events and "bridge:access_diagnose" not in decoy_events
 
     before_real = len(read_events(root))
-    submit(administrator, url, csrf, "unlock", password=REAL)
+    submit(administrator, url, csrf, "unlock", password=MINIMUM_REAL)
     real_chooser = read_chooser(administrator, url)
     assert real_chooser.options == decoy_chooser.options == [("acessivel", "acessivel"), ("inacessivel", "inacessivel")]
     assert real_chooser.revision == decoy_chooser.revision
@@ -218,6 +227,8 @@ def test_rotation_requires_the_current_real_password_and_revokes_other_sessions(
 
     other, _ = new_browser()
     other_csrf = csrf_from(sign_in(other, url))
+    submit(other, url, other_csrf, "unlock", password=DECOY)
+    assert read_chooser(other, url).values == ["interno"]
     submit(other, url, other_csrf, "unlock", password=REAL)
     retained_chooser = read_chooser(other, url)
     assert retained_chooser.values == ["interno"]
@@ -242,6 +253,7 @@ def test_rotation_requires_the_current_real_password_and_revokes_other_sessions(
     assert read_chooser(other, url).values == []
     submit(other, url, other_csrf, "open", 403, name="interno", revision=retained_chooser.revision)
     submit(other, url, other_csrf, "unlock", 422, password=REAL)
+    submit(other, url, other_csrf, "unlock", 422, password=REPLACEMENT[:-1] + "x")
     assert read_chooser(other, url).values == []
     submit(other, url, other_csrf, "unlock", password=REPLACEMENT)
     assert read_chooser(other, url).values == ["interno"]

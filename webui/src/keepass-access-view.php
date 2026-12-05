@@ -26,7 +26,7 @@ $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofr
             <input type="hidden" name="action" value="keepass-access:unlock">
             <label class="form-field">
                 <span>Senha de acesso</span>
-                <input type="password" name="password" autocomplete="new-password" maxlength="128" required>
+                <input type="password" name="password" autocomplete="new-password" required>
             </label>
         </form>
         <footer class="form-footer">

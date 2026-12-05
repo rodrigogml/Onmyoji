@@ -71,26 +71,26 @@ $renderContentPanel('keepass-unlock-panel', 'safe', 'Acesso à ferramenta', stat
                 <?php if ($accessConfigured) : ?>
                     <label class="form-field">
                         <span>Senha real atual</span>
-                        <input type="password" name="current_password" autocomplete="new-password" maxlength="128" required>
+                        <input type="password" name="current_password" autocomplete="new-password" required>
                     </label>
                 <?php endif; ?>
-                <p>Use duas senhas diferentes, com 12 a 128 caracteres cada. A troca bloqueia as sessões abertas da ferramenta.</p>
+                <p>Use senhas diferentes. A real exige pelo menos <?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?> caracteres e a de disfarce, pelo menos <?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?>. A troca bloqueia as sessões abertas da ferramenta.</p>
                 <div class="keepass-grid">
                     <label class="form-field">
                         <span>Senha real</span>
-                        <input type="password" name="real_password" autocomplete="new-password" minlength="12" maxlength="128" required>
+                        <input type="password" name="real_password" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?>" required>
                     </label>
                     <label class="form-field">
                         <span>Confirmar senha real</span>
-                        <input type="password" name="real_confirmation" autocomplete="new-password" minlength="12" maxlength="128" required>
+                        <input type="password" name="real_confirmation" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?>" required>
                     </label>
                     <label class="form-field">
                         <span>Senha de disfarce</span>
-                        <input type="password" name="decoy_password" autocomplete="new-password" minlength="12" maxlength="128" required>
+                        <input type="password" name="decoy_password" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?>" required>
                     </label>
                     <label class="form-field">
                         <span>Confirmar senha de disfarce</span>
-                        <input type="password" name="decoy_confirmation" autocomplete="new-password" minlength="12" maxlength="128" required>
+                        <input type="password" name="decoy_confirmation" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?>" required>
                     </label>
                 </div>
             </form>

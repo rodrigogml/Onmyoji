@@ -6,6 +6,8 @@ require_once __DIR__ . '/auth.php';
 
 const KEEPASS_UNLOCK_IDLE_SECONDS = 5 * 60;
 const KEEPASS_UNLOCK_MAX_SECONDS = 30 * 60;
+const KEEPASS_UNLOCK_REAL_MIN_LENGTH = 6;
+const KEEPASS_UNLOCK_DECOY_MIN_LENGTH = 4;
 const KEEPASS_UNLOCK_RECORD_LIMIT = 4096;
 const KEEPASS_UNLOCK_CONFIG = 'keepass-unlock.json';
 const KEEPASS_UNLOCK_ATTEMPTS = 'keepass-unlock-attempts.json';
@@ -24,8 +26,11 @@ function keepassUnlockSave(string $root, #[SensitiveParameter] array $form): voi
         $previous = keepassUnlockCredentials($root);
         $real = $form['real_password'] ?? null;
         $decoy = $form['decoy_password'] ?? null;
-        if (!keepassUnlockValidPassword($real) || !keepassUnlockValidPassword($decoy)) {
-            throw new RuntimeException('Informe duas senhas de 12 a 128 caracteres, sem caracteres de controle.');
+        if (!keepassUnlockValidPassword($real, KEEPASS_UNLOCK_REAL_MIN_LENGTH)) {
+            throw new RuntimeException('A senha real deve ter pelo menos ' . KEEPASS_UNLOCK_REAL_MIN_LENGTH . ' caracteres, sem caracteres de controle.');
+        }
+        if (!keepassUnlockValidPassword($decoy, KEEPASS_UNLOCK_DECOY_MIN_LENGTH)) {
+            throw new RuntimeException('A senha de disfarce deve ter pelo menos ' . KEEPASS_UNLOCK_DECOY_MIN_LENGTH . ' caracteres, sem caracteres de controle.');
         }
         if (($form['real_confirmation'] ?? null) !== $real || ($form['decoy_confirmation'] ?? null) !== $decoy) {
             throw new RuntimeException('As confirmações das senhas não conferem.');
@@ -162,9 +167,9 @@ function keepassUnlockClear(): void
     unset($_SESSION['keepassUnlock']);
 }
 
-function keepassUnlockValidPassword(#[SensitiveParameter] mixed $password): bool
+function keepassUnlockValidPassword(#[SensitiveParameter] mixed $password, int $minimum): bool
 {
-    return is_string($password) && strlen($password) <= 512 && preg_match('/\A[^\p{C}]{12,128}\z/u', $password) === 1;
+    return is_string($password) && preg_match('/\A[^\p{C}]{' . $minimum . ',}+\z/u', $password) === 1;
 }
 
 function keepassUnlockIdentifier(mixed $value): bool
@@ -271,7 +276,8 @@ function keepassUnlockAuthenticate(
         throw new RuntimeException($limited, 429);
     }
 
-    $valid = keepassUnlockValidPassword($password);
+    $minimum = $requireReal ? KEEPASS_UNLOCK_REAL_MIN_LENGTH : KEEPASS_UNLOCK_DECOY_MIN_LENGTH;
+    $valid = keepassUnlockValidPassword($password, $minimum);
     $proof = keepassUnlockProof($credentials['id'], $valid ? $password : '');
     $real = password_verify($proof, $credentials['realHash']);
     $decoy = password_verify($proof, $credentials['decoyHash']);
