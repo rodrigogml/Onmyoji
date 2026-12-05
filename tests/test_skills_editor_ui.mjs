@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { EditorState, GFM, markdown, markdownLanguage } from '../webui/public/assets/skills-code-editor.js';
 import { normalizeLink } from '../webui/public/assets/skills-editor-dom.js';
 import { linkAt } from '../webui/public/assets/skills-markdown.js';
-import { editSkillMetadata, readSkillMetadata } from '../webui/public/assets/skills-metadata.js';
+import { editSkillMetadata, readSkillMetadata, skillMetadataHeader } from '../webui/public/assets/skills-metadata.js';
+import { applyDefinitionDraftEdits, applySourceEdits, changed } from '../webui/public/assets/skills-workspaces.js';
 
 function edit(source, values) {
     const changes = editSkillMetadata(source, readSkillMetadata(source), values);
@@ -29,6 +30,22 @@ test('adds metadata to legacy Markdown and distinguishes unsupported and invalid
     assert.equal(readSkillMetadata('---\nname: [entrada\n---\n').kind, 'invalid');
     assert.equal(readSkillMetadata('---\nname: \"guia\"\n# sem encerramento\n').kind, 'invalid');
     assert.equal(readSkillMetadata('---\nname: [válido, mas complexo]\n---\n').kind, 'raw');
+});
+
+test('adds catalog metadata edits to the existing buffer while leaving the saved file intact', () => {
+    const content = '---\nname: guia\ndescription: Uso\n---\n\n# Título\n';
+    const draft = `${content}\nMudança pendente no corpo.\n`;
+    const state = EditorState.create({ doc: draft, selection: { anchor: draft.indexOf('Mudança') } });
+    const file = { loaded: true, content, draft, editorState: state };
+    const edits = editSkillMetadata(draft, readSkillMetadata(draft), { name: 'novo', description: 'Uso' });
+    applyDefinitionDraftEdits(file, edits);
+    assert.equal(file.draft, applySourceEdits(draft, edits));
+    assert.equal(file.content, content);
+    assert.equal(file.editorState.doc.toString(), file.draft);
+    assert.equal(file.editorState.selection.main.head, file.draft.indexOf('Mudança'));
+    assert.equal(changed(file), true);
+    assert.equal(skillMetadataHeader(file.draft), '---\nname: "novo"\ndescription: Uso\n---');
+    assert.equal(changed({ loaded: true, kind: 'binary', draft: '' }), false);
 });
 
 test('resolves internal paths, anchors and external destinations for Markdown links', () => {

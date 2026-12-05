@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-$renderSkillSwitch = static function (array $skill, bool $compact = false) use ($escape): void {
+$renderSkillSwitch = static function (array $skill) use ($escape): void {
     ?>
-    <input type="checkbox" role="switch" name="enabled" data-skill-switch<?= $compact ? ' class="skills-card-switch"' : '' ?>
+    <input type="checkbox" role="switch" name="enabled" class="skills-card-switch" data-skill-switch
            data-can-enable="<?= $skill['definitionAvailable'] ? '1' : '0' ?>"
            aria-label="<?= $escape('Publicar ' . $skill['id'] . ' no workspace') ?>"
            <?= $skill['enabled'] ? ' checked' : '' ?> disabled>
@@ -44,15 +44,22 @@ $renderSkillSourceStatus = static function (array $skill): void {
                 <header class="panel-header skills-card-heading">
                     <?= $icon('skills') ?>
                     <h2 id="<?= $escape($heading) ?>"><?= $escape($skill['id']) ?></h2>
-                    <?php $renderSkillSwitch($skill, compact: true); ?>
+                    <?php $renderSkillSwitch($skill); ?>
                 </header>
                 <div class="skills-card-detail">
-                    <span>Fonte</span>
-                    <code><?= $escape('shikigami-skills/' . $skill['source']) ?></code>
+                    <dl class="skills-card-source">
+                        <dt>Fonte</dt><dd><code><?= $escape('shikigami-skills/' . $skill['source']) ?></code></dd>
+                    </dl>
+                    <div class="skills-card-metadata" data-skills-metadata>
+                        <?php if ($skill['definitionAvailable']) : ?>
+                            <p class="skills-metadata-status" role="status">Carregando metadados…</p>
+                        <?php endif; ?>
+                    </div>
                     <?php $renderSkillSourceStatus($skill); ?>
                     <?php $renderSkillPublicationFeedback($skill); ?>
                 </div>
-                <footer class="form-footer">
+                <footer class="form-footer skills-card-actions">
+                    <button class="primary-button secondary-button" type="button" data-skills-edit-metadata disabled>Editar metadados</button>
                     <a class="primary-button secondary-button"
                        href="?section=skills&amp;skill=<?= $escape(rawurlencode($skill['id'])) ?>"
                        aria-label="<?= $escape('Configurar ' . $skill['id']) ?>">Configurar</a>
@@ -72,58 +79,24 @@ $renderSkillSourceStatus = static function (array $skill): void {
         <p class="skills-empty" role="status">A skill solicitada está fora do catálogo atual da instância.</p>
     <?php else : ?>
         <?php $renderPageHeader('skills', $selectedSkill['id']); ?>
-        <div class="skills-detail" data-skills-publications data-revision="<?= $escape($skillState['revision']) ?>"
-             data-csrf="<?= $escape($csrf) ?>"
-             <?php if ($selectedSkill['sourceAvailable']) : ?>
-                 data-skills-editor data-skill="<?= $escape($selectedSkill['id']) ?>"
-                 data-source="<?= $escape($selectedSkill['source']) ?>"
-                 data-definition-available="<?= $selectedSkill['definitionAvailable'] ? '1' : '0' ?>"
-             <?php endif; ?>>
-            <section class="panel content-panel" data-skills-config aria-labelledby="skill-config-title">
-                <header class="panel-header skills-panel-heading">
-                    <?= $icon('sliders') ?>
-                    <h2 id="skill-config-title">Configurações</h2>
-                    <div class="skills-publication" data-skill-publication="<?= $escape($selectedSkill['id']) ?>">
-                        <label class="switch-field skills-switch">
-                            <span>Publicar no workspace</span>
-                            <?php $renderSkillSwitch($selectedSkill); ?>
-                        </label>
-                        <?php $renderSkillPublicationFeedback($selectedSkill); ?>
-                    </div>
+        <?php if ($selectedSkill['sourceAvailable']) : ?>
+            <section class="panel content-panel skills-file-panel" data-skills-editor data-skills-file-panel
+                     data-skill="<?= $escape($selectedSkill['id']) ?>" data-csrf="<?= $escape($csrf) ?>"
+                     data-source="<?= $escape($selectedSkill['source']) ?>" aria-labelledby="skill-files-title"
+                     data-definition-available="<?= $selectedSkill['definitionAvailable'] ? '1' : '0' ?>">
+                <header class="panel-header">
+                    <?= $icon('file') ?><h2 id="skill-files-title">Arquivos</h2>
                 </header>
-                <div class="skills-config-body">
-                    <dl class="detail-list detail-list-plain skills-config-details">
-                        <div class="detail-row"><dt>ID de registro</dt><dd><?= $escape($selectedSkill['id']) ?></dd></div>
-                        <div class="detail-row"><dt>Fonte</dt><dd><code><?= $escape('shikigami-skills/' . $selectedSkill['source']) ?></code></dd></div>
-                        <div class="detail-row"><dt>Definição</dt><dd><?= $selectedSkill['definitionAvailable'] ? 'SKILL.md disponível' : 'SKILL.md indisponível' ?></dd></div>
-                        <div class="detail-row"><dt>Publicação</dt><dd>Cópia gerenciada no próximo lançamento ou sincronização do Gateway.</dd></div>
-                    </dl>
-                    <?php if ($selectedSkill['setupAvailable']) : ?>
-                        <p class="skills-source-status">Para configurar os parâmetros próprios, abra a skill no menu de <code>python setupOnmyoji.py</code>.</p>
-                    <?php endif; ?>
-                    <?php $renderSkillSourceStatus($selectedSkill); ?>
-                    <?php if ($selectedSkill['sourceAvailable']) : ?>
-                        <details class="skills-metadata" open>
-                            <summary>Metadados da definição</summary>
-                            <div data-skills-metadata></div>
-                        </details>
-                    <?php endif; ?>
+                <div class="skills-file-layout" data-skills-file-layout>
+                    <div data-skills-tree></div>
+                    <div class="skills-workspace">
+                        <div data-skills-tabs></div>
+                        <div data-skills-workspace><p class="skills-empty" role="status">Carregando arquivos…</p></div>
+                    </div>
                 </div>
             </section>
-            <?php if ($selectedSkill['sourceAvailable']) : ?>
-                <section class="panel content-panel skills-file-panel" data-skills-file-panel aria-labelledby="skill-files-title">
-                    <header class="panel-header">
-                        <?= $icon('file') ?><h2 id="skill-files-title">Arquivos</h2>
-                    </header>
-                    <div class="skills-file-layout" data-skills-file-layout>
-                        <div data-skills-tree></div>
-                        <div class="skills-workspace">
-                            <div data-skills-tabs></div>
-                            <div data-skills-workspace><p class="skills-empty" role="status">Carregando arquivos…</p></div>
-                        </div>
-                    </div>
-                </section>
-            <?php endif; ?>
-        </div>
+        <?php else : ?>
+            <?php $renderSkillSourceStatus($selectedSkill); ?>
+        <?php endif; ?>
     <?php endif; ?>
 <?php endif; ?>

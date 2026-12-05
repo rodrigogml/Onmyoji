@@ -2,7 +2,7 @@
 
 Em **Instância › Skills**, use o switch à direita do título de cada cartão para publicar a skill no workspace. A preferência é salva automaticamente no catálogo local. A cópia será criada, atualizada ou removida no próximo lançamento gerenciado ou quando o Gateway sincronizar a instância.
 
-**Configurar** abre a fonte registrada em `shikigami-skills/<source>`. O ID de registro é usado na publicação. **Nome** e **Descrição** pertencem ao cabeçalho YAML de `SKILL.md` e compartilham o rascunho do editor. Quando a skill tiver um setup próprio, o painel indica como abrir o menu de terminal.
+Cada cartão mostra a **Fonte**, o **Nome** e a **Descrição**. Use **Editar metadados** para alterar o cabeçalho YAML de `SKILL.md` e conferir o resultado antes de salvar. Se já houver um rascunho aberto para esse arquivo, o editor incorpora os metadados ao rascunho para salvar as alterações juntas. **Configurar** abre diretamente os arquivos da fonte registrada em `shikigami-skills/<source>`.
 
 ## Arquivos
 
@@ -29,4 +29,4 @@ Para retomar uma revisão, use o workspace externo configurado da instância. El
 
 O fragmento de Skills carrega suas próprias folhas de estilo com a revisão dos arquivos, inclusive ao navegar em uma aba que já estava aberta durante uma atualização.
 
-O portal carrega o pacote local do editor ao abrir a tela individual. As dependências estão fixadas em `webui/editor-vendor/package-lock.json`. Para refazer o pacote, copie `webui/editor-vendor/` para uma pasta em `tmp/`, execute `npm ci` e `npm run build` nela e copie os dois arquivos gerados para `webui/public/assets/skills-code-editor.js` e `webui/licenses/skills-code-editor.txt`.
+O catálogo carrega o leitor YAML local, e a tela individual carrega o pacote do editor. As dependências estão fixadas em `webui/editor-vendor/package-lock.json`. Para refazer os pacotes, copie `webui/editor-vendor/` para uma pasta em `tmp/` e execute `npm ci` e `npm run build`. Copie `skills-yaml.js` e `skills-code-editor.js` para `webui/public/assets/` e `skills-code-editor.txt` para `webui/licenses/`.

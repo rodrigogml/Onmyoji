@@ -28,6 +28,56 @@ def call(instance: tuple[Path, Path, Path], action: str, **payload):
     return dispatch(instance[0], action, {'skill': 'public-id', **payload})
 
 
+def test_catalog_metadata_reads_only_canonical_headers_in_order(instance):
+    root, source, catalog = instance
+    definition = source / 'SKILL.md'
+    definition.write_bytes(codecs.BOM_UTF16_LE + '---\r\nname: Publicado\r\ndescription: Definição\r\n...\r\n# Corpo\r\n'.encode('utf-16-le'))
+    (source / 'SKILL-2026-12-05.proposed.md').write_bytes(b'---\nname: Proposta\n---\n')
+    with catalog.open('ab') as stream:
+        for identifier in ('legacy', 'unavailable', 'incomplete', 'binary'):
+            stream.write(f'\r\n[skills.{identifier}]\r\nenabled = false\r\nmode = "managed_copy"\r\n'.encode('ascii'))
+    for identifier, contents in {'legacy': b'# Sem YAML\r\n', 'incomplete': b'---\r\nname: Sem fim', 'binary': b'\x00\x02'}.items():
+        directory = root / 'shikigami-skills' / identifier
+        directory.mkdir()
+        (directory / 'SKILL.md').write_bytes(contents)
+
+    assert dispatch(root, 'metadata', {}) == {'skills': [
+        {'id': 'public-id', 'header': '---\nname: Publicado\ndescription: Definição\n...', 'editable': True},
+        {'id': 'legacy', 'header': '', 'editable': True},
+        {'id': 'unavailable', 'header': None, 'editable': False},
+        {'id': 'incomplete', 'header': '---\nname: Sem fim', 'editable': False},
+        {'id': 'binary', 'header': None, 'editable': False},
+    ]}
+    assert not (root / 'tmp').exists()
+
+
+def test_catalog_metadata_preserves_valid_header_of_document_too_large_to_edit(instance):
+    from onmyoji_daemon.skill_editor import MAX_TEXT_BYTES
+
+    root, source, _ = instance
+    (source / 'SKILL.md').write_bytes(b'---\nname: Publicado\n---\n' + b'.' * MAX_TEXT_BYTES)
+    assert dispatch(root, 'metadata', {}) == {'skills': [
+        {'id': 'public-id', 'header': '---\nname: Publicado\n---', 'editable': False},
+    ]}
+
+
+def test_catalog_metadata_truncated_candidate_is_never_treated_as_closed(instance, monkeypatch):
+    from onmyoji_daemon import skill_editor
+
+    root, source, _ = instance
+    sample = '---\nname: João\n---'.encode('utf-8')
+    monkeypatch.setattr(skill_editor, '_METADATA_HEADER_BYTES', len(sample))
+    (source / 'SKILL.md').write_bytes(sample + b' continua\n')
+    assert dispatch(root, 'metadata', {}) == {'skills': [
+        {'id': 'public-id', 'header': '---\nname: João\n', 'editable': False},
+    ]}
+
+
+def test_catalog_metadata_without_existing_catalog_does_not_create_one(tmp_path):
+    assert dispatch(tmp_path, 'metadata', {}) == {'skills': []}
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_publication_uses_catalog_id_preserving_the_existing_format(instance, tmp_path):
     root, source, catalog = instance
     proposal = source / 'SKILL-2026-12-05.Proposed.MD'

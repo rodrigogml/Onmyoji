@@ -62,6 +62,19 @@ export function dialog(root, { title, description, controls = [], confirm, dange
     });
 }
 
+export function fileComparison(before, after, leftTitle, rightTitle) {
+    const box = element('div', 'skills-file-comparison');
+    for (const [title, text] of [[leftTitle, before], [rightTitle, after]]) {
+        const pane = element('section');
+        const code = element('pre', '', text);
+        code.tabIndex = 0;
+        code.setAttribute('aria-label', title);
+        pane.append(element('h4', '', title), code);
+        box.append(pane);
+    }
+    return box;
+}
+
 export function parentPath(path) {
     return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }

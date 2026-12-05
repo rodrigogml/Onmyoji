@@ -1,12 +1,11 @@
 import { showPortalNotification } from './portal-notifications.js';
 import { bindPanelResize } from './panel-resize.js';
-import { button, dialog, element, leafName, normalizeLink } from './skills-editor-dom.js';
-import { applyFileEdits, attachFileEditor, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
-import { editSkillMetadata, readSkillMetadata } from './skills-metadata.js';
+import { button, dialog, element, fileComparison, leafName, normalizeLink } from './skills-editor-dom.js';
+import { attachFileEditor, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
 import { mountReview } from './skills-review.js';
 import { mountFileTree } from './skills-tree.js';
+import { changed, definitionPath, hasSkillDrafts, skillRequester, skillsEndpoint, skillWorkspace } from './skills-workspaces.js';
 
-const workspaces = new Map();
 const mounts = new WeakMap();
 const unsavedReviewChecks = new Set();
 const formatActions = [
@@ -16,63 +15,11 @@ const formatActions = [
     ['link', 'Inserir link', 'Link'], ['image', 'Inserir imagem', 'Imagem'],
 ];
 
-function changed(file) {
-    return file.loaded && file.draft !== file.content;
-}
-
-function hasDrafts() {
-    return [...workspaces.values()].some((workspace) => [...workspace.files.values()].some(changed));
-}
-
 window.addEventListener('beforeunload', (event) => {
-    if (!hasDrafts() && ![...unsavedReviewChecks].some((hasEdits) => hasEdits())) return;
+    if (!hasSkillDrafts() && ![...unsavedReviewChecks].some((hasEdits) => hasEdits())) return;
     event.preventDefault();
     event.returnValue = '';
 });
-
-function endpoint(skill, action, query = {}) {
-    return `?${new URLSearchParams({ section: 'skills', api: action, skill, ...query })}`;
-}
-
-function requester(skill, csrf) {
-    return async (action, payload = {}, { method = action.startsWith('review-') ? 'POST' : 'GET' } = {}) => {
-        const writing = method === 'POST';
-        const headers = { Accept: 'application/json' };
-        if (writing) {
-            headers['Content-Type'] = 'application/json';
-            headers['X-CSRF-Token'] = csrf;
-        }
-        let response;
-        try {
-            response = await fetch(endpoint(skill, action, writing ? {} : payload), {
-                method, headers, cache: 'no-store', credentials: 'same-origin',
-                body: writing ? JSON.stringify({ ...payload, skill }) : undefined,
-            });
-        } catch {
-            throw new Error('Não foi possível acessar o servidor. Confira a conexão e tente de novo.');
-        }
-        const reply = await response.json().catch(() => null);
-        if (response.ok && reply?.ok) return reply.data;
-        const failure = new Error(reply?.error?.message || 'Não foi possível concluir a operação na sessão atual.');
-        failure.status = response.status;
-        failure.code = reply?.error?.code;
-        failure.details = reply?.error?.details;
-        throw failure;
-    };
-}
-
-function comparison(before, after, leftTitle, rightTitle) {
-    const box = element('div', 'skills-file-comparison');
-    for (const [title, text] of [[leftTitle, before], [rightTitle, after]]) {
-        const pane = element('section');
-        const code = element('pre', '', text);
-        code.tabIndex = 0;
-        code.setAttribute('aria-label', title);
-        pane.append(element('h4', '', title), code);
-        box.append(pane);
-    }
-    return box;
-}
 
 function activateDownload(content, name) {
     const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
@@ -89,11 +36,10 @@ export function mountSkills(root) {
     const existing = mounts.get(root);
     if (existing) return existing;
     const skill = root.dataset.skill;
-    const request = requester(skill, root.dataset.csrf);
+    const request = skillRequester(skill, root.dataset.csrf);
     const workspace = root.querySelector('[data-skills-workspace]');
     const fileLayout = root.querySelector('[data-skills-file-layout]');
     const tabsHost = root.querySelector('[data-skills-tabs]');
-    const metadata = root.querySelector('[data-skills-metadata]');
     const notices = element('p', 'skills-editor-notice');
     const tabs = element('div', 'skills-file-tabs');
     const tabsBar = element('div', 'skills-file-tabs-bar');
@@ -101,19 +47,13 @@ export function mountSkills(root) {
     const reviewPanel = element('div', 'skills-document-review');
     const treeHost = root.querySelector('[data-skills-tree]');
     treeHost.id = 'skills-file-tree';
-    let state = workspaces.get(skill);
-    if (!state) {
-        state = { files: new Map(), activePath: '' };
-        workspaces.set(skill, state);
-    }
+    const state = skillWorkspace(skill);
     let editor;
     let editing;
     let renderControls;
     let reviewPath;
     let stopped = false;
     let locationVersion = 0;
-    let metadataVersion = 0;
-    let metadataTimer;
 
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Arquivos abertos');
@@ -139,7 +79,6 @@ export function mountSkills(root) {
                 for (const file of state.files.values()) {
                     if (file.kind === 'proposal' && file.original === path) void loadFile(file, { force: true });
                 }
-                void showMetadata();
             }
         },
     });
@@ -174,8 +113,13 @@ export function mountSkills(root) {
     }
 
     root.addEventListener('keydown', handleRootKey);
+    window.addEventListener('skills:definition-saved', refreshDefinition);
     function handleRootKey(event) {
         if (event.key === 'Escape' && fileLayout.hasAttribute('data-tree-open')) setTreeOpen(false);
+    }
+
+    function refreshDefinition(event) {
+        if (event.detail.skill === skill) void loadFile(state.files.get(definitionPath), { force: true });
     }
 
     function fileTreeChanged(action, oldPath, data) {
@@ -196,76 +140,6 @@ export function mountSkills(root) {
         }
         if (previous !== state.activePath) void activate(state.activePath, { replace: true, focus: true });
         else renderTabs();
-        void showMetadata();
-    }
-
-    async function showMetadata() {
-        const version = ++metadataVersion;
-        try {
-            const draft = state.files.get('SKILL.md');
-            const file = draft?.loaded && !draft.error ? draft : await request('file', { path: 'SKILL.md' });
-            if (stopped || version !== metadataVersion) return;
-            const source = file.draft ?? file.content;
-            if (typeof source !== 'string') {
-                metadata.replaceChildren(element('p', 'skills-document-meta', 'Os metadados requerem uma definição em formato de texto.'));
-                return;
-            }
-            const current = readSkillMetadata(source);
-            const open = button('Abrir SKILL.md', () => { void activate('SKILL.md', { focus: true }); });
-            if (current.kind === 'invalid' || current.kind === 'raw') {
-                const note = current.kind === 'invalid' ? 'O cabeçalho YAML está incompleto ou inválido.' : 'Este formato de cabeçalho requer edição em Raw.';
-                metadata.replaceChildren(element('p', 'skills-document-meta', note), button('Abrir em Raw', () => { void openRawDefinition(); }));
-                return;
-            }
-            const list = element('dl', 'skills-metadata-list');
-            for (const [key, label] of [['name', 'Nome'], ['description', 'Descrição']]) {
-                const group = element('div');
-                group.append(element('dt', '', label), element('dd', '', current.fields[key]?.value || 'Não informado'));
-                list.append(group);
-            }
-            const actions = element('div', 'skills-document-actions');
-            actions.append(open);
-            if (file.editable) actions.append(button(current.kind === 'legacy' ? 'Adicionar metadados' : 'Editar metadados', () => { void editMetadata(); }));
-            metadata.replaceChildren(list, actions);
-        } catch (error) {
-            if (stopped || version !== metadataVersion) return;
-            metadata.replaceChildren(element('p', 'skills-document-meta', error.message));
-        }
-    }
-
-    async function openRawDefinition() {
-        await activate('SKILL.md', { focus: true });
-        if (editing?.path !== 'SKILL.md' || reviewPath) return;
-        switchFileEditorMode(editor, editing, 'raw');
-        renderControls?.();
-    }
-
-    async function editMetadata() {
-        await activate('SKILL.md');
-        const file = editing;
-        if (file?.path !== 'SKILL.md' || reviewPath || !file.editable) return;
-        const source = file.draft;
-        const current = readSkillMetadata(source);
-        if (current.kind === 'invalid' || current.kind === 'raw') {
-            await openRawDefinition();
-            return;
-        }
-        const values = await dialog(root, {
-            title: current.kind === 'legacy' ? 'Adicionar metadados' : 'Editar metadados',
-            description: 'Nome e descrição serão incluídos no rascunho de SKILL.md. Confira e salve o arquivo para aplicar.',
-            controls: [{ name: 'name', label: 'Nome', value: current.fields.name?.value },
-                { name: 'description', label: 'Descrição', type: 'textarea', value: current.fields.description?.value }],
-            confirm: 'Aplicar ao rascunho',
-        });
-        if (!values || stopped || editing !== file) return;
-        if (source !== file.draft) {
-            announce('O rascunho mudou. Abra os metadados novamente para continuar.', 'warning');
-            return;
-        }
-        try {
-            applyFileEdits(editor, editSkillMetadata(source, current, values));
-            editor.focus();
-        } catch (error) { announce(error.message, 'error'); }
     }
 
     function renderTabs() {
@@ -314,6 +188,7 @@ export function mountSkills(root) {
 
     function saveLocation(path, replace = false) {
         const url = new URL(location.href);
+        if (url.searchParams.get('file') !== path) url.searchParams.delete('mode');
         if (path) {
             url.searchParams.set('file', path);
             url.searchParams.delete('empty');
@@ -375,6 +250,7 @@ export function mountSkills(root) {
         void tree.selectFile(path);
         await loadFile(file, { force: update });
         if (state.activePath !== file.path || stopped) return;
+        if (file.loaded && editing !== file) renderFile();
         if (anchor && editor && !scrollToMarkdownHeading(editor, anchor)) announce(`O destino “${anchor}” não aparece neste arquivo.`, 'warning');
         else if (focus && editor) editor.focus();
         else if (focus) editorPanel.focus({ preventScroll: true });
@@ -553,7 +429,7 @@ export function mountSkills(root) {
                 const confirmed = await dialog(root, {
                     title: 'Comparar com a versão atual',
                     description: 'Use a revisão atual como base para continuar com seu rascunho. Confira e salve o texto resultante quando estiver pronto.',
-                    body: comparison(file.conflict.content || '', file.draft, 'Versão atual', 'Seu rascunho'),
+                    body: fileComparison(file.conflict.content || '', file.draft, 'Versão atual', 'Seu rascunho'),
                     confirm: 'Usar revisão atual como base',
                 });
                 if (confirmed) applyRemote(file, true);
@@ -590,7 +466,7 @@ export function mountSkills(root) {
         const status = element('span', 'skills-document-meta');
         status.setAttribute('role', 'status');
         const download = element('a', 'skills-tool-button', 'Baixar');
-        download.href = endpoint(skill, 'asset', { path: file.path, download: '1' });
+        download.href = skillsEndpoint(skill, 'asset', { path: file.path, download: '1' });
         download.setAttribute('download', file.name);
         actions.append(status, download);
         header.append(path, actions);
@@ -603,7 +479,7 @@ export function mountSkills(root) {
             if (file.kind === 'image') {
                 const image = element('img', 'skills-asset-preview');
                 image.alt = file.name;
-                image.src = endpoint(skill, 'asset', { path: file.path, inline: '1' });
+                image.src = skillsEndpoint(skill, 'asset', { path: file.path, inline: '1' });
                 image.addEventListener('error', () => image.replaceWith(element('p', 'skills-empty', 'A prévia está indisponível. Use Baixar para abrir o arquivo.')));
                 editorPanel.append(image);
             } else {
@@ -621,6 +497,13 @@ export function mountSkills(root) {
         editorPanel.append(toolbar, mdToolbar, surface);
         const selectMode = (mode) => {
             switchFileEditorMode(editor, file, mode);
+            if (mode !== 'raw') {
+                const url = new URL(location.href);
+                if (url.searchParams.has('mode')) {
+                    url.searchParams.delete('mode');
+                    history.replaceState(null, '', url);
+                }
+            }
             updateToolbar();
             editor.focus();
         };
@@ -674,14 +557,10 @@ export function mountSkills(root) {
         editing = file;
         editor = attachFileEditor(surface, file, {
             nonce: root.dataset.editorNonce,
-            imageUrl: (path) => endpoint(skill, 'asset', { path, inline: '1' }),
+            imageUrl: (path) => skillsEndpoint(skill, 'asset', { path, inline: '1' }),
             onChange: (text) => {
                 file.draft = text;
                 updateToolbar();
-                if (file.path === 'SKILL.md') {
-                    clearTimeout(metadataTimer);
-                    metadataTimer = setTimeout(() => { void showMetadata(); }, 175);
-                }
             },
             onOpenLink: (link) => { void showLinkActions(file, link); }, onSave: () => { void saveFile(file); },
         });
@@ -706,7 +585,7 @@ export function mountSkills(root) {
                 const approved = await dialog(root, {
                     title: `Confirmar alterações em ${file.name}`,
                     description: 'Confira o resultado que será gravado na fonte da skill.',
-                    body: comparison(file.content, content, 'Versão gravada', 'Resultado'), confirm: 'Confirmar e salvar',
+                    body: fileComparison(file.content, content, 'Versão gravada', 'Resultado'), confirm: 'Confirmar e salvar',
                 });
                 if (!approved || stopped) return;
                 input.resultHash = prepared.resultHash;
@@ -714,7 +593,6 @@ export function mountSkills(root) {
             const saved = await request('save', input, { method: 'POST' });
             Object.assign(file, saved, { content: saved.content ?? content });
             if (file.draft === content) file.draft = file.content;
-            if (file.path === 'SKILL.md' && !stopped) void showMetadata();
             announce('Arquivo salvo na fonte da skill.', 'success');
         } catch (error) {
             if (error.status === 409 || error.status === 404) {
@@ -735,7 +613,7 @@ export function mountSkills(root) {
         const version = ++locationVersion;
         const file = target.searchParams.get('file');
         const empty = target.searchParams.get('empty') === '1';
-        const defaultFile = empty ? '' : root.dataset.definitionAvailable === '1' ? 'SKILL.md' : '';
+        const defaultFile = empty ? '' : root.dataset.definitionAvailable === '1' ? definitionPath : '';
         const path = file ?? defaultFile;
         if (reviewPath && path === state.activePath) return;
         if (reviewPath && !await leaveReview()) {
@@ -744,6 +622,10 @@ export function mountSkills(root) {
         }
         if (stopped || version !== locationVersion) return;
         await activate(path, { history: false, update: true });
+        if (target.searchParams.get('mode') === 'raw' && !stopped && version === locationVersion && editing?.path === path) {
+            switchFileEditorMode(editor, editing, 'raw');
+            renderControls?.();
+        }
     }
 
     const controller = {
@@ -758,18 +640,18 @@ export function mountSkills(root) {
         },
         destroy() {
             stopped = true;
-            clearTimeout(metadataTimer);
+            for (const modal of root.querySelectorAll('dialog.skills-editor-dialog[open]')) modal.close();
             unsavedReviewChecks.delete(unsavedReview);
             disconnectEditor();
             tree.destroy();
             stopResize();
             reviewer.destroy();
             root.removeEventListener('keydown', handleRootKey);
+            window.removeEventListener('skills:definition-saved', refreshDefinition);
             mounts.delete(root);
         },
     };
     mounts.set(root, controller);
     void focusLocation();
-    void showMetadata();
     return controller;
 }

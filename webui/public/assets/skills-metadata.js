@@ -1,14 +1,26 @@
-import { isMap, isScalar, parseDocument } from './skills-code-editor.js';
+import { isMap, isScalar, parseDocument } from './skills-yaml.js';
 
 const fields = ['name', 'description'];
 
-export function readSkillMetadata(source) {
+function metadataBounds(source) {
     const opening = /^---[ \t]*\n/.exec(source);
-    if (!opening) return { kind: 'legacy', fields: {} };
+    if (!opening) return null;
     const start = opening[0].length;
     const closing = /^(?:---|\.\.\.)[ \t]*(?=\n|$)/m.exec(source.slice(start));
-    if (!closing) return { kind: 'invalid' };
-    const text = source.slice(start, start + closing.index);
+    return closing ? { start, end: start + closing.index, endOfHeader: start + closing.index + closing[0].length } : { start };
+}
+
+export function skillMetadataHeader(source) {
+    const bounds = metadataBounds(source);
+    return bounds ? source.slice(0, bounds.endOfHeader ?? bounds.start) : '';
+}
+
+export function readSkillMetadata(source) {
+    const bounds = metadataBounds(source);
+    if (!bounds) return { kind: 'legacy', fields: {} };
+    const { start, end } = bounds;
+    if (end === undefined) return { kind: 'invalid' };
+    const text = source.slice(start, end);
     const doc = parseDocument(text, { keepSourceTokens: true });
     if (doc.errors.length || doc.warnings.length || (doc.contents && !isMap(doc.contents))) return { kind: 'invalid' };
     const map = doc.contents;

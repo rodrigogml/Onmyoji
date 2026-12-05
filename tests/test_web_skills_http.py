@@ -168,6 +168,29 @@ def test_skill_file_import_and_download_at_limit(tmp_path):
         assert status == 200 and downloaded == payload
 
 
+def test_skill_catalog_metadata_returns_only_the_header_for_each_registered_skill(tmp_path):
+    with skill_panel(tmp_path) as (root, source, catalog, base, browser, _csrf, _cookies):
+        header = "---\nname: guia # manter comentário\ndescription: Guia de teste\n---\n"
+        (source / "SKILL.md").write_bytes((header + "\nConteúdo do corpo.\n").replace("\n", "\r\n").encode())
+        legacy = root / "shikigami-skills" / "legada"
+        legacy.mkdir()
+        (legacy / "SKILL.md").write_text("# Guia sem cabeçalho\n", encoding="utf-8")
+        with catalog.open("a", encoding="utf-8") as records:
+            records.write('\n[skills.legada]\nmode = "managed_copy"\nenabled = false\n')
+            records.write('\n[skills.ausente]\nmode = "managed_copy"\nenabled = false\n')
+        anonymous, _ = new_browser()
+        assert request(anonymous, base, "metadata")[0] == 401
+
+        status, headers, reply = request(browser, base, "metadata")
+        assert status == 200 and "no-store" in headers["Cache-Control"]
+        skills = {skill["id"]: skill for skill in reply["data"]["skills"]}
+        assert skills["guia"]["header"].rstrip("\n") == header.rstrip("\n")
+        assert skills["guia"]["editable"] is True
+        assert skills["legada"] == {"id": "legada", "header": "", "editable": True}
+        assert skills["ausente"] == {"id": "ausente", "header": None, "editable": False}
+        assert not (source / "executado").exists()
+
+
 SKILLS_COMPACT_HEADER_CHECK = r"""
     const compactSwitch = '(' + (() => {
         const view = document.querySelector('#portal-view');
@@ -193,6 +216,35 @@ SKILLS_COMPACT_HEADER_CHECK = r"""
             && Math.abs(heading.right - parseFloat(style.paddingRight) - toggle.right) <= 2
             && Math.abs((heading.top + heading.bottom - toggle.top - toggle.bottom) / 2) <= 2;
     }).toString() + ')()';
+    const compactCard = '(' + (() => {
+        const card = document.querySelector('[data-skills-list] [data-skill-publication]');
+        const body = card?.querySelector('.skills-card-detail');
+        const source = body?.querySelector('.skills-card-source');
+        const metadata = body?.querySelector('[data-skills-metadata]');
+        const actions = card?.querySelector('.skills-card-actions');
+        const edit = actions?.querySelector('button[data-skills-edit-metadata]');
+        const configure = actions?.querySelector('a');
+        if (!source || !metadata || !edit || !configure) return false;
+        const visible = child => (
+            child.checkVisibility() && getComputedStyle(child).clipPath !== 'inset(50%)'
+        );
+        const sourceWords = [...source.children].filter(visible).map(child => child.textContent.trim()).join(' ');
+        const editBounds = edit.getBoundingClientRect();
+        const configureBounds = configure.getBoundingClientRect();
+        return sourceWords === 'Fonte shikigami-skills/fonte'
+            && [...body.children].filter(visible).every(child => child === source || child === metadata)
+            && !source.contains(metadata) && !metadata.closest('details')
+            && metadata.getBoundingClientRect().top >= source.getBoundingClientRect().bottom
+            && [...metadata.querySelectorAll('dt')].map(term => term.textContent.trim()).join('/') === 'Nome/Descrição'
+            && metadata.textContent.includes('guia-do-cartao') && metadata.textContent.includes('Descrição do cartão')
+            && visible(edit) && visible(configure)
+            && edit.textContent.trim() === 'Editar metadados' && configure.textContent.trim() === 'Configurar'
+            && Boolean(edit.compareDocumentPosition(configure) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && Math.abs(editBounds.top + editBounds.bottom - configureBounds.top - configureBounds.bottom) <= 4
+            && configureBounds.left >= editBounds.right
+            && document.documentElement.scrollWidth <= 321;
+    }).toString() + ')()';
+    const dialogButton = (text) => `[...document.querySelectorAll('dialog[open] button:enabled')].find(button => button.textContent.trim() === ${JSON.stringify(text)})`;
     await command('Page.navigate', {url: base + '/?section=visao-geral'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#portal-view[data-portal-view=visao-geral]')",
         'A página inicial do portal não abriu.');
@@ -212,15 +264,56 @@ SKILLS_COMPACT_HEADER_CHECK = r"""
     if (!await evaluate(compactSwitch)) throw new Error('O retorno da gravação inseriu texto no cabeçalho do cartão.');
     await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
     await waitFor(compactSwitch, 'O switch do cartão perdeu o alinhamento na largura móvel.');
+    await waitFor(compactCard, 'O cartão não manteve fonte, metadados e ações na disposição esperada em 320 px.');
+    await evaluate("document.querySelector('[data-skills-edit-metadata]').click()");
+    await waitFor(`document.querySelector('dialog[open] [name=name]')?.value === 'guia-do-cartao'
+        && document.querySelector('dialog[open] [name=description]')?.value === 'Descrição do cartão'`,
+        'O modal não abriu com os metadados atuais.');
+    await evaluate(`document.querySelector('dialog[open] [name=name]').value = 'guia-atualizado';
+        document.querySelector('dialog[open] [name=description]').value = 'Descrição atualizada.';`);
+    await evaluate(dialogButton('Conferir alterações') + '.click()');
+    await waitFor(dialogButton('Confirmar e salvar') + ' != null', 'A edição do cartão não abriu a conferência de alterações.');
+    const savedDefinition = `(async () => {
+        const response = await fetch('?section=skills&api=file&skill=barinella&path=SKILL.md', {cache: 'no-store'});
+        return (await response.json()).data.content;
+    })()`;
+    const beforeConfirmation = await evaluate(savedDefinition);
+    if (!beforeConfirmation.includes('name: guia-do-cartao # preservar comentário') || beforeConfirmation.includes('guia-atualizado')) {
+        throw new Error('Conferir alterações gravou a definição antes da confirmação.');
+    }
+    await evaluate(dialogButton('Confirmar e salvar') + '.click()');
+    try {
+        await waitFor(`!document.querySelector('dialog[open]') && document.querySelector('[data-skills-metadata]').textContent.includes('guia-atualizado')
+            && document.querySelector('[data-skills-metadata]').textContent.includes('Descrição atualizada.')`,
+            'O cartão não refletiu os metadados gravados.');
+    } catch (error) {
+        const evidence = await evaluate(`({
+            summary: document.querySelector('[data-skills-metadata]')?.innerText,
+            dialog: document.querySelector('dialog[open]')?.innerText,
+            notices: [...document.querySelectorAll('[data-portal-notification]')].map(notice => notice.innerText)
+        })`);
+        evidence.saved = await evaluate(savedDefinition);
+        throw new Error(`${error.message} ${JSON.stringify(evidence)}`);
+    }
+    await evaluate('location.reload()');
+    await waitFor(`document.querySelector('[data-skills-metadata]')?.textContent.includes('guia-atualizado') && ` + compactSwitch,
+        'Recarregar a lista perdeu os metadados ou alterou o identificador do cartão.');
 """
 
 
-def test_skill_catalog_shows_only_the_compact_switch_in_each_header(tmp_path):
+def test_skill_catalog_compact_layout_and_metadata_editing_in_chromium(tmp_path):
     with skill_panel(tmp_path) as (_root, source, catalog, base, _browser, _csrf, cookies):
         catalog.write_text(catalog.read_text(encoding="utf-8").replace("[skills.guia]", "[skills.barinella]"), encoding="utf-8")
-        (source / "SKILL.md").write_text("# Guia\n", encoding="utf-8")
+        definition = source / "SKILL.md"
+        definition.write_text(
+            "---\nname: guia-do-cartao # preservar comentário\ndescription: Descrição do cartão\n---\n\n# Guia\n",
+            encoding="utf-8",
+        )
         run_browser_check(tmp_path, base, cookies, SKILLS_COMPACT_HEADER_CHECK)
         assert tomllib.loads(catalog.read_text(encoding="utf-8"))["skills"]["barinella"]["enabled"] is True
+        assert definition.read_text(encoding="utf-8") == (
+            '---\nname: "guia-atualizado" # preservar comentário\ndescription: "Descrição atualizada."\n---\n\n# Guia\n'
+        )
 
 
 SKILLS_BROWSER_CHECK = r"""
@@ -232,13 +325,17 @@ SKILLS_BROWSER_CHECK = r"""
         await evaluate(button + '.click()');
     };
     const tab = path => 'document.querySelector(' + JSON.stringify('[role=tab][data-file="' + path + '"]') + ')';
-    const linkPoint = "() => { const link = document.querySelector('.skills-md-link'); link.scrollIntoView({block:'center'}); const bounds = link.getBoundingClientRect(); return {x:bounds.x + bounds.width / 2,y:bounds.y + bounds.height / 2}; }";
+    const linkPoint = "() => { const link = document.querySelector('.skills-md-link'); link.scrollIntoView({block:'center',behavior:'instant'}); const bounds = link.getBoundingClientRect(); return {x:bounds.x + bounds.width / 2,y:bounds.y + bounds.height / 2}; }";
     await command('Page.navigate', {url: base + '/?section=skills'});
     await waitFor("document.querySelector('[data-skill-switch]:enabled')", 'O catálogo não habilitou o switch.');
     await evaluate("window.skillsPageIdentity = 1; document.querySelector('[data-skills-list] a').click()");
     await waitFor(tab('SKILL.md') + '?.getAttribute("aria-selected") === "true" && document.querySelector(".cm-content")?.textContent.includes("Introdução anterior")',
         'Configurar não abriu SKILL.md no editor.');
     if (!await evaluate('window.skillsPageIdentity === 1')) throw new Error('Configurar recarregou o portal.');
+    if (!await evaluate(`document.querySelector('[data-skills-file-panel] h2')?.textContent.trim() === 'Arquivos'
+        && !document.querySelector('#portal-view :is([data-skills-config], [data-skills-metadata], [data-skill-switch])')`)) {
+        throw new Error('Configurar deve abrir o painel de Arquivos sem repetir os controles do catálogo.');
+    }
 
     await clickButton('Raw');
     await waitFor("document.querySelector('.cm-content')?.textContent.includes('---')", 'Raw não mostrou a fonte do YAML.');
@@ -279,14 +376,29 @@ SKILLS_BROWSER_CHECK = r"""
     await clickButton('Voltar ao arquivo');
     await waitFor("document.querySelector('.cm-content')?.textContent.includes('Introdução nova')", 'O editor não atualizou o conteúdo após a revisão.');
 
+    await clickButton('Raw');
+    await evaluate("document.querySelector('.cm-content').focus()");
+    await command('Input.dispatchKeyEvent', {type:'keyDown', key:'End', code:'End', windowsVirtualKeyCode:35, modifiers:2});
+    await command('Input.dispatchKeyEvent', {type:'keyUp', key:'End', code:'End', windowsVirtualKeyCode:35, modifiers:2});
+    await command('Input.insertText', {text:'\nTrecho em rascunho.\n'});
+    await waitFor(tab('SKILL.md') + '?.hasAttribute("data-dirty")', 'O editor não marcou o rascunho da definição.');
+    await evaluate("document.querySelector('.skills-back a').click()");
+    await waitFor(`document.querySelector('[data-skills-list] [data-skills-metadata]')?.textContent.includes('Rascunho sem salvar')`,
+        'O catálogo não identificou o rascunho de SKILL.md.');
     await clickButton('Editar metadados');
-    await evaluate('document.querySelector("dialog[open] input[name=name]").value = "guia-atualizado"');
+    await waitFor(`document.querySelector('dialog[open] input[name=name]')?.value === 'guia'`,
+        'O catálogo não abriu os metadados do rascunho.');
+    await evaluate('document.querySelector("dialog[open] [name=name]").value = "guia-em-rascunho"');
     await clickButton('Aplicar ao rascunho');
-    await waitFor(tab('SKILL.md') + '?.hasAttribute("data-dirty") && document.querySelector("[data-skills-metadata]").textContent.includes("guia-atualizado")',
-        'Nome e descrição não compartilharam o rascunho de SKILL.md.');
-    await clickButton('Salvar arquivo');
-    await clickButton('Confirmar e salvar');
-    await waitFor(tab('SKILL.md') + '?.hasAttribute("data-dirty") === false', 'Os metadados não foram salvos.');
+    await waitFor(`document.querySelector('[data-skills-list] [data-skills-metadata]')?.textContent.includes('guia-em-rascunho')`,
+        'Os metadados do cartão não refletiram o rascunho.');
+    await evaluate("document.querySelector('[data-skills-list] a').click()");
+    await waitFor(tab('SKILL.md') + '?.hasAttribute("data-dirty") && document.querySelector(".cm-content")?.textContent.includes("Trecho em rascunho.")',
+        'O editor não retomou as edições do corpo da definição.');
+    await clickButton('Raw');
+    await waitFor("document.querySelector('.cm-content')?.textContent.includes('guia-em-rascunho')",
+        'A alteração de metadados não foi incorporada ao mesmo rascunho do editor.');
+    await clickButton('MD');
 
     await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
     await command('Emulation.setTouchEmulationEnabled', {enabled:true});
@@ -294,7 +406,18 @@ SKILLS_BROWSER_CHECK = r"""
     await waitFor("document.querySelector('[data-skills-file-layout]')?.hasAttribute('data-tree-open')", 'O explorador móvel não abriu.');
     if (!await evaluate('document.documentElement.scrollWidth <= 321')) throw new Error('A tela de 320 px tem rolagem horizontal.');
     await clickButton('Explorar arquivos');
-    const mobileLink = await evaluate('(' + linkPoint + ')()');
+    await waitFor("!document.querySelector('[data-skills-file-layout]').hasAttribute('data-tree-open')",
+        'O explorador móvel não voltou ao editor.');
+    await evaluate('(' + linkPoint + ')()');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    const mobileLink = await evaluate(`(() => {
+        const [rect] = document.querySelector('.skills-md-link').getClientRects();
+        const point = {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
+        if (!document.elementFromPoint(point.x, point.y)?.closest('.skills-md-link')) {
+            throw new Error('O link não ficou acessível ao toque depois de fechar o explorador.');
+        }
+        return point;
+    })()`);
     await command('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[mobileLink]});
     await waitFor(findButton('Abrir para editar') + ' != null', 'O toque prolongado não abriu as ações do link.');
     await command('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
@@ -317,7 +440,5 @@ def test_skill_editor_and_proposal_in_chromium(tmp_path):
         reference.write_text("# Referência\n", encoding="utf-8")
         run_browser_check(tmp_path, base, cookies, SKILLS_BROWSER_CHECK)
         assert reference.read_text(encoding="utf-8") == "Linha nova\n\n# Referência\n"
-        assert definition.read_text(encoding="utf-8") == (
-            header.replace("name: guia", 'name: "guia-atualizado"') + "Introdução nova.\n\nLimite anterior.\n"
-        )
+        assert definition.read_text(encoding="utf-8") == header + "Introdução nova.\n\nLimite anterior.\n"
         assert not proposal.exists()

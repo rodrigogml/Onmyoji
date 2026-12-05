@@ -387,10 +387,6 @@ export function findInFile(view) {
     openSearchPanel(view);
 }
 
-export function applyFileEdits(view, changes) {
-    if (changes.length) view.dispatch({ changes, userEvent: 'input.skills-metadata' });
-}
-
 function replaceSelection(view, content, offset = content.length, selected = 0, range = view.state.selection.main) {
     const anchor = range.from + offset;
     view.dispatch({ changes: { from: range.from, to: range.to, insert: content }, selection: { anchor, head: anchor + selected }, scrollIntoView: true });

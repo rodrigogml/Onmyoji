@@ -33,6 +33,9 @@ MAX_ASSET_BYTES = 5 * 1024 * 1024
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_TREE_RESULTS = 300
 MAX_TREE_SCAN = 10000
+_METADATA_HEADER_BYTES = 32 * 1024
+_METADATA_BATCH_BYTES = 1024 * 1024
+_METADATA_BATCH_FILES = 512
 CATALOG_PATH = 'configs/shikigami/skills.toml'
 _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*\Z')
 _REVISION = re.compile(r'[a-f0-9]{64}\Z')
@@ -46,6 +49,8 @@ _TEXT_FORMATS = ((codecs.BOM_UTF32_LE, 'utf-32-le'), (codecs.BOM_UTF32_BE, 'utf-
 _WINDOWS_RESERVED = re.compile(r'(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?\Z', re.IGNORECASE)
 _TABLE = re.compile(rb'^\s*\[\s*skills\s*\.\s*.+\]\s*(?:#.*)?$')
 _ENABLED = re.compile(rb'^[ \t]*enabled[ \t]*=[ \t]*(true|false)[ \t]*(?:#.*)?(?:\r?\n)?$')
+_HEADER_OPEN = re.compile(r'\A---[ \t]*\n')
+_HEADER_CLOSE = re.compile(r'^(?:---|\.\.\.)[ \t]*(?=\n|\Z)', re.MULTILINE)
 
 
 class SkillEditorError(RuntimeError):
@@ -171,23 +176,28 @@ def _revision_match(actual: str, expected: object) -> bool:
     return isinstance(expected, str) and bool(_REVISION.fullmatch(expected)) and hmac.compare_digest(actual, expected)
 
 
-def read_file_bytes(path: Path, limit: int = MAX_TEXT_BYTES) -> bytes:
+def _read_file_snapshot(path: Path, limit: int, *, prefix: bool = False) -> tuple[bytes, int]:
     value = _stat(path)
     if value is None or not stat.S_ISREG(value.st_mode):
         raise _missing()
-    if value.st_size > limit:
+    if not prefix and value.st_size > limit:
         raise SkillEditorError('too_large', 'O arquivo supera o limite para esta operação.')
     with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as handle:
         before = os.fstat(handle.fileno())
         if _io_identity(value) != _io_identity(before):
             raise _stale()
-        data = handle.read(limit + 1)
+        data = handle.read(limit if prefix else limit + 1)
         after = os.fstat(handle.fileno())
     if len(data) > limit:
         raise SkillEditorError('too_large', 'O arquivo supera o limite para esta operação.')
     final = _stat(path)
     if final is None or _identity(value) != _identity(final) or _identity(before) != _identity(after):
         raise _stale()
+    return data, value.st_size
+
+
+def read_file_bytes(path: Path, limit: int = MAX_TEXT_BYTES) -> bytes:
+    data, _ = _read_file_snapshot(path, limit)
     return data
 
 
@@ -195,10 +205,10 @@ def _text_format(data: bytes) -> tuple[bytes, str]:
     return next(((bom, encoding) for bom, encoding in _TEXT_FORMATS if data.startswith(bom)), (b'', 'utf-8'))
 
 
-def _decode(data: bytes) -> str:
+def _decode(data: bytes, *, final: bool = True) -> str:
     bom, encoding = _text_format(data)
     try:
-        text = data[len(bom):].decode(encoding)
+        text = codecs.getincrementaldecoder(encoding)().decode(data[len(bom):], final=final)
     except UnicodeDecodeError as error:
         raise SkillEditorError('unsupported_file', 'Use UTF-8 ou UTF-16/UTF-32 com BOM para editar o arquivo.') from error
     if any(ord(character) < 32 and character not in '\r\n\t' for character in text) or '\x7f' in text:
@@ -287,15 +297,61 @@ def _record(catalog: dict, skill_id: object) -> dict:
     return record
 
 
-def resolve_skill(root: Path, skill_id: object) -> Path:
-    """Retorna a raiz canônica indicada no catálogo de publicação da instância."""
-    root = root.resolve(strict=True)
-    _, _, catalog = _catalog(root)
+def _catalog_skill(root: Path, catalog: dict, skill_id: object) -> Path:
     record = _record(catalog, skill_id)
     source = resolve_entry(root, 'shikigami-skills/' + record.get('source', skill_id))
     if not source.is_dir():
         raise _missing()
     return source
+
+
+def resolve_skill(root: Path, skill_id: object) -> Path:
+    """Retorna a raiz canônica indicada no catálogo de publicação da instância."""
+    root = root.resolve(strict=True)
+    _, _, catalog = _catalog(root)
+    return _catalog_skill(root, catalog, skill_id)
+
+
+def _metadata_header(path: Path) -> tuple[str, bool]:
+    data, size = _read_file_snapshot(path, _METADATA_HEADER_BYTES, prefix=True)
+    final = len(data) == size
+    text = _normalized(_decode(data, final=final))
+    opening = _HEADER_OPEN.match(text)
+    if opening is None:
+        return '', size <= MAX_TEXT_BYTES and (final or re.fullmatch(r'---[ \t]*', text) is None)
+    closing = _HEADER_CLOSE.search(text, opening.end())
+    if closing is None:
+        return text, False
+    if not final and closing.end() == len(text):
+        return text[:closing.start()], False
+    return text[:closing.end()], size <= MAX_TEXT_BYTES
+
+
+def _metadata(root: Path) -> dict:
+    """Lê apenas o início do SKILL.md canônico dos registros existentes no catálogo."""
+    try:
+        _, _, catalog = _catalog(root)
+    except SkillEditorError as error:
+        if error.code == 'not_found':
+            return {'skills': []}
+        raise
+    items = []
+    remaining = _METADATA_BATCH_BYTES
+    for index, skill_id in enumerate(catalog.get('skills', {})):
+        header = None
+        editable = False
+        if index < _METADATA_BATCH_FILES and remaining > 0:
+            try:
+                source = _catalog_skill(root, catalog, skill_id)
+                header, editable = _metadata_header(resolve_entry(source, 'SKILL.md'))
+            except (OSError, SkillEditorError):
+                pass
+            if header is not None:
+                remaining -= len(header.encode('utf-8'))
+                if remaining < 0:
+                    header, editable = None, False
+        items.append({'id': skill_id, 'header': header, 'editable': editable})
+    return {'skills': items}
 
 
 def _valid_marker(source: Path, marker: str) -> bool:
@@ -744,6 +800,8 @@ def dispatch(root: Path, action: str, payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise SkillEditorError('invalid_input', 'Operação de Skills inválida.')
     root = root.resolve(strict=True)
+    if action == 'metadata':
+        return _metadata(root)
     if action == 'publication':
         return _publication(root, payload)
     if action in {'review-open', 'review-status', 'review-save', 'review-apply', 'review-discard', 'review-cleanup', 'review-preview'}:

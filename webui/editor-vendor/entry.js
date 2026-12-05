@@ -8,4 +8,3 @@ export { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language'
 export { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 export { json } from '@codemirror/lang-json';
 export { GFM } from '@lezer/markdown';
-export { isMap, isScalar, parseDocument } from 'yaml';

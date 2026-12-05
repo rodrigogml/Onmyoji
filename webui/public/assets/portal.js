@@ -224,6 +224,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     let skillsView;
     let skillsEditor;
     let stopSkillPublications;
+    let stopSkillCatalog;
 
     async function initializeSkills(view) {
         if (skillsView === view) return;
@@ -232,13 +233,22 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         skillsEditor = null;
         stopSkillPublications?.();
         stopSkillPublications = null;
-        const publications = view?.querySelector('[data-skills-publications]');
-        if (!publications) return;
+        stopSkillCatalog?.();
+        stopSkillCatalog = null;
+        const catalog = view?.querySelector('[data-skills-list]');
+        const editor = view?.querySelector('[data-skills-editor]');
+        if (!catalog && !editor) return;
         try {
-            const { mountSkillsPublication } = await import('/assets/skills-publication.js');
-            if (skillsView !== view || !view.isConnected) return;
-            stopSkillPublications = mountSkillsPublication(publications);
-            const editor = view.querySelector('[data-skills-editor]');
+            if (catalog) {
+                const { mountSkillsPublication } = await import('/assets/skills-publication.js');
+                if (skillsView !== view || !view.isConnected) return;
+                stopSkillPublications = mountSkillsPublication(catalog);
+                if (catalog.querySelector('[data-skills-metadata]')) {
+                    const { mountSkillsCatalog } = await import('/assets/skills-catalog.js');
+                    if (skillsView !== view || !view.isConnected) return;
+                    stopSkillCatalog = mountSkillsCatalog(catalog);
+                }
+            }
             if (editor) {
                 const { mountSkills } = await import('/assets/skills-editor.js');
                 if (skillsView !== view || !view.isConnected) return;

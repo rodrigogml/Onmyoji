@@ -2,25 +2,30 @@ import { build } from 'esbuild';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const bundle = await build({
-    entryPoints: ['entry.js'],
-    outfile: 'skills-code-editor.js',
+const options = {
     format: 'esm',
     bundle: true,
     minify: true,
     target: ['es2022'],
     legalComments: 'none',
     metafile: true,
-    banner: { js: '/* CodeMirror 6 and dependencies. See webui/licenses/skills-code-editor.txt. */' },
-});
+};
+const bundles = await Promise.all([
+    build({ ...options, entryPoints: ['entry.js'], outfile: 'skills-code-editor.js',
+        banner: { js: '/* CodeMirror 6 and dependencies. See webui/licenses/skills-code-editor.txt. */' } }),
+    build({ ...options, entryPoints: ['yaml-entry.js'], outfile: 'skills-yaml.js',
+        banner: { js: '/* YAML. See webui/licenses/skills-code-editor.txt. */' } }),
+]);
 
 const packages = new Set();
-for (const file of Object.keys(bundle.metafile.inputs)) {
-    const parts = file.split('/');
-    const lastModules = parts.lastIndexOf('node_modules');
-    if (lastModules < 0) continue;
-    const depth = parts[lastModules + 1].startsWith('@') ? 3 : 2;
-    packages.add(join(...parts.slice(0, lastModules + depth)));
+for (const bundle of bundles) {
+    for (const file of Object.keys(bundle.metafile.inputs)) {
+        const parts = file.split('/');
+        const lastModules = parts.lastIndexOf('node_modules');
+        if (lastModules < 0) continue;
+        const depth = parts[lastModules + 1].startsWith('@') ? 3 : 2;
+        packages.add(join(...parts.slice(0, lastModules + depth)));
+    }
 }
 
 const notices = [];

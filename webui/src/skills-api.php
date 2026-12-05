@@ -40,7 +40,7 @@ function outputSkillAsset(array $asset, string $method, string $path): never
 /** Mantém as operações dos arquivos na sessão administrativa e no serviço de Skills da base. */
 function handleSkillsApi(string $root, string $method, bool $secure, mixed $action): never
 {
-    $reads = ['catalog', 'tree', 'search', 'file', 'asset'];
+    $reads = ['catalog', 'metadata', 'tree', 'search', 'file', 'asset'];
     $writes = ['publication', 'prepare-save', 'save', 'create', 'import', 'move', 'delete',
         'review-open', 'review-status', 'review-save', 'review-preview', 'review-apply', 'review-discard', 'review-cleanup'];
     if (!in_array($action, [...$reads, ...$writes], true)) {
