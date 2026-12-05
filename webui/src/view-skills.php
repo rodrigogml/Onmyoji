@@ -2,20 +2,23 @@
 
 declare(strict_types=1);
 
-$renderSkillPublication = static function (array $skill) use ($escape): void {
+$renderSkillSwitch = static function (array $skill, bool $compact = false) use ($escape): void {
+    ?>
+    <label class="switch-field skills-switch<?= $compact ? ' skills-card-switch' : '' ?>">
+        <?php if (!$compact) : ?><span>Publicar no workspace</span><?php endif; ?>
+        <input type="checkbox" role="switch" name="enabled" data-skill-switch
+               data-can-enable="<?= $skill['definitionAvailable'] ? '1' : '0' ?>"
+               aria-label="<?= $escape('Publicar ' . $skill['id'] . ' no workspace') ?>"
+               <?= $skill['enabled'] ? ' checked' : '' ?> disabled>
+    </label>
+    <?php
+};
+
+$renderSkillPublicationFeedback = static function (array $skill) use ($escape): void {
     $status = $skill['enabled'] ? 'Publicação habilitada' : 'Publicação desabilitada';
     ?>
-    <div class="skills-publication" data-skill-publication="<?= $escape($skill['id']) ?>">
-        <label class="switch-field skills-switch">
-            <span>Publicar no workspace</span>
-            <input type="checkbox" role="switch" name="enabled" data-skill-switch
-                   data-can-enable="<?= $skill['definitionAvailable'] ? '1' : '0' ?>"
-                   aria-label="<?= $escape('Publicar ' . $skill['id'] . ' no workspace') ?>"
-                   <?= $skill['enabled'] ? ' checked' : '' ?> disabled>
-        </label>
-        <span class="skills-publication-status" data-skill-status role="status"><?= $escape($status) ?></span>
-        <button type="button" class="primary-button secondary-button skills-retry" data-skill-retry hidden>Tentar novamente</button>
-    </div>
+    <span class="skills-publication-status" data-skill-status role="status"><?= $escape($status) ?></span>
+    <button type="button" class="primary-button secondary-button skills-retry" data-skill-retry hidden>Tentar novamente</button>
     <?php
 };
 
@@ -34,16 +37,18 @@ $renderSkillSourceStatus = static function (array $skill): void {
         <?php foreach ($skillState['skills'] as $skill) :
             $heading = 'skill-' . hash('sha256', $skill['id']);
             ?>
-            <section class="panel content-panel" aria-labelledby="<?= $escape($heading) ?>">
-                <header class="panel-header skills-panel-heading">
+            <section class="panel content-panel" aria-labelledby="<?= $escape($heading) ?>"
+                         data-skill-publication="<?= $escape($skill['id']) ?>">
+                <header class="panel-header skills-card-heading">
                     <?= $icon('skills') ?>
                     <h2 id="<?= $escape($heading) ?>"><?= $escape($skill['id']) ?></h2>
-                    <?php $renderSkillPublication($skill); ?>
+                    <?php $renderSkillSwitch($skill, compact: true); ?>
                 </header>
                 <div class="skills-card-detail">
                     <span>Fonte</span>
                     <code><?= $escape('shikigami-skills/' . $skill['source']) ?></code>
                     <?php $renderSkillSourceStatus($skill); ?>
+                    <?php $renderSkillPublicationFeedback($skill); ?>
                 </div>
                 <footer class="form-footer">
                     <a class="primary-button secondary-button"
@@ -76,7 +81,10 @@ $renderSkillSourceStatus = static function (array $skill): void {
                 <header class="panel-header skills-panel-heading">
                     <?= $icon('sliders') ?>
                     <h2 id="skill-config-title">Configurações</h2>
-                    <?php $renderSkillPublication($selectedSkill); ?>
+                    <div class="skills-publication" data-skill-publication="<?= $escape($selectedSkill['id']) ?>">
+                        <?php $renderSkillSwitch($selectedSkill); ?>
+                        <?php $renderSkillPublicationFeedback($selectedSkill); ?>
+                    </div>
                 </header>
                 <div class="skills-config-body">
                     <dl class="detail-list detail-list-plain skills-config-details">

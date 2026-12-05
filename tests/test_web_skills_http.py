@@ -168,6 +168,36 @@ def test_skill_file_import_and_download_at_limit(tmp_path):
         assert status == 200 and downloaded == payload
 
 
+SKILLS_COMPACT_HEADER_CHECK = r"""
+    const compactSwitch = "(() => {"
+        + "const header = document.querySelector('[data-skills-list] .panel-header');"
+        + "const control = header.querySelector('[role=switch]');"
+        + "const heading = header.getBoundingClientRect(), toggle = control.getBoundingClientRect();"
+        + "const label = getComputedStyle(control.parentElement), style = getComputedStyle(header);"
+        + "return header.textContent.trim() === header.querySelector('h2').textContent.trim()"
+        + " && !!control.getAttribute('aria-label') && label.backgroundColor === 'rgba(0, 0, 0, 0)'"
+        + " && label.borderRightWidth === '0px' && getComputedStyle(control).borderRightWidth === '0px'"
+        + " && Math.abs(heading.right - parseFloat(style.paddingRight) - toggle.right) <= 2"
+        + " && Math.abs((heading.top + heading.bottom - toggle.top - toggle.bottom) / 2) <= 2;})()";
+    await command('Page.navigate', {url: base + '/?section=skills'});
+    await waitFor("document.querySelector('[data-skill-switch]:enabled')", 'O catálogo não habilitou o switch.');
+    if (!await evaluate(compactSwitch)) throw new Error('O cabeçalho do cartão não exibiu apenas o switch à direita e centralizado.');
+    await evaluate("document.querySelector('[data-skill-switch]').click()");
+    await waitFor("document.querySelector('[data-skill-switch]:checked') && document.querySelector('[data-skill-status]').textContent.includes('Salvo para a próxima sincronização')",
+        'O switch compacto não confirmou o salvamento automático.');
+    if (!await evaluate(compactSwitch)) throw new Error('O retorno da gravação inseriu texto no cabeçalho do cartão.');
+    await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
+    await waitFor(compactSwitch, 'O switch do cartão perdeu o alinhamento na largura móvel.');
+"""
+
+
+def test_skill_catalog_shows_only_the_compact_switch_in_each_header(tmp_path):
+    with skill_panel(tmp_path) as (_root, source, catalog, base, _browser, _csrf, cookies):
+        (source / "SKILL.md").write_text("# Guia\n", encoding="utf-8")
+        run_browser_check(tmp_path, base, cookies, SKILLS_COMPACT_HEADER_CHECK)
+        assert tomllib.loads(catalog.read_text(encoding="utf-8"))["skills"]["guia"]["enabled"] is True
+
+
 SKILLS_BROWSER_CHECK = r"""
     const buttons = 'Array.from(document.querySelectorAll("button:not([disabled])")).filter(b => b.getClientRects().length)';
     const findButton = text => buttons + '.find(b => b.textContent.trim() === ' + JSON.stringify(text) + ')';

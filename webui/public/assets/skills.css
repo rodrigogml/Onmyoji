@@ -2,6 +2,10 @@
     gap: 1rem;
 }
 
+.skills-card-heading > h2 {
+    min-inline-size: 0;
+}
+
 .skills-panel-heading {
     flex-wrap: wrap;
     align-items: baseline;
@@ -33,6 +37,15 @@
     cursor: default;
 }
 
+.skills-card-switch {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+}
+
+.skills-card-switch input {
+    border: 0;
+}
+
 .skills-publication-status {
     color: var(--muted);
     font-size: .78rem;
@@ -45,6 +58,19 @@
 
 .skills-retry {
     font-size: .8rem;
+}
+
+.skills-card-detail > .skills-publication-status:not([data-error]) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.skills-card-detail > .skills-retry {
+    justify-self: start;
 }
 
 .skills-card-detail,
