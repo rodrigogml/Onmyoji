@@ -25,6 +25,7 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
     monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
     with closing(gateway.database):
         target = gateway.store.web_create(owner, "Teclado mobile")["id"]
+        gateway.store.web_submit(owner, target, 'viewport-message', "Mensagem do histórico\n" * 100)
         browser, cookies = new_browser()
         script = f"const width = {width}; const target = {json.dumps(target)};\n" + r"""
             await command('Emulation.setDeviceMetricsOverride', {width, height:844, deviceScaleFactor:1, mobile:false});
@@ -39,6 +40,7 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
             await waitFor(`document.querySelector('[data-chat-thread="${target}"]')`, 'Faltou a conversa.');
             await evaluate(`document.querySelector('[data-chat-thread="${target}"]').click()`);
             await waitFor("!document.querySelector('[data-chat-input]').disabled", 'Prompt indisponível.');
+            await waitFor("document.querySelector('[data-chat-timeline]').scrollHeight > 2000", 'Faltou o histórico longo.');
             await evaluate(`document.querySelector('[data-chat-input]').focus()`);
             const fits = `(() => {
                 const vv = window.visualViewport;
@@ -48,12 +50,19 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
                     return box.height > 0 && box.top >= vv.offsetTop - 1 && box.bottom <= vv.offsetTop + vv.height + 1;
                 });
             })()`;
+            const atEnd = `(() => {
+                const timeline = document.querySelector('[data-chat-timeline]');
+                return timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop <= 2;
+            })()`;
             for (const [height, offsetTop, event] of [[390,0,'resize'], [390,95,'scroll'], [300,40,'resize'], [844,0,'resize']]) {
+                await evaluate("document.querySelector('[data-chat-timeline]').scrollTop = document.querySelector('[data-chat-timeline]').scrollHeight");
                 await evaluate(`Object.assign(visualViewport, {height:${height}, offsetTop:${offsetTop}}); visualViewport.dispatchEvent(new Event('${event}'))`);
+                await waitFor(`Math.abs(document.querySelector('.chat-shell').getBoundingClientRect().height - ${height}) < 1`, 'A altura do viewport não foi aplicada.');
                 try { await waitFor(fits, 'O teclado escondeu o cabeçalho ou o prompt completo.'); }
                 catch (error) {
                     throw Error(error.message + await evaluate(`JSON.stringify([...document.querySelectorAll('.chat-shell, .topbar, .chat-app, .chat-conversation-header, .chat-composer, [data-chat-send]')].map(el => [el.className, el.getBoundingClientRect().toJSON(), getComputedStyle(el).minHeight, el.style.cssText]))`));
                 }
+                await waitFor(atEnd, 'O redimensionamento perdeu o fim do histórico.');
                 await evaluate(`(() => { const input = document.querySelector('[data-chat-input]'); input.value = 'linha\\n'.repeat(40); input.dispatchEvent(new Event('input', {bubbles:true})); })()`);
                 try { await waitFor(fits, 'Um texto longo escondeu os controles do prompt.'); }
                 catch (error) {
@@ -67,6 +76,15 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
                 })()`);
                 await waitFor(fits, 'Os anexos empurraram o envio para fora da tela.');
                 await evaluate("document.querySelector('[data-chat-draft-files]').hidden = true");
+            }
+            // Ler mensagens antigas não deve provocar um salto ao fim.
+            await evaluate(`(() => { const input = document.querySelector('[data-chat-input]'); input.value = ''; input.dispatchEvent(new Event('input', {bubbles:true})); input.blur(); })()`);
+            await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+            await evaluate("document.querySelector('[data-chat-timeline]').scrollTop = 200");
+            for (const height of [390, 844]) {
+                await evaluate(`visualViewport.height = ${height}; visualViewport.dispatchEvent(new Event('resize'))`);
+                await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+                if (!await evaluate("Math.abs(document.querySelector('[data-chat-timeline]').scrollTop - 200) < 2")) throw Error('O resize deslocou a leitura do histórico: ' + await evaluate("document.querySelector('[data-chat-timeline]').scrollTop"));
             }
             const before = await evaluate("document.querySelector('.chat-shell').getBoundingClientRect().height");
             await evaluate("Object.assign(visualViewport, {height:422, scale:2}); visualViewport.dispatchEvent(new Event('resize'))");
