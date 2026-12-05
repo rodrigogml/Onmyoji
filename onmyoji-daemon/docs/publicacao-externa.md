@@ -398,6 +398,27 @@ sondagem também aparece em **Mini Apps**. Uma política de acesso, uma falha
 de origem ou um erro público podem impedir a confirmação HTTPS enquanto o
 `cloudflared` continua conectado. As sondagens HTTPS são diagnósticas.
 
+### Recuperação da origem em túneis cadastrados
+
+Em **Túneis**, o Daemon consulta a origem HTTP(S) e o hostname público
+separadamente. Uma recusa de conexão na origem aponta para o serviço que
+deveria escutar na porta configurada. O conector pode continuar pronto mesmo
+quando o acesso público retorna HTTP 502.
+
+Para uma origem Windows já operada como serviço neste host, preencha
+**Serviço Windows da origem** com o nome interno registrado no Windows.
+O destino deve usar um IP de loopback literal. Depois de duas observações
+separadas por pelo menos 10 segundos de recusa TCP, o Daemon pode solicitar
+a partida do serviço parado com a própria conta. A próxima tentativa de
+partida respeita um intervalo de 60 segundos. O Daemon verifica novamente a
+origem e a resposta pública e informa permissões insuficientes, serviço
+ausente, desabilitado ou ativo sem escuta.
+
+O vínculo é opcional e pode ser removido no cadastro. Ausência de vínculo,
+timeout, erro HTTP ou falha de certificado geram diagnóstico. A ação de
+recuperação se limita à partida de um serviço parado, sem mudar DNS,
+ingress ou o processo do conector.
+
 ## Migração da configuração antiga
 
 > [!IMPORTANT]

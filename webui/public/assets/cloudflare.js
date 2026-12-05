@@ -76,6 +76,8 @@ import { showPortalNotification } from './portal-notifications.js';
         form.querySelector('[data-cloudflare-tunnel-destination-url]').hidden = !forwards;
         url.disabled = !forwards;
         url.required = forwards;
+        form.querySelector('[data-cloudflare-origin-service]').hidden = !forwards;
+        form.elements.namedItem('origin_windows_service').disabled = !forwards;
     }
 
     function resetTunnelForm(form) {

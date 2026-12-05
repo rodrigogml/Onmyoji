@@ -37,7 +37,7 @@ ACTIONS = {
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
     "restart-connector": {"tunnel", "confirm"},
     "release-executable": {"executable", "confirm"},
-    "update-registered-tunnel": {"alias", "revision", "confirm", "hostname_label", "zone", "destination_type", "destination_url"},
+    "update-registered-tunnel": {"alias", "revision", "confirm", "hostname_label", "zone", "destination_type", "destination_url", "origin_windows_service"},
     "set-registered-tunnel-active": {"alias", "revision", "confirm", "active"},
     "delete-registered-tunnel": {"alias", "revision", "confirm"},
     "test-registered-tunnel": {"alias", "revision", "confirm"},

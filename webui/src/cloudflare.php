@@ -70,7 +70,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $zoneAction = in_array($action, ['save_zone', 'test_zone_credentials'], true);
     $zoneReference = ($form['credential_source'] ?? null) === 'account' ? ['alias'] : $credentialReference;
     $tunnelDefinition = ['revision', 'hostname_label', 'zone', 'destination_type',
-        ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url'] : [])];
+        ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url', 'origin_windows_service'] : [])];
     $fields = match ($action) {
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
@@ -101,6 +101,9 @@ function submitCloudflare(string $root, string $section, string $action, array $
     };
     $input = [];
     foreach ($fields as $name) {
+        if ($name === 'origin_windows_service' && !array_key_exists($name, $form)) {
+            continue;
+        }
         if ($zoneAction && $name !== 'revision') {
             if (!array_key_exists($name, $form) || ($name === 'credential_entry_path' && ($form['credential_path_mode'] ?? null) === 'standard')) {
                 continue;

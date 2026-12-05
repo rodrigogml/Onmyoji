@@ -545,10 +545,12 @@ def test_registered_tunnel_reconciles_its_dns_ingress_and_connector(available_co
     observed = next(item for item in service.status()["tunnels"] if item["alias"] == key)
     assert observed["active"] and observed["operational_state"] == "active" and observed["origin_url"] == published["service"]
 
-    unhealthy = Mock(return_value={"state": "error", "detail": "O destino respondeu HTTP 502.", "http_status": 502})
+    unhealthy = Mock(side_effect=lambda _url, label, **options:
+                     {"state": "error", "detail": "O destino respondeu HTTP 502.", "http_status": 502}
+                     if options.get("public") else {"state": "ok", "label": label, "detail": "Origem disponível."})
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", unhealthy)
     service.registered.reconcile(key)
-    unhealthy.assert_called_once_with(f"https://{hostname}", "HTTPS público", public=True, timeout=2, max_addresses=1)
+    unhealthy.assert_any_call(f"https://{hostname}", "HTTPS público", public=True, timeout=2, max_addresses=1)
     observed = next(item for item in service.status()["tunnels"] if item["alias"] == key)
     assert observed["connected"] and observed["operational_state"] == "degraded"
     assert observed["operational_error_code"] == "public_https_unhealthy"
@@ -558,6 +560,75 @@ def test_registered_tunnel_reconciles_its_dns_ingress_and_connector(available_co
     process.stop.assert_called_once()
     assert hostname not in remote.dns and remote.configurations[identifier]["ingress"] == [fallback]
     assert not remote.tunnels[identifier].get("deleted_at")
+
+
+def test_502_from_refused_origin_starts_only_the_linked_service(available_connector, monkeypatch):
+    service, remote, process = available_connector
+    tunnel = registered_forward(service, url="http://127.0.0.1:8000")
+    key = tunnel["alias"]
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    remote_before = [item for item in remote.calls if item[1] != "GET"]
+    origin_ready = False
+
+    def probe(_url, label, **options):
+        if origin_ready:
+            return {"state": "ok", "label": label, "detail": "HTTP 200.", "http_status": 200}
+        if options.get("public"):
+            return {"state": "error", "label": label, "detail": "HTTP 502.", "http_status": 502}
+        return {"state": "error", "label": label, "error_code": "tcp_connection_refused", "detail": "Conexão recusada."}
+
+    def start(_name):
+        nonlocal origin_ready
+        origin_ready = True
+        return "start_requested"
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", probe)
+    starter = Mock(side_effect=start)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.start_stopped_service", starter)
+    rpc(service, "activate")
+    wait_until(lambda: service.connectors.status(key)["connected"])
+    retry_registered(service, key)
+    wait_until(lambda: service.registered.observed[key].public_https_state == "error")
+    status = next(item for item in service.status()["tunnels"] if item["alias"] == key)
+    assert status["connected"] and status["operational_error_code"] == "origin_connection_refused"
+    assert status["public_https_state"] == "error" and status["origin_health"]["error_code"] == "tcp_connection_refused"
+    starter.assert_not_called()
+
+    change_registered(service, "update-registered-tunnel", tunnel, hostname_label="registro", zone="main",
+                      destination_type="forward", destination_url="http://127.0.0.1:8000",
+                      origin_windows_service="LocalBackend")
+    service.registered.reconcile(key)
+    starter.assert_not_called()
+    with service.registered.observation_lock:
+        service.registered.observed[key].refused_since -= 11
+    retry_registered(service, key)
+    wait_until(lambda: service.registered.observed[key].public_https_state == "ok")
+    starter.assert_called_once_with("LocalBackend")
+    retry_registered(service, key)
+    wait_until(lambda: service.registered.observed[key].public_https_state == "ok" and
+               service.registered.observed[key].error is None)
+    assert [item for item in remote.calls if item[1] != "GET"] == remote_before
+    process.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["http", "tls"])
+def test_origin_http_and_tls_errors_do_not_start_services(available_connector, monkeypatch, failure):
+    service, _remote, _process = available_connector
+    tunnel = registered_forward(service)
+    key = tunnel["alias"]
+    change_registered(service, "update-registered-tunnel", tunnel, hostname_label="registro", zone="main",
+                      destination_type="forward", destination_url="http://127.0.0.1:3000",
+                      origin_windows_service="LocalBackend")
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    result = {"state": "error", "detail": "Falha da origem."}
+    if failure == "http":
+        result["http_status"] = 502
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", lambda *_args, **_options: result)
+    starter = Mock()
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.start_stopped_service", starter)
+    service.registered.reconcile(key, automatic=True)
+    assert service.registered.observed[key].error.code == "origin_http_unhealthy"
+    starter.assert_not_called()
 
 
 def test_registered_tunnel_recovers_after_new_ingress_was_accepted_without_response(available_connector):
@@ -651,8 +722,8 @@ def test_registered_instance_uses_the_panel_origin_and_tls_parameters(available_
     before = len([method for _token, method, _path in remote.calls if method != "GET"])
     result = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
     assert result["hostname"] == tunnel["hostname"] and len(result["checks"]) == 7
-    check.assert_any_call(panel["url"], "Origem HTTP(S)", ca_file=panel["ca_file"], host_header=panel["host_header"],
-                          server_name=panel["server_name"])
+    check.assert_any_call(panel["url"], "Origem HTTP(S)", ca_file=panel["ca_file"], host_header=tunnel["hostname"],
+                          server_name=panel["server_name"], timeout=3)
     check.assert_any_call("https://" + tunnel["hostname"], "HTTPS público", public=True)
     check.assert_any_call("http://" + tunnel["hostname"], "HTTP público", public=True)
     assert len([method for _token, method, _path in remote.calls if method != "GET"]) == before

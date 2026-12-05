@@ -936,7 +936,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert request_path.read_bytes() == previous_request
             saved_tunnel = post_json(tunnel_url, tunnel | {
                 "destination_url": "https://origem.exemplo.test:8443", "hostname": "forjado.exemplo.test",
-                "account": "outra-conta", "enabled": "1",
+                "account": "outra-conta", "enabled": "1", "origin_windows_service": "IgnoredService",
             })
             assert saved_tunnel["ok"] and saved_tunnel["message"] == {"kind": "success", "text": "Túnel cadastrado."}
             assert saved_tunnel["fragments"] == ["cloudflare-notice", "cloudflare-tunnels", "cloudflare-tunnel-editors"]
@@ -948,6 +948,11 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert post_json(tunnel_url, tunnel | destination)["ok"]
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "register_tunnel", "data": registration | destination,
+            }
+            local_destination = destination | {"destination_url": "http://127.0.0.1:8000", "origin_windows_service": "LocalBackend"}
+            assert post_json(tunnel_url, tunnel | local_destination)["ok"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "register_tunnel", "data": registration | local_destination,
             }
 
             tunnel_ref = {"alias": "painel", "revision": "9"}
