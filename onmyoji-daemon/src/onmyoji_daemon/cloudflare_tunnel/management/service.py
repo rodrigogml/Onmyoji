@@ -20,6 +20,7 @@ from .catalog import (
     zone_credential_reference,
 )
 from .connectors import Connectors, executable_status
+from .inventory_diagnostics import describe_replica, inspect_dependencies
 from .registered import RegisteredTunnels
 from .remote import (
     ACTIVE_TUNNEL_STATUS, DNS_INVENTORY_MAX_PAGE, DNS_RECORD_TYPE, ManagementCloudflareClient, credential_client, zone_api_token,
@@ -225,8 +226,7 @@ class CloudflareManagementService:
             progress("conferindo a identidade e as conexões do túnel para preparar a exclusão")
             client = credential_client(self.credentials, account)
             tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
-            connectors = client.inventory_tunnel_connections(account["account_id"], tunnel_id)
-            return self._remote_delete_options(account, tunnel, connectors)
+        return self._diagnose_remote_deletion(state, account, client, tunnel, progress)
 
     def _inspect_external_tunnel(self, state, account, client, tunnel_id):
         tunnel = client.inspect_inventory_tunnel(account["account_id"], tunnel_id)
@@ -249,6 +249,19 @@ class CloudflareManagementService:
         if None not in connectors:
             target["cleanup_ticket"] = self._issue_tunnel_delete_ticket(account, tunnel, now, tuple(dict.fromkeys(connectors)))
         return target
+
+    def _diagnose_remote_deletion(self, state, account, client, tunnel, progress):
+        progress("consultando réplicas, ingress, DNS e rotas privadas")
+        dependencies = inspect_dependencies(client, self.catalog.root, self.credentials, state, account, tunnel)
+        replicas = client.inventory_tunnel_replicas(account["account_id"], tunnel["tunnel_id"])
+        identifiers = [client.replica_id(replica) for replica in replicas]
+        report = self._remote_delete_options(account, tunnel, identifiers)
+        report["diagnostics"] = {
+            **dependencies, "connection_count": sum(len(replica["conns"]) for replica in replicas),
+            "replicas": [describe_replica(replica, identity) for replica, identity in zip(replicas[:50], identifiers[:50], strict=True)],
+            "replicas_limited": len(replicas) > 50,
+        }
+        return report
 
     def _take_tunnel_delete_ticket(self, account_alias, tunnel_id, identifier, *, cleanup=False):
         ticket = self.tunnel_delete_tickets.get(identifier)
@@ -273,17 +286,16 @@ class CloudflareManagementService:
             tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
             if tunnel["name"] != ticket.name or (ticket.config_source and tunnel["config_src"] != ticket.config_source):
                 raise TunnelError("stale_inventory", "A identidade do túnel mudou na Cloudflare. Consulte o inventário novamente.")
-            connectors = client.inventory_tunnel_connections(ticket.account_id, tunnel_id)
-            if not connectors or not set(connectors).issubset(ticket.connector_ids):
-                return self._remote_delete_options(account, tunnel, connectors)
-            progress("removendo as conexões dos conectores confirmados na Cloudflare")
-            for connector_id in ticket.connector_ids:
-                if connector_id in connectors:
-                    client.cleanup_inventory_tunnel_connector(ticket.account_id, tunnel_id, connector_id)
-            progress("verificando as conexões restantes antes de oferecer a exclusão")
-            tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
-            connectors = client.inventory_tunnel_connections(ticket.account_id, tunnel_id)
-            return self._remote_delete_options(account, tunnel, connectors)
+            replicas = client.inventory_tunnel_replicas(ticket.account_id, tunnel_id)
+            connectors = {client.replica_id(replica) for replica in replicas}
+            if connectors and connectors.issubset(ticket.connector_ids):
+                progress("removendo as conexões dos conectores confirmados na Cloudflare")
+                for connector_id in ticket.connector_ids:
+                    if connector_id in connectors:
+                        client.cleanup_inventory_tunnel_connector(ticket.account_id, tunnel_id, connector_id)
+                progress("verificando as conexões restantes antes de oferecer a exclusão")
+                tunnel = self._inspect_external_tunnel(state, account, client, tunnel_id)
+        return self._diagnose_remote_deletion(state, account, client, tunnel, progress)
 
     def _delete_remote_tunnel(self, account_alias, tunnel_id, identifier, progress):
         ticket = self._take_tunnel_delete_ticket(account_alias, tunnel_id, identifier)

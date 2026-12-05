@@ -190,13 +190,15 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
                         <?php if (($remoteDeleteTarget['connector_count'] ?? 0) > 0) : ?>
                             <p>Conectores identificados <strong><?= $escape((string) $remoteDeleteTarget['connector_count']) ?></strong></p>
                         <?php endif; ?>
-                        <p>A seção de réplicas do túnel no painel da Cloudflare ajuda a identificar os conectores.</p>
                         <?php if (!$remoteDeleteCanCleanup) : ?>
                             <p>A Cloudflare precisa identificar os conectores para permitir a desconexão pelo portal.</p>
                         <?php endif; ?>
                     <?php elseif (!$remoteDeletePending && $remoteDeleteState !== '') : ?>
                         <p role="alert"><?= $escape($remoteDelete['error'] ?? 'A Cloudflare não confirmou o estado do túnel. Consulte novamente antes de continuar.') ?></p>
                     <?php endif; ?>
+                <?php endif; ?>
+                <?php if ($remoteDeleteMatches && isset($remoteDeleteTarget['diagnostics'])) : ?>
+                    <?php require __DIR__ . '/cloudflare-tunnel-deletion-diagnostics.php'; ?>
                 <?php endif; ?>
                 <?php if ($remoteDeleteCanRecheck) : ?>
                     <form id="cloudflare-remote-delete-recheck-form" method="post"

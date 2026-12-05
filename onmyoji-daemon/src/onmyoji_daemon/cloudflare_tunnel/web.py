@@ -920,6 +920,8 @@ class CloudflareWebSetup:
         """Preserva as falhas do serviço e reconhece respostas de Supervisores anteriores."""
         method, _ = MANAGEMENT_ACTIONS[action]
         params = {key: value for key, value in payload.items() if value != ""}
+        if action == "update_tunnel" and "origin_windows_service" in payload:
+            params["origin_windows_service"] = payload["origin_windows_service"]
         if action in REGISTERED_TUNNEL_ACTIONS:
             params["alias"] = alias(payload, "alias")
             if action != "test_registered_tunnel" or "revision" in payload:

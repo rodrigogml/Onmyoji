@@ -197,8 +197,8 @@ class ManagementCloudflareClient(CloudflareClient):
                 "config_src": config_source if config_source in ("local", "cloudflare") else "",
                 "status": status if status in TUNNEL_STATUS else "unknown"}
 
-    def inventory_tunnel_connections(self, account_id: str, tunnel_id: str) -> list[str | None]:
-        """Retorna os IDs dos conectores com conexões registradas, incluindo os sem ID verificável."""
+    def inventory_tunnel_replicas(self, account_id: str, tunnel_id: str) -> list[dict[str, Any]]:
+        """Lê as réplicas que ainda têm conexões no inventário dedicado."""
         path = f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections"
         connections = self._call("GET", path)
         if not isinstance(connections, list) or any(
@@ -206,12 +206,16 @@ class ManagementCloudflareClient(CloudflareClient):
             for connector in connections
         ):
             raise TunnelError("invalid_response", "A Cloudflare não confirmou as conexões do túnel. Consulte o inventário novamente.")
-        active = []
-        for connector in connections:
-            if connector["conns"]:
-                identifier = connector.get("id")
-                active.append(identifier.lower() if isinstance(identifier, str) and TUNNEL_ID.fullmatch(identifier.lower()) else None)
-        return active
+        return [connector for connector in connections if connector["conns"]]
+
+    @staticmethod
+    def replica_id(connector: dict[str, Any]) -> str | None:
+        identifier = connector.get("id")
+        return identifier.lower() if isinstance(identifier, str) and TUNNEL_ID.fullmatch(identifier.lower()) else None
+
+    def inventory_tunnel_connections(self, account_id: str, tunnel_id: str) -> list[str | None]:
+        """Retorna os IDs dos conectores com conexões registradas, incluindo os sem ID verificável."""
+        return [self.replica_id(connector) for connector in self.inventory_tunnel_replicas(account_id, tunnel_id)]
 
     def cleanup_inventory_tunnel_connector(self, account_id: str, tunnel_id: str, connector_id: str) -> None:
         """Remove da Cloudflare o registro de um conector identificado no túnel."""

@@ -300,6 +300,7 @@ def test_prepare_tunnel_update_can_change_account_only_before_a_remote_tunnel_is
 
 @pytest.mark.parametrize(("action", "method", "payload"), [
     ("update_tunnel", "update-registered-tunnel", tunnel_values(alias="apps-example-com")),
+    ("update_tunnel", "update-registered-tunnel", tunnel_values(alias="apps-example-com", origin_windows_service="")),
     ("set_tunnel_active", "set-registered-tunnel-active", {"alias": "apps-example-com", "revision": 2, "active": True, "confirm": True}),
     ("set_tunnel_active", "set-registered-tunnel-active", {"alias": "apps-example-com", "revision": 2, "active": False, "confirm": True}),
     ("delete_registered_tunnel", "delete-registered-tunnel", {"alias": "apps-example-com", "revision": 2, "confirm": True}),

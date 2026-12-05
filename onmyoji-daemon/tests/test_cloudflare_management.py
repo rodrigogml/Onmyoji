@@ -45,6 +45,8 @@ class Cloudflare:
         self.connections = {}
         self.configurations = {}
         self.dns = {}
+        self.remote_zones = []
+        self.private_routes = []
         self.dns_token = "fake-dns-token"
         self.add_dns_then_timeout = False
         self.add_ingress_then_timeout = False
@@ -60,8 +62,14 @@ class Cloudflare:
         pieces = parsed.path.split("/")[1:]
         if pieces[:1] == ["user"]:
             return {"status": "active"}
+        if pieces == ["zones"]:
+            assert token == "fake-tunnel-token"
+            return deepcopy(self.remote_zones)
+        if pieces[:4] == ["accounts", ACCOUNT, "teamnet", "routes"]:
+            assert token == "fake-tunnel-token"
+            return deepcopy(self.private_routes)
         if pieces[0] == "zones":
-            assert token == self.dns_token
+            assert token == self.dns_token or (token == "fake-tunnel-token" and any(z["id"] == pieces[1] for z in self.remote_zones))
             zone = pieces[1]
             if len(pieces) == 2:
                 return {"id": zone, "name": "example.com", "account": {"id": ACCOUNT}}
@@ -71,6 +79,8 @@ class Cloudflare:
                     records = [record for record in records if query["name.contains"][0].lower() in record["name"].lower()]
                 if "type" in query:
                     records = [record for record in records if record["type"] == query["type"][0]]
+                if "content.exact" in query:
+                    records = [record for record in records if record["content"].lower().rstrip(".") == query["content.exact"][0]]
                 if query.get("order") == ["name"]:
                     records.sort(key=lambda record: record["name"])
                 if "page" in query:
@@ -127,7 +137,7 @@ class Cloudflare:
             self.configurations[identifier] = deepcopy(body["config"])
             if self.add_ingress_then_timeout and len(body["config"]["ingress"]) > 1:
                 raise TunnelError("cloudflare_unavailable", "Cloudflare não informou o resultado da mudança de ingress.")
-        return {"config": deepcopy(self.configurations[identifier])}
+        return {"config": deepcopy(self.configurations.get(identifier, {"ingress": []}))}
 
 
 @pytest.fixture
@@ -336,11 +346,16 @@ def test_prepare_remote_deletion_checks_current_connections_without_a_prior_list
     assert target["status"] == status
     assert target["name"] == "externo" and len(target["delete_ticket"]) == 32
     path = f"/accounts/{ACCOUNT}/cfd_tunnel/{identifier}"
-    assert [(method, called) for _token, method, called in remote.calls] == [("GET", path), ("GET", path + "/connections")]
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+    assert [called for _token, _method, called in remote.calls if called in {path, path + "/connections"}] == [
+        path, path + "/connections",
+    ]
+    assert not any(called.startswith(f"/accounts/{ACCOUNT}/cfd_tunnel?") for _token, _method, called in remote.calls)
     selection = {key: target[key] for key in ("account", "tunnel_id", "delete_ticket")}
+    prepare_calls = len(remote.calls)
     removed = operation(service, "delete-remote-tunnel", confirm=True, **selection)
     assert removed["deleted"] and remote.dns == original_dns
-    assert [(method, called) for _token, method, called in remote.calls[2:]] == [
+    assert [(method, called) for _token, method, called in remote.calls[prepare_calls:]] == [
         ("GET", path), ("GET", path + "/connections"), ("DELETE", path),
     ]
 
@@ -385,6 +400,64 @@ def test_remote_deletion_blocker_does_not_offer_cleanup_when_active_connector_id
 
     assert target["name"] == "externo" and target["connector_count"] == 1 and target["blocked_reason"]
     assert "delete_ticket" not in target and "cleanup_ticket" not in target
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+def test_remote_deletion_diagnosis_reports_replica_dns_ingress_and_private_routes(configured, monkeypatch):
+    service, remote = configured
+    identifier, client_id, other = (str(UUID(int=n)) for n in (120, 121, 122))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
+                                  "config_src": "cloudflare", "status": "healthy"}
+    remote.connections[identifier] = [{"id": client_id, "version": "2026.11.0", "arch": "linux_amd64",
+        "run_at": "2026-11-29T17:11:35.148055Z", "token": "private-token",
+        "conns": [{"origin_ip": "203.0.113.10", "colo_name": "gru13", "opened_at": "2026-12-05T15:04:00Z"},
+                  {"origin_ip": "203.0.113.10", "colo_name": "gru11", "opened_at": "2026-12-05T15:03:18Z"}]}]
+    remote.configurations[identifier] = {"ingress": [
+        {"hostname": "public.laveli.test", "service": "https://user:private-token@localhost:39390/?token=secret"},
+        {"service": "http_status:404"},
+    ]}
+    remote.remote_zones = [{"id": OTHER_ZONE, "name": "laveli.test", "account": {"id": ACCOUNT}}]
+    target = f"{identifier}.cfargotunnel.com"
+    remote.dns["public.laveli.test"] = {"name": "public.laveli.test", "type": "CNAME", "content": target, "proxied": True}
+    remote.dns["other.laveli.test"] = {"name": "other.laveli.test", "type": "CNAME", "content": f"{other}.cfargotunnel.com"}
+    remote.private_routes = [{"network": "10.200.0.0/24", "tunnel_id": identifier}, {"network": "10.201.0.0/24", "tunnel_id": other}]
+    probe = Mock(return_value={"http_status": 404})
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.inventory_diagnostics.check_http", probe)
+
+    result = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier)
+    report = result["diagnostics"]
+    assert result["status"] == "healthy" and "cleanup_ticket" in result and "delete_ticket" not in result
+    assert report["connection_count"] == 2 and result["connector_count"] == 1
+    [replica] = report["replicas"]
+    assert replica["id"] == client_id and replica["architecture"] == "linux_amd64" and replica["version"] == "2026.11.0"
+    assert replica["origin_ips"] == ["203.0.113.10"] and replica["colos"] == ["gru11", "gru13"]
+    assert replica["first_connection_at"] == "2026-12-05T15:03:18+00:00"
+    assert report["ingress"]["rules"][0]["origin"] == "https://localhost:39390"
+    assert report["dns"]["records"] == [{"hostname": "public.laveli.test", "target": target, "proxied": True, "https_status": 404}]
+    probe.assert_called_once_with("https://public.laveli.test", "HTTPS público", public=True, timeout=2, max_addresses=1)
+    assert report["private_routes"] == {"state": "ok", "networks": ["10.200.0.0/24"]}
+    assert "private-token" not in repr(result) and "token=secret" not in repr(result)
+    assert all(method == "GET" for _token, method, _path in remote.calls)
+
+
+def test_remote_deletion_marks_optional_evidence_unavailable_when_access_is_denied(configured, monkeypatch):
+    service, remote = configured
+    identifier = str(UUID(int=123))
+    remote.tunnels[identifier] = {"id": identifier, "account_tag": ACCOUNT, "name": "externo",
+                                  "config_src": "cloudflare"}
+    read = remote.request
+
+    def request(token, method, path, **kwargs):
+        if "/teamnet/routes?" in path or path.startswith("/zones") or path.endswith("/configurations"):
+            raise TunnelError("cloudflare_forbidden", "Escopo de leitura insuficiente.")
+        return read(token, method, path, **kwargs)
+
+    monkeypatch.setattr(remote, "request", request)
+    result = operation(service, "prepare-delete-remote-tunnel", account="empresa", tunnel_id=identifier)
+    assert result["delete_ticket"]
+    assert result["diagnostics"]["connection_count"] == 0
+    for section in ("ingress", "dns", "private_routes"):
+        assert result["diagnostics"][section]["state"] == "unavailable"
     assert all(method == "GET" for _token, method, _path in remote.calls)
 
 

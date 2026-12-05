@@ -168,6 +168,21 @@ else:
         result = {'operation_id': '6' * 32, 'state': 'succeeded',
                   'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
                              'name': 'Túnel local', 'delete_ticket': '0' * 32}}
+        if request_path.with_name('blocked-tunnel').exists():
+            result['result'].pop('delete_ticket')
+            result['result'].update(status='healthy', connector_count=1, blocked_reason='Há conexões registradas.',
+                                     cleanup_ticket='9' * 32, diagnostics={
+                'connection_count': 4, 'replicas_limited': False, 'replicas': [{
+                    'id': '22222222-2222-4222-8222-222222222222', 'version': '2026.11.0', 'architecture': 'linux_amd64',
+                    'origin_ips': ['203.0.113.10'], 'connections': 4, 'colos': ['gru11'], 'started_at': '',
+                    'first_connection_at': '2026-12-05T15:03:18+00:00',
+                }],
+                'ingress': {'state': 'ok', 'rules': [{'hostname': 'portal.exemplo.test',
+                                                     'origin': 'https://localhost:39390', 'path_filtered': False}]},
+                'dns': {'state': 'ok', 'limited': False, 'records': [{'hostname': 'portal.exemplo.test',
+                         'target': '11111111-1111-4111-8111-111111111111.cfargotunnel.com', 'proxied': True, 'https_status': 404}]},
+                'private_routes': {'state': 'ok', 'networks': []},
+            })
     elif action == 'management_operation_status' and data['operation_id'] == 'f' * 32:
         result = {'operation_id': 'f' * 32, 'state': 'succeeded',
                   'result': {'account': 'principal', 'tunnel_id': '11111111-1111-4111-8111-111111111111',
@@ -497,6 +512,16 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             checking = post_json(routes_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
             assert checking["ok"] and checking["message"]["kind"] == "pending"
             assert checking["fragments"] == ["cloudflare-notice", "cloudflare-remote-delete-confirmation"]
+            blocked_tunnel = request_path.with_name("blocked-tunnel")
+            blocked_tunnel.touch()
+            details = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+                                              "operation_id": "6" * 32})["markup"]
+            for evidence in ("ID do túnel", "22222222-2222-4222-8222-222222222222", "203.0.113.10", "linux_amd64",
+                             "https://localhost:39390", "portal.exemplo.test", "Raiz HTTPS HTTP 404", "Nenhuma rota privada"):
+                assert evidence in details
+            assert 'name="delete_ticket"' not in details and 'name="cleanup_ticket"' in details
+            blocked_tunnel.unlink()
+            assert post_json(routes_url, verification_request)["ok"]
             eligible = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                                "operation_id": "6" * 32})
             assert eligible["ok"] and eligible["fragments"] == checking["fragments"]
