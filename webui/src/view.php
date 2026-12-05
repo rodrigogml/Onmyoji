@@ -63,6 +63,7 @@ $icon = static function (string $name): string {
         'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
         'arrow-left' => '<path d="M20 12H4m6-6-6 6 6 6"/>',
         'arrow-right' => '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+        'logout' => '<path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m-1-8h12m-4-4 4 4-4 4"/>',
         'arrow-up' => '<path d="M12 20V4m-6 6 6-6 6 6"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
@@ -216,7 +217,10 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
                 </a>
                 <form class="admin-logout" method="post" action="/?auth=sair">
                     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                    <button type="submit">Sair deste dispositivo</button>
+                    <button class="sidebar-logout-button" type="submit">
+                        <?= $icon('logout') ?>
+                        <span>Sair deste dispositivo</span>
+                    </button>
                 </form>
             </div>
         </aside>

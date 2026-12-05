@@ -283,7 +283,7 @@ svg {
     height: 1.15rem;
 }
 
-:is(.sidebar-close, .sidebar-back, .section-link, .sidebar-settings-link, .pwa-install-menu):hover {
+:is(.sidebar-close, .sidebar-back, .section-link, .sidebar-settings-link, .sidebar-logout-button, .pwa-install-menu):hover {
     background: var(--surface-hover);
     color: var(--text);
 }
@@ -326,7 +326,7 @@ svg {
     list-style: none;
 }
 
-:is(.section-link, .sidebar-settings-link, .pwa-install-menu) {
+:is(.section-link, .sidebar-settings-link, .sidebar-logout-button, .pwa-install-menu) {
     display: flex;
     align-items: center;
     gap: 0.625rem;
@@ -340,7 +340,7 @@ svg {
     overflow-wrap: anywhere;
 }
 
-:is(.section-link, .sidebar-settings-link, .pwa-install-menu) svg {
+:is(.section-link, .sidebar-settings-link, .sidebar-logout-button, .pwa-install-menu) svg {
     width: 1.125rem;
     height: 1.125rem;
 }
@@ -1290,19 +1290,9 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
     margin-bottom: 0.2rem;
 }
 
-.admin-logout button {
+.sidebar-logout-button {
     width: 100%;
-    min-height: 2.75rem;
-    padding: 0.45rem 0.55rem;
-    border: 0;
-    border-radius: 0.45rem;
     background: transparent;
-    color: var(--muted);
     text-align: start;
     cursor: pointer;
-}
-
-.admin-logout button:hover {
-    background: var(--surface-hover);
-    color: var(--text);
 }
