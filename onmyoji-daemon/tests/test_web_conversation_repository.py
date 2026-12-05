@@ -121,6 +121,7 @@ def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
         db.execute("PRAGMA foreign_keys=ON")
         with monkeypatch.context() as legacy:
             legacy.setattr(outbound, "migrate_web_outbound", lambda _: None)
+            legacy.setattr(outbound, "migrate_web_work_log", lambda _: None)
             store = create_store(db)
         with db:
             db.execute("DELETE FROM gateway_schema_migrations WHERE version>=19")

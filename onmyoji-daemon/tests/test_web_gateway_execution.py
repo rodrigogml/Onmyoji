@@ -1241,3 +1241,62 @@ def test_web_pre_dispatch_restart_cleans_old_staging_and_uses_the_admitted_blob(
     current = Path(json.loads(turns[0]["input"][1]["text"])["web_attachment"]["local_path"])
     assert not current.is_relative_to(stage)
     assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_text_progress_stays_in_work_log_until_explicit_final_confirmation(web_gateway, complete):
+    gateway, app = web_gateway
+    owner = "9" * 64
+    conversation = gateway.store.web_create(owner, show_activity=True, reasoning_summary="concise", show_execution=True)["id"]
+    gateway.store.web_submit(owner, conversation, "7" * 16, "Verifique",
+        resolve_options=lambda *_: ("probe", "medium"))
+    receipt = {}
+
+    def during_turn(context, event):
+        def call(tool, **arguments):
+            response = gateway._app_request_event("item/tool/call", {
+                **context, "namespace": "web_gateway", "tool": tool, "arguments": arguments,
+            }, event)
+            return json.loads(response["contentItems"][0]["text"])
+        blocks = [{"type": "text", "text": "Vou verificar os arquivos."}]
+        receipt.update(call("send", request_id="progress", blocks=blocks))
+        assert receipt["status"] == "published"
+        assert call("get_delivery", request_id="progress") == receipt
+        assert call("send", request_id="progress", blocks=blocks) == receipt
+        for item in [
+            {"id": "summary", "type": "reasoning", "summary": ["Resumo público"], "content": ["PRIVATE"]},
+            {"id": "tool", "type": "commandExecution", "status": "completed"},
+        ]:
+            gateway._app_event("item/completed", {**context, "item": item}, event)
+        history = gateway.store.web_history(owner, conversation)
+        assert [message["role"] for message in history["messages"]] == ["user"]
+        assert {entry["kind"] for entry in history["messages"][0]["activity"]} == {"commentary", "reasoning_summary", "execution"}
+        assert history["conversation"]["preview"] is None
+        assert history["conversation"]["last_reply_sequence"] == 0
+        if complete:
+            assert call("complete_with_delivery", request_id="progress")["completion_requested"]
+    app.before_completion = during_turn
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    records = gateway.store.web_history(owner, conversation)["messages"]
+    assert [message["role"] for message in records] == ["user", "assistant"]
+    assert records[-1]["text"] == ("Vou verificar os arquivos." if complete else "Resposta 1")
+    comments = [entry["text"] for entry in records[0].get("activity", [])]
+    assert "Vou verificar os arquivos." in comments
+    assert "PRIVATE" not in json.dumps(records)
+    if complete:
+        fork = gateway.store.web.create_fork(owner, conversation, records[-1]["id"], "text-final-fork")["id"]
+        assert [message["role"] for message in gateway.store.web_history(owner, fork)["messages"]] == ["user", "assistant"]
+
+    else:
+        from onmyoji_daemon.web_conversations.outbound import migrate_web_work_log
+
+        with gateway.store.db:
+            gateway.store.db.execute("UPDATE web_messages SET log_only=0 WHERE id=?", (receipt["message_id"],))
+            gateway.store.db.execute("DELETE FROM web_activity WHERE item_id=?", ("outbound:" + receipt["message_id"],))
+            migrate_web_work_log(gateway.store.db)
+            migrate_web_work_log(gateway.store.db)
+        history = gateway.store.web_history(owner, conversation)
+        assert [message["role"] for message in history["messages"]] == ["user", "assistant"]
+        assert history["messages"][-1]["text"] == "Resposta 1"
+        assert [item["text"] for item in history["messages"][0]["activity"]].count("Vou verificar os arquivos.") == 1

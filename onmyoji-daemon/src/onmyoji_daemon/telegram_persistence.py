@@ -28,7 +28,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -176,6 +176,12 @@ class GatewayStore:
                     self.db.execute("""ALTER TABLE execution_turns ADD COLUMN web_interrupt_code TEXT
                         CHECK(web_interrupt_code IN ('turn_timed_out','gateway_stopped'))""")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (21,?)", (time.time(),))
+
+            if version <= 21:
+                from .web_conversations.outbound import migrate_web_work_log
+
+                migrate_web_work_log(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (22,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

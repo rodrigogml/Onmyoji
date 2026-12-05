@@ -13,7 +13,7 @@ import time
 from ..mcp.artifacts import authorized_file, reject_links, transfer_roots
 from ..execution_gateway.web_attachments import web_execution_staging
 from .attachments import MAX_RETAINED_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, migrate_web_attachments
-from .repository import WebConversationError, _search_key, _validate_text
+from .repository import MAX_ACTIVITY, WebConversationError, _search_key, _validate_text
 
 
 MAX_BLOCKS = 20
@@ -21,6 +21,30 @@ MAX_MESSAGE_BYTES = 64 * 1024
 MAX_DELIVERIES = 50
 FILE_KINDS = ("file", "image", "audio", "voice")
 REQUEST_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
+
+
+def _record_text_update(db, inbox, identifier, text, at):
+    text = text.strip()
+    if not text:
+        return
+    db.execute("""INSERT INTO web_activity(inbox_id,sequence,item_id,text,updated_at,kind)
+        SELECT ?,COALESCE(MAX(sequence),0)+1,?,?,?,'commentary' FROM web_activity WHERE inbox_id=?
+        ON CONFLICT(inbox_id,item_id) DO NOTHING""", (inbox, "outbound:" + identifier, text[:MAX_ACTIVITY], at, inbox))
+
+
+def migrate_web_work_log(db):
+    """Move atualizações textuais intermediárias ao log, preservando recibos e finais."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(web_messages)")}
+    if "log_only" not in columns:
+        db.execute("ALTER TABLE web_messages ADD COLUMN log_only INTEGER NOT NULL DEFAULT 0 CHECK(log_only IN (0,1))")
+    rows = db.execute("""SELECT id,inbox_id,blocks,created_at FROM web_messages
+        WHERE role='assistant' AND intermediate=1 AND blocks IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM json_each(blocks) WHERE json_extract(value,'$.type')!='text')
+        ORDER BY sequence""").fetchall()
+    for identifier, inbox, blocks, at in rows:
+        text = "\n\n".join(block["text"] for block in json.loads(blocks)).strip()
+        db.execute("UPDATE web_messages SET log_only=1 WHERE id=?", (identifier,))
+        _record_text_update(db, inbox, identifier, text, at)
 
 
 def migrate_web_outbound(db):
@@ -104,7 +128,7 @@ def web_outbound_tools():
         ("get_capabilities", "Consulta os formatos e limites de envio da conversa Web ativa.", _object({})),
         ("get_outbox", "Reserva a pasta deste turno para salvar arquivos a enviar.", _object({})),
         ("list_stickers", "Lista IDs e contextos das figurinhas disponíveis na Web.", _object({})),
-        ("send", "Publica imediatamente blocos na ordem dada. Reutilize request_id somente para repetir o mesmo envio.",
+        ("send", "Publica blocos na ordem dada. Envios somente de texto são atualizações no Log do Trabalho; use complete_with_delivery para confirmar o último como resposta final. Reutilize request_id somente para repetir o mesmo envio.",
          _object({"request_id": definition, "blocks": blocks}, "request_id", "blocks")),
         ("get_delivery", "Consulta a publicação anterior pela mesma request_id.", _object({"request_id": definition}, "request_id")),
         ("complete_with_delivery", "Conclui com o último envio confirmado como resposta final. Use no fim do trabalho.",
@@ -344,13 +368,15 @@ def _publish(gateway, active, key, blocks):
             identifier, sequence, now = secrets.token_urlsafe(18), web._sequence(conversation), time.time()
             preview = "\n".join(searchable)
             web.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,
-                created_at,updated_at,blocks,intermediate,delivery_key,delivery_hash)
-                VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?,1,?,?)""",
+                created_at,updated_at,blocks,intermediate,delivery_key,delivery_hash,log_only)
+                VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?,1,?,?,?)""",
                 (conversation, sequence, identifier, active.inbox_id, preview[:512], _search_key(preview), now,
-                 now, json.dumps(public, ensure_ascii=False), key, fingerprint))
+                 now, json.dumps(public, ensure_ascii=False), key, fingerprint, all(block["type"] == "text" for block in public)))
             for position, attachment in enumerate(prepared):
                 add_attachment(web.db, conversation, active.generation, identifier, position, attachment, now)
             web.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+            if all(block["type"] == "text" for block in public):
+                _record_text_update(web.db, active.inbox_id, identifier, "\n\n".join(searchable), now)
         prepared.clear()
         return {"status": "published", "message_id": identifier, "sequence": sequence}
     finally:

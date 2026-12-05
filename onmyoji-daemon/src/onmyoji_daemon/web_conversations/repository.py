@@ -225,7 +225,7 @@ _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revisio
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
-        FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' ORDER BY m.sequence DESC LIMIT 1),
+        FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
     w.reasoning_summary,w.show_execution,w.service_tier"""
 _MESSAGE_COLUMN_PATTERN = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
@@ -240,7 +240,7 @@ _MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="""CASE WHEN m.
     AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END""")
 _EXPORT_MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="CASE WHEN m.role='user' THEN i.id END")
 _MESSAGE_FROM = """FROM web_messages m
-    JOIN web_conversations w ON w.id=m.conversation_id
+    JOIN web_conversations w ON w.id=m.conversation_id AND m.log_only=0
     JOIN inbox_items i ON i.id=m.inbox_id
     LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
     LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
@@ -451,7 +451,7 @@ class WebConversationRepository:
                 (result["id"],)).fetchone()
             result["last_message_state"] = _public_message(latest[:-9])["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
-                FROM web_messages WHERE conversation_id=? AND role='assistant'""", (result["id"],)).fetchone()[0]
+                FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""", (result["id"],)).fetchone()[0]
             defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,'')
                 FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
                 WHERE w.id=?""", (result["id"],)).fetchone()
@@ -712,7 +712,7 @@ class WebConversationRepository:
                 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
                 JOIN web_messages prompt ON prompt.inbox_id=m.inbox_id AND prompt.role='user'
                 LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-                WHERE m.conversation_id=:source AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
+                WHERE m.conversation_id=:source AND m.log_only=0 AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
                 {"source": source, "reply": target[0], "prompt": target[1], "thread": source_thread}).fetchall()
             inbox_map: dict[str, str] = {}
             for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence, blocks, intermediate in rows:
@@ -1382,7 +1382,7 @@ class WebConversationRepository:
         if cancelled or generation != submitted_generation:
             state, failure_code = "failed", "cancelled"
         if state == "completed" and media_final and previous not in {"completed", "failed"}:
-            published = self.db.execute("""UPDATE web_messages SET intermediate=0,updated_at=? WHERE id=(
+            published = self.db.execute("""UPDATE web_messages SET intermediate=0,log_only=0,updated_at=? WHERE id=(
                 SELECT id FROM web_messages WHERE inbox_id=? AND intermediate=1 ORDER BY sequence DESC LIMIT 1)""",
                 (time.time(), inbox)).rowcount
             if not published:
