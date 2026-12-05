@@ -413,6 +413,21 @@ export function findInFile(view) {
     openSearchPanel(view);
 }
 
+function headingAt(view, position) {
+    const tree = syntaxTree(view.state);
+    for (const side of [1, -1]) {
+        for (let node = tree.resolveInner(position, side); node; node = node.parent) {
+            if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) return node;
+        }
+    }
+    return null;
+}
+
+export function fileBlockStyle(view) {
+    const heading = headingAt(view, view.state.selection.main.head);
+    return heading ? Number(heading.name.at(-1)) : 0;
+}
+
 function replaceSelection(view, content, offset = content.length, selected = 0, range = view.state.selection.main) {
     const anchor = range.from + offset;
     view.dispatch({ changes: { from: range.from, to: range.to, insert: content }, selection: { anchor, head: anchor + selected }, scrollIntoView: true });
@@ -447,6 +462,18 @@ export function formatFileSelection(view, command, value, range = view.state.sel
         const prefixes = { quote: '> ', list: '- ', numbered: '1. ', task: '- [ ] ' };
         const prefix = command === 'heading' ? (value ? `${'#'.repeat(value)} ` : '') : prefixes[command];
         if (prefix === undefined) return;
+        const heading = command === 'heading' ? headingAt(view, range.from) : null;
+        if (heading?.name.startsWith('Setext') && range.to <= heading.to) {
+            const first = view.state.doc.lineAt(heading.from);
+            const indent = view.state.sliceDoc(first.from, heading.from);
+            if (!indent.trim()) {
+                const underline = view.state.doc.lineAt(heading.to - 1);
+                const title = view.state.sliceDoc(heading.from, underline.from - 1);
+                const result = indent + prefix + (value ? title.replace(/\s*\n\s*/g, ' ') : title);
+                replaceSelection(view, result, undefined, 0, { from: first.from, to: underline.to });
+                return;
+            }
+        }
         const result = lines.map((line) => prefix + (command === 'heading' ? line.replace(/^#{1,6}\s+/, '') : line)).join('\n');
         replaceSelection(view, result, result.length, 0, { from, to });
     }

@@ -93,6 +93,13 @@ revisão não modifica o original nem descarta a proposta. A ferramenta não mud
 as regras de criação ou de aprovação de `README.md`, `AGENTS.md`, `SKILL.md` e
 demais definições de skills.
 
+No painel de Skills, **Salvar alterações** grava um resultado intermediário e
+mantém a revisão e a proposta abertas. Os blocos continuam comparando os snapshots
+iniciais. A nova versão gravada passa a ser a base de conferência e de detecção de
+conflitos. **Concluir proposta** usa as decisões registradas e remove a proposta
+selecionada. Se o original já contém o texto aprovado, a conclusão só precisa
+remover a proposta.
+
 ## Integração MCP
 
 | Ferramenta | Uso |

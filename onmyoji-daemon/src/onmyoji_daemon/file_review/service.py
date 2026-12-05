@@ -312,6 +312,8 @@ class FileReviewService:
                        "pending": sum(chunk["decision"] == "pending" for chunk in data["chunks"])})
         if data.get("receipt"):
             result["receipt"] = data["receipt"]
+        if checkpoint := data.get("checkpoint"):
+            result["saved_result_hash"] = checkpoint["result_hash"]
         if data.get("error_code"):
             result["error_code"] = data["error_code"]
         return result
@@ -402,24 +404,33 @@ class FileReviewService:
     def inspect_sources(
         self, review_id: str, *, original_path: Path, proposed_path: Path,
     ) -> dict[str, Any]:
-        """Marca conflito quando um original ou uma proposta mudou desde a abertura."""
+        """Confere o original vigente e a proposta com as versões conhecidas da revisão."""
         with self._review_lock(review_id):
             directory, data = self._load(review_id, sources=(original_path, proposed_path))
+            original = None
             if data["status"] == "editing":
                 try:
-                    self._check_sources(data)
+                    original = self._check_sources(data)
                 except FileReviewError:
                     data.update(status="conflict", error_code="source_conflict", updated_at=time.time())
                     self._persist(directory, data)
-            return self._view(directory, data)
+            view = self._view(directory, data)
+            if original is not None and data.get("checkpoint"):
+                view["current_original"] = _decode(original)[0]
+            return view
 
-    def _check_sources(self, data: dict[str, Any]) -> None:
-        for name in ("original", "proposed"):
-            content, identity = _read_file(Path(data[name + "_path"]))
-            expected = data[name + "_identity"]
-            if (_digest(content) != data[name + "_hash"] or identity["dev"] != expected["dev"]
-                    or identity["ino"] != expected["ino"]):
-                raise FileReviewError("source_conflict", "Original ou proposta mudou fora da revisão. Abra uma nova revisão.", 409)
+    @staticmethod
+    def _matches_file(content: bytes, identity: dict[str, int], expected_hash: str, expected_identity: dict[str, int]) -> bool:
+        return _digest(content) == expected_hash and all(identity[key] == expected_identity[key] for key in ("dev", "ino"))
+
+    def _check_sources(self, data: dict[str, Any]) -> bytes:
+        expected_original = data.get("checkpoint", data)
+        original, original_identity = _read_file(Path(data["original_path"]))
+        proposed, proposed_identity = _read_file(Path(data["proposed_path"]))
+        if (not self._matches_file(original, original_identity, expected_original["original_hash"], expected_original["original_identity"])
+                or not self._matches_file(proposed, proposed_identity, data["proposed_hash"], data["proposed_identity"])):
+            raise FileReviewError("source_conflict", "Original ou proposta mudou fora da revisão. Abra uma nova revisão.", 409)
+        return original
 
     def _finish(self, directory: Path, data: dict[str, Any]) -> dict[str, Any]:
         intent = data["intent"]
@@ -427,6 +438,18 @@ class FileReviewService:
                    "revision": data["revision"], "result_hash": intent["result_hash"],
                    "approval": intent["approval"], "applied_at": intent["applied_at"],
                    "backup_path": str(directory / "original.bin"), "proposed_removed": False}
+        if intent.get("keep_review_open"):
+            content, identity = _read_file(Path(data["original_path"]))
+            content_hash = _digest(content)
+            if content_hash != intent["encoded_hash"]:
+                raise FileReviewError("source_conflict", "O original mudou durante a gravação.", 409)
+            receipt.update(status="saved", disposition="saved")
+            data.update(status="editing", revision=data["revision"] + 1, receipt=receipt, updated_at=time.time(),
+                        checkpoint={"original_hash": content_hash, "original_identity": identity,
+                                    "result_hash": receipt["result_hash"], "revision": receipt["revision"]})
+            del data["intent"]
+            self._persist(directory, data)
+            return receipt
         if intent.get("disposition"):
             receipt["disposition"] = intent["disposition"]
         if intent["remove_proposed"]:
@@ -435,9 +458,7 @@ class FileReviewService:
                 _no_links(proposed)
                 if proposed.exists():
                     content, identity = _read_file(proposed)
-                    expected = data["proposed_identity"]
-                    if (_digest(content) != data["proposed_hash"] or identity["dev"] != expected["dev"]
-                            or identity["ino"] != expected["ino"]):
+                    if not self._matches_file(content, identity, data["proposed_hash"], data["proposed_identity"]):
                         raise FileReviewError("proposal_changed", "A proposta mudou após a aplicação.")
                     proposed.unlink()
                 receipt["proposed_removed"] = True
@@ -452,10 +473,8 @@ class FileReviewService:
     def _recover(self, directory: Path, data: dict[str, Any]) -> None:
         try:
             content, identity = _read_file(Path(data["original_path"]))
-            expected = data["original_identity"]
-            same_original = _digest(content) == data["original_hash"] and all(
-                identity[key] == expected[key] for key in ("dev", "ino")
-            )
+            expected = data.get("checkpoint", data)
+            same_original = self._matches_file(content, identity, expected["original_hash"], expected["original_identity"])
             if same_original and data["intent"].get("skip_write"):
                 self._finish(directory, data)
                 return
@@ -471,13 +490,23 @@ class FileReviewService:
             data.update(status="conflict", error_code="source_conflict", updated_at=time.time())
         self._persist(directory, data)
 
+    @staticmethod
+    def _saved_request(data: dict[str, Any], revision: int, result_hash: str) -> bool:
+        checkpoint = data.get("checkpoint")
+        return bool(checkpoint and data["status"] == "editing"
+                    and data["revision"] == checkpoint["revision"] + 1
+                    and type(revision) is int and revision == checkpoint["revision"]
+                    and result_hash == checkpoint["result_hash"])
+
     def apply(
         self, review_id: str, revision: int, result_hash: str, discard_remaining: bool = False, *,
-        preserve_unchanged: bool = False,
+        preserve_unchanged: bool = False, keep_review_open: bool = False,
     ) -> dict[str, Any]:
         """Aplica o conteúdo confirmado; repetições do mesmo resultado retornam o recibo.
 
-        Exige revisão atual, hash do texto exibido e todas as sugestões decididas.
+        Exige revisão atual e o hash do texto exibido. Ao manter a revisão
+        aberta, registra o original vigente e preserva a proposta e as decisões
+        pendentes. Encerrar exige todas as sugestões decididas.
         Conflitos externos fecham a revisão sem gravar. Uma aplicação parcial
         conserva a proposta, exceto quando o usuário descarta explicitamente o
         restante. Falhas ao excluir a proposta são registradas no recibo sem
@@ -485,7 +514,10 @@ class FileReviewService:
         """
         with self._review_lock(review_id):
             directory, data = self._load(review_id)
-            if data["status"] == "applied" and data["receipt"]["result_hash"] == result_hash:
+            if not keep_review_open and data["status"] == "applied" and data["receipt"]["result_hash"] == result_hash:
+                return data["receipt"]
+            if keep_review_open and self._saved_request(data, revision, result_hash):
+                self._check_sources(data)
                 return data["receipt"]
             self._editable(data, revision)
             if (not isinstance(result_hash, str) or not result_hash.isascii()
@@ -493,51 +525,53 @@ class FileReviewService:
                 raise FileReviewError("result_conflict", "O resultado mudou depois da conferência final.", 409)
             if type(discard_remaining) is not bool:
                 raise FileReviewError("invalid_discard", "O descarte do restante deve ser uma escolha explícita.")
-            if any(chunk["decision"] == "pending" for chunk in data["chunks"]):
+            if not keep_review_open and any(chunk["decision"] == "pending" for chunk in data["chunks"]):
                 raise FileReviewError("pending_decisions", "Decida todas as sugestões antes de aplicar o resultado.", 409)
             try:
-                self._check_sources(data)
+                original = self._check_sources(data)
             except FileReviewError as error:
                 data.update(status="conflict", error_code="source_conflict", updated_at=time.time())
                 self._persist(directory, data)
                 raise FileReviewError("source_conflict", "Original ou proposta mudou fora da revisão. Abra uma nova revisão.", 409) from error
             proposed = _decode((directory / "proposed.bin").read_bytes())[0]
             format_info = data["format"]
-            if (preserve_unchanged and format_info["encoding"] == "utf-8"
-                    and data["result"] != _decode((directory / "original.bin").read_bytes())[0]):
-                format_info = {**format_info, "bom": ""}
-            content = _encode(data["result"], format_info)
+            skip_write = preserve_unchanged and data["result"] == _decode(original)[0]
+            if skip_write:
+                content = original
+            else:
+                if preserve_unchanged and format_info["encoding"] == "utf-8":
+                    format_info = {**format_info, "bom": ""}
+                content = _encode(data["result"], format_info)
+                skip_write = preserve_unchanged and content == original
             approval = "full" if data["result"] == proposed and all(c["decision"] == "accepted" for c in data["chunks"]) else "partial"
-            encoded_hash = _digest(content)
-            skip_write = preserve_unchanged and encoded_hash == data["original_hash"]
-            data.update(status="applying", intent={"result_hash": result_hash, "encoded_hash": encoded_hash,
-                        "approval": approval, "remove_proposed": approval == "full" or discard_remaining,
-                        "applied_at": time.time(), "skip_write": skip_write}, updated_at=time.time())
+            data.update(status="applying", intent={"result_hash": result_hash, "encoded_hash": _digest(content),
+                        "approval": approval, "remove_proposed": not keep_review_open and (approval == "full" or discard_remaining),
+                        "applied_at": time.time(), "skip_write": skip_write, "keep_review_open": keep_review_open}, updated_at=time.time())
             self._persist(directory, data)
             try:
-                self._check_sources(data)
+                previous = self._check_sources(data)
                 if not skip_write:
-                    self._replace_original(directory, data, content)
+                    self._replace_original(data, content, previous)
             except (OSError, FileReviewError) as error:
                 self._recover(directory, data)
-                if data["status"] == "applied":
+                if data["status"] == "applied" or keep_review_open and self._saved_request(data, revision, result_hash):
                     return data["receipt"]
                 if isinstance(error, FileReviewError):
                     raise
                 raise FileReviewError("apply_failed", "Não foi possível gravar o resultado. O original foi preservado.", 409) from error
             return self._finish(directory, data)
 
-    def _replace_original(self, directory: Path, data: dict[str, Any], content: bytes) -> None:
+    def _replace_original(self, data: dict[str, Any], content: bytes, previous: bytes) -> None:
         path = Path(data["original_path"])
         if self._skill_lock_held and self._is_skill_source(path):
             from ..skill_editor import SkillEditorError, write_atomic
 
             try:
-                write_atomic(self.root, path, content, previous=(directory / "original.bin").read_bytes())
+                write_atomic(self.root, path, content, previous=previous)
             except SkillEditorError as error:
                 raise FileReviewError(error.code, str(error), 409) from error
             return
-        self._atomic_write(path, content, data["original_identity"]["mode"])
+        self._atomic_write(path, content, data.get("checkpoint", data)["original_identity"]["mode"])
 
     def retry_cleanup(self, review_id: str) -> dict[str, Any]:
         """Repete apenas o descarte aprovado da proposta, preservando o arquivo original."""
@@ -559,10 +593,9 @@ class FileReviewService:
             if data["status"] == "applied" and data["receipt"].get("disposition") == "discarded":
                 return data["receipt"]
             self._editable(data, revision)
-            self._check_sources(data)
-            original = _decode((directory / "original.bin").read_bytes())[0]
+            original = self._check_sources(data)
             data.update(status="applying", intent={
-                "result_hash": _digest(original.encode("utf-8")), "encoded_hash": data["original_hash"],
+                "result_hash": _digest(_decode(original)[0].encode("utf-8")), "encoded_hash": _digest(original),
                 "approval": "partial", "remove_proposed": True, "skip_write": True,
                 "disposition": "discarded", "applied_at": time.time(),
             }, updated_at=time.time())

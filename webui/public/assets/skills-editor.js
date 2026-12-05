@@ -1,7 +1,8 @@
 import { showPortalNotification } from './portal-notifications.js';
 import { bindPanelResize } from './panel-resize.js';
 import { button, dialog, element, fileComparison, leafName, normalizeLink } from './skills-editor-dom.js';
-import { attachFileEditor, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
+import { blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
+import { attachFileEditor, fileBlockStyle, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
 import { mountReview } from './skills-review.js';
 import { mountFileTree } from './skills-tree.js';
 import { mountSkillsEditorViewport } from './skills-editor-viewport.js';
@@ -10,10 +11,10 @@ import { changed, definitionPath, hasSkillDrafts, skillRequester, skillsEndpoint
 const mounts = new WeakMap();
 const unsavedReviewChecks = new Set();
 const formatActions = [
-    ['bold', 'Negrito', 'B'], ['italic', 'Itálico', 'I'], ['strike', 'Tachado', 'S̶'], ['code', 'Código em linha', '`code`'],
-    ['list', 'Lista com marcadores', 'Lista'], ['numbered', 'Lista numerada', '1. Lista'], ['task', 'Lista de tarefas', '☑ Tarefa'],
-    ['quote', 'Citação', 'Citação'], ['fence', 'Bloco de código', 'Código'], ['table', 'Inserir tabela', 'Tabela'],
-    ['link', 'Inserir link', 'Link'], ['image', 'Inserir imagem', 'Imagem'],
+    ['bold', 'Negrito', 'bold'], ['italic', 'Itálico', 'italic'], ['strike', 'Tachado', 'strike'], ['code', 'Código em linha', 'inline-code'],
+    ['list', 'Lista com marcadores', 'list'], ['numbered', 'Lista numerada', 'list-ordered'], ['task', 'Lista de tarefas', 'list-checks'],
+    ['quote', 'Citação', 'quote'], ['fence', 'Bloco de código', 'code-block'], ['table', 'Inserir tabela', 'table'],
+    ['link', 'Inserir link', 'link'], ['image', 'Inserir imagem', 'image'],
 ];
 
 window.addEventListener('beforeunload', (event) => {
@@ -51,6 +52,7 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
     let editor;
     let editing;
     let renderControls;
+    let disposeBlockStyle;
     let reviewPath;
     let stopped = false;
     let activationVersion = 0;
@@ -62,9 +64,14 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
     editorPanel.setAttribute('data-skills-document', '');
     editorPanel.tabIndex = 0;
     reviewPanel.hidden = true;
-    const backToFiles = button('Voltar aos arquivos', () => { void activate('', { focus: true }); });
-    backToFiles.replaceChildren(element('span', 'skills-file-return-label', 'Voltar aos arquivos'));
-    backToFiles.setAttribute('aria-label', 'Voltar aos arquivos');
+    const backToFiles = withEditorIcon(element('a', 'skills-file-return'), 'arrow-left', 'Voltar aos arquivos', { visible: true });
+    backToFiles.href = `?${new URLSearchParams({ section: 'skills', skill })}`;
+    backToFiles.addEventListener('click', (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void activate('', { focus: true });
+    });
     backToFiles.setAttribute('data-skills-return-to-files', '');
     fileNavigation.append(backToFiles);
     fileNavigation.hidden = true;
@@ -72,18 +79,21 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
 
     const reviewer = mountReview({
         root: reviewPanel, request, notify: announce,
-        onChange: ({ path, finalized }) => {
+        onReturn: async () => {
+            const path = reviewPath;
+            if (!await leaveReview()) return;
+            const file = state.files.get(path);
+            renderFile();
+            await loadFile(file, { force: true });
+            editorPanel.focus({ preventScroll: true });
+        },
+        onChange: ({ path }) => {
             if (stopped) return;
             void tree.refresh();
-            if (finalized) {
-                void loadFile(state.files.get(path), { force: true });
-                for (const file of state.files.values()) {
-                    if (file.kind === 'proposal' && file.original === path) void loadFile(file, { force: true });
-                }
-            }
+            return loadFile(state.files.get(path), { force: true });
         },
     });
-    const unsavedReview = () => Boolean(reviewPath && reviewer.isDirty());
+    const unsavedReview = () => Boolean(reviewPath && (reviewer.isDirty() || reviewer.isBusy()));
     unsavedReviewChecks.add(unsavedReview);
     const tree = mountFileTree(treeHost, {
         label: root.dataset.source || skill, request, announce,
@@ -99,6 +109,13 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         name: 'skills-tree', label: 'Largura do explorador de arquivos', reserve: 350 });
     const stopViewport = mountSkillsEditorViewport(root, () => {
         if (editor?.hasFocus) editor.dispatch({ scrollIntoView: true });
+        const input = document.activeElement;
+        if (!reviewPath || !input?.matches('.skills-review-result-input') || !reviewPanel.contains(input)) return;
+        const area = reviewPanel.getBoundingClientRect();
+        const field = input.getBoundingClientRect();
+        if (field.top < area.top || field.bottom > area.bottom) {
+            reviewPanel.scrollTop += field.top - area.top - 6;
+        }
     });
 
     function announce(text, kind = 'info') {
@@ -160,13 +177,19 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
 
     async function leaveReview() {
         if (!reviewPath) return true;
+        if (reviewer.isBusy()) {
+            announce('Aguarde a operação da revisão antes de sair.', 'warning');
+            return false;
+        }
         if (reviewer.isDirty() && !await dialog(root, {
             title: 'Sair da revisão', description: 'As decisões e edições ainda não salvas serão descartadas.',
-            confirm: 'Sair da revisão', danger: true,
+            confirm: 'Sair da revisão', danger: true, keyboardAware: true,
         })) return false;
         reviewPath = undefined;
+        reviewer.reset();
         reviewPanel.hidden = true;
-        editorPanel.hidden = false;
+        fileLayout.removeAttribute('data-skills-review-open');
+        fileNavigation.hidden = !activePath;
         return true;
     }
 
@@ -283,6 +306,8 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
 
     function disconnectEditor() {
         if (!editor) return;
+        disposeBlockStyle?.();
+        disposeBlockStyle = undefined;
         editing.scroll = editor.scrollDOM.scrollTop;
         editing.editorState = editor.state;
         editor.destroy();
@@ -345,26 +370,12 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
             return;
         }
         reviewPath = file.path;
-        editorPanel.hidden = true;
+        disconnectEditor();
+        fileNavigation.hidden = true;
+        fileLayout.setAttribute('data-skills-review-open', '');
+        editorPanel.replaceChildren(reviewPanel);
         reviewPanel.hidden = false;
-        const chrome = element('div', 'skills-review-return');
-        chrome.append(button('Voltar ao arquivo', async () => {
-            if (await leaveReview()) {
-                renderControls?.();
-                await loadFile(file, { force: true });
-                editor?.focus();
-            }
-        }));
-        reviewPanel.before(chrome);
-        reviewPanel.previousElementSibling.hidden = false;
-        const observer = new MutationObserver(() => {
-            if (!reviewPanel.hidden) return;
-            chrome.remove();
-            observer.disconnect();
-        });
-        observer.observe(reviewPanel, { attributeFilter: ['hidden'] });
         void reviewer.open({ path: file.path, proposal: path });
-        chrome.firstElementChild.focus();
     }
 
     function renderProposalNotice(container, file) {
@@ -372,7 +383,11 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         container.hidden = !file.proposals?.length && !(file.kind === 'proposal' && file.original);
         if (container.hidden) return;
         if (file.kind === 'proposal') {
-            container.append(element('p', '', 'Proposta pendente.'), button('Abrir original', () => { void activate(file.original, { focus: true }); }));
+            container.append(element('p', '', 'Proposta pendente.'), button('Revisar proposta', async () => {
+                if (!await activate(file.original, { focus: true })) return;
+                const original = state.files.get(file.original);
+                if (original?.loaded && !original.error) openProposal(original, file.path);
+            }), button('Abrir original', () => { void activate(file.original, { focus: true }); }));
             return;
         }
         const count = file.proposals.length;
@@ -443,11 +458,12 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
             return;
         }
         const header = element('div', 'skills-document-heading');
-        const path = element('code', 'skills-document-path', file.path);
+        const path = element('h3', 'skills-document-path', file.path);
+        path.title = file.path;
         const actions = element('div', 'skills-document-actions');
         const status = element('span', 'skills-document-meta');
         status.setAttribute('role', 'status');
-        const download = element('a', 'skills-tool-button', 'Baixar');
+        const download = withEditorIcon(element('a', 'skills-tool-button'), 'download', 'Baixar');
         download.href = skillsEndpoint(skill, 'asset', { path: file.path, download: '1' });
         download.setAttribute('download', file.name);
         actions.append(status, download);
@@ -475,7 +491,8 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         const modes = element('div', 'skills-editor-modes');
         const mdToolbar = element('div', 'skills-format-toolbar');
         const surface = element('div', 'skills-code-surface');
-        const save = button('Salvar arquivo', () => { void saveFile(file); }, { primary: true });
+        const save = withEditorIcon(button('Salvar arquivo', () => { void saveFile(file); }, { primary: true }),
+            'save', 'Salvar arquivo', { shortcuts: 'Control+S Meta+S' });
         if (file.editable) actions.append(save);
         editorPanel.append(toolbar, mdToolbar, surface);
         const selectMode = (mode) => {
@@ -492,28 +509,23 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
             updateToolbar();
             editor.focus();
         };
-        const md = button('MD', () => selectMode('md'));
-        const raw = button('Raw', () => selectMode('raw'));
+        const md = withEditorIcon(button('MD', () => selectMode('md')), 'markdown', 'MD',
+            { visible: true, description: 'Editar Markdown visual (MD)' });
+        const raw = withEditorIcon(button('Raw', () => selectMode('raw')), 'code', 'Raw',
+            { visible: true, description: 'Editar fonte do arquivo (Raw)' });
         modes.role = 'group';
         modes.setAttribute('aria-label', 'Modo de edição');
         modes.append(md, raw);
         if (markdown) toolbar.append(modes);
-        toolbar.append(button('Buscar no arquivo', () => findInFile(editor)));
-        if (markdown) mdToolbar.append(button('Ações do link', () => { void showLinkActions(file, linkAt(editor)); }));
+        toolbar.append(withEditorIcon(button('Buscar no arquivo', () => findInFile(editor)), 'search', 'Buscar no arquivo',
+            { shortcuts: 'Control+F Meta+F' }));
+        mdToolbar.setAttribute('role', 'group');
+        mdToolbar.setAttribute('aria-label', 'Formatação Markdown');
         if (markdown && file.editable) {
-            const heading = element('select', 'skills-heading-select');
-            heading.setAttribute('aria-label', 'Selecionar estilo de título');
-            for (const [value, label] of [['', 'Estilo de bloco'], ['0', 'Parágrafo'], ...Array.from({ length: 6 }, (_, i) => [String(i + 1), `Título ${i + 1}`])]) {
-                const option = element('option', '', label);
-                option.value = value;
-                heading.append(option);
-            }
-            heading.addEventListener('change', () => {
-                if (heading.value !== '') formatFileSelection(editor, 'heading', Number(heading.value));
-                heading.value = '';
-            });
-            mdToolbar.prepend(heading);
-            for (const [command, title, label] of formatActions) {
+            const menu = blockStyleMenu(() => fileBlockStyle(editor), (level) => formatFileSelection(editor, 'heading', level));
+            disposeBlockStyle = menu.dispose;
+            mdToolbar.append(menu.element);
+            for (const [command, label, icon] of formatActions) {
                 const input = button(label, () => {
                     if (['link', 'image'].includes(command)) {
                         const selection = editor.state.selection.main;
@@ -521,11 +533,12 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
                         void editLink(file, command, selection, label);
                     } else formatFileSelection(editor, command);
                 });
-                input.title = title;
-                input.setAttribute('aria-label', title);
-                mdToolbar.append(input);
+                const shortcuts = command === 'bold' ? 'Control+B Meta+B' : command === 'italic' ? 'Control+I Meta+I' : undefined;
+                mdToolbar.append(withEditorIcon(input, icon, label, { shortcuts }));
             }
         }
+        if (markdown) mdToolbar.append(withEditorIcon(button('Ações do link', () => { void showLinkActions(file, linkAt(editor)); }),
+            'link-actions', 'Ações do link', { shortcuts: 'Control+Enter Meta+Enter' }));
 
         function updateToolbar() {
             md.setAttribute('aria-pressed', String(file.mode === 'md'));

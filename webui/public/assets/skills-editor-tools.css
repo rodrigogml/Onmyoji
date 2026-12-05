@@ -1,0 +1,147 @@
+.skills-editor-icon {
+    inline-size: 1.15rem;
+    block-size: 1.15rem;
+    flex: none;
+}
+
+.skills-editor-icon-action:not(.skills-editor-labeled-action) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 2.25rem;
+    min-block-size: 2rem;
+    padding: 0;
+}
+
+.skills-editor-icon-action:not(.skills-editor-labeled-action) > .skills-editor-action-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.skills-editor-labeled-action {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+}
+
+.skills-file-return {
+    flex: none;
+    color: var(--muted);
+    font-size: .85rem;
+    line-height: 1.3;
+}
+
+.skills-file-return:hover { color: var(--text); }
+.skills-file-return .skills-editor-icon { inline-size: 1.1rem; block-size: 1.1rem; }
+
+.skills-document-heading {
+    align-items: center;
+    min-inline-size: 0;
+}
+
+.skills-document-path {
+    margin: 0;
+    font-weight: 660;
+}
+
+.skills-block-style {
+    display: inline-flex;
+    flex: none;
+}
+
+.skills-block-style [data-skills-block-style] {
+    gap: .18rem;
+    inline-size: 2.75rem;
+}
+
+.skills-block-style [data-skills-block-style] .skills-editor-icon:last-child {
+    inline-size: .7rem;
+    block-size: .7rem;
+}
+
+.skills-block-style [data-skills-block-style][aria-expanded='true'] {
+    border-color: var(--selection-border);
+    background: var(--selection-background);
+    color: var(--gold);
+}
+
+.skills-block-style-popover {
+    position: fixed;
+    z-index: 6;
+    inset: auto;
+    top: var(--skills-block-menu-top, 0);
+    left: var(--skills-block-menu-left, 0);
+    inline-size: var(--skills-block-menu-width, 13rem);
+    max-block-size: var(--skills-block-menu-height, 22rem);
+    margin: 0;
+    padding: .3rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border-strong);
+    border-radius: .55rem;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 .45rem 1.5rem rgb(0 0 0 / 35%);
+}
+
+.skills-block-style-popover .skills-block-style-option {
+    display: flex;
+    justify-content: space-between;
+    inline-size: 100%;
+    min-block-size: 2.25rem;
+    padding: .25rem .55rem;
+    border-color: transparent;
+    background: transparent;
+    text-align: start;
+    font-size: .92rem;
+}
+
+.skills-block-style-popover .skills-block-style-option[aria-checked='true'] {
+    background: var(--selection-background);
+    color: var(--gold);
+}
+
+.skills-block-style-option[aria-checked='true']::after {
+    inline-size: .38rem;
+    block-size: .68rem;
+    margin-inline-end: .14rem;
+    border-inline-end: 1.5px solid currentColor;
+    border-block-end: 1.5px solid currentColor;
+    content: '';
+    transform: rotate(45deg);
+}
+
+.skills-block-style-popover .skills-block-style-option[data-block-level='1'] { font-size: 1.46rem; font-weight: 700; }
+.skills-block-style-popover .skills-block-style-option[data-block-level='2'] { font-size: 1.30rem; font-weight: 680; }
+.skills-block-style-popover .skills-block-style-option[data-block-level='3'] { font-size: 1.15rem; font-weight: 670; }
+.skills-block-style-popover .skills-block-style-option[data-block-level='4'] { font-size: 1.04rem; font-weight: 650; }
+.skills-block-style-popover .skills-block-style-option[data-block-level='5'] { font-weight: 640; }
+.skills-block-style-popover .skills-block-style-option[data-block-level='6'] { font-size: .85rem; font-weight: 630; }
+
+@media (width <= 820px) {
+    .skills-editor-icon-action:not(.skills-editor-labeled-action) {
+        inline-size: 2.75rem;
+        min-block-size: 2.75rem;
+    }
+
+    .skills-file-return {
+        justify-content: center;
+        min-inline-size: 2.75rem;
+        min-block-size: 2.75rem;
+    }
+
+    .skills-file-return .skills-editor-action-label {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .skills-block-style-popover .skills-block-style-option { min-block-size: 2.75rem; }
+}

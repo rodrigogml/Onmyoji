@@ -8,29 +8,31 @@ Quando o teclado virtual abre, o diálogo de metadados acompanha a área visíve
 
 ## Arquivos
 
-Use a árvore para navegar pelas pastas da skill ou busque por nome ou caminho. No desktop, a árvore fica à esquerda do editor. Em telas estreitas, escolher um arquivo abre o editor e recolhe a árvore. **Voltar aos arquivos** fecha o documento e mostra a lista novamente. A barra superior fica disponível durante a edição, e o editor se ajusta à área visível quando o teclado virtual abre.
+Use a árvore para navegar pelas pastas da skill ou busque por nome ou caminho. No desktop, a árvore e o editor ocupam a altura disponível e têm rolagens próprias. Em telas estreitas, escolher um arquivo abre o editor e recolhe a árvore. Use a seta junto ao nome do arquivo para fechá-lo e voltar à lista. A barra superior fica disponível durante a edição, e o editor se ajusta à área visível quando o teclado virtual abre.
 
 - A tela abre um arquivo por vez. Antes de trocar de arquivo, fechar o documento ou sair com um rascunho, escolha **Cancelar**, **Descartar** ou **Salvar**. A navegação após **Salvar** só acontece quando a gravação termina. Ao recarregar ou fechar a aba do navegador, vale o aviso nativo de alterações pendentes.
-- **MD** oferece edição formatada com acesso à sintaxe na seleção. **Raw** mostra a fonte com realce, linhas e busca.
+- **MD** oferece edição formatada com acesso à sintaxe na seleção. O menu **Estilo de bloco** mostra a aparência de parágrafos e títulos antes de aplicá-los. **Raw** mostra a fonte com realce e linhas. **Buscar no arquivo** funciona nos dois modos.
 - Use **Salvar arquivo** ou `Ctrl`/`⌘` + `S`. Para Markdown, confira as diferenças e confirme para publicar a edição no arquivo fonte. Se houver uma alteração externa, o painel preserva o rascunho e oferece a versão atual para conferência.
 - Em **MD**, use `Ctrl`/`⌘` + clique ou toque prolongado para abrir as ações do link. Um caminho relativo é resolvido a partir do documento aberto. **Abrir para editar** abre o documento de destino.
-- A árvore oferece ações de criação, importação, movimentação e exclusão conforme o tipo e a situação do arquivo. Os arquivos de definição e as propostas seguem o fluxo de revisão.
+- Use as reticências no fim da linha para renomear, mover ou excluir um item. Clique direito, toque prolongado e `Shift` + `F10` também abrem o menu. As ações disponíveis dependem do item. Os arquivos de definição e as propostas seguem o fluxo de revisão.
 - O limite de edição é de 1 MiB por documento. Importação, prévia e download pelo painel aceitam arquivos de até 5 MiB. Use o painel para visualizar imagens raster ou baixar arquivos binários.
 
 ## Propostas
 
-Ao abrir um Markdown com um `<nome-base>-AAAA-MM-DD.proposed.md` ao lado, escolha **Revisar proposta** e selecione a versão desejada. O painel também reconhece o formato anterior `<nome-base>.proposed.md`. A comparação usa o original vigente no momento em que a revisão começa.
+Ao abrir um Markdown com um `<nome-base>-AAAA-MM-DD.proposed.md` ao lado, escolha **Revisar proposta** e selecione a versão desejada. Você também pode iniciar a revisão a partir do próprio arquivo da proposta. O painel reconhece o formato anterior `<nome-base>.proposed.md`.
 
-1. Escolha **Aceitar** ou **Rejeitar** em cada bloco. Use **Salvar revisão** para retomar mais tarde.
-2. Confira o **Resultado** e faça os ajustes manuais necessários.
-3. Confirme **Finalizar proposta** para gravar o resultado no original e excluir a proposta selecionada. As mudanças ignoradas são descartadas nessa confirmação.
+1. Navegue entre as alterações para conferir o contexto, as linhas removidas e as linhas adicionadas. **Arquivos completos** mostra os dois documentos com as diferenças destacadas.
+2. Em cada bloco, selecione **Usar original**, **Usar proposta** ou **Deixar pendente**. Abra **Resultado** para editar diretamente o texto a gravar. **Retomar escolhas por bloco** recompõe o resultado a partir das escolhas, com confirmação antes de descartar ajustes manuais.
+3. Use **Salvar alterações** para conferir e gravar o resultado no original, mantendo a proposta disponível para retomar a revisão. Os blocos pendentes preservam as linhas originais na composição automática. Para encerrar a revisão, resolva os blocos pendentes ou use **Mais ações › Manter originais pendentes** e confirme **Concluir proposta**. A conclusão remove a proposta selecionada.
 
-**Descartar proposta** permite remover somente o arquivo sugerido após confirmação. Se um dos documentos mudar durante a revisão, abra uma nova comparação. Quando o resultado já tiver sido gravado e sobrar uma pendência de limpeza, o painel oferece uma nova tentativa para a mesma proposta.
+**Mais ações › Descartar proposta** remove o arquivo sugerido após confirmação e preserva o conteúdo gravado do original. A comparação mantém os mesmos blocos durante a revisão, enquanto a conferência de cada gravação usa o original vigente no disco. Se um dos documentos mudar externamente, baixe o resultado para preservar seu trabalho antes de abrir uma nova comparação. Quando sobrar uma pendência de limpeza, o painel oferece uma nova tentativa para a mesma proposta.
 
 Para retomar uma revisão, use o workspace externo configurado da instância. Ele guarda snapshots e rascunhos. O editor grava nas fontes locais. Para versionar essas alterações no repositório da instância, use **Atualização do sistema › Revisar alterações**. [Arquitetura da revisão](../../onmyoji-daemon/docs/file-review.md) · [Publicação das skills](../../docs/setup.md)
 
 ## Manutenção
 
 O fragmento de Skills carrega suas próprias folhas de estilo com a revisão dos arquivos, inclusive ao navegar em uma aba que já estava aberta durante uma atualização.
+
+O componente `file-diff.js` recebe o texto completo dos dois documentos e intervalos de alteração por linha. A revisão usa o mesmo componente para decidir cada bloco e conferir o resultado antes da gravação.
 
 O catálogo carrega o leitor YAML local, e a tela individual carrega o pacote do editor. As dependências estão fixadas em `webui/editor-vendor/package-lock.json`. Para refazer os pacotes, copie `webui/editor-vendor/` para uma pasta em `tmp/` e execute `npm ci` e `npm run build`. Copie `skills-yaml.js` e `skills-code-editor.js` para `webui/public/assets/` e `skills-code-editor.txt` para `webui/licenses/`.

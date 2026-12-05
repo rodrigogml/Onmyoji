@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from onmyoji_daemon.file_review import FileReviewService
 from onmyoji_daemon.skill_editor import SkillEditorError, dispatch
 
 
@@ -150,3 +151,119 @@ def test_cleanup_preserves_proposal_created_at_same_path_after_application(edito
     assert not receipt["proposed_removed"]
     assert proposal.read_bytes() == b"Outra proposta feita depois"
     assert original.read_bytes() == "Primeiro editado\r\nPonte\r\nÚltimo editado\r\n".encode()
+
+
+def test_checkpoint_keeps_the_proposal_and_finalizes_the_saved_result_without_replacing_it(editors, monkeypatch):
+    original, proposal, action = editors
+    proposed_bytes = proposal.read_bytes()
+    review = action("open")
+    review_id = review["review_id"]
+    first, second = [chunk["id"] for chunk in review["chunks"]]
+    draft = action("save", reviewId=review_id, revision=review["revision"],
+                   decisions={first: "accepted", second: "pending"})
+    inputs = {"reviewId": review_id, "revision": draft["revision"], "resultHash": draft["result_hash"], "confirmed": True}
+
+    saved = action("apply", **inputs, finalize=False)
+    assert saved["status"] == "editing"
+    assert saved["revision"] == draft["revision"] + 1
+    assert saved["saved_result_hash"] == draft["result_hash"]
+    assert saved["pending"] == 1
+    assert saved["receipt"] == {"approval": "partial", "proposed_removed": False, "disposition": "saved"}
+    assert proposal.read_bytes() == proposed_bytes
+    assert original.read_bytes() == "Primeiro editado\r\nPonte\r\nÚltimo\r\n".encode()
+    assert action("open") == saved
+    assert action("apply", **inputs, finalize=False) == saved
+
+    preview = action("preview", reviewId=review_id, revision=saved["revision"])
+    assert preview["original"] == saved["result"]
+    assert preview["chunks"] == []
+    inputs["revision"] = saved["revision"]
+    with pytest.raises(SkillEditorError) as raised:
+        action("apply", **inputs, finalize=True)
+    assert raised.value.details["reviewError"] == "pending_decisions"
+    assert proposal.read_bytes() == proposed_bytes
+
+    resolved = action("save", reviewId=review_id, revision=saved["revision"],
+                      decisions={first: "accepted", second: "rejected"})
+    inputs["revision"] = resolved["revision"]
+
+    def unexpected_replace(*_args):
+        pytest.fail("Concluir um resultado já salvo não deve regravar o original.")
+
+    monkeypatch.setattr(FileReviewService, "_replace_original", unexpected_replace)
+    finished = action("apply", **inputs, finalize=True)
+    assert finished["status"] == "applied"
+    assert finished["receipt"] == {"approval": "partial", "proposed_removed": True}
+    assert original.read_bytes() == "Primeiro editado\r\nPonte\r\nÚltimo\r\n".encode()
+    assert not proposal.exists()
+
+
+def test_checkpoint_allows_manual_changes_then_revises_the_effective_original(editors):
+    original, proposal, action = editors
+    review = action("open")
+    review_id = review["review_id"]
+    first, second = [chunk["id"] for chunk in review["chunks"]]
+    manual = action("save", reviewId=review_id, revision=0,
+                    decisions={first: "pending", second: "pending"}, manualResult="Edição manual\n")
+    saved = action("apply", reviewId=review_id, revision=manual["revision"], resultHash=manual["result_hash"],
+                   confirmed=True, finalize=False)
+    assert saved["pending"] == 2
+    assert original.read_bytes() == "Edição manual\r\n".encode()
+
+    composed = action("save", reviewId=review_id, revision=saved["revision"],
+                      decisions={first: "accepted", second: "accepted"})
+    preview = action("preview", reviewId=review_id, revision=composed["revision"])
+    assert preview["original"] == "Edição manual\n"
+    assert preview["chunks"][0]["original_end"] == 2
+    revised = action("apply", reviewId=review_id, revision=composed["revision"], resultHash=composed["result_hash"],
+                     confirmed=True, finalize=False)
+    assert revised["receipt"] == {"approval": "full", "proposed_removed": False, "disposition": "saved"}
+    assert original.read_bytes() == "Primeiro editado\r\nPonte\r\nÚltimo editado\r\n".encode()
+    assert proposal.is_file()
+    assert action("preview", reviewId=review_id, revision=revised["revision"])["chunks"] == []
+
+
+@pytest.mark.parametrize("changed_source", [0, 1], ids=["original", "proposal"])
+def test_checkpoint_detects_external_changes_before_finalization(editors, changed_source):
+    original, proposal, action = editors
+    review = action("open")
+    review_id = review["review_id"]
+    draft = action("save", reviewId=review_id, revision=0,
+                   decisions={chunk["id"]: "accepted" for chunk in review["chunks"]})
+    saved = action("apply", reviewId=review_id, revision=draft["revision"], resultHash=draft["result_hash"],
+                   confirmed=True, finalize=False)
+    changed = (original, proposal)[changed_source]
+    changed.write_bytes(b"Mudanca de outro editor")
+    with pytest.raises(SkillEditorError) as raised:
+        action("apply", reviewId=review_id, revision=saved["revision"], resultHash=saved["result_hash"],
+               confirmed=True, finalize=True)
+    assert raised.value.details["reviewError"] == "source_conflict"
+    assert changed.read_bytes() == b"Mudanca de outro editor"
+    assert proposal.is_file()
+
+
+def test_checkpoint_recovers_when_persisting_its_receipt_was_interrupted(editors, monkeypatch):
+    original, proposal, action = editors
+    review = action("open")
+    draft = action("save", reviewId=review["review_id"], revision=0,
+                   decisions={chunk["id"]: "accepted" for chunk in review["chunks"]})
+    inputs = {"reviewId": review["review_id"], "revision": draft["revision"], "resultHash": draft["result_hash"],
+              "confirmed": True, "finalize": False}
+    persist = FileReviewService._persist
+
+    def interrupt_receipt(self, directory, data):
+        if data.get("receipt", {}).get("disposition") == "saved":
+            raise OSError("interrupted before receipt")
+        return persist(self, directory, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileReviewService, "_persist", interrupt_receipt)
+        with pytest.raises(SkillEditorError) as raised:
+            action("apply", **inputs)
+        assert raised.value.code == "storage_failed"
+    assert original.read_bytes() == "Primeiro editado\r\nPonte\r\nÚltimo editado\r\n".encode()
+    recovered = action("status", reviewId=review["review_id"])
+    assert recovered["status"] == "editing"
+    assert recovered["receipt"]["disposition"] == "saved"
+    assert recovered == action("apply", **inputs)
+    assert proposal.is_file()

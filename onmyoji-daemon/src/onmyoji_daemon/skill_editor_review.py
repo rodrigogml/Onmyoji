@@ -52,6 +52,8 @@ def _read_pointer(pointer: Path) -> str | None:
 
 def _public(view: dict[str, Any]) -> dict[str, Any]:
     public = {key: view[key] for key in ("review_id", "status", "revision", "result_hash", "pending")}
+    if "saved_result_hash" in view:
+        public["saved_result_hash"] = view["saved_result_hash"]
     if receipt := view.get("receipt"):
         public["receipt"] = {key: receipt[key] for key in (
             "approval", "proposed_removed", "cleanup_warning", "cleanup_code", "disposition",
@@ -126,9 +128,10 @@ def handle_review(root: Path, skill_id: str, action: str, payload: dict[str, Any
             if action == "review-preview":
                 if review["status"] != "editing" or type(revision) is not int or review["revision"] != revision:
                     raise SkillEditorError("stale_revision", "O resultado mudou. Confira a revisão salva.")
+                visible_original = review.get("current_original", review["original"])
                 return {
-                    "revision": revision, "result_hash": review["result_hash"],
-                    "chunks": _compact_chunks(build_chunks(review["original"], review["result"])),
+                    "revision": revision, "result_hash": review["result_hash"], "original": visible_original,
+                    "chunks": _compact_chunks(build_chunks(visible_original, review["result"])),
                 }
             if action == "review-save":
                 manual_result = payload.get("manualResult")
@@ -138,7 +141,13 @@ def handle_review(root: Path, skill_id: str, action: str, payload: dict[str, Any
             if action not in {"review-apply", "review-discard", "review-cleanup"} or payload.get("confirmed") is not True:
                 raise SkillEditorError("invalid_input", "Confirme a operação no painel de revisão.")
             if action == "review-apply":
-                service.apply(current, revision, payload.get("resultHash"), discard_remaining=True, preserve_unchanged=True)
+                finalize = payload.get("finalize", True)
+                if type(finalize) is not bool:
+                    raise SkillEditorError("invalid_input", "Informe se a proposta deve ser concluída.")
+                service.apply(
+                    current, revision, payload.get("resultHash"), discard_remaining=finalize,
+                    preserve_unchanged=True, keep_review_open=not finalize,
+                )
             elif action == "review-discard":
                 service.discard_proposal(current, revision)
             else:

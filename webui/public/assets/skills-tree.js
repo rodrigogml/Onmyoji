@@ -1,4 +1,5 @@
-import { button, dialog, element, leafName, parentPath } from './skills-editor-dom.js';
+import { button, dialog, element, parentPath } from './skills-editor-dom.js';
+import { editorIcon } from './skills-editor-tools.js';
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const kinds = {
@@ -27,6 +28,11 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
     let searchResult;
     let stopped = false;
     let operationPending = false;
+    let menuTarget;
+    let press;
+    let suppressedClick;
+    const listeners = new AbortController();
+    const events = { signal: listeners.signal };
 
     const caption = element('div', 'skills-tree-heading');
     caption.append(element('h3', '', 'Explorador'));
@@ -44,27 +50,160 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
     const addDirectory = button('Nova pasta', () => createEntry('directory'));
     const upload = button('Importar arquivo', chooseImport);
     const refreshButton = button('Atualizar árvore', () => refresh());
+    for (const [control, icon] of [[addFile, 'plus'], [addDirectory, 'folder'], [upload, 'upload'], [refreshButton, 'refresh']]) {
+        control.prepend(editorIcon(icon));
+    }
     toolbar.append(addFile, addDirectory, upload, refreshButton);
-    const actions = element('div', 'skills-tree-actions');
-    const selectedPath = element('span', 'skills-tree-path');
-    const move = button('Renomear ou mover', moveEntry);
-    const remove = button('Excluir', deleteEntry);
-    actions.append(selectedPath, move, remove);
+    const menu = element('div', 'skills-tree-menu');
+    menu.id = `${root.id}-menu`;
+    menu.role = 'menu';
+    menu.setAttribute('popover', 'manual');
+    menu.hidden = true;
+    const hasPopover = typeof menu.showPopover === 'function';
     const fileInput = element('input');
     fileInput.type = 'file';
     fileInput.hidden = true;
     fileInput.addEventListener('change', importFile);
-    root.replaceChildren(caption, filter, toolbar, branchStatus, tree, actions, fileInput);
+    root.replaceChildren(caption, filter, toolbar, branchStatus, tree, menu, fileInput);
 
     function updateControls() {
         const directory = selected.kind === 'directory' ? selected.path : parentPath(selected.path);
         for (const node of [addFile, addDirectory, upload]) node.disabled = operationPending;
         addFile.title = addDirectory.title = upload.title = directory || label;
-        move.disabled = operationPending || !selected.movable;
-        remove.disabled = operationPending || !selected.deletable;
-        selectedPath.textContent = selected.path || label;
-        selectedPath.title = selectedPath.textContent;
     }
+
+    function closeMenu(restoreFocus = false) {
+        if (!menuTarget) return;
+        const { trigger, path } = menuTarget;
+        menuTarget = undefined;
+        if (hasPopover) menu.hidePopover();
+        menu.hidden = true;
+        menu.replaceChildren();
+        trigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) focus(path);
+    }
+
+    function showMenu(item, trigger, anchor) {
+        if (operationPending || !trigger.isConnected) return;
+        if (menuTarget?.trigger === trigger && !anchor) {
+            closeMenu(true);
+            return;
+        }
+        closeMenu();
+        menuTarget = { trigger, path: item.path };
+        trigger.setAttribute('aria-expanded', 'true');
+        menu.setAttribute('aria-label', `Ações de ${item.name}`);
+        for (const [allowed, title, icon, run] of [
+            [item.movable, 'Renomear ou mover', 'move', moveEntry],
+            [item.deletable, 'Excluir', 'trash', deleteEntry],
+        ]) {
+            if (!allowed) continue;
+            const choice = button(title, () => {
+                closeMenu(true);
+                void run(item);
+            }, { className: icon === 'trash' ? 'skills-danger-button' : '' });
+            choice.prepend(editorIcon(icon));
+            choice.role = 'menuitem';
+            choice.tabIndex = -1;
+            menu.append(choice);
+        }
+        menu.hidden = false;
+        if (hasPopover) menu.showPopover();
+        const viewport = window.visualViewport;
+        const start = viewport?.offsetLeft ?? 0;
+        const top = viewport?.offsetTop ?? 0;
+        const right = start + (viewport?.width ?? innerWidth);
+        const bottom = top + (viewport?.height ?? innerHeight);
+        const bounds = trigger.getBoundingClientRect();
+        const width = menu.offsetWidth;
+        const height = menu.offsetHeight;
+        const x = anchor?.clientX ?? bounds.right - width;
+        const y = anchor?.clientY ?? bounds.bottom + 4;
+        menu.style.left = `${Math.max(start + 6, Math.min(x, right - width - 6))}px`;
+        menu.style.top = `${Math.max(top + 6, y + height > bottom - 6 ? (anchor?.clientY ?? bounds.top) - height - 4 : y)}px`;
+        menu.firstElementChild?.focus({ preventScroll: true });
+    }
+
+    document.addEventListener('keydown', (event) => {
+        if (menuTarget && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeMenu(true);
+        }
+    }, { capture: true, ...events });
+    menu.addEventListener('keydown', (event) => {
+        const items = [...menu.children];
+        const current = items.indexOf(document.activeElement);
+        if (event.key === 'Tab') {
+            event.stopPropagation();
+            closeMenu(true);
+        } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                : (current + items.length + (event.key === 'ArrowDown' ? 1 : -1)) % items.length;
+            items[next]?.focus();
+        }
+    });
+    document.addEventListener('pointerdown', (event) => {
+        suppressedClick = undefined;
+        if (menuTarget && !menu.contains(event.target) && !menuTarget.trigger.contains(event.target)) closeMenu();
+    }, { capture: true, ...events });
+    document.addEventListener('scroll', (event) => {
+        if (!menu.contains(event.target)) closeMenu();
+    }, { capture: true, ...events });
+    window.addEventListener('resize', () => closeMenu(true), events);
+
+    function cancelPress() {
+        clearTimeout(press?.timer);
+        press = undefined;
+    }
+
+    function addRowMenu(line, item) {
+        if (!item.movable && !item.deletable) return;
+        const more = button('', (event) => {
+            event.stopPropagation();
+            showMenu(item, more);
+        }, { className: 'skills-tree-more-button' });
+        more.append(editorIcon('more-vertical'));
+        more.title = `Ações de ${item.name}`;
+        more.setAttribute('aria-label', more.title);
+        more.setAttribute('aria-haspopup', 'menu');
+        more.setAttribute('aria-controls', menu.id);
+        more.setAttribute('aria-expanded', 'false');
+        more.tabIndex = -1;
+        line.parentElement?.setAttribute('aria-keyshortcuts', 'Shift+F10');
+        line.append(more);
+        line.addEventListener('contextmenu', (event) => {
+            event.preventDefault();
+            cancelPress();
+            if (menuTarget?.trigger !== more) showMenu(item, more, event);
+        });
+        line.addEventListener('pointerdown', (event) => {
+            if (event.pointerType !== 'touch' || more.contains(event.target)) return;
+            cancelPress();
+            const { clientX, clientY, pointerId } = event;
+            press = { clientX, clientY, pointerId, timer: setTimeout(() => {
+                suppressedClick = { time: performance.now(), clientX, clientY };
+                showMenu(item, more, { clientX, clientY });
+            }, 500) };
+        });
+    }
+
+    document.addEventListener('pointermove', (event) => {
+        if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 10) cancelPress();
+    }, events);
+    document.addEventListener('pointercancel', cancelPress, events);
+    document.addEventListener('pointerup', () => {
+        if (press && suppressedClick) suppressedClick.time = performance.now();
+        cancelPress();
+    }, events);
+    document.addEventListener('click', (event) => {
+        if (!suppressedClick || !event.isTrusted || performance.now() - suppressedClick.time > 700) return;
+        if (Math.hypot(event.clientX - suppressedClick.clientX, event.clientY - suppressedClick.clientY) > 18) return;
+        suppressedClick = undefined;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, { capture: true, ...events });
 
     function nodeFor(item, labelForSearch = false) {
         const row = element('li', 'skills-tree-item');
@@ -85,6 +224,7 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
         }
         row.setAttribute('aria-label', `${labelForSearch ? item.path : item.name}, ${kinds[item.kind] || item.kind}`);
         row.append(line);
+        addRowMenu(line, item);
         line.addEventListener('click', () => {
             choose(item);
             focus(item.path);
@@ -118,8 +258,10 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
 
     function render() {
         if (stopped) return;
+        const menuPath = menuTarget?.path;
+        closeMenu();
         const active = document.activeElement?.closest('[data-tree-path]');
-        const oldFocus = active?.dataset.treePath;
+        const oldFocus = menuPath ?? active?.dataset.treePath;
         const rows = searchResult?.items;
         if (rows) {
             if (rows.length && !rows.some((item) => item.path === focusPath)) focusPath = rows[0].path;
@@ -177,7 +319,10 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
         const item = selectedEntry(path);
         if (!item) return;
         const adjacent = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: visibleRows.length - 1 }[event.key];
-        if (adjacent != null) {
+        if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
+            const more = row.querySelector(':scope > .skills-tree-line > .skills-tree-more-button');
+            if (more) showMenu(item, more);
+        } else if (adjacent != null) {
             const next = visibleRows[adjacent];
             if (next) focus(next.dataset.treePath);
         } else if (event.key === 'Enter' || event.key === ' ') {
@@ -350,19 +495,17 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
         return false;
     }
 
-    async function moveEntry() {
-        const item = selected;
+    async function moveEntry(item) {
         if (!item.movable || !checkWorkingEntry(item)) return;
         const value = await dialog(root, {
             title: 'Renomear ou mover', description: `Informe o destino relativo à raiz da skill para ${item.path}. Links existentes continuam apontando para o caminho anterior.`,
-            controls: [{ name: 'path', label: 'Caminho de destino', value: item.path }], confirm: 'Mover',
+            controls: [{ name: 'path', label: 'Caminho de destino', value: item.path }], confirm: 'Mover', keyboardAware: true,
         });
         if (!value || value.path.trim() === item.path) return;
         await mutate('move', { path: item.path, to: value.path.trim(), revision: item.revision }, 'Arquivo ou pasta movido.');
     }
 
-    async function deleteEntry() {
-        const item = selected;
+    async function deleteEntry(item) {
         if (!item.deletable || !checkWorkingEntry(item)) return;
         const value = await dialog(root, {
             title: item.kind === 'directory' ? 'Excluir pasta vazia' : 'Excluir arquivo',
@@ -392,6 +535,9 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
         },
         destroy() {
             stopped = true;
+            listeners.abort();
+            cancelPress();
+            closeMenu();
             clearTimeout(searchTimer);
         },
     };
