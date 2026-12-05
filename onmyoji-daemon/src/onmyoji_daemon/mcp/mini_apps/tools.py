@@ -7,18 +7,19 @@ from .service import MiniAppsMcpError, MiniAppsMcpService
 
 
 SLUG = {"type": "string", "minLength": 1, "maxLength": 63, "pattern": r"^[a-z0-9]+(?:-[a-z0-9]+)*$"}
+WORKSPACE_PATH = {"type": "string", "minLength": 1, "description": "Subdiretório absoluto no workspace do Shikigami."}
 CATALOG_APP_FIELDS = {
     "title": {"type": "string", "minLength": 1, "maxLength": 120},
     "description": {"type": "string", "maxLength": 600},
-    "root_path": {"type": "string", "minLength": 1, "description": "Subdiretório absoluto do workspace."},
-    "source_path": {"type": "string", "description": "Pasta publicável relativa a root_path. Padrão public para estático e . para backend."},
+    "root_path": WORKSPACE_PATH,
+    "source_path": {"type": "string", "description": "Pasta servida, relativa a app/. Padrão public para estático e . para backend."},
     "image": {"type": "string", "description": "Alias de imagem aprovada pelo operador para o backend."},
     "command": {"type": "array", "items": {"type": "string"}, "description": "Executável e argumentos do backend no contêiner, sem shell implícito."},
 }
 
 
 class MiniAppsToolRegistry:
-    """Publica uma ferramenta por operação administrativa, sem transferência de arquivos."""
+    """Expõe operações administrativas e cópias locais delimitadas ao workspace."""
 
     _TOOLS = {
         "status": ("status", "Consulta o estado do Gateway Mini Apps e a quantidade de publicações.", False, {}),
@@ -49,9 +50,21 @@ class MiniAppsToolRegistry:
         "catalog_update": ("catalog.update", "Atualiza os metadados ou a origem da próxima versão.", True, {
             "slug": SLUG, "values": {"type": "object", "minProperties": 1, "properties": CATALOG_APP_FIELDS, "additionalProperties": False},
         }),
-        "catalog_publish": ("catalog.publish", "Copia a origem validada e publica uma nova versão da Mini App.", True, {"slug": SLUG}),
+        "catalog_publish": ("catalog.publish", "Atualiza o código e o manifesto ativos. Preserva data/ e tmp/.", True, {
+            "slug": SLUG, "root_path": {"type": "string", "description": "Cópia de trabalho opcional dentro do workspace."},
+        }),
+        "catalog_copy_source": ("catalog.copy-source", "Copia o manifesto e app/ para editar no workspace.", True, {
+            "slug": SLUG, "target_path": WORKSPACE_PATH,
+        }),
+        "catalog_copy_data": ("catalog.copy-data", "Pausa o backend e copia data/ para uma pasta nova no workspace.", True, {
+            "slug": SLUG, "target_path": WORKSPACE_PATH,
+        }),
+        "catalog_restore_data": ("catalog.restore-data", "Restaura data/ com backup e rejeita mudanças concorrentes.", True, {
+            "slug": SLUG, "source_path": WORKSPACE_PATH,
+            "expected_revision": {"type": "string", "minLength": 1, "pattern": r"^[a-f0-9]{64}$",
+                                  "description": "data_revision retornada pela cópia dos dados."},
+        }),
         "catalog_unpublish": ("catalog.unpublish", "Encerra o acesso privado e externo à versão ativa.", True, {"slug": SLUG}),
-        "catalog_rollback": ("catalog.rollback", "Ativa a versão imediatamente anterior da Mini App.", True, {"slug": SLUG}),
         "catalog_set_external": ("catalog.set-external", "Habilita ou desabilita o endereço externo da Mini App publicada.", True, {
             "slug": SLUG, "enabled": {"type": "boolean"},
             "expected_release": {"type": "string", "pattern": r"^[a-f0-9]{32}$",

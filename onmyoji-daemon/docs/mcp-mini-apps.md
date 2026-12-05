@@ -1,10 +1,10 @@
 # MiniApps no MCP interno
 
-O módulo `mini_apps` administra publicações do Gateway Mini Apps e sua infraestrutura local. As chamadas seguem pelo RPC autenticado do daemon; os arquivos das aplicações são referenciados no workspace, sem upload ou cópia pelo MCP.
+O módulo `mini_apps` administra publicações do Gateway Mini Apps e sua infraestrutura local. O MCP usa o RPC autenticado do daemon para validar e copiar arquivos locais entre o workspace e a instalação.
 
 ## Configuração
 
-Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O estado operacional, os registros de aplicações e o TLS permanecem em `configs/daemon/services/mini-apps/`. Use **Daemon > Publicação externa** para administrar o Gateway compartilhado e o Cloudflare Tunnel, com seus próprios serviços e diretórios. Consulte [Publicação externa](publicacao-externa.md).
+Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo fica em `state/daemon/services/mini-apps/`. A configuração de imagens aprovadas, o TLS e o registro legado por referência ficam em `configs/daemon/services/mini-apps/`. Use **Daemon > Publicação externa** para administrar o Gateway compartilhado e o Cloudflare Tunnel, com seus próprios serviços e diretórios. Consulte [Publicação externa](publicacao-externa.md).
 
 O módulo não tem perfis MCP independentes. Suas ferramentas administrativas são publicadas pelo servidor MCP; executar as operações depende da disponibilidade do daemon e da configuração do serviço. `mini_apps.status` e `mini_apps.diagnose` ajudam a verificar essa preparação.
 
@@ -27,11 +27,20 @@ Uma publicação informa `root_path`, `entrypoint` e as políticas de autentica�
 
 ## Catálogo por instância
 
-Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`. Para estáticos, a origem publicável é `public/` por padrão e pode ser indicada com `source_path`. Para backends, informe `kind="backend"`, o alias de `image` aprovado e `command` em argv.
+Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`. Para estáticos, a origem servida é `app/public/` por padrão e pode ser indicada com `source_path` relativo a `app/`. Para backends, informe `kind="backend"`, o alias de `image` aprovado e `command` em argv.
 
-`catalog_publish` copia e ativa a versão. `catalog_list` e `catalog_inspect` retornam o caminho privado do portal e o estado da URL externa. `catalog_update` altera metadados e a origem da próxima versão. Use `catalog_rollback` para reativar a anterior e `catalog_unpublish` para encerrar os dois acessos.
+- `catalog_copy_source` com `slug`, `target_path` e `confirm=true` prepara uma pasta nova no workspace com `miniapp.toml` e `app/`.
+- `catalog_publish` com `slug` e `confirm=true` atualiza a pasta ativa e o manifesto. Informe `root_path` para selecionar outra cópia de trabalho. A publicação deixa os dados e os temporários no lugar. Para voltar ao código de um commit, republice suas fontes pelo workspace.
+- `catalog_list` e `catalog_inspect` retornam o caminho privado do portal e o estado da URL externa. `catalog_update` registra metadados para a próxima publicação. `catalog_unpublish` encerra os dois acessos.
 
 Para abrir, envie ao usuário o caminho `/apps/<slug>`. Para disponibilizar uma URL externa de um app publicado, use `catalog_set_external` com `slug`, `enabled=true` e `confirm=true`. O endereço usa o túnel integrado da instância. Volte a `enabled=false` para revogar a exposição externa. [Catálogo e runtime de Mini Apps](plans/catalogo-mini-apps.md)
+
+## Dados do app
+
+- `catalog_copy_data` recebe `slug`, `target_path` e `confirm=true`. Informe uma pasta nova dentro do workspace. O serviço pausa o backend para copiar a árvore `data/` e devolve `data_revision`.
+- `catalog_restore_data` recebe `slug`, `source_path`, `expected_revision` e `confirm=true`. Use a `data_revision` da cópia para `expected_revision`. O serviço pausa o backend, confere a revisão atual e guarda o conjunto anterior sob `state/daemon/services/mini-apps/data-backups/` antes de substituir `data/`.
+
+Uma revisão divergente exige obter outra cópia ou aplicar a alteração de dados pelo próprio aplicativo. Para os backends cuja publicação ainda está no formato anterior, a importação usa o volume legado após a pausa do contêiner. O app volta a iniciar quando recebe uma nova requisição.
 
 ## Revisão de arquivos
 
@@ -46,7 +55,7 @@ de aprovação.
 
 ## Publicações e callbacks
 
-Atualizações nos arquivos publicados são consumidas no próprio workspace. Remover ou despublicar uma Mini App altera seu registro e disponibilidade, sem apagar seu código. URLs de claim e segredos de callback retornados na criação devem ser tratados como credenciais de acesso.
+As publicações legadas por referência refletem alterações nos arquivos do workspace. Remover ou despublicar uma Mini App altera seu registro e disponibilidade, sem apagar seu código. URLs de claim e segredos de callback retornados na criação devem ser tratados como credenciais de acesso.
 
 As ferramentas legadas `mini_apps.oauth_*` continuam encaminhando as operações
 BTG ao serviço [Callbacks](../../docs/integrations/mcp-oauth.md). Os callbacks

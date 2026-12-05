@@ -32,6 +32,10 @@ def test_catalog_tools_have_explicit_arguments_and_delegate_rpc(tmp_path):
     assert {"slug", "title", "root_path", "confirm"} == set(schemas["mini_apps.catalog_create"]["required"])
     assert {"slug", "enabled", "confirm"} == set(schemas["mini_apps.catalog_set_external"]["required"])
     assert schemas["mini_apps.catalog_set_external"]["additionalProperties"] is False
+    assert "mini_apps.catalog_rollback" not in schemas
+    assert {"slug", "target_path", "confirm"} == set(schemas["mini_apps.catalog_copy_source"]["required"])
+    assert {"slug", "target_path", "confirm"} == set(schemas["mini_apps.catalog_copy_data"]["required"])
+    assert {"slug", "source_path", "expected_revision", "confirm"} == set(schemas["mini_apps.catalog_restore_data"]["required"])
 
     arguments = {"slug": "dashboard", "enabled": True, "confirm": True}
     with patch("onmyoji_daemon.mcp.mini_apps.tools.MiniAppsMcpService") as service:

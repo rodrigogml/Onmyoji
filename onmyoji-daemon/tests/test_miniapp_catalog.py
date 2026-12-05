@@ -1,3 +1,5 @@
+import sqlite3
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -17,7 +19,7 @@ def instance(tmp_path):
     return root, data_dir, workspace, source
 
 
-def test_private_catalog_publishes_snapshots_and_rolls_back(instance):
+def test_private_catalog_publishes_to_one_active_directory(instance):
     root, data_dir, workspace, source = instance
     store = CatalogStore(root, data_dir, lambda: workspace)
 
@@ -34,8 +36,10 @@ def test_private_catalog_publishes_snapshots_and_rolls_back(instance):
     store.rpc("publish", params)
     first = store.release("dashboard")
     assert first is not None
-    assert first.path.is_relative_to(workspace)
-    assert not first.path.is_relative_to(source)
+    canonical = root / "shikigami-miniapps" / "dashboard"
+    assert first.path == canonical / "app" / "public"
+    assert first.data_path == canonical / "data"
+    assert first.tmp_path == canonical / "tmp"
     assert store.release("dashboard", external=True) is None
 
     (source / "public" / "index.html").write_text("versão 2", encoding="utf-8")
@@ -45,16 +49,17 @@ def test_private_catalog_publishes_snapshots_and_rolls_back(instance):
     store.rpc("publish", params)
     second = store.release("dashboard")
     assert second is not None and second.id != first.id
+    assert second.path == first.path
     assert (second.path / "index.html").read_text(encoding="utf-8") == "versão 2"
 
     reopened = CatalogStore(root, data_dir, lambda: workspace)
     assert reopened.rpc("inspect", {"slug": "dashboard"})["title"] == "Novo título"
-    assert reopened.rpc("inspect", {"slug": "dashboard"})["previous_release"] == first.id
-    reopened.rpc("rollback", params)
-    restored = reopened.release("dashboard")
-    assert restored is not None
-    assert restored.id == first.id
-    assert restored.revision > second.revision
+    assert reopened.rpc("inspect", {"slug": "dashboard"})["previous_release"] is None
+    with pytest.raises(CatalogError) as rollback:
+        reopened.rpc("rollback", params)
+    assert rollback.value.code == "git_required"
+    assert reopened.release("dashboard") == second
+    assert {path.name for path in canonical.iterdir()} == {"app", "data", "tmp", "miniapp.toml"}
 
 
 def test_external_is_explicit_and_unpublishing_revokes_it(instance):
@@ -83,8 +88,8 @@ def test_external_is_explicit_and_unpublishing_revokes_it(instance):
     stopped = store.rpc("unpublish", params)
     assert stopped["state"] == "draft" and stopped["external_enabled"] is False
     assert store.release("dashboard") is None and store.release("dashboard", external=True) is None
-    store.rpc("rollback", params)
-    assert store.release("dashboard").id == externally_visible.id
+    store.rpc("publish", params)
+    assert store.release("dashboard").id != externally_visible.id
     assert store.release("dashboard").revision > externally_visible.revision
     assert store.release("dashboard", external=True) is None
 
@@ -200,7 +205,7 @@ def test_workspace_changes_and_other_instances_keep_catalogs_independent(instanc
     store.rpc("publish", params)
     assert store.release("dashboard") is not None
     workspace_path.return_value = alternate_workspace
-    assert store.release("dashboard") is None
+    assert store.release("dashboard").path == root / "shikigami-miniapps" / "dashboard" / "app" / "public"
 
     other_root = root.with_name("other-instance")
     other = CatalogStore(other_root, other_root / "configs" / "mini-apps", lambda: workspace)
@@ -233,13 +238,9 @@ def test_backend_release_preserves_approved_runtime_metadata(instance):
 
     authorize.return_value = "sha256:" + "3" * 64
     store.rpc("publish", params)
-    with pytest.raises(CatalogError, match="imagem aprovada mudou"):
+    with pytest.raises(CatalogError, match="Git"):
         store.rpc("rollback", params)
     assert store.release("dashboard").image_id == authorize.return_value
-
-    authorize.return_value = digest
-    store.rpc("rollback", params)
-    assert store.release("dashboard").id == release.id
 
 
 def test_backend_approval_failure_keeps_the_app_private_draft(instance):
@@ -257,3 +258,123 @@ def test_backend_approval_failure_keeps_the_app_private_draft(instance):
     assert error.value.code == "backend_unavailable"
     assert store.rpc("inspect", {"slug": "dashboard"})["state"] == "draft"
     assert store.release("dashboard", external=True) is None
+
+
+def test_copy_source_and_publish_preserve_data_and_tmp(instance):
+    root, data_dir, workspace, source = instance
+    store = CatalogStore(root, data_dir, lambda: workspace)
+    params = {"slug": "dashboard", "title": "Dashboard", "root_path": str(source), "confirm": True}
+    store.rpc("create", params)
+    workspace_data = source / "data"
+    workspace_data.mkdir()
+    (workspace_data / "test.sqlite3").write_bytes(b"work")
+    workspace_tmp = source / "tmp"
+    workspace_tmp.mkdir()
+    (workspace_tmp / "preview.txt").write_text("preview", encoding="utf-8")
+    store.rpc("publish", params)
+    release = store.release("dashboard")
+    assert release is not None
+    assert list(release.data_path.iterdir()) == []
+    (release.data_path / "production.sqlite3").write_bytes(b"production")
+    (release.tmp_path / "active.txt").write_text("ativo", encoding="utf-8")
+
+    target = workspace / "edicao"
+    copy = store.rpc("copy-source", {**params, "target_path": str(target)})
+    assert copy["root_path"] == str(target)
+    assert {path.name for path in target.iterdir()} == {"app", "miniapp.toml"}
+    (target / "app" / "public" / "index.html").write_text("edicao", encoding="utf-8")
+    manifest = target / "miniapp.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace('"Dashboard"', '"Editado"'), encoding="utf-8")
+
+    store.rpc("publish", {**params, "root_path": str(target)})
+    assert store.rpc("inspect", params)["title"] == "Editado"
+    assert (release.path / "index.html").read_text(encoding="utf-8") == "edicao"
+    assert (release.data_path / "production.sqlite3").read_bytes() == b"production"
+    assert (release.tmp_path / "active.txt").read_text(encoding="utf-8") == "ativo"
+
+    with pytest.raises(CatalogError) as existing:
+        store.rpc("copy-source", {**params, "target_path": str(target)})
+    assert existing.value.code == "target_exists"
+    manifest.write_text('title = "Outro"\nslug = "other"\n', encoding="utf-8")
+    with pytest.raises(CatalogError):
+        store.rpc("publish", {**params, "root_path": str(target)})
+    assert store.rpc("inspect", params)["title"] == "Editado"
+    assert (release.path / "index.html").read_text(encoding="utf-8") == "edicao"
+
+
+@pytest.mark.parametrize("name", ["app.sqlite3", "app.db-wal", "renomeado.txt"])
+def test_backend_rejects_runtime_database_in_code(instance, name):
+    root, data_dir, workspace, source = instance
+    store = CatalogStore(root, data_dir, lambda: workspace, authorize_image=lambda _: "sha256:" + "2" * 64)
+    params = {"slug": "dashboard", "confirm": True}
+    store.rpc("create", {
+        **params, "title": "Dashboard", "root_path": str(source),
+        "kind": "backend", "image": "python", "command": ["python3", "server.py"],
+    })
+    (source / name).write_bytes(b"SQLite format 3\0test")
+    with pytest.raises(CatalogError) as result:
+        store.rpc("publish", params)
+    assert result.value.code == "invalid_source"
+    assert store.release("dashboard") is None
+
+
+def test_failed_manifest_activation_restores_previous_code(instance, monkeypatch):
+    root, data_dir, workspace, source = instance
+    store = CatalogStore(root, data_dir, lambda: workspace)
+    params = {"slug": "dashboard", "title": "Dashboard", "root_path": str(source), "confirm": True}
+    store.rpc("create", params)
+    store.rpc("publish", params)
+    release = store.release("dashboard")
+    (source / "public" / "index.html").write_text("nova versão", encoding="utf-8")
+    replace = Path.replace
+
+    def fail_manifest(path, target):
+        if path.name == "next-miniapp.toml":
+            raise OSError("Falha simulada durante a troca.")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_manifest)
+    with pytest.raises(OSError, match="Falha simulada"):
+        store.rpc("publish", params)
+    assert store.release("dashboard") == release
+    assert (release.path / "index.html").read_text(encoding="utf-8") == "versão 1"
+
+
+def test_legacy_catalog_keeps_ids_and_reads_active_until_republished(instance):
+    root, data_dir, workspace, source = instance
+    legacy_id, active_id = "a" * 32, "b" * 32
+    data_dir.mkdir(parents=True)
+    legacy_path = workspace / ".onmyoji" / "mini-apps" / "releases" / legacy_id / active_id
+    legacy_path.mkdir(parents=True)
+    (legacy_path / "index.html").write_text("legado", encoding="utf-8")
+    db = sqlite3.connect(data_dir / "catalog.sqlite3")
+    try:
+        db.executescript("""
+            CREATE TABLE catalog (
+                id TEXT PRIMARY KEY, slug TEXT, title TEXT, description TEXT, kind TEXT, root_path TEXT,
+                source_path TEXT, image TEXT, command TEXT, external_enabled INTEGER, active_release TEXT,
+                previous_release TEXT, revision INTEGER
+            );
+            CREATE TABLE releases (
+                id TEXT PRIMARY KEY, app_id TEXT, workspace TEXT, kind TEXT, image TEXT, image_id TEXT,
+                command TEXT, published_at REAL
+            );
+        """)
+        db.execute("INSERT INTO catalog VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            legacy_id, "dashboard", "Dashboard", "", "static", str(source), "public", None, "null",
+            0, active_id, None, 1,
+        ))
+        db.execute("INSERT INTO releases VALUES (?,?,?,?,?,?,?,?)", (active_id, legacy_id, str(workspace), "static", None, None, "null", 1))
+        db.commit()
+    finally:
+        db.close()
+    store = CatalogStore(root, data_dir, lambda: workspace)
+    assert store.db_path == root / "state" / "daemon" / "services" / "mini-apps" / "catalog.sqlite3"
+    assert store.release("dashboard").path == legacy_path
+    assert store.release("dashboard").data_path is None
+    store.rpc("publish", {"slug": "dashboard", "confirm": True})
+    activated = store.release("dashboard")
+    assert activated.app_id == legacy_id
+    assert activated.id != active_id
+    assert activated.data_path == root / "shikigami-miniapps" / "dashboard" / "data"
+    assert not legacy_path.exists()

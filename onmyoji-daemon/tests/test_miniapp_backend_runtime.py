@@ -2,6 +2,7 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+from pathlib import Path
 import signal
 import sys
 import threading
@@ -21,8 +22,9 @@ class DockerFixture:
         self.container = None
         self.volume = None
         self.extra_volumes = None
-        self.engine = b"linux true true true true\n"
+        self.engine = b"linux true true true true []\n"
         self.reply = {"status": 201, "headers": [["Content-Type", "text/plain"]], "body": "b2s="}
+        self.legacy_content = b"legacy-data"
 
     def __call__(self, *args, payload=None, timeout=15):
         self.calls.append((args, payload))
@@ -38,13 +40,23 @@ class DockerFixture:
             return 0, args[-1].encode()
         if args[:2] == ("container", "inspect"):
             return self.metadata(self.container)
+        if args[:2] == ("container", "ls"):
+            running = self.container is not None and self.container["running"]
+            return 0, CONTAINER_ID.encode() if running else b""
         if args[:2] == ("run", "--rm"):
+            if runtime.MIGRATE_DATA in args:
+                mount = next(value for value in args if value.startswith("type=bind,") and value.endswith("target=/data"))
+                destination = Path(mount.removeprefix("type=bind,source=").removesuffix(",target=/data"))
+                (destination / "saved.txt").write_bytes(self.legacy_content)
             return 0, b""
         if args[:2] == ("run", "--detach"):
             self.set_container(args)
             return 0, CONTAINER_ID.encode()
         if args[0] == "start":
             self.container["running"] = True
+            return 0, CONTAINER_ID.encode()
+        if args[0] == "stop":
+            self.container["running"] = False
             return 0, CONTAINER_ID.encode()
         if args[0] == "exec":
             return 0, json.dumps(self.reply).encode()
@@ -59,21 +71,24 @@ class DockerFixture:
 
     def set_container(self, args):
         labels = dict(args[index + 1].split("=", 1) for index, word in enumerate(args) if word == "--label")
-        mounts = [args[index + 1] for index, word in enumerate(args) if word == "--mount"]
-        bind = mounts[0].split(",")[1].removeprefix("source=")
-        volume = mounts[1].split(",")[1].removeprefix("source=")
+        mounts = []
+        for index, word in enumerate(args):
+            if word != "--mount":
+                continue
+            mount_type, source, destination, *options = args[index + 1].split(",")
+            mount = {"Type": mount_type.removeprefix("type="), "Destination": destination.removeprefix("target="), "RW": "readonly" not in options}
+            mount["Name" if mount["Type"] == "volume" else "Source"] = source.removeprefix("source=")
+            mounts.append(mount)
         self.container = {
-            "id": CONTAINER_ID, "image": IMAGE_ID, "labels": labels, "user": "65532:65532", "running": True,
+            "id": CONTAINER_ID, "image": IMAGE_ID, "labels": labels, "running": True,
+            "name": "/" + args[args.index("--name") + 1], "user": args[args.index("--user") + 1],
             "host": {
                 "NetworkMode": "none", "ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
                 "SecurityOpt": ["no-new-privileges=true"], "IpcMode": "private", "PidMode": "",
                 "Memory": 256 * 1024 * 1024, "MemorySwap": 256 * 1024 * 1024, "NanoCpus": 1_000_000_000,
                 "PidsLimit": 64,
             },
-            "mounts": [
-                {"Type": "bind", "Destination": "/app", "Source": bind, "RW": False},
-                {"Type": "volume", "Destination": "/data", "Name": volume, "RW": True},
-            ],
+            "mounts": mounts,
         }
 
 
@@ -88,6 +103,14 @@ def isolated_backend(tmp_path, monkeypatch):
     docker = DockerFixture()
     monkeypatch.setattr(app_runtime, "_docker", docker)
     return app_runtime, publication, docker
+
+
+def canonical_paths(app_runtime):
+    root = app_runtime.root / "shikigami-miniapps" / "app"
+    data, scratch = root / "data", root / "tmp"
+    data.mkdir(parents=True)
+    scratch.mkdir()
+    return data, scratch
 
 
 def test_backend_transports_http_internally_and_reuses_hardened_container(isolated_backend):
@@ -178,10 +201,108 @@ def test_backend_does_not_use_other_volume_driver_or_options(isolated_backend):
 
 def test_backend_requires_engine_with_resource_limits(isolated_backend):
     app_runtime, publication, docker = isolated_backend
-    docker.engine = b"linux true true true false\n"
+    docker.engine = b"linux true true true false []\n"
     with pytest.raises(runtime.BackendRuntimeError, match="limites"):
         app_runtime.request("app", "release", publication, "python", ["python3"], "GET", "/", [], b"")
     assert [args[0] for args, _ in docker.calls] == ["info"]
+
+
+def test_canonical_backend_imports_owned_legacy_data_and_mounts_local_storage(isolated_backend):
+    app_runtime, publication, docker = isolated_backend
+    data, scratch = canonical_paths(app_runtime)
+    app_runtime.request("app", "one", publication, "python", ["python3"], "GET", "/", [], b"")
+    volume = docker.volume
+    app_runtime.request(
+        "app", "one", publication, "python", ["python3"], "GET", "/", [], b"",
+        data_path=data, tmp_path=scratch, expected_image=IMAGE_ID,
+    )
+    assert (data / "saved.txt").read_bytes() == b"legacy-data"
+    assert tuple(data.iterdir()) == (data / "saved.txt",)
+    assert docker.volume is volume
+    detach = [args for args, _ in docker.calls if args[:2] == ("run", "--detach")][-1]
+    assert f"type=bind,source={data},target=/data" in detach
+    assert f"type=bind,source={scratch},target=/tmp" in detach
+    assert f"type=bind,source={publication},target=/app,readonly" in detach
+    assert not any(value.startswith("volume,source=") for value in detach)
+    stops = [index for index, (args, _) in enumerate(docker.calls) if args[0] == "stop"]
+    copy = next(index for index, (args, _) in enumerate(docker.calls) if runtime.MIGRATE_DATA in args)
+    assert stops and max(stops) < copy
+    assert any("target=/legacy,readonly,volume-nocopy" in arg for arg in docker.calls[copy][0])
+    docker.calls.clear()
+    app_runtime.prepare_data("app", "one", data, "python", expected_image=IMAGE_ID)
+    assert docker.calls == []
+
+
+def test_data_access_pauses_and_then_reopens_same_backend_without_legacy_probe(isolated_backend):
+    app_runtime, publication, docker = isolated_backend
+    data, scratch = canonical_paths(app_runtime)
+    mount = dict(data_path=data, tmp_path=scratch, migrate_legacy=False)
+    call = ("app", "one", publication, "python", ["python3"], "GET", "/", [], b"")
+    app_runtime.request(*call, **mount)
+    docker.calls.clear()
+    with app_runtime.data_access("app", "one", data, "python", migrate_legacy=False):
+        assert docker.container is None
+        (data / "db").write_bytes(b"new")
+        with pytest.raises(runtime.BackendRuntimeError, match="manutenção"):
+            app_runtime.request(*call, **mount)
+    assert sum(args[0] == "stop" for args, _ in docker.calls) == 1
+    assert not any(args[0] == "volume" for args, _ in docker.calls)
+    app_runtime.request(*call, **mount)
+    assert docker.container["running"] is True
+    assert (data / "db").read_bytes() == b"new"
+
+
+def test_legacy_data_import_preserves_conflicting_destination_and_rejects_foreign_writer(isolated_backend):
+    app_runtime, publication, docker = isolated_backend
+    data, _ = canonical_paths(app_runtime)
+    app_runtime.request("app", "one", publication, "python", ["python3"], "GET", "/", [], b"")
+    local = data / "local.txt"
+    local.write_bytes(b"local")
+    with pytest.raises(runtime.BackendRuntimeError, match="já contém arquivos"):
+        app_runtime.prepare_data("app", "one", data, "python")
+    assert local.read_bytes() == b"local"
+    assert docker.container["running"] is True
+    local.unlink()
+    docker.container["name"] = "/foreign"
+    docker.calls.clear()
+    with pytest.raises(runtime.BackendRuntimeError, match="Outro contêiner"):
+        app_runtime.prepare_data("app", "one", data, "python")
+    assert not any(args[0] in {"rm", "stop"} for args, _ in docker.calls)
+    assert list(data.iterdir()) == []
+
+
+def test_legacy_data_import_recovers_after_install_before_marker_commit(isolated_backend, monkeypatch):
+    app_runtime, publication, docker = isolated_backend
+    data, _ = canonical_paths(app_runtime)
+    app_runtime.request("app", "one", publication, "python", ["python3"], "GET", "/", [], b"")
+    save = app_runtime._save_migration
+
+    def interrupt(marker, stage, *, complete):
+        if complete:
+            raise OSError("simulação")
+        save(marker, stage, complete=complete)
+
+    with monkeypatch.context() as context:
+        context.setattr(app_runtime, "_save_migration", interrupt)
+        with pytest.raises(runtime.BackendRuntimeError, match="preparar os dados"):
+            app_runtime.prepare_data("app", "one", data, "python")
+    assert (data / "saved.txt").read_bytes() == b"legacy-data"
+    assert (data / runtime.VOLUME_RECEIPT).is_file()
+    docker.calls.clear()
+    app_runtime.prepare_data("app", "one", data, "python")
+    assert docker.calls == []
+    assert tuple(data.iterdir()) == (data / "saved.txt",)
+
+
+def test_runtime_rejects_mounts_outside_application_storage(isolated_backend):
+    app_runtime, publication, docker = isolated_backend
+    data, scratch = canonical_paths(app_runtime)
+    with pytest.raises(runtime.BackendRuntimeError, match="mesma Mini App"):
+        app_runtime.request("app", "one", publication, "python", ["python3"], "GET", "/", [], b"", data_path=data, tmp_path=publication)
+    with pytest.raises(runtime.BackendRuntimeError, match="pertencer à Mini App"):
+        app_runtime.prepare_data("app", "one", publication, "python")
+    assert scratch.is_dir()
+    assert docker.calls == []
 
 
 def test_backend_bounds_untrusted_transport_output(isolated_backend, monkeypatch):

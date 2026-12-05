@@ -8,6 +8,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from mimetypes import guess_type
 from pathlib import Path
@@ -17,6 +18,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from aiohttp import web
 
 from ..gateway.component.proxy import route_prefix
+from .data import AppDataTransfer
 from .http_policy import APP_CSP
 from .runtime import BackendRuntime, BackendRuntimeError
 from .store import CatalogError, CatalogRelease, CatalogStore, static_file
@@ -35,6 +37,8 @@ APP_REQUEST_HEADERS = {
     "accept", "accept-language", "content-type", "if-match", "if-modified-since",
     "if-none-match", "range", "x-mini-app-authorization",
 }
+
+
 class MiniAppCatalog:
     """Entrega somente versões ativas com autorização delimitada por aplicativo."""
 
@@ -42,10 +46,14 @@ class MiniAppCatalog:
                  publication: Callable[[], dict[str, Any]]):
         self.runtime = BackendRuntime(root, data_dir)
         self.store = CatalogStore(root, data_dir, workspace, authorize_image=self.runtime.authorize)
+        self.data = AppDataTransfer(root, workspace)
         self.publication = publication
         self.launch_key = secrets.token_bytes(32)
         self.backend_slots = asyncio.Semaphore(8)
-        self.release_lock = threading.RLock()
+        self.traffic = threading.Condition()
+        self.paused: set[str] = set()
+        self.inflight: dict[str, int] = {}
+        self.recovery_lock = threading.Lock()
 
     def _app_urls(self, app: dict[str, Any]) -> dict[str, Any]:
         slug = app["slug"]
@@ -83,22 +91,102 @@ class MiniAppCatalog:
     def _valid_launch(self, release: CatalogRelease, token: str) -> bool:
         return int(token[:8], 16) > time.time() and hmac.compare_digest(token[32:], self._sign(release, token[:32]))
 
+    @contextmanager
+    def _maintenance(self, slug: str):
+        with self.traffic:
+            if slug in self.paused:
+                raise CatalogError("app_busy", "Já existe uma operação em andamento neste Mini App.")
+            self.paused.add(slug)
+        try:
+            with self.traffic:
+                ready = self.traffic.wait_for(lambda: not self.inflight.get(slug), timeout=35)
+            if not ready:
+                raise CatalogError("app_busy", "O Mini App ainda está atendendo requisições. Tente novamente.")
+            yield
+        finally:
+            with self.traffic:
+                self.paused.remove(slug)
+
+    @contextmanager
+    def _serving(self, release: CatalogRelease, external: bool):
+        slug = release.slug
+        with self.traffic:
+            if slug in self.paused:
+                raise web.HTTPServiceUnavailable(headers={"Cache-Control": "no-store", "Retry-After": "2"})
+            self.inflight[slug] = self.inflight.get(slug, 0) + 1
+        try:
+            current = self.store.release(slug, external=external)
+            if current is None or current.revision != release.revision or current.id != release.id:
+                raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
+            yield
+        finally:
+            with self.traffic:
+                if self.inflight[slug] == 1:
+                    del self.inflight[slug]
+                    self.traffic.notify_all()
+                else:
+                    self.inflight[slug] -= 1
+
+    def _data_path(self, slug: str, release: CatalogRelease | None = None) -> Path:
+        path = self.store.data_root(slug, create=False)
+        if self.data.needs_recovery(slug):
+            with self.recovery_lock:
+                if self.data.needs_recovery(slug):
+                    if release is not None and release.kind == "backend":
+                        self.runtime.pause(release.app_id, self._runtime_id(release))
+                    self.data.recover(slug, path)
+        return self.store.data_root(slug, create=True)
+
+    def _prepare_data(self, release: CatalogRelease, path: Path) -> None:
+        if self.store.has_legacy_data(release.slug):
+            self.runtime.prepare_data(
+                release.app_id, self._runtime_id(release), path, release.image, expected_image=release.image_id,
+            )
+            self.store.mark_data_migrated(release.slug)
+
+    def _transfer_data(self, action: str, slug: str, release: CatalogRelease | None, params: dict[str, Any]) -> dict:
+        legacy = self.store.has_legacy_data(slug)
+        if legacy and release is None:
+            raise CatalogError("backend_unavailable", "Publique o backend para importar os dados legados primeiro.")
+        path = self._data_path(slug, release)
+        if release is not None and release.kind == "backend":
+            access = self.runtime.data_access(
+                release.app_id, self._runtime_id(release), path, release.image,
+                expected_image=release.image_id, migrate_legacy=legacy,
+            )
+        else:
+            access = nullcontext()
+        with access:
+            if legacy:
+                self.store.mark_data_migrated(slug)
+            if action == "copy-data":
+                return self.data.copy(slug, path, params.get("target_path"))
+            return self.data.restore(slug, path, params.get("source_path"), params.get("expected_revision"))
+
     def rpc(self, action: str, params: dict[str, Any]) -> Any:
         if action == "open":
             return self._open(params.get("slug"))
         if action == "list":
             return {"apps": [self._app_urls(app) for app in self.store.rpc(action, params)]}
-        if action not in {"publish", "rollback", "unpublish"}:
+        if action not in {"publish", "unpublish", "copy-source", "copy-data", "restore-data"}:
             return self._app_urls(self.store.rpc(action, params))
-        with self.release_lock:
-            previous = self.store.release(params.get("slug"))
-            result = self._app_urls(self.store.rpc(action, params))
-            if previous and previous.kind == "backend":
-                try:
-                    self.runtime.retire(previous.app_id, self._runtime_id(previous))
-                except BackendRuntimeError:
-                    result["runtime_cleanup_pending"] = True
-            return result
+        if params.get("confirm") is not True:
+            raise CatalogError("confirmation_required", "Confirme a operação com confirm=true.")
+        slug = params.get("slug")
+        with self._maintenance(self.store.rpc("inspect", {"slug": slug})["slug"]):
+            previous = self.store.release(slug)
+            try:
+                if action == "copy-source":
+                    return self.store.rpc(action, params)
+                if action in {"copy-data", "restore-data"}:
+                    return self._transfer_data(action, slug, previous, params)
+                if previous and previous.kind == "backend":
+                    self.runtime.pause(previous.app_id, self._runtime_id(previous))
+                if self.data.needs_recovery(slug):
+                    self._data_path(slug)
+                return self._app_urls(self.store.rpc(action, params))
+            except BackendRuntimeError as error:
+                raise CatalogError("backend_unavailable", str(error)) from error
 
     def register_routes(self, router: web.UrlDispatcher) -> None:
         private_mount = f"/apps/{{slug:{SLUG}}}/_/{{token:{LAUNCH_TOKEN}}}"
@@ -163,7 +251,10 @@ class MiniAppCatalog:
         if request.method == "OPTIONS":
             return web.Response(status=204, headers={**headers, "Allow": ", ".join(allowed)})
         if release.kind == "static":
-            return self._static(request, release.path, headers)
+            with self._serving(release, external=mount.startswith("/a/catalog/")):
+                response = self._static(request, release.path, headers)
+                await response.prepare(request)
+                return response
         return await self._backend(request, release, mount, headers)
 
     @staticmethod
@@ -191,6 +282,19 @@ class MiniAppCatalog:
         route_prefix(path)
         return urlunsplit(("", "", path, relative.query, relative.fragment))
 
+    def _request_backend(self, release: CatalogRelease, method: str, target: str, headers: dict[str, str],
+                         body: bytes, external: bool):
+        # A requisição continua na contagem enquanto o Docker responde, mesmo se o cliente desconectar.
+        with self._serving(release, external):
+            data_path = self._data_path(release.slug, release)
+            self._prepare_data(release, data_path)
+            return self.runtime.request(
+                release.app_id, self._runtime_id(release), release.path, release.image,
+                release.command, method, target, headers, body, expected_image=release.image_id,
+                data_path=data_path, tmp_path=self.store.tmp_root(release.slug, create=True),
+                migrate_legacy=False,
+            )
+
     async def _backend(self, request: web.Request, release: CatalogRelease, mount: str,
                        headers: dict[str, str]) -> web.StreamResponse:
         if self.backend_slots.locked():
@@ -214,8 +318,8 @@ class MiniAppCatalog:
                 raise web.HTTPRequestTimeout(headers=headers) from error
             try:
                 response = await asyncio.to_thread(
-                    self.runtime.request, release.app_id, self._runtime_id(release), release.path, release.image,
-                    release.command, request.method, target, upstream_headers, bytes(body), expected_image=release.image_id,
+                    self._request_backend, release, request.method, target, upstream_headers, bytes(body),
+                    mount.startswith("/a/catalog/"),
                 )
                 for name, value in response.headers:
                     if name.lower() in APP_RESPONSE_HEADERS:

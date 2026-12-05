@@ -39,6 +39,7 @@ DATABASE_SUFFIXES = tuple(
     f".{extension}{companion}" for extension in ("sqlite", "sqlite3")
     for companion in ("", "-shm", "-wal", "-journal")
 )
+_MINI_APP_STATE = ("shikigami-miniapps/*/data", "shikigami-miniapps/*/tmp")
 _GIT_LOCATION_VARIABLES = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
     "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_ICASE_PATHSPECS",
@@ -226,6 +227,8 @@ def validate_gitignore(root: Path) -> tuple[str, ...]:
         **{f"{path}/.onmyoji-ignore-check": f"{path}/" for path in sorted(directories)},
         **{path: path for path in sorted(files)},
         **{f"onmyoji-ignore-check{suffix}": f"*{suffix}" for suffix in DATABASE_SUFFIXES},
+        **{f"{path.replace('*', 'onmyoji-ignore-check')}/.onmyoji-ignore-check": f"{path}/"
+           for path in _MINI_APP_STATE},
     }
     stdin = b"\0".join(path.encode("ascii") for path in probes) + b"\0"
     ignored = set(_read_git(root, ["check-ignore", "--no-index", "-z", "--stdin"], stdin=stdin, allowed=(0, 1)).split(b"\0"))
@@ -233,6 +236,7 @@ def validate_gitignore(root: Path) -> tuple[str, ...]:
     case = ",icase" if os.name == "nt" else ""
     paths = [f":(top,literal{case}){path}" for path in sorted(directories | files)]
     paths.extend(f":(top,glob{case}){pattern}" for pattern in DATABASE_PATTERNS)
+    paths.extend(f":(top,glob{case}){pattern}/**" for pattern in _MINI_APP_STATE)
     tracked = _read_git(root, ["ls-files", "--cached", "-z", "--", *paths]).split(b"\0")
     count = len({path for path in tracked if path and path.rsplit(b"/", 1)[-1] != b".gitkeep"})
     if missing:

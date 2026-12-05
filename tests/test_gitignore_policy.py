@@ -148,3 +148,22 @@ def test_validates_effective_ignore_even_for_already_tracked_paths(repository):
 
 def test_ignores_directories_without_a_local_git_repository(tmp_path):
     assert validate_gitignore(tmp_path) == ()
+
+
+def test_only_mini_app_sources_enter_git(repository):
+    template = (PROJECT / TEMPLATE).read_bytes()
+    write(repository, TEMPLATE, template)
+    write(repository, ".gitignore", template)
+    source = "shikigami-miniapps/painel"
+    write(repository, f"{source}/miniapp.toml", b'kind = "static"')
+    write(repository, f"{source}/app/public/index.html", b"<main>Painel</main>")
+    write(repository, f"{source}/data/app.sqlite3", b"test")
+    write(repository, f"{source}/tmp/preview.html", b"test")
+    git(repository, "add", "--", source)
+    tracked = git(repository, "ls-files", "--", source).decode().splitlines()
+    assert tracked == [f"{source}/app/public/index.html", f"{source}/miniapp.toml"]
+    assert validate_gitignore(repository) == ()
+
+    git(repository, "add", "-f", f"{source}/data/app.sqlite3", f"{source}/tmp/preview.html")
+    findings = validate_gitignore(repository)
+    assert len(findings) == 1 and "2 arquivo" in findings[0]

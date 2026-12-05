@@ -16,7 +16,8 @@ class MiniAppsMcpService:
         namespace = "callbacks." if oauth_alias else "mini-apps."
         try:
             host, port, token = self.endpoint_reader(self.root)
-            timeout = 200 if oauth_alias else {"catalog.publish": 120, "tls.install-trust": 30}.get(action, 5)
+            long_catalog = {"catalog.publish", "catalog.unpublish", "catalog.copy-source", "catalog.copy-data", "catalog.restore-data"}
+            timeout = 200 if oauth_alias else (120 if action in long_catalog else 30 if action == "tls.install-trust" else 5)
             return self.rpc(host, port, token, namespace + action, params or {}, timeout=timeout)
         except Exception as error:
             if oauth_alias:
@@ -25,6 +26,8 @@ class MiniAppsMcpService:
                 "confirmation_required", "invalid_action", "invalid_app", "invalid_directory", "invalid_release",
                 "invalid_slug", "invalid_source", "app_not_found", "release_not_found", "release_too_large",
                 "slug_in_use", "source_changed", "invalid_backend", "backend_unavailable", "release_changed",
+                "app_busy", "data_changed", "data_too_large", "invalid_data_path", "invalid_data_revision",
+                "data_target_exists", "data_io", "data_recovery_required", "invalid_manifest", "git_required", "target_exists",
             }:
                 raise MiniAppsMcpError(str(error)) from error
             raise MiniAppsMcpError("Gateway Mini Apps indisponível ou recusou a operação.") from error

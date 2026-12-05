@@ -17,6 +17,25 @@
 !/shikigami-skills/**
 !/shikigami-agents/
 !/shikigami-agents/*.toml
+# Fontes Mini Apps e dados locais de cada aplicação
+!/shikigami-miniapps/
+/shikigami-miniapps/*
+!/shikigami-miniapps/*/
+/shikigami-miniapps/*/*
+!/shikigami-miniapps/*/miniapp.toml
+!/shikigami-miniapps/*/app/
+!/shikigami-miniapps/*/app/**
+/shikigami-miniapps/*/data/
+/shikigami-miniapps/*/tmp/
+/shikigami-miniapps/*/app/**/*.sqlite
+/shikigami-miniapps/*/app/**/*.sqlite-*
+/shikigami-miniapps/*/app/**/*.sqlite3
+/shikigami-miniapps/*/app/**/*.sqlite3-*
+/shikigami-miniapps/*/app/**/*.db
+/shikigami-miniapps/*/app/**/*.db-*
+/shikigami-miniapps/*/app/**/.env
+/shikigami-miniapps/*/app/**/.env.*
+
 !/docs/
 !/docs/**
 !/draft/

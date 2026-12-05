@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import http.client
 import json
+import sqlite3
 import ssl
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
+from threading import Event
+from time import monotonic, sleep
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
 
 from onmyoji_daemon.miniapps import MiniAppsGateway
+from onmyoji_daemon.miniapp_catalog.data import DataTransferError
 
 
 def catalog(gateway, action, **params):
@@ -46,7 +52,7 @@ def request(gateway, method, path, *, headers=None, body=None):
 
 
 def test_private_release_and_external_visibility_are_independent(gateway):
-    """Releases preservam snapshots e o túnel exige adesão explícita por app."""
+    """A pasta ativa mantém o conteúdo publicado até uma nova publicação pelo MCP."""
     service, workspace = gateway
     source = workspace / "report"
     output = source / "public"
@@ -94,7 +100,8 @@ def test_private_release_and_external_visibility_are_independent(gateway):
     assert request(service, "GET", ticket)[0] == 404
     current = catalog(service, "open", slug="relatorio")["path"]
     assert "Segunda versão" in request(service, "GET", current)[2].decode()
-    catalog(service, "rollback", slug="relatorio", confirm=True)
+    (output / "index.html").write_text("<h1>Versão inicial</h1>", encoding="utf-8")
+    catalog(service, "publish", slug="relatorio", confirm=True)
     assert request(service, "GET", ticket)[0] == 404
     assert request(service, "GET", current)[0] == 404
     restored = catalog(service, "open", slug="relatorio")["path"]
@@ -115,8 +122,9 @@ def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gatewa
     ticket = catalog(service, "open", slug="form")["path"]
     captured = []
 
-    def backend(app_id, revision, directory, image, command, method, target, headers, body, *, expected_image):
-        captured.append((directory, image, method, target, headers, body, expected_image))
+    def backend(app_id, revision, directory, image, command, method, target, headers, body,
+                *, expected_image, data_path, tmp_path, migrate_legacy):
+        captured.append((directory, image, method, target, headers, body, expected_image, data_path, tmp_path, migrate_legacy))
         return SimpleNamespace(status=303, body=b"", headers=[
             ("Location", "/saved?success=yes"), ("Set-Cookie", "backend=private; Path=/"),
             ("Access-Control-Allow-Credentials", "true"),
@@ -137,8 +145,104 @@ def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gatewa
     assert headers["Location"] == ticket + "saved?success=yes"
     assert "Set-Cookie" not in headers
     assert "Access-Control-Allow-Credentials" not in headers
-    directory, image, method, target, forwarded, body, expected_image = captured.pop()
+    directory, image, method, target, forwarded, body, expected_image, data_path, tmp_path, migrate_legacy = captured.pop()
     assert (image, method, target, body) == ("python", "POST", "/entries?sort=name", b'{"item":1}')
     assert (directory / "server.py").is_file()
     assert expected_image == image_id
+    assert directory.parent == data_path.parent == tmp_path.parent
+    assert (directory.name, data_path.name, tmp_path.name) == ("app", "data", "tmp")
+    assert migrate_legacy is False
     assert {key.lower() for key in forwarded} == {"content-type", "x-forwarded-prefix"}
+
+
+def test_code_publication_and_sqlite_restore_have_separate_contracts(gateway, monkeypatch):
+    """Publica só o código e rejeita restauração após uma gravação concorrente."""
+    service, workspace = gateway
+    source = workspace / "form"
+    source.mkdir()
+    (source / "server.py").write_text("# Código inicial\n", encoding="utf-8")
+    image_id = "sha256:" + "a" * 64
+    monkeypatch.setattr(service.catalog.store, "authorize_image", lambda alias: image_id)
+    monkeypatch.setattr(service.catalog.runtime, "pause", lambda *args: None)
+    monkeypatch.setattr(service.catalog.runtime, "data_access", lambda *args, **kwargs: nullcontext())
+    catalog(service, "create", slug="form", title="Form", kind="backend", image="python",
+            command=["python3", "server.py"], root_path=str(source), confirm=True)
+    catalog(service, "publish", slug="form", confirm=True)
+    data_path = service.root / "shikigami-miniapps/form/data"
+    db_path = data_path / "app.sqlite3"
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("CREATE TABLE messages (text TEXT)")
+        connection.execute("INSERT INTO messages VALUES ('first')")
+
+    target = workspace / "edit"
+    catalog(service, "copy-source", slug="form", target_path=str(target), confirm=True)
+    assert not (target / "data").exists()
+    copy = catalog(service, "copy-data", slug="form", target_path=str(target / "data"), confirm=True)
+    with closing(sqlite3.connect(target / "data/app.sqlite3")) as connection, connection:
+        connection.execute("INSERT INTO messages VALUES ('edited')")
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("INSERT INTO messages VALUES ('live')")
+
+    (target / "app/server.py").write_text("# Código editado\n", encoding="utf-8")
+    catalog(service, "publish", slug="form", root_path=str(target), confirm=True)
+    assert (data_path.parent / "app/server.py").read_text(encoding="utf-8") == "# Código editado\n"
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute("SELECT text FROM messages").fetchall() == [("first",), ("live",)]
+    with pytest.raises(DataTransferError) as error:
+        catalog(service, "restore-data", slug="form", source_path=str(target / "data"),
+                expected_revision=copy["data_revision"], confirm=True)
+    assert error.value.code == "data_changed"
+
+    current = workspace / "current-data"
+    copy = catalog(service, "copy-data", slug="form", target_path=str(current), confirm=True)
+    with closing(sqlite3.connect(current / "app.sqlite3")) as connection, connection:
+        connection.execute("INSERT INTO messages VALUES ('approved')")
+    restored = catalog(service, "restore-data", slug="form", source_path=str(current),
+                       expected_revision=copy["data_revision"], confirm=True)
+    assert restored["backup_id"]
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute("SELECT text FROM messages").fetchall() == [("first",), ("live",), ("approved",)]
+
+
+def test_copy_data_waits_for_an_admitted_backend_request(gateway, monkeypatch):
+    """A pausa para copiar dados só começa após terminar a gravação em trânsito."""
+    service, workspace = gateway
+    source = workspace / "backend"
+    source.mkdir()
+    (source / "server.py").write_text("# Backend da fixture.\n", encoding="utf-8")
+    monkeypatch.setattr(service.catalog.store, "authorize_image", lambda alias: "sha256:" + "a" * 64)
+    catalog(service, "create", slug="backend", title="Backend", kind="backend", image="python",
+            command=["python3", "server.py"], root_path=str(source), confirm=True)
+    catalog(service, "publish", slug="backend", confirm=True)
+    ticket = catalog(service, "open", slug="backend")["path"]
+    admitted, finish = Event(), Event()
+
+    def backend(*args, data_path, **kwargs):
+        admitted.set()
+        if not finish.wait(4):
+            raise RuntimeError("A fixture não liberou a requisição do backend.")
+        (data_path / "last-write").write_bytes(b"confirmed")
+        return SimpleNamespace(status=200, body=b"ok", headers=[])
+
+    def data_access(*args, **kwargs):
+        assert (service.catalog.store.data_root("backend") / "last-write").is_file()
+        return nullcontext()
+
+    monkeypatch.setattr(service.catalog.runtime, "request", backend)
+    monkeypatch.setattr(service.catalog.runtime, "data_access", data_access)
+    target = workspace / "backup"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(request, service, "GET", ticket)
+        assert admitted.wait(3)
+        copying = pool.submit(catalog, service, "copy-data", slug="backend", target_path=str(target), confirm=True)
+        try:
+            deadline = monotonic() + 2
+            while "backend" not in service.catalog.paused and monotonic() < deadline:
+                sleep(0.01)
+            assert not copying.done()
+            assert request(service, "GET", ticket)[0] == 503
+        finally:
+            finish.set()
+        assert writing.result(timeout=3)[0] == 200
+        copying.result(timeout=3)
+    assert (target / "last-write").read_bytes() == b"confirmed"
