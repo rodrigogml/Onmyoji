@@ -159,7 +159,8 @@ BROWSER_CHECK = r"""
         await waitFor(`document.querySelector('[data-chat]').dataset.chatPanel === 'messages'
             && !document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation')
             && !document.querySelector('[data-chat-timeline]').getClientRects().length
-            && document.activeElement.matches('[data-chat-input]')`, 'Escape deve fechar a conversa e focar o compositor.');
+            && document.activeElement.matches('[data-chat-input]')
+            && !document.activeElement.readOnly && (${send})`, 'Escape deve fechar a conversa e deixar o compositor disponível.');
     };
     await closeConversation();
     await evaluate(`(() => {
