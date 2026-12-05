@@ -2294,4 +2294,9 @@ button.chat-changed-file:is(:hover, :focus-visible) {
     border: 0;
     background: none;
 }
+.chat-message-body:has(> .chat-content-block:only-child > .chat-sticker) ~ .chat-message-actions
+    > :is([data-chat-message-action="copy"], [data-chat-message-action="read"]),
+.chat-message-body:has(> .chat-content-block:only-child > .chat-sticker) ~ .chat-message-actions:has(> [data-chat-message-action="fork"][hidden]) {
+    display: none;
+}
 .chat-sticker { display: block; inline-size: min(10rem, 100%); max-block-size: 10rem; object-fit: contain; }

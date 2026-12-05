@@ -40,6 +40,8 @@ CHECK = r"""
         void response.catch(error => { scriptError = error.message; });
     });
     await command('Fetch.enable', {patterns: [{urlPattern: menuUrl + '*', requestStage: 'Request'}]});
+    const responseActions = body => body.parentElement.querySelector('.chat-message-actions');
+    const copyAndRead = '[data-chat-message-action="copy"], [data-chat-message-action="read"]';
     const composed = `(() => {
         const body = document.querySelector('.chat-message-body:has(.chat-table-scroll)');
         const blocks = [...(body?.children ?? [])];
@@ -50,14 +52,21 @@ CHECK = r"""
             && blocks[3].querySelector('audio')?.src.endsWith('?view=audio')
             && blocks[4].querySelector('td')?.textContent === 'Em andamento'
             && getComputedStyle(body).borderTopWidth !== '0px'
+            && [...(${responseActions})(body).querySelectorAll(${JSON.stringify(copyAndRead)})]
+                .filter(button => button.getClientRects().length).length === 2
             && document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'false';
     })()`;
     const standaloneSticker = `(() => {
         const sticker = document.querySelector('.chat-content-block:only-child > .chat-sticker');
         if (sticker?.naturalWidth !== 16) return false;
-        const body = getComputedStyle(sticker.closest('.chat-message-body'));
-        return body.backgroundColor === 'rgba(0, 0, 0, 0)'
-            && body.borderTopWidth === '0px' && body.paddingTop === '0px';
+        const body = sticker.closest('.chat-message-body');
+        const style = getComputedStyle(body);
+        const actions = (${responseActions})(body);
+        return style.backgroundColor === 'rgba(0, 0, 0, 0)'
+            && style.borderTopWidth === '0px' && style.paddingTop === '0px'
+            && getComputedStyle(actions).display === 'none'
+            && [...actions.querySelectorAll(${JSON.stringify(copyAndRead)})]
+                .every(button => getComputedStyle(button).display === 'none');
     })()`;
     const chatFailureText = 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.';
     const chatFailed = `document.querySelector('#portal-notifications')?.textContent.includes(${JSON.stringify(chatFailureText)})`;
@@ -99,12 +108,12 @@ CHECK = r"""
         throw new Error('O módulo de menu deve usar a versão publicada e evitar a cópia cacheada incompatível.');
     }
     await checkComposerLayout(1440);
-    await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão.');
+    await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão ou ações de resposta.');
     await command('Page.reload', {ignoreCache: true});
     await waitFor(composed, 'A composição não foi preservada após recarregar.');
     await resize(360, 800);
     await checkComposerLayout(360);
-    await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão no celular.');
+    await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão ou ações de resposta no celular.');
 """
 
 
