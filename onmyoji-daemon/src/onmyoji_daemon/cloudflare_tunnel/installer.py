@@ -459,6 +459,17 @@ class CloudflaredInstaller:
                     raise
                 time.sleep((attempt + 1) / 100)
 
+    def _external_update_result(self, status: str, destination: Path, release: _OfficialRelease) -> dict[str, str]:
+        result = {"status": status, "version": release.version, "digest": release.digest, "executable": str(destination)}
+        try:
+            if status == "updated" and not self._matches_release(destination, release):
+                return {"status": status, "executable": str(destination),
+                        "message": "O executável mudou após a troca. Confira a versão atual no painel Cloudflare."}
+            self.configuration.record_verified_external(destination, release.version, release.digest)
+        except (OSError, TunnelError):
+            result["message"] = "Não foi possível registrar a versão verificada para exibição no painel Cloudflare."
+        return result
+
     def update_external(
         self, confirm: bool, executable: str | Path, progress: Callable[[str], None] | None = None, *,
         before_replace: Callable[[], None] | None = None,
@@ -480,10 +491,9 @@ class CloudflaredInstaller:
             destination, original = self._external_candidate(executable)
             report("consultando versão oficial")
             release = self._official_asset()
-            result = {"version": release.version, "digest": release.digest, "executable": str(destination)}
             if self._matches_release(destination, release):
                 self._check_external_candidate(executable, destination, original)
-                return {**result, "status": "already_current"}
+                return self._external_update_result("already_current", destination, release)
             self._check_external_candidate(executable, destination, original)
             environment = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}}
             try:
@@ -534,7 +544,7 @@ class CloudflaredInstaller:
                         raise TunnelError("external_update_recovery_required",
                                           f"Não foi possível restaurar o executável. A cópia anterior foi preservada em {backup}.") from error
                 raise
-            return {**result, "status": "updated"}
+            return self._external_update_result("updated", destination, release)
         except OSError as error:
             raise TunnelError("external_update_permission_denied",
                               f"Não foi possível atualizar o executável no caminho selecionado ({_system_error_detail(error)}).") from error

@@ -296,6 +296,7 @@ def test_update_external_keeps_path_permissions_and_configuration(external, monk
     def before_replace():
         assert calls == ["previous", "verified"]
         assert path.read_bytes() == previous
+        assert not config.verified_external_path.exists()
         calls.append("replace")
 
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run", run)
@@ -306,12 +307,18 @@ def test_update_external_keeps_path_permissions_and_configuration(external, monk
     assert path.read_bytes() == official
     assert stat.S_IMODE(path.stat().st_mode) == mode
     assert config.path.read_bytes() == configuration
+    assert {key: config.settings()[key] for key in config.VERIFIED_EXTERNAL_KEYS} == {
+        "verified_external_executable": str(path.resolve()),
+        "verified_external_version": "2026.10.7",
+        "verified_external_digest": release["assets"][0]["digest"],
+    }
+    assert "managed_version" not in config.settings()
     assert not cloudflared_bin_path(config.root).exists()
     assert list((config.root / "tmp").iterdir()) == []
 
 
 def test_update_external_is_noop_for_identical_bytes(external, monkeypatch):
-    installer, config, _, official, path = external
+    installer, config, release, official, path = external
     path.write_bytes(official)
     original = path.stat()
     configuration = config.path.read_bytes()
@@ -322,7 +329,86 @@ def test_update_external_is_noop_for_identical_bytes(external, monkeypatch):
     assert installer.update_external(True, path, before_replace=before_replace)["status"] == "already_current"
     assert installer._file_revision(path.stat()) == installer._file_revision(original)
     assert config.path.read_bytes() == configuration
+    metadata = config.settings()
+    assert metadata["verified_external_executable"] == str(path.resolve())
+    assert metadata["verified_external_version"] == "2026.10.7"
+    assert metadata["verified_external_digest"] == release["assets"][0]["digest"]
     before_replace.assert_not_called()
+
+
+@pytest.mark.parametrize("already_current", [False, True])
+def test_update_external_reports_success_when_verified_record_cannot_be_saved(external, monkeypatch, already_current):
+    installer, config, _, official, path = external
+    if already_current:
+        path.write_bytes(official)
+    configuration = config.path.read_bytes()
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.configuration.write_local_json",
+                        Mock(side_effect=PermissionError(13, "local secret detail")))
+
+    result = installer.update_external(True, path)
+
+    assert result["status"] == ("already_current" if already_current else "updated")
+    assert "registrar a versão verificada" in result["message"]
+    assert "local secret detail" not in result["message"]
+    assert path.read_bytes() == official
+    assert config.path.read_bytes() == configuration
+    assert not config.verified_external_path.exists()
+    assert not any(key in config.settings() for key in config.VERIFIED_EXTERNAL_KEYS)
+
+
+def test_update_external_does_not_record_bytes_changed_after_replacement(external, monkeypatch):
+    installer, config, _, _, path = external
+    replace = installer._replace_external_file
+
+    def replace_then_change(staged, destination, backup):
+        replace(staged, destination, backup)
+        destination.write_bytes(b"changed by an external updater")
+
+    monkeypatch.setattr(installer, "_replace_external_file", replace_then_change)
+
+    result = installer.update_external(True, path)
+
+    assert result["status"] == "updated"
+    assert "mudou após a troca" in result["message"]
+    assert "version" not in result and "digest" not in result
+    assert path.read_bytes() == b"changed by an external updater"
+    assert not config.verified_external_path.exists()
+
+
+def test_verified_external_record_survives_managed_selection_without_entering_toml(external):
+    installer, config, release, _, path = external
+    installer.update_external(True, path)
+    config.configure_executable({"cloudflared_executable": "cloudflared", "managed_version": "2026.10.8"})
+
+    settings = config.settings()
+    assert settings["cloudflared_executable"] == "cloudflared"
+    assert settings["managed_version"] == "2026.10.8"
+    assert settings["verified_external_executable"] == str(path.resolve())
+    assert settings["verified_external_version"] == "2026.10.7"
+    assert settings["verified_external_digest"] == release["assets"][0]["digest"]
+    assert "verified_external" not in config.path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("invalid_record", ["{", "[]", '{"schema_version": true}', '{"schema_version": 1, "verified_external_version": "2026.10.7"}'])
+def test_configuration_ignores_malformed_verified_external_record(external, invalid_record):
+    _, config, _, _, path = external
+    config.verified_external_path.parent.mkdir(parents=True)
+    config.verified_external_path.write_text(invalid_record, encoding="utf-8")
+
+    settings = config.settings()
+    assert settings["cloudflared_executable"] == str(path)
+    assert not any(key in settings for key in config.VERIFIED_EXTERNAL_KEYS)
+
+
+def test_configuration_can_read_verified_external_record_without_a_tunnel_config(external):
+    installer, config, _, _, path = external
+    config.path.unlink()
+
+    installer.update_external(True, path)
+
+    assert not config.path.exists()
+    assert config.settings()["verified_external_executable"] == str(path.resolve())
+    assert "managed_version" not in config.settings()
 
 
 def test_update_external_rejects_a_downgrade_before_downloading(external, monkeypatch):
@@ -380,6 +466,8 @@ def test_update_external_restores_original_on_failed_replacement(external, monke
     installer, config, _, _, path = external
     previous = path.read_bytes()
     configuration = config.path.read_bytes()
+    config.record_verified_external(path.resolve(), "2026.10.6", "sha256:" + sha256(previous).hexdigest())
+    verified_record = config.verified_external_path.read_bytes()
 
     def replace(_staged, destination, backup):
         if original_moved:
@@ -394,6 +482,7 @@ def test_update_external_restores_original_on_failed_replacement(external, monke
     assert "private detail" not in str(error.value)
     assert path.read_bytes() == previous
     assert config.path.read_bytes() == configuration
+    assert config.verified_external_path.read_bytes() == verified_record
     assert list((config.root / "tmp").iterdir()) == []
 
 

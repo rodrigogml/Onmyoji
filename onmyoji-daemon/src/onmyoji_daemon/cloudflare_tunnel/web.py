@@ -241,9 +241,12 @@ def _same_path(path: Path, candidate: Any) -> bool:
     return isinstance(candidate, str) and Path(candidate).is_absolute() and path == Path(candidate)
 
 
-def _registered_binary(path: Path, settings: dict[str, Any]) -> tuple[str, str] | None:
-    for executable, release, fingerprint in (("cloudflared_executable", "managed_version", "managed_digest"),
-                                             ("previous_executable", "previous_version", "previous_digest")):
+def _registered_binary(path: Path, settings: dict[str, Any], *, managed: bool) -> tuple[str, str] | None:
+    records = [("cloudflared_executable", "managed_version", "managed_digest"),
+               ("previous_executable", "previous_version", "previous_digest")]
+    if not managed:
+        records.insert(0, ("verified_external_executable", "verified_external_version", "verified_external_digest"))
+    for executable, release, fingerprint in records:
         version, digest = settings.get(release), settings.get(fingerprint)
         if (_same_path(path, settings.get(executable)) and isinstance(version, str) and VERSION.fullmatch(version)
                 and isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest)):
@@ -259,21 +262,37 @@ def _trusted_system_binary(path: Path) -> bool:
     return all(info.st_uid == 0 and not info.st_mode & 0o022 for info in (path.stat(), *(parent.stat() for parent in path.parents)))
 
 
-def _known_binary(path: Path, settings: dict[str, Any], *, probe_timeout: float = 10) -> dict[str, str] | None:
-    if registered := _registered_binary(path, settings):
+def _known_binary(path: Path, settings: dict[str, Any], *, managed: bool, probe_timeout: float = 10) -> dict[str, str] | None:
+    """Identifica bytes oficiais ou sonda somente um executável já autorizado localmente."""
+    registered = _registered_binary(path, settings, managed=managed)
+    stale_external = TunnelError("checksum_mismatch", "O arquivo externo mudou desde a última verificação e sua versão atual não foi confirmada.")
+    if registered:
         version, digest = registered
-        if _digest(path) != digest:
+        if _digest(path) == digest:
+            return {"executable": str(path), "version": version, "digest": digest}
+        if managed:
             raise TunnelError("checksum_mismatch", "O executável gerenciado foi alterado desde a instalação.")
-        return {"executable": str(path), "version": version}
+
+    authorized = False
     for key, fingerprint in (("cloudflared_executable", "managed_digest"), ("previous_executable", "previous_digest")):
         if _same_path(path, settings.get(key)):
-            if settings.get(fingerprint) and _digest(path) != str(settings[fingerprint]).lower():
-                raise TunnelError("checksum_mismatch", "O executável registrado foi alterado desde a instalação.")
+            digest = settings.get(fingerprint)
+            if managed and digest:
+                if _digest(path) != str(digest).lower():
+                    raise TunnelError("checksum_mismatch", "O executável gerenciado foi alterado desde a instalação.")
+                return probe_cloudflared(path, timeout=probe_timeout)
+            authorized = not managed
             break
-    else:
-        if not _trusted_system_binary(path):
-            return None
-    return probe_cloudflared(path, timeout=probe_timeout)
+    if authorized or (not managed and _trusted_system_binary(path)):
+        try:
+            return probe_cloudflared(path, timeout=probe_timeout)
+        except (OSError, TunnelError) as error:
+            if registered:
+                raise stale_external from error
+            raise
+    if registered:
+        raise stale_external
+    return None
 
 
 def _binary_candidate_error(path: str | Path, error: OSError | RpcError | TunnelError) -> dict[str, str]:
@@ -434,6 +453,33 @@ class CloudflareWebSetup:
             return []
         return [version / name for version in sorted(versions, key=lambda item: _version_key(item.name), reverse=True) for name in _binary_names()]
 
+    def _read_candidate_version(self, path: Path, settings: dict[str, Any], *, managed: bool,
+                                active_in_daemon: bool) -> dict[str, str] | None:
+        """Consulta o Supervisor só para a seleção ativa, sem enviar um caminho."""
+        local_error = None
+        try:
+            known = _known_binary(path, settings, managed=managed, probe_timeout=2)
+            if known is not None:
+                return known
+        except (OSError, TunnelError) as error:
+            if managed or not active_in_daemon:
+                raise
+            local_error = error
+
+        if active_in_daemon and not managed:
+            try:
+                reported = self._call("cloudflare-tunnel.executable-version", timeout=3)
+            except (RpcError, TunnelError) as error:
+                if local_error is not None:
+                    raise local_error from error
+                raise
+            if (isinstance(reported, dict) and _same_path(path, reported.get("executable"))
+                    and isinstance(version := reported.get("version"), str) and VERSION.fullmatch(version)):
+                return {"executable": str(path), "version": version.removeprefix("v")}
+        if local_error is not None:
+            raise local_error
+        return None
+
     def _binary_candidates(
         self, settings: dict[str, Any], active: str, previous: str, *, inspect_versions: bool,
         managed_paths: list[Path], daemon_running: bool,
@@ -446,7 +492,6 @@ class CloudflareWebSetup:
         for value in dict.fromkeys(paths):
             try:
                 path = _binary_path(value, self.root)
-                registration = _registered_binary(path, settings)
                 layout = _managed_layout(path)
                 managed_version = layout[1].removeprefix("v") if layout and layout[0] == directory else None
                 is_active = _same_path(path, active)
@@ -458,29 +503,30 @@ class CloudflareWebSetup:
                 continue
             recorded = any(_same_path(path, settings.get(key)) for key in ("cloudflared_executable", "previous_executable"))
             verified = False
+            selectable = bool(managed_version) or system or recorded
             if inspect_versions:
                 version = None
                 try:
-                    identified = _known_binary(path, settings, probe_timeout=2)
+                    identified = self._read_candidate_version(path, settings, managed=bool(managed_version),
+                                                              active_in_daemon=is_active and daemon_running)
                     if identified:
                         version, verified = identified["version"], True
+                        selectable |= "digest" in identified
                     elif managed_version:
                         version = managed_version
-                    elif is_active and daemon_running:
-                        reported = self._call("cloudflare-tunnel.executable-version", timeout=3)
-                        if (isinstance(reported, dict) and _same_path(path, reported.get("executable"))
-                                and isinstance(release := reported.get("version"), str) and VERSION.fullmatch(release)):
-                            version, verified = release.removeprefix("v"), True
-                    if version is None:
+                    else:
                         raise TunnelError("unverified_executable", "Use Verificar caminho para comparar o executável com a release oficial.")
                 except (OSError, RpcError, TunnelError) as error:
                     errors.append(_binary_candidate_error(path, error))
+                    selectable = False
             else:
+                registration = _registered_binary(path, settings, managed=True) if managed_version else None
                 version = registration[0] if registration else managed_version
-            system_source = system or (is_active and settings.get("cloudflared_executable", "cloudflared") == "cloudflared")
+            system_source = (system or (is_active and (settings.get("cloudflared_executable") or "cloudflared") == "cloudflared")
+                             or (is_previous and settings.get("previous_executable") == "cloudflared"))
             source = "managed" if managed_version else "system" if system_source else "manual"
             candidates.append({"executable": str(path), "version": version, "source": source,
-                               "verified": verified, "selectable": bool(managed_version) or system or recorded,
+                               "verified": verified, "selectable": selectable,
                                "active": is_active, "previous": is_previous})
         if inspect_versions:
             for value, key in ((active, "cloudflared_executable"), (previous, "previous_executable")):
@@ -571,17 +617,6 @@ class CloudflareWebSetup:
         except (TunnelError, RpcError):
             pass
         directory = self._install_directory()
-        current = settings.get("cloudflared_executable", "cloudflared")
-        registered = _registered_binary(Path(binary), settings) if binary else None
-        binary_source = ""
-        if binary:
-            binary_source = "managed" if Path(binary).is_relative_to(directory) else "system" if current == "cloudflared" else "manual"
-            if binary_source == "manual":
-                try:
-                    if _trusted_system_binary(_binary_path(binary, self.root)):
-                        binary_source = "system"
-                except (OSError, TunnelError):
-                    pass
         previous = str(settings.get("previous_executable") or "")
         previous_path = _active_binary({"cloudflared_executable": previous}, self.root) if previous else ""
         try:
@@ -592,9 +627,10 @@ class CloudflareWebSetup:
             settings, binary, previous_path, inspect_versions=inspect_versions,
             managed_paths=managed_paths, daemon_running=daemon_running,
         )
-        active_version = registered[0] if registered else ""
-        if inspect_versions:
-            active_version = next((item["version"] for item in candidates if item["active"]), "")
+        active = next((item for item in candidates if item["active"]), {})
+        binary_source = active.get("source", "")
+        if binary and not binary_source:
+            binary_source = "system" if (settings.get("cloudflared_executable") or "cloudflared") == "cloudflared" else "manual"
         result = {
             "settings": _public_settings(settings), "configuration_issue": issue, "revision": _revision(settings),
             "vault_profiles": [_text(profile, 100) for profile in profiles], "default_entry_path": self._default_entry(),
@@ -604,7 +640,7 @@ class CloudflareWebSetup:
             "managed_installed": bool(managed_paths),
             "managed_uninstall_blocked": tunnel.get("running") is True and
             is_managed_cloudflared_path(self.root, str(tunnel.get("cloudflared_running_executable") or binary)),
-            "active_binary": binary, "active_binary_version": active_version or "",
+            "active_binary": binary, "active_binary_version": active.get("version") or "",
             "active_binary_revision": active_binary_revision(settings, binary) if issue is None else "",
             "active_binary_source": binary_source, "active_binary_available": bool(binary), "previous_binary_available": bool(previous_path),
             "binary_candidates": candidates, "binary_candidate_errors": candidate_errors,
@@ -627,7 +663,8 @@ class CloudflareWebSetup:
         selected, _paths = self._system_inventory(settings)
         if selected:
             try:
-                verified = _known_binary(_binary_path(selected, self.root), settings)
+                verified = _known_binary(_binary_path(selected, self.root), settings,
+                                         managed=is_managed_cloudflared_path(self.root, selected))
                 checks.append({"state": "ok" if verified else "warning", "label": "Executável",
                                "detail": f"{selected} · versão {verified['version']}" if verified else selected,
                                "action": "" if verified else "Use Verificar executável para conferir o SHA-256 da versão oficial."})
@@ -698,9 +735,17 @@ class CloudflareWebSetup:
                 binary = _binary_path(candidate, self.root)
                 layout = _managed_layout(binary)
                 managed = layout is not None and layout[0] == directory
-                discovered = binary in system_paths or _trusted_system_binary(binary)
+                configured = settings.get("cloudflared_executable") or "cloudflared"
+                recorded = any(_same_path(binary, value) for value in (configured, previous))
+                discovered = _trusted_system_binary(binary) or (not recorded and binary in system_paths)
+                discovered |= _same_path(binary, active) and configured == "cloudflared"
                 source = "managed" if managed else "system" if discovered else "manual"
-                verified = _known_binary(binary, settings)
+                try:
+                    verified = _known_binary(binary, settings, managed=managed)
+                except TunnelError as error:
+                    if managed or release is None or error.code != "checksum_mismatch":
+                        raise
+                    verified = None
                 if verified is None and release is not None and (not managed or layout is None or _version_key(layout[1]) == _version_key(release[0])):
                     verified = _verified_binary(binary, release)
                 confirmed = verified is not None
@@ -1363,14 +1408,19 @@ class CloudflareWebSetup:
             settings = self.configuration.settings()
             layout = _managed_layout(executable)
             managed = bool(layout and layout[0] == self._install_directory())
-            registered = _registered_binary(executable, settings)
             arguments: dict[str, Any] = {"executable": str(executable), "confirm": True}
-            if _known_binary(executable, settings) is None:
+            try:
+                identified = _known_binary(executable, settings, managed=managed)
+            except TunnelError as error:
+                if managed or error.code != "checksum_mismatch":
+                    raise
+                identified = None
+            if identified is None:
                 release = _official_release(_version(payload) or (layout[1] if managed else None))
                 verified = _verified_binary(executable, release)
                 arguments.update(expected_version=verified["version"], expected_digest=release[1])
-            elif registered:
-                arguments.update(expected_version=registered[0], expected_digest=registered[1])
+            elif "digest" in identified:
+                arguments.update(expected_version=identified["version"], expected_digest=identified["digest"])
             if managed and "expected_digest" in arguments:
                 arguments["managed_directory"] = str(layout[0])
             return self._binary_operation("use-cloudflared", arguments)

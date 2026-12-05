@@ -350,6 +350,34 @@ function submitCloudflare(string $root, string $section, string $action, array $
     return ['action' => $resultKey, ...$message];
 }
 
+function cloudflareCompletedBinaryUpdate(array $results): array
+{
+    $operation = $results['update_binary'] ?? [];
+    return ($operation['state'] ?? 'succeeded') === 'succeeded' ? ($operation['result'] ?? $operation) : [];
+}
+
+/** Descarta a versão da sessão quando o inventário contradiz o resultado da atualização. */
+function cloudflareBinaryUpdateIsStale(array $results, array $state): bool
+{
+    $updated = cloudflareCompletedBinaryUpdate($results);
+    $path = $updated['executable'] ?? '';
+    if ($path === '') {
+        return false;
+    }
+    $active = $state['active_binary'] ?? null;
+    $observedVersion = $state['active_binary_version'] ?? '';
+    if (($active !== null && $active !== $path) || ($state['active_binary_available'] ?? null) === false
+        || ($observedVersion !== '' && ltrim($observedVersion, 'v') !== ltrim($updated['version'] ?? '', 'v'))) {
+        return true;
+    }
+    foreach ($state['binary_candidate_errors'] ?? [] as $error) {
+        if (($error['executable'] ?? null) === $path && ($error['code'] ?? null) !== 'unverified_executable') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Descreve a conclusão da ação com o tipo de notificação correspondente ao resultado. */
 function cloudflareCompletion(string $action, array $result): array
 {
@@ -358,6 +386,9 @@ function cloudflareCompletion(string $action, array $result): array
     }
     if ($action === 'install_binary' && ($result['status'] ?? null) === 'already_current') {
         return ['kind' => 'info', 'text' => 'A instalação gerenciada do cloudflared já está atualizada.'];
+    }
+    if ($action === 'update_binary' && is_string($result['message'] ?? null) && $result['message'] !== '') {
+        return ['kind' => 'warning', 'text' => $result['message']];
     }
     if ($action === 'update_binary' && ($result['status'] ?? null) === 'already_current') {
         return ['kind' => 'info', 'text' => 'A instalação atual do cloudflared já está atualizada.'];

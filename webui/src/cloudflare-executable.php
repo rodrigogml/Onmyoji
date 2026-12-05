@@ -20,26 +20,43 @@ foreach ($cloudflareState['binary_candidates'] ?? [] as $candidate) {
     }
     $candidateMap[$path] = $candidate;
 }
-$binaryErrors = array_replace(array_column($binaryInspection['errors'] ?? [], null, 'executable'), $versionErrors);
-$canSelectCandidate = static fn (array $candidate): bool => ($candidate['selectable'] ?? $candidate['verified'] ?? false) === true;
-$versionOptions = array_filter(
-    array_diff_key($candidateMap, $versionErrors),
-    static fn (array $candidate): bool => !empty($candidate['version']) && ($canSelectCandidate($candidate) || !empty($candidate['active'])),
-);
-$selectable = array_filter($versionOptions, $canSelectCandidate);
 $installDirectory = $cloudflareState['install_directory'] ?? '';
 $managedInstalled = ($cloudflareState['managed_installed'] ?? false) === true;
 $managedUninstallBlocked = ($cloudflareState['managed_uninstall_blocked'] ?? false) === true;
 $binaryAvailable = ($cloudflareState['active_binary_available'] ?? $cloudflareState['tunnel']['cloudflared_available'] ?? false) === true;
-$activeBinary = $cloudflareState['active_binary'] ?? ($binaryAvailable ? ($cloudflareState['inspection_path'] ?? '') : '');
-$activeBinary = $activeBinary ?: ($settings['cloudflared_executable'] ?? '');
+$resolvedActive = $cloudflareState['active_binary'] ?? ($binaryAvailable ? ($cloudflareState['inspection_path'] ?? '') : '');
+$activeBinary = $resolvedActive ?: ($settings['cloudflared_executable'] ?? '');
 $activeBinaryRevision = $cloudflareState['active_binary_revision'] ?? '';
-$activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: ($versionOptions[$activeBinary]['version'] ?? '');
 $binarySource = ($cloudflareState['active_binary_source'] ?? '') ?: match (true) {
     !empty($settings['managed_version']) => 'managed',
     $binaryAvailable => 'system',
     default => '',
 };
+$updateOperation = $cloudflareResults['update_binary'] ?? [];
+$activeVersion = '';
+$hasActiveOption = $binaryAvailable && $resolvedActive !== '';
+if ($hasActiveOption) {
+    $candidate = $candidateMap[$resolvedActive] ?? ['executable' => $resolvedActive, 'source' => $binarySource, 'selectable' => false];
+    $versionError = $versionErrors[$resolvedActive]['code'] ?? null;
+    if ($versionError === null || $versionError === 'unverified_executable') {
+        $activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: ($candidate['version'] ?? '');
+        $updated = cloudflareCompletedBinaryUpdate($cloudflareResults);
+        $updatedVersion = $updated['version'] ?? null;
+        if ($activeVersion === '' && ($updated['executable'] ?? null) === $resolvedActive
+            && in_array($updated['status'] ?? null, ['updated', 'already_current'], true)
+            && is_string($updatedVersion) && preg_match('/\Av?\d{4}\.\d+\.\d+\z/', $updatedVersion)) {
+            $activeVersion = ltrim($updatedVersion, 'v');
+            unset($versionErrors[$resolvedActive]);
+        }
+    }
+    $candidateMap[$resolvedActive] = array_replace($candidate, ['active' => true, 'version' => $activeVersion]);
+}
+$binaryErrors = array_replace(array_column($binaryInspection['errors'] ?? [], null, 'executable'), $versionErrors);
+$selectable = array_filter(
+    array_diff_key($candidateMap, $versionErrors),
+    static fn (array $candidate): bool => !empty($candidate['version']) && ($candidate['selectable'] ?? $candidate['verified'] ?? false) === true,
+);
+$versionOptions = array_intersect_key($candidateMap, $selectable + ($hasActiveOption ? [$resolvedActive => true] : []));
 $binarySourceLabel = static fn (string $source): string => match ($source) {
     'managed' => 'Instalação gerenciada',
     'system' => 'Sistema',
@@ -53,7 +70,6 @@ $runningConnectors = array_column(array_filter(
 $integratedConnectorRunning = ($cloudflareState['tunnel']['running'] ?? false) === true;
 $selectionOperation = $cloudflareResults['use_binary'] ?? [];
 $installationOperation = $cloudflareResults['install_binary'] ?? [];
-$updateOperation = $cloudflareResults['update_binary'] ?? [];
 $uninstallationOperation = $cloudflareResults['uninstall_binary'] ?? [];
 $binaryBusy = in_array($selectionOperation['state'] ?? '', ['queued', 'running'], true)
     || in_array($installationOperation['state'] ?? '', ['queued', 'running'], true)
@@ -111,8 +127,8 @@ $renderBinaryConfirmation = static function (
     $binaryRows = ['Executável' => $binaryAvailable && $activeBinary !== ''
         ? basename(str_replace('\\', '/', $activeBinary))
         : 'Não localizado'];
-    if ($activeVersion !== '') {
-        $binaryRows['Versão'] = $activeVersion;
+    if ($binaryAvailable && $activeBinary !== '') {
+        $binaryRows['Versão'] = $activeVersion !== '' ? $activeVersion : 'Indisponível';
     }
     if ($binarySource !== '') {
         $binaryRows['Origem'] = $binarySourceLabel($binarySource);

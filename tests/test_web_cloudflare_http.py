@@ -216,7 +216,7 @@ else:
         elif action == 'update_binary':
             version = state['active_binary_version']
             executable = state['active_binary']
-            if version == '2026.12.2':
+            if version in {'2026.12.2', '2026.12.4'}:
                 result = {'status': 'already_current', 'executable': executable, 'version': version}
             else:
                 if state['active_binary_source'] == 'managed':
@@ -226,7 +226,7 @@ else:
                     assert state['active_binary_source'] == 'system' and not state['managed_installed']
                     version = '2026.12.4'
                 state.update(active_binary=executable, active_binary_version=version)
-                result = {'executable': executable, 'version': version}
+                result = {'status': 'updated', 'executable': executable, 'version': version}
         else:
             assert state['managed_installed'] and not state.get('managed_uninstall_blocked')
             state['managed_installed'] = False
@@ -647,15 +647,72 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert escape(state["active_binary"]) in removed_markup and managed_binary not in removed_markup
             assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "uninstall_binary", "data": {"confirm": True}}
 
+            external_path = state["active_binary"]
+            external_candidate = {"executable": external_path, "source": "system", "version": None,
+                                  "active": True, "verified": False, "selectable": False}
+            verification_delay = "O status ainda não confirmou a versão do executável em uso."
+            external_status = {
+                "active_binary_version": "",
+                "active_binary_available": True,
+                "binary_candidates": [external_candidate],
+                "binary_candidate_errors": [{"executable": external_path, "code": "unverified_executable", "message": verification_delay}],
+            }
+            versions_path = request_path.with_name("versions-status.json")
+            versions_path.write_text(json.dumps(external_status), encoding="utf-8")
+
             external = post_json(executable_url, update_fields)
             assert external["ok"] and external["fragments"] == binary_fragments
             assert external["message"] == {"kind": "success", "text": "cloudflared 2026.12.4 atualizado."}
-            external_markup = external["markup"]
-            assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.4</dd>", external_markup)
-            assert escape(state["active_binary"]) in external_markup
-            assert install_trigger in external_markup and uninstall_trigger not in external_markup
+            with browser.open(executable_url, timeout=5) as response:
+                reloaded_markup = response.read().decode("utf-8")
+            external_option = rf'<option value="{re.escape(escape(external_path))}"([^>]*)>'
+            for markup in (external["markup"], reloaded_markup):
+                assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.4</dd>", markup)
+                option = re.search(external_option + r"2026\.12\.4 · Sistema · Em uso", markup)
+                assert option and "disabled" in option[1]
+                assert install_trigger in markup and uninstall_trigger not in markup
+                assert verification_delay not in markup
             external_state = json.loads(status_path.read_text(encoding="utf-8"))
-            assert external_state["active_binary"] == state["active_binary"] and not external_state["managed_installed"]
+            assert external_state["active_binary"] == external_path and not external_state["managed_installed"]
+
+            other_path = str(tmp_path / "alternate/cloudflared")
+            switched_status = external_status | {
+                "active_binary": other_path,
+                "binary_candidates": [external_candidate | {"active": False}, external_candidate | {"executable": other_path}],
+                "binary_candidate_errors": [],
+            }
+            unavailable_status = external_status | {
+                "active_binary": "",
+                "active_binary_available": False,
+                "settings": {"cloudflared_executable": external_path},
+                "binary_candidates": [],
+                "binary_candidate_errors": [],
+            }
+            for invalidated_status in (switched_status, unavailable_status):
+                versions_path.write_text(json.dumps(invalidated_status), encoding="utf-8")
+                with browser.open(executable_url, timeout=5) as response:
+                    assert "2026.12.4" not in response.read().decode("utf-8")
+
+            versions_path.write_text(json.dumps(external_status), encoding="utf-8")
+            confirmed = post_json(executable_url, update_fields)
+            assert confirmed["ok"] and confirmed["message"]["kind"] == "info"
+            assert re.search(external_option + r"2026\.12\.4 · Sistema · Em uso", confirmed["markup"])
+
+            damaged_message = "O executável em uso não corresponde mais ao SHA-256 verificado."
+            damaged_status = external_status | {
+                "binary_candidate_errors": [{"executable": external_path, "code": "checksum_mismatch", "message": damaged_message}],
+            }
+            versions_path.write_text(json.dumps(damaged_status), encoding="utf-8")
+            with browser.open(executable_url, timeout=5) as response:
+                damaged_markup = response.read().decode("utf-8")
+            damaged_option = re.search(external_option, damaged_markup)
+            assert damaged_option and "disabled" in damaged_option[1]
+            assert "2026.12.4" not in damaged_markup and damaged_message in damaged_markup
+
+            versions_path.write_text(json.dumps(external_status), encoding="utf-8")
+            with browser.open(executable_url, timeout=5) as response:
+                assert "2026.12.4" not in response.read().decode("utf-8")
+            versions_path.unlink()
 
             manual_binary = str(tmp_path / "manual/cloudflared.exe")
             managed_binary_path = str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin/versions/2026.12.6/cloudflared")
@@ -667,7 +724,6 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                              "active_binary_version": None, "binary_candidates": [candidate]}
             status_path.write_text(json.dumps(version_state), encoding="utf-8")
             failure_reason = "O executável de teste não apresentou uma versão válida."
-            versions_path = request_path.with_name("versions-status.json")
             versions_path.write_text(json.dumps({
                 "active_binary_version": "2026.12.4",
                 "managed_installed": True,
@@ -745,8 +801,9 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             }), encoding="utf-8")
             with browser.open(executable_url, timeout=5) as response:
                 failure_markup = response.read().decode("utf-8")
-            assert re.search(manual_option, failure_markup) is None and "2026.12.5" not in failure_markup
-            assert replacement_error in failure_markup
+            failed_manual_option = re.search(manual_option, failure_markup)
+            assert failed_manual_option and "disabled" in failed_manual_option[0]
+            assert "2026.12.5" not in failure_markup and replacement_error in failure_markup
             versions_path.unlink()
 
             edit = {key: value for key, value in fields.items() if key != "account_id"} | {"revision": "6"}

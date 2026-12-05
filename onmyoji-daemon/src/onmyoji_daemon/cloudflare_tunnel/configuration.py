@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import threading
 import tomllib
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 
 from ..config_publication import publish_instance_file
 from ..mcp.credentials import CredentialError, KeePassCredentialResolver
+from ..state_layout import cloudflare_tunnel_state_path, cloudflared_bin_path
 from .exception import TunnelError
 from .installation_paths import ensure_cloudflared_outside_configs, managed_cloudflared_directory, relocated_cloudflared_path
 
@@ -85,11 +87,13 @@ class TunnelConfiguration:
                    "ca_file", "provisioned_gateway_url", "provisioned_ca_file", "managed_version", "managed_digest", "install_directory", "previous_executable",
                    "previous_version", "previous_digest")
     EXECUTABLE_KEYS = frozenset(("cloudflared_executable", "managed_version", "managed_digest", "install_directory", "previous_executable", "previous_version", "previous_digest"))
+    VERIFIED_EXTERNAL_KEYS = ("verified_external_executable", "verified_external_version", "verified_external_digest")
     DEFAULTS = {"schema_version": 1, "tunnel_id": "", "tunnel_name": "onmyoji-gateway", "credential_field": "password", "cloudflared_executable": "cloudflared", "gateway_url": "https://localhost:39390", "ca_file": "", "timeout_seconds": 30}
 
     def __init__(self, root: Path, data_dir: Path | None = None, credentials: KeePassCredentialResolver | None = None):
         self.root = root.resolve()
         self.path = (data_dir or self.root / "configs" / "daemon" / "services" / "cloudflare-tunnel") / "tunnel.toml"
+        self.verified_external_path = cloudflare_tunnel_state_path(self.root) / "verified-external.json"
         self.credentials = credentials or KeePassCredentialResolver(self.root)
         self.lock = threading.RLock()
 
@@ -98,7 +102,7 @@ class TunnelConfiguration:
         try:
             values = tomllib.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {}
+            return self._verified_external_settings()
         except (OSError, tomllib.TOMLDecodeError) as error:
             raise TunnelError("invalid_config", "Não foi possível ler a configuração do Tunnel.") from error
         if type(values.get("schema_version")) is not int or values["schema_version"] != 1:
@@ -106,7 +110,46 @@ class TunnelConfiguration:
         for key in ("cloudflared_executable", "previous_executable", "install_directory"):
             if isinstance(values.get(key), str):
                 values[key] = relocated_cloudflared_path(self.root, values[key])
+        for key in self.VERIFIED_EXTERNAL_KEYS:
+            values.pop(key, None)
+        values.update(self._verified_external_settings())
         return values
+
+    def _verified_external_settings(self) -> dict[str, str]:
+        try:
+            if not stat.S_ISREG(self.verified_external_path.lstat().st_mode):
+                return {}
+            with self.verified_external_path.open("rb") as stream:
+                payload = stream.read(8193)
+            if len(payload) > 8192:
+                return {}
+            record = json.loads(payload)
+        except (OSError, ValueError, RecursionError):
+            return {}
+        if not isinstance(record, dict) or type(record.get("schema_version")) is not int or record["schema_version"] != 1:
+            return {}
+        values = {key: record.get(key) for key in self.VERIFIED_EXTERNAL_KEYS}
+        if not all(isinstance(value, str) for value in values.values()):
+            return {}
+        executable, version, digest = values.values()
+        path = Path(executable)
+        if (not path.is_absolute() or ".." in path.parts or "\0" in executable
+                or path.is_relative_to(self.root / "configs") or path.is_relative_to(cloudflared_bin_path(self.root))
+                or not re.fullmatch(r"\d{4}\.\d+\.\d+", version) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
+            return {}
+        return values
+
+    def record_verified_external(self, executable: Path, version: str, digest: str) -> None:
+        """Registra a versão externa cujo caminho e SHA-256 o instalador confirmou."""
+        path = ensure_cloudflared_outside_configs(self.root, executable)
+        version = version.removeprefix("v")
+        if (path != executable or path.is_relative_to(cloudflared_bin_path(self.root))
+                or not re.fullmatch(r"\d{4}\.\d+\.\d+", version) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
+            raise TunnelError("invalid_executable", "Dados inválidos para o registro da versão externa verificada.")
+        values = dict(zip(self.VERIFIED_EXTERNAL_KEYS, (str(path), version, digest), strict=True))
+        with self.lock:
+            if self._verified_external_settings() != values:
+                write_local_json(self.root, self.verified_external_path, {"schema_version": 1, **values})
 
     def _validate_executable_paths(self, supplied: dict[str, Any], settings: dict[str, Any]) -> None:
         for key in ("cloudflared_executable", "previous_executable"):

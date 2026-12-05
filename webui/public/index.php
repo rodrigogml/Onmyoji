@@ -421,6 +421,15 @@ switch ($section) {
                     $root, $instance, $section === 'mini-apps' ? 'miniapps_status' : 'status',
                     $inspectVersions ? ['inspect_versions' => true] : [],
                 );
+                if ($inspectVersions && cloudflareBinaryUpdateIsStale($cloudflareResults, $cloudflareState)) {
+                    $staleUpdate = $cloudflareResults['update_binary'];
+                    unset($cloudflareResults['update_binary']);
+                    startWebSession($root, $secure);
+                    if (($_SESSION[$publicationSession]['update_binary'] ?? null) === $staleUpdate) {
+                        unset($_SESSION[$publicationSession]['update_binary']);
+                    }
+                    session_write_close();
+                }
             }
         } catch (RuntimeException $error) {
             $cloudflareState['error'] = $error->getMessage();
