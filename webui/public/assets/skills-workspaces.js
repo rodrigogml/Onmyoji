@@ -3,7 +3,7 @@ const workspaces = new Map();
 export const definitionPath = 'SKILL.md';
 
 export function skillWorkspace(skill) {
-    if (!workspaces.has(skill)) workspaces.set(skill, { files: new Map(), activePath: '' });
+    if (!workspaces.has(skill)) workspaces.set(skill, { files: new Map() });
     return workspaces.get(skill);
 }
 

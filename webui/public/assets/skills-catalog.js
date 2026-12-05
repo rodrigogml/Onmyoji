@@ -127,7 +127,7 @@ export function mountSkillsCatalog(root) {
             }
             const hasDraft = changed(retained);
             if (hasDraft && retained.revision !== file.revision) {
-                notify(card, 'SKILL.md mudou após a abertura do rascunho. Confira as duas versões em Configurar.', 'warning');
+                notify(card, 'SKILL.md mudou após a abertura do rascunho. Confira as duas versões em Arquivos.', 'warning');
                 return;
             }
             const source = hasDraft ? retained.draft : file.content;

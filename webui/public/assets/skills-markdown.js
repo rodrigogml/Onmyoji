@@ -275,6 +275,33 @@ export function linkAt(view, position = view.state.selection.main.head) {
     return null;
 }
 
+function ignoreTouchReleaseClick(view, origin) {
+    const doc = view.dom.ownerDocument;
+    const listeners = new AbortController();
+    const options = { capture: true, signal: listeners.signal };
+    let timeout;
+    function cleanup() {
+        clearTimeout(timeout);
+        listeners.abort();
+    }
+    function finishTouch() {
+        clearTimeout(timeout);
+        timeout = setTimeout(cleanup, 750);
+    }
+    // Ao abrir o diálogo durante o toque, o navegador pode direcionar o clique de soltura para um botão recém-exibido.
+    doc.addEventListener('click', (event) => {
+        if (!event.isTrusted || !(event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents)) return;
+        if (Math.hypot(event.clientX - origin.clientX, event.clientY - origin.clientY) > 20) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cleanup();
+    }, options);
+    doc.addEventListener('pointerup', finishTouch, options);
+    doc.addEventListener('touchend', finishTouch, options);
+    doc.addEventListener('touchcancel', finishTouch, options);
+    doc.addEventListener('pointerdown', cleanup, options);
+}
+
 function linkGestures(file, openLink) {
     let press;
     let held = false;
@@ -292,11 +319,6 @@ function linkGestures(file, openLink) {
     const activate = (target, event) => openLink(target, { x: event.clientX, y: event.clientY });
     return EditorView.domEventHandlers({
         click(event, view) {
-            if (held) {
-                held = false;
-                event.preventDefault();
-                return true;
-            }
             const target = (event.ctrlKey || event.metaKey) && pointedLink(view, event);
             if (!target) return false;
             event.preventDefault();
@@ -313,6 +335,7 @@ function linkGestures(file, openLink) {
                 stop();
                 if (!view.dom.isConnected || file.mode !== 'md') return;
                 held = true;
+                ignoreTouchReleaseClick(view, event);
                 activate(target, event);
             }, 550) };
             return false;
@@ -328,7 +351,10 @@ function linkGestures(file, openLink) {
             if (!target) return false;
             event.preventDefault();
             stop();
-            if (!held) activate(target, event);
+            if (!held) {
+                if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) ignoreTouchReleaseClick(view, event);
+                activate(target, event);
+            }
             return true;
         },
         scroll() { stop(); return false; },

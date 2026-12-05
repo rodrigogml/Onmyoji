@@ -4,6 +4,7 @@ import { button, dialog, element, fileComparison, leafName, normalizeLink } from
 import { attachFileEditor, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
 import { mountReview } from './skills-review.js';
 import { mountFileTree } from './skills-tree.js';
+import { mountSkillsEditorViewport } from './skills-editor-viewport.js';
 import { changed, definitionPath, hasSkillDrafts, skillRequester, skillsEndpoint, skillWorkspace } from './skills-workspaces.js';
 
 const mounts = new WeakMap();
@@ -32,42 +33,42 @@ function activateDownload(content, name) {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export function mountSkills(root) {
+export function mountSkills(root, { onLocationChange = () => {} } = {}) {
     const existing = mounts.get(root);
     if (existing) return existing;
     const skill = root.dataset.skill;
     const request = skillRequester(skill, root.dataset.csrf);
     const workspace = root.querySelector('[data-skills-workspace]');
     const fileLayout = root.querySelector('[data-skills-file-layout]');
-    const tabsHost = root.querySelector('[data-skills-tabs]');
     const notices = element('p', 'skills-editor-notice');
-    const tabs = element('div', 'skills-file-tabs');
-    const tabsBar = element('div', 'skills-file-tabs-bar');
+    const fileNavigation = element('div', 'skills-file-navigation');
     const editorPanel = element('div', 'skills-document');
     const reviewPanel = element('div', 'skills-document-review');
     const treeHost = root.querySelector('[data-skills-tree]');
     treeHost.id = 'skills-file-tree';
     const state = skillWorkspace(skill);
+    let activePath = '';
     let editor;
     let editing;
     let renderControls;
     let reviewPath;
     let stopped = false;
-    let locationVersion = 0;
+    let activationVersion = 0;
+    let leavePending;
+    let acceptedUrl = skillLocation('');
 
-    tabs.setAttribute('role', 'tablist');
-    tabs.setAttribute('aria-label', 'Arquivos abertos');
     notices.setAttribute('role', 'status');
     editorPanel.id = 'skills-file-content';
-    editorPanel.setAttribute('role', 'tabpanel');
+    editorPanel.setAttribute('data-skills-document', '');
     editorPanel.tabIndex = 0;
     reviewPanel.hidden = true;
-    const treeToggle = button('Explorar arquivos', () => setTreeOpen(!fileLayout.hasAttribute('data-tree-open')), { className: 'skills-tree-toggle' });
-    treeToggle.setAttribute('aria-controls', treeHost.id);
-    treeToggle.setAttribute('aria-expanded', 'false');
-    tabsBar.append(treeToggle, tabs);
-    tabsHost.replaceChildren(tabsBar);
-    workspace.replaceChildren(notices, editorPanel, reviewPanel);
+    const backToFiles = button('Voltar aos arquivos', () => { void activate('', { focus: true }); });
+    backToFiles.replaceChildren(element('span', 'skills-file-return-label', 'Voltar aos arquivos'));
+    backToFiles.setAttribute('aria-label', 'Voltar aos arquivos');
+    backToFiles.setAttribute('data-skills-return-to-files', '');
+    fileNavigation.append(backToFiles);
+    fileNavigation.hidden = true;
+    workspace.replaceChildren(fileNavigation, notices, editorPanel, reviewPanel);
 
     const reviewer = mountReview({
         root: reviewPanel, request, notify: announce,
@@ -86,37 +87,30 @@ export function mountSkills(root) {
     unsavedReviewChecks.add(unsavedReview);
     const tree = mountFileTree(treeHost, {
         label: root.dataset.source || skill, request, announce,
-        onOpen: (path) => {
-            setTreeOpen(false, false);
-            void activate(path, { focus: true });
+        onOpen: async (path) => {
+            const previous = activePath;
+            if (!await activate(path, { focus: true }) && !stopped && activePath === previous) tree.focus(previous);
         },
-        onDismiss: () => setTreeOpen(false),
         onMutation: fileTreeChanged,
         hasDirtyPath: (path) => (reviewPath && (reviewPath === path || reviewPath.startsWith(`${path}/`)))
             || [...state.files.values()].some((file) => (file.saving || changed(file)) && (file.path === path || file.path.startsWith(`${path}/`))),
     });
     const stopResize = bindPanelResize({ panel: treeHost, container: fileLayout, property: '--skills-tree-width',
         name: 'skills-tree', label: 'Largura do explorador de arquivos', reserve: 350 });
+    const stopViewport = mountSkillsEditorViewport(root, () => {
+        if (editor?.hasFocus) editor.dispatch({ scrollIntoView: true });
+    });
 
     function announce(text, kind = 'info') {
         if (stopped) return;
         notices.textContent = text;
         notices.dataset.kind = kind;
-        if (kind === 'error' || kind === 'warning') showPortalNotification({ text, kind }, { key: `skills:${skill}` });
+        if (kind === 'error' || kind === 'warning' || kind === 'success' && !activePath) {
+            showPortalNotification({ text, kind }, { key: `skills:${skill}` });
+        }
     }
 
-    function setTreeOpen(open, restoreFocus = true) {
-        fileLayout.toggleAttribute('data-tree-open', open);
-        treeToggle.setAttribute('aria-expanded', String(open));
-        if (open) tree.focus();
-        else if (restoreFocus) treeToggle.focus({ preventScroll: true });
-    }
-
-    root.addEventListener('keydown', handleRootKey);
     window.addEventListener('skills:definition-saved', refreshDefinition);
-    function handleRootKey(event) {
-        if (event.key === 'Escape' && fileLayout.hasAttribute('data-tree-open')) setTreeOpen(false);
-    }
 
     function refreshDefinition(event) {
         if (event.detail.skill === skill) void loadFile(state.files.get(definitionPath), { force: true });
@@ -124,7 +118,7 @@ export function mountSkills(root) {
 
     function fileTreeChanged(action, oldPath, data) {
         window.dispatchEvent(new CustomEvent('skills:files-changed'));
-        const previous = state.activePath;
+        let next = activePath;
         if (action === 'move' || action === 'delete') {
             for (const [path, file] of [...state.files]) {
                 if (path !== oldPath && !path.startsWith(`${oldPath}/`)) continue;
@@ -132,88 +126,35 @@ export function mountSkills(root) {
                 if (action === 'move') {
                     const moved = `${data.path}${path.slice(oldPath.length)}`;
                     state.files.set(moved, { path: moved, name: leafName(moved), mode: file.mode });
-                    if (previous === path) state.activePath = moved;
-                } else if (previous === path) {
-                    state.activePath = [...state.files.keys()].at(-1) || '';
+                    if (activePath === path) next = moved;
+                } else if (activePath === path) {
+                    next = '';
                 }
             }
         }
-        if (previous !== state.activePath) void activate(state.activePath, { replace: true, focus: true });
-        else renderTabs();
+        if (next !== activePath) void activate(next, { replace: true, focus: true });
     }
 
-    function renderTabs() {
-        if (stopped) return;
-        const old = tabs.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
-        tabs.replaceChildren();
-        for (const [position, file] of [...state.files.values()].entries()) {
-            const group = element('div', 'skills-file-tab-group');
-            group.setAttribute('role', 'presentation');
-            const active = file.path === state.activePath;
-            group.toggleAttribute('data-active', active);
-            const tab = button(file.name, () => { void activate(file.path); }, { className: 'skills-file-tab' });
-            tab.id = `skills-file-tab-${position}`;
-            tab.dataset.file = file.path;
-            tab.title = file.path;
-            tab.setAttribute('role', 'tab');
-            tab.setAttribute('aria-controls', editorPanel.id);
-            tab.setAttribute('aria-selected', String(active));
-            tab.setAttribute('aria-label', `${file.path}${changed(file) ? ' · Alterações sem salvar' : ''}`);
-            tab.tabIndex = active ? 0 : -1;
-            tab.toggleAttribute('data-dirty', changed(file));
-            if (active) editorPanel.setAttribute('aria-labelledby', tab.id);
-            const close = button('×', () => { void closeFile(file.path); }, { className: 'skills-file-tab-close' });
-            close.setAttribute('aria-label', `Fechar ${file.path}`);
-            group.append(tab, close);
-            tabs.append(group);
+    function skillLocation(path, initial = location.href) {
+        const url = new URL(initial);
+        if (url.searchParams.get('section') !== 'skills' || url.searchParams.get('skill') !== skill) {
+            url.search = new URLSearchParams({ section: 'skills', skill });
         }
-        if (old) [...tabs.querySelectorAll('button')].find((node) => node.getAttribute('aria-label') === old)?.focus({ preventScroll: true });
-    }
-
-    tabs.addEventListener('keydown', (event) => {
-        const tab = event.target.closest('[role="tab"]');
-        if (!tab) return;
-        const nodes = [...tabs.querySelectorAll('[role="tab"]')];
-        const position = nodes.indexOf(tab);
-        const next = { ArrowRight: (position + 1) % nodes.length, ArrowLeft: (position + nodes.length - 1) % nodes.length,
-            Home: 0, End: nodes.length - 1 }[event.key];
-        if (event.key === 'Delete') {
-            event.preventDefault();
-            void closeFile(tab.dataset.file);
-        } else if (next != null) {
-            event.preventDefault();
-            nodes[next]?.focus();
-        }
-    });
-
-    function saveLocation(path, replace = false) {
-        const url = new URL(location.href);
-        if (url.searchParams.get('file') !== path) url.searchParams.delete('mode');
+        url.searchParams.delete('empty');
+        if (!path || url.searchParams.get('file') !== path) url.searchParams.delete('mode');
         if (path) {
             url.searchParams.set('file', path);
-            url.searchParams.delete('empty');
         } else {
             url.searchParams.delete('file');
-            url.searchParams.set('empty', '1');
         }
-        if (url.href !== location.href) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+        return url;
     }
 
-    async function closeFile(path) {
-        const file = state.files.get(path);
-        if (!file || file.saving) return;
-        if (reviewPath === path && !await leaveReview()) return;
-        if (changed(file) && !await dialog(root, {
-            title: 'Fechar arquivo sem salvar', description: `Descartar as alterações em ${file.path}?`, confirm: 'Descartar e fechar', danger: true,
-        })) return;
-        const paths = [...state.files.keys()];
-        const index = paths.indexOf(path);
-        state.files.delete(path);
-        if (state.activePath === path) {
-            await activate(paths[index + 1] || paths[index - 1] || '', { replace: true, focus: true });
-        } else {
-            renderTabs();
-            tabs.querySelector('[aria-selected="true"]')?.focus();
+    function saveLocation(path, replace = false) {
+        acceptedUrl = skillLocation(path);
+        if (acceptedUrl.href !== location.href) {
+            history[replace ? 'replaceState' : 'pushState'](null, '', acceptedUrl);
+            onLocationChange();
         }
     }
 
@@ -229,31 +170,73 @@ export function mountSkills(root) {
         return true;
     }
 
-    async function activate(path, { history = true, replace = false, focus = false, anchor = '', update = false } = {}) {
-        if (stopped) return;
-        if (reviewPath && !await leaveReview()) return;
-        if (path !== state.activePath) disconnectEditor();
-        state.activePath = path;
+    async function confirmCurrentFile() {
+        if (reviewPath) return leaveReview();
+        const file = state.files.get(activePath);
+        if (file?.saving) {
+            announce('Aguarde o salvamento do arquivo antes de sair.', 'warning');
+            return false;
+        }
+        if (!changed(file)) return true;
+        const canSave = file.editable && !file.conflict && !file.error;
+        const suffix = canSave ? '' : ' Resolva a pendência no editor para poder salvar.';
+        const choice = await dialog(root, { title: 'Alterações sem salvar', description: `Você tem alterações em ${file.path}.${suffix}`,
+            confirm: 'Salvar', discard: true, confirmDisabled: !canSave, keyboardAware: true });
+        if (!choice || stopped || state.files.get(activePath) !== file) return false;
+        if (choice !== 'discard') return saveFile(file);
+        if (editing === file) disconnectEditor();
+        if (file.conflict) Object.assign(file, file.conflict);
+        Object.assign(file, { draft: file.content || '', editorState: undefined, conflict: undefined });
+        renderFile();
+        return true;
+    }
+
+    function confirmLeave() {
+        leavePending ??= confirmCurrentFile().finally(() => { leavePending = undefined; });
+        return leavePending;
+    }
+
+    async function activate(path, { history = true, replace = false, focus = false, anchor = '', update = false, raw = false } = {}) {
+        const version = ++activationVersion;
+        if (stopped) return false;
+        const previous = activePath;
+        const switching = path !== activePath;
+        if (switching && !await confirmLeave()) return false;
+        if (stopped || version !== activationVersion) return false;
+        if (switching) {
+            disconnectEditor();
+            state.files.delete(previous);
+        }
+        activePath = path;
+        if (reviewPath) return true;
         if (history) saveLocation(path, replace);
+        fileLayout.toggleAttribute('data-skills-file-open', Boolean(path));
+        fileNavigation.hidden = !path;
         if (!path) {
-            renderTabs();
             renderFile();
-            return;
+            if (focus) tree.focus(previous);
+            return true;
         }
         let file = state.files.get(path);
         if (!file) {
             file = { path, name: leafName(path) };
             state.files.set(path, file);
         }
-        renderTabs();
+        if (raw) file.mode = 'raw';
         if (editing !== file) renderFile();
         void tree.selectFile(path);
         await loadFile(file, { force: update });
-        if (state.activePath !== file.path || stopped) return;
+        if (stopped || version !== activationVersion || activePath !== file.path) return false;
+        if (history && path !== file.path) saveLocation(file.path, true);
         if (file.loaded && editing !== file) renderFile();
+        if (raw && editor) {
+            switchFileEditorMode(editor, file, 'raw');
+            renderControls?.();
+        }
         if (anchor && editor && !scrollToMarkdownHeading(editor, anchor)) announce(`O destino “${anchor}” não aparece neste arquivo.`, 'warning');
-        else if (focus && editor) editor.focus();
+        else if (focus && editor && matchMedia('(width > 820px)').matches) editor.focus();
         else if (focus) editorPanel.focus({ preventScroll: true });
+        return true;
     }
 
     async function loadFile(file, { force = false } = {}) {
@@ -261,6 +244,7 @@ export function mountSkills(root) {
         if (file.fetching) return file.fetching;
         file.error = undefined;
         const task = request('file', { path: file.path }).then((data) => {
+            if (state.files.get(file.path) !== file) return;
             if (changed(file) && data.revision !== file.revision) {
                 file.conflict = data;
                 if (editing === file) renderFile();
@@ -274,9 +258,8 @@ export function mountSkills(root) {
             if (data.path !== previousPath) {
                 state.files.delete(previousPath);
                 state.files.set(data.path, file);
-                if (state.activePath === previousPath) {
-                    state.activePath = data.path;
-                    saveLocation(data.path, true);
+                if (!stopped && activePath === previousPath) {
+                    activePath = data.path;
                 }
             }
             if (previous !== data.content && draft === data.content) {
@@ -289,8 +272,7 @@ export function mountSkills(root) {
         }).finally(() => {
             file.fetching = null;
             if (stopped) return;
-            renderTabs();
-            if (state.activePath === file.path && !reviewPath) {
+            if (activePath === file.path && state.files.get(file.path) === file && !reviewPath) {
                 if (file === editing && !file.error) renderControls?.();
                 else renderFile();
             }
@@ -415,7 +397,6 @@ export function mountSkills(root) {
         const draft = keepDraft ? file.draft : data.content;
         disconnectEditor();
         Object.assign(file, data, { draft, error: undefined, conflict: undefined, editorState: undefined });
-        renderTabs();
         renderFile();
     }
 
@@ -423,7 +404,7 @@ export function mountSkills(root) {
         panel.replaceChildren();
         panel.hidden = !file.conflict && !(file.error && changed(file));
         if (panel.hidden) return;
-        panel.append(element('p', '', file.conflict ? 'O arquivo foi alterado fora desta aba. Seu rascunho está preservado.' : file.error.message));
+        panel.append(element('p', '', file.conflict ? 'O arquivo foi alterado fora do editor. Seu rascunho está preservado.' : file.error.message));
         if (file.conflict) {
             panel.append(button('Comparar versões', async () => {
                 const confirmed = await dialog(root, {
@@ -434,7 +415,7 @@ export function mountSkills(root) {
                 });
                 if (confirmed) applyRemote(file, true);
             }), button('Recarregar versão atual', async () => {
-                if (await dialog(root, { title: 'Recarregar arquivo', description: 'Descartar o rascunho desta aba e abrir a versão atual?',
+                if (await dialog(root, { title: 'Recarregar arquivo', description: 'Descartar o rascunho e abrir a versão atual?',
                     confirm: 'Descartar rascunho', danger: true })) applyRemote(file, false);
             }));
         }
@@ -444,10 +425,11 @@ export function mountSkills(root) {
     function renderFile() {
         if (stopped || reviewPath) return;
         disconnectEditor();
-        const file = state.files.get(state.activePath);
+        const file = state.files.get(activePath);
+        fileNavigation.replaceChildren(backToFiles);
         editorPanel.replaceChildren();
+        editorPanel.toggleAttribute('data-dirty', changed(file));
         if (!file) {
-            editorPanel.removeAttribute('aria-labelledby');
             editorPanel.append(element('p', 'skills-empty', 'Abra um arquivo no explorador.'));
             return;
         }
@@ -470,9 +452,10 @@ export function mountSkills(root) {
         download.setAttribute('download', file.name);
         actions.append(status, download);
         header.append(path, actions);
+        fileNavigation.append(header);
         const proposal = element('div', 'skills-document-banner');
         const conflict = element('div', 'skills-document-banner skills-file-conflict');
-        editorPanel.append(header, proposal, conflict);
+        editorPanel.append(proposal, conflict);
         renderProposalNotice(proposal, file);
         showConflictActions(conflict, file);
         if (typeof file.content !== 'string') {
@@ -502,6 +485,8 @@ export function mountSkills(root) {
                 if (url.searchParams.has('mode')) {
                     url.searchParams.delete('mode');
                     history.replaceState(null, '', url);
+                    acceptedUrl = url;
+                    onLocationChange();
                 }
             }
             updateToolbar();
@@ -549,9 +534,7 @@ export function mountSkills(root) {
             status.textContent = file.saving ? 'Salvando…' : changed(file) ? 'Alterações sem salvar'
                 : file.editable ? (file.encoding ? `${file.encoding}${file.newline ? ` · ${file.newline}` : ''}` : 'Salvo') : 'Somente leitura';
             save.disabled = !changed(file) || Boolean(file.saving || file.conflict || file.error);
-            const active = [...tabs.querySelectorAll('[data-file]')].find((node) => node.dataset.file === file.path);
-            active?.toggleAttribute('data-dirty', changed(file));
-            active?.setAttribute('aria-label', `${file.path}${changed(file) ? ' · Alterações sem salvar' : ''}`);
+            editorPanel.toggleAttribute('data-dirty', changed(file));
         }
 
         editing = file;
@@ -573,7 +556,8 @@ export function mountSkills(root) {
     }
 
     async function saveFile(file) {
-        if (file.saving || !file.editable || !changed(file) || file.conflict || file.error) return;
+        if (!changed(file)) return true;
+        if (file.saving || !file.editable || file.conflict || file.error) return false;
         file.saving = true;
         renderControls?.();
         const content = file.draft;
@@ -581,77 +565,69 @@ export function mountSkills(root) {
         try {
             if (file.kind === 'markdown') {
                 const prepared = await request('prepare-save', input, { method: 'POST' });
-                if (stopped) return;
+                if (stopped) return false;
                 const approved = await dialog(root, {
                     title: `Confirmar alterações em ${file.name}`,
                     description: 'Confira o resultado que será gravado na fonte da skill.',
-                    body: fileComparison(file.content, content, 'Versão gravada', 'Resultado'), confirm: 'Confirmar e salvar',
+                    body: fileComparison(file.content, content, 'Versão gravada', 'Resultado'), confirm: 'Confirmar e salvar', keyboardAware: true,
                 });
-                if (!approved || stopped) return;
+                if (!approved || stopped) return false;
                 input.resultHash = prepared.resultHash;
             }
             const saved = await request('save', input, { method: 'POST' });
             Object.assign(file, saved, { content: saved.content ?? content });
             if (file.draft === content) file.draft = file.content;
             announce('Arquivo salvo na fonte da skill.', 'success');
+            return !changed(file);
         } catch (error) {
             if (error.status === 409 || error.status === 404) {
                 try { file.conflict = await request('file', { path: file.path }); }
                 catch (readError) { file.error = readError; }
             }
             announce(error.message, 'error');
+            return false;
         } finally {
             file.saving = false;
-            if (stopped) return;
-            if (editing === file) renderControls?.();
-            else renderTabs();
+            if (!stopped && editing === file) renderControls?.();
         }
     }
 
     async function focusLocation(input = new URL(location.href)) {
         const target = input instanceof URL ? input : new URL(input, location.href);
-        const version = ++locationVersion;
-        const file = target.searchParams.get('file');
-        const empty = target.searchParams.get('empty') === '1';
-        const defaultFile = empty ? '' : root.dataset.definitionAvailable === '1' ? definitionPath : '';
-        const path = file ?? defaultFile;
-        if (reviewPath && path === state.activePath) return;
-        if (reviewPath && !await leaveReview()) {
-            saveLocation(state.activePath, true);
-            return;
-        }
-        if (stopped || version !== locationVersion) return;
-        await activate(path, { history: false, update: true });
-        if (target.searchParams.get('mode') === 'raw' && !stopped && version === locationVersion && editing?.path === path) {
-            switchFileEditorMode(editor, editing, 'raw');
-            renderControls?.();
-        }
+        const path = target.searchParams.get('file') || '';
+        const accepted = await activate(path, { history: false, update: true, raw: target.searchParams.get('mode') === 'raw' });
+        if (accepted) acceptedUrl = target;
+        return accepted;
     }
 
     const controller = {
         focusLocation,
-        isDirty: () => unsavedReview() || [...state.files.values()].some(changed),
+        isDirty: () => unsavedReview() || Boolean(state.files.get(activePath)?.saving) || changed(state.files.get(activePath)),
         isReviewDirty: unsavedReview,
-        confirmLeave: leaveReview,
+        confirmLeave,
         restoreLocation() {
-            const url = new URL(location.href);
-            url.search = new URLSearchParams({ section: 'skills', skill, ...(state.activePath ? { file: state.activePath } : { empty: '1' }) });
-            history.replaceState(null, '', url);
+            if (location.href !== acceptedUrl.href) {
+                history.replaceState(null, '', acceptedUrl);
+                onLocationChange();
+            }
         },
         destroy() {
             stopped = true;
             for (const modal of root.querySelectorAll('dialog.skills-editor-dialog[open]')) modal.close();
             unsavedReviewChecks.delete(unsavedReview);
             disconnectEditor();
+            const file = state.files.get(activePath);
+            if (!changed(file) && !file?.saving) state.files.delete(activePath);
             tree.destroy();
             stopResize();
+            stopViewport();
             reviewer.destroy();
-            root.removeEventListener('keydown', handleRootKey);
             window.removeEventListener('skills:definition-saved', refreshDefinition);
             mounts.delete(root);
         },
     };
     mounts.set(root, controller);
+    renderFile();
     void focusLocation();
     return controller;
 }

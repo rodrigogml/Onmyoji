@@ -14,7 +14,7 @@ function fileBase64(buffer) {
     return btoa(result);
 }
 
-export function mountFileTree(root, { label, request, onOpen, onMutation, hasDirtyPath, announce, onDismiss }) {
+export function mountFileTree(root, { label, request, onOpen, onMutation, hasDirtyPath, announce }) {
     const branches = new Map();
     const pending = new Map();
     const expanded = new Set(['']);
@@ -23,12 +23,13 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
     let focusPath = '';
     let searchTimer;
     let searchToken = 0;
+    let selectionToken = 0;
     let searchResult;
     let stopped = false;
     let operationPending = false;
 
     const caption = element('div', 'skills-tree-heading');
-    caption.append(element('h3', '', 'Explorador'), button('Ocultar', onDismiss, { className: 'skills-tree-dismiss' }));
+    caption.append(element('h3', '', 'Explorador'));
     const filter = element('input', 'skills-tree-search');
     filter.type = 'search';
     filter.setAttribute('aria-label', 'Buscar arquivos pelo nome ou caminho');
@@ -141,13 +142,11 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
     }
 
     function choose(item) {
-        selected = item;
         if (item.kind !== 'directory') {
-            updateControls();
-            render();
-            onOpen(item.path);
+            void onOpen(item.path);
             return;
         }
+        selected = item;
         if (searchResult) {
             filter.value = '';
             searchResult = undefined;
@@ -347,7 +346,7 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
 
     function checkWorkingEntry(item) {
         if (!hasDirtyPath(item.path)) return true;
-        announce('Salve ou descarte as edições nas abas afetadas antes de continuar.', 'error');
+        announce('Salve ou descarte as edições afetadas antes de continuar.', 'error');
         return false;
     }
 
@@ -378,8 +377,9 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
         refresh,
         async selectFile(path) {
             if (!path) return;
+            const token = ++selectionToken;
             await reveal(parentPath(path));
-            if (stopped) return;
+            if (stopped || token !== selectionToken) return;
             const item = selectedEntry(path);
             if (item) {
                 selected = item;
@@ -387,8 +387,8 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
                 render();
             }
         },
-        focus() {
-            filter.focus();
+        focus(path = selected.path) {
+            if (!focus(path) && !focus(focusPath) && !focus('')) refreshButton.focus();
         },
         destroy() {
             stopped = true;

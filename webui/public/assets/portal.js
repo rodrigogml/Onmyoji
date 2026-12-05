@@ -223,14 +223,40 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
 
     let skillsView;
     let skillsEditor;
+    let skillsHistoryIndex;
     let stopSkillPublications;
     let stopSkillCatalog;
+
+    function rememberSkillsLocation() {
+        skillsHistoryIndex = window.navigation?.currentEntry?.index;
+    }
+
+    function restoreSkillsLocation(editor) {
+        const index = window.navigation?.currentEntry?.index;
+        if (index >= 0 && skillsHistoryIndex >= 0 && index !== skillsHistoryIndex) {
+            history.go(skillsHistoryIndex - index);
+        } else {
+            editor.restoreLocation();
+        }
+    }
+
+    async function navigateSkillsFile(editor, url, push) {
+        const accepted = await editor.focusLocation(url);
+        if (skillsEditor !== editor) return;
+        if (!accepted) {
+            if (!push) restoreSkillsLocation(editor);
+            return;
+        }
+        if (push && location.href !== url.href) history.pushState(history.state, '', url);
+        rememberSkillsLocation();
+    }
 
     async function initializeSkills(view) {
         if (skillsView === view) return;
         skillsView = view;
         skillsEditor?.destroy();
         skillsEditor = null;
+        skillsHistoryIndex = undefined;
         stopSkillPublications?.();
         stopSkillPublications = null;
         stopSkillCatalog?.();
@@ -253,10 +279,10 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 const { mountSkills } = await import('/assets/skills-editor.js');
                 if (skillsView !== view || !view.isConnected) return;
                 editor.dataset.editorNonce = document.querySelector('script[type="importmap"]')?.nonce || '';
-                const controller = await mountSkills(editor);
+                const controller = await mountSkills(editor, { onLocationChange: rememberSkillsLocation });
                 if (skillsView === view && view.isConnected) {
                     skillsEditor = controller;
-                    skillsEditor.focusLocation(new URL(location.href));
+                    rememberSkillsLocation();
                 } else {
                     controller.destroy();
                 }
@@ -300,8 +326,8 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const view = document.getElementById('portal-view');
         const previousDestination = currentDestination();
         const editor = skillsEditor;
-        if (urlDestination(url) !== previousDestination && editor?.isReviewDirty() && !await editor.confirmLeave()) {
-            if (!push && skillsEditor === editor) editor.restoreLocation();
+        if (urlDestination(url) !== previousDestination && editor?.isDirty() && !await editor.confirmLeave()) {
+            if (!push && skillsEditor === editor) restoreSkillsLocation(editor);
             return;
         }
         navigation?.abort();
@@ -735,6 +761,15 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         if (event.target.closest(formSelector)) dirty.add(event.target);
     });
     document.addEventListener('submit', (event) => {
+        const form = event.target;
+        const editor = skillsEditor;
+        if (form.matches('.admin-logout') && editor?.isDirty()) {
+            event.preventDefault();
+            void editor.confirmLeave().then((accepted) => {
+                if (accepted && skillsEditor === editor && form.isConnected) form.submit();
+            });
+            return;
+        }
         if (!event.target.matches(formSelector)) return;
         event.preventDefault();
         submit(event.target, event.submitter);
@@ -779,8 +814,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
             event.preventDefault();
             const url = new URL(link.href);
             if (skillsEditor && currentSection() === 'skills' && urlDestination(url) === currentDestination()) {
-                if (url.href !== location.href) history.pushState(null, '', url);
-                skillsEditor.focusLocation(url);
+                void navigateSkillsFile(skillsEditor, url, true);
             } else {
                 void navigate(url, true);
             }
@@ -834,7 +868,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 navigation.abort();
                 finishNavigation(navigation);
             }
-            skillsEditor?.focusLocation(url);
+            if (skillsEditor) void navigateSkillsFile(skillsEditor, url, false);
             syncTabs();
             schedulePoll();
         }

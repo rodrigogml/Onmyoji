@@ -2,17 +2,19 @@
 
 Em **Instância › Skills**, use o switch à direita do título de cada cartão para publicar a skill no workspace. A preferência é salva automaticamente no catálogo local. A cópia será criada, atualizada ou removida no próximo lançamento gerenciado ou quando o Gateway sincronizar a instância.
 
-Cada cartão mostra a **Fonte**, o **Nome** e a **Descrição**. Use **Editar metadados** para alterar o cabeçalho YAML de `SKILL.md` e conferir o resultado antes de salvar. Se já houver um rascunho aberto para esse arquivo, o editor incorpora os metadados ao rascunho para salvar as alterações juntas. **Configurar** abre diretamente os arquivos da fonte registrada em `shikigami-skills/<source>`.
+Cada cartão mostra a **Fonte**, o **Nome** e a **Descrição**. Use **Editar metadados** para alterar o cabeçalho YAML de `SKILL.md` e conferir o resultado antes de salvar. **Arquivos** abre a fonte registrada em `shikigami-skills/<source>`.
 
 Quando o teclado virtual abre, o diálogo de metadados acompanha a área visível. Role dentro do diálogo para acessar os campos e as ações de confirmação.
 
 ## Arquivos
 
-Use a árvore para navegar pelas pastas da skill ou busque por nome ou caminho. Em telas estreitas, abra a árvore pelo controle **Arquivos**. A árvore também oferece ações de criação, importação, movimentação e exclusão conforme o tipo e a situação do arquivo. Os arquivos de definição e as propostas seguem o fluxo de revisão.
+Use a árvore para navegar pelas pastas da skill ou busque por nome ou caminho. No desktop, a árvore fica à esquerda do editor. Em telas estreitas, escolher um arquivo abre o editor e recolhe a árvore. **Voltar aos arquivos** fecha o documento e mostra a lista novamente. A barra superior fica disponível durante a edição, e o editor se ajusta à área visível quando o teclado virtual abre.
 
-- **MD** oferece edição formatada com acesso à sintaxe na seleção. **Raw** mostra a fonte com realce, linhas e busca. Cada aba mantém seu próprio rascunho e histórico de edição.
+- A tela abre um arquivo por vez. Antes de trocar de arquivo, fechar o documento ou sair com um rascunho, escolha **Cancelar**, **Descartar** ou **Salvar**. A navegação após **Salvar** só acontece quando a gravação termina. Ao recarregar ou fechar a aba do navegador, vale o aviso nativo de alterações pendentes.
+- **MD** oferece edição formatada com acesso à sintaxe na seleção. **Raw** mostra a fonte com realce, linhas e busca.
 - Use **Salvar arquivo** ou `Ctrl`/`⌘` + `S`. Para Markdown, confira as diferenças e confirme para publicar a edição no arquivo fonte. Se houver uma alteração externa, o painel preserva o rascunho e oferece a versão atual para conferência.
-- Em **MD**, use `Ctrl`/`⌘` + clique ou toque prolongado para abrir as ações do link. Um caminho relativo é resolvido a partir do documento aberto. **Abrir para editar** abre ou ativa a aba correspondente.
+- Em **MD**, use `Ctrl`/`⌘` + clique ou toque prolongado para abrir as ações do link. Um caminho relativo é resolvido a partir do documento aberto. **Abrir para editar** abre o documento de destino.
+- A árvore oferece ações de criação, importação, movimentação e exclusão conforme o tipo e a situação do arquivo. Os arquivos de definição e as propostas seguem o fluxo de revisão.
 - O limite de edição é de 1 MiB por documento. Importação, prévia e download pelo painel aceitam arquivos de até 5 MiB. Use o painel para visualizar imagens raster ou baixar arquivos binários.
 
 ## Propostas

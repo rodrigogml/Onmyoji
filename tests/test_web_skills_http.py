@@ -238,7 +238,7 @@ SKILLS_COMPACT_HEADER_CHECK = r"""
             && [...metadata.querySelectorAll('dt')].map(term => term.textContent.trim()).join('/') === 'Nome/Descrição'
             && metadata.textContent.includes('guia-do-cartao') && metadata.textContent.includes('Descrição do cartão')
             && visible(edit) && visible(configure)
-            && edit.textContent.trim() === 'Editar metadados' && configure.textContent.trim() === 'Configurar'
+            && edit.textContent.trim() === 'Editar metadados' && configure.textContent.trim() === 'Arquivos'
             && Boolean(edit.compareDocumentPosition(configure) & Node.DOCUMENT_POSITION_FOLLOWING)
             && Math.abs(editBounds.top + editBounds.bottom - configureBounds.top - configureBounds.bottom) <= 4
             && configureBounds.left >= editBounds.right
@@ -415,6 +415,7 @@ def test_skill_metadata_dialogs_follow_the_keyboard_in_chromium(tmp_path):
 
 
 SKILLS_BROWSER_CHECK = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
     const buttons = 'Array.from(document.querySelectorAll("button:not([disabled])")).filter(b => b.getClientRects().length)';
     const findButton = text => buttons + '.find(b => b.textContent.trim() === ' + JSON.stringify(text) + ')';
     const clickButton = async text => {
@@ -422,18 +423,48 @@ SKILLS_BROWSER_CHECK = r"""
         await waitFor(button + ' != null', 'Botão indisponível: ' + text);
         await evaluate(button + '.click()');
     };
-    const tab = path => 'document.querySelector(' + JSON.stringify('[role=tab][data-file="' + path + '"]') + ')';
+    const treeLine = path => 'document.querySelector(' + JSON.stringify('[data-tree-path="' + path + '"] > .skills-tree-line') + ')';
+    const active = path => `new URLSearchParams(location.search).get('file') === ${JSON.stringify(path)}
+        && document.querySelector('.skills-document-path')?.textContent.trim() === ${JSON.stringify(path)}
+        && document.querySelectorAll('[data-skills-file-panel] .cm-editor').length === 1
+        && !document.querySelector('[data-skills-tabs], [role=tab][data-file], .skills-file-tab')`;
+    const content = text => `document.querySelector('.cm-content')?.textContent.includes(${JSON.stringify(text)})`;
+    const dirty = "document.querySelector('[data-skills-document][data-dirty]')";
+    const noDialog = "!document.querySelector('[data-skills-file-panel] dialog.skills-editor-dialog')";
+    const pathless = "document.querySelector('[data-skills-file-layout]:not([data-skills-file-open])')"
+        + " && !new URLSearchParams(location.search).has('file') && !document.querySelector('[data-skills-file-panel] .cm-editor')";
+    const leave = "document.querySelector('.skills-back a').click()";
+    const openFile = async path => {
+        await waitFor(treeLine(path), 'Arquivo ausente na árvore: ' + path);
+        await evaluate(treeLine(path) + '.click()');
+    };
+    const insertDraft = async (text, atStart = false) => {
+        await clickButton('Raw');
+        await evaluate("document.querySelector('.cm-content').focus()");
+        const key = atStart ? 'Home' : 'End';
+        const windowsVirtualKeyCode = atStart ? 36 : 35;
+        await command('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode, modifiers:2});
+        await command('Input.dispatchKeyEvent', {type:'keyUp', key, code:key, windowsVirtualKeyCode, modifiers:2});
+        await command('Input.insertText', {text});
+        await waitFor(dirty, 'A edição não marcou o arquivo com alterações pendentes.');
+    };
     const linkPoint = "() => { const link = document.querySelector('.skills-md-link'); link.scrollIntoView({block:'center',behavior:'instant'}); const bounds = link.getBoundingClientRect(); return {x:bounds.x + bounds.width / 2,y:bounds.y + bounds.height / 2}; }";
     await command('Page.navigate', {url: base + '/?section=skills'});
     await waitFor("document.querySelector('[data-skill-switch]:enabled')", 'O catálogo não habilitou o switch.');
-    await evaluate("window.skillsPageIdentity = 1; document.querySelector('[data-skills-list] a').click()");
-    await waitFor(tab('SKILL.md') + '?.getAttribute("aria-selected") === "true" && document.querySelector(".cm-content")?.textContent.includes("Introdução anterior")',
-        'Configurar não abriu SKILL.md no editor.');
-    if (!await evaluate('window.skillsPageIdentity === 1')) throw new Error('Configurar recarregou o portal.');
-    if (!await evaluate(`document.querySelector('[data-skills-file-panel] h2')?.textContent.trim() === 'Arquivos'
+    await evaluate("window.skillsPageIdentity = 1; document.querySelector('[data-skills-list] .skills-card-actions a').click()");
+    await waitFor(pathless + ' && ' + treeLine('SKILL.md'), 'Arquivos não abriu a árvore sem selecionar um arquivo.');
+    if (!await evaluate(`window.skillsPageIdentity === 1
+        && document.querySelector('[data-skills-file-panel] h2')?.textContent.trim() === 'Arquivos'
         && !document.querySelector('#portal-view :is([data-skills-config], [data-skills-metadata], [data-skill-switch])')`)) {
-        throw new Error('Configurar deve abrir o painel de Arquivos sem repetir os controles do catálogo.');
+        throw new Error('Arquivos deve abrir a árvore sem recarregar a página ou repetir os controles do catálogo.');
     }
+    await openFile('SKILL.md');
+    await waitFor(active('SKILL.md') + ' && ' + content('Introdução anterior'), 'A árvore não abriu SKILL.md no editor único.');
+    if (!await evaluate(`(() => {
+        const tree = document.querySelector('[data-skills-tree]').getBoundingClientRect();
+        const editor = document.querySelector('[data-skills-workspace]').getBoundingClientRect();
+        return tree.width > 0 && editor.width > 0 && tree.right <= editor.left;
+    })()`)) throw new Error('O desktop não manteve a árvore à esquerda do editor.');
 
     await clickButton('Raw');
     await waitFor("document.querySelector('.cm-content')?.textContent.includes('---')", 'Raw não mostrou a fonte do YAML.');
@@ -444,20 +475,37 @@ SKILLS_BROWSER_CHECK = r"""
     await command('Input.dispatchMouseEvent', {type:'mousePressed', ...desktopLink, button:'left', modifiers:2, clickCount:1});
     await command('Input.dispatchMouseEvent', {type:'mouseReleased', ...desktopLink, button:'left', modifiers:2, clickCount:1});
     await clickButton('Abrir para editar');
-    await waitFor(tab('references/guia.md') + '?.getAttribute("aria-selected") === "true" && document.querySelector(".cm-content")?.textContent.includes("Referência")',
-        'A referência não abriu em uma nova aba.');
-    if (!await evaluate(tab('SKILL.md') + ' != null')) throw new Error('A abertura da referência fechou a definição.');
-    await clickButton('Raw');
-    await evaluate("document.querySelector('.cm-content').focus()");
-    await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Home', code:'Home', windowsVirtualKeyCode:36, modifiers:2});
-    await command('Input.dispatchKeyEvent', {type:'keyUp', key:'Home', code:'Home', windowsVirtualKeyCode:36, modifiers:2});
-    await command('Input.insertText', {text:'Linha nova\n\n'});
-    await waitFor(tab('references/guia.md') + '?.hasAttribute("data-dirty")', 'A edição não marcou o rascunho.');
-    await clickButton('Salvar arquivo');
+    await waitFor(active('references/guia.md') + ' && ' + content('Referência'), 'A referência não substituiu o arquivo anterior no editor único.');
+    await insertDraft('Linha nova\n\n', true);
+    const dirtyReference = active('references/guia.md') + ' && ' + dirty + ' && ' + content('Linha nova');
+
+    await openFile('SKILL.md');
+    await clickButton('Cancelar');
+    await waitFor(dirtyReference + ' && ' + noDialog, 'Cancelar a troca de arquivo perdeu o rascunho.');
+    await openFile('SKILL.md');
+    await clickButton('Salvar');
+    await waitFor(findButton('Confirmar e salvar') + ' != null', 'Salvar não abriu a conferência do Markdown.');
+    await clickButton('Cancelar');
+    await waitFor(dirtyReference + ' && ' + noDialog, 'Cancelar a conferência de salvamento trocou o arquivo.');
+
+    await evaluate(`(() => {
+        const send = window.fetch;
+        window.fetch = (input, options) => {
+            if (new URL(input, location.href).searchParams.get('api') !== 'save') return send(input, options);
+            window.fetch = send;
+            return Promise.resolve(new Response(JSON.stringify({ok:false,error:{code:'storage_failed',message:'Falha de gravação simulada.'}}),
+                {status:503,headers:{'Content-Type':'application/json'}}));
+        };
+    })()`);
+    await openFile('SKILL.md');
+    await clickButton('Salvar');
     await clickButton('Confirmar e salvar');
-    await waitFor(tab('references/guia.md') + '?.hasAttribute("data-dirty") === false', 'A gravação não atualizou a aba.');
-    await evaluate('history.back()');
-    await waitFor(tab('SKILL.md') + '?.getAttribute("aria-selected") === "true"', 'O histórico não voltou à definição.');
+    await waitFor("document.querySelector('.skills-editor-notice')?.textContent.includes('Falha de gravação simulada.') && " + dirtyReference,
+        'Uma falha de gravação trocou o arquivo ou perdeu o rascunho.');
+    await openFile('SKILL.md');
+    await clickButton('Salvar');
+    await clickButton('Confirmar e salvar');
+    await waitFor(active('SKILL.md') + ' && ' + content('Introdução anterior'), 'Salvar com sucesso não abriu o arquivo escolhido.');
 
     await clickButton('Revisar proposta');
     await waitFor("document.querySelectorAll('.skills-review-change').length === 2", 'O diff não mostrou os dois blocos.');
@@ -474,53 +522,30 @@ SKILLS_BROWSER_CHECK = r"""
     await clickButton('Voltar ao arquivo');
     await waitFor("document.querySelector('.cm-content')?.textContent.includes('Introdução nova')", 'O editor não atualizou o conteúdo após a revisão.');
 
-    await clickButton('Raw');
-    await evaluate("document.querySelector('.cm-content').focus()");
-    await command('Input.dispatchKeyEvent', {type:'keyDown', key:'End', code:'End', windowsVirtualKeyCode:35, modifiers:2});
-    await command('Input.dispatchKeyEvent', {type:'keyUp', key:'End', code:'End', windowsVirtualKeyCode:35, modifiers:2});
-    await command('Input.insertText', {text:'\nTrecho em rascunho.\n'});
-    await waitFor(tab('SKILL.md') + '?.hasAttribute("data-dirty")', 'O editor não marcou o rascunho da definição.');
-    await evaluate("document.querySelector('.skills-back a').click()");
-    await waitFor(`document.querySelector('[data-skills-list] [data-skills-metadata]')?.textContent.includes('Rascunho sem salvar')`,
-        'O catálogo não identificou o rascunho de SKILL.md.');
-    await clickButton('Editar metadados');
-    await waitFor(`document.querySelector('dialog[open] input[name=name]')?.value === 'guia'`,
-        'O catálogo não abriu os metadados do rascunho.');
-    await evaluate('document.querySelector("dialog[open] [name=name]").value = "guia-em-rascunho"');
-    await clickButton('Aplicar ao rascunho');
-    await waitFor(`document.querySelector('[data-skills-list] [data-skills-metadata]')?.textContent.includes('guia-em-rascunho')`,
-        'Os metadados do cartão não refletiram o rascunho.');
-    await evaluate("document.querySelector('[data-skills-list] a').click()");
-    await waitFor(tab('SKILL.md') + '?.hasAttribute("data-dirty") && document.querySelector(".cm-content")?.textContent.includes("Trecho em rascunho.")',
-        'O editor não retomou as edições do corpo da definição.');
-    await clickButton('Raw');
-    await waitFor("document.querySelector('.cm-content')?.textContent.includes('guia-em-rascunho')",
-        'A alteração de metadados não foi incorporada ao mesmo rascunho do editor.');
-    await clickButton('MD');
+    await insertDraft('\nTrecho em rascunho.\n');
+    await clickButton('Voltar aos arquivos');
+    await clickButton('Descartar');
+    await waitFor(pathless + ' && ' + treeLine('SKILL.md'), 'Fechar o arquivo e descartar não voltou à árvore.');
 
-    await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
-    await command('Emulation.setTouchEmulationEnabled', {enabled:true});
-    await clickButton('Explorar arquivos');
-    await waitFor("document.querySelector('[data-skills-file-layout]')?.hasAttribute('data-tree-open')", 'O explorador móvel não abriu.');
-    if (!await evaluate('document.documentElement.scrollWidth <= 321')) throw new Error('A tela de 320 px tem rolagem horizontal.');
-    await clickButton('Explorar arquivos');
-    await waitFor("!document.querySelector('[data-skills-file-layout]').hasAttribute('data-tree-open')",
-        'O explorador móvel não voltou ao editor.');
-    await evaluate('(' + linkPoint + ')()');
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
-    const mobileLink = await evaluate(`(() => {
-        const [rect] = document.querySelector('.skills-md-link').getClientRects();
-        const point = {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
-        if (!document.elementFromPoint(point.x, point.y)?.closest('.skills-md-link')) {
-            throw new Error('O link não ficou acessível ao toque depois de fechar o explorador.');
-        }
-        return point;
-    })()`);
-    await command('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[mobileLink]});
-    await waitFor(findButton('Abrir para editar') + ' != null', 'O toque prolongado não abriu as ações do link.');
-    await command('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
-    await clickButton('Abrir para editar');
-    await waitFor(tab('references/guia.md') + '?.getAttribute("aria-selected") === "true"', 'A ação móvel não abriu a referência.');
+    await openFile('SKILL.md');
+    await waitFor(active('SKILL.md') + ' && !(' + content('Trecho em rascunho.') + ')', 'O editor retomou um rascunho descartado.');
+    await insertDraft('\nManter ao cancelar.\n');
+    await evaluate('history.back()');
+    await clickButton('Cancelar');
+    const dirtyDefinition = active('SKILL.md') + ' && ' + dirty + ' && ' + content('Manter ao cancelar.');
+    await waitFor(dirtyDefinition + ' && ' + noDialog, 'Cancelar Voltar perdeu o conteúdo ou a URL do arquivo.');
+    await evaluate('history.back()');
+    await clickButton('Descartar');
+    await waitFor(pathless + ' && ' + treeLine('SKILL.md'), 'Descartar ao repetir Voltar não retomou a árvore no histórico.');
+    await openFile('SKILL.md');
+    await waitFor(active('SKILL.md') + ' && !(' + content('Manter ao cancelar.') + ')', 'Voltar restaurou o rascunho descartado.');
+    await insertDraft('\nManter ao cancelar.\n');
+    await evaluate(leave);
+    await clickButton('Cancelar');
+    await waitFor(dirtyDefinition + ' && ' + noDialog, 'Cancelar a saída para o catálogo perdeu o arquivo aberto.');
+    await evaluate(leave);
+    await clickButton('Descartar');
+    await waitFor("document.querySelector('[data-skills-list]')", 'Descartar as alterações não voltou ao catálogo.');
 """
 
 
@@ -540,3 +565,118 @@ def test_skill_editor_and_proposal_in_chromium(tmp_path):
         assert reference.read_text(encoding="utf-8") == "Linha nova\n\n# Referência\n"
         assert definition.read_text(encoding="utf-8") == header + "Introdução nova.\n\nLimite anterior.\n"
         assert not proposal.exists()
+
+
+SKILLS_MOBILE_EDITOR_CHECK = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:true});
+    await command('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `
+        const viewport = new EventTarget();
+        Object.assign(viewport, {width:320,height:780,offsetTop:0,offsetLeft:0,scale:1});
+        Object.defineProperty(window, 'visualViewport', {value:viewport});
+    `});
+    const clickButton = async label => {
+        const button = `[...document.querySelectorAll('button:enabled')].find(button => button.checkVisibility()
+            && button.textContent.trim() === ${JSON.stringify(label)})`;
+        await waitFor(button + ' != null', 'Botão indisponível: ' + label);
+        await evaluate(button + '.click()');
+    };
+    const viewport = async (height, offsetTop, event = 'resize') => {
+        await evaluate(`Object.assign(visualViewport, {height:${height},offsetTop:${offsetTop}});
+            visualViewport.dispatchEvent(new Event('${event}'));
+            new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));`);
+    };
+    const treeOnly = `document.querySelector('[data-skills-tree]')?.checkVisibility()
+        && document.querySelector('[data-tree-path="SKILL.md"] > .skills-tree-line')?.checkVisibility()
+        && !document.querySelector('[data-skills-file-layout][data-skills-file-open]')
+        && !document.querySelector('[data-skills-file-panel] .cm-editor')
+        && !new URLSearchParams(location.search).has('file')`;
+    const editorOnly = path => `document.querySelector('[data-skills-file-layout][data-skills-file-open]')
+        && !document.querySelector('[data-skills-tree]').checkVisibility()
+        && document.querySelector('[data-skills-return-to-files]')?.checkVisibility()
+        && document.querySelector('.skills-document-path')?.textContent.trim() === ${JSON.stringify(path)}
+        && new URLSearchParams(location.search).get('file') === ${JSON.stringify(path)}
+        && document.querySelectorAll('[data-skills-file-panel] .cm-editor').length === 1`;
+    await command('Page.navigate', {url: base + '/?section=skills'});
+    const filesLink = "document.querySelector('[data-skills-list] .skills-card-actions a')";
+    await waitFor(filesLink + "?.textContent.trim() === 'Arquivos'", 'A lista não ofereceu acesso direto aos Arquivos.');
+    await evaluate(filesLink + '.click()');
+    await waitFor(treeOnly, 'A navegação móvel não iniciou só com a árvore.');
+    if (!await evaluate('document.documentElement.scrollWidth <= 321')) throw new Error('A árvore de 320 px tem rolagem horizontal.');
+
+    await evaluate("document.querySelector('[data-tree-path=\"SKILL.md\"] > .skills-tree-line').click()");
+    await waitFor(editorOnly('SKILL.md'), 'Abrir SKILL.md não substituiu a árvore pelo editor móvel.');
+    await waitFor("Boolean(document.querySelector('.skills-md-link'))", 'O Markdown não apresentou o link interno.');
+    await evaluate("document.querySelector('.skills-md-link').scrollIntoView({block:'center',behavior:'instant'})");
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const point = await evaluate(`(() => {
+        const [rect] = document.querySelector('.skills-md-link').getClientRects();
+        const x = rect.x + rect.width / 2;
+        const y = rect.y + rect.height / 2;
+        if (!document.elementFromPoint(x, y)?.closest('.skills-md-link')) throw new Error('O link não ficou acessível ao toque.');
+        return {x,y};
+    })()`);
+    await command('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    const linkAction = "[...document.querySelectorAll('dialog[open] button:enabled')].some(button => button.checkVisibility() && button.textContent.trim() === 'Abrir para editar')";
+    await waitFor(linkAction, 'O toque prolongado não ofereceu abrir a referência.');
+    await command('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    await waitFor(linkAction, 'Soltar o toque longo fechou as ações antes da escolha do usuário.');
+    const openAction = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('dialog[open] button')].find(button => button.textContent.trim() === 'Abrir para editar');
+        const box = button.getBoundingClientRect();
+        return {x:(box.left + box.right) / 2, y:(box.top + box.bottom) / 2};
+    })()`);
+    await command('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[openAction]});
+    await command('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    await waitFor(editorOnly('references/guia.md'), 'Abrir pelo toque não substituiu o arquivo no editor único.');
+
+    await clickButton('Raw');
+    await evaluate("document.querySelector('.cm-content').focus()");
+    await command('Input.dispatchKeyEvent', {type:'keyDown', key:'End', code:'End', windowsVirtualKeyCode:35, modifiers:2});
+    await command('Input.dispatchKeyEvent', {type:'keyUp', key:'End', code:'End', windowsVirtualKeyCode:35, modifiers:2});
+    await command('Input.insertText', {text:' Teste de teclado'});
+    await waitFor("Boolean(document.querySelector('[data-skills-document][data-dirty]'))", 'A edição móvel não marcou o arquivo alterado.');
+    const keyboardFits = `(() => {
+        const {height, width, offsetTop, offsetLeft} = visualViewport;
+        const below = offsetTop + height;
+        const header = document.querySelector('[data-settings-shell] .topbar')?.getBoundingClientRect();
+        const scroller = document.querySelector('.cm-scroller')?.getBoundingClientRect();
+        const caret = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null;
+        const save = [...document.querySelectorAll('.skills-document-actions button:enabled')]
+            .find(button => button.textContent.trim() === 'Salvar arquivo' || button.getAttribute('aria-label') === 'Salvar arquivo');
+        const saveBox = save?.getBoundingClientRect();
+        const viewportShell = document.querySelector('[data-skills-file-viewport]');
+        const text = document.querySelector('.cm-content');
+        return window.innerHeight === 780 && viewportShell && document.activeElement === text
+            && header?.height > 0 && header.top >= offsetTop - 1 && header.bottom <= below + 1
+            && saveBox?.width > 0 && saveBox.left >= offsetLeft - 1 && saveBox.right <= offsetLeft + width + 1
+            && saveBox.top >= offsetTop - 1 && saveBox.bottom <= below + 1
+            && scroller?.height > 0 && scroller.top >= header.bottom - 1 && scroller.bottom <= below + 1
+            && caret?.height > 0 && caret.top >= scroller.top - 1 && caret.bottom <= scroller.bottom + 1;
+    })()`;
+    await viewport(350, 0);
+    await waitFor(keyboardFits, 'O teclado encobriu o cabeçalho, a ação de salvar, o editor ou o cursor.');
+    await viewport(350, 94, 'scroll');
+    await waitFor(keyboardFits, 'O editor não acompanhou o deslocamento da área visível.');
+    await command('Input.insertText', {text:' ainda visível'});
+    await waitFor(keyboardFits + " && document.querySelector('.cm-content')?.textContent.includes('ainda visível')",
+        'Digitar com o teclado aberto perdeu o cursor ou o texto.');
+    await viewport(780, 0);
+    await waitFor(keyboardFits, 'Fechar o teclado não restaurou a área editável.');
+    await clickButton('Voltar aos arquivos');
+    await clickButton('Descartar');
+    await waitFor(treeOnly, 'Descartar as alterações móveis não restaurou a árvore.');
+"""
+
+
+def test_skill_mobile_tree_single_editor_and_keyboard_in_chromium(tmp_path):
+    with skill_panel(tmp_path) as (_root, source, _catalog, base, _browser, _csrf, cookies):
+        (source / "SKILL.md").write_text("# Guia\n\n[Abrir referência](references/guia.md)\n", encoding="utf-8")
+        references = source / "references"
+        references.mkdir()
+        reference = references / "guia.md"
+        original = "# Referência\n\n" + "\n".join(f"Linha de referência {number}" for number in range(1, 40))
+        reference.write_text(original, encoding="utf-8")
+        run_browser_check(tmp_path, base, cookies, SKILLS_MOBILE_EDITOR_CHECK)
+        assert reference.read_text(encoding="utf-8") == original

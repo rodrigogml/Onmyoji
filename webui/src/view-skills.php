@@ -62,7 +62,7 @@ $renderSkillSourceStatus = static function (array $skill): void {
                     <button class="primary-button secondary-button" type="button" data-skills-edit-metadata disabled>Editar metadados</button>
                     <a class="primary-button secondary-button"
                        href="?section=skills&amp;skill=<?= $escape(rawurlencode($skill['id'])) ?>"
-                       aria-label="<?= $escape('Configurar ' . $skill['id']) ?>">Configurar</a>
+                       aria-label="<?= $escape('Arquivos de ' . $skill['id']) ?>">Arquivos</a>
                 </footer>
             </section>
         <?php endforeach; ?>
@@ -82,17 +82,13 @@ $renderSkillSourceStatus = static function (array $skill): void {
         <?php if ($selectedSkill['sourceAvailable']) : ?>
             <section class="panel content-panel skills-file-panel" data-skills-editor data-skills-file-panel
                      data-skill="<?= $escape($selectedSkill['id']) ?>" data-csrf="<?= $escape($csrf) ?>"
-                     data-source="<?= $escape($selectedSkill['source']) ?>" aria-labelledby="skill-files-title"
-                     data-definition-available="<?= $selectedSkill['definitionAvailable'] ? '1' : '0' ?>">
+                     data-source="<?= $escape($selectedSkill['source']) ?>" aria-labelledby="skill-files-title">
                 <header class="panel-header">
                     <?= $icon('file') ?><h2 id="skill-files-title">Arquivos</h2>
                 </header>
                 <div class="skills-file-layout" data-skills-file-layout>
                     <div data-skills-tree></div>
-                    <div class="skills-workspace">
-                        <div data-skills-tabs></div>
-                        <div data-skills-workspace><p class="skills-empty" role="status">Carregando arquivos…</p></div>
-                    </div>
+                    <div class="skills-workspace" data-skills-workspace></div>
                 </div>
             </section>
         <?php else : ?>

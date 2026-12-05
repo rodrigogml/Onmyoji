@@ -59,8 +59,10 @@ function followVisualViewport(modal, content) {
     };
 }
 
-export function dialog(root, { title, description, controls = [], confirm, danger = false, body, keyboardAware = false }) {
+export function dialog(root, { title, description, controls = [], confirm, danger = false, body, keyboardAware = false,
+    discard = false, confirmDisabled = false }) {
     const modal = element('dialog', 'skills-editor-dialog');
+    if (discard) modal.setAttribute('role', 'alertdialog');
     const opener = document.activeElement;
     const form = element('form', 'skills-dialog-body');
     form.method = 'dialog';
@@ -74,7 +76,12 @@ export function dialog(root, { title, description, controls = [], confirm, dange
     heading.id = `${root.id || 'skills-editor'}-dialog-heading`;
     modal.setAttribute('aria-labelledby', heading.id);
     content.append(heading);
-    if (description) content.append(element('p', '', description));
+    if (description) {
+        const detail = element('p', '', description);
+        detail.id = `${heading.id}-description`;
+        modal.setAttribute('aria-describedby', detail.id);
+        content.append(detail);
+    }
     if (body) content.append(body);
     for (const { name, label, value = '', type = 'text' } of controls) {
         const field = element('label', 'form-field', label);
@@ -88,31 +95,40 @@ export function dialog(root, { title, description, controls = [], confirm, dange
         content.append(field);
     }
     const footer = element('div', 'skills-dialog-footer');
-    const cancel = button(confirm ? 'Cancelar' : 'Fechar', () => modal.close());
+    let finish;
+    const cancel = button(confirm ? 'Cancelar' : 'Fechar', () => finish(null));
     footer.append(cancel);
+    if (discard) footer.append(button('Descartar', () => finish('discard'), { className: 'skills-danger-button' }));
     if (confirm) {
         const ok = button(confirm, null, { primary: true, className: danger ? 'skills-danger-button' : '' });
         ok.type = 'submit';
-        if (danger) cancel.autofocus = true;
+        ok.disabled = confirmDisabled;
+        if (danger || discard) cancel.autofocus = true;
         footer.append(ok);
     }
     form.append(footer);
     modal.append(form);
     root.append(modal);
     return new Promise((resolve) => {
-        let value = null;
         let stopFollowing;
-        form.addEventListener('submit', (event) => {
-            event.preventDefault();
-            if (confirm) value = Object.fromEntries(new FormData(form));
-            modal.close();
-        });
-        modal.addEventListener('close', () => {
+        let settled = false;
+        const settle = (value) => {
+            if (settled) return;
+            settled = true;
             stopFollowing?.();
             modal.remove();
             if (opener?.isConnected) opener.focus({ preventScroll: true });
             resolve(value);
-        }, { once: true });
+        };
+        finish = (value) => {
+            modal.close();
+            settle(value);
+        };
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            if (confirm && !confirmDisabled) finish(Object.fromEntries(new FormData(form)));
+        });
+        modal.addEventListener('close', () => settle(null), { once: true });
         modal.showModal();
         if (keyboardAware) stopFollowing = followVisualViewport(modal, content);
     });
