@@ -176,6 +176,7 @@ if ($chatLive ?? false) : ?>
             </div>
         </div>
         <div class="chat-composer-area">
+            <div class="chat-composer-notices">
             <p class="chat-feedback chat-history-feedback" id="chat-history-feedback" data-chat-history-feedback role="status"></p>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry="history"
@@ -183,6 +184,7 @@ if ($chatLive ?? false) : ?>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-cancel-upload hidden>Cancelar envio dos arquivos</button>
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
+            </div>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-skill-suggestions chat-composer-popup" data-chat-skill-panel hidden>
                     <p class="chat-feedback" data-chat-skill-feedback role="status"></p>
@@ -579,7 +581,9 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         </div>
 
         <div class="chat-composer-area">
+            <div class="chat-composer-notices">
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
+            </div>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-draft-files" data-chat-draft-files hidden></div>
                 <div class="chat-voice-preview" data-chat-voice-preview hidden>

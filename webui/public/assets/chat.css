@@ -1,3 +1,19 @@
+.chat-shell {
+    position: fixed;
+    inset: var(--chat-viewport-top, 0px) 0 auto;
+    height: var(--chat-viewport-height, 100dvh);
+    min-height: 0;
+    overflow: hidden;
+}
+
+.chat-shell .workspace, .chat-shell .chat-content, .chat-shell #portal-view {
+    min-height: 0;
+}
+
+.chat-shell .sidebar {
+    max-height: calc(var(--chat-viewport-height, 100dvh) - var(--header-height));
+}
+
 .chat-content {
     min-width: 0;
     padding: 0;
@@ -10,14 +26,15 @@
     --chat-files-width: clamp(16rem, 22vw, 20rem);
     --chat-line-width: 68rem;
     --chat-gutter: clamp(1rem, 2.7vw, 3.5rem);
+    --chat-pane-height: 4.875rem;
     position: relative;
     isolation: isolate;
     container: chat-canvas / size;
     display: grid;
     grid-template-columns: var(--chat-preferred-thread-width, var(--chat-thread-width)) minmax(0, 1fr);
     height: calc(100vh - var(--header-height));
-    height: calc(100dvh - var(--header-height));
-    min-height: 22rem;
+    height: calc(var(--chat-viewport-height, 100dvh) - var(--header-height));
+    min-height: 0;
 }
 
 .chat-app[data-chat-files-open] {
@@ -1278,17 +1295,31 @@ a.chat-file-card {
 }
 
 .chat-composer-area {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    max-height: calc(100cqh - var(--chat-pane-height));
     padding: 0.7rem var(--chat-gutter) max(0.9rem, env(safe-area-inset-bottom));
     background: var(--background);
 }
 
+.chat-composer-notices {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 .chat-composer {
     position: relative;
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
     gap: 0.45rem;
     width: min(100%, var(--chat-line-width));
     min-width: 0;
+    max-height: calc(100cqh - 7rem);
     margin-inline: auto;
     padding: 0.5rem;
     border: 1px solid var(--border-strong);
@@ -1332,6 +1363,7 @@ a.chat-file-card {
 
 .chat-compose-row {
     display: grid;
+    flex-shrink: 0;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: .4rem;
@@ -1463,7 +1495,8 @@ a.chat-file-card {
 }
 
 [data-chat-live] .chat-draft-files {
-    max-height: min(7.5rem, 20dvh);
+    min-height: 0;
+    max-height: min(7.5rem, 15cqh);
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -1955,8 +1988,15 @@ a.chat-file-card {
 }
 
 @media (max-width: 820px) {
+    .chat-shell[data-settings-ready] .sidebar {
+        top: var(--chat-viewport-top, 0px);
+        height: var(--chat-viewport-height, 100dvh);
+        max-height: var(--chat-viewport-height, 100dvh);
+    }
+
     .chat-app, .chat-app[data-chat-files-open] {
         --chat-gutter: clamp(0.8rem, 3vw, 1.2rem);
+        --chat-pane-height: 4.25rem;
         grid-template-columns: minmax(0, 1fr);
     }
 
