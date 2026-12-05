@@ -147,7 +147,7 @@ No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas se
 
 Em **Cofres KeePass**, a senha real libera o cadastro, a edição e o teste de acesso de cada perfil. A senha de disfarce mostra o painel vazio com a mensagem **“Não foi possível localizar a ferramenta KeePassXC. Verifique a instalação.”** As senhas das telas e as senhas mestras dos cofres são gerenciadas separadamente.
 
-Em **Cofre & 2FA**, as duas senhas exibem o mesmo seletor. **Abrir cofre** verifica a abertura do KDBX com autorização real. Com a senha de disfarce, a tentativa sempre exibe **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** [Plano da ferramenta](keepass-access-plan.md)
+Em **Cofre & 2FA**, as duas senhas exibem o mesmo seletor. Com a autorização real, **Abrir cofre** mostra as pastas e entradas permitidas pelo perfil. Navegue pela árvore ou pelo caminho da pasta. Selecione uma entrada para consultar o usuário, copiar o caminho ou a senha e exibir ou copiar o código TOTP vigente. Use a troca de cofre para voltar ao seletor. Com a senha de disfarce, a tentativa de abertura sempre exibe **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** [Plano da ferramenta](keepass-access-plan.md)
 
 ## Abas com endereço próprio
 

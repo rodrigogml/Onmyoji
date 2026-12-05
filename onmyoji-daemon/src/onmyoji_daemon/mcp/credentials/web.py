@@ -23,12 +23,10 @@ from .profile_lock import vault_catalog_revision, vault_profile_lock
 
 
 _NAME = re.compile(r"[A-Za-z0-9_-]+\Z")
-_VAULT_ACCESS_TIMEOUT = 2
 _COMMON = {"name", "revision"}
 _FIELDS = {
     "status": set(),
     "access_profiles": set(),
-    "access_open": _COMMON,
     "create": _COMMON | {"mode", "database", "executable", "roots", "password", "password_confirmation", "confirm", "file_revision", "windows_target"},
     "update": _COMMON | {"database", "executable", "roots"},
     "auth": _COMMON | {"windows_target"},
@@ -122,8 +120,6 @@ class KeePassWebProfiles:
             revision = vault_catalog_revision(self.root)
             if _field(payload, "revision", 64) != revision:
                 raise CredentialError("stale_revision", "Os perfis KeePass mudaram. Confira os dados atualizados e tente novamente.")
-            if action == "access_open":
-                return self._access_open(name)
             data = self._catalog()
             if action == "create":
                 return {"message": self._create(data, name, payload)}
@@ -145,14 +141,6 @@ class KeePassWebProfiles:
         if revision != vault_catalog_revision(self.root):
             raise CredentialError("stale_revision", "Os perfis KeePass mudaram durante a leitura. Recarregue a seção.")
         return {"revision": revision, "profiles": names}
-
-    def _access_open(self, name: str) -> dict:
-        """Confirma a abertura do perfil sob a revisão autorizada do catálogo."""
-        profiles = self.config.credentials().get("profiles")
-        if not isinstance(profiles, dict) or not isinstance(profiles.get(name), dict):
-            raise CredentialError("profile_missing", "Perfil KeePass não encontrado.")
-        KeePassCredentialResolver(self.root).test_profile_access(name, timeout_seconds=_VAULT_ACCESS_TIMEOUT)
-        return {}
 
     def _catalog(self) -> dict:
         data = self.config.credentials()

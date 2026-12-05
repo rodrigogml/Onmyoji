@@ -180,6 +180,15 @@ function keepassUnlockTouch(string $root, ?string $catalogRevision = null, ?stri
     $_SESSION[$key]['touched'] = time();
 }
 
+/** Volta ao seletor dentro da mesma autorização, sem conservar o perfil anterior. */
+function keepassUnlockForgetProfile(string $root): void
+{
+    keepassUnlockTouch($root);
+    $key = keepassUnlockSessionKey('access');
+    $_SESSION[$key]['selected'] = null;
+    $_SESSION[$key]['revision'] = null;
+}
+
 /** Remove a configuração de acesso pela recuperação local e invalida todos os grants. */
 function keepassUnlockReset(string $root): void
 {

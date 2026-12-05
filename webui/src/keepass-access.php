@@ -80,10 +80,10 @@ function keepassAccessPanelState(string $root, array $instance): array
 }
 
 /** A ponte recebe a seleção somente depois de validar a autorização real no servidor. */
-function keepassAccessOpen(string $root, array $form): void
+function keepassAccessOpen(string $root, array $form): array
 {
     $deadline = hrtime(true) + 6_000_000_000;
-    $grant = keepassUnlockState($root);
+    $grant = keepassScreenGrant($root, 'access', $form['grant'] ?? null);
     if ($grant === null) {
         throw new RuntimeException('Desbloqueie o cofre para continuar.', 403);
     }
@@ -93,9 +93,11 @@ function keepassAccessOpen(string $root, array $form): void
             if ($grant['revision'] !== null && !hash_equals($grant['revision'], $selection['revision'])) {
                 keepassUnlockClear('access');
             } else {
-                keepassCall($root, readInstance($root), 'access_open', $selection);
+                $listing = keepassGatewayCall($root, readInstance($root), 'browse', [
+                    'profile' => $selection['name'], 'revision' => $selection['revision'],
+                ], 5);
                 keepassUnlockTouch($root, $selection['revision'], $selection['name']);
-                return;
+                return $listing;
             }
         } catch (RuntimeException) {
             // O erro público e o prazo de resposta são compartilhados com a sessão de disfarce.

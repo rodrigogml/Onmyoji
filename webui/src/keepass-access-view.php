@@ -2,12 +2,17 @@
 
 declare(strict_types=1);
 
+if (($keepassGrant['selected'] ?? null) !== null) {
+    require __DIR__ . '/keepass-vault-view.php';
+    return;
+}
+
 $accessUrl = $sectionUrl('keepass-access');
-$unlocked = array_key_exists('catalog', $keepassAccessState ?? []);
+$unlocked = $keepassGrant !== null && array_key_exists('catalog', $keepassAccessState ?? []);
 $catalog = $keepassAccessState['catalog'] ?? null;
 $configured = $keepassAccessState['configured'] ?? false;
 $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofre' : 'Desbloquear cofre', static function () use (
-    $unlocked, $catalog, $configured, $keepassAccessError, $accessUrl, $csrf, $escape, $renderKeepassSecret
+    $unlocked, $catalog, $configured, $keepassGrant, $keepassAccessError, $accessUrl, $csrf, $escape, $renderKeepassSecret
 ): void { ?>
     <?php if (isset($keepassAccessError)) : ?>
         <div class="form-fields"><p role="alert"><?= $escape($keepassAccessError) ?></p></div>
@@ -39,6 +44,7 @@ $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofr
             <form class="form-fields" id="keepass-open-form" method="post" action="<?= $escape($accessUrl) ?>" data-portal-form>
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="revision" value="<?= $escape($catalog['revision']) ?>">
+                <input type="hidden" name="grant" value="<?= $escape($keepassGrant['grant']) ?>">
                 <input type="hidden" name="action" value="keepass-access:open">
                 <label class="form-field">
                     <span>Perfil do cofre</span>

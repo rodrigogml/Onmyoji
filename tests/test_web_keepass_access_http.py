@@ -54,6 +54,60 @@ with Path(__file__).with_name('access.trace').open('a', encoding='utf-8') as tra
     trace.write('cli:' + sys.argv[1] + '\\n')
 """
 
+# A leitura do Credential Manager é substituída só no clone de teste. A criação
+# do perfil e todo o protocolo do Gateway continuam sendo os de produção.
+GATEWAY_ENTRYPOINT = """
+from hashlib import sha256
+import os
+from pathlib import Path
+import sys
+
+from onmyoji_daemon.gateway import keepass_real
+from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
+
+fixture = Path(sys.argv[2]) / 'tmp' / 'keepass-fixture'
+
+
+def record(event):
+    with (fixture / 'vault-gateway.trace').open('a', encoding='utf-8') as trace:
+        trace.write(event + '\\n')
+
+
+def read_windows_password(target):
+    try:
+        return (fixture / sha256(target.encode()).hexdigest()).read_text(encoding='utf-8')
+    except FileNotFoundError as error:
+        raise CredentialError('auth_unavailable', 'Credencial de teste ausente.') from error
+
+
+read_provider = KeePassCredentialResolver._master_password
+
+
+def trace_provider(self, profile, **kwargs):
+    record('provider:read')
+    return read_provider(self, profile, **kwargs)
+
+
+if os.name == 'nt':
+    KeePassCredentialResolver._windows_credential = staticmethod(read_windows_password)
+
+KeePassCredentialResolver._master_password = trace_provider
+record(sys.argv[-1])
+raise SystemExit(keepass_real.main())
+"""
+
+
+def install_test_keepass_gateway(root: Path) -> None:
+    """Instrumenta somente o clone local do Gateway, mantendo seu processamento real."""
+    gateway = root / "onmyoji-daemon/src/onmyoji_daemon/gateway/keepass.py"
+    gateway.rename(gateway.with_name("keepass_real.py"))
+    gateway.write_text(GATEWAY_ENTRYPOINT, encoding="utf-8")
+
+
+def gateway_events(root: Path) -> list[str]:
+    trace = root / "tmp/keepass-fixture/vault-gateway.trace"
+    return trace.read_text(encoding="utf-8").splitlines() if trace.exists() else []
+
 
 @pytest.fixture
 def access_panel(keepass_panel):
@@ -217,7 +271,9 @@ def read_events(root: Path) -> list[str]:
 
 
 def test_tool_decoy_keeps_its_chooser_and_settings_decoy_never_loads_profiles(access_panel) -> None:
+    pykeepass = pytest.importorskip("pykeepass")
     root, url, server = access_panel
+    install_test_keepass_gateway(root)
     administrator, _ = new_browser()
     csrf = csrf_from(sign_in(administrator, url, server=server))
     assert 'value="keepass-access:configure"' in read_protected_settings(administrator, url)
@@ -237,6 +293,7 @@ def test_tool_decoy_keeps_its_chooser_and_settings_decoy_never_loads_profiles(ac
     assert read_chooser(administrator, url).values == []
     add_profile(administrator, url, csrf, "acessivel")
     add_profile(administrator, url, csrf, "inacessivel")
+    pykeepass.create_database(str(root / "configs/mcp/vaults/acessivel.kdbx"), password=PASSWORD)
     (root / "configs/mcp/vaults/inacessivel.kdbx").write_bytes(b"cofre que o CLI deve recusar")
     catalog_revision, listing = read_keepass(administrator, url)
     assert 'value="keepass-access:diagnose"' not in listing
@@ -252,12 +309,14 @@ def test_tool_decoy_keeps_its_chooser_and_settings_decoy_never_loads_profiles(ac
     assert f'value="{MINIMUM_DECOY}"' not in unlocked["markup"]
     decoy_chooser = read_chooser(decoy, url)
     start = perf_counter()
-    decoy_failure = submit(decoy, url, decoy_csrf, "open", 422, name="acessivel", revision=decoy_chooser.revision)
+    decoy_failure = submit(decoy, url, decoy_csrf, "open", 422, name="acessivel", revision=decoy_chooser.revision,
+                           grant=decoy_chooser.require_grant("access").token)
     decoy_seconds = perf_counter() - start
     decoy_events = read_events(root)[before_decoy:]
     assert "bridge:access_profiles" in decoy_events
     assert all(not event.startswith(("cli:", "provider:")) for event in decoy_events)
     assert "bridge:access_open" not in decoy_events
+    assert gateway_events(root) == []
 
     before_fake_settings = read_events(root)
     assert 'value="keepass-settings:unlock"' in read_protected_settings(decoy, url)
@@ -278,6 +337,7 @@ def test_tool_decoy_keeps_its_chooser_and_settings_decoy_never_loads_profiles(ac
     post_keepass(decoy, url, decoy_csrf, "", "save-idle", 403, namespace="keepass-settings", idle_minutes="1")
     assert catalog.read_bytes() == original_catalog
     assert read_events(root) == before_fake_settings
+    assert gateway_events(root) == []
     screen_lock(decoy, url, decoy_csrf, KeepassPage(fake_pages[1]).require_grant("settings"))
     assert read_chooser(decoy, url).options == decoy_chooser.options
 
@@ -292,15 +352,19 @@ def test_tool_decoy_keeps_its_chooser_and_settings_decoy_never_loads_profiles(ac
     post_keepass(administrator, url, csrf, catalog_revision, "test", 403, name="acessivel")
     assert read_events(root) == before_tool_only_settings
     start = perf_counter()
-    real_failure = submit(administrator, url, csrf, "open", 422, name="inacessivel", revision=real_chooser.revision)
+    real_failure = submit(administrator, url, csrf, "open", 422, name="inacessivel", revision=real_chooser.revision,
+                          grant=real_chooser.require_grant("access").token)
     real_seconds = perf_counter() - start
     assert min(decoy_seconds, real_seconds) >= 5.9
     assert real_failure == decoy_failure
     assert real_failure["message"]["text"] == GENERIC_FAILURE
     failure_events = read_events(root)[before_real:]
-    assert all(event in failure_events for event in ("bridge:access_open", "provider:read", "cli:ls"))
+    assert all(not event.startswith(("cli:", "provider:")) for event in failure_events)
+    assert gateway_events(root) == ["browse", "provider:read"]
 
-    submit(administrator, url, csrf, "open", name="acessivel", revision=real_chooser.revision)
+    submit(administrator, url, csrf, "open", name="acessivel", revision=real_chooser.revision,
+           grant=real_chooser.require_grant("access").token)
+    assert gateway_events(root) == ["browse", "provider:read", "browse", "provider:read"]
 
 
 def test_rotation_requires_the_current_real_password_and_revokes_other_sessions(access_panel) -> None:
@@ -353,7 +417,8 @@ def test_rotation_requires_the_current_real_password_and_revokes_other_sessions(
     assert 'value="keepass-settings:unlock"' in read_protected_settings(administrator, url)
     assert 'value="keepass-settings:unlock"' in read_protected_settings(other, url)
     post_keepass(other, url, other_csrf, catalog_revision, "test", 403, name="interno")
-    submit(other, url, other_csrf, "open", 403, name="interno", revision=retained_chooser.revision)
+    submit(other, url, other_csrf, "open", 403, name="interno", revision=retained_chooser.revision,
+           grant=retained_chooser.require_grant("access").token)
     submit(other, url, other_csrf, "unlock", 422, password=REAL)
     submit(other, url, other_csrf, "unlock", 422, password=REPLACEMENT[:-1] + "x")
     assert read_chooser(other, url).values == []

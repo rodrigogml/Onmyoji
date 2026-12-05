@@ -58,6 +58,7 @@ require __DIR__ . '/../src/update-guide.php';
 require __DIR__ . '/../src/cloudflare.php';
 require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
+require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/portal.php';
 
 $sections = [
@@ -108,6 +109,7 @@ if ($keepassProfile !== '') {
     $returnToSection .= '&profile=' . rawurlencode($keepassProfile);
 }
 $portalResponse = null;
+$keepassVaultInitial = null;
 $publicationSession = 'publication_results_' . $publicationNamespace;
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
 if ($isPortalRequest && $method === 'GET') {
@@ -134,6 +136,12 @@ if ($method === 'POST') {
     }
 }
 if ($method === 'POST' && $requestError === null) {
+    if (str_starts_with($action, 'keepass-vault:') && $section !== 'keepass-access') {
+        keepassVaultError('Abra a ferramenta Cofre & 2FA para continuar.', 403);
+    }
+    if (in_array($action, ['keepass-vault:browse', 'keepass-vault:reveal'], true)) {
+        keepassVaultRespond($root, substr($action, strlen('keepass-vault:')), $_POST);
+    }
     if ($keepassScope !== null && in_array($action, ['keepass-screen:lock', 'keepass-screen:activity'], true)) {
         $grantToken = $_POST['grant'] ?? null;
         $grant = keepassScreenGrant($root, $keepassScope, $grantToken);
@@ -238,8 +246,13 @@ if ($method === 'POST' && $requestError === null) {
             $success = 'Cofre desbloqueado.';
             $keepassAccessFragments = ['portal-view'];
         } elseif ($section === 'keepass-access' && $action === 'keepass-access:open') {
-            keepassAccessOpen($root, $_POST);
-            $success = 'Acesso ao cofre confirmado.';
+            $keepassVaultInitial = keepassAccessOpen($root, $_POST);
+            $success = 'Cofre aberto.';
+            $keepassAccessFragments = ['portal-view'];
+        } elseif ($section === 'keepass-access' && $action === 'keepass-vault:select') {
+            keepassVaultSelectProfile($root, $_POST);
+            $success = 'Selecione um cofre para abrir.';
+            $keepassAccessFragments = ['portal-view'];
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
             $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -258,12 +271,14 @@ if ($method === 'POST' && $requestError === null) {
     } catch (RuntimeException $error) {
         $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage()];
         if (str_starts_with($action, 'keepass-access:') || str_starts_with($action, 'keepass-settings:')
+            || str_starts_with($action, 'keepass-vault:')
             || ($section === 'keepass' && $error->getCode() === 403)) {
             if (in_array($error->getCode(), [403, 429], true)) {
                 $portalStatus = $error->getCode();
                 if ($section === 'keepass' && $portalStatus === 403) {
                     $keepassAccessFragments = ['portal-view'];
-                } elseif ($action === 'keepass-access:open') {
+                } elseif (in_array($action, ['keepass-access:open', 'keepass-vault:select'], true)
+                    && keepassUnlockState($root, 'access') === null) {
                     $keepassAccessFragments = ['portal-view'];
                 }
             }
