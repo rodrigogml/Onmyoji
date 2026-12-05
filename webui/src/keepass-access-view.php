@@ -59,8 +59,10 @@ $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofr
         <?php endif; ?>
         <?php if (!empty($catalog['profiles'])) : ?>
             <footer class="form-footer">
-                <button type="submit" class="primary-button" form="keepass-open-form"
-                        data-portal-pending="Acessando o cofre…">Abrir cofre</button>
+                <button type="submit" class="primary-button" id="keepass-open-button" form="keepass-open-form" data-portal-busy-button>
+                    <span>Abrir cofre</span>
+                    <span data-portal-busy-label role="status">Abrindo…</span>
+                </button>
             </footer>
         <?php endif; ?>
     <?php endif; ?>

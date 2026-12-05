@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from base64 import b32encode
+from datetime import datetime, timezone
 import json
 from uuid import uuid4
 
+from lxml.etree import SubElement
 import pytest
 from pykeepass import create_database
 
+from onmyoji_daemon.gateway.keepass import _execute
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials import CredentialError
 from onmyoji_daemon.mcp.credentials.profile_lock import vault_catalog_revision
@@ -69,6 +72,88 @@ def test_group_listing_filters_roots_and_paginates_metadata(prepared_vault):
     assert {node["id"] for node in listing["entries"] if node["hasTotp"]} == {str(owner.uuid)}
     serialized = json.dumps(listing, ensure_ascii=False)
     assert all(secret not in serialized for secret in ("usuario-", "senha-", "GEZDGNBV", "otp://", "Segmento/"))
+
+
+def test_search_matches_tokens_across_paths_without_exposing_fields(prepared_vault):
+    browser, revision, _, _, _, owner, second, single, *_ = prepared_vault
+    permission = {"profile": "restricted", "revision": revision}
+    both = _execute(browser, "search", permission | {"query": "pORtaL VISIVEL   équiP"})
+    assert {entry["id"] for entry in both["entries"]} == {str(owner.uuid), str(second.uuid)}
+    assert both["nextOffset"] is None
+    assert all("username" not in item and "password" not in item and "notes" not in item for item in both["entries"])
+
+    unique = browser.search("restricted", revision=revision, query="Unico\tvisível")
+    assert [entry["id"] for entry in unique["entries"]] == [str(single.uuid)]
+    for excluded in ("privado", "excluído", "usuario-teste", "senha-teste", "segmento", "inexistente portal"):
+        assert browser.search("restricted", revision=revision, query=excluded) == {"entries": [], "nextOffset": None}
+
+    first = browser.search("restricted", revision=revision, query="portal", limit=1)
+    second_page = browser.search("restricted", revision=revision, query="portal", limit=1, offset=first["nextOffset"])
+    assert first["nextOffset"] == 1 and second_page["nextOffset"] is None
+    assert first["entries"] + second_page["entries"] == both["entries"]
+    with pytest.raises(CredentialError) as empty:
+        browser.search("restricted", revision=revision, query="  \n\t")
+    assert empty.value.code == "invalid_query"
+
+
+def test_details_and_protected_custom_reveal_only_return_current_allowed_data(prepared_vault):
+    browser, revision, database, _, _, owner, _, _, denied, archived = prepared_vault
+    owner.password = "credencial-do-historico"
+    owner.save_history()
+    owner.password = "credencial-atual"
+    owner.url = "https://example.test/portal"
+    owner.notes = "Linha um\nLinha dois"
+    owner.tags = ["Equipe", "Onmyōji"]
+    owner.expiry_time = datetime(2030, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+    owner.expires = True
+    owner.set_custom_property("Informação", "visível")
+    owner.set_custom_property("Protegido", "valor-protegido", protect=True)
+    owner.set_custom_property("TOTP Seed", "seed-legada", protect=True)
+    owner.set_custom_property("TimeOtp-Secret-Base32", "seed-nativa", protect=True)
+    owner.set_custom_property("Chave auxiliar", "otpauth://totp/Outra?secret=seed-auxiliar")
+    attachment = database.add_binary(b"conteudo-privado-de-anexo")
+    owner.add_attachment(attachment, "prova.txt")
+
+    # A biblioteca interpola nomes em XPath no setter. Um KDBX padrão aceita a chave literal.
+    for name, value in [('Chave "exata"', "literal-protegido"), ('Duplicado', "primeiro"), ('Duplicado', "segundo")]:
+        element = SubElement(owner._element, "String")
+        SubElement(element, "Key").text = name
+        SubElement(element, "Value", Protected="True").text = value
+    database.save()
+
+    permission = {"profile": "restricted", "revision": revision, "entry_id": str(owner.uuid)}
+    details = _execute(browser, "details", permission)
+    assert details["uuid"] == str(owner.uuid) and details["path"] is None
+    assert details["displayPath"] == "Visível/Equipe/Portal"
+    assert details["username"] == "usuario-teste" and details["hasPassword"] is True and details["hasTotp"] is True
+    assert details["url"] == "https://example.test/portal" and details["notes"] == "Linha um\nLinha dois"
+    assert details["tags"] == ["Equipe", "Onmyōji"]
+    assert details["expiresAt"] == "2030-02-03T04:05:06Z"
+    assert all(details[field].endswith("Z") for field in ("createdAt", "modifiedAt", "accessedAt"))
+    assert details["attachments"] == [{"name": "prova.txt"}]
+    assert details["customFields"] == [
+        {"name": "Informação", "protected": False, "value": "visível"},
+        {"name": "Protegido", "protected": True},
+        {"name": 'Chave "exata"', "protected": True},
+    ]
+    serialized = json.dumps(details, ensure_ascii=False)
+    assert all(secret not in serialized for secret in ("credencial-", "conteudo-privado", "valor-protegido", "literal-protegido", "seed-", "GEZDGNBV"))
+
+    custom = permission | {"field": "custom"}
+    assert _execute(browser, "reveal", custom | {"key": "Protegido"}) == {"value": "valor-protegido"}
+    assert _execute(browser, "reveal", custom | {"key": 'Chave "exata"'}) == {"value": "literal-protegido"}
+    for reserved in ("Password", "otp", "TOTP Seed", "TimeOtp-Secret-Base32"):
+        with pytest.raises(CredentialError) as forbidden:
+            _execute(browser, "reveal", custom | {"key": reserved})
+        assert forbidden.value.code == "invalid_field"
+    for unavailable in ("Informação", "Duplicado", "Chave auxiliar", "Ausente"):
+        with pytest.raises(CredentialError) as missing:
+            _execute(browser, "reveal", custom | {"key": unavailable})
+        assert missing.value.code == "secret_not_found"
+    for unavailable in (denied.uuid, archived.uuid, uuid4()):
+        with pytest.raises(CredentialError) as no_entry:
+            _execute(browser, "details", permission | {"entry_id": str(unavailable)})
+        assert no_entry.value.code == "entry_not_found"
 
 
 def test_vault_reveals_only_the_selected_field_of_an_authorized_uuid(prepared_vault, monkeypatch):

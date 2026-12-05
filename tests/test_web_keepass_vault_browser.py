@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from tests.test_web_keepass_http import SETTINGS_PASSWORD, keepass_panel
-from tests.test_web_keepass_vault_http import ENTRY_PASSWORD, PROFILE, TOTP_SEED, USERNAME, vault_panel
+from tests.test_web_keepass_vault_http import CUSTOM_VALUE, ENTRY_PASSWORD, LEGACY_TOTP_SEED, PROFILE, TOTP_SEED, USERNAME, vault_panel
 from tests.web_admin_http import new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -22,23 +22,54 @@ VAULT_SCENARIO = r"""
     const action = (name, id) => vault + ' [data-vault-action="' + name + '"]' +
         (id ? '[data-vault-id="' + id + '"]' : '');
     const body = form => 'button[type="submit"][form="' + form.slice(1) + '"]';
-    const code = vault + ' [data-vault-totp]';
+    const status = vault + ' [data-vault-status]';
+    const entries = vault + ' [data-vault-entries]';
+    const search = vault + ' form[data-vault-search] input[name="query"]';
+    const details = vault + ' dialog[data-vault-detail]';
+    const detailStatus = details + ' [data-vault-detail-status]';
+    const title = details + ' [data-vault-entry-title]';
+    const password = details + ' [data-vault-password]';
+    const code = details + ' [data-vault-totp]';
     const assertNoSecret = async () => {
-        if (await evaluate('(' + node(vault) + '.outerHTML.includes(' + JSON.stringify(FIXTURE.password) + ') || '
-            + node(vault) + '.outerHTML.includes(' + JSON.stringify(FIXTURE.seed) + '))')) {
-            throw new Error('A senha da entrada ou a semente TOTP apareceu no DOM.');
+        const secrets = [FIXTURE.password, FIXTURE.custom, FIXTURE.seed, FIXTURE.legacySeed];
+        if (await evaluate(JSON.stringify(secrets) + '.some(value => ' + node(vault) + '.outerHTML.includes(value))')) {
+            throw new Error('Um valor protegido apareceu no DOM sem revelação.');
         }
     };
     const assertCopied = (expected, message) => waitFor('window.fixtureClipboard === ' + JSON.stringify(expected), message);
+    const assertIconButton = async selector => {
+        if (!await evaluate(`(() => {
+            const button = ${node(selector)};
+            return Boolean(button?.querySelector('svg') && button.getAttribute('aria-label')?.trim()
+                && [...button.childNodes].every(child => child.nodeType !== Node.TEXT_NODE || !child.textContent.trim()));
+        })()`)) throw new Error('O atalho precisa de ícone e nome acessível: ' + selector);
+    };
 
     await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=keepass-access'});
     await waitFor(visible(unlock) + ' && Boolean(' + node('[data-portal-section-loading]') + ')',
         'A ferramenta não pediu senha.');
-    await evaluate('(() => { Object.defineProperty(navigator, "clipboard", {value: {' +
-        'writeText: async value => { window.fixtureClipboard = value; },' +
-        'write: async items => { window.fixtureClipboard = await (await items[0].getType("text/plain")).text(); }' +
-        '}}); })()');
+    await evaluate(`(() => {
+        Object.defineProperty(navigator, 'clipboard', {value: {
+            writeText: async value => { window.fixtureClipboard = value; },
+            write: async items => { window.fixtureClipboard = await (await items[0].getType('text/plain')).text(); },
+        }});
+        window.fixtureTotpReplies = 0;
+        const realFetch = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+            const action = options?.body?.get?.('action');
+            if (action === 'keepass-vault:details') await new Promise(resolve => setTimeout(resolve, 550));
+            const response = await realFetch(url, options);
+            if (!response.ok || action !== 'keepass-vault:reveal' || options.body.get('field') !== 'totp') return response;
+            const reply = await response.json();
+            // A validade real já é testada por HTTP. O navegador usa uma janela estável para testar o temporizador.
+            const expired = ++window.fixtureTotpReplies === 1;
+            if (expired) reply.data.value = 'código vencido de teste';
+            reply.serverTime = reply.data.expiresAt - (expired ? 0 : 30);
+            reply.serverTimeMs = reply.serverTime * 1000;
+            return new Response(JSON.stringify(reply), {status: response.status, headers: response.headers});
+        };
+    })()`);
     await evaluate(node(unlock + ' [data-portal-secret="password"]') + '.value = ' + JSON.stringify(FIXTURE.unlock));
     await click(body(unlock));
     await waitFor(visible(picker), 'O desbloqueio não mostrou o seletor.');
@@ -55,33 +86,120 @@ VAULT_SCENARIO = r"""
     }
     await click(action('tree', FIXTURE.allowed));
     await waitFor(visible(action('entry', FIXTURE.first)), 'A entrada não apareceu na pasta.');
+    for (const selector of [action('copy-group'), action('copy-path', FIXTURE.first), action('row-copy-username', FIXTURE.first),
+        action('row-copy-password', FIXTURE.first), action('row-copy-totp', FIXTURE.first), action('entry', FIXTURE.first)]) {
+        await assertIconButton(selector);
+    }
+    if (!await evaluate(node(action('copy-group')) + '.closest("[data-vault-breadcrumb]") !== null')) {
+        throw new Error('Copiar o caminho da pasta deve ficar junto ao caminho exibido.');
+    }
+    if (!await evaluate(node(action('copy-path', FIXTURE.first)) + '.parentElement.textContent.includes("Equipe/Serviços/Principal")')) {
+        throw new Error('Copiar o caminho da entrada deve ficar junto ao caminho exibido.');
+    }
     await click(action('copy-group'));
     await assertCopied('Equipe/Serviços', 'O botão da pasta não enviou o caminho ao clipboard.');
     await click(action('copy-path', FIXTURE.first));
     await assertCopied('Equipe/Serviços/Principal', 'O caminho de exibição ambíguo não foi copiado.');
-    await click(action('entry', FIXTURE.first));
-    await waitFor(node(vault + ' [data-vault-username]') + '.textContent === ' + JSON.stringify(FIXTURE.username),
-        'Selecionar a entrada não mostrou o usuário.');
-    await click(action('copy-username'));
-    await assertCopied(FIXTURE.username, 'O usuário não foi enviado ao clipboard.');
-    await evaluate(node(action('copy-password')) + '.focus()');
-    await click(action('copy-password'));
-    await assertCopied(FIXTURE.password, 'A senha não foi enviada ao clipboard.');
-    if (await evaluate('document.activeElement !== ' + node(action('copy-password')))) {
-        throw new Error('Copiar a senha removeu o foco do botão.');
+    await click(action('row-copy-username', FIXTURE.first));
+    await assertCopied(FIXTURE.username, 'O atalho da linha não copiou o usuário.');
+    const copyPassword = action('row-copy-password', FIXTURE.first);
+    await evaluate(node(copyPassword) + '.focus()');
+    await click(copyPassword);
+    await assertCopied(FIXTURE.password, 'O atalho da linha não copiou a senha.');
+    if (await evaluate('document.activeElement !== ' + node(copyPassword))) {
+        throw new Error('Copiar pela linha removeu o foco do botão.');
     }
+    await evaluate('window.fixtureClipboard = ""');
+    await click(action('row-copy-totp', FIXTURE.first));
+    await waitFor('/^[0-9]{8}$/.test(window.fixtureClipboard)', 'O atalho da linha não copiou o TOTP.');
+    if (await evaluate('window.fixtureTotpReplies') !== 2) {
+        throw new Error('A cópia não substituiu a primeira resposta TOTP vencida por uma segunda resposta.');
+    }
+    if (await evaluate(node(details) + '.open')) throw new Error('Os atalhos da linha abriram os detalhes.');
     await assertNoSecret();
 
-    await click(action('show-totp'));
+    const rowEye = action('entry', FIXTURE.first);
+    const readLayout = () => evaluate(`(() => {
+        const panel = ${node(vault)}.getBoundingClientRect();
+        const list = ${node(entries)}.getBoundingClientRect();
+        const modal = ${node(details)};
+        return {panelHeight: panel.height, listWidth: list.width, listTop: list.top,
+            modalPosition: getComputedStyle(modal).position, modalHeight: modal.getBoundingClientRect().height,
+            innerWidth, scrollY};
+    })()`);
+    const beforeDetails = await readLayout();
+    await evaluate(node(rowEye) + '.focus()');
+    await click(rowEye);
+    await waitFor(visible(detailStatus) + ' && ' + node(detailStatus) + '?.textContent.includes("Carregando")'
+        + ' && ' + node(details + ' [data-vault-detail-body]') + '?.getAttribute("aria-busy") === "true"',
+        'O carregamento dos detalhes não apareceu dentro do modal.');
+    await waitFor(visible(details) + ' && ' + node(details + ' [data-vault-username]') + '?.textContent === '
+        + JSON.stringify(FIXTURE.username), 'Os detalhes da entrada não apareceram no modal.');
+    if (!await evaluate(node(details + ' table') + ' !== null && document.activeElement === ' + node(title))) {
+        throw new Error('Os detalhes devem usar tabela e focar seu título.');
+    }
+    const afterDetails = await readLayout();
+    if (['panelHeight', 'listTop', 'listWidth'].some(key => Math.abs(afterDetails[key] - beforeDetails[key]) > 1)) {
+        throw new Error('Abrir detalhes moveu o conteúdo da página: ' + JSON.stringify({beforeDetails, afterDetails}));
+    }
+    if (!await evaluate(`/^•+$/.test(${node(password)}?.textContent) && /^•+$/.test(${node(code)}?.textContent)`)) {
+        throw new Error('Os detalhes não exibiram senha e TOTP mascarados.');
+    }
+    await assertNoSecret();
+    await click(action('toggle-password'));
+    await waitFor(node(password) + '?.textContent === ' + JSON.stringify(FIXTURE.password), 'A senha não foi revelada pelo olho.');
+    await click(action('toggle-password'));
+    await waitFor(node(password) + '?.textContent !== ' + JSON.stringify(FIXTURE.password), 'A senha não foi escondida novamente.');
+    await assertNoSecret();
+    const custom = details + ' [data-vault-field="custom"]';
+    await click(action('toggle-custom'));
+    await waitFor(node(custom) + '?.textContent.includes(' + JSON.stringify(FIXTURE.custom) + ')',
+        'O campo personalizado protegido não foi revelado.');
+    await click(action('toggle-custom'));
+    await assertNoSecret();
+
+    await click(action('toggle-totp'));
     await waitFor(visible(code) + ' && /^[0-9]{8}$/.test(' + node(code) + '.textContent)',
         'A ação explícita não mostrou o código TOTP.');
     await evaluate('window.fixtureClipboard = ""');
     await click(action('copy-totp'));
     await waitFor('/^[0-9]{8}$/.test(window.fixtureClipboard)', 'O código TOTP não foi enviado ao clipboard.');
     await evaluate('window.fixtureNow = Date.now.bind(Date); Date.now = () => window.fixtureNow() + 60_000; true');
-    await waitFor(node(code) + '.hidden && ' + node(code) + '.textContent === ""',
+    await waitFor('!/^[0-9]{8}$/.test(' + node(code) + '?.textContent)',
         'O código expirado permaneceu no DOM.');
     await assertNoSecret();
+    await click(action('toggle-password'));
+    await waitFor(node(password) + '?.textContent === ' + JSON.stringify(FIXTURE.password), 'A senha não foi exibida novamente.');
+    await click(action('close-entry'));
+    await waitFor('!' + visible(details) + ' && document.activeElement === ' + node(rowEye),
+        'Fechar detalhes não devolveu o foco ao atalho da entrada.');
+    await assertNoSecret();
+
+    const entriesTop = await evaluate(node(entries) + '.getBoundingClientRect().top');
+    await evaluate(`(() => {
+        const fetchNow = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (options?.body?.get?.('action') !== 'keepass-vault:search') return fetchNow(url, options);
+            window.fixtureSearchStarted = true;
+            return new Promise(resolve => setTimeout(resolve, 700)).then(() => fetchNow(url, options));
+        };
+        const input = ${node(search)};
+        input.value = '100 SERVICOS';
+        input.form.requestSubmit();
+    })()`);
+    await waitFor('window.fixtureSearchStarted && ' + visible(status) + ' && ' + node(status) + '?.textContent.trim()',
+        'A busca não mostrou seu carregamento no painel.');
+    if (!await evaluate(node(status) + '.closest("[data-vault-results]") !== null && '
+        + node(entries) + '.getAttribute("aria-busy") === "true"')) {
+        throw new Error('O carregamento precisa ficar dentro do conteúdo do cofre.');
+    }
+    if (Math.abs(await evaluate(node(entries) + '.getBoundingClientRect().top') - entriesTop) > 1) {
+        throw new Error('O carregamento deslocou a listagem.');
+    }
+    await waitFor(node(entries) + '?.textContent.includes("Entrada 100") && !' + visible(action('entry', FIXTURE.first)),
+        'A busca não encontrou a entrada de outra pasta pelo título e caminho.');
+    await click(action('clear-search'));
+    await waitFor(visible(action('entry', FIXTURE.first)), 'Limpar a busca não retornou à pasta.');
 
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 740, deviceScaleFactor: 1, mobile: true});
     await waitFor('innerWidth === 320', 'O Chromium não aplicou a largura móvel.');
@@ -89,14 +207,26 @@ VAULT_SCENARIO = r"""
         + ' || document.documentElement.scrollWidth > innerWidth + 1')) {
         throw new Error('A árvore ou os controles excederam a largura do celular.');
     }
+    await click(rowEye);
+    await waitFor(visible(details) + ' && /^•+$/.test(' + node(password) + '?.textContent)',
+        'O modal móvel não exibiu a senha mascarada.');
+    if (!await evaluate(`(() => {
+        const box = ${node(details)}.getBoundingClientRect();
+        const mask = document.createRange();
+        mask.selectNodeContents(${node(password)});
+        return box.left >= -1 && box.right <= innerWidth + 1 && mask.getClientRects().length === 1;
+    })()`)) throw new Error('O modal excedeu a largura móvel ou quebrou a máscara da senha.');
+    await click(action('close-entry'));
+    await assertNoSecret();
     await click(action('tree', FIXTURE.paginated));
-    await waitFor(visible(action('more')) + ' && ' + node(vault + ' [data-vault-detail]') + '.hidden',
+    await waitFor(visible(action('more')) + ' && !' + visible(details),
         'Abrir outra pasta deixou os detalhes da entrada anterior.');
     await evaluate(node(action('more')) + '.focus()');
     await click(action('more'));
-    await waitFor('!' + visible(action('more')) + ' && document.activeElement.textContent === "Entrada 100"',
+    await waitFor('!' + visible(action('more')) + ' && ' + node(entries) + '?.textContent.includes("Entrada 100")'
+        + ' && document.activeElement.getAttribute("aria-label")?.includes("Entrada 100")',
         'A paginação não anexou e focou a última entrada.');
-    await click(vault + ' form button[type="submit"]');
+    await click(vault + ' form[data-portal-form] button[type="submit"]');
     await waitFor(visible(picker) + ' && !' + visible(vault), 'Trocar cofre não voltou ao seletor.');
     if (await evaluate(node(portal) + '.dataset.keepassGrant') !== grant) {
         throw new Error('Trocar cofre encerrou indevidamente a sessão da ferramenta.');
@@ -111,5 +241,6 @@ def test_keepass_vault_in_chromium(tmp_path: Path, vault_panel) -> None:
     browser, cookies = new_browser()
     sign_in(browser, url)
     fixture = dict(parent=vault.parent, allowed=vault.allowed, first=vault.first, paginated=vault.paginated,
-                   profile=PROFILE, unlock=SETTINGS_PASSWORD, username=USERNAME, password=ENTRY_PASSWORD, seed=TOTP_SEED)
+                   profile=PROFILE, unlock=SETTINGS_PASSWORD, username=USERNAME, password=ENTRY_PASSWORD,
+                   custom=CUSTOM_VALUE, seed=TOTP_SEED, legacySeed=LEGACY_TOTP_SEED)
     run_browser_check(tmp_path, url, cookies, f"const FIXTURE = {json.dumps(fixture)};\n" + VAULT_SCENARIO)

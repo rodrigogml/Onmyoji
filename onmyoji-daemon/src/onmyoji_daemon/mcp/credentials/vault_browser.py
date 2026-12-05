@@ -5,11 +5,13 @@ from base64 import b32decode, b32encode, b64decode
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from hmac import digest
 from pathlib import Path
 import re
 import time
 from typing import Iterator
+from unicodedata import combining, normalize
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
@@ -28,6 +30,10 @@ _ALGORITHMS = {"SHA1": "sha1", "SHA256": "sha256", "SHA512": "sha512"}
 _STEAM_ALPHABET = "23456789BCDFGHJKMNPQRTVWXY"
 _ACCESS_TIMEOUT = 2
 _MAX_PAGE_SIZE = 100
+_MAX_QUERY_BYTES = 1024
+_MAX_CUSTOM_NAME_BYTES = 1024
+_STANDARD_FIELDS = {"title", "username", "password", "url", "tags", "iconid", "times", "history", "notes", "otp"}
+_OTP_PREFIXES = ("timeotp", "hmacotp", "totp", "hotp", "otpseed", "otpsecret", "otpauth", "keetraytotp", "keeotp")
 
 
 def _read_id(value: str) -> UUID:
@@ -47,12 +53,25 @@ def _canonical_segment(name: str) -> bool:
                 and "/" not in name and "\\" not in name and all(ord(char) >= 32 and ord(char) != 127 for char in name))
 
 
+def _search_text(value: str) -> str:
+    return "".join(char for char in normalize("NFKD", value).casefold() if not combining(char))
+
+
+def _validate_page(offset: int, limit: int) -> None:
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= _MAX_PAGE_SIZE:
+        raise CredentialError("invalid_page", "Paginação KeePass inválida.")
+
+
 @dataclass(repr=False)
 class _EntryNode:
     entry: Entry
     name: str
     parts: tuple[str, ...]
     canonical: bool
+
+    @property
+    def display_path(self) -> str:
+        return "/".join((*[part or "Grupo sem nome" for part in self.parts[:-1]], self.name or "Entrada sem título"))
 
 
 @dataclass(repr=False)
@@ -142,10 +161,72 @@ class _VaultIndex:
         return {
             "id": str(node.entry.uuid), "name": node.name or "Entrada sem título",
             "path": self._path(node.parts, canonical=node.canonical, is_entry=True),
-            "displayPath": "/".join((*[part or "Grupo sem nome" for part in node.parts[:-1]], node.name or "Entrada sem título")),
+            "displayPath": node.display_path,
             "hasUsername": bool(node.entry.username), "hasPassword": bool(node.entry.password),
             "hasTotp": totp is not None,
         }
+
+
+@dataclass(frozen=True, repr=False)
+class _CustomField:
+    name: str
+    protected: bool
+    value: str
+
+    def description(self) -> dict:
+        result = {"name": self.name, "protected": self.protected}
+        if not self.protected:
+            result["value"] = self.value
+        return result
+
+
+def _valid_custom_name(name: object) -> bool:
+    if not isinstance(name, str) or not name.strip():
+        return False
+    try:
+        size = len(name.encode("utf-8"))
+    except UnicodeError:
+        return False
+    if size > _MAX_CUSTOM_NAME_BYTES or any(ord(char) < 32 or ord(char) == 127 for char in name):
+        return False
+    identifier = "".join(char for char in normalize("NFKC", name).casefold() if char.isalnum())
+    return identifier not in _STANDARD_FIELDS and not identifier.startswith(_OTP_PREFIXES)
+
+
+def _custom_fields(entry: Entry) -> list[_CustomField]:
+    """Lê os atributos por nome literal, sem interpolá-los em expressões XPath."""
+    fields = []
+    seen = Counter()
+    for item in entry._element.findall("String"):
+        names = item.findall("Key")
+        if len(names) != 1:
+            continue
+        name = names[0].text
+        if not _valid_custom_name(name):
+            continue
+        seen[name] += 1
+        values = item.findall("Value")
+        if len(values) != 1:
+            continue
+        value = values[0]
+        text = value.text or ""
+        if "otpauth://" in text.casefold():
+            continue
+        protected = any(value.get(flag, "").casefold() not in {"", "false", "0"} for flag in ("Protected", "ProtectInMemory"))
+        fields.append(_CustomField(name, protected, text))
+    return [item for item in fields if seen[item.name] == 1]
+
+
+def _entry_timestamp(entry: Entry, field_name: str) -> str | None:
+    try:
+        instant = getattr(entry, field_name)
+    except (AttributeError, ValueError, OverflowError):
+        return None
+    if not isinstance(instant, datetime):
+        return None
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    return instant.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, repr=False)
@@ -304,8 +385,7 @@ class VaultBrowser:
         semente TOTP ficam fora dos metadados. Um UUID inacessível é tratado
         como ausente, com código ``group_not_found``.
         """
-        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= _MAX_PAGE_SIZE:
-            raise CredentialError("invalid_page", "Paginação KeePass inválida.")
+        _validate_page(offset, limit)
         selected = _read_id(group_id) if group_id is not None else None
         with self._index(profile_name, revision) as (index, _):
             group = index.root if selected is None else index.groups.get(selected)
@@ -328,21 +408,73 @@ class VaultBrowser:
                 "nextOffset": end if end < len(groups) + len(entries) else None,
             }
 
-    def reveal(self, profile_name: str, *, revision: str, entry_id: str, field: str) -> dict:
-        """Lê apenas o usuário, a senha ou o código TOTP vigente de um UUID permitido.
+    def search(self, profile_name: str, *, revision: str, query: str, offset: int = 0, limit: int = _MAX_PAGE_SIZE) -> dict:
+        """Busca os termos no caminho das entradas autorizadas e retorna metadados."""
+        _validate_page(offset, limit)
+        if not isinstance(query, str) or len(query.encode("utf-8", errors="surrogatepass")) > _MAX_QUERY_BYTES:
+            raise CredentialError("invalid_query", "Busca KeePass inválida.")
+        terms = _search_text(query).split()
+        if not terms:
+            raise CredentialError("invalid_query", "Informe um termo de busca KeePass.")
+        with self._index(profile_name, revision) as (index, _):
+            matches = []
+            for node in index.entries.values():
+                path = _search_text(node.display_path)
+                if all(term in path for term in terms):
+                    matches.append((path, node.entry.uuid, node))
+            matches.sort(key=lambda match: (match[0], match[1]))
+            end = offset + limit
+            return {"entries": [index.entry_view(node) for _, _, node in matches[offset:end]],
+                    "nextOffset": end if end < len(matches) else None}
+
+    def _require_entry(self, index: _VaultIndex, profile: dict, selected: UUID) -> _EntryNode:
+        node = index.entries.get(selected)
+        if node is None:
+            raise CredentialError("entry_not_found", "Entrada KeePass indisponível neste perfil.")
+        if node.canonical:
+            self.resolver._require_allowed_entry(profile, "/".join(node.parts), literal=True)
+        return node
+
+    def details(self, profile_name: str, *, revision: str, entry_id: str) -> dict:
+        """Descreve apenas a versão atual, sem senha, TOTP ou conteúdo de anexos."""
+        selected = _read_id(entry_id)
+        with self._index(profile_name, revision) as (index, profile):
+            node = self._require_entry(index, profile, selected)
+            entry = node.entry
+            metadata = index.entry_view(node)
+            expires = entry._element.findtext("Times/Expires", "").casefold() in {"true", "1"}
+            auto_type_enabled = entry._element.findtext("AutoType/Enabled", "").casefold() in {"true", "1"}
+            return {
+                "name": metadata["name"], "path": metadata["path"], "displayPath": metadata["displayPath"],
+                "uuid": metadata["id"], "username": entry.username or "", "url": entry.url or "", "notes": entry.notes or "",
+                "tags": [tag for tag in entry.tags if tag], "hasPassword": metadata["hasPassword"], "hasTotp": metadata["hasTotp"],
+                "createdAt": _entry_timestamp(entry, "ctime"), "modifiedAt": _entry_timestamp(entry, "mtime"),
+                "accessedAt": _entry_timestamp(entry, "atime"),
+                "expiresAt": _entry_timestamp(entry, "expiry_time") if expires else None,
+                "customFields": [item.description() for item in _custom_fields(entry)],
+                "attachments": [{"name": item.filename} for item in entry.attachments if item.filename],
+                "autoType": {"enabled": auto_type_enabled, "sequence": entry.autotype_sequence or ""},
+            }
+
+    def reveal(self, profile_name: str, *, revision: str, entry_id: str, field: str, key: str | None = None) -> dict:
+        """Lê apenas um campo ou o código TOTP vigente de um UUID permitido.
 
         Entradas ausentes ou inacessíveis lançam ``entry_not_found``. Campos
         vazios lançam ``secret_not_found`` e TOTP inválido, ``invalid_totp``.
+        ``custom`` exige o nome exato de um atributo protegido elegível.
         """
-        if not isinstance(field, str) or field not in {"username", "password", "totp"}:
+        if not isinstance(field, str) or field not in {"username", "password", "totp", "custom"}:
+            raise CredentialError("invalid_field", "Campo KeePass indisponível para leitura.")
+        if (field == "custom" and not _valid_custom_name(key)) or (field != "custom" and key is not None):
             raise CredentialError("invalid_field", "Campo KeePass indisponível para leitura.")
         selected = _read_id(entry_id)
         with self._index(profile_name, revision) as (index, profile):
-            node = index.entries.get(selected)
-            if node is None:
-                raise CredentialError("entry_not_found", "Entrada KeePass indisponível neste perfil.")
-            if node.canonical:
-                self.resolver._require_allowed_entry(profile, "/".join(node.parts), literal=True)
+            node = self._require_entry(index, profile, selected)
+            if field == "custom":
+                value = next((item.value for item in _custom_fields(node.entry) if item.name == key and item.protected), "")
+                if not value:
+                    raise CredentialError("secret_not_found", "A entrada KeePass não contém o campo solicitado.")
+                return {"value": value}
             if field == "totp":
                 configured, parameters = _entry_totp(node.entry)
                 if not configured:

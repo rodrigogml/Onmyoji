@@ -14,11 +14,22 @@ from ..mcp.credentials.vault_browser import VaultBrowser
 
 
 def _execute(browser: VaultBrowser, action: str, request: dict[str, Any]) -> dict:
-    if action == "browse" and set(request) <= {"profile", "revision", "group_id", "offset"}:
-        return browser.list_group(request.get("profile"), revision=request.get("revision"),
+    keys = request.keys()
+    scope = {"profile", "revision"}
+    if action == "browse" and scope <= keys <= scope | {"group_id", "offset"}:
+        return browser.list_group(request["profile"], revision=request["revision"],
                                   group_id=request.get("group_id"), offset=request.get("offset", 0))
-    if action == "reveal" and set(request) == {"profile", "revision", "entry_id", "field"}:
-        return browser.reveal(request["profile"], revision=request["revision"], entry_id=request["entry_id"], field=request["field"])
+    if action == "search" and scope | {"query"} <= keys <= scope | {"query", "offset"}:
+        return browser.search(request["profile"], revision=request["revision"], query=request["query"], offset=request.get("offset", 0))
+    if action == "details" and keys == scope | {"entry_id"}:
+        return browser.details(request["profile"], revision=request["revision"], entry_id=request["entry_id"])
+    if action == "reveal":
+        expected = scope | {"entry_id", "field"}
+        if request.get("field") == "custom":
+            expected.add("key")
+        if keys == expected:
+            return browser.reveal(request["profile"], revision=request["revision"], entry_id=request["entry_id"],
+                                  field=request["field"], key=request.get("key"))
     raise CredentialError("invalid_request", "Operação de cofre inválida.")
 
 
@@ -26,7 +37,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", required=True, type=Path)
     parser.add_argument("--port", required=True, type=int)
-    parser.add_argument("action", choices=("browse", "reveal"))
+    parser.add_argument("action", choices=("browse", "search", "details", "reveal"))
     arguments = parser.parse_args()
     if not 1 <= arguments.port <= 65535:
         return 2

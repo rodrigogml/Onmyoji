@@ -1,11 +1,15 @@
+:root:has(#keepass-vault) {
+    scrollbar-gutter: stable;
+}
+
 .keepass-vault-panel {
+    --vault-inset: clamp(0.9rem, 1.65vw, 1.65rem);
     grid-column: 1 / -1;
     min-inline-size: 0;
     container-type: inline-size;
 }
 
 .keepass-vault-body {
-    --vault-inset: clamp(0.9rem, 1.65vw, 1.65rem);
     padding: var(--vault-inset);
 }
 
@@ -15,17 +19,57 @@
     overflow-wrap: anywhere;
 }
 
-.keepass-vault-body :is(.keepass-vault-feedback, .keepass-vault-empty, .keepass-vault-error) {
+.keepass-vault-panel :is(.keepass-vault-empty, .keepass-vault-error) {
     margin: 0 0 0.8rem;
     color: var(--muted);
 }
 
-.keepass-vault-body .keepass-vault-feedback:empty {
-    margin: 0;
+.keepass-vault-panel .keepass-vault-error {
+    color: var(--danger-text);
 }
 
-.keepass-vault-body .keepass-vault-error {
-    color: var(--danger-text);
+.keepass-vault-toolbar {
+    display: grid;
+    gap: 0.85rem;
+    min-inline-size: 0;
+    margin-block-end: 1rem;
+    padding-block-end: 0.9rem;
+    border-block-end: 1px solid var(--border);
+}
+
+.keepass-vault-search {
+    display: grid;
+    gap: 0.35rem;
+    inline-size: min(100%, 36rem);
+    color: var(--text);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.keepass-vault-search-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding-inline-end: 0.3rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--button-radius);
+    background: var(--field);
+}
+
+.keepass-vault-search-controls:focus-within {
+    border-color: var(--gold);
+}
+
+.keepass-vault-search-controls input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 2.65rem;
+    padding: 0.45rem 0.7rem;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: var(--text);
+    font-weight: 400;
 }
 
 .keepass-vault-layout {
@@ -35,7 +79,28 @@
 }
 
 .keepass-vault-layout[hidden],
-.keepass-vault-body [hidden] {
+.keepass-vault-panel [hidden] {
+    display: none;
+}
+
+.keepass-vault-results,
+.keepass-vault-detail-content {
+    position: relative;
+    min-block-size: 7rem;
+}
+
+.keepass-vault-panel .keepass-vault-progress {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    justify-content: center;
+    margin: 0;
+    padding: 0.7rem;
+    border-radius: var(--button-radius);
+    background: color-mix(in srgb, var(--surface) 93%, transparent);
+}
+
+.keepass-vault-panel .keepass-vault-progress:empty {
     display: none;
 }
 
@@ -66,9 +131,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem 0.5rem;
-    margin-block-end: 1.1rem;
-    padding-block-end: 0.65rem;
-    border-block-end: 1px solid var(--border);
 }
 
 .keepass-vault-crumbs li {
@@ -83,6 +145,51 @@
 .keepass-vault-crumbs li + li::before {
     color: var(--muted);
     content: '/';
+}
+
+.keepass-vault-icon {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    inline-size: 1.9rem;
+    min-inline-size: 1.9rem;
+    block-size: 1.9rem;
+    min-block-size: 1.9rem;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.4rem;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.keepass-vault-icon svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+}
+
+.keepass-vault-icon:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) {
+    border-color: var(--gold);
+    background: var(--surface-hover);
+    color: var(--gold);
+}
+
+.keepass-vault-icon:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.keepass-vault-value-inline {
+    display: inline-flex;
+    align-items: center;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    gap: 0.3rem;
+    overflow-wrap: anywhere;
+}
+
+.keepass-vault-value-inline > :is(span, code) {
+    min-inline-size: 0;
 }
 
 .keepass-vault-body .keepass-vault-link {
@@ -129,12 +236,29 @@
     min-inline-size: 0;
 }
 
-.keepass-vault-table :is(th, td) {
+.keepass-vault-group .keepass-vault-table :is(th, td) {
     padding-inline: 0.55rem;
+}
+
+.keepass-vault-table tr > :first-child {
+    text-align: start;
 }
 
 .keepass-vault-table td:last-child {
     text-align: end;
+}
+
+.keepass-vault-row-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.28rem;
+}
+
+.keepass-vault-entry-path {
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 400;
 }
 
 .keepass-vault-actions {
@@ -148,51 +272,56 @@
     margin-block-start: 0.85rem;
 }
 
-.keepass-vault-detail {
-    margin-block-start: 1.15rem;
-    padding: 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: var(--button-radius);
-    background: var(--field);
+dialog.keepass-vault-dialog[data-portal-dialog] {
+    width: min(48rem, calc(100% - 2rem));
 }
 
-.keepass-vault-detail dl {
-    display: grid;
-    gap: 0.65rem;
-    margin: 0 0 0.9rem;
+.keepass-vault-detail-content {
+    padding: 0.35rem var(--vault-inset) 0.85rem;
 }
 
-.keepass-vault-detail dl > div {
-    display: grid;
-    grid-template-columns: minmax(5rem, 8rem) minmax(0, 1fr);
-    gap: 0.4rem 0.85rem;
-    align-items: baseline;
+.keepass-vault-detail-table {
+    inline-size: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    text-align: start;
 }
 
-.keepass-vault-detail dt {
-    color: var(--muted);
-}
-
-.keepass-vault-detail dd {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem 0.75rem;
-    align-items: center;
-    min-inline-size: 0;
-    margin: 0;
+.keepass-vault-detail-table :is(th, td) {
+    padding: 0.5rem 0.35rem;
+    border-block-end: 1px solid var(--border);
+    text-align: start;
+    vertical-align: top;
     overflow-wrap: anywhere;
 }
 
-.keepass-vault-detail code {
-    color: var(--text);
-    font-size: 1.15rem;
+.keepass-vault-detail-table :is(thead th, th[scope="row"]) {
+    color: var(--muted);
+    font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: 0.12em;
 }
 
-.keepass-vault-detail [data-vault-totp-time] {
+.keepass-vault-detail-table thead th:first-child {
+    width: 28%;
+}
+
+.keepass-vault-detail-table .keepass-vault-value-inline {
+    white-space: pre-wrap;
+}
+
+.keepass-vault-detail-table code {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.keepass-vault-dialog [data-vault-totp-time] {
+    display: block;
     color: var(--muted);
     font-size: 0.85rem;
+}
+
+.keepass-vault-dialog [data-vault-totp-time]:empty {
+    display: none;
 }
 
 .keepass-vault-panel > .form-footer {
@@ -200,7 +329,7 @@
 }
 
 @container (max-width: 39rem) {
-    .keepass-vault-layout, .keepass-vault-detail dl > div {
+    .keepass-vault-layout {
         grid-template-columns: minmax(0, 1fr);
     }
 
@@ -212,7 +341,14 @@
 }
 
 @container (max-width: 22rem) {
-    .keepass-vault-table .primary-button {
-        padding-inline: 0.5rem;
+    .keepass-vault-row-actions {
+        display: inline-grid;
+        grid-template-columns: repeat(2, max-content);
+    }
+}
+
+@media (max-width: 30rem) {
+    .keepass-vault-detail-table thead th:first-child {
+        width: 5.2rem;
     }
 }

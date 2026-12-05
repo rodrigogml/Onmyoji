@@ -11,20 +11,47 @@ function keepassVaultUuid(mixed $value): bool
 
 function keepassVaultArguments(string $action, array $form): array
 {
-    if ($action === 'browse') {
-        $group = $form['group_id'] ?? '';
+    if ($action === 'browse' || $action === 'search') {
         $offset = $form['offset'] ?? '0';
-        if (($group !== '' && !keepassVaultUuid($group)) || !is_string($offset) || preg_match('/\A[0-9]{1,9}\z/', $offset) !== 1) {
+        if (!is_string($offset) || preg_match('/\A[0-9]{1,9}\z/', $offset) !== 1) {
+            throw new RuntimeException('Página inválida.', 400);
+        }
+        if ($action === 'search') {
+            $query = $form['query'] ?? null;
+            if (!is_string($query) || strlen($query) > 1024
+                || preg_match('/\A[^\x00-\x08\x0a-\x1f\x7f]{1,256}\z/u', $query) !== 1
+                || preg_match('/(*UCP)\S/u', $query) !== 1) {
+                throw new RuntimeException('Informe até 256 caracteres para buscar no cofre.', 400);
+            }
+            return ['query' => $query, 'offset' => (int) $offset];
+        }
+        $group = $form['group_id'] ?? '';
+        if ($group !== '' && !keepassVaultUuid($group)) {
             throw new RuntimeException('Seleção de pasta inválida.', 400);
         }
         return ['group_id' => $group === '' ? null : $group, 'offset' => (int) $offset];
     }
     $entry = $form['entry_id'] ?? null;
-    $field = $form['field'] ?? null;
-    if (!keepassVaultUuid($entry) || !in_array($field, ['username', 'password', 'totp'], true)) {
+    if (!keepassVaultUuid($entry)) {
         throw new RuntimeException('Seleção de entrada inválida.', 400);
     }
-    return ['entry_id' => $entry, 'field' => $field];
+    if ($action === 'details') {
+        return ['entry_id' => $entry];
+    }
+    $field = $form['field'] ?? null;
+    if (!in_array($field, ['username', 'password', 'totp', 'custom'], true)) {
+        throw new RuntimeException('Campo da entrada inválido.', 400);
+    }
+    $arguments = ['entry_id' => $entry, 'field' => $field];
+    if ($field === 'custom') {
+        $key = $form['key'] ?? null;
+        if (!is_string($key) || strlen($key) > 1024 || preg_match('/\A[^\x00-\x1f\x7f]+\z/u', $key) !== 1
+            || preg_match('/(*UCP)\S/u', $key) !== 1) {
+            throw new RuntimeException('Campo da entrada inválido.', 400);
+        }
+        $arguments['key'] = $key;
+    }
+    return $arguments;
 }
 
 function keepassVaultError(string $text, int $status): never
@@ -76,6 +103,7 @@ function keepassVaultRespond(string $root, string $action, array $form): never
         $message = match ($error->reason) {
             'group_not_found', 'entry_not_found', 'entry_denied' => 'A pasta ou entrada não está disponível neste perfil.',
             'invalid_totp', 'totp_invalid', 'totp_missing' => 'O código TOTP não está disponível para esta entrada.',
+            'secret_not_found' => 'O campo solicitado não está disponível para esta entrada.',
             default => 'Não foi possível consultar este conteúdo do cofre.',
         };
         keepassVaultError($message, 422);
@@ -88,5 +116,6 @@ function keepassVaultRespond(string $root, string $action, array $form): never
         }
         keepassVaultError('Não foi possível consultar este conteúdo do cofre.', 422);
     }
-    portalJson(['ok' => true, 'data' => $data, 'serverTime' => time()]);
+    $serverTimeMs = (int) floor(microtime(true) * 1000);
+    portalJson(['ok' => true, 'data' => $data, 'serverTime' => intdiv($serverTimeMs, 1000), 'serverTimeMs' => $serverTimeMs]);
 }

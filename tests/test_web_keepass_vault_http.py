@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from base64 import b32decode
 from dataclasses import dataclass
+from datetime import datetime
 import hmac
 import json
 from pathlib import Path
@@ -29,6 +30,15 @@ DUPLICATE_PASSWORD = "senha-distinta-do-titulo-duplicado"
 HIDDEN_PASSWORD = "senha-privada-fora-da-raiz"
 PRIVATE_URL = "https://endereco-privado.invalid"
 PRIVATE_NOTES = "anotação privada fora da projeção"
+CUSTOM_NAME = "Chave do equipamento"
+CUSTOM_VALUE = "segredo personalizado da fixture"
+PLAIN_CUSTOM_NAME = "Etiqueta"
+PLAIN_CUSTOM_VALUE = "equipamento descartável de validação"
+ATTACHMENT_NAME = "anotação.txt"
+ATTACHMENT_CONTENT = "texto que pertence apenas ao anexo"
+ENTRY_TAG = "tag de validação da fixture"
+LEGACY_TOTP_KEY = "TimeOtp-Secret-Base32"
+LEGACY_TOTP_SEED = "JBSWY3DPAHPK3PXQ"
 TOTP_SEED = "JBSWY3DPEHPK3PXP"
 TOTP_PERIOD = 45
 TOTP_URI = (
@@ -37,6 +47,7 @@ TOTP_URI = (
 )
 PRIVATE_VALUES = (
     USERNAME, ENTRY_PASSWORD, DUPLICATE_PASSWORD, HIDDEN_PASSWORD, PRIVATE_URL, PRIVATE_NOTES, TOTP_SEED, TOTP_URI,
+    CUSTOM_VALUE, PLAIN_CUSTOM_VALUE, ATTACHMENT_CONTENT, ENTRY_TAG, LEGACY_TOTP_SEED,
 )
 
 @dataclass(frozen=True)
@@ -58,7 +69,12 @@ def populate_vault(pykeepass, path: Path) -> VaultObjects:
     allowed = database.add_group(parent, "Serviços")
     excluded = database.add_group(parent, "Serviços Privados")
     first = database.add_entry(allowed, "Principal", USERNAME, ENTRY_PASSWORD,
-                               url=PRIVATE_URL, notes=PRIVATE_NOTES, otp=TOTP_URI)
+                               url=PRIVATE_URL, notes=PRIVATE_NOTES, otp=TOTP_URI, tags=[ENTRY_TAG])
+    first.set_custom_property(CUSTOM_NAME, CUSTOM_VALUE, protect=True)
+    first.set_custom_property(PLAIN_CUSTOM_NAME, PLAIN_CUSTOM_VALUE)
+    first.set_custom_property(LEGACY_TOTP_KEY, LEGACY_TOTP_SEED, protect=True)
+    attachment = database.add_binary(ATTACHMENT_CONTENT.encode("utf-8"))
+    first.add_attachment(attachment, ATTACHMENT_NAME)
     duplicate = database.add_entry(allowed, "Principal", "", DUPLICATE_PASSWORD, force_creation=True)
     hidden = database.add_entry(excluded, "Fora do perfil", "", HIDDEN_PASSWORD)
     paginated = database.add_group(allowed, "Paginação")
@@ -85,9 +101,9 @@ def vault_panel(keepass_panel):
     return root, url, browser, csrf, populate_vault(pykeepass, path)
 
 
-def no_entry_secrets(reply, *, except_value: str | None = None) -> None:
+def no_entry_secrets(reply, *, allowed: tuple[str, ...] = ()) -> None:
     serialized = json.dumps(reply, ensure_ascii=False)
-    leaked = any(value != except_value and value in serialized for value in PRIVATE_VALUES)
+    leaked = any(value not in allowed and value in serialized for value in PRIVATE_VALUES)
     assert not leaked, "A resposta contém uma credencial além do campo autorizado."
 
 
@@ -101,7 +117,7 @@ def vault_request(browser, url: str, csrf: str, grant: str, action: str, expecte
     assert "no-store" in headers.get("Cache-Control", "")
     result = json.loads(body)
     assert result["ok"] is (expected == 200)
-    if action == "browse" or expected != 200:
+    if action in {"browse", "search"} or expected != 200:
         no_entry_secrets(result)
     return result
 
@@ -164,11 +180,13 @@ def test_vault_browses_only_allowed_metadata_and_reveals_one_field_on_demand(vau
         reply = vault_request(browser, url, csrf, grant, "reveal", entry_id=identifier, field=field)
         assert reply["data"]["value"] == value
         assert set(reply["data"]) <= {"value", "expiresAt"}
-        no_entry_secrets(reply, except_value=value)
+        no_entry_secrets(reply, allowed=(value,))
 
     start = time()
     reply = vault_request(browser, url, csrf, grant, "reveal", entry_id=vault.first, field="totp")
     no_entry_secrets(reply)
+    clock = reply["serverTimeMs"]
+    assert type(clock) is int and clock // 1000 == reply["serverTime"]
     expiration = reply["data"]["expiresAt"]
     assert type(expiration) is int and start < expiration <= time() + TOTP_PERIOD
     assert expiration % TOTP_PERIOD == 0
@@ -186,6 +204,52 @@ def test_vault_browses_only_allowed_metadata_and_reveals_one_field_on_demand(vau
         no_entry_secrets(path.read_text(encoding="utf-8"))
 
 
+def test_vault_searches_all_allowed_paths_and_details_mask_protected_fields(vault_panel) -> None:
+    _, url, browser, csrf, vault = vault_panel
+    grant = open_real_vault(browser, url, csrf)
+
+    search = vault_request(browser, url, csrf, grant, "search", query="  PRINCIPAL    servicos EqUiPe  ")["data"]
+    assert {entry["id"] for entry in search["entries"]} == {vault.first, vault.duplicate}
+    assert search["nextOffset"] is None
+    for query in ("principal inexistente", "fora do perfil", USERNAME, PRIVATE_NOTES, CUSTOM_VALUE):
+        empty = vault_request(browser, url, csrf, grant, "search", query=query)["data"]
+        assert empty["entries"] == [] and empty["nextOffset"] is None
+    vault_request(browser, url, csrf, grant, "search", 400, query="  ")
+
+    entries = vault_request(browser, url, csrf, grant, "search", query="entrada paginacao")["data"]
+    assert len(entries["entries"]) == 100 and entries["nextOffset"] == 100
+    final = vault_request(browser, url, csrf, grant, "search", query="paginacao ENTRADA", offset=100)["data"]
+    assert [entry["name"] for entry in final["entries"]] == ["Entrada 100"]
+    assert final["nextOffset"] is None
+
+    reply = vault_request(browser, url, csrf, grant, "details", entry_id=vault.first)
+    no_entry_secrets(reply, allowed=(USERNAME, PRIVATE_URL, PRIVATE_NOTES, ENTRY_TAG, PLAIN_CUSTOM_VALUE))
+    details = reply["data"]
+    assert details["uuid"] == vault.first and details["name"] == "Principal"
+    assert details["path"] is None and details["displayPath"] == "Equipe/Serviços/Principal"
+    assert (details["username"], details["url"], details["notes"], details["tags"]) == (
+        USERNAME, PRIVATE_URL, PRIVATE_NOTES, [ENTRY_TAG],
+    )
+    assert details["hasPassword"] is True and details["hasTotp"] is True
+    assert datetime.fromisoformat(details["createdAt"]).utcoffset().total_seconds() == 0
+    assert details["expiresAt"] is None
+    assert details["attachments"] == [{"name": ATTACHMENT_NAME}]
+    custom = {field["name"]: field for field in details["customFields"]}
+    assert custom == {
+        CUSTOM_NAME: {"name": CUSTOM_NAME, "protected": True},
+        PLAIN_CUSTOM_NAME: {"name": PLAIN_CUSTOM_NAME, "protected": False, "value": PLAIN_CUSTOM_VALUE},
+    }
+    protected = vault_request(browser, url, csrf, grant, "reveal", entry_id=vault.first, field="custom", key=CUSTOM_NAME)
+    assert protected["data"] == {"value": CUSTOM_VALUE}
+    no_entry_secrets(protected, allowed=(CUSTOM_VALUE,))
+    for key in (LEGACY_TOTP_KEY, PLAIN_CUSTOM_NAME):
+        vault_request(browser, url, csrf, grant, "reveal", 422, entry_id=vault.first, field="custom", key=key)
+
+    absent = str(UUID(int=43))
+    forbidden = vault_request(browser, url, csrf, grant, "details", 422, entry_id=vault.hidden)
+    assert forbidden == vault_request(browser, url, csrf, grant, "details", 422, entry_id=absent)
+
+
 def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vault_panel) -> None:
     root, url, browser, csrf, vault = vault_panel
     arbitrary_grant = "f" * 64
@@ -199,6 +263,8 @@ def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vaul
     assert failure["message"]["text"] == GENERIC_FAILURE
     vault_request(browser, url, csrf, decoy.token, "browse", 403)
     vault_request(browser, url, csrf, decoy.token, "reveal", 403, entry_id=vault.first, field="password")
+    vault_request(browser, url, csrf, decoy.token, "search", 403, query="Principal")
+    vault_request(browser, url, csrf, decoy.token, "details", 403, entry_id=vault.first)
 
     submit(browser, url, csrf, "unlock", password=SETTINGS_PASSWORD)
     chooser = read_chooser(browser, url)
@@ -207,6 +273,8 @@ def test_vault_endpoints_require_current_real_access_and_a_selected_profile(vaul
     assert "markup" not in stale
     vault_request(browser, url, csrf, initial_grant.token, "browse", 403)
     vault_request(browser, url, csrf, initial_grant.token, "reveal", 403, entry_id=vault.first, field="password")
+    vault_request(browser, url, csrf, initial_grant.token, "search", 403, query="Principal")
+    vault_request(browser, url, csrf, initial_grant.token, "details", 403, entry_id=vault.first)
     assert gateway_events(root) == []
     submit(browser, url, csrf, "open", name=PROFILE, revision=chooser.revision, grant=initial_grant.token)
     open_events = ["browse", "provider:read"]

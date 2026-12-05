@@ -139,7 +139,7 @@ if ($method === 'POST' && $requestError === null) {
     if (str_starts_with($action, 'keepass-vault:') && $section !== 'keepass-access') {
         keepassVaultError('Abra a ferramenta Cofre & 2FA para continuar.', 403);
     }
-    if (in_array($action, ['keepass-vault:browse', 'keepass-vault:reveal'], true)) {
+    if (in_array($action, ['keepass-vault:browse', 'keepass-vault:search', 'keepass-vault:details', 'keepass-vault:reveal'], true)) {
         keepassVaultRespond($root, substr($action, strlen('keepass-vault:')), $_POST);
     }
     if ($keepassScope !== null && in_array($action, ['keepass-screen:lock', 'keepass-screen:activity'], true)) {
