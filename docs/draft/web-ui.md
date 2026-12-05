@@ -7,7 +7,7 @@ A Web UI será um configurador em PHP e CSS para a instância do Shikigami. Ela 
 - Código em `webui/` na raiz do Onmyōji. O servidor de desenvolvimento do PHP CLI serve somente o diretório `webui/public`. [Servidor de desenvolvimento do PHP](https://www.php.net/manual/en/features.commandline.webserver.php)
 - A Visão geral mostra o modo de execução e a versão informada pelo daemon ativo. A seção **Daemon** consulta `list-services` no RPC local e mostra o estado dos serviços. A interface carrega também quando o daemon está indisponível.
 - Visão do Codex com os valores registrados localmente, incluindo executável, modelo, esforço de raciocínio, sandbox, política de aprovação e diretórios adicionais. As verificações de login, catálogo e modelo integram a fase 2.
-- Lista de skills da instância e controles para habilitar e desabilitar a publicação das skills já registradas. A sincronização ocorre no próximo lançamento que atualiza as skills do workspace.
+- Lista de skills registradas, gravação automática da preferência de publicação e tela individual para configurar metadados, editar arquivos e revisar propostas. [Gestão de Skills](../../webui/docs/skills.md)
 - **Atualização do sistema**, disponível no cabeçalho e em **Configurações › Manutenção**. A tela mostra a versão instalada, a versão do upstream e os commits pendentes.
 - Navegação para os módulos das próximas fases com indicação explícita do que está planejado. Cada ação disponível executa uma operação real e apresenta resultado verificável.
 
@@ -97,7 +97,7 @@ A personalização de cores e logotipo por Shikigami segue o [plano de aparênci
 | Codex | Ler valores locais na primeira fase. Depois, identificar executáveis, verificar versão e login, autorizar pelo fluxo suportado, consultar modelos e esforços disponíveis, configurar workspace, sandbox e permissões e persistir só os campos gerenciados. Uma validação que abra um turno é ação separada e explícita. [Setup](../setup.md#convenção-de-scripts) |
 | KeePass | A seção **Cofres KeePass** administra os mesmos perfis do setup de terminal. A criação, associação, recriação e manutenção usam o catálogo e os provedores da instância. Web e terminal usam a mesma trava de gravação e recusam alterações preparadas sobre uma revisão anterior. [Perfis KeePass pelo navegador](../setup.md#perfis-keepass-pelo-navegador) |
 | Git e atualização | A Web UI verifica e integra `upstream/main`, revisa e preserva alterações por stash ou commit local e coordena a migração e o ciclo do daemon. [Atualizar pelo navegador](#atualizar-pelo-navegador) |
-| Skills | Listar e ajustar a publicação das registradas na primeira fase. A futura configuração de cada skill depende de um contrato declarativo ou operacional específico. A descoberta de um `setupSkill.py` identifica uma skill sem transformar o script em ação web. [Setup das skills](../setup.md#protocolo-de-discovery-e-perfis) |
+| Skills | Administrar publicação, metadados e arquivos das fontes registradas. Os parâmetros próprios ficam no setup interativo da skill. [Gestão de Skills](../../webui/docs/skills.md) |
 
 ### Perfis MCP por onda
 
@@ -138,4 +138,4 @@ Usar o [menu MCP](../../onmyoji-daemon/setupMcp.py#L3033) como lista de referên
 | Interface | Navegação, teclado, foco visível, rótulos, cancelamento, mensagens e formulários utilizáveis de 320 px a 4K. Testar em pelo menos uma largura móvel e uma de desktop para cada entrega de fluxo. |
 | Paridade por fase | Comparar os mesmos cenários no setup vigente e na Web UI, usando integrações simuladas para efeitos externos. Registrar interfaces operacionais inexistentes e capacidades que dependem do ambiente. |
 
-Manter validação local na raiz do repositório, com arquivos de execução em `tmp/`. Para checks Python, usar `python -B -m pytest`. A revisão da primeira entrega deve comprovar que a UI abre sem executar os setups Python e que a única escrita de configuração oferecida inicialmente é o estado de publicação das skills registradas.
+Manter validação local na raiz do repositório, com arquivos de execução em `tmp/`. Para checks Python, usar `python -B -m pytest`. Os testes de Skills verificam que a interface abre sem executar os scripts de setup e que as gravações alcançam apenas os recursos da skill selecionada.

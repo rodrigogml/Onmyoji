@@ -11,13 +11,14 @@ $scriptNonce = bin2hex(random_bytes(16));
 
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
-header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-$scriptNonce'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-$scriptNonce'; connect-src 'self'; style-src 'self' 'nonce-$scriptNonce'; img-src 'self'; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
 $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
 require __DIR__ . '/../src/conversations.php';
 $conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1;
+$skillsApi = ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 if (!$conversationApi && !in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
@@ -30,7 +31,7 @@ if (!$conversationApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     exit;
 }
 
-if (!$conversationApi && isset($_GET['asset'])) {
+if (!$conversationApi && !$skillsApi && isset($_GET['asset'])) {
     $logo = $root . '/etc/ID Visual/logo_small.png';
     if ($_GET['asset'] !== 'logo' || $method === 'POST' || !is_file($logo)) {
         http_response_code(404);
@@ -45,13 +46,18 @@ if (!$conversationApi && isset($_GET['asset'])) {
 }
 
 require __DIR__ . '/../src/auth.php';
-requireWebAdministrator($root, $secure, $method, $conversationApi);
+requireWebAdministrator($root, $secure, $method, $conversationApi || $skillsApi);
 
 require_once __DIR__ . '/../src/instance.php';
 if ($conversationApi) {
     handleWebConversations($root, $path, $method, $secure);
 }
 require __DIR__ . '/../src/skills.php';
+require __DIR__ . '/../src/portal.php';
+if ($skillsApi) {
+    require __DIR__ . '/../src/skills-api.php';
+    handleSkillsApi($root, $method, $secure, $_GET['api']);
+}
 require __DIR__ . '/../src/daemon.php';
 require __DIR__ . '/../src/update.php';
 require __DIR__ . '/../src/update-guide.php';
@@ -59,7 +65,6 @@ require __DIR__ . '/../src/cloudflare.php';
 require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
-require __DIR__ . '/../src/portal.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
@@ -105,6 +110,10 @@ if ($section !== 'keepass' || !is_string($keepassProfile) || preg_match('/\A[A-Z
     $keepassProfile = '';
 }
 $returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab=' . $cloudflareTab : '');
+$selectedSkillId = $section === 'skills' ? ($_GET['skill'] ?? null) : null;
+if (is_string($selectedSkillId) && $selectedSkillId !== '') {
+    $returnToSection .= '&skill=' . rawurlencode($selectedSkillId);
+}
 if ($keepassProfile !== '') {
     $returnToSection .= '&profile=' . rawurlencode($keepassProfile);
 }
@@ -257,11 +266,6 @@ if ($method === 'POST' && $requestError === null) {
             $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
             $success = $outcome['text'];
-        } elseif ($section === 'skills' && str_starts_with($action, 'skill:')
-            && in_array($_POST['enabled'] ?? '0', ['0', '1'], true)) {
-            $settingsAction = true;
-            updateSkill($root, substr($action, 6), ($_POST['enabled'] ?? '0') === '1', $revision);
-            $success = 'Estado de publicação da skill salvo para o próximo lançamento.';
         } else {
             throw new RuntimeException('Operação inválida.', 400);
         }
@@ -437,20 +441,15 @@ switch ($section) {
         break;
     case 'skills':
         $skillState = readSkills($root);
-        $revision = $skillState['revision'];
+        $selectedSkill = null;
         foreach ($skillState['skills'] as $skill) {
-            $forms[] = [
-                'id' => 'skill:' . $skill['id'],
-                'title' => $skill['id'],
-                'fields' => [
-                    ['name' => 'enabled', 'label' => 'Publicar no workspace', 'type' => 'checkbox', 'value' => $skill['enabled']],
-                ],
-            ];
+            if ($skill['id'] === $selectedSkillId) {
+                $selectedSkill = $skill;
+                break;
+            }
         }
         if (isset($skillState['error'])) {
             $message ??= ['kind' => 'error', 'text' => $skillState['error']];
-        } elseif ($forms === []) {
-            $details = [['label' => 'Catálogo', 'value' => 'Nenhuma skill registrada']];
         }
         break;
     case 'daemon':

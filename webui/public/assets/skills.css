@@ -1,0 +1,111 @@
+.skills-catalog {
+    gap: 1rem;
+}
+
+.skills-panel-heading {
+    flex-wrap: wrap;
+    align-items: baseline;
+}
+
+.skills-panel-heading > h2 {
+    flex: 1 1 9rem;
+    min-inline-size: 0;
+}
+
+.skills-publication {
+    display: grid;
+    justify-items: end;
+    gap: .2rem;
+    margin-inline-start: auto;
+    text-align: end;
+}
+
+.skills-switch {
+    width: auto;
+    gap: .65rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.skills-switch input:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.skills-publication-status {
+    color: var(--muted);
+    font-size: .78rem;
+}
+
+.skills-publication-status[data-error],
+.skills-source-status {
+    color: var(--text);
+}
+
+.skills-retry {
+    font-size: .8rem;
+}
+
+.skills-card-detail,
+.skills-config-body {
+    display: grid;
+    gap: .6rem;
+    padding: 1rem clamp(.95rem, 1.65vw, 1.65rem);
+}
+
+.skills-card-detail > span {
+    color: var(--muted);
+    font-size: .85rem;
+}
+
+.skills-card-detail code,
+.skills-config-details code {
+    overflow-wrap: anywhere;
+}
+
+.skills-back a {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    color: var(--muted);
+}
+
+.skills-back a:hover {
+    color: var(--text);
+}
+
+.skills-back svg {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+}
+
+.skills-detail {
+    display: grid;
+    gap: 1rem;
+    min-inline-size: 0;
+}
+
+.skills-config-details {
+    margin-block: 0;
+    padding: 0;
+}
+
+.skills-metadata {
+    border-block-start: 1px solid var(--border);
+    padding-block-start: .75rem;
+}
+
+.skills-metadata summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.skills-empty {
+    padding: 1rem;
+    color: var(--muted);
+}
+
+.skills-workspace {
+    min-inline-size: 0;
+}

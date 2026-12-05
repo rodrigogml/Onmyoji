@@ -1,7 +1,7 @@
 const desktop = matchMedia('(width > 820px)');
 const originKey = `${location.protocol.slice(0, -1)}-${location.port || (location.protocol === 'https:' ? '443' : '80')}`;
 
-function bindPanelResize({ panel, container, property, name, label, reserve, details }) {
+export function bindPanelResize({ panel, container, property, name, label, reserve, details }) {
     const cookie = `onmyoji-${name}-width-${originKey}`;
     const handle = document.createElement('div');
     handle.className = 'panel-resize-handle';

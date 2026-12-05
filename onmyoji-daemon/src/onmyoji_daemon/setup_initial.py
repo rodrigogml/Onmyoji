@@ -582,26 +582,55 @@ def is_skill_enabled(root: Path, skill: Skill, skills: list[Skill] | None = None
     return skill.identifier in enabled_ids(root, skills)
 
 
-def save_enabled(root: Path, identifiers: set[str], skills: list[Skill]) -> tuple[bool, str]:
+def _save_enabled(root: Path, identifiers: set[str], skills: list[Skill]) -> tuple[bool, str]:
+    from .skill_editor import SkillEditorError, read_file_bytes, resolve_entry, write_atomic
+
     conflicts = identifiers & conflicting_skill_ids(skills)
     if conflicts: return False, f"IDs de skills do Shikigami em conflito: {', '.join(sorted(conflicts))}. Renomeie uma delas antes de habilitá-la."
     known = {skill.identifier for skill in skills}
     unknown = identifiers - known
     if unknown: return False, f"Skills não encontradas: {', '.join(sorted(unknown))}."
-    path = skill_state_path(root)
-    old = path.read_text(encoding="utf-8") if path.exists() else None
+    root = root.resolve(strict=True)
     try:
         content = render_skill_state(identifiers, skills)
         tomllib.loads(content)
-        write_instance_text(root, path, content)
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        if old is None: path.unlink(missing_ok=True)
-        else: path.write_text(old, encoding="utf-8", newline="\n")
+        for directory in ('configs', 'configs/shikigami'):
+            resolve_entry(root, directory, must_exist=False).mkdir(exist_ok=True)
+        path = resolve_entry(root, SHIKIGAMI_SKILLS_STATE, must_exist=False)
+        previous = read_file_bytes(path) if path.exists() else None
+        write_atomic(root, path, content.encode('utf-8'), previous=previous)
+    except (OSError, SkillEditorError, tomllib.TOMLDecodeError) as error:
         return False, f"Não foi possível salvar o estado das skills: {error}"
     return True, "Estado das skills atualizado."
 
 
-def ensure_skill_state(root: Path, skills: list[Skill]) -> tuple[bool, str]:
+def save_enabled(root: Path, identifiers: set[str], skills: list[Skill]) -> tuple[bool, str]:
+    from .skill_editor import SkillEditorError, skill_editor_lock
+
+    try:
+        with skill_editor_lock(root):
+            return _save_enabled(root, identifiers, skills)
+    except (OSError, SkillEditorError) as error:
+        return False, f"Não foi possível salvar o estado das skills: {error}"
+
+
+def change_skill_publication(root: Path, identifier: str, enabled: bool, skills: list[Skill]) -> tuple[bool, str]:
+    """Aplica a escolha do terminal sobre o catálogo lido dentro da trava da Web UI."""
+    from .skill_editor import SkillEditorError, skill_editor_lock
+
+    try:
+        with skill_editor_lock(root):
+            state = _skill_state_status(root)
+            if state is not None and not state[0]:
+                return state
+            identifiers = enabled_ids(root, skills)
+            (identifiers.add if enabled else identifiers.discard)(identifier)
+            return _save_enabled(root, identifiers, skills)
+    except (OSError, SkillEditorError) as error:
+        return False, f"Não foi possível salvar o estado das skills: {error}"
+
+
+def _skill_state_status(root: Path) -> tuple[bool, str] | None:
     if skill_state_path(root).exists():
         try:
             data = tomllib.loads(skill_state_path(root).read_text(encoding="utf-8"))
@@ -611,7 +640,18 @@ def ensure_skill_state(root: Path, skills: list[Skill]) -> tuple[bool, str]:
                 if not isinstance(identifier, str) or not isinstance(state, dict) or type(state.get("enabled")) is not bool or state.get("mode") != "managed_copy" or not isinstance(state.get("source", identifier), str): raise ValueError("registro inválido")
         except (OSError, tomllib.TOMLDecodeError, ValueError) as error: return False, f"O estado das skills é inválido: {error}"
         return True, "Estado das skills válido."
-    return save_enabled(root, set(), skills)
+    return None
+
+
+def ensure_skill_state(root: Path, skills: list[Skill]) -> tuple[bool, str]:
+    from .skill_editor import SkillEditorError, skill_editor_lock
+
+    try:
+        with skill_editor_lock(root):
+            status = _skill_state_status(root)
+            return status if status is not None else _save_enabled(root, set(), skills)
+    except (OSError, SkillEditorError) as error:
+        return False, f"Não foi possível ler o estado das skills: {error}"
 
 
 def codex_model_catalog(root: Path, data: dict[str, object], *, configurable_only: bool = True) -> tuple[list[dict[str, object]] | None, str]:

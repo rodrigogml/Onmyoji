@@ -13,6 +13,7 @@ from typing import Any
 
 from .config_publication import publish_file, publish_instance_file
 from .instance import shikigami_skills_path
+from .skill_editor import SkillEditorError, is_proposal, skill_editor_lock
 
 
 STATE_SCHEMA_VERSION = 1
@@ -76,7 +77,7 @@ class ShikigamiSkillMaterializer:
         for path in sorted(source.rglob("*")):
             if path.is_symlink():
                 raise ShikigamiSkillMaterializationError(f"A fonte canônica da skill {identifier} contém um link simbólico.")
-            if path.is_file() and not path.name.endswith(".proposed.md"):
+            if path.is_file() and not is_proposal(path):
                 files.append(path)
         return files
 
@@ -168,6 +169,13 @@ class ShikigamiSkillMaterializer:
 
     def synchronize(self, workspace: Path) -> bool:
         """Cria, repara e remove apenas projeções registradas como gerenciadas."""
+        try:
+            with skill_editor_lock(self.root):
+                return self._synchronize(workspace)
+        except (OSError, SkillEditorError) as error:
+            raise ShikigamiSkillMaterializationError(str(error)) from error
+
+    def _synchronize(self, workspace: Path) -> bool:
         workspace = workspace.resolve()
         configuration = self._configuration()
         state = self._runtime_state()

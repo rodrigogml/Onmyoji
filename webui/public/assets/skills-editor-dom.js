@@ -1,0 +1,105 @@
+export function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+}
+
+export function button(label, onClick, { primary = false, className = '' } = {}) {
+    const node = element('button', `${primary ? 'primary-button' : 'skills-tool-button'} ${className}`.trim(), label);
+    node.type = 'button';
+    if (onClick) node.addEventListener('click', onClick);
+    return node;
+}
+
+export function dialog(root, { title, description, controls = [], confirm, danger = false, body }) {
+    const modal = element('dialog', 'skills-editor-dialog');
+    const opener = document.activeElement;
+    const form = element('form', 'skills-dialog-body');
+    form.method = 'dialog';
+    const heading = element('h3', '', title);
+    heading.id = `${root.id || 'skills-editor'}-dialog-heading`;
+    modal.setAttribute('aria-labelledby', heading.id);
+    form.append(heading);
+    if (description) form.append(element('p', '', description));
+    if (body) form.append(body);
+    for (const { name, label, value = '', type = 'text' } of controls) {
+        const field = element('label', 'form-field', label);
+        const input = element(type === 'textarea' ? 'textarea' : 'input');
+        input.name = name;
+        if (type === 'textarea') input.rows = 4;
+        else input.type = type;
+        input.value = value;
+        input.required = true;
+        field.append(input);
+        form.append(field);
+    }
+    const footer = element('div', 'skills-dialog-footer');
+    const cancel = button(confirm ? 'Cancelar' : 'Fechar', () => modal.close());
+    footer.append(cancel);
+    if (confirm) {
+        const ok = button(confirm, null, { primary: true, className: danger ? 'skills-danger-button' : '' });
+        ok.type = 'submit';
+        if (danger) cancel.autofocus = true;
+        footer.append(ok);
+    }
+    form.append(footer);
+    modal.append(form);
+    root.append(modal);
+    return new Promise((resolve) => {
+        let value = null;
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            if (confirm) value = Object.fromEntries(new FormData(form));
+            modal.close();
+        });
+        modal.addEventListener('close', () => {
+            modal.remove();
+            if (opener?.isConnected) opener.focus({ preventScroll: true });
+            resolve(value);
+        }, { once: true });
+        modal.showModal();
+    });
+}
+
+export function parentPath(path) {
+    return path.slice(0, Math.max(0, path.lastIndexOf('/')));
+}
+
+export function leafName(path) {
+    return path.slice(path.lastIndexOf('/') + 1);
+}
+
+export function normalizeLink(path, input) {
+    let source = input.trim().replace(/^<|>$/g, '').replace(/\\([()[\]<>])/g, '$1');
+    if (/^https?:\/\//i.test(source)) {
+        try {
+            const url = new URL(source);
+            if (url.hostname) return { external: url.href };
+        } catch { return null; }
+    }
+    if (!source || /^(?:\/|\\|[\w+.-]+:)/.test(source)) return null;
+    const hash = source.indexOf('#');
+    let anchor = '';
+    if (hash >= 0) {
+        anchor = source.slice(hash + 1);
+        source = source.slice(0, hash);
+    }
+    try {
+        anchor = decodeURIComponent(anchor);
+        if (!source) return { path, anchor };
+        const result = parentPath(path).split('/').filter(Boolean);
+        for (const raw of source.split('/')) {
+            const segment = decodeURIComponent(raw);
+            if (!segment || segment === '.') continue;
+            if (segment === '..') {
+                if (result.length === 0) return null;
+                result.pop();
+            } else {
+                if (/[\/\\\u0000-\u001f]/u.test(segment)) return null;
+                result.push(segment);
+            }
+        }
+        return { path: result.join('/'), anchor };
+    } catch { return null; }
+}

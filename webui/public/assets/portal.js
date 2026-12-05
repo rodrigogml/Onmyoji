@@ -207,8 +207,57 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     function currentDestination() {
         const section = currentSection();
         if (section === 'conversas' && document.querySelector('#portal-view [data-chat-landing]')) return '/';
+        const skill = document.getElementById('portal-view')?.dataset.portalSkill;
+        if (section === 'skills' && skill) return 'skills:' + skill;
         const profile = document.getElementById('keepass-profiles')?.dataset.keepassProfile;
         return section === 'keepass' && profile ? section + ':' + profile : section;
+    }
+
+    function urlDestination(url) {
+        if (!url.searchParams.has('section')) return '/';
+        const section = portalSection(url);
+        const identifier = section === 'keepass' ? url.searchParams.get('profile')
+            : section === 'skills' ? url.searchParams.get('skill') : null;
+        return identifier ? section + ':' + identifier : section;
+    }
+
+    let skillsView;
+    let skillsEditor;
+    let stopSkillPublications;
+
+    async function initializeSkills(view) {
+        if (skillsView === view) return;
+        skillsView = view;
+        skillsEditor?.destroy();
+        skillsEditor = null;
+        stopSkillPublications?.();
+        stopSkillPublications = null;
+        const publications = view?.querySelector('[data-skills-publications]');
+        if (!publications) return;
+        try {
+            const { mountSkillsPublication } = await import('/assets/skills-publication.js');
+            if (skillsView !== view || !view.isConnected) return;
+            stopSkillPublications = mountSkillsPublication(publications);
+            const editor = view.querySelector('[data-skills-editor]');
+            if (editor) {
+                const { mountSkills } = await import('/assets/skills-editor.js');
+                if (skillsView !== view || !view.isConnected) return;
+                editor.dataset.editorNonce = document.querySelector('script[type="importmap"]')?.nonce || '';
+                const controller = await mountSkills(editor);
+                if (skillsView === view && view.isConnected) {
+                    skillsEditor = controller;
+                    skillsEditor.focusLocation(new URL(location.href));
+                } else {
+                    controller.destroy();
+                }
+            }
+        } catch {
+            if (skillsView === view && view.isConnected) {
+                const workspace = view.querySelector('[data-skills-workspace]');
+                if (workspace) workspace.textContent = 'O editor não carregou. Recarregue a página para tentar novamente.';
+                notify({ kind: 'error', text: 'Não foi possível carregar os controles de Skills.' });
+            }
+        }
     }
 
     async function initializeChat(view) {
@@ -238,9 +287,14 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     }
 
     async function navigate(url, push) {
-        navigation?.abort();
         const view = document.getElementById('portal-view');
         const previousDestination = currentDestination();
+        const editor = skillsEditor;
+        if (urlDestination(url) !== previousDestination && editor?.isReviewDirty() && !await editor.confirmLeave()) {
+            if (!push && skillsEditor === editor) editor.restoreLocation();
+            return;
+        }
+        navigation?.abort();
         const navigationFeedback = { key: 'navigation', retry: () => navigate(url, push) };
         notify(null, navigationFeedback);
         const controller = new AbortController();
@@ -313,6 +367,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
             syncTabs();
             updateProgress.sync();
             initializeChat(next);
+            void initializeSkills(next);
             main.focus({ preventScroll: true });
             window.scrollTo(0, 0);
             if (reply.section === 'git') checkForUpdates(true);
@@ -700,7 +755,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
             dialog?.close();
             return;
         }
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         const tab = event.target.closest('a[data-portal-tab]');
         if (tab) {
             event.preventDefault();
@@ -712,7 +767,13 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
         const link = event.target.closest('a[href^="?section="]:not([target]):not([download])');
         if (link) {
             event.preventDefault();
-            void navigate(new URL(link.href), true);
+            const url = new URL(link.href);
+            if (skillsEditor && currentSection() === 'skills' && urlDestination(url) === currentDestination()) {
+                if (url.href !== location.href) history.pushState(null, '', url);
+                skillsEditor.focusLocation(url);
+            } else {
+                void navigate(url, true);
+            }
         }
     });
     document.addEventListener('keydown', (event) => {
@@ -756,16 +817,14 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     }, true);
     window.addEventListener('popstate', () => {
         const url = new URL(location.href);
-        const section = portalSection(url);
-        const profile = url.searchParams.get('profile');
-        const destination = !url.searchParams.has('section') ? '/'
-            : section === 'keepass' && profile ? section + ':' + profile : section;
+        const destination = urlDestination(url);
         if (destination !== currentDestination()) void navigate(url, false);
         else {
             if (navigation) {
                 navigation.abort();
                 finishNavigation(navigation);
             }
+            skillsEditor?.focusLocation(url);
             syncTabs();
             schedulePoll();
         }
@@ -787,6 +846,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     const initialView = document.getElementById('portal-view');
     keepass.observe(initialView);
     initializeChat(initialView);
+    void initializeSkills(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(checkForUpdates));
     if (document.readyState === 'complete') afterPaint();
     else window.addEventListener('load', afterPaint, { once: true });

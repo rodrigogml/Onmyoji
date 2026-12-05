@@ -723,21 +723,21 @@ PORTAL_CHECK = r"""
     await evaluate("document.querySelector('#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])').click()");
     await waitFor("window.sectionRequests.skills.length === 2", 'A notificação de erro não permitiu repetir a navegação.');
     await evaluate("window.sectionRequests.skills[1].complete()");
-    await waitFor("location.search === '?section=skills' && document.querySelector('input[value=\"skill:fixture\"]')", 'A navegação não abriu a página de Skills.');
+    await waitFor("location.search === '?section=skills' && document.querySelector('[data-skill-switch]:enabled')", 'A navegação não abriu a página de Skills.');
     await evaluate('window.restoreSectionFetch()');
     if (!await evaluate(`!(${sectionLoadingActive}) && !document.querySelector('#portal-view[aria-busy=true]')
         && window.testPageInstance === 'portal' && window.originalDrawer.isConnected`)) {
         throw new Error('A navegação recriou o portal ou manteve o carregamento ativo após o sucesso.');
     }
-    await evaluate("const skill = document.querySelector('input[value=\"skill:fixture\"]').form; window.oldSkillRevision = skill.elements.revision.value; skill.elements.enabled.click(); skill.requestSubmit()");
-    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success]')?.textContent.includes('Estado de publicação da skill salvo')", 'O salvamento de Skills não retornou confirmação.');
-    if (!await evaluate("window.testPageInstance === 'portal' && document.querySelector('input[value=\"skill:fixture\"]').form.elements.enabled.checked")) {
+    await evaluate("window.oldSkillRevision = document.querySelector('[data-skills-list]').dataset.revision; document.querySelector('[data-skill-switch]').click()");
+    await waitFor("document.querySelector('[data-skill-status]')?.textContent.includes('Salvo para a próxima sincronização')", 'O switch de Skills não confirmou a gravação automática.');
+    if (!await evaluate("window.testPageInstance === 'portal' && document.querySelector('[data-skill-switch]').checked && !document.querySelector('[data-skills-list] button[type=submit]')")) {
         throw new Error('O salvamento recarregou a página ou não refletiu a configuração da Skill.');
     }
-    await evaluate("const staleSkill = document.querySelector('input[value=\"skill:fixture\"]').form; staleSkill.elements.revision.value = window.oldSkillRevision; staleSkill.elements.enabled.click(); staleSkill.requestSubmit()");
-    await waitFor("document.querySelector('#portal-notifications [role=alert]') && document.querySelector('input[value=\"skill:fixture\"]').form.elements.revision.value !== window.oldSkillRevision", 'Uma revisão antiga de Skills não recebeu a configuração atual.');
-    const invalidCsrf = await evaluate("(async () => { const r = await fetch('?section=skills', {method:'POST', headers:{Accept:'application/json'}, body:new URLSearchParams({action:'skill:fixture', revision:window.oldSkillRevision, csrf:'invalid'})}); return {status:r.status, markup:(await r.json()).markup}; })()");
-    if (invalidCsrf.status !== 403 || invalidCsrf.markup) throw new Error('A operação JSON aceitou um token CSRF inválido.');
+    const staleSkill = await evaluate("(async () => { const r = await fetch('?section=skills&api=publication', {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('[data-skills-list]').dataset.csrf}, body:JSON.stringify({skill:'fixture',enabled:false,revision:window.oldSkillRevision})}); return r.status; })()");
+    if (staleSkill !== 409) throw new Error('O catálogo aceitou uma revisão desatualizada.');
+    const invalidCsrf = await evaluate("(async () => { const r = await fetch('?section=skills&api=publication', {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':'invalid'}, body:JSON.stringify({skill:'fixture',enabled:false,revision:window.oldSkillRevision})}); return r.status; })()");
+    if (invalidCsrf !== 403) throw new Error('A operação JSON aceitou um token CSRF inválido.');
 
     await evaluate("document.querySelector('[data-settings-next]').click()");
     await waitFor("document.querySelector('[data-settings-drawer][data-settings-view=settings]')",
@@ -830,7 +830,7 @@ PORTAL_CHECK = r"""
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('A consulta Git recarregou o portal.');
 
     await evaluate("history.back()");
-    await waitFor("location.search === '?section=skills' && document.querySelector('input[value=\"skill:fixture\"]')", 'O histórico não restaurou a aba de Skills.');
+    await waitFor("location.search === '?section=skills' && document.querySelector('[data-skill-switch]:enabled')", 'O histórico não restaurou a aba de Skills.');
     await evaluate("history.back()");
     await waitFor("location.search === '?section=cloudflare&tab=executavel' && document.querySelector('#cloudflare-executable-dialog')", 'O histórico não restaurou o Executável.');
     if (!await evaluate("window.testPageInstance === 'portal' && window.originalDrawer.isConnected")) throw new Error('Voltar no histórico recarregou o portal.');
@@ -1968,7 +1968,7 @@ PORTAL_CHECK = r"""
     await evaluate("chatDraft.value = ''; chatDraft.dispatchEvent(new Event('input', {bubbles:true}));");
     await waitFor("chatDraft.clientHeight === singleLine", 'O compositor da prévia não voltou a uma linha.');
     await evaluate("window.chatDraft = document.querySelector('[data-chat-input]'); window.chatDraft.value = 'Rascunho no portal'; document.querySelector('#settings-drawer a[href=\"?section=skills\"]').click()");
-    await waitFor("document.querySelector('input[value=\"skill:fixture\"]')", 'A saída de Conversas não abriu as configurações.');
+    await waitFor("document.querySelector('[data-skills-list]')", 'A saída de Conversas não abriu as configurações.');
     await evaluate("history.back()");
     await waitFor("window.chatDraft.isConnected && window.chatDraft.value === 'Rascunho no portal'", 'O histórico descartou um rascunho de Conversas.');
 
@@ -1983,9 +1983,10 @@ def test_portal_updates_in_place_with_protected_navigation(tmp_path: Path) -> No
     if not php:
         pytest.skip("PHP CLI não disponível.")
     shutil.copytree(ROOT / "webui", tmp_path / "webui")
+    shutil.copytree(ROOT / "onmyoji-daemon/src", tmp_path / "onmyoji-daemon/src", ignore=shutil.ignore_patterns("__pycache__"))
     module = tmp_path / "onmyoji-daemon/src/onmyoji_daemon/cloudflare_tunnel/web.py"
-    module.parent.mkdir(parents=True)
     module.write_text(PYTHON_BRIDGE, encoding="utf-8")
+    (tmp_path / "tmp/web-ui").mkdir(parents=True)
     config = tmp_path / "configs/onmyoji-system.toml"
     config.parent.mkdir()
     config.write_text(
@@ -2011,7 +2012,7 @@ def test_portal_updates_in_place_with_protected_navigation(tmp_path: Path) -> No
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment, **detached_output) as server:
         try:
             sign_in(client, base, server=server)
-            run_browser_check(tmp_path, base, cookies, PORTAL_CHECK)
+            run_browser_check(tmp_path, base, cookies, PORTAL_CHECK, timeout=120)
             assert "enabled = true" in catalog.read_text(encoding="utf-8")
         finally:
             server.terminate()

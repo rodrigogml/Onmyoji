@@ -25,7 +25,8 @@ self.addEventListener('fetch', (event) => {
     if (request.mode !== 'navigate' || request.destination !== 'document' || request.method !== 'GET') return;
 
     const url = new URL(request.url);
-    if (url.origin !== self.location.origin || !['/', '/index.php'].includes(url.pathname) || url.searchParams.has('asset')) return;
+    if (url.origin !== self.location.origin || !['/', '/index.php'].includes(url.pathname)
+        || url.searchParams.has('asset') || url.searchParams.has('api')) return;
 
     event.respondWith(fetch(request).catch(async () => {
         const page = await caches.match(offlinePage, { cacheName: offlineCache });

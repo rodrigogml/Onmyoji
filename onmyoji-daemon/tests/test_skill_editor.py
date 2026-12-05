@@ -1,0 +1,194 @@
+"""Contrato do editor de fontes, incluindo revisões e projeção no workspace."""
+
+import base64
+import codecs
+from pathlib import Path
+import stat
+
+import pytest
+
+from onmyoji_daemon.shikigami_skills import ShikigamiSkillMaterializer
+from onmyoji_daemon.skill_editor import SkillEditorError, dispatch, revision_bytes
+
+
+@pytest.fixture
+def instance(tmp_path: Path) -> tuple[Path, Path, Path]:
+    root = tmp_path / 'instance'
+    catalog = root / 'configs/shikigami/skills.toml'
+    catalog.parent.mkdir(parents=True)
+    catalog.write_bytes(b'schema_version = 1\r\n\r\n[skills."public-id"] # ficha\r\n'
+                        b'enabled = false # publicacao\r\nmode = "managed_copy"\r\nsource = "local-name"\r\n')
+    source = root / 'shikigami-skills/local-name'
+    source.mkdir(parents=True)
+    (source / 'SKILL.md').write_bytes(b'---\r\nname: demo\r\n---\r\n\r\n# Exemplo\r\n')
+    return root, source, catalog
+
+
+def call(instance: tuple[Path, Path, Path], action: str, **payload):
+    return dispatch(instance[0], action, {'skill': 'public-id', **payload})
+
+
+def test_publication_uses_catalog_id_preserving_the_existing_format(instance, tmp_path):
+    root, source, catalog = instance
+    proposal = source / 'SKILL-2026-12-05.Proposed.MD'
+    proposal.write_bytes(b'# Review\n')
+    original = catalog.read_bytes()
+    first = call(instance, 'publication', enabled=True, revision=revision_bytes(original))
+    assert first['enabled'] is True
+    assert catalog.read_bytes() == original.replace(b'false', b'true')
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    assert ShikigamiSkillMaterializer(root).synchronize(workspace) is True
+    published = workspace / '.agents/skills/public-id'
+    assert (published / 'SKILL.md').read_bytes() == (source / 'SKILL.md').read_bytes()
+    assert not (published / proposal.name).exists()
+    with pytest.raises(SkillEditorError, match='catálogo mudou') as caught:
+        call(instance, 'publication', enabled=False, revision=revision_bytes(original))
+    assert caught.value.code == 'stale_revision'
+    assert caught.value.details == first
+
+
+def test_setup_script_is_a_marker_for_editing_but_not_for_publication(instance):
+    _, source, catalog = instance
+    (source / 'SKILL.md').unlink()
+    script = source / 'setupSkill.py'
+    script.write_bytes(b'raise SystemExit("Do not execute")\n')
+    assert call(instance, 'tree')['items'][0]['path'] == 'setupSkill.py'
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'publication', enabled=True, revision=revision_bytes(catalog.read_bytes()))
+    assert caught.value.code == 'missing_definition'
+    catalog.write_bytes(catalog.read_bytes().replace(b'false', b'true'))
+    script.unlink()
+    assert call(instance, 'publication', enabled=False, revision=revision_bytes(catalog.read_bytes()))['enabled'] is False
+
+
+def test_markdown_confirmation_binds_path_revision_result_and_session(instance):
+    _, source, _ = instance
+    key = 'a' * 64
+    current = call(instance, 'file', path='SKILL.md')
+    assert current['content'] == '---\nname: demo\n---\n\n# Exemplo\n'
+    assert current['newline'] == 'CRLF'
+    assert current['movable'] is False and current['editable'] is True
+    payload = {'path': 'SKILL.md', 'revision': current['revision'], 'content': '# Edição\n', '_confirmationKey': key}
+    prepared = call(instance, 'prepare-save', **payload)
+    for changes in ({'content': '# Outra edição\n'}, {'_confirmationKey': 'b' * 64}):
+        with pytest.raises(SkillEditorError) as caught:
+            call(instance, 'save', **(payload | changes), resultHash=prepared['resultHash'])
+        assert caught.value.code == 'confirmation_required'
+    assert b'name: demo' in (source / 'SKILL.md').read_bytes()
+    content = '---\nname: demo\n---\n\n# Edição\n'
+    payload['content'] = content
+    prepared = call(instance, 'prepare-save', **payload)
+    saved = call(instance, 'save', **payload, resultHash=prepared['resultHash'])
+    assert saved['content'] == content
+    assert (source / 'SKILL.md').read_bytes() == content.replace('\n', '\r\n').encode('utf-8')
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'save', **payload, resultHash=prepared['resultHash'])
+    assert caught.value.code == 'stale_revision'
+
+
+@pytest.mark.parametrize(('bom', 'codec', 'expected_bom'), (
+    (codecs.BOM_UTF8, 'utf-8', codecs.BOM_UTF8),
+    (codecs.BOM_UTF16_LE, 'utf-16-le', codecs.BOM_UTF16_LE),
+    (codecs.BOM_UTF16_BE, 'utf-16-be', codecs.BOM_UTF16_BE),
+    (codecs.BOM_UTF32_LE, 'utf-32-le', codecs.BOM_UTF32_LE),
+    (codecs.BOM_UTF32_BE, 'utf-32-be', codecs.BOM_UTF32_BE),
+))
+def test_text_saves_preserve_the_original_encoding_and_line_endings(instance, bom, codec, expected_bom):
+    _, source, _ = instance
+    path = source / 'boas práticas.txt'
+    path.write_bytes(bom + 'começo\nmeio\r\nfim\n'.encode(codec))
+    previous = call(instance, 'file', path=path.name)
+    assert previous['encoding'] == codec.upper()
+    assert previous['bom'] is True and previous['newline'] == 'mixed'
+    call(instance, 'save', path=path.name, revision=previous['revision'], content='começo\nmeio\nfim\nmais\n')
+    assert path.read_bytes() == expected_bom + 'começo\nmeio\r\nfim\nmais\n'.encode(codec)
+
+
+def test_tree_uses_exact_dated_proposals_and_does_not_follow_links(instance):
+    _, source, _ = instance
+    nested = source / 'Referências'
+    nested.mkdir()
+    original = nested / 'guia.md'
+    original.write_bytes(b'# Guia\n')
+    for name in ('guia-2026-12-05.proposed.md', 'guia-2026-12-01.proposed.md', 'guia-2026-11-31.proposed.md',
+                 'outro-2026-12-05.proposed.md'):
+        (nested / name).write_bytes(b'# Proposta\n')
+    try:
+        (nested / 'link').symlink_to(source.parent, target_is_directory=True)
+    except OSError:
+        pass  # O host Windows pode exigir uma permissão especial para criar links em fixtures.
+    path = 'Referências/guia.md'
+    opened = call(instance, 'file', path=path)
+    assert [item['path'].rsplit('/', 1)[-1] for item in opened['proposals']] == [
+        'guia-2026-12-05.proposed.md', 'guia-2026-12-01.proposed.md',
+    ]
+    assert call(instance, 'file', path=opened['proposals'][0]['path'])['original'] == path
+    assert call(instance, 'file', path='Referências/outro-2026-12-05.proposed.md')['original'] is None
+    assert all(entry['name'] != 'link' for entry in call(instance, 'tree', path='Referências')['items'])
+    (nested / 'guia.markdown').write_bytes(b'# Duplicado\n')
+    assert call(instance, 'file', path=path)['proposals'] == []
+    assert call(instance, 'search', query='GUia')['items']
+
+
+def test_tree_pages_are_sorted_and_keep_previous_entries_accessible(instance, monkeypatch):
+    from onmyoji_daemon import skill_editor
+
+    _, source, _ = instance
+    (source / 'Z').mkdir()
+    (source / 'a.txt').write_bytes(b'a\n')
+    monkeypatch.setattr(skill_editor, 'MAX_TREE_RESULTS', 2)
+    first = call(instance, 'tree')
+    assert [entry['path'] for entry in first['items']] == ['Z', 'a.txt']
+    assert first['nextOffset'] == 2 and first['truncated'] is True
+    second = call(instance, 'tree', offset='2')
+    assert [entry['path'] for entry in second['items']] == ['SKILL.md']
+    assert second['nextOffset'] is None and second['truncated'] is False
+
+
+@pytest.mark.parametrize('path', ('../other/SKILL.md', '/SKILL.md', 'x\\a.txt', 'C:foo', 'x/.git/config', '.env', 'nul.txt'))
+def test_inputs_cannot_address_other_roots_or_reserved_names(instance, path):
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'file', path=path)
+    assert caught.value.code == 'unsafe_path'
+
+
+def test_file_management_has_revisions_and_never_overwrites_existing_entries(instance):
+    _, source, _ = instance
+    folder = call(instance, 'create', path='assets', kind='directory')
+    content = b'\x89PNG\r\n\x1a\nrestante-para-teste'
+    image = call(instance, 'import', path='assets/ícone.png', content=base64.b64encode(content).decode('ascii'))
+    assert call(instance, 'asset', path=image['path'])['mime'] == 'image/png'
+    assert (source / image['path']).read_bytes() == content
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'create', path=image['path'], kind='file')
+    assert caught.value.code == 'already_exists'
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'delete', path=folder['path'], revision=folder['revision'])
+    assert caught.value.code == 'stale_revision'
+    current = next(entry for entry in call(instance, 'tree')['items'] if entry['name'] == 'assets')
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'delete', path=current['path'], revision=current['revision'])
+    assert caught.value.code == 'not_empty'
+    moved = call(instance, 'move', path=image['path'], to='imagem.png', revision=image['revision'])
+    assert (source / moved['path']).read_bytes() == content
+    moved = call(instance, 'move', path=moved['path'], to='Imagem.png', revision=moved['revision'])
+    assert moved['path'] == 'Imagem.png'
+    assert 'Imagem.png' in {entry.name for entry in source.iterdir()}
+    call(instance, 'delete', path=moved['path'], revision=moved['revision'])
+    assert not (source / moved['path']).exists()
+
+
+def test_replacing_text_preserves_permissions_and_rejects_a_stale_save(instance):
+    _, source, _ = instance
+    path = source / 'script.sh'
+    path.write_bytes(b'#!/bin/sh\n')
+    path.chmod(0o750)
+    expected_mode = stat.S_IMODE(path.stat().st_mode)
+    original = call(instance, 'file', path=path.name)
+    call(instance, 'save', path=path.name, revision=original['revision'], content='#!/bin/sh\nexit 0\n')
+    assert stat.S_IMODE(path.stat().st_mode) == expected_mode
+    with pytest.raises(SkillEditorError) as caught:
+        call(instance, 'save', path=path.name, revision=original['revision'], content='#!/bin/sh\nexit 1\n')
+    assert caught.value.code == 'stale_revision'
+    assert path.read_bytes() == b'#!/bin/sh\nexit 0\n'

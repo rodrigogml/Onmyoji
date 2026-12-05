@@ -47,7 +47,8 @@ function webOperationPython(string $root, array $instance): string
  */
 function webPythonOperation(
     string $root, array $instance, string $module, string $label, string $action,
-    int $timeout, array $input, array $sensitiveFields = [], int $maxInputBytes = 8192
+    int $timeout, array $input, array $sensitiveFields = [], int $maxInputBytes = 8192,
+    int $maxOutputBytes = 262144
 ): array
 {
     $source = resolveOnmyojiPath($root, 'onmyoji-daemon/src');
@@ -94,14 +95,14 @@ function webPythonOperation(
         $deadline = hrtime(true) + $timeout * 1_000_000_000;
         while (($processStatus = proc_get_status($process))['running']) {
             clearstatcache(true, $file);
-            if (hrtime(true) >= $deadline || filesize($file) > 262144) {
+            if (hrtime(true) >= $deadline || filesize($file) > $maxOutputBytes) {
                 throw new RuntimeException("A operação {$label} excedeu o limite. Consulte o diagnóstico antes de repetir.");
             }
             usleep(25000);
         }
         rewind($output);
-        $raw = stream_get_contents($output, 262145);
-        $response = is_string($raw) && strlen($raw) <= 262144 ? json_decode($raw, true, 16) : null;
+        $raw = stream_get_contents($output, $maxOutputBytes + 1);
+        $response = is_string($raw) && strlen($raw) <= $maxOutputBytes ? json_decode($raw, true, 32) : null;
         if (($response['ok'] ?? null) === false) {
             $error = $response['error']['message'] ?? null;
             if (is_string($error)) {

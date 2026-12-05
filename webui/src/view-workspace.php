@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 ?>
 <div id="portal-view" data-portal-view="<?= $escape($section) ?>" data-portal-fragment="portal-view"<?= $isChat ? ' data-portal-chat="' . (($chatLive ?? false) ? 'live' : 'preview') . '" data-portal-chat-module="/' . $escape($versionedAsset(($chatLive ?? false) ? 'chat-live.js' : 'chat.js')) . '"' : '' ?>
+     <?php if ($section === 'skills' && is_string($selectedSkillId) && $selectedSkillId !== '') : ?>
+         data-portal-skill="<?= $escape($selectedSkillId) ?>"
+     <?php endif; ?>
      <?php if ($keepassGrant !== null) : ?>
          data-keepass-scope="<?= $escape($keepassScope) ?>" data-keepass-grant="<?= $escape($keepassGrant['grant']) ?>"
          data-keepass-expires="<?= $escape($keepassGrant['expiresAt']) ?>" data-keepass-server-time="<?= time() ?>"
@@ -20,6 +23,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
 ?>
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
+<?php elseif ($section === 'skills') : ?>
+    <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>
 <?php if (in_array($section, ['visao-geral', 'codex', 'cloudflare', 'keepass', 'keepass-access', 'tuneis', 'git'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
@@ -33,7 +38,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 </div>
 <?php endif; ?>
 
-<?php $hasSettingsPanel = $isGit || $section === 'skills'; ?>
+<?php $hasSettingsPanel = $isGit; ?>
 <?php if ($hasSettingsPanel) : ?>
     <div id="portal-settings-panel" data-portal-fragment="portal-settings-panel">
     <?php if ($updateNotice !== null && $updateNotice['kind'] !== 'pending') : ?>

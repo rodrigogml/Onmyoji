@@ -18,7 +18,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .start_setup import available_port, find_php, stop_server
@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND_HOST = "127.0.0.1"
 READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
+MAX_SKILL_BODY_BYTES = 8 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
                   "Accept-Language", "If-None-Match", "If-Modified-Since", "Range", "X-CSRF-Token")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -107,14 +108,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         headers["Connection"] = "close"
         return headers
 
-    def _request_body_length(self, upload: bool) -> int | None:
+    def _request_body_length(self, upload: bool, skills_api: bool = False) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or len(lengths) > 1:
             raise ValueError("Enquadramento HTTP inválido.")
         if lengths and not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
             raise ValueError("Tamanho HTTP inválido.")
         length = int(lengths[0]) if lengths else 0
-        if length > (_gateway_file_limit() if upload else MAX_BODY_BYTES):
+        limit = _gateway_file_limit() if upload else MAX_SKILL_BODY_BYTES if skills_api else MAX_BODY_BYTES
+        if length > limit:
             raise OverflowError
         allows_body = self.command in {"POST", "PATCH", "DELETE"}
         if length and not allows_body:
@@ -141,7 +143,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _forward(self):
         self.close_connection = True
-        path = self.path.split("?", 1)[0]
+        path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
         gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
         if not (panel_path or gateway_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
@@ -150,7 +152,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
         try:
             headers = self._request_headers()
-            length = self._request_body_length(upload)
+            params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}
+            skills_api = params.get("section") == ["skills"] and len(params.get("api", [])) == 1
+            length = self._request_body_length(upload, skills_api)
         except PanelLaunchError:
             self._upload_error(503, "service_unavailable")
             return

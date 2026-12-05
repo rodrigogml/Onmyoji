@@ -91,7 +91,7 @@ def _debug_port(profile: Path, browser: subprocess.Popen) -> str:
     raise AssertionError("O Chromium não disponibilizou o canal local de teste.")
 
 
-def run_browser_check(tmp_path: Path, base: str, cookies, script: str) -> None:
+def run_browser_check(tmp_path: Path, base: str, cookies, script: str, *, timeout: int = 75) -> None:
     node, chromium = shutil.which("node"), _chromium()
     if not node or not chromium:
         pytest.skip("Node.js e Chromium são necessários para o teste de navegador.")
@@ -111,7 +111,7 @@ def run_browser_check(tmp_path: Path, base: str, cookies, script: str) -> None:
             scenario.write_text(BROWSER_START + script + BROWSER_CLOSE, encoding="utf-8")
             completed = subprocess.run([node, str(scenario), port, base],
                                        input=json.dumps([(cookie.name, cookie.value) for cookie in cookies]),
-                                       cwd=tmp_path, capture_output=True, check=False, encoding="utf-8", timeout=75)
+                                       cwd=tmp_path, capture_output=True, check=False, encoding="utf-8", timeout=timeout)
             assert completed.returncode == 0, completed.stderr
         finally:
             if browser.poll() is None:

@@ -53,7 +53,7 @@ from onmyoji_daemon.mcp.ocr.runtime import DocumentError, install_runtime as ins
 from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path, codex_home
 from onmyoji_daemon.telegram_commands import command_sync_is_current
 from onmyoji_daemon.setup_initial import (
-    APPROVALS, SANDBOXES, InitialSetupError, Skill, catalog_model, codex_model_catalog,
+    APPROVALS, SANDBOXES, InitialSetupError, Skill, catalog_model, change_skill_publication, codex_model_catalog,
     codex_setup_directory, complete_initial_installation, config_path,
     conflicting_skill_ids, current_execution_profile, default_system, diagnostic_detail,
     discover as discover_instance_skills, discover_codex_executables, enabled_ids,
@@ -4388,9 +4388,7 @@ def skill_menu(skill: Skill, root: Path, skills: list[Skill]) -> None:
         if conflicted:
             result(False, "Esta skill possui um ID em conflito e não pode ser alterada.")
         elif choice == "1":
-            identifiers = enabled_ids(root, skills)
-            (identifiers.discard if enabled else identifiers.add)(skill.identifier)
-            ok, message = save_enabled(root, identifiers, skills)
+            ok, message = change_skill_publication(root, skill.identifier, not enabled, skills)
             result(ok, message if ok else f"{message} A alteração foi desfeita.")
         elif choice == "2" and skill.setup_script is not None:
             ok, message = invoke(skill, root)
@@ -4544,10 +4542,7 @@ def main() -> int:
             return 2
         if args.json: print(json.dumps({"ok": False, "error": {"code": "interactive_only", "message": "Use as ações não interativas declaradas pela própria skill."}}, ensure_ascii=False)); return 2
         ok, _message = invoke(by_id[args.skill], ROOT); return 0 if ok else 2
-    skill = by_id[args.skill]
-    active = enabled_ids(ROOT, skills)
-    (active.add if args.action == "enable" else active.discard)(args.skill)
-    ok, message = save_enabled(ROOT, active, skills)
+    ok, message = change_skill_publication(ROOT, args.skill, args.action == "enable", skills)
     print(json.dumps({"ok": ok, "skill": args.skill, "enabled": args.action == "enable", "message": message}, ensure_ascii=False) if args.json else message)
     return 0 if ok else 2
 
