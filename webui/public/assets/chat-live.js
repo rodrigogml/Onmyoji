@@ -170,6 +170,15 @@ export function initializeChat(chat) {
         } catch { /* A conversa ainda funciona quando o navegador bloqueia armazenamento. */ }
     }
 
+    function draftKey(id) {
+        return `onmyoji.chat.draft.${id}`;
+    }
+
+    function setDraft(thread, text) {
+        thread.draft = text;
+        if (thread.id) writeStorage(draftKey(thread.id), text || null);
+    }
+
     function conversationEndpoint(id) {
         return `/api/conversations/${encodeURIComponent(id)}`;
     }
@@ -235,7 +244,7 @@ export function initializeChat(chat) {
         },
         consumeCommand(thread, command) {
             if (thread.draft !== command) return;
-            thread.draft = '';
+            setDraft(thread, '');
             skills.reset(thread);
             forgetAttempt(thread);
             if (thread === composerThread() && input.value === command) {
@@ -261,7 +270,10 @@ export function initializeChat(chat) {
             const pin = row.querySelector('[data-chat-live-pin]');
             pin.dataset.chatLivePin = record.id;
             const menuToggle = row.querySelector('[data-chat-thread-menu-toggle]');
-            thread = { id: record.id, row, control, pin, menuToggle, draft: '', attachmentDraft: [], attempt: null, messages: new Map(), messageNodes: new Map(), nextCursor: 0 };
+            thread = {
+                id: record.id, row, control, pin, menuToggle, draft: readStorage(draftKey(record.id)) ?? '',
+                attachmentDraft: [], attempt: null, messages: new Map(), messageNodes: new Map(), nextCursor: 0,
+            };
             thread.voiceRequested = readStorage(`onmyoji.chat.voice.${thread.id}`) === 'audio';
             conversations.set(thread.id, thread);
         }
@@ -1309,7 +1321,7 @@ export function initializeChat(chat) {
         const { conversation } = await request('/api/conversations', { client_creation_id: draft.creationId });
         const thread = register(conversation);
         const shouldOpen = composerThread() === draft || active === thread;
-        thread.draft = draft.draft;
+        setDraft(thread, draft.draft);
         thread.attachmentDraft = draft.attachmentDraft;
         thread.skillDraft = draft.skillDraft;
         thread.sending = true;
@@ -1545,7 +1557,7 @@ export function initializeChat(chat) {
         if (action === 'delete' || outcome === 'missing') {
             thread.deleted = true;
             writeStorage(`onmyoji.chat.voice.${thread.id}`, null);
-            thread.draft = '';
+            setDraft(thread, '');
             attachments.clearDraft(thread);
             forgetAttempt(thread);
             clearHistoryWindow(thread);
@@ -1611,11 +1623,13 @@ export function initializeChat(chat) {
     function reconcileAttempt(thread) {
         const storedId = readStorage(attemptKey(thread))?.split(':').at(-1);
         const id = thread.attempt?.id ?? storedId;
-        if (!id || ![...thread.messages.values()].some((message) => message.client_message_id === id)) return;
-        const confirmedDraft = thread.attempt?.text === thread.draft.trim();
+        if (!id) return;
+        const confirmed = [...thread.messages.values()].find((message) => message.client_message_id === id);
+        if (!confirmed) return;
+        const confirmedDraft = (thread.attempt?.text ?? confirmed.text) === thread.draft.trim();
         forgetAttempt(thread);
         if (confirmedDraft) {
-            thread.draft = '';
+            setDraft(thread, '');
             skills.reset(thread);
             attachments.clearDraft(thread);
             setSendFeedback(thread);
@@ -1698,7 +1712,7 @@ export function initializeChat(chat) {
         notifyChat(send, null, { key: 'chat-send-blocked' });
         const skillIds = skills.selection(thread);
         if (!thread.id) {
-            thread.draft = input.value;
+            setDraft(thread, input.value);
             thread.sending = true;
             writeStorage(selectionKey(), closedSelection);
             setSendFeedback(thread, 'Criando conversa…', 'send', 'pending');
@@ -1746,7 +1760,7 @@ export function initializeChat(chat) {
             if (queued && thread.hasNewer) thread.messages.delete(message.id);
             else boundHistoryWindow(thread, 'newer');
             forgetAttempt(thread);
-            thread.draft = '';
+            setDraft(thread, '');
             skills.reset(thread);
             attachments.clearDraft(thread);
             setSendFeedback(thread);
@@ -1848,7 +1862,7 @@ export function initializeChat(chat) {
             if (queued) await actOnQueue(thread, message, 'edit');
             const skillsRestored = await skills.recover(thread, draftSkills, draftText);
             if (thread.deleted || (!queued && thread.record.archived)) return;
-            thread.draft = draftText;
+            setDraft(thread, draftText);
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
             if (queued) thread.voiceRequested = message.reply_mode === 'audio';
@@ -2036,7 +2050,7 @@ export function initializeChat(chat) {
     renameForm.addEventListener('submit', saveTitle);
     input.addEventListener('input', () => {
         const draft = composerThread();
-        draft.draft = input.value;
+        setDraft(draft, input.value);
         if (draft.attempt && input.value.trim() !== draft.attempt.text) forgetAttempt(draft);
         skills.update(draft);
         syncControls();

@@ -205,7 +205,7 @@ DRAWER_CHECK = r"""
     }
 
     async function openSection(section) {
-        if (section === 'codex') await showSettings();
+        if (section === 'codex' || section === 'skills') await showSettings();
         else {
             await openDrawer();
             if (await evaluate(`!${settingsMenu}.hidden`)) await click(back);
@@ -253,7 +253,7 @@ DRAWER_CHECK = r"""
         return ${drawer} === window.initialDrawer && location.href === window.initialDestination
             && document.activeElement === ${select(back)} && !${footer}.getClientRects().length
             && ${settingsMenu}.querySelector('.navigation-group p').textContent.trim() === 'Geral'
-            && sections.join(',') === 'keepass,codex,cloudflare,git';
+            && sections.join(',') === 'keepass,codex,cloudflare,skills,git';
     })()`)) throw Error('O menu de configurações precisa abrir Geral, focalizar Voltar e usar o mesmo painel.');
     await click(back);
     await waitFor(`(${showsMain}) && document.activeElement === ${select(next)}`, 'Voltar precisa devolver o foco à engrenagem.');
@@ -650,6 +650,105 @@ HISTORY_WINDOW_CHECK = r"""
 """
 
 
+MOBILE_BACK_AFTER_RELOAD_CHECK = r"""
+    const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {
+        width, height, deviceScaleFactor: 1, mobile: false,
+    });
+    const draft = '  Rascunho ainda não enviado.\nSegunda linha  ';
+    const input = "document.querySelector('[data-chat-input]')";
+    const panel = "document.querySelector('[data-chat-live]')?.dataset.chatPanel";
+    const selected = `[data-chat-thread=${JSON.stringify(threadId)}]`;
+    const conversationOpen = `${panel} === 'messages' && document.querySelector('[data-chat-title]')?.textContent === 'Conversa do rascunho'
+        && ${input} && !${input}.disabled && !${input}.readOnly`;
+    const hasDraft = `${input}.value === ${JSON.stringify(draft)}`;
+    const hasAttachment = "document.querySelector('[data-chat-draft-name]')?.textContent === 'rascunho.txt'";
+    const tap = async selector => {
+        const point = await evaluate(`(() => {
+            const target = document.querySelector(${JSON.stringify(selector)});
+            const box = target.getBoundingClientRect();
+            const x = box.left + box.width / 2, y = box.top + box.height / 2;
+            return target.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+        })()`);
+        if (!point) throw Error('O controle móvel não está disponível para toque. ' + selector);
+        await command('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]});
+        await command('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    };
+
+    await command('Page.enable');
+    await resize(1366, 768);
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(`document.readyState === 'complete' && (${conversationOpen})`, 'A conversa inicial não abriu.');
+    await evaluate(`${input}.focus()`);
+    await command('Input.insertText', {text: draft});
+    await waitFor(hasDraft, 'O campo não recebeu as duas linhas do rascunho.');
+
+    await evaluate("history.replaceState({onmyojiChatPanel: 'messages'}, '')");
+    const history = await command('Page.getNavigationHistory');
+    if (history.currentIndex !== 1 || history.entries[0]?.url !== 'about:blank') {
+        throw Error('A recarga de teste precisa partir de uma única entrada de conversas, sem lista anterior.');
+    }
+    const originalDocument = await evaluate('performance.timeOrigin');
+    await resize(360, 740);
+    await command('Emulation.setTouchEmulationEnabled', {enabled: true});
+    const loaded = new Promise(resolve => {
+        const onLoad = ({data}) => {
+            if (JSON.parse(data).method !== 'Page.loadEventFired') return;
+            socket.removeEventListener('message', onLoad);
+            resolve();
+        };
+        socket.addEventListener('message', onLoad);
+    });
+    await command('Page.reload');
+    await loaded;
+    await waitFor(`innerWidth === 360 && performance.timeOrigin !== ${originalDocument} && (${conversationOpen})`,
+        'A conversa não reapareceu após a recarga no celular.');
+    const reloadedDraft = await evaluate(hasDraft);
+    const sameDocument = `location.href === ${JSON.stringify(base + '/?section=conversas')}
+        && performance.timeOrigin === ${await evaluate('performance.timeOrigin')}`;
+    await waitFor("!document.querySelector('[data-chat-attach]').disabled", 'O compositor móvel não habilitou anexos.');
+    await command('Page.setInterceptFileChooserDialog', {enabled: true});
+    await tap('[data-chat-attach]');
+    const documentNode = (await command('DOM.getDocument')).root;
+    const picker = await command('DOM.querySelector', {nodeId: documentNode.nodeId, selector: '[data-chat-picker]'});
+    await command('DOM.setFileInputFiles', {nodeId: picker.nodeId, files: [nativeFile]});
+    await waitFor(hasAttachment, 'O anexo selecionado não apareceu no rascunho.');
+
+    await tap('[data-chat-show=threads]');
+    await waitFor(`!(${sameDocument}) || ${panel} === 'threads'`, 'O toque em Voltar não mostrou o catálogo de conversas.');
+    if (!await evaluate(`(${sameDocument}) && !document.querySelector('[data-chat-region=threads]').inert`)) {
+        throw Error('Voltar à lista não pode sair da página ou recarregar o documento.');
+    }
+    if (!reloadedDraft) throw Error('A recarga descartou o rascunho da conversa aberta.');
+    await tap(selected);
+    const intactDraft = `(${sameDocument}) && (${conversationOpen}) && (${hasDraft}) && (${hasAttachment})`;
+    await waitFor(intactDraft, 'Resselecionar a conversa deve manter a página, o texto completo e o anexo.');
+    await evaluate('setTimeout(() => history.back(), 0)');
+    await waitFor(`(${sameDocument}) && ${panel} === 'threads'`, 'Voltar no navegador deve abrir a nova entrada da lista.');
+    await evaluate('setTimeout(() => history.forward(), 0)');
+    await waitFor(intactDraft, 'Avançar no navegador deve restaurar a conversa, o texto e o anexo.');
+"""
+
+
+def test_mobile_back_to_list_after_reload_without_a_list_predecessor(tmp_path: Path, monkeypatch) -> None:
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    browser, cookies = new_browser()
+    attachment = tmp_path / "rascunho.txt"
+    attachment.write_text("Arquivo para o rascunho.", encoding="utf-8")
+    with closing(gateway.database):
+        thread_id = gateway.store.web_create(owner, "Conversa do rascunho")["id"]
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            fixture = f"const threadId = {json.dumps(thread_id)}, nativeFile = {json.dumps(str(attachment))};\n"
+            run_browser_check(tmp_path, url, cookies, fixture + MOBILE_BACK_AFTER_RELOAD_CHECK)
+
+
 def test_drawer_opens_mobile_catalogue_and_preserves_desktop_selection(tmp_path: Path, monkeypatch) -> None:
     php = shutil.which("php")
     if not php:
@@ -712,6 +811,9 @@ def test_operator_manages_and_reads_conversations_across_screen_sizes(tmp_path: 
         if not windowed:
             oldest = store.web_create(owner, "Primeiro tópico")["id"]
             store.web_submit(owner, oldest, uuid4().hex, "A projeção de novembro")
+            inbox = store.next_input("web:" + oldest, 0)["id"]
+            execution = store.reserve("web:" + oldest, 0, inbox, 30)
+            store.save_terminal_output(execution, "completed", "Histórico registrado.", "item-oldest", "text", False)
             for index in range(54):
                 store.web_create(owner, f"Conversa {index}")
         current = store.web_create(owner, "Sessão longa")["id"]

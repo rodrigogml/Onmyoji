@@ -58,6 +58,8 @@ Em **Permissões de execução**, selecione o sandbox e a política de aprovaç�
 
 Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
 
+No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa, você pode continuar o rascunho. Recarregar a página na mesma aba também restaura o texto do rascunho daquela conversa.
+
 ## Acompanhar uma resposta em Conversas
 
 Falhas e avisos de execução aparecem no centro da linha do tempo, junto ao turno que os gerou.
