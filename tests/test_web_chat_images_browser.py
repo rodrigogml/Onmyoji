@@ -94,7 +94,12 @@ def test_chat_previews_images_in_history_and_directory(tmp_path, monkeypatch):
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
-    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+
+    def start_turn(conversation):
+        if pending := gateway.store.next_input(conversation, 0):
+            gateway.store.reserve(conversation, 0, pending["id"], 30)
+
+    monkeypatch.setattr(gateway, "_wake_worker", start_turn)
     browser, cookies = new_browser()
     with closing(gateway.database):
         gateway.store.web_create(owner, "Imagens")

@@ -139,6 +139,26 @@ def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeyp
             assert request(browser, url, path)[1]["messages"] == [receipt["message"]]
             assert request(browser, url, f"{path}/{receipt['message']['id']}")[1] == receipt
 
+            fragment = {"client_message_id": str(uuid4()), "text": "Complemento em fila"}
+            status, combined = request(browser, url, path, fragment, csrf=csrf)
+            assert status == 202 and combined["message"]["id"] == receipt["message"]["id"]
+            assert combined["message"]["text"] == payload["text"] + "\n\n" + fragment["text"]
+            assert request(browser, url, path, fragment, csrf=csrf) == (202, combined)
+            history = request(browser, url, path)[1]
+            assert len(history["messages"]) == 1
+            assert history["queued_message"]["text"] == combined["message"]["text"]
+            queue_path = f"{path}/{receipt['message']['id']}/queue"
+            edit = {"action": "edit", "revision": combined["message"]["queue_revision"]}
+            assert request(guest, url, queue_path, edit)[0] == 401
+            assert request(browser, url, queue_path, edit)[0] == 403
+            assert request(browser, url, queue_path, dict(edit, revision=receipt["message"]["queue_revision"]), csrf=csrf)[0] == 409
+            assert request(browser, url, queue_path, dict(edit, action="steer"), csrf=csrf)[0] == 409
+            status, removed = request(browser, url, queue_path, edit, csrf=csrf)
+            assert status == 200 and removed["message"]["queue_removal"] == "edit"
+            history = request(browser, url, path)[1]
+            assert history["queued_message"] is None and history["messages"] == []
+            assert gateway.store.next_input("web:" + conversation, 0) is None
+
             endpoint = json.loads((tmp_path / ENDPOINT).read_text(encoding="utf-8"))
             link = http.client.HTTPConnection("127.0.0.1", endpoint["port"], timeout=5)
             try:
@@ -239,9 +259,16 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
 
             history = f"{resource}/messages"
             messages = []
+            destination = "web:" + first["id"]
             for text in ("Uma", "Duas", "Três"):
                 status, body = request(browser, url, history, {"text": text, "client_message_id": str(uuid4())}, csrf=csrf)
                 assert status == 202
+                if text != "Três":
+                    inbox = gateway.store.next_input(destination, 0)["id"]
+                    execution = gateway.store.reserve(destination, 0, inbox, 30)
+                    gateway.store.save_terminal_output(execution, "completed_silent", None, "", "text", False)
+                    status, body = request(browser, url, f"{history}/{body['message']['id']}")
+                    assert status == 200
                 messages.append(body["message"])
             latest = request(browser, url, f"{history}?limit=2")[1]
             assert latest["messages"] == messages[1:]

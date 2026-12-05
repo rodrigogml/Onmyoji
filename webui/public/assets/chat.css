@@ -597,7 +597,7 @@
     max-height: calc(100dvh - 1rem);
 }
 
-.chat-conversation-actions button {
+:is(.chat-conversation-actions, .chat-queue-actions) button {
     display: flex;
     align-items: center;
     gap: 0.6rem;
@@ -612,19 +612,19 @@
     cursor: pointer;
 }
 
-.chat-conversation-actions button:disabled {
+:is(.chat-conversation-actions, .chat-queue-actions) button:disabled {
     cursor: default;
     opacity: 0.55;
 }
 
-.chat-conversation-actions button:not(:disabled):hover,
-.chat-conversation-actions button:focus-visible {
+:is(.chat-conversation-actions, .chat-queue-actions) button:not(:disabled):hover,
+:is(.chat-conversation-actions, .chat-queue-actions) button:focus-visible {
     background: var(--surface-hover);
     color: var(--gold);
     outline-offset: -2px;
 }
 
-.chat-conversation-actions svg {
+:is(.chat-conversation-actions, .chat-queue-actions) svg {
     width: 1rem;
     height: 1rem;
 }
@@ -647,12 +647,12 @@
     background: var(--border);
 }
 
-.chat-conversation-actions .chat-menu-danger {
+:is(.chat-conversation-actions, .chat-queue-actions) .chat-menu-danger {
     color: var(--danger-text);
 }
 
-.chat-conversation-actions .chat-menu-danger:hover,
-.chat-conversation-actions .chat-menu-danger:focus-visible {
+:is(.chat-conversation-actions, .chat-queue-actions) .chat-menu-danger:not(:disabled):hover,
+:is(.chat-conversation-actions, .chat-queue-actions) .chat-menu-danger:focus-visible {
     background: var(--danger-subtle);
     color: var(--danger-text);
 }
@@ -1311,6 +1311,89 @@ a.chat-file-card {
     overscroll-behavior: contain;
 }
 
+.chat-composer-state {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 0.5rem;
+    width: min(100%, var(--chat-line-width));
+    min-width: 0;
+    margin: 0 auto 0.45rem;
+    font-size: 0.8125rem;
+}
+
+.chat-composer-state:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
+.chat-composer-state .chat-live-message-state,
+.chat-queued-preview {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-composer-state .chat-live-message-state {
+    flex-shrink: 0;
+    color: var(--muted);
+}
+
+.chat-queued {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: min(28rem, 100%);
+    margin-inline-start: auto;
+    padding: 0.14rem 0.15rem 0.14rem 0.65rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text);
+}
+
+.chat-queued-menu {
+    anchor-name: --chat-queued-menu;
+    min-width: 2rem;
+    min-height: 2rem;
+    border-radius: 50%;
+}
+
+.chat-queued[data-state='routing'] {
+    padding-inline-end: 0.65rem;
+    color: var(--muted);
+}
+
+.chat-queued-menu:has(+ .chat-queue-actions:popover-open) {
+    border-color: var(--selection-border);
+    background: var(--gold-deep);
+    color: var(--gold);
+}
+
+.chat-queue-actions {
+    position: fixed;
+    inset: auto var(--chat-gutter) calc(7rem + env(safe-area-inset-bottom)) auto;
+    width: max-content;
+    max-width: calc(100vw - 2rem);
+    max-height: min(13rem, 45dvh);
+    margin: 0;
+    padding: 0.25rem;
+}
+
+.chat-queue-actions:popover-open {
+    display: grid;
+    gap: 0.1rem;
+}
+
+@supports (bottom: anchor(top)) {
+    .chat-queue-actions {
+        position-anchor: --chat-queued-menu;
+        inset: auto anchor(right) calc(anchor(top) + 0.35rem) auto;
+        position-try-fallbacks: flip-block;
+    }
+}
+
 .chat-composer {
     position: relative;
     display: flex;
@@ -1325,6 +1408,26 @@ a.chat-file-card {
     border: 1px solid var(--border-strong);
     border-radius: 0.825rem;
     background: #121b2b;
+}
+
+.chat-composer-state:has(> :not([hidden])) + .chat-composer {
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+@container chat-canvas (max-height: 16rem) {
+    .chat-composer-area:has(.chat-composer-state > :not([hidden])) {
+        padding-block: 0.25rem max(0.25rem, env(safe-area-inset-bottom));
+    }
+
+    .chat-composer-state {
+        margin-block-end: 0.25rem;
+    }
+
+    .chat-composer-state:has(> :not([hidden])) + .chat-composer {
+        gap: 0.2rem;
+        padding-block: 0.25rem;
+    }
 }
 
 .chat-composer:focus-within, .chat-composer[data-chat-dragging] {

@@ -185,6 +185,20 @@ if ($chatLive ?? false) : ?>
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
             </div>
+            <div class="chat-composer-state">
+                <span class="chat-live-message-state" data-chat-composer-status role="status" hidden><span data-chat-composer-status-label></span></span>
+                <div class="chat-queued" data-chat-queued role="group" aria-label="Mensagem na fila" hidden>
+                    <span class="chat-queued-preview" data-chat-queued-preview></span>
+                    <button class="chat-icon-button chat-queued-menu" type="button" data-chat-queued-menu popovertarget="chat-queued-actions"
+                            aria-label="Opções da mensagem na fila" title="Opções da mensagem na fila"><?= $chatIcon('more') ?></button>
+                    <div class="chat-composer-popup chat-queue-actions" id="chat-queued-actions" data-chat-queue-popover popover="auto"
+                         role="group" aria-label="Ações da mensagem na fila">
+                        <button type="button" data-chat-queue-action="edit"><?= $chatIcon('edit') ?><span>Editar</span></button>
+                        <button class="chat-menu-danger" type="button" data-chat-queue-action="discard"><?= $chatIcon('delete') ?><span>Descartar</span></button>
+                        <button type="button" data-chat-queue-action="steer"><?= $chatIcon('arrow-right') ?><span>Direcionar</span></button>
+                    </div>
+                </div>
+            </div>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
                 <div class="chat-skill-suggestions chat-composer-popup" data-chat-skill-panel hidden>
                     <p class="chat-feedback" data-chat-skill-feedback role="status"></p>
@@ -356,7 +370,7 @@ if ($chatLive ?? false) : ?>
             <article class="chat-message chat-message-<?= $role ?>">
                 <span class="chat-message-avatar" aria-hidden="true"><?php if ($role === 'assistant') : ?><img src="?asset=logo" alt="" width="34" height="34"><?php else : ?>V<?php endif; ?></span>
                 <div class="chat-message-content">
-                    <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><span class="chat-live-message-state" data-chat-message-state hidden><span data-chat-state-label></span></span><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
+                    <div class="chat-message-meta"><strong><?= $escape($name) ?></strong><time data-chat-message-time></time><?php if ($role === 'user') : ?><button class="chat-message-retry" type="button" data-chat-message-retry hidden>Usar como rascunho</button><?php endif; ?></div>
                     <div class="chat-message-body" data-chat-message-text></div>
                     <div class="chat-message-files" data-chat-message-files aria-label="Anexos da mensagem" role="group" hidden></div>
                     <?php if ($role === 'assistant') : ?>

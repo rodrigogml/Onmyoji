@@ -156,7 +156,9 @@ CHAT_CHECK = r"""
     await waitFor("!document.querySelector('[data-chat-new]').disabled", 'A criação não reabilitou o botão com o catálogo indisponível.');
     await evaluate("window.fetch = window.fixtureFetch; window.dispatchEvent(new Event('online'))");
     await waitFor(`!${listFeedback}.textContent && ${listRetry}.hidden && !document.querySelector('[data-chat-new]').disabled`, 'O catálogo não se recuperou ao reconectar o celular.');
-    await waitFor("document.querySelector('[data-chat-title]').textContent === 'Conferir agenda' && document.querySelector('.chat-message-user [data-chat-message-text]')?.textContent === 'Conferir agenda'", 'O primeiro envio não gerou o título da conversa.');
+    await waitFor("document.querySelector('[data-chat-title]').textContent === 'Conferir agenda'"
+        + " && document.querySelector('[data-chat-queued]:not([hidden]) [data-chat-queued-preview]')?.textContent === 'Conferir agenda'",
+        'O primeiro envio não gerou o título da conversa e a mensagem na fila.');
 """
 
 
@@ -470,7 +472,9 @@ SEND_CHECK = r"""
     await click(send);
     await waitFor(`${notice('error', 'Envio sem confirmação.')} && sendRequests.length === 2 && ${editable} && ${preserved} && ${enabled}`, 'O tempo limite não informou a falha ou perdeu o rascunho.');
     await click(send);
-    await waitFor(`${select('.chat-message-user [data-chat-message-text]')}?.textContent.includes('Segunda linha.') && ${input}.value === ''`, 'A confirmação do Gateway não registrou a mensagem e limpou o rascunho.');
+    await waitFor(`${select('[data-chat-queued]:not([hidden]) [data-chat-queued-preview]')}?.textContent === 'Rascunho não enviado.…'
+        && !${select('.chat-message-user [data-chat-message-text]')} && ${input}.value === ''`,
+        'A confirmação do Gateway deve limpar o rascunho e manter a mensagem aguardando fora do histórico.');
     if (!await evaluate(`sendRequests.length === 3 && sendRequests.every(request =>
         request.text === ${JSON.stringify(draft.trim())} && request.client_message_id === sendRequests[0].client_message_id)`)) {
         throw Error('As tentativas mudaram o conteúdo ou a chave idempotente do envio.');
@@ -601,7 +605,8 @@ HISTORY_WINDOW_CHECK = r"""
     })()`);
     if (status !== 202) throw Error('A segunda aba não registrou a mensagem de teste.');
     await evaluate("window.dispatchEvent(new Event('online'))");
-    await new Promise(resolve => setTimeout(resolve, 350));
+    await waitFor("document.querySelector('[data-chat-queued]:not([hidden]) [data-chat-queued-preview]')?.textContent === 'Mensagem de outra aba'",
+        'A fila da outra aba deve aparecer no compositor mesmo durante a leitura do histórico.');
     await assertAnchor(newerAnchor);
 
     await waitFor(`Object.entries(sessionStorage).some(([key, value]) => key.startsWith('onmyoji.chat.anchor.')
@@ -611,7 +616,7 @@ HISTORY_WINDOW_CHECK = r"""
         && document.querySelector('[data-chat-live-latest]:not([hidden]):enabled')`, 'A recarga perdeu a janela de leitura.');
     await assertAnchor(newerAnchor);
     await click('[data-chat-live-latest]');
-    await waitForTail(121);
+    await waitForTail(120);
     await checkWindow();
 
     const recent = await checkWindow();
@@ -619,8 +624,10 @@ HISTORY_WINDOW_CHECK = r"""
     await waitFor(`${first} < ${recent[0]}`, 'A leitura não alcançou o histórico a partir da nova cauda.');
     await click('[data-chat-show=threads]');
     await click(selectedRow);
-    await waitForTail(121);
-    if ((await checkWindow()).length !== 20) throw Error('Selecionar novamente a conversa precisa abrir a página recente.');
+    await waitForTail(120);
+    if (JSON.stringify(await checkWindow()) !== JSON.stringify(recent)) {
+        throw Error('Selecionar novamente a conversa precisa abrir a mesma página recente, sem a mensagem na fila.');
+    }
 
     await wheel(-30000);
     await waitFor(`${first} < ${recent[0]}`, 'A janela anterior não carregou para testar a recarga concorrente.');
@@ -634,7 +641,7 @@ HISTORY_WINDOW_CHECK = r"""
         'A consulta de restauração não ficou em andamento.');
     await click('[data-chat-show=threads]');
     await click(selectedRow);
-    await waitForTail(121);
+    await waitForTail(120);
     await evaluate('window.releasePage()');
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     if ((await checkWindow()).at(0) !== recent[0] || !(await evaluate(`(${distanceToEnd}) < 5`))) {

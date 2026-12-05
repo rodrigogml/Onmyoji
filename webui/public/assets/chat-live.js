@@ -46,6 +46,12 @@ export function initializeChat(chat) {
     const listFeedback = chat.querySelector('[data-chat-list-feedback]');
     const historyFeedback = chat.querySelector('[data-chat-history-feedback]');
     const composerFeedback = chat.querySelector('[data-chat-composer-feedback]');
+    const composerStatus = chat.querySelector('[data-chat-composer-status]');
+    const composerStatusLabel = composerStatus.querySelector('[data-chat-composer-status-label]');
+    const queue = chat.querySelector('[data-chat-queued]');
+    const queuePreview = queue.querySelector('[data-chat-queued-preview]');
+    const queueMenu = queue.querySelector('[data-chat-queued-menu]');
+    const queuePopover = chat.querySelector('[data-chat-queue-popover]');
     const listRetry = chat.querySelector('[data-chat-live-retry="list"]');
     const historyRetry = chat.querySelector('[data-chat-live-retry="history"]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
@@ -69,6 +75,7 @@ export function initializeChat(chat) {
         uncertain: 'Resultado incerto',
     };
     const liveStates = new Set(['accepted', 'queued', 'pending', 'running', 'active', 'uncertain']);
+    const queuedStates = new Set(['accepted', 'queued', 'pending']);
     const conversations = new Map();
     const cataloguePageSize = 30;
     const historyPageSize = 20;
@@ -98,6 +105,7 @@ export function initializeChat(chat) {
     let telemetrySelection;
     let lastTimelineScroll = 0;
     let anchorTimer;
+    let shownQueue;
 
     class RequestError extends Error {
         constructor(status, code = '', conversation = null) {
@@ -143,7 +151,7 @@ export function initializeChat(chat) {
     function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
         const current = thread === composerThread();
         const visible = current && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
-        const inline = !visible || kind === 'pending';
+        const inline = !visible || kind === 'pending' || source === 'queue';
         if (thread) thread.sendFeedback = text ? { text, source, kind, inline } : null;
         if (current) {
             showChatFeedback(composerFeedback, inline ? text : '', kind);
@@ -398,13 +406,54 @@ export function initializeChat(chat) {
         voiceReplies.setAttribute('aria-checked', String(Boolean(active?.voiceAvailable && active.voiceRequested)));
         syncHistoryControls();
         input.disabled = isArchived;
-        input.readOnly = Boolean(draft.sending || draft.recoveringDraft);
+        input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.queueAction);
         send.setAttribute('aria-busy', String(Boolean(draft.sending)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
+        send.disabled = Boolean(draft.queueAction);
+        syncComposerState();
         syncRegions();
         markVisibleReplyRead();
+    }
+
+    function isQueuedMessage(message) {
+        return message.role === 'user' && queuedStates.has(message.state);
+    }
+
+    function syncComposerState() {
+        const thread = active?.record.archived ? null : active;
+        const keepEnd = !thread?.hasNewer && distanceFromEnd() <= 2;
+        const viewportHeight = timeline.clientHeight;
+        const queued = thread?.queuedMessage;
+        if (shownQueue !== queued?.id && queuePopover.matches(':popover-open')) queuePopover.hidePopover();
+        shownQueue = queued?.id;
+        queue.hidden = !queued;
+        queueMenu.hidden = queued?.queue_routing === true;
+        queueMenu.disabled = !Number.isFinite(queued?.queue_revision) || Boolean(thread?.queueAction || thread?.sending
+            || thread?.recoveringDraft || thread?.mutating || thread?.record.sync_pending);
+        if (queued) {
+            const [firstLine, ...remaining] = queued.text.split(/\r?\n/);
+            const count = queued.attachments?.length ?? 0;
+            const preview = firstLine ? firstLine + (remaining.length ? '…' : '')
+                : count === 1 ? '1 anexo' : `${count} anexos`;
+            queuePreview.textContent = preview;
+            queuePreview.title = preview;
+            queue.dataset.state = queued.queue_routing ? 'routing' : 'pending';
+            queue.setAttribute('aria-label', queued.queue_routing ? 'Direcionando mensagem' : 'Mensagem na fila');
+        }
+
+        const last = thread?.composerStatus;
+        const state = last?.failure_code === 'cancelled' ? 'cancelled' : last?.state;
+        const voice = thread?.composerVoiceState;
+        const label = state === 'failed' && last.failure_code === 'input_not_sent' ? 'Não enviada'
+            : (queuedStates.has(state) ? '' : states[state]) || (voice === 'pending' ? 'Preparando áudio…'
+                : voice === 'unavailable' ? 'Áudio indisponível' : '');
+        composerStatus.hidden = !label;
+        composerStatus.dataset.state = label ? (states[state] ? state : voice) : '';
+        if (composerStatusLabel.textContent !== label) composerStatusLabel.textContent = label;
+        composerStatusLabel.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
+        if (keepEnd && timeline.clientHeight !== viewportHeight) timeline.scrollTop = timeline.scrollHeight;
     }
 
     function syncRegions() {
@@ -626,6 +675,7 @@ export function initializeChat(chat) {
             .map((item) => [item.in_reply_to, item.id]));
         let previousTime = null;
         for (const item of items) {
+            if (isQueuedMessage(item) || item.queue_removed) continue;
             if (item.role === 'model_change') {
                 let entry = thread.messageNodes.get(item.id);
                 if (!entry) {
@@ -681,18 +731,7 @@ export function initializeChat(chat) {
                 if (!item.blocks && !sameAttachments(entry.item?.attachments, item.attachments)) {
                     attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments, item.voice_note_ids);
                 }
-                const label = entry.node.querySelector('[data-chat-message-state]');
-                const labelText = label.querySelector('[data-chat-state-label]');
-                const cancelled = role === 'user' && item.failure_code === 'cancelled';
-                const state = cancelled ? 'cancelled' : completed && !failure ? 'completed' : item.state;
-                label.dataset.state = state;
-                const notSent = role === 'user' && state === 'failed' && item.failure_code === 'input_not_sent';
-                const voiceStatus = item.voice_state === 'pending' ? 'Preparando áudio…'
-                    : item.voice_state === 'unavailable' ? 'Áudio indisponível' : '';
-                labelText.textContent = role === 'assistant' ? voiceStatus : notSent ? 'Não enviada' : states[state] ?? '';
-                labelText.toggleAttribute('data-chat-context-active',
-                    role === 'user' && (state === 'running' || state === 'active'));
-                label.hidden = !labelText.textContent;
+                const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
                 if (failure && liveStates.has(entry.item?.state) && entry.failure !== failure) {
                     status.textContent = failure.join('. ');
                 }
@@ -796,15 +835,53 @@ export function initializeChat(chat) {
         if (!validMessage(message)) return false;
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
+        observeDirectedQueue(thread, message);
+        if (message.queue_removed) {
+            if (thread.queuedMessage?.id === message.id) thread.queuedMessage = null;
+            thread.messageNodes.delete(message.id);
+            attachments.refreshDirectory(thread);
+            return thread.messages.delete(message.id);
+        }
+        if (isQueuedMessage(message) && (Number.isFinite(message.queue_revision) || message.queue_routing)) {
+            if (!thread.queuedMessage || thread.queuedMessage.id === message.id) thread.queuedMessage = message;
+        } else if (thread.queuedMessage?.id === message.id) {
+            thread.queuedMessage = null;
+        }
+        if (message.role === 'user' && !isQueuedMessage(message)
+            && (!thread.composerStatus || message.id === thread.composerStatus.id || message.sequence >= thread.composerStatus.sequence)) {
+            thread.composerStatus = message;
+            if (liveStates.has(message.state)) thread.composerVoiceState = undefined;
+        }
+        if (message.role === 'assistant' && !message.intermediate && message.sequence >= (thread.composerVoiceSequence ?? 0)) {
+            thread.composerVoiceSequence = message.sequence;
+            thread.composerVoiceState = message.voice_state;
+        }
         const attachmentsChanged = !sameAttachments(previous?.attachments, message.attachments);
         const commentsChanged = mergeCommentWindow(message, previous, visibleActivityKinds(thread.record).length > 0);
         if (previous?.state === message.state && previous?.text === message.text
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
+            && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
             && !attachmentsChanged && !commentsChanged && sameTelemetry(previous?.turn_details, message.turn_details)) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);
         return true;
+    }
+
+    function applyComposerSnapshot(thread, page) {
+        if (Object.hasOwn(page, 'queued_message')) {
+            thread.queuedMessage = page.queued_message;
+            observeDirectedQueue(thread, page.queued_message);
+        }
+        if (Object.hasOwn(page, 'composer_status')) thread.composerStatus = page.composer_status;
+    }
+
+    function observeDirectedQueue(thread, message) {
+        if (!thread.directingMessageId || message?.id !== thread.directingMessageId || message.queue_routing) return;
+        thread.directingMessageId = undefined;
+        if (Number.isFinite(message.queue_revision)) {
+            setSendFeedback(thread, 'O turno não aceitou o redirecionamento. A mensagem voltou à fila.', 'queue', 'warning');
+        }
     }
 
     function boundHistoryWindow(thread, direction) {
@@ -850,6 +927,7 @@ export function initializeChat(chat) {
         }
         let changed = replace;
         for (const message of page.messages) changed = mergeMessage(thread, message) || changed;
+        applyComposerSnapshot(thread, page);
         if (direction !== 'older') {
             thread.nextCursor = page.next_cursor;
             const legacyHasNewer = direction === 'anchor' || (!replace && thread.hasNewer && page.messages.length > 0);
@@ -860,13 +938,17 @@ export function initializeChat(chat) {
         return changed;
     }
 
-    function historyPageUrl(thread, query = '') {
-        return `${endpoint(thread)}?limit=${historyPageSize}${query}`;
+    function historyPageUrl(thread, query = '', limit = historyPageSize) {
+        return `${endpoint(thread)}?limit=${limit}${query}`;
     }
 
     function unsettledMessages(thread) {
-        return [...thread.messages.values()].filter((message) => message.voice_state === 'pending'
+        const tracked = [...thread.messages.values()].filter((message) => message.voice_state === 'pending'
             || (message.role === 'user' && liveStates.has(message.state)));
+        if (thread.queuedMessage && !thread.hasNewer && !tracked.some(({ id }) => id === thread.queuedMessage.id)) {
+            tracked.push(thread.queuedMessage);
+        }
+        return tracked;
     }
 
     async function pollTrackedMessage(thread, current) {
@@ -877,7 +959,7 @@ export function initializeChat(chat) {
         const pending = unsettled[index];
         try {
             const { message } = await request(`${endpoint(thread)}/${encodeURIComponent(pending.id)}`);
-            if (!current() || !thread.messages.has(pending.id)) return;
+            if (!current() || (!thread.messages.has(pending.id) && thread.queuedMessage?.id !== pending.id)) return;
             if (message.media_final_id && thread.messages.get(message.media_final_id)?.intermediate) {
                 const { message: final } = await request(`${endpoint(thread)}/${encodeURIComponent(message.media_final_id)}`);
                 if (!current()) return;
@@ -888,13 +970,10 @@ export function initializeChat(chat) {
     }
 
     async function refreshHistory(thread, { latest: jumpToEnd = false, retrying = false } = {}) {
-        if (!thread || thread.deleted || thread.sending || thread.mutating) return;
+        if (!thread || thread.deleted || thread.sending || thread.mutating || thread.queueAction || thread.recoveringDraft) return;
         if (thread.historyRequest && (!jumpToEnd || thread.historyRequest.jumpToEnd)) return;
         const opening = jumpToEnd || !thread.loaded;
         const awayFromEnd = () => thread.hasNewer || thread !== active || distanceFromEnd() >= 80;
-        if (!opening && !retrying && awayFromEnd() && telemetrySelection?.view !== 'context' && !thread.record.sync_pending && !thread.recheckLifecycle
-            && !thread.reloadComments && !unsettledMessages(thread).length) return;
-
         const operation = { direction: opening ? 'latest' : 'poll', jumpToEnd };
         thread.historyRequest = operation;
         const current = () => !thread.deleted && thread.historyRequest === operation;
@@ -912,8 +991,9 @@ export function initializeChat(chat) {
                 if (!page.messages.some((message) => message.sequence === anchor.sequence)) anchor = null;
             }
             if (!anchor) {
+                const limit = !opening && !retrying && awayFromEnd() ? 1 : historyPageSize;
                 page = (opening ? thread.prefetched : null)
-                    ?? await request(historyPageUrl(thread, opening ? '' : `&after=${thread.nextCursor}`));
+                    ?? await request(historyPageUrl(thread, opening ? '' : `&after=${thread.nextCursor}`, limit));
             }
             if (!current()) return;
             thread.prefetched = null;
@@ -923,6 +1003,7 @@ export function initializeChat(chat) {
             if (!opening && awayFromEnd()) {
                 if (Object.hasOwn(page, 'context_usage')) thread.contextUsage = page.context_usage;
                 if (page.conversation?.id === thread.id) register(page.conversation);
+                applyComposerSnapshot(thread, page);
                 if (page.messages.length) thread.hasNewer = true;
             } else {
                 const direction = anchor ? 'anchor' : opening ? 'latest' : 'newer';
@@ -939,7 +1020,8 @@ export function initializeChat(chat) {
             if (!opening && current() && thread === active) await pollTrackedMessage(thread, current);
             if (!current()) return;
             thread.failures = 0;
-            thread.pollAfter = Date.now() + (thread.record.sync_pending || unsettledMessages(thread).length ? 1900 : 6000);
+            const changing = thread.queuedMessage || liveStates.has(thread.composerStatus?.state) || unsettledMessages(thread).length;
+            thread.pollAfter = Date.now() + (thread.record.sync_pending || changing ? 1900 : 6000);
         } catch (error) {
             if (!current()) return;
             if (error.status === 404 && thread === active && !thread.mutating) {
@@ -1580,6 +1662,7 @@ export function initializeChat(chat) {
         }
         else if (error.attachmentName && error.code === 'idempotency_conflict') failure = `“${error.attachmentName}” mudou desde a seleção. Remova o arquivo e anexe-o novamente.`;
         else if (error.attachmentName && error.status === 400) failure = `Não foi possível preparar “${error.attachmentName}”. Confira o arquivo e tente novamente.`;
+        else if (error.code === 'queue_limit') failure = 'A mensagem na fila atingiu o limite de texto ou anexos. Edite a fila ou aguarde o envio.';
         else if (error.status === 400 || error.status === 413) failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
         else if (error.status === 429) failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
         else if (error.status === 503) failure = 'Gateway Web indisponível. Tente enviar novamente sem editar o rascunho.';
@@ -1600,7 +1683,7 @@ export function initializeChat(chat) {
     async function submitMessage(event) {
         event.preventDefault();
         let thread = composerThread();
-        if (thread.sending || thread.recoveringDraft) return;
+        if (thread.sending || thread.recoveringDraft || thread.queueAction) return;
         if (goals.command(thread, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
@@ -1633,6 +1716,7 @@ export function initializeChat(chat) {
         }
         const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
         let sent = false;
+        let queued = false;
         thread.sending = true;
         if (thread.attachmentDraft.length) thread.uploadController = new AbortController();
         syncControls();
@@ -1651,14 +1735,16 @@ export function initializeChat(chat) {
             const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
             sent = true;
+            queued = isQueuedMessage(message);
             thread.historyRequest = null;
             thread.pendingHistoryEdge = null;
-            writeStorage(anchorKey(thread), null);
-            if (thread.hasNewer) {
-                clearHistoryWindow(thread);
+            if (!queued) {
+                writeStorage(anchorKey(thread), null);
+                if (thread.hasNewer) clearHistoryWindow(thread);
             }
             mergeMessage(thread, message);
-            boundHistoryWindow(thread, 'newer');
+            if (queued && thread.hasNewer) thread.messages.delete(message.id);
+            else boundHistoryWindow(thread, 'newer');
             forgetAttempt(thread);
             thread.draft = '';
             skills.reset(thread);
@@ -1666,7 +1752,7 @@ export function initializeChat(chat) {
             setSendFeedback(thread);
             if (thread === active) {
                 input.value = '';
-                renderHistory(thread, 'end');
+                renderHistory(thread, queued ? 'preserve' : 'end');
             }
             void loadConversations({ preserve: true });
         } catch (error) {
@@ -1677,37 +1763,109 @@ export function initializeChat(chat) {
             thread.sending = false;
             syncControls();
             if (restoreFocus && !form.hidden) send.focus({ preventScroll: true });
-            if (thread === active) void refreshHistory(thread, { latest: sent });
+            if (thread === active) void refreshHistory(thread, { latest: sent && !queued });
         }
     }
 
-    async function recoverDraft(thread, message) {
-        if (thread.draft.trim() || thread.attachmentDraft.length) {
+    async function actOnQueue(thread, message, action) {
+        const path = `${endpoint(thread)}/${encodeURIComponent(message.id)}`;
+        let result;
+        try {
+            ({ message: result } = await request(`${path}/queue`, { action, revision: message.queue_revision }));
+        } catch (error) {
+            if (action !== 'edit' || (error.status && error.status < 500)) throw error;
+            const { message: observed } = await request(path);
+            if (observed?.queue_removal !== 'edit') throw error;
+            result = observed;
+        }
+        if (!validMessage(result)) throw new RequestError(0);
+        if (action === 'steer') thread.directingMessageId = message.id;
+        mergeMessage(thread, result);
+        if (thread === active) renderHistory(thread, 'preserve');
+    }
+
+    function queueFailure(error) {
+        if (error.status === 401 || error.status === 403) return connectionMessage(error);
+        if (error.code === 'steer_unavailable') return 'O turno atual não aceita redirecionamento. A mensagem permanece na fila.';
+        if (['revision_conflict', 'conversation_busy', 'not_found'].includes(error.code)) {
+            return 'A mensagem mudou ou já saiu da fila. Confira o estado atual.';
+        }
+        return 'Não foi possível confirmar a ação na fila. Confira o estado atual.';
+    }
+
+    async function chooseQueueAction(action) {
+        const thread = active;
+        const message = thread?.queuedMessage;
+        if (!thread || !Number.isFinite(message?.queue_revision) || queueMenu.disabled) return;
+        queuePopover.hidePopover();
+        if (action === 'edit') {
+            await recoverDraft(thread, message, true);
+            return;
+        }
+        thread.historyRequest = null;
+        thread.pendingHistoryEdge = null;
+        thread.queueAction = action;
+        setSendFeedback(thread, action === 'steer' ? 'Direcionando mensagem…' : 'Descartando mensagem…', 'queue', 'pending');
+        syncControls();
+        try {
+            await actOnQueue(thread, message, action);
+            if (thread.sendFeedback?.kind === 'pending') setSendFeedback(thread);
+            void loadConversations({ preserve: true });
+        } catch (error) {
+            setSendFeedback(thread, queueFailure(error), 'queue', 'error');
+        } finally {
+            thread.queueAction = undefined;
+            if (thread === active) {
+                syncControls();
+                input.focus({ preventScroll: true });
+                void refreshHistory(thread, { retrying: true });
+            }
+        }
+    }
+
+    async function recoverDraft(thread, message, queued = false) {
+        if (!queued && (thread.draft.trim() || thread.attachmentDraft.length || attachments.recorder.active(thread))) {
             setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', 'warning');
             input.focus({ preventScroll: true });
             return;
         }
+        const draftText = queued && thread.draft.trim() ? [message.text, thread.draft].filter(Boolean).join('\n\n') : message.text;
+        const draftSkills = queued
+            ? [...new Set([...(message.skill_ids ?? []), ...skills.selection(thread)])] : message.skill_ids;
         thread.recoveringDraft = true;
+        if (queued) {
+            thread.historyRequest = null;
+            thread.pendingHistoryEdge = null;
+        }
         syncControls();
         try {
-            if (message.attachments?.length) setSendFeedback(thread, 'Recuperando os anexos da mensagem…', 'send', 'pending');
-            const { files, voiceNotes } = await attachments.recoverFiles(thread, message.attachments, message.voice_note_ids);
+            if (queued || message.attachments?.length) {
+                setSendFeedback(thread, queued ? 'Preparando a edição da mensagem…' : 'Recuperando os anexos da mensagem…',
+                    queued ? 'queue' : 'send', 'pending');
+            }
+            const { files, voiceNotes, recovered } = await attachments.recoverFiles(thread, message.attachments, message.voice_note_ids);
             if (thread.deleted || thread.record.archived) return;
-            const skillsRestored = await skills.recover(thread, message.skill_ids, message.text);
-            if (thread.deleted || thread.record.archived) return;
-            thread.draft = message.text;
+            if (queued) await actOnQueue(thread, message, 'edit');
+            const skillsRestored = await skills.recover(thread, draftSkills, draftText);
+            if (thread.deleted || (!queued && thread.record.archived)) return;
+            thread.draft = draftText;
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
-            setSendFeedback(thread, skillsRestored ? 'Mensagem recuperada no rascunho.'
-                : 'Mensagem recuperada. Selecione novamente as skills indisponíveis.', 'send', skillsRestored ? 'success' : 'warning');
-            attachments.addFiles(thread, files, voiceNotes);
-        } catch {
-            setSendFeedback(thread, 'Não foi possível recuperar os anexos. Tente novamente.', 'send', 'error');
+            if (queued) thread.voiceRequested = message.reply_mode === 'audio';
+            const feedback = skillsRestored ? (queued ? '' : 'Mensagem recuperada no rascunho.')
+                : 'Mensagem recuperada. Selecione novamente as skills indisponíveis.';
+            setSendFeedback(thread, feedback, queued ? 'queue' : 'send', skillsRestored ? 'success' : 'warning');
+            attachments.addFiles(thread, files, voiceNotes, { staged: queued ? recovered : [] });
+            if (queued) void loadConversations({ preserve: true });
+        } catch (error) {
+            setSendFeedback(thread, queued ? queueFailure(error) : 'Não foi possível recuperar os anexos. Tente novamente.',
+                queued ? 'queue' : 'send', 'error');
         } finally {
             thread.recoveringDraft = false;
             if (thread === active) {
                 syncControls();
                 input.focus({ preventScroll: true });
+                if (queued) void refreshHistory(thread, { retrying: true });
             }
         }
     }
@@ -1891,6 +2049,17 @@ export function initializeChat(chat) {
         }
     });
     form.addEventListener('submit', submitMessage);
+    queuePopover.addEventListener('click', (event) => {
+        const action = event.target.closest('[data-chat-queue-action]')?.dataset.chatQueueAction;
+        if (action) void chooseQueueAction(action);
+    });
+    document.addEventListener('keydown', (event) => {
+        if (!chat.isConnected || event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+            || !queuePopover.matches(':popover-open')) return;
+        event.preventDefault();
+        queuePopover.hidePopover();
+        queueMenu.focus({ preventScroll: true });
+    }, true);
     media.addEventListener('change', () => {
         syncThreadSelection();
         const panel = chat.dataset.chatPanel;

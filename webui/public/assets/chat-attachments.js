@@ -154,27 +154,30 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
         syncDraftControls();
     }
 
-    function addFiles(thread, files, voiceNotes = []) {
+    function addFiles(thread, files, voiceNotes = [], { staged = [] } = {}) {
         if (!files.length) return;
         const limits = directory(thread).limits;
         const limit = limits?.max_files ?? 10;
         let bytes = thread.attachmentDraft.reduce((total, { file }) => total + file.size, 0);
         let added = 0;
         let warning = '';
-        for (const file of files) {
-            if (thread.attachmentDraft.length >= limit) {
+        for (const [index, file] of files.entries()) {
+            const stored = staged[index] ?? null;
+            if (!stored && thread.attachmentDraft.length >= limit) {
                 warning ||= `Anexe até ${limit} arquivos por mensagem.`;
                 break;
             }
-            if (limits && file.size > limits.max_file_bytes) {
+            if (!stored && limits && file.size > limits.max_file_bytes) {
                 warning ||= `“${file.name}” excede o limite de ${formatSize(limits.max_file_bytes)} por arquivo.`;
                 continue;
             }
-            if (limits && bytes + file.size > limits.max_batch_bytes) {
+            if (!stored && limits && bytes + file.size > limits.max_batch_bytes) {
                 warning ||= `Os anexos podem somar até ${formatSize(limits.max_batch_bytes)} por mensagem.`;
                 continue;
             }
-            thread.attachmentDraft.push({ file, voiceNote: voiceNotes.includes(file), uploadId: newId(), stored: null });
+            const entry = { file, voiceNote: voiceNotes.includes(file), uploadId: newId(), stored };
+            if (stored) thread.attachmentDraft.splice(index, 0, entry);
+            else thread.attachmentDraft.push(entry);
             bytes += file.size;
             added++;
         }
@@ -440,13 +443,14 @@ export function bindChatAttachments(chat, { getThread, request, newId, draftChan
     async function recoverFiles(thread, attachments = [], voiceNoteIds = []) {
         const files = [];
         const voiceNotes = [];
-        for (const attachment of attachments.filter(validAttachment)) {
+        const recovered = attachments.filter(validAttachment);
+        for (const attachment of recovered) {
             const blob = await request(attachmentPath(thread, attachment), undefined, 'GET', { binaryResponse: true });
             const file = new File([blob], attachment.name, { type: attachment.media_type || blob.type });
             files.push(file);
             if (voiceNoteIds.includes(attachment.id)) voiceNotes.push(file);
         }
-        return { files, voiceNotes };
+        return { files, voiceNotes, recovered };
     }
 
     const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');

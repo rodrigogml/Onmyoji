@@ -57,6 +57,13 @@ def reserve_message(store, conversation):
     return inbox, store.reserve(gateway_id, 0, inbox, 30)
 
 
+def finish_history_fixture(store, message):
+    with store.db:
+        store.db.execute("UPDATE inbox_items SET state='done' WHERE id=(SELECT inbox_id FROM web_messages WHERE id=?)",
+                         (message["id"],))
+        store.db.execute("UPDATE web_messages SET state='completed' WHERE id=?", (message["id"],))
+
+
 def remove_v9_schema(db):
     remove_v10_schema(db)
     db.execute("DROP TRIGGER clear_web_activity_after_execution")
@@ -394,15 +401,18 @@ def test_idempotency_is_per_conversation_and_web_shares_interactive_priority(sto
     with pytest.raises(WebConversationError) as error:
         store.web_submit(OWNER, identifier, CLIENT_ID, "Texto divergente", limit=1)
     assert error.value.code == "idempotency_conflict"
-    with pytest.raises(WebConversationError) as error:
-        store.web_submit(OWNER, identifier, "e" * 24, "Outro envio", limit=1)
-    assert error.value.code == "capacity_exceeded"
+    appended = store.web_submit(OWNER, identifier, "e" * 24, "Outro envio", limit=1)
+    assert appended["id"] == original["id"] and appended["text"] == "Olá, 世界\n\nOutro envio"
 
     other_conversation = store.web_create(OTHER)["id"]
     other = store.web_submit(OTHER, other_conversation, CLIENT_ID, "Outro envio")
     assert other["id"] != original["id"]
     assert store.candidates() == ["web:" + identifier, "web:" + other_conversation, "event-only"]
     assert store.db.execute("SELECT origin,priority,route FROM inbox_items WHERE id!=? ORDER BY global_sequence", (event,)).fetchall() == [("web", 0, "queue"), ("web", 0, "queue")]
+    reserve_message(store, identifier)
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, identifier, "g" * 24, "Além do limite", limit=1)
+    assert error.value.code == "capacity_exceeded"
 
 
 def test_inbox_and_idempotency_roll_back_as_one_admission(store):
@@ -426,6 +436,97 @@ def test_concurrent_retransmissions_enqueue_once(store):
         receipts = list(pool.map(lambda _: store.web_submit(OWNER, identifier, CLIENT_ID, "Repetição"), range(12)))
     assert all(receipt == receipts[0] for receipt in receipts)
     assert store.db.execute("SELECT COUNT(*) FROM inbox_items").fetchone() == (1,)
+
+
+def test_queue_appends_once_and_preserves_receipts_across_reopen(tmp_path):
+    database = tmp_path / "queue.sqlite3"
+    alias = "e" * 24
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        store = create_store(db)
+        conversation = store.web_create(OWNER)["id"]
+        first = store.web_submit(OWNER, conversation, CLIENT_ID, "Primeiro envio")
+        merged = store.web_submit(OWNER, conversation, alias, "Complemento")
+        assert merged["id"] == first["id"] and merged["client_message_id"] == alias
+        assert merged["queue_revision"] > first["queue_revision"]
+        assert merged["queue_revision"] == merged["updated_at"]
+
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        store = GatewayStore(db, threading.RLock())
+        assert store.web_submit(OWNER, conversation, alias, "Complemento") == merged
+        original_retry = store.web_submit(OWNER, conversation, CLIENT_ID, "Primeiro envio")
+        assert original_retry["id"] == first["id"] and original_retry["text"] == "Primeiro envio\n\nComplemento"
+        with pytest.raises(WebConversationError) as error:
+            store.web_submit(OWNER, conversation, alias, "Outro conteúdo")
+        assert error.value.code == "idempotency_conflict"
+        with pytest.raises(WebConversationError) as error:
+            store.web_submit(OWNER, conversation, "g" * 24, "a" * MAX_TEXT)
+        assert error.value.code == "queue_limit"
+        assert db.execute("SELECT text FROM inbox_items").fetchall() == [(original_retry["text"],)]
+        history = store.web_history(OWNER, conversation, before=1)
+        assert history["messages"] == [] and history["queued_message"] == original_retry
+        assert history["composer_status"] == {"id": first["id"], "sequence": 1, "state": "pending"}
+
+
+def test_queue_preserves_order_across_incompatible_execution_options(store):
+    conversation = store.web_create(OWNER)["id"]
+    selected_model = "primeiro-modelo"
+
+    def resolve_options(model, effort):
+        return selected_model, "medium"
+
+    first = store.web_submit(OWNER, conversation, CLIENT_ID, "A", resolve_options=resolve_options)
+    selected_model = "outro-modelo"
+    second = store.web_submit(OWNER, conversation, "e" * 24, "B", resolve_options=resolve_options)
+    selected_model = "primeiro-modelo"
+    third = store.web_submit(OWNER, conversation, "f" * 24, "C", resolve_options=resolve_options)
+    companion = store.web_submit(OWNER, conversation, "g" * 24, "D", resolve_options=resolve_options)
+    assert companion["id"] == third["id"]
+    assert store.web_history(OWNER, conversation)["queued_message"] == first
+    history = store.web_history(OWNER, conversation)["messages"]
+    assert [(entry["id"], entry["text"]) for entry in history] == [
+        (first["id"], "A"), (second["id"], "B"), (third["id"], "C\n\nD"),
+    ]
+
+
+def test_queue_actions_fence_revision_and_restore_edit_attachments(store, web_attachment_files):
+    conversation = store.web_create(OWNER, "Fila de envios")["id"]
+    original, _ = stage_attachment(store, web_attachment_files, OWNER, conversation, "Original.txt", b"a")
+    stream = BytesIO()
+    with wave.open(stream, "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", ""))
+        audio.writeframes(bytes(160))
+    extra, _ = stage_attachment(store, web_attachment_files, OWNER, conversation, "Extra.wav", stream.getvalue())
+    initial_skill, next_skill = {"id": "s" * 24}, {"id": "t" * 24}
+    first = store.web_submit(OWNER, conversation, CLIENT_ID, "Removível", attachment_ids=[original["id"]],
+                             skill_ids=[initial_skill["id"]], resolve_skills=lambda: [initial_skill])
+    alias = "e" * 24
+    companion = {"attachment_ids": [original["id"], extra["id"]], "voice_note_ids": [extra["id"]],
+                 "skill_ids": [initial_skill["id"], next_skill["id"]], "reply_mode": "audio"}
+    queued = store.web_submit(OWNER, conversation, alias, "Continuação", **companion,
+                              resolve_skills=lambda: [initial_skill, next_skill])
+    assert queued["attachments"] == [original, extra]
+    assert queued["skill_ids"] == companion["skill_ids"] and queued["voice_note_ids"] == companion["voice_note_ids"]
+    assert queued["reply_mode"] == "audio"
+    for owner, revision, code in ((OTHER, queued["queue_revision"], "not_found"),
+                                  (OWNER, first["queue_revision"], "revision_conflict")):
+        with pytest.raises(WebConversationError) as error:
+            store.web.queue_action(owner, conversation, first["id"], "edit", revision=revision)
+        assert error.value.code == code
+
+    removed = store.web.queue_action(OWNER, conversation, first["id"], "edit", revision=queued["queue_revision"])
+    assert removed["queue_removed"] and removed["queue_removal"] == "edit" and removed["state"] == "removed"
+    assert store.web_message(OWNER, conversation, first["id"]) == removed
+    assert store.web_history(OWNER, conversation)["messages"] == []
+    assert store.web_catalog(OWNER, q="Removível")["conversations"] == []
+    assert store.web_submit(OWNER, conversation, alias, "Continuação", **companion)["queue_removed"]
+    edited = store.web_submit(OWNER, conversation, "h" * 24, "Editada", attachment_ids=[original["id"], extra["id"]])
+    assert edited["id"] != first["id"] and edited["attachments"] == [original, extra]
+    discarded = store.web.queue_action(OWNER, conversation, edited["id"], "discard", revision=edited["queue_revision"])
+    assert discarded["queue_removal"] == "discard"
+    assert store.db.execute("SELECT COUNT(*) FROM web_attachment_cleanup").fetchone() == (2,)
+    assert store.next_input("web:" + conversation, 0) is None
 
 
 def test_history_tracks_ledger_and_keeps_confirmed_answer_after_operational_expiry(store):
@@ -593,7 +694,8 @@ def test_limits_validate_unicode_and_page_boundaries(store):
 def test_history_reports_neighbors_across_a_gap_and_byte_limited_window(store, monkeypatch):
     identifier = store.web_create(OWNER)["id"]
     for index in range(1, 7):
-        store.web_submit(OWNER, identifier, str(index) * 24, "é" * 1000)
+        message = store.web_submit(OWNER, identifier, str(index) * 24, "é" * 1000)
+        finish_history_fixture(store, message)
     with store.db:
         store.db.execute("DELETE FROM web_messages WHERE conversation_id=? AND sequence IN (2, 4)",
                          (identifier,))
@@ -867,6 +969,7 @@ def test_execution_choices_share_one_revision_and_null_restores_inheritance(stor
 def test_model_change_history_is_atomic_paginated_owned_and_persistent(store):
     chat = store.web_create(OWNER, "Histórico de modelos")["id"]
     first = store.web_submit(OWNER, chat, CLIENT_ID, "Antes")
+    first_inbox, first_execution = reserve_message(store, chat)
 
     def resolve(model, effort):
         if model == "invalid":
@@ -894,7 +997,7 @@ def test_model_change_history_is_atomic_paginated_owned_and_persistent(store):
     store.web_update_preferences(OWNER, chat, revision=changed["revision"], model=None, reasoning_effort=None, resolve_options=resolve)
     assert store.web_history(OWNER, chat)["messages"][-1]["text"] == "novo / high → original / medium"
     for index in range(2):
-        inbox, execution = reserve_message(store, chat)
+        inbox, execution = (first_inbox, first_execution) if index == 0 else reserve_message(store, chat)
         store.bind(execution, "epoch", "thread", f"turn-{index}")
         store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
         store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
@@ -930,15 +1033,19 @@ def test_web_admission_freezes_effective_options_and_retries_do_not_reconsult(st
         return model or "setup-model", effort or "medium"
 
     initial = store.web_submit(OWNER, identifier, CLIENT_ID, "Roda com padrão", resolve_options=resolve)
+    _, first_execution = reserve_message(store, identifier)
     store.web_update_preferences(OWNER, identifier, revision=1, model="other-model", reasoning_effort="high",
                                  show_activity=True, resolve_options=resolve)
     later = store.web_submit(OWNER, identifier, "f" * 24, "Roda com override", resolve_options=resolve)
     assert not {"web_execution", "model", "reasoning_effort"} & (initial.keys() | later.keys())
+    store.save_terminal_output(first_execution, "failed", None, None, "text", False)
+    reserve_message(store, identifier)
 
     def no_longer_available(*_args):
         raise WebConversationError("service_unavailable", "Catálogo temporariamente indisponível.")
 
-    assert store.web_submit(OWNER, identifier, CLIENT_ID, "Roda com padrão", resolve_options=no_longer_available) == initial
+    replay = store.web_submit(OWNER, identifier, CLIENT_ID, "Roda com padrão", resolve_options=no_longer_available)
+    assert (replay["id"], replay["text"], replay["state"]) == (initial["id"], initial["text"], "failed")
     with pytest.raises(WebConversationError) as blocked:
         store.web_submit(OWNER, identifier, "g" * 24, "Falha antes do aceite", resolve_options=no_longer_available)
     assert blocked.value.code == "service_unavailable"
@@ -1183,10 +1290,10 @@ def test_suggested_title_is_async_once_and_keeps_catalogue_activity(store, monke
     try:
         assert entered.wait(3)
         assert store.web_submit(OWNER, conversation, CLIENT_ID, "Organize as cobranças de dezembro.", suggest_title=True) == first
-        store.web_submit(OWNER, conversation, "e" * 24, "Aguarde os valores", suggest_title=True)
+        appended = store.web_submit(OWNER, conversation, "e" * 24, "Aguarde os valores", suggest_title=True)
         fallback = store.web_history(OWNER, conversation)["conversation"]
         assert fallback["title"] == "Organize as cobranças de dezembro."
-        assert store.web.next_automatic_title() == (conversation, first["id"], "Organize as cobranças de dezembro.")
+        assert store.web.next_automatic_title() == (conversation, first["id"], appended["text"])
         release.set()
         assert finished.wait(3)
         updated = store.web_history(OWNER, conversation)["conversation"]
@@ -1212,6 +1319,7 @@ def test_manual_title_and_missing_suggestion_keep_existing_text(store):
 
     conversation = store.web_create(OWNER)["id"]
     request = store.web_submit(OWNER, conversation, CLIENT_ID, "Título provisório.", suggest_title=True)
+    reserve_message(store, conversation)
     other = store.web_submit(OWNER, conversation, "e" * 24, "Outra mensagem", suggest_title=True)
     assert not store.web.finish_automatic_title(conversation, other["id"], "Outra mensagem")
     before = store.web_history(OWNER, conversation)["conversation"]
@@ -1233,7 +1341,8 @@ def test_document_only_title_uses_names_while_the_message_is_queued(store, web_a
 def test_history_opens_latest_and_keeps_independent_forward_and_older_cursors(store):
     identifier = store.web_create(OWNER)["id"]
     for sequence in range(1, 6):
-        store.web_submit(OWNER, identifier, f"{sequence:024}", f"Texto {sequence}")
+        message = store.web_submit(OWNER, identifier, f"{sequence:024}", f"Texto {sequence}")
+        finish_history_fixture(store, message)
     latest = store.web_history(OWNER, identifier, limit=2)
     assert [message["sequence"] for message in latest["messages"]] == [4, 5]
     assert (latest["previous_cursor"], latest["next_cursor"]) == (4, 5)
@@ -1254,7 +1363,8 @@ def test_history_byte_limit_keeps_messages_adjacent_to_requested_boundary(store,
     monkeypatch.setattr(repository, "MAX_HISTORY_BYTES", 950)
     identifier = store.web_create(OWNER)["id"]
     for sequence in range(1, 4):
-        store.web_submit(OWNER, identifier, f"{sequence:024}", "🙂" * 100)
+        message = store.web_submit(OWNER, identifier, f"{sequence:024}", "🙂" * 100)
+        finish_history_fixture(store, message)
     latest = store.web_history(OWNER, identifier)
     earlier = store.web_history(OWNER, identifier, before=latest["previous_cursor"])
     first = store.web_history(OWNER, identifier, before=earlier["previous_cursor"])
@@ -1591,8 +1701,11 @@ def test_attachment_admission_checks_whole_batch_and_freezes_order(store, web_at
     with pytest.raises(WebConversationError) as reordered:
         store.web_submit(OWNER, identifier, CLIENT_ID, "", attachment_ids=list(reversed(selected)))
     assert reordered.value.code == "idempotency_conflict"
+    appended = store.web_submit(OWNER, identifier, "f" * 24, "", attachment_ids=selected)
+    assert appended["id"] == received["id"] and appended["attachments"] == received["attachments"]
+    reserve_message(store, identifier)
     with pytest.raises(WebConversationError) as used:
-        store.web_submit(OWNER, identifier, "f" * 24, "", attachment_ids=selected)
+        store.web_submit(OWNER, identifier, "g" * 24, "", attachment_ids=selected)
     assert used.value.code == "invalid_attachments"
     with pytest.raises(WebConversationError) as turn:
         store.web_turn_attachments("web:" + other, 0, pending["id"], selected)

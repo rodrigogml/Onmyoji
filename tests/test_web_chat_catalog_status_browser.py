@@ -149,7 +149,7 @@ FAILURE_HISTORY_CHECK = r"""
             const after = item => Boolean(item.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
             return {
                 prompt: prompt.querySelector('[data-chat-message-text]').textContent.trim(),
-                badge: prompt.querySelector('[data-chat-state-label]').textContent.trim(),
+                statusInHistory: Boolean(prompt.querySelector('[data-chat-state-label]')),
                 title: title?.textContent.trim(),
                 detail: node.querySelector('[data-chat-turn-error-detail]')?.textContent.trim(),
                 labelled: !!title?.id && node.getAttribute('aria-labelledby') === title.id
@@ -158,9 +158,9 @@ FAILURE_HISTORY_CHECK = r"""
                 afterLog: workLog ? after(workLog) : null,
             };
         })`);
-        for (const [index, [prompt, title, badge, hint]] of expected.entries()) {
+        for (const [index, [prompt, title, hint]] of expected.entries()) {
             const error = actual[index];
-            if (error.prompt !== prompt || error.title !== title || error.badge !== badge
+            if (error.prompt !== prompt || error.title !== title || error.statusInHistory
                 || !error.detail?.toLowerCase().includes(hint) || !error.labelled || !error.afterPrompt) {
                 throw Error(`A falha não explicou o ocorrido após ${prompt}. ${JSON.stringify(error)}`);
             }
@@ -172,11 +172,15 @@ FAILURE_HISTORY_CHECK = r"""
                 node.querySelector('[data-chat-message-text]').textContent.trim() === 'Pedido cancelado');
             return [...history.querySelectorAll('.chat-message-assistant [data-chat-message-text]')]
                 .some(node => node.textContent.trim() === 'Resultado parcial preservado')
-                && cancelled.querySelector('[data-chat-state-label]').textContent.trim() === 'Cancelada'
+                && !cancelled.querySelector('[data-chat-state-label]')
                 && !cancelled.closest('.chat-turn').querySelector('[data-chat-turn-error]')
                 && !history.textContent.includes('diagnostico-interno-nao-publico');
         })()`);
         if (!retained) throw Error('O histórico deve preservar a resposta parcial e distinguir o cancelamento voluntário.');
+        if (!await evaluate(`document.querySelector('.chat-composer-area [data-chat-composer-status]:not([hidden])')
+            ?.textContent.trim() === 'Resultado incerto'`)) {
+            throw Error('O estado mais recente deve aparecer junto ao compositor.');
+        }
         if (!await evaluate(`(() => {
             const timeline = document.querySelector('[data-chat-timeline]');
             return timeline.scrollWidth <= timeline.clientWidth && document.documentElement.scrollWidth <= innerWidth
@@ -229,11 +233,11 @@ def test_history_explains_distinct_failed_turns_and_preserves_partial_reply(tmp_
     monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
     store = gateway.store
     cases = [
-        ("Pedido sem créditos", "Créditos do Codex esgotados", "Falhou", "créditos"),
-        ("Pedido sem envio", "Mensagem não enviada", "Não enviada", "rascunho"),
-        ("Pedido com resultado parcial", "Limite de contexto atingido", "Falhou", "contexto"),
-        ("Pedido com tempo esgotado", "Tempo limite da execução atingido", "Falhou", "tempo"),
-        ("Pedido com resultado incerto", "Resultado da execução incerto", "Resultado incerto", "confirm"),
+        ("Pedido sem créditos", "Créditos do Codex esgotados", "créditos"),
+        ("Pedido sem envio", "Mensagem não enviada", "rascunho"),
+        ("Pedido com resultado parcial", "Limite de contexto atingido", "contexto"),
+        ("Pedido com tempo esgotado", "Tempo limite da execução atingido", "tempo"),
+        ("Pedido com resultado incerto", "Resultado da execução incerto", "confirm"),
     ]
 
     with closing(gateway.database):

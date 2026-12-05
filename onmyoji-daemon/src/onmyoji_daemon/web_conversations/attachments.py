@@ -296,13 +296,14 @@ class WebAttachmentRepository:
                 raise WebConversationError("not_found", "Anexo não encontrado.")
             self._drop("id=?", (identifier,))
 
-    def validate_for_submission(self, conversation: str, generation: int, identifiers: list[str], *, batch_bytes: int, voice_notes: list[str]) -> None:
+    def validate_for_submission(self, conversation: str, generation: int, identifiers: list[str], *, batch_bytes: int,
+                                voice_notes: list[str], pending_message: str | None = None) -> None:
         if not identifiers:
             return
         by_id = self.db.execute(f"""SELECT id,size,storage_path,media_type FROM web_attachments
-            WHERE conversation_id=? AND generation=? AND message_id IS NULL AND expires_at>?
+            WHERE conversation_id=? AND generation=? AND ((message_id IS NULL AND expires_at>?) OR message_id=?)
               AND id IN ({','.join('?' for _ in identifiers)})""",
-            (conversation, generation, time.time(), *identifiers)).fetchall()
+            (conversation, generation, time.time(), pending_message, *identifiers)).fetchall()
         if len(by_id) != len(identifiers) or any(not _regular_file(Path(path), size) for _, size, path, _ in by_id):
             raise WebConversationError("invalid_attachments", "Um dos anexos selecionados é indisponível.")
         if any(identifier in voice_notes and mime not in AUDIO_SUFFIXES for identifier, _, _, mime in by_id):
@@ -313,6 +314,13 @@ class WebAttachmentRepository:
     def attach(self, message: str, identifiers: list[str]) -> None:
         self.db.executemany("UPDATE web_attachments SET message_id=?,position=? WHERE id=?",
                             ((message, position, identifier) for position, identifier in enumerate(identifiers)))
+
+    def release_queue_message(self, message: str, *, discard: bool, now: float) -> None:
+        if discard:
+            self._drop("message_id=?", (message,))
+        else:
+            self.db.execute("UPDATE web_attachments SET message_id=NULL,position=NULL,expires_at=? WHERE message_id=?",
+                            (now + STAGED_SECONDS, message))
 
     def for_message(self, message: str) -> list[dict[str, Any]]:
         rows = self.db.execute(f"SELECT {_METADATA} FROM web_attachments a WHERE a.message_id=? ORDER BY a.position", (message,))

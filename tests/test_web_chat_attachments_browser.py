@@ -208,7 +208,12 @@ def test_web_chat_attachments_use_one_draft_and_retry_ids_per_conversation(tmp_p
     files[2].touch()
     js_files = json.dumps([str(file) for file in files])
     gateway = gateway_for(tmp_path)
-    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+
+    def start_turn(conversation):
+        if pending := gateway.store.next_input(conversation, 0):
+            gateway.store.reserve(conversation, 0, pending["id"], 30)
+
+    monkeypatch.setattr(gateway, "_wake_worker", start_turn)
     browser, cookies = new_browser()
     with closing(gateway.database):
         gateway.store.web_create(owner, "Outra conversa")

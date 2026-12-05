@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/queue|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -134,13 +134,14 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
     $message = str_contains($path, '/messages/');
+    $queueAction = $message && str_ends_with($path, '/queue');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
     $methods = match (true) {
         $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
-        $fork => ['POST'],
+        $fork || $queueAction => ['POST'],
         $path === '/api/conversations/options', $message => ['GET'],
         default => ['PATCH', 'DELETE'],
     };

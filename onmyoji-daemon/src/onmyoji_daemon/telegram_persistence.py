@@ -24,11 +24,11 @@ from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
-    migrate_web_model_changes, migrate_web_output_preferences, migrate_web_turn_details,
+    migrate_web_model_changes, migrate_web_output_preferences, migrate_web_queue_receipts, migrate_web_turn_details,
 )
 
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -182,6 +182,10 @@ class GatewayStore:
 
                 migrate_web_work_log(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (22,?)", (time.time(),))
+
+            if version <= 22:
+                migrate_web_queue_receipts(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (23,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -541,6 +545,65 @@ class GatewayStore:
             value["notification"] = True
         return value
 
+    def next_web_steer_input(self, conversation: str, generation: int) -> dict[str, Any] | None:
+        """Uma correção explícita não depende de chegar à cabeça da fila comum."""
+        with self.lock:
+            row = self.db.execute("""SELECT i.id,i.text,i.attachment_ids,i.turn_context,i.route,i.sequence,i.structured_content,i.origin,m.updated_at
+                FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
+                WHERE i.chat_id=? AND i.generation=? AND i.origin='web' AND i.route='steer'
+                AND i.state='pending' AND i.execution_id IS NULL ORDER BY i.priority,i.global_sequence LIMIT 1""",
+                (conversation, generation)).fetchone()
+        fields = ("id", "text", "attachment_ids", "turn_context", "route", "sequence", "structured_content", "origin", "queue_revision")
+        return dict(zip(fields, row)) if row else None
+
+    def _same_pending_web_steer(self, item: dict[str, Any], conversation: str, generation: int) -> bool:
+        row = self.db.execute("""SELECT i.text,i.attachment_ids,i.turn_context,i.sequence,i.structured_content,m.updated_at
+            FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
+            JOIN web_conversations w ON w.id=m.conversation_id AND w.gateway_id=i.chat_id
+            JOIN conversations c ON c.chat_id=i.chat_id AND c.generation=i.generation
+            WHERE i.id=? AND i.chat_id=? AND i.generation=? AND i.state='pending' AND i.execution_id IS NULL
+            AND i.origin='web' AND i.route='steer' AND w.archived=0 AND NOT EXISTS(
+                SELECT 1 FROM input_operations o WHERE o.inbox_id=i.id AND o.state IN ('dispatching','accepted','uncertain'))""",
+            (item["id"], conversation, generation)).fetchone()
+        fields = ("text", "attachment_ids", "turn_context", "sequence", "structured_content", "queue_revision")
+        return row == tuple(item[key] for key in fields)
+
+    def _touch_web_queue_revision(self, inbox: str) -> None:
+        self.db.execute("UPDATE web_messages SET updated_at=MAX(updated_at+0.000001,?) WHERE inbox_id=? AND role='user'",
+                        (time.time(), inbox))
+
+    def requeue_web_steer(self, item: dict[str, Any], conversation: str, generation: int) -> bool:
+        """Preserva o input para o próximo turno quando o alvo desaparece antes da RPC."""
+        with self.lock, self.db:
+            if not self._same_pending_web_steer(item, conversation, generation):
+                return False
+            self.db.execute("UPDATE inbox_items SET route='queue' WHERE id=?", (item["id"],))
+            self._touch_web_queue_revision(item["id"])
+            return True
+
+    def claim_web_steer(self, item: dict[str, Any], conversation: str, generation: int,
+                        execution: str, thread: str, turn: str, epoch: str) -> str | None:
+        """Trava a revisão e grava o journal antes de compor ou transmitir uma correção Web."""
+        with self.lock, self.db:
+            if not self._same_pending_web_steer(item, conversation, generation):
+                return None
+            context = json.loads(item["turn_context"])
+            if not isinstance(context, dict) or context.get("web_steer_execution") != execution:
+                return None
+            binding = self.db.execute("""SELECT 1 FROM execution_turns e
+                JOIN input_operations o ON o.execution_id=e.execution_id AND o.method='turn/start' AND o.state='accepted'
+                JOIN inbox_items i ON i.id=o.inbox_id AND i.execution_id=e.execution_id AND i.origin='web'
+                JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
+                JOIN web_conversations w ON w.id=m.conversation_id AND w.gateway_id=i.chat_id AND w.archived=0
+                WHERE e.execution_id=? AND e.conversation_id=? AND i.chat_id=e.conversation_id
+                AND e.generation=? AND i.generation=e.generation AND e.thread_id=? AND e.turn_id=?
+                AND e.process_epoch=? AND e.state='active' AND e.user_cancelled=0""",
+                (execution, conversation, generation, thread, turn, epoch)).fetchone()
+            if binding is None:
+                return None
+            self.db.execute("UPDATE inbox_items SET state='running' WHERE id=?", (item["id"],))
+            return self.operation(item["id"], execution, "turn/steer", turn)
+
     def block_reasons(self, conversation: str) -> dict[str, int]:
         """Expõe as pendências reais, sem confundir entrega com execução incerta.
 
@@ -570,7 +633,8 @@ class GatewayStore:
             if not row:
                 raise GatewayPersistenceError("Entrada não está pronta na geração vigente.")
             self.db.execute("INSERT INTO execution_turns(execution_id,conversation_id,generation,state,created_at,deadline) VALUES (?,?,?,'starting',?,?)", (identifier, conversation, generation, time.time(), time.time() + timeout))
-            self.db.execute("UPDATE inbox_items SET state='running',execution_id=? WHERE id=? AND state='pending'", (identifier, inbox))
+            self.db.execute("""UPDATE inbox_items SET state='running',execution_id=?,
+                route=CASE WHEN origin='web' AND route='steer' THEN 'queue' ELSE route END WHERE id=? AND state='pending'""", (identifier, inbox))
         return identifier
 
     def bind(self, execution: str, epoch: str, thread: str, turn: str | None = None) -> None:
@@ -606,12 +670,15 @@ class GatewayStore:
         """Associa a RPC antes de escrevê-la, sem permitir troca de dono."""
         key = self._rpc_key(process_epoch, rpc_id)
         with self.lock, self.db:
-            row = self.db.execute("""SELECT o.state,e.process_epoch,i.state,e.result,e.user_cancelled,e.generation,c.generation
+            row = self.db.execute("""SELECT o.state,e.process_epoch,i.state,e.result,e.user_cancelled,e.generation,c.generation,
+                e.state,o.method,i.origin
                 FROM input_operations o JOIN execution_turns e ON e.execution_id=o.execution_id
                 JOIN inbox_items i ON i.id=o.inbox_id JOIN conversations c ON c.chat_id=e.conversation_id
                 WHERE o.operation_id=?""", (operation_id,)).fetchone()
             if not row or row[0] not in {"dispatching", "uncertain"} or row[1] != process_epoch or row[2] in {"cancelled", "failed"} or row[3] == "owner_discarded" or row[4] or row[5] != row[6]:
                 raise GatewayPersistenceError("Operação não está disponível para esta RPC.")
+            if row[8:] == ("turn/steer", "web") and row[7] != "active":
+                raise GatewayPersistenceError("O turno Web já não está ativo para receber a correção.")
             existing = self.db.execute("SELECT process_epoch,rpc_id FROM input_operation_rpcs WHERE operation_id=?", (operation_id,)).fetchone()
             if existing:
                 if existing != (process_epoch, key):
@@ -642,8 +709,9 @@ class GatewayStore:
             raise GatewayPersistenceError("Resultado de input inválido.")
         with self.lock, self.db:
             row = self.db.execute("""SELECT o.inbox_id,o.execution_id,o.state,o.method,
-                e.state,e.result,e.turn_id,i.state FROM input_operations o
+                e.state,e.result,e.turn_id,i.state,i.origin,e.user_cancelled,e.generation,c.generation FROM input_operations o
                 JOIN execution_turns e ON e.execution_id=o.execution_id JOIN inbox_items i ON i.id=o.inbox_id
+                JOIN conversations c ON c.chat_id=e.conversation_id
                 WHERE o.operation_id=?""", (operation,)).fetchone()
             if not row:
                 raise GatewayPersistenceError("Operação de input desconhecida.")
@@ -658,8 +726,16 @@ class GatewayStore:
             inbox_state = {"accepted": "accepted", "rejected": "pending", "not_sent": "pending", "uncertain": "uncertain"}[state]
             if state == "accepted" and row[4] == "terminal":
                 inbox_state = "done"
-            self.db.execute("UPDATE inbox_items SET state=?,failure_reason=?,execution_id=? WHERE id=? AND state!='cancelled'", (inbox_state, reason, row[1], row[0]))
+            if row[3] == "turn/steer" and row[8] == "web" and state in {"rejected", "not_sent"}:
+                inbox_state = "cancelled" if row[9] or row[10] != row[11] else "pending"
+                self.db.execute("""UPDATE inbox_items SET state=?,failure_reason=?,execution_id=NULL,route='queue'
+                    WHERE id=? AND state!='cancelled'""", (inbox_state, reason, row[0]))
+                self._touch_web_queue_revision(row[0])
+            else:
+                self.db.execute("UPDATE inbox_items SET state=?,failure_reason=?,execution_id=? WHERE id=? AND state!='cancelled'", (inbox_state, reason, row[1], row[0]))
             if state == "accepted":
+                if row[3] == "turn/steer" and row[8] == "web" and row[4] == "terminal":
+                    self.web.finish_steered_input(row[0], row[1])
                 self.db.execute("UPDATE ingress_updates SET state='done',updated_at=? WHERE source_key=(SELECT source_key FROM inbox_items WHERE id=?) AND state='uncertain'", (time.time(), row[0]))
             if state == "uncertain" and not confirmed:
                 self.db.execute("UPDATE execution_turns SET state='uncertain',result=? WHERE execution_id=? AND state!='terminal'", (reason or "input_unknown", row[1]))

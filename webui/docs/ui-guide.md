@@ -62,6 +62,10 @@ Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda l
 
 Falhas e avisos de execução aparecem no centro da linha do tempo, junto ao turno que os gerou.
 
+O estado da execução aparece à esquerda, acima do campo de mensagem. À direita, a cápsula mostra a primeira linha da mensagem que aguarda envio. Novos envios com as mesmas preferências de execução acrescentam texto separado por uma linha em branco e reúnem os anexos na mesma mensagem da fila. Mudanças de modelo, esforço ou velocidade preservam a ordem dos envios.
+
+Abra **Opções da mensagem na fila** para devolver o texto e os anexos ao compositor com **Editar**, remover a mensagem da fila com **Descartar** ou enviá-la ao turno atual do Codex com **Direcionar**. Ao editar, um rascunho que já estiver no compositor é preservado ao final. Se o turno não aceitar o redirecionamento, a mensagem permanece na fila.
+
 No menu da conversa, **Exportar conversa** baixa o histórico em Markdown. O arquivo reúne as falas com os respectivos remetentes, os comentários e resumos de raciocínio registrados, o Log do Trabalho, as falhas e as mudanças de configuração. Planos, nomes dos anexos e resumos das alterações de arquivos também entram na exportação quando disponíveis.
 
 Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, independentemente da opção de mostrar comentários.

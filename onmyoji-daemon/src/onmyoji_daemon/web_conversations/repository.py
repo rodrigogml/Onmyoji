@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import sqlite3
@@ -219,6 +220,27 @@ def migrate_web_output_preferences(database: sqlite3.Connection) -> None:
             CHECK(kind IN ('commentary','reasoning_summary','execution'))""")
 
 
+def migrate_web_queue_receipts(database: sqlite3.Connection) -> None:
+    """Mantém as chaves de idempotência dos envios anexados ao mesmo item da fila."""
+    database.execute("""CREATE TABLE IF NOT EXISTS web_queue_receipts(
+        conversation_id TEXT NOT NULL, client_message_id TEXT NOT NULL, message_id TEXT NOT NULL,
+        payload_hash TEXT NOT NULL, PRIMARY KEY(conversation_id,client_message_id),
+        FOREIGN KEY(message_id) REFERENCES web_messages(id) ON DELETE CASCADE
+    )""")
+    database.execute("CREATE INDEX IF NOT EXISTS web_queue_receipts_message ON web_queue_receipts(message_id)")
+
+
+_WEB_USER_INPUT = "m.role='user' AND i.origin='web' AND json_type(i.turn_context,'$.has_text') IN ('true','false')"
+_QUEUED_WEB_INPUT = f"{_WEB_USER_INPUT} AND m.state='pending' AND i.state='pending'"
+_STEERING_WEB_INPUT = f"{_WEB_USER_INPUT} AND m.state='pending' AND i.state IN ('pending','running') AND i.route='steer'"
+_MUTABLE_WEB_INPUT = """i.execution_id IS NULL AND NOT EXISTS (SELECT 1 FROM input_operations op
+    WHERE op.inbox_id=i.id AND op.state IN ('dispatching','accepted','uncertain'))"""
+_QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
+    AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN
+        CASE WHEN {_STEERING_WEB_INPUT} THEN 'steer'
+             WHEN {_QUEUED_WEB_INPUT} AND i.route='queue' AND {_MUTABLE_WEB_INPUT} THEN 'queue' END END"""
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
                    "service_tier")
@@ -228,17 +250,19 @@ _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
     w.reasoning_summary,w.show_execution,w.service_tier"""
-_MESSAGE_COLUMN_PATTERN = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
-    m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id,
+_MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
+    m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
+_MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
     m.voice_state,i.turn_context,
     {activity_inbox},
     d.inbox_id,d.plan,d.updated_at,m.blocks,m.intermediate,
     CASE WHEN m.role='user' THEN (SELECT final.id FROM web_messages final
-        WHERE final.inbox_id=m.inbox_id AND final.role='assistant' AND final.intermediate=0 AND final.blocks IS NOT NULL) END"""
+        WHERE final.inbox_id=m.inbox_id AND final.role='assistant' AND final.intermediate=0 AND final.blocks IS NOT NULL) END,
+    {queue_status}"""
 _MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="""CASE WHEN m.role='user'
     AND (w.show_activity=1 OR w.reasoning_summary!='none' OR w.show_execution=1)
-    AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END""")
-_EXPORT_MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="CASE WHEN m.role='user' THEN i.id END")
+    AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN i.id END""", queue_status=_QUEUE_STATUS)
+_EXPORT_MESSAGE_COLUMNS = _MESSAGE_COLUMN_PATTERN.format(activity_inbox="CASE WHEN m.role='user' THEN i.id END", queue_status="NULL")
 _MESSAGE_FROM = """FROM web_messages m
     JOIN web_conversations w ON w.id=m.conversation_id AND m.log_only=0
     JOIN inbox_items i ON i.id=m.inbox_id
@@ -246,7 +270,7 @@ _MESSAGE_FROM = """FROM web_messages m
     LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
     LEFT JOIN web_turn_details d ON m.role='user' AND d.inbox_id=i.id AND d.execution_id IS i.execution_id"""
 _MODEL_CHANGE_COLUMNS = """id,sequence,'model_change',text,'completed',NULL,NULL,created_at,created_at,
-    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL,NULL,0,NULL"""
+    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL,NULL,0,NULL,NULL"""
 _FORK_TURN = """CASE WHEN m.role='assistant' AND m.intermediate=0 AND m.state='completed' AND i.state='done' THEN
     CASE WHEN m.inherited_thread_id=:thread THEN m.inherited_turn_id
         WHEN e.thread_id=:thread AND e.state='terminal' AND e.result IN ('completed','completed_silent') THEN e.turn_id END END"""
@@ -398,7 +422,7 @@ def _public_turn_file(row: tuple[Any, ...]) -> dict[str, Any]:
 def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
     (identifier, sequence, role, text, state, failure, client_id, created, updated, input_state,
      execution_state, result, completed, cancelled, reply_id) = row
-    if state not in {"completed", "failed"}:
+    if state not in {"completed", "failed", "removed"}:
         if cancelled or input_state in {"failed", "cancelled"}:
             state, failure = "failed", "cancelled" if cancelled or input_state == "cancelled" else _failure(result)
         elif input_state in {"uncertain", "uncertain_legacy"} or execution_state in {"uncertain", "reconciling"}:
@@ -413,10 +437,13 @@ def _public_message(row: tuple[Any, ...]) -> dict[str, Any]:
                 "created_at": created, "updated_at": max(updated, completed or 0)}
     if client_id is not None:
         response["client_message_id"] = client_id
-    if failure:
+    if failure and state != "removed":
         response["failure_code"] = failure
     if reply_id is not None:
         response["in_reply_to"] = reply_id
+    if state == "removed":
+        response["queue_removed"] = True
+        response["queue_removal"] = failure
     return response
 
 
@@ -446,10 +473,10 @@ class WebConversationRepository:
         for flag in ("pinned", "show_activity", "show_execution", "archived", "sync_pending"):
             result[flag] = bool(result[flag])
         with self.store.lock:
-            latest = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM}
-                WHERE m.conversation_id=? AND m.role='user' ORDER BY m.sequence DESC LIMIT 1""",
+            latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS} {_MESSAGE_FROM}
+                WHERE m.conversation_id=? AND m.role='user' AND m.state!='removed' ORDER BY m.sequence DESC LIMIT 1""",
                 (result["id"],)).fetchone()
-            result["last_message_state"] = _public_message(latest[:-9])["state"] if latest else None
+            result["last_message_state"] = _public_message(latest)["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""", (result["id"],)).fetchone()[0]
             defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,'')
@@ -596,6 +623,7 @@ class WebConversationRepository:
             self.db.execute("DELETE FROM web_turn_details WHERE inbox_id IN (SELECT id FROM inbox_items WHERE chat_id=?)", (gateway_id,))
             self.db.execute("DELETE FROM web_context_usage WHERE gateway_id=?", (gateway_id,))
             self.attachments.drop_conversation(conversation)
+            self.db.execute("DELETE FROM web_queue_receipts WHERE conversation_id=?", (conversation,))
             self.db.execute("DELETE FROM web_messages WHERE conversation_id=?", (conversation,))
             self.db.execute("DELETE FROM inbox_items WHERE chat_id=? AND origin='web'", (gateway_id,))
             self.db.execute("DELETE FROM execution_turns WHERE conversation_id=?", (gateway_id,))
@@ -712,7 +740,8 @@ class WebConversationRepository:
                 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
                 JOIN web_messages prompt ON prompt.inbox_id=m.inbox_id AND prompt.role='user'
                 LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-                WHERE m.conversation_id=:source AND m.log_only=0 AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
+                WHERE m.conversation_id=:source AND m.log_only=0 AND m.state!='removed'
+                  AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
                 {"source": source, "reply": target[0], "prompt": target[1], "thread": source_thread}).fetchall()
             inbox_map: dict[str, str] = {}
             for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence, blocks, intermediate in rows:
@@ -767,7 +796,7 @@ class WebConversationRepository:
             values.extend(_catalog_boundary(cursor, query_key))
         if search:
             clauses.append("""(instr(w.title_search,?)>0 OR EXISTS (
-                SELECT 1 FROM web_messages m WHERE m.conversation_id=w.id AND instr(m.text_search,?)>0))""")
+                SELECT 1 FROM web_messages m WHERE m.conversation_id=w.id AND m.state!='removed' AND instr(m.text_search,?)>0))""")
             values.extend((search, search))
         with self.store.lock:
             rows = self.db.execute(f"""SELECT {_CATALOG_COLUMNS} FROM web_conversations w WHERE {' AND '.join(clauses)}
@@ -863,7 +892,9 @@ class WebConversationRepository:
     def _message(self, conversation: str, message: str, activity_before: int | None = None, *,
                  export_activity: bool = False) -> dict[str, Any]:
         columns = _EXPORT_MESSAGE_COLUMNS if export_activity else _MESSAGE_COLUMNS
-        row = self.db.execute(f"SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=?", (conversation, message)).fetchone()
+        visible = "AND m.state!='removed'" if export_activity else ""
+        row = self.db.execute(f"SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=? {visible}",
+                              (conversation, message)).fetchone()
         if row is None:
             row = self.db.execute(f"SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=? AND id=?",
                                   (conversation, message)).fetchone()
@@ -872,8 +903,12 @@ class WebConversationRepository:
         return self._project_message(row, activity_before)
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
-        message = _public_message(row[:-9])
-        voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated, blocks, intermediate, media_final = row[-9:]
+        message = _public_message(row[:-10])
+        voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated, blocks, intermediate, media_final, queue = row[-10:]
+        if queue == "queue":
+            message["queue_revision"] = row[8]
+        elif queue == "steer":
+            message["queue_routing"] = True
         if media_final:
             message["media_final_id"] = media_final
         if intermediate:
@@ -963,6 +998,24 @@ class WebConversationRepository:
             WHERE u.gateway_id=? AND u.generation=?""", (gateway_id, generation)).fetchone()
         return dict(zip(("used_tokens", "context_window", "percent_used"), row)) if row is not None else None
 
+    def _composer_snapshot(self, conversation: str, generation: int) -> dict[str, Any]:
+        queued = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM}
+            WHERE m.conversation_id=? AND i.generation=?
+            AND (({_QUEUED_WEB_INPUT} AND i.route='queue') OR ({_STEERING_WEB_INPUT}))
+            ORDER BY (i.route='steer'),m.sequence LIMIT 1""", (conversation, generation)).fetchone()
+        latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS} {_MESSAGE_FROM}
+            WHERE m.conversation_id=? AND i.generation=? AND {_WEB_USER_INPUT} AND m.state!='removed'
+            ORDER BY CASE WHEN m.state NOT IN ('completed','failed')
+                AND (i.state IN ('running','accepted','uncertain','uncertain_legacy')
+                    OR e.state IN ('uncertain','reconciling')) THEN 0 ELSE 1 END,m.sequence DESC LIMIT 1""",
+            (conversation, generation)).fetchone()
+        status = _public_message(latest) if latest else None
+        return {
+            "queued_message": self._project_message(queued) if queued else None,
+            "composer_status": {key: status[key] for key in ("id", "sequence", "state", "failure_code") if key in status}
+            if status else None,
+        }
+
     def history(self, owner: str, conversation: str, *, after: int | None, before: int | None, limit: int,
                 export_activity: bool = False) -> dict[str, Any]:
         """Entrega uma janela crescente. A exportação inclui a atividade pública já registrada."""
@@ -978,7 +1031,7 @@ class WebConversationRepository:
         else:
             boundary, parameters = "", ()
         columns = _EXPORT_MESSAGE_COLUMNS if export_activity else _MESSAGE_COLUMNS
-        history_query = f"""SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=?
+        history_query = f"""SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.state!='removed'
             UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
         with self.store.lock:
             owned = self._owned(owner, conversation)
@@ -1004,18 +1057,112 @@ class WebConversationRepository:
                 if position is not None:
                     has_newer = self.db.execute(f"SELECT 1 FROM ({history_query}) WHERE sequence>? LIMIT 1",
                                                 (conversation, conversation, last)).fetchone() is not None
+            composer = {} if export_activity else self._composer_snapshot(conversation, owned[-1])
         return {"conversation": self._conversation(owned), "messages": messages, "context_usage": context_usage,
-                "next_cursor": messages[-1]["sequence"] if messages else after or 0,
+                **composer, "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
 
     def _existing_receipt(self, conversation: str, client_message_id: str, fingerprint: str) -> dict | None:
-        prior = self.db.execute("SELECT id,payload_hash FROM web_messages WHERE conversation_id=? AND client_message_id=?",
-                                (conversation, client_message_id)).fetchone()
+        parameters = (conversation, client_message_id)
+        prior = self.db.execute("""SELECT id,payload_hash FROM web_messages WHERE conversation_id=? AND client_message_id=?
+            UNION ALL SELECT message_id,payload_hash FROM web_queue_receipts WHERE conversation_id=? AND client_message_id=?""",
+            (*parameters, *parameters)).fetchone()
         if prior is None:
             return None
         if not hmac.compare_digest(prior[1], fingerprint):
             raise WebConversationError("idempotency_conflict", "A solicitação já foi usada para outro conteúdo.")
-        return self._message(conversation, prior[0])
+        return {**self._message(conversation, prior[0]), "client_message_id": client_message_id}
+
+    def _append_to_queue(self, conversation: str, generation: int, client_message_id: str, fingerprint: str,
+                         text: str, identifiers: list[str], submitted: dict[str, Any],
+                         attachment_batch_limit: int) -> dict[str, Any] | None:
+        from .attachments import MAX_MESSAGE_ATTACHMENTS
+        from .skills import MAX_SELECTED_SKILLS
+
+        queued = self.db.execute(f"""SELECT m.id,m.updated_at,i.id,i.text,i.attachment_ids,i.turn_context,
+            ({_QUEUED_WEB_INPUT} AND i.route='queue' AND {_MUTABLE_WEB_INPUT})
+            FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+            WHERE m.conversation_id=? AND m.role='user' AND i.generation=? AND i.state='pending'
+            ORDER BY m.sequence DESC LIMIT 1""",
+            (conversation, generation)).fetchone()
+        if queued is None or not queued[-1]:
+            return None
+        message, updated, inbox, old_text, old_attachments, raw_context, _ = queued
+        context = json.loads(raw_context)
+        if context.get("web_execution") != submitted.get("web_execution"):
+            return None
+        combined = "\n\n".join(part for part in (old_text, text) if part.strip())
+        files = list(dict.fromkeys([*json.loads(old_attachments), *identifiers]))
+        if len(combined) > MAX_TEXT or len(files) > MAX_MESSAGE_ATTACHMENTS:
+            raise WebConversationError("queue_limit", "O texto ou a quantidade de anexos excede o limite da mensagem na fila.")
+
+        voice_notes = set(context.get("voice_note_ids", ())).union(submitted.get("voice_note_ids", ()))
+        ordered_notes = [identifier for identifier in files if identifier in voice_notes]
+        self.attachments.validate_for_submission(conversation, generation, files, batch_bytes=attachment_batch_limit,
+                                                 voice_notes=ordered_notes, pending_message=message)
+        context["has_text"] = bool(combined)
+        if ordered_notes:
+            context["voice_note_ids"] = ordered_notes
+        if selected_skills := submitted.get("web_skills"):
+            selected = {(skill.get("id"), None if skill.get("id") else skill.get("name")): skill
+                        for skill in (*context.get("web_skills", ()), *selected_skills)}
+            if len(selected) > MAX_SELECTED_SKILLS:
+                raise WebConversationError("queue_limit", "A quantidade de skills excede o limite da mensagem na fila.")
+            context["web_skills"] = list(selected.values())
+        if submitted.get("web_voice_reply"):
+            context["web_voice_reply"] = True
+        now = max(time.time(), math.nextafter(updated, math.inf))
+        self.db.execute("UPDATE inbox_items SET text=?,attachment_ids=?,turn_context=? WHERE id=?",
+                        (combined, json.dumps(files), json.dumps(context, ensure_ascii=False), inbox))
+        self.db.execute("UPDATE web_messages SET text=?,text_search=?,updated_at=?,voice_state=? WHERE id=?",
+                        (combined, _search_key(combined), now, "requested" if context.get("web_voice_reply") else None, message))
+        self.attachments.attach(message, files)
+        self.db.execute("INSERT INTO web_queue_receipts VALUES (?,?,?,?)", (conversation, client_message_id, message, fingerprint))
+        self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+        return {**self._message(conversation, message), "client_message_id": client_message_id}
+
+    def queue_action(self, owner: str, conversation: str, message: str, action: str, *, revision: float,
+                     steering_available: Callable[[str], bool] | None = None) -> dict[str, Any]:
+        """Altera somente um envio Web aguardando reserva e exige sua revisão observada."""
+        _validate_id(message)
+        if action not in ("edit", "discard", "steer") or type(revision) not in (int, float) or not 0 < revision <= sys.float_info.max:
+            raise WebConversationError("invalid_request", "Ação ou revisão da fila inválida.")
+        if action == "steer" and steering_available is not None:
+            with self.store.lock:
+                self._owned(owner, conversation)
+            if not steering_available(conversation):
+                raise WebConversationError("steer_unavailable", "A conversa não tem um turno ativo para orientar.")
+        with self._write():
+            owned = self._owned(owner, conversation)
+            self._check_writable(self._conversation(owned))
+            current = self._message(conversation, message)
+            if current.get("queue_revision") != revision:
+                raise WebConversationError("revision_conflict", "A mensagem na fila mudou. Consulte seu estado atual.", current=current)
+            inbox, raw_context = self.db.execute("""SELECT i.id,i.turn_context FROM web_messages m
+                JOIN inbox_items i ON i.id=m.inbox_id WHERE m.id=?""", (message,)).fetchone()
+            now = max(time.time(), math.nextafter(float(revision), math.inf))
+            if action == "steer":
+                target = self.db.execute(f"""SELECT e.execution_id FROM execution_turns e
+                    WHERE e.conversation_id=? AND e.generation=? AND e.state='active'
+                    AND e.thread_id IS NOT NULL AND e.turn_id IS NOT NULL AND e.user_cancelled=0
+                    AND EXISTS(SELECT 1 FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id
+                        WHERE i.execution_id=e.execution_id AND i.generation=e.generation AND {_WEB_USER_INPUT})
+                    ORDER BY e.created_at DESC LIMIT 1""", (owned[-2], owned[-1])).fetchone()
+                if target is None:
+                    raise WebConversationError("steer_unavailable", "A conversa não tem um turno ativo para orientar.")
+                context = json.loads(raw_context)
+                context["web_steer_execution"] = target[0]
+                self.db.execute("UPDATE inbox_items SET route='steer',turn_context=? WHERE id=?",
+                                (json.dumps(context, ensure_ascii=False), inbox))
+                self.db.execute("UPDATE web_messages SET updated_at=? WHERE id=?", (now, message))
+            else:
+                self.attachments.release_queue_message(message, discard=action == "discard", now=now)
+                self.db.execute("UPDATE inbox_items SET state='cancelled',failure_reason='cancelled',attachment_ids='[]' WHERE id=?",
+                                (inbox,))
+                self.db.execute("UPDATE web_messages SET state='removed',failure_code=?,updated_at=? WHERE id=?",
+                                (action, now, message))
+            self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+            return self._message(conversation, message)
 
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
@@ -1076,7 +1223,6 @@ class WebConversationRepository:
             if selection_error is not None:
                 raise selection_error
             resolve_options = self._resolve_with_defaults(resolve_options, preferences)
-            self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit, voice_notes=notes)
             model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}
             if selected_skills:
@@ -1099,6 +1245,11 @@ class WebConversationRepository:
                     context["web_execution"]["reasoning_summary"] = preferences["reasoning_summary"]
             elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
+            if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
+                                                 context, attachment_batch_limit):
+                return appended
+            self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit,
+                                                     voice_notes=notes)
             try:
                 inbox = self.store._enqueue(gateway_id, generation, text, identifiers, context,
                                             source=f"{gateway_id}:{client_message_id}", route="queue", limit=limit,
@@ -1112,7 +1263,7 @@ class WebConversationRepository:
                 VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now, "requested" if reply_mode == "audio" else None))
             self.attachments.attach(identifier, identifiers)
             if auto_title and not self.db.execute(
-                "SELECT 1 FROM web_messages WHERE conversation_id=? AND role='user' AND id<>? LIMIT 1",
+                "SELECT 1 FROM web_messages WHERE conversation_id=? AND role='user' AND state!='removed' AND id<>? LIMIT 1",
                 (conversation, identifier),
             ).fetchone():
                 attachments = self.attachments.for_message(identifier) if not text else []
@@ -1140,7 +1291,7 @@ class WebConversationRepository:
         with self.store.lock:
             row = self.db.execute(f"""SELECT c.id,m.id,m.text FROM web_conversations c
                 JOIN web_messages m ON m.conversation_id=c.id AND m.sequence=(
-                    SELECT MIN(first.sequence) FROM web_messages first WHERE first.conversation_id=c.id AND first.role='user'
+                    SELECT MIN(first.sequence) FROM web_messages first WHERE first.conversation_id=c.id AND first.role='user' AND first.state!='removed'
                 )
                 JOIN inbox_items i ON i.id=m.inbox_id
                 WHERE c.auto_title=1 AND {ready} ORDER BY c.created_at,c.id LIMIT 1""", parameters).fetchone()
@@ -1158,7 +1309,7 @@ class WebConversationRepository:
         """Consome a sugestão sem sobrescrever renomeações nem movimentar o catálogo."""
         with self._write():
             current = self.db.execute("""SELECT title FROM web_conversations WHERE id=? AND auto_title=1
-                AND ?=(SELECT id FROM web_messages WHERE conversation_id=? AND role='user' ORDER BY sequence LIMIT 1)""",
+                AND ?=(SELECT id FROM web_messages WHERE conversation_id=? AND role='user' AND state!='removed' ORDER BY sequence LIMIT 1)""",
                 (conversation, message, conversation)).fetchone()
             if current is None:
                 return False
@@ -1365,15 +1516,29 @@ class WebConversationRepository:
                 (gateway_id, generation, thread, used, window, percent))
             return True
 
+    def finish_steered_input(self, inbox: str, execution: str) -> None:
+        """Reflete a resposta do turno em um direcionamento confirmado, inclusive após ACK tardio."""
+        result = self.db.execute("""SELECT original.state,original.failure_code,original.updated_at
+            FROM execution_turns e JOIN inbox_items initial ON initial.execution_id=e.execution_id
+            JOIN web_messages original ON original.inbox_id=initial.id AND original.role='user'
+            WHERE e.execution_id=? AND e.state='terminal' AND initial.origin='web' AND initial.route!='steer'
+              AND original.state IN ('completed','failed') ORDER BY original.sequence LIMIT 1""", (execution,)).fetchone()
+        if result is not None:
+            self.db.execute("""UPDATE web_messages SET state=?,failure_code=?,updated_at=MAX(updated_at,?)
+                WHERE inbox_id=? AND role='user' AND state IN ('pending','uncertain') AND EXISTS(
+                    SELECT 1 FROM inbox_items WHERE id=? AND execution_id=? AND origin='web' AND route='steer'
+                      AND state IN ('accepted','done'))""", (*result, inbox, inbox, execution))
+
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "",
                media_final: bool = False) -> None:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""
         if state not in {"completed", "failed", "uncertain"}:
             raise ValueError("Estado de projeção Web inválido.")
         row = self.db.execute("""SELECT m.conversation_id,m.inbox_id,m.state,e.state,e.user_cancelled,c.generation,i.generation,m.voice_state
-            FROM execution_turns e JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web'
+            FROM execution_turns e JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web' AND i.route!='steer'
             JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
-            JOIN conversations c ON c.chat_id=e.conversation_id WHERE e.execution_id=?""", (execution,)).fetchone()
+            JOIN conversations c ON c.chat_id=e.conversation_id WHERE e.execution_id=? ORDER BY m.sequence LIMIT 1""",
+            (execution,)).fetchone()
         if row is None:
             return
         conversation, inbox, previous, ledger_state, cancelled, generation, submitted_generation, voice_state = row
@@ -1402,4 +1567,7 @@ class WebConversationRepository:
                             (state, None if state == "completed" else public_failure, now, inbox))
             self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
         if ledger_state == "terminal" and state != "uncertain":
+            for (steered,) in self.db.execute("""SELECT id FROM inbox_items WHERE execution_id=? AND origin='web'
+                AND route='steer' AND state IN ('accepted','done')""", (execution,)).fetchall():
+                self.finish_steered_input(steered, execution)
             self.db.execute("UPDATE execution_turns SET delivery_state='done' WHERE execution_id=?", (execution,))

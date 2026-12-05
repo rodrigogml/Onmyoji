@@ -26,6 +26,14 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
     with closing(gateway.database):
         target = gateway.store.web_create(owner, "Teclado mobile")["id"]
         gateway.store.web_submit(owner, target, 'viewport-message', "Mensagem do histórico\n" * 100)
+        destination = "web:" + target
+        inbox = gateway.store.next_input(destination, 0)["id"]
+        execution = gateway.store.reserve(destination, 0, inbox, 30)
+        gateway.store.save_terminal_output(execution, "completed", "Histórico carregado.", "viewport-reply", "text", False)
+        gateway.store.web_submit(owner, target, "viewport-running", "Mensagem em execução")
+        inbox = gateway.store.next_input(destination, 0)["id"]
+        gateway.store.reserve(destination, 0, inbox, 30)
+        gateway.store.web_submit(owner, target, "viewport-queued-message", "Mensagem na fila")
         browser, cookies = new_browser()
         script = f"const width = {width}; const target = {json.dumps(target)};\n" + r"""
             await command('Emulation.setDeviceMetricsOverride', {width, height:844, deviceScaleFactor:1, mobile:false});
@@ -41,10 +49,12 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
             await evaluate(`document.querySelector('[data-chat-thread="${target}"]').click()`);
             await waitFor("!document.querySelector('[data-chat-input]').disabled", 'Prompt indisponível.');
             await waitFor("document.querySelector('[data-chat-timeline]').scrollHeight > 2000", 'Faltou o histórico longo.');
+            await waitFor("document.querySelector('[data-chat-composer-status]:not([hidden])') && document.querySelector('[data-chat-queued]:not([hidden])')",
+                'O teste precisa manter o status e a fila visíveis enquanto o teclado reduz a área.');
             await evaluate(`document.querySelector('[data-chat-input]').focus()`);
             const fits = `(() => {
                 const vv = window.visualViewport;
-                const selectors = ['.topbar', '.chat-conversation-header', '.chat-composer', '[data-chat-send]'];
+                const selectors = ['.topbar', '.chat-conversation-header', '.chat-composer-state', '.chat-composer', '[data-chat-send]'];
                 return selectors.every(selector => {
                     const box = document.querySelector(selector).getBoundingClientRect();
                     return box.height > 0 && box.top >= vv.offsetTop - 1 && box.bottom <= vv.offsetTop + vv.height + 1;
@@ -74,7 +84,15 @@ def test_chat_fits_visual_viewport_with_keyboard(tmp_path, monkeypatch, width):
                     drafts.hidden = false;
                     drafts.innerHTML = '<span class="chat-draft-file">Anexo.pdf</span>'.repeat(20);
                 })()`);
-                await waitFor(fits, 'Os anexos empurraram o envio para fora da tela.');
+                try { await waitFor(fits, 'Os anexos empurraram o envio para fora da tela.'); }
+                catch (error) {
+                    const boxes = await evaluate(`[...document.querySelectorAll('.chat-shell, .chat-conversation, .chat-conversation-header, .chat-composer-area, .chat-composer-state, .chat-composer, .chat-draft-files, [data-chat-input], [data-chat-send]')].map(element => {
+                        const { top, bottom, height } = element.getBoundingClientRect();
+                        const style = getComputedStyle(element);
+                        return [element.className, top, bottom, height, style.minHeight, style.maxHeight, style.flexShrink, style.gridTemplateRows];
+                    })`);
+                    throw Error(error.message + ' ' + JSON.stringify({height, offsetTop, boxes}));
+                }
                 await evaluate("document.querySelector('[data-chat-draft-files]').hidden = true");
             }
             // Ler mensagens antigas não deve provocar um salto ao fim.

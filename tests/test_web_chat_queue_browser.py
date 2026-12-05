@@ -1,0 +1,234 @@
+"""Exercita a fila do compositor no Chromium com respostas controladas da API."""
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+
+import pytest
+
+from onmyoji_daemon.web_conversations.service import start_web_conversations
+from tests.test_web_conversations_http import gateway_for, panel
+from tests.web_admin_http import create_admin, new_browser, sign_in
+from tests.web_chromium import run_browser_check
+
+
+QUEUE_CHECK = r"""
+    function installQueueFixture(id) {
+        const originalFetch = window.fetch.bind(window);
+        const messages = `/api/conversations/${id}/messages`;
+        let now = Date.UTC(2026, 10, 20, 12);
+        const timestamp = () => new Date(now += 1000).toISOString();
+        const message = (id, sequence, text, state) => ({
+            id, sequence, text, state, role: 'user', attachments: [], created_at: timestamp(), updated_at: timestamp(),
+        });
+        const history = Array.from({length: 16}, (_, index) => message(`old-${index}`, index + 1, `Mensagem anterior ${index}`, 'completed'));
+        let active = message('active', 17, 'Mensagem em execução', 'running');
+        history.push(active);
+        const removed = new Map();
+        const posts = [];
+        const actions = [];
+        let queued = null;
+        let sequence = active.sequence;
+        let nextSubmitFails = false;
+
+        const composerStatus = ({id, sequence, state, failure_code}) => ({id, sequence, state, failure_code});
+        const update = (item, fields) => Object.assign(item, fields, {updated_at: timestamp()});
+        const fail = (code) => update(active, {state: 'failed', failure_code: code});
+        window.queueFixture = {
+            posts, actions,
+            finishSteer() {
+                update(active, {state: 'completed'});
+                delete queued.queue_routing;
+                active = update(queued, {state: 'running'});
+                history.push(active);
+                queued = null;
+            },
+            fail,
+            rejectNextSubmit() { nextSubmitFails = true; },
+        };
+
+        window.fetch = async (resource, options) => {
+            const url = new URL(resource, location.href);
+            if (url.pathname === messages && !url.searchParams.has('goal')) {
+                if (options?.method === 'POST') {
+                    const payload = JSON.parse(options.body);
+                    posts.push(payload);
+                    if (nextSubmitFails) {
+                        nextSubmitFails = false;
+                        active = message('failed-before-send', ++sequence, payload.text, 'running');
+                        fail('input_not_sent');
+                        history.push(active);
+                        return Response.json({message: active});
+                    }
+                    queued = queued ? update(queued, {text: `${queued.text}\n\n${payload.text}`, queue_revision: queued.queue_revision + 1})
+                        : {...message(`queued-${++sequence}`, sequence, payload.text, 'accepted'), queue_revision: 1};
+                    return Response.json({message: queued});
+                }
+                const after = Number(url.searchParams.get('after'));
+                const items = [...history, ...(queued ? [queued] : [])].filter(item => item.sequence > after);
+                return Response.json({messages: items, queued_message: queued, composer_status: composerStatus(active),
+                    next_cursor: items.at(-1)?.sequence ?? after, previous_cursor: null, has_newer: false});
+            }
+            if (!url.pathname.startsWith(`${messages}/`)) return originalFetch(resource, options);
+            const [messageId, endpoint] = url.pathname.slice(messages.length + 1).split('/');
+            if (endpoint === 'queue' && options?.method === 'POST') {
+                const payload = JSON.parse(options.body);
+                actions.push({path: url.pathname, payload, csrf: options.headers['X-CSRF-Token']});
+                if (queued?.id !== messageId || queued.queue_revision !== payload.revision) {
+                    return Response.json({error: {code: 'revision_conflict'}}, {status: 409});
+                }
+                delete queued.queue_revision;
+                if (payload.action === 'steer') {
+                    return Response.json({message: update(queued, {queue_routing: true})});
+                }
+                const result = update(queued, {state: 'removed', queue_removed: true, queue_removal: payload.action});
+                removed.set(messageId, result);
+                queued = null;
+                return Response.json({message: result});
+            }
+            if (endpoint) return originalFetch(resource, options);
+            const current = queued?.id === messageId ? queued : history.find(item => item.id === messageId) ?? removed.get(messageId);
+            return current ? Response.json({message: current}) : Response.json({error: {code: 'not_found'}}, {status: 404});
+        };
+    }
+
+    const node = selector => `document.querySelector(${JSON.stringify(selector)})`;
+    const input = node('[data-chat-input]');
+    const send = node('[data-chat-send]');
+    const state = node('[data-chat-composer-status]');
+    const label = node('[data-chat-composer-status-label]');
+    const queue = node('[data-chat-queued]');
+    const preview = node('[data-chat-queued-preview]');
+    const menu = node('[data-chat-queued-menu]');
+    const popover = node('[data-chat-queue-popover]');
+    const timeline = node('[data-chat-timeline]');
+    const historyText = `${node('[data-chat-live-history]')}.textContent`;
+    const click = element => evaluate(`${element}.click()`);
+    const setText = text => evaluate(`(() => {
+        ${input}.focus();
+        ${input}.value = ${JSON.stringify(text)};
+        ${input}.dispatchEvent(new Event('input', {bubbles: true}));
+    })()`);
+    const sendText = async (text, expectedPreview) => {
+        await waitFor(`!${input}.readOnly`, 'O compositor precisa liberar a edição depois da ação na fila.');
+        await setText(text);
+        await waitFor(`!${send}.disabled`, 'O compositor precisa liberar o envio do texto digitado.');
+        await click(send);
+        await waitFor(`!${queue}.hidden && ${preview}.textContent === ${JSON.stringify(expectedPreview)}
+            && !${menu}.disabled && !${input}.value`, `A fila não apresentou a prévia ${JSON.stringify(expectedPreview)}.`);
+    };
+    const openQueue = async () => {
+        await click(menu);
+        await waitFor(`${popover}.matches(':popover-open')`, 'As opções da mensagem na fila não abriram.');
+    };
+    const action = name => node(`[data-chat-queue-action="${name}"]`);
+
+    await command('Emulation.setDeviceMetricsOverride', {width: 375, height: 640, deviceScaleFactor: 1, mobile: false});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(${installQueueFixture.toString()})(${JSON.stringify(conversationId)})`});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    const thread = node(`[data-chat-thread="${conversationId}"]`);
+    await waitFor(`${thread}`, 'A conversa de teste não foi listada.');
+    await click(thread);
+    await waitFor(`!${state}.hidden && ${label}.textContent === 'Executando…' && !${input}.disabled`,
+        'O estado da execução não apareceu sobre o compositor.');
+
+    const first = 'Primeira mensagem na fila';
+    const second = 'Complemento da mensagem na fila';
+    await sendText(first, first);
+    await sendText(second, `${first}…`);
+    if (!await evaluate(`!${historyText}.includes(${JSON.stringify(first)}) && !${historyText}.includes(${JSON.stringify(second)})
+        && !document.querySelector('[data-chat-message-state]') && window.queueFixture.posts.length === 2
+        && window.queueFixture.posts[0].text === ${JSON.stringify(first)} && window.queueFixture.posts[1].text === ${JSON.stringify(second)}
+        && window.queueFixture.posts[0].client_message_id !== window.queueFixture.posts[1].client_message_id`)) {
+        throw Error('As duas mensagens pendentes devem aparecer em uma única prévia, fora do histórico.');
+    }
+    if (!await evaluate(`(() => {
+        const status = ${state};
+        const queued = ${queue};
+        const area = status.closest('.chat-composer-area');
+        const scroll = ${timeline};
+        const original = scroll.scrollTop;
+        const originalStatus = status.getBoundingClientRect();
+        const originalQueue = queued.getBoundingClientRect();
+        scroll.scrollTop = original > 0 ? 0 : scroll.scrollHeight;
+        const stays = scroll.scrollTop !== original && status.getBoundingClientRect().top === originalStatus.top
+            && queued.getBoundingClientRect().top === originalQueue.top;
+        scroll.scrollTop = original;
+        return area && queued.closest('.chat-composer-area') === area && !scroll.contains(status) && !scroll.contains(queued)
+            && originalStatus.right < originalQueue.left && originalQueue.right <= innerWidth && stays;
+    })()`)) throw Error('Estado e fila devem ficar, respectivamente, à esquerda e à direita fora da rolagem.');
+
+    const draft = 'Rascunho que já estava no campo';
+    await setText(draft);
+    await openQueue();
+    if (!await evaluate(`(() => {
+        const rect = ${popover}.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth
+            && [${action('edit')}, ${action('discard')}, ${action('steer')}].map(button => button.textContent.trim()).join('|')
+                === 'Editar|Descartar|Direcionar';
+    })()`)) throw Error('O menu da fila perdeu ações ou ultrapassou a viewport.');
+    await click(action('edit'));
+    await waitFor(`${queue}.hidden && ${input}.value === ${JSON.stringify([first, second, draft].join('\n\n'))} && document.activeElement === ${input}`,
+        'Editar deve juntar a mensagem agregada e o rascunho já digitado.');
+
+    const discarded = 'Mensagem que será descartada';
+    await sendText(discarded, discarded);
+    await openQueue();
+    await click(action('discard'));
+    await waitFor(`${queue}.hidden && !${input}.value && !${popover}.matches(':popover-open')
+        && !${historyText}.includes(${JSON.stringify(discarded)})`, 'Descartar deve retirar a mensagem da fila.');
+
+    const directed = 'Mensagem direcionada';
+    await sendText(directed, directed);
+    await openQueue();
+    await click(action('steer'));
+    await waitFor(`!${queue}.hidden && ${queue}.dataset.state === 'routing' && ${menu}.hidden
+        && !${historyText}.includes(${JSON.stringify(directed)})`, 'O encaminhamento deve ficar visível enquanto aguarda confirmação.');
+    if (!await evaluate(`(() => {
+        const root = '/api/conversations/' + ${JSON.stringify(conversationId)} + '/messages/';
+        const expected = [['queued-18', 'edit', 2], ['queued-19', 'discard', 1], ['queued-20', 'steer', 1]];
+        const {actions} = window.queueFixture;
+        return actions.length === expected.length && expected.every(([id, action, revision], index) => {
+            const request = actions[index];
+            return request.path === root + id + '/queue' && request.payload.action === action
+                && request.payload.revision === revision && Boolean(request.csrf);
+        });
+    })()`)) throw Error('As ações devem enviar o ID, a revisão e o token da mensagem selecionada.');
+
+    await evaluate(`${timeline}.scrollTop = ${timeline}.scrollHeight; window.queueFixture.finishSteer()`);
+    await waitFor(`${queue}.hidden && ${historyText}.includes(${JSON.stringify(directed)})`,
+        'A confirmação deve mover a mensagem da fila para o histórico.');
+    if (!await evaluate("document.querySelectorAll('[data-chat-message=\"queued-20\"]').length === 1")) {
+        throw Error('A confirmação da mensagem duplicou a entrada no histórico.');
+    }
+    await evaluate("window.queueFixture.fail('usage_limit_exceeded')");
+    await waitFor(`!${state}.hidden && ${label}.textContent === 'Falhou' && ${historyText}.includes('Limite de uso do Codex atingido')`,
+        'A falha deve atualizar o estado do compositor e informar a causa no histórico.');
+
+    await evaluate('window.queueFixture.rejectNextSubmit()');
+    await setText('Mensagem não entregue');
+    await click(send);
+    await waitFor(`${queue}.hidden && ${label}.textContent === 'Não enviada'
+        && ${node('[data-chat-message-retry="failed-before-send"]')}?.hidden === false`,
+        'Uma mensagem não entregue deve indicar o estado e permitir a recuperação do rascunho.');
+"""
+
+
+def test_chat_composer_queue_stays_outside_history_and_offers_queue_actions(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    browser, cookies = new_browser()
+
+    with closing(gateway.database):
+        conversation = gateway.store.web_create(owner, "Fila do compositor")
+        scenario = f"const conversationId = {json.dumps(conversation['id'])};\n" + QUEUE_CHECK
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, scenario)

@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import sqlite3
 import threading
+import time
 from types import SimpleNamespace
 import wave
 
@@ -33,12 +34,14 @@ class AppServer:
         self.calls = []
         self.threads = 0
         self.turns = 0
+        self.request_sequence = 0
         self.history = []
         self.withhold_start = False
         self.hold_turn = False
         self.catalogue_unavailable = False
         self.before_completion = None
         self.terminal_error = None
+        self.steer_error = None
         self._running = True
 
     def running(self):
@@ -48,7 +51,8 @@ class AppServer:
         self._running = False
 
     def request_tracked(self, method, params, *, observer):
-        observer({"method": method, "process_epoch": self.process_epoch, "rpc_id": str(self.turns + 1)})
+        self.request_sequence += 1
+        observer({"method": method, "process_epoch": self.process_epoch, "rpc_id": str(self.request_sequence)})
         return self.request(method, params)
 
     def request(self, method, params, timeout=45):
@@ -80,6 +84,10 @@ class AppServer:
                 "id": params["turnId"], "status": "interrupted",
             }}, {"process_epoch": self.process_epoch})
             return {}
+        if method == "turn/steer":
+            if self.steer_error:
+                raise self.steer_error
+            return {"turnId": params["expectedTurnId"]}
         assert method == "turn/start"
         self.turns += 1
         if self.withhold_start:
@@ -413,6 +421,150 @@ def test_web_resumes_same_thread_and_commits_only_final_outputs(web_gateway):
     ]
     assert receipt["id"] == first_history[0]["id"] and receipt["state"] == "completed"
     assert gateway.database.execute("SELECT 1 FROM gateway_deliveries").fetchall() == []
+
+
+@pytest.fixture
+def web_steering(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    monkeypatch.setattr(gateway, "capabilities", SimpleNamespace(
+        supports=lambda feature: feature == "steering", input_supported=lambda kind: kind == "text",
+    ))
+    owner = "e" * 64
+    conversation = gateway.store.web_create(owner, "Com correção")["id"]
+    app.hold_turn = True
+    first = gateway.store.web_submit(owner, conversation, "1" * 16, "Pedido inicial")
+    gateway._wake_worker("web:" + conversation)
+    with gateway.workers_changed:
+        assert gateway.workers_changed.wait_for(lambda: gateway.web_steering_available(conversation), timeout=2)
+    return gateway, app, owner, conversation, first
+
+
+def steer_operation(gateway):
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        with gateway.database_lock:
+            row = gateway.database.execute("""SELECT state,inbox_id FROM input_operations
+                WHERE method='turn/steer' AND state!='dispatching'""").fetchone()
+        if row:
+            return row
+        time.sleep(0.01)
+    pytest.fail("O Gateway não registrou o resultado do direcionamento Web.")
+
+
+def finish_held_web_turn(gateway, app):
+    app.hold_turn = False
+    gateway._app_event("turn/completed", {"threadId": "thread-1", "turn": {
+        "id": "turn-1", "status": "completed", "items": [{"type": "agentMessage", "text": "Resultado do primeiro turno"}],
+    }}, {"process_epoch": app.process_epoch})
+    wait_idle(gateway)
+
+
+def test_web_steers_explicit_input_past_the_ordinary_queue(web_steering, monkeypatch):
+    gateway, app, owner, conversation, first = web_steering
+    # Instalações anteriores podem ter vários envios pendentes separados.
+    monkeypatch.setattr(gateway.store.web, "_append_to_queue", lambda *_arguments: None)
+    ordinary = gateway.store.web_submit(owner, conversation, "2" * 16, "Aguardar outro turno")
+    correction = gateway.store.web_submit(owner, conversation, "3" * 16, "Aplicar esta correção")
+    assert gateway.store.next_input("web:" + conversation, 0)["text"] == ordinary["text"]
+    assert not any(method == "turn/steer" for method, _ in app.calls)
+    gateway.store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"],
+                                   steering_available=gateway.web_steering_available)
+    gateway._wake_worker("web:" + conversation)
+    state, inbox = steer_operation(gateway)
+    assert state == "accepted"
+    assert [params for method, params in app.calls if method == "turn/steer"] == [{
+        "threadId": "thread-1", "expectedTurnId": "turn-1", "clientUserMessageId": inbox,
+        "input": [{"type": "text", "text": correction["text"]}],
+    }]
+    assert gateway.store.web_message(owner, conversation, ordinary["id"])["state"] == "pending"
+    finish_held_web_turn(gateway, app)
+
+    messages = gateway.store.web_history(owner, conversation)["messages"]
+    assert next(message for message in messages if message["id"] == correction["id"])["state"] == "completed"
+    replies = [message for message in messages if message["role"] == "assistant"]
+    assert [(message["in_reply_to"], message["text"]) for message in replies] == [
+        (first["id"], "Resultado do primeiro turno"), (ordinary["id"], "Resposta 2"),
+    ]
+
+
+@pytest.mark.parametrize("transport", ["rejected", "not_sent", "uncertain"])
+def test_web_steering_falls_back_only_after_a_definite_refusal(web_steering, transport):
+    gateway, app, owner, conversation, _ = web_steering
+    app.steer_error = CodexProtocolError("Falha de teste no direcionamento", kind=transport)
+    correction = gateway.store.web_submit(owner, conversation, "2" * 16, "Correção com falha simulada")
+    promoted = gateway.store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"])
+    gateway._wake_worker("web:" + conversation)
+    state, inbox = steer_operation(gateway)
+    assert state == transport
+    updated = gateway.store.web_message(owner, conversation, correction["id"])
+    if transport == "uncertain":
+        assert updated["state"] == "uncertain" and "queue_revision" not in updated
+    else:
+        assert updated["state"] == "pending" and updated["queue_revision"] > promoted["updated_at"]
+        pending = gateway.store.next_input("web:" + conversation, 0)
+        assert (pending["id"], pending["route"]) == (inbox, "queue")
+    finish_held_web_turn(gateway, app)
+    strategies = [method for method, params in app.calls if params.get("clientUserMessageId") == inbox]
+    assert strategies == (["turn/steer"] if transport == "uncertain" else ["turn/steer", "turn/start"])
+
+
+def test_web_steering_claim_rejects_a_stale_selected_revision(web_steering):
+    gateway, app, owner, conversation, _ = web_steering
+    scope = "web:" + conversation
+    with gateway.database_lock:
+        correction = gateway.store.web_submit(owner, conversation, "2" * 16, "Aguardar autorização")
+        gateway.store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"])
+        snapshot = gateway.store.next_web_steer_input(scope, 0)
+        with gateway.database:
+            gateway.database.execute("UPDATE web_messages SET updated_at=updated_at+1 WHERE id=?", (correction["id"],))
+        gateway._steer_input(gateway._slots[scope], snapshot)
+        assert not any(method == "turn/steer" for method, _ in app.calls)
+        assert gateway.store.next_web_steer_input(scope, 0)["queue_revision"] > snapshot["queue_revision"]
+        with gateway.database:
+            gateway.database.execute("UPDATE inbox_items SET route='queue' WHERE id=?", (snapshot["id"],))
+    finish_held_web_turn(gateway, app)
+
+
+def test_web_steering_leaves_changed_execution_preferences_for_the_next_turn(web_steering):
+    gateway, app, owner, conversation, _ = web_steering
+    scope = "web:" + conversation
+    options = _ExecutionOptions(gateway)
+    record = gateway.store.web_history(owner, conversation)["conversation"]
+    options.resolve_for(lambda resolve: gateway.store.web_update_preferences(
+        owner, conversation, revision=record["revision"], model="alternate", reasoning_effort="high", resolve_options=resolve,
+    ))
+    with gateway.database_lock:
+        correction = options.resolve_for(lambda resolve: gateway.store.web_submit(
+            owner, conversation, "2" * 16, "Usar o novo modelo", resolve_options=resolve,
+        ))
+        gateway.store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"])
+        gateway._steer_input(gateway._slots[scope], gateway.store.next_web_steer_input(scope, 0))
+        assert gateway.store.next_input(scope, 0)["route"] == "queue"
+    finish_held_web_turn(gateway, app)
+    assert [(method, params["model"]) for method, params in app.calls if method.startswith("turn/")] == [
+        ("turn/start", "probe"), ("turn/start", "alternate"),
+    ]
+
+
+def test_web_steering_late_ack_keeps_the_original_reply(web_steering):
+    gateway, app, owner, conversation, first = web_steering
+    app.steer_error = CodexProtocolError("Confirmação perdida", kind="uncertain")
+    correction = gateway.store.web_submit(owner, conversation, "2" * 16, "Correção sem ACK imediato")
+    gateway.store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"])
+    gateway._wake_worker("web:" + conversation)
+    assert steer_operation(gateway)[0] == "uncertain"
+    rpc_id = str(app.request_sequence)
+    finish_held_web_turn(gateway, app)
+    assert gateway.store.web_message(owner, conversation, correction["id"])["state"] == "uncertain"
+    gateway._app_event("transport/late_response", {"id": rpc_id, "result": {"turnId": "turn-1"}},
+                       {"process_epoch": app.process_epoch, "transport_generated": True})
+    wait_idle(gateway)
+    assert gateway.store.web_message(owner, conversation, correction["id"])["state"] == "completed"
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    response, = [message for message in history if message["role"] == "assistant"]
+    assert response["in_reply_to"] == first["id"] and response["text"] == "Resultado do primeiro turno"
+    assert [method for method, _ in app.calls if method.startswith("turn/")] == ["turn/start", "turn/steer"]
 
 
 def test_web_recovers_terminal_output_without_a_second_start(web_gateway):

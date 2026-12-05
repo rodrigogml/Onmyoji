@@ -366,13 +366,21 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                     with self._login_lock:
                         if self._login_session is None:
                             from ..telegram import ConversationExecution
-                            identifier = self.store.reserve(conversation, generation, item["id"], self.settings.turn_timeout)
+                            with self.database_lock:
+                                generation = self._generation(conversation)
+                                item = self.store.next_input(conversation, generation)
+                                if not item:
+                                    continue
+                                identifier = self.store.reserve(conversation, generation, item["id"], self.settings.turn_timeout)
                             slot = ConversationExecution(identifier, conversation, generation, item)
                             with self.app_server_lock:
                                 self._slots[conversation] = slot
                             threading.Thread(target=self._execute_inbox, args=(slot,), daemon=True).start()
                             continue
-                if slot and item and slot.active and self._can_steer(slot, item):
+                if slot and slot.inbox.get("origin") == "web":
+                    if correction := self.store.next_web_steer_input(conversation, generation):
+                        self._steer_input(slot, correction)
+                elif slot and item and slot.active and self._can_steer(slot, item):
                     self._steer_input(slot, item)
                     continue
                 with self.workers_changed:
@@ -503,36 +511,95 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         # Modelo/esforço mudados são uma barreira de próximo turno.
         return self._execution_preferences(slot.conversation_id) == getattr(active, "execution_preferences", self._execution_preferences(slot.conversation_id))
 
+    def _web_steer_target(self, slot: Any) -> tuple[Any, Any] | None:
+        if self.stop_event.is_set() or slot.done.is_set() or slot.cancel_requested or slot.inbox.get("origin") != "web":
+            return None
+        with self.app_server_lock:
+            active, client = slot.active, self.app_server
+            if (self._slots.get(slot.conversation_id) is not slot or not active or not active.turn_id
+                    or active.origin != "web" or active.channel_type != "web" or active.source_trust != "WEB_OPERATOR"
+                    or active.conversation_id != slot.conversation_id or active.generation != slot.generation
+                    or active.execution_id != slot.identifier or self.app_turns.get(active.thread_id) is not active
+                    or active.completed.is_set() or active.cancel_requested or active.suppressed
+                    or client is None or getattr(client, "process_epoch", "legacy") != active.process_epoch):
+                return None
+        if slot.generation != self._generation(slot.conversation_id) or not self.capabilities.input_supported("text"):
+            return None
+        return active, client
+
+    def web_steering_available(self, conversation: str) -> bool:
+        """Confere se a instância tem um turno Web apto a receber correções explícitas."""
+        with self.app_server_lock:
+            slot = self._slots.get("web:" + conversation)
+        return slot is not None and self._web_steer_target(slot) is not None
+
     def _steer_input(self, slot: Any, item: dict[str, Any]) -> None:
-        active = slot.active
+        web = item.get("origin") == "web"
+        conversation, generation = slot.conversation_id, slot.generation
+        if web:
+            if item.get("route") != "steer":
+                return
+            target = self._web_steer_target(slot)
+            if target is None:
+                self.store.requeue_web_steer(item, conversation, generation)
+                return
+            active, client = target
+        else:
+            active = slot.active
         operation = None
+        requesting = False
         try:
             if self.stop_event.is_set() or slot.cancel_requested or active.cancel_requested:
                 return
-            attachments, context = self._load_input(slot.conversation_id, item)
-            structured = self._load_structured_input(item)
-            inputs = self._serialize_input(active, item["text"], attachments, context, structured) if structured else self._serialize_input(active, item["text"], attachments, context)
-            if self.stop_event.is_set() or slot.cancel_requested or active.cancel_requested:
-                return
-            operation = self.store.operation(item["id"], slot.identifier, "turn/steer", active.turn_id)
-            if self.stop_event.is_set() or slot.cancel_requested or active.cancel_requested or active.suppressed or slot.generation != self._generation(slot.conversation_id):
+            attachments, context = self._load_input(conversation, item)
+            if web:
+                options = context.get("web_execution", {})
+                preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
+                if (preferences != getattr(active, "execution_preferences", None)
+                        or (options.get("service_tier") or "default") != getattr(active, "web_service_tier", "default")
+                        or any(key in context for key in ("web_goal", "web_voice_reply", "web_skills"))
+                        or json.loads(item.get("structured_content") or "{}") != {}):
+                    self.store.requeue_web_steer(item, conversation, generation)
+                    return
+                operation = self.store.claim_web_steer(item, conversation, generation, slot.identifier,
+                                                       active.thread_id, active.turn_id, active.process_epoch)
+                if operation is None:
+                    self.store.requeue_web_steer(item, conversation, generation)
+                    return
+                inputs = [{"type": "text", "text": item["text"] or "O operador enviou anexos sem mensagem textual."},
+                          *self._serialize_attachments(active, attachments, steering=True)]
+            else:
+                structured = self._load_structured_input(item)
+                inputs = self._serialize_input(active, item["text"], attachments, context, structured) if structured else self._serialize_input(active, item["text"], attachments, context)
+                if self.stop_event.is_set() or slot.cancel_requested or active.cancel_requested:
+                    return
+                operation = self.store.operation(item["id"], slot.identifier, "turn/steer", active.turn_id)
+            if (self.stop_event.is_set() or slot.cancel_requested or active.cancel_requested or active.suppressed
+                    or generation != self._generation(conversation)
+                    or (web and (active.completed.is_set() or self.app_server is not client
+                                 or getattr(client, "process_epoch", "legacy") != active.process_epoch))):
                 self.store.operation_result(operation, "not_sent", "generation_reset")
                 return
             params = {"threadId": active.thread_id, "expectedTurnId": active.turn_id, "input": inputs, "clientUserMessageId": item["id"]}
-            result = self._request_input_operation(self.app_server, operation, "turn/steer", params)
+            requesting = True
+            result = self._request_input_operation(client if web else self.app_server, operation, "turn/steer", params)
             if result.get("turnId") != active.turn_id:
                 raise CodexProtocolError("Confirmação de steering divergente.", kind="uncertain")
             self.store.operation_result(operation, "accepted")
-            with self.database_lock, self.database:
-                self.database.execute("UPDATE inbox_items SET execution_id=? WHERE id=?", (slot.identifier, item["id"]))
-            self._diagnostic("input.accepted", input_id=item["id"], route="steer", generation=slot.generation)
+            if not web:
+                with self.database_lock, self.database:
+                    self.database.execute("UPDATE inbox_items SET execution_id=? WHERE id=?", (slot.identifier, item["id"]))
+            self._diagnostic("input.accepted", input_id=item["id"], route="steer", generation=generation)
         except Exception as error:
             if operation is None:
-                self.store.fail_input(item["id"], "preparation_failed")
-                if self.api and slot.generation == self._generation(slot.conversation_id):
-                    self._ephemeral(slot.conversation_id, "Não foi possível preparar a nova mensagem ou seus anexos. Ela não foi enviada ao turno ativo.")
+                if web:
+                    self.store.requeue_web_steer(item, conversation, generation)
+                else:
+                    self.store.fail_input(item["id"], "preparation_failed")
+                    if self.api and generation == self._generation(conversation):
+                        self._ephemeral(conversation, "Não foi possível preparar a nova mensagem ou seus anexos. Ela não foi enviada ao turno ativo.")
                 return
-            kind = getattr(error, "kind", "uncertain")
+            kind = "not_sent" if web and not requesting else getattr(error, "kind", "uncertain")
             with self.database_lock:
                 observed = self.database.execute("SELECT state FROM input_operations WHERE operation_id=?", (operation,)).fetchone()
             if observed and observed[0] == "accepted":
@@ -545,14 +612,15 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             elif kind == "rejected":
                 self.store.operation_result(operation, "rejected", "steer_rejected")
                 # Toda recusa usa fila após terminalidade; não martelar mesmo turno.
-                with self.database_lock, self.database:
-                    self.database.execute("UPDATE inbox_items SET route='queue' WHERE id=?", (item["id"],))
+                if not web:
+                    with self.database_lock, self.database:
+                        self.database.execute("UPDATE inbox_items SET route='queue' WHERE id=?", (item["id"],))
                 self._diagnostic("input.routed", input_id=item["id"], route="queue", reason="steer_rejected")
             else:
                 self.store.operation_result(operation, "uncertain", "steer_ack_missing")
                 self._diagnostic("input.uncertain", input_id=item["id"], route="steer")
-                if self.api:
-                    self._ephemeral(slot.conversation_id, "A confirmação da nova mensagem se perdeu. Vou reconciliar o histórico; ela não será reenviada automaticamente.")
+                if self.api and not web:
+                    self._ephemeral(conversation, "A confirmação da nova mensagem se perdeu. Vou reconciliar o histórico; ela não será reenviada automaticamente.")
 
     def _owner(self, active: Any) -> DeliveryOwner:
         return DeliveryOwner(active.conversation_id, active.generation, active.execution_id, active.thread_id, active.turn_id)
@@ -746,7 +814,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         return [{"type": "text", "text": json.dumps(envelope, ensure_ascii=False, allow_nan=False)},
                 *self._serialize_attachments(active, attachments)]
 
-    def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]], *, steering: bool = False) -> list[dict[str, Any]]:
         web = getattr(active, "channel_type", "telegram") == "web"
         inputs: list[dict[str, Any]] = []
         audio_received = False
@@ -770,6 +838,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 path = self._stage_attachment(active.conversation_id, attachment, active)
                 self.store.retain(str(path), active.execution_id)
                 kind, mime = attachment["kind"], attachment.get("mime_type")
+            if steering and not self.capabilities.input_supported(kind):
+                raise CodexProtocolError("O formato anexado não é aceito durante um turno.", kind="not_sent")
             data = {"id": attachment["id"], "kind": kind, "name": attachment["name"], "mime_type": mime, "local_path": str(path)}
             if kind == "voice" or (web and kind == "audio"):
                 transcription = attachment.get("transcription")
@@ -784,7 +854,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if kind == "photo":
                 inputs.append({"type": "localImage", "path": str(path)})
             inputs.append({"type": "text", "text": json.dumps({label: data}, ensure_ascii=False)})
-        if audio_received and active.inbox_id and (titles := getattr(getattr(self, "_web_conversations", None), "titles", None)) is not None:
+        if not steering and audio_received and active.inbox_id and (titles := getattr(getattr(self, "_web_conversations", None), "titles", None)) is not None:
             titles.accept_audio(active.inbox_id, transcripts)
         return inputs
 
@@ -865,6 +935,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 params["summary"] = options.get("reasoning_summary", "none")
             service_tier = options.get("service_tier") if web else self._conversation_service_tier(conversation)
             params["serviceTierForTurn"] = service_tier or "default"
+            if web:
+                active.web_service_tier = params["serviceTierForTurn"]
             if system_result:
                 if not self.settings.post_turn_results or not self.capabilities.supports("post_turn"):
                     raise CodexProtocolError("Continuação de resultado não está disponível.", kind="not_sent")

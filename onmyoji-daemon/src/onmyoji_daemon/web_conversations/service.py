@@ -50,6 +50,7 @@ _OPTIONS_FAILURE_TTL = 4
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
+QUEUE_ACTION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/queue")
 FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
 ATTACHMENT_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/attachments(?:/({IDENTIFIER}))?")
 ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
@@ -57,7 +58,7 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
                 "unsupported_image": 415, "unsupported_audio": 415,
-                "fork_unavailable": 409,
+                "fork_unavailable": 409, "steer_unavailable": 409, "queue_limit": 400,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 RESET_ERROR_STATUS = {
     "reset_selection_stale": 409, "reset_not_eligible": 409, "reset_credit_unavailable": 409, "reset_busy": 409,
@@ -577,6 +578,17 @@ class _Handler(BaseHTTPRequestHandler):
             if "archived" in fields:
                 self.server.lifecycle.wake.set()
             return 200, {"conversation": conversation}
+        queued = QUEUE_ACTION_PATH.fullmatch(path)
+        if queued:
+            if query:
+                raise ValueError
+            fields = self._json()
+            if fields.keys() != {"action", "revision"} or fields["action"] not in ("edit", "discard", "steer"):
+                raise ValueError
+            message = store.web.queue_action(owner, queued[1], queued[2], fields["action"], revision=fields["revision"],
+                                             steering_available=gateway.web_steering_available)
+            gateway._wake_worker("web:" + queued[1])
+            return 200, {"message": message}
         match = HISTORY_PATH.fullmatch(path)
         if not match:
             return 404, {"error": {"code": "not_found"}}
@@ -663,7 +675,7 @@ class _Handler(BaseHTTPRequestHandler):
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
-            elif FORK_PATH.fullmatch(target.path):
+            elif FORK_PATH.fullmatch(target.path) or QUEUE_ACTION_PATH.fullmatch(target.path):
                 allowed = "POST"
             elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"

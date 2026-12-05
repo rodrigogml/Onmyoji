@@ -103,7 +103,8 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await waitFor(`${node(input)}.value === 'Confira $revisao hoje' && document.activeElement === ${node(input)}`,
         'A seleção deve completar a menção no cursor e preservar o restante do rascunho.');
     await click(enter);
-    await waitFor("document.querySelector('.chat-message-user')?.textContent.includes('Confira $revisao hoje')", 'O envio da skill não chegou ao histórico.');
+    await waitFor(`!${node('[data-chat-queued]')}.hidden && ${node('[data-chat-queued-preview]')}.textContent === 'Confira $revisao hoje'`,
+        'O envio da skill não entrou na fila do compositor.');
 
     await setText(input, 'Rascunho preservado');
     await click('[data-chat-goal-open]');
@@ -152,7 +153,10 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await click('[data-chat-goal-confirm-submit]');
     await waitFor(`!${node('[data-chat-goal-form]')}.hidden && !${goalText}.value`, 'O editor não refletiu a remoção.');
     if (await evaluate("document.querySelector('[data-chat-goal-open]').dataset.chatGoalActive !== 'false'")) throw Error('Remover deve desligar a indicação de meta ativa.');
-    if (!await evaluate("document.querySelectorAll('.chat-message-user').length === 1")) throw Error('Um comando de meta foi enviado como mensagem comum.');
+    if (!await evaluate(`!document.querySelector('.chat-message-user')
+        && ${node('[data-chat-queued-preview]')}.textContent === 'Confira $revisao hoje'`)) {
+        throw Error('A fila da conversa foi alterada por um comando de meta.');
+    }
 """
 
 
@@ -341,6 +345,9 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
     admissions = []
 
     def rpc(method, params, **_kwargs):
+        if method == "account/read":
+            assert params == {"refreshToken": False}
+            return {"account": None, "requiresOpenaiAuth": True}
         if method == "experimentalFeature/list":
             return {"data": [{"name": "goals", "enabled": True}]}
         if method == "skills/list":
