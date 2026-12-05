@@ -16,8 +16,8 @@ from pathlib import Path
 from .codex_storage import move_codex_storage
 
 
-LAYOUT_VERSION = 5
-SETUP_VERSION = "2026.12.05.19"
+LAYOUT_VERSION = 6
+SETUP_VERSION = "2026.12.05.20"
 
 
 class StateLayoutError(RuntimeError):
@@ -30,6 +30,11 @@ def version_path(root: Path) -> Path:
 
 def state_path(root: Path, *parts: str) -> Path:
     return root.resolve() / "state" / Path(*parts)
+
+
+def skill_editor_reviews_path(root: Path) -> Path:
+    """Localiza os índices de revisão mantidos pelo editor de Skills."""
+    return state_path(root, "shikigami", "skill-editor-reviews")
 
 
 def codex_home(root: Path) -> Path:
@@ -146,6 +151,22 @@ def _move_private_directory(source: Path, destination: Path, resource: str, *, a
         raise StateLayoutError(f"Não foi possível verificar os diretórios legados de {resource}.") from error
 
 
+def _legacy_skill_editor_reviews_path(root: Path) -> Path:
+    return root / "configs" / "shikigami" / "skill-editor-reviews"
+
+
+def migrate_skill_editor_reviews(root: Path) -> bool:
+    """Move os índices juntos, sob a trava de Skills mantida pelo chamador.
+
+    O workspace continua armazenando a revisão. Uma colisão ou um caminho
+    irregular gera ``StateLayoutError`` e preserva o diretório de origem.
+    """
+    root = root.resolve()
+    return _move_private_directory(
+        _legacy_skill_editor_reviews_path(root), skill_editor_reviews_path(root), "índice de revisões de Skills", atomic=True,
+    )
+
+
 def migrate(root: Path) -> list[str]:
     """Aplica a versão atual do layout sem descartar estado legado.
 
@@ -196,6 +217,16 @@ def migrate(root: Path) -> list[str]:
         from .setup_codex_install import migrate_managed_codex_packages
 
         moved.extend(migrate_managed_codex_packages(root))
+    legacy_reviews = _legacy_skill_editor_reviews_path(root)
+    if version < 6 and os.path.lexists(legacy_reviews):
+        from .skill_editor import SkillEditorError, skill_editor_lock
+
+        try:
+            with skill_editor_lock(root):
+                if migrate_skill_editor_reviews(root):
+                    moved.append(str(legacy_reviews.relative_to(root)))
+        except SkillEditorError as error:
+            raise StateLayoutError(str(error)) from error
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

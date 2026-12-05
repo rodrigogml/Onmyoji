@@ -106,6 +106,47 @@ def test_migrate_version_one_does_not_repeat_legacy_moves(tmp_path: Path):
     assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == LAYOUT_VERSION
 
 
+def test_migrate_version_five_moves_skill_review_indexes_together(tmp_path: Path):
+    root = tmp_path / "instance"
+    marker = state_layout.version_path(root)
+    marker.parent.mkdir(parents=True)
+    marker.write_text('{"layout_version": 5}', encoding="utf-8")
+    legacy = root / "configs/shikigami/skill-editor-reviews"
+    legacy.mkdir(parents=True)
+    legacy_indexes = {"pair-example.json": b'{"review_id":"example"}', "example.json": b'{"directory":"workspace"}'}
+    for name, content in legacy_indexes.items():
+        (legacy / name).write_bytes(content)
+    settings = legacy.parent / "skills.toml"
+    settings.write_text("schema_version = 1\n", encoding="utf-8")
+
+    assert migrate(root) == [str(legacy.relative_to(root))]
+
+    target = root / "state/shikigami/skill-editor-reviews"
+    assert {file.name: file.read_bytes() for file in target.iterdir()} == legacy_indexes
+    assert not legacy.exists()
+    assert settings.read_text(encoding="utf-8") == "schema_version = 1\n"
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == LAYOUT_VERSION
+    assert migrate(root) == []
+
+
+def test_migrate_skill_review_indexes_preserves_both_directories_on_collision(tmp_path: Path):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 5}', encoding="utf-8")
+    legacy = tmp_path / "configs/shikigami/skill-editor-reviews"
+    target = tmp_path / "state/shikigami/skill-editor-reviews"
+    for directory, content in ((legacy, b"legacy"), (target, b"current")):
+        directory.mkdir(parents=True)
+        (directory / "pair-example.json").write_bytes(content)
+
+    with pytest.raises(StateLayoutError, match="preservou os dois caminhos"):
+        migrate(tmp_path)
+
+    assert (legacy / "pair-example.json").read_bytes() == b"legacy"
+    assert (target / "pair-example.json").read_bytes() == b"current"
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 5
+
+
 @pytest.mark.parametrize("config_stashed", [False, True])
 def test_migrate_cloudflared_versions_and_restore_legacy_references(tmp_path, config_stashed):
     marker = state_layout.version_path(tmp_path)

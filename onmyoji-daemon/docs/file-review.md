@@ -131,7 +131,8 @@ sanitizados sem mensagens internas, credenciais ou conteúdo dos arquivos.
 | --- | --- |
 | Modelo confiável, adaptador e assets | Pacote `onmyoji_daemon.file_review`, na base versionada. |
 | Entrada Python, snapshots, rascunho e backup de cada revisão | `file-reviews/<review_id>/` dentro do workspace configurado. |
-| Índice operacional da revisão | `configs/daemon/services/mini-apps/file-reviews/`. |
+| Índice operacional da revisão publicada como Mini App | `configs/daemon/services/mini-apps/file-reviews/`. |
+| Índices operacionais do editor de Skills | `state/shikigami/skill-editor-reviews/`. |
 | Publicação, sessões e eventos | Registro existente de Mini Apps em `configs/daemon/services/mini-apps/`. |
 | Staging transitório para um original no repositório | `tmp/` da instância Onmyōji. |
 | Staging transitório para um original externo | `file-reviews/.staging/` no workspace. |
@@ -139,6 +140,12 @@ sanitizados sem mensagens internas, credenciais ou conteúdo dos arquivos.
 O conteúdo revisado permanece no workspace, fora das fontes versionadas. A
 publicação referencia uma entrada materializada ali que carrega o modelo
 confiável da base; cada revisão recebe somente seus arquivos e seu estado.
+
+No editor de Skills, o layout v6 move o diretório legado de índices de `configs/`
+para `state/` em uma única operação, preservando as referências aos rascunhos no
+workspace. A atualização da instância aplica essa etapa. O editor também a
+aplica ao acessar uma revisão, usando a trava de Skills. Se os dois diretórios
+existirem, a migração preserva ambos e informa a colisão.
 
 O limite é de 1 MiB por arquivo de entrada e por resultado. São suportados UTF-8
 com ou sem BOM e UTF-16/UTF-32 com BOM. UTF-8 limpo continua sem BOM. A revisão

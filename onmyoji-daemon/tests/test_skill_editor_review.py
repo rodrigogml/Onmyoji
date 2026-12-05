@@ -1,4 +1,5 @@
 """Revisões no painel ficam vinculadas aos arquivos de uma skill registrada."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -35,6 +36,66 @@ def editors(tmp_path: Path):
         })
 
     return original, proposal, action
+
+
+def test_new_review_keeps_indexes_in_state_and_content_in_workspace(editors):
+    original, proposal, action = editors
+    root = original.parents[2]
+    workspace = root.parent / "workspace"
+    review = action("open")
+    review_id = review["review_id"]
+    first, second = [chunk["id"] for chunk in review["chunks"]]
+    draft = action("save", reviewId=review_id, revision=review["revision"],
+                   decisions={first: "accepted", second: "rejected"})
+
+    indexes = root / "state" / "shikigami" / "skill-editor-reviews"
+    snapshot = workspace / "file-reviews" / review_id
+    assert indexes.is_dir()
+    pairs = list(indexes.glob("pair-*.json"))
+    assert len(pairs) == 1
+    pair = pairs[0]
+    registry = indexes / f"{review_id}.json"
+    assert set(indexes.iterdir()) == {registry, pair}
+    assert json.loads(registry.read_text(encoding="utf-8")) == {"directory": str(snapshot.resolve())}
+    assert json.loads(pair.read_text(encoding="utf-8")) == {"review_id": review_id}
+    assert (snapshot / "original.bin").read_bytes() == original.read_bytes()
+    assert (snapshot / "proposed.bin").read_bytes() == proposal.read_bytes()
+    stored = json.loads((snapshot / "review.json").read_text(encoding="utf-8"))
+    assert stored["result"] == draft["result"]
+    assert stored["revision"] == draft["revision"]
+    assert not (root / "configs" / "shikigami" / "skill-editor-reviews").exists()
+
+
+def test_legacy_review_resumes_with_same_draft_after_indexes_move_to_state(editors):
+    original, proposal, action = editors
+    root = original.parents[2]
+    workspace = root.parent / "workspace"
+    legacy = root / "configs" / "shikigami" / "skill-editor-reviews"
+    service = FileReviewService(root, workspace, legacy)
+    review = service.create(str(original), str(proposal))
+    review_id = review["review_id"]
+    first, second = [chunk["id"] for chunk in review["chunks"]]
+    decisions = {first: "accepted", second: "rejected"}
+    saved = service.decision_draft(review_id, review["revision"], decisions, "Meu rascunho legado\n")
+    binding = json.dumps([str(workspace.resolve()), "workflow", str(original.resolve()), str(proposal.resolve())])
+    pair = legacy / f"pair-{hashlib.sha256(binding.encode()).hexdigest()}.json"
+    pair.write_text(json.dumps({"review_id": review_id}), encoding="utf-8")
+    legacy_indexes = {path.name: path.read_bytes() for path in legacy.iterdir()}
+    snapshot = workspace / "file-reviews" / review_id
+    legacy_content = {path.name: path.read_bytes() for path in snapshot.iterdir()}
+
+    resumed = action("open")
+
+    assert resumed["review_id"] == review_id
+    assert resumed["revision"] == saved["revision"]
+    assert resumed["result_hash"] == saved["result_hash"]
+    assert resumed["result"] == "Meu rascunho legado\n"
+    assert {chunk["id"]: chunk["decision"] for chunk in resumed["chunks"]} == decisions
+    assert action("status", reviewId=review_id) == resumed
+    assert not legacy.exists()
+    migrated = root / "state" / "shikigami" / "skill-editor-reviews"
+    assert {path.name: path.read_bytes() for path in migrated.iterdir()} == legacy_indexes
+    assert {path.name: path.read_bytes() for path in snapshot.iterdir()} == legacy_content
 
 
 def test_partial_review_resumes_draft_reverses_choices_and_removes_only_selected_proposal(editors):

@@ -27,7 +27,7 @@ Ao abrir um Markdown com um `<nome-base>-AAAA-MM-DD.proposed.md` ao lado, escolh
 
 **Mais ações › Descartar proposta** remove o arquivo sugerido após confirmação e preserva o conteúdo gravado do original. A comparação mantém os mesmos blocos durante a revisão, enquanto a conferência de cada gravação usa o original vigente no disco. Se um dos documentos mudar externamente, baixe o resultado para preservar seu trabalho antes de abrir uma nova comparação. Quando sobrar uma pendência de limpeza, o painel oferece uma nova tentativa para a mesma proposta.
 
-Para retomar uma revisão, use o workspace externo configurado da instância. Ele guarda snapshots e rascunhos. O editor grava nas fontes locais. Para versionar essas alterações no repositório da instância, use **Atualização do sistema › Revisar alterações**. [Arquitetura da revisão](../../onmyoji-daemon/docs/file-review.md) · [Publicação das skills](../../docs/setup.md)
+Os índices de revisão ficam em `state/shikigami/skill-editor-reviews/`. Os snapshots e rascunhos ficam em `file-reviews/` no workspace externo configurado. A migração do layout preserva as revisões existentes. O editor grava nas fontes locais. Para versionar essas alterações no repositório da instância, use **Atualização do sistema › Revisar alterações**. [Arquitetura da revisão](../../onmyoji-daemon/docs/file-review.md) · [Publicação das skills](../../docs/setup.md)
 
 ## Manutenção
 

@@ -14,6 +14,7 @@ from .skill_editor import (
     _MARKDOWN, SkillEditorError, is_proposal, proposal_candidates, read_file_bytes,
     resolve_entry, resolve_skill, skill_editor_lock,
 )
+from .state_layout import StateLayoutError, migrate_skill_editor_reviews, skill_editor_reviews_path
 
 
 _MAX_REVIEW_LINES = 10_000
@@ -34,7 +35,8 @@ def _review_service(root: Path) -> FileReviewService:
         raise SkillEditorError("invalid_input", "O workspace configurado está indisponível.") from error
     if workspace is None or not configured.is_absolute() or not workspace.is_dir() or workspace.is_relative_to(root):
         raise SkillEditorError("invalid_input", "Configure um workspace externo para salvar a revisão.")
-    return FileReviewService(root, configured, root / "configs" / "shikigami" / "skill-editor-reviews", skill_lock_held=True)
+    migrate_skill_editor_reviews(root)
+    return FileReviewService(root, configured, skill_editor_reviews_path(root), skill_lock_held=True)
 
 
 def _read_pointer(pointer: Path) -> str | None:
@@ -156,5 +158,7 @@ def handle_review(root: Path, skill_id: str, action: str, payload: dict[str, Any
     except FileReviewError as error:
         code = "unsupported_file" if error.code in _FORMATS else _ERROR_CODES.get(error.status, "storage_failed")
         raise SkillEditorError(code, str(error), {"reviewError": error.code}) from error
+    except StateLayoutError as error:
+        raise SkillEditorError("storage_failed", str(error)) from error
     except OSError as error:
         raise SkillEditorError("storage_failed", "O armazenamento local das revisões está indisponível.") from error

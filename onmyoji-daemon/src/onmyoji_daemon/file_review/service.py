@@ -17,6 +17,7 @@ import time
 from typing import Any
 import uuid
 
+from ..state_layout import skill_editor_reviews_path
 from .exception import FileReviewError
 
 
@@ -153,8 +154,8 @@ class FileReviewService:
 
     def __init__(self, root: Path, workspace: Path, state_dir: Path, *, skill_lock_held: bool = False):
         self.root, self.workspace, self.state_dir = root.resolve(), workspace.resolve(), state_dir.resolve()
-        if not self.state_dir.is_relative_to(self.root / "configs"):
-            raise FileReviewError("invalid_state_directory", "O índice de revisões deve permanecer em configs/.")
+        if self.state_dir != skill_editor_reviews_path(self.root) and not self.state_dir.is_relative_to(self.root / "configs"):
+            raise FileReviewError("invalid_state_directory", "O índice de revisões deve permanecer em um diretório da instância.")
         if not self.workspace.is_dir() or self.workspace.is_relative_to(self.root):
             raise FileReviewError("invalid_workspace", "A revisão exige o workspace externo configurado.")
         _no_links(workspace.absolute())
@@ -180,7 +181,7 @@ class FileReviewService:
                 output.write(content)
                 output.flush()
                 os.fsync(output.fileno())
-            if mode is None and target.is_relative_to(self.root / "configs"):
+            if mode is None and target.is_relative_to(self.state_dir):
                 mode = 0o660
             if mode is not None:
                 os.chmod(temporary, mode)
