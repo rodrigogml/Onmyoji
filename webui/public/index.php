@@ -79,7 +79,6 @@ require __DIR__ . '/../src/keepass-vault.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
-    'skills' => ['label' => 'Skills', 'group' => 'Instância', 'icon' => 'skills'],
     'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
@@ -92,6 +91,7 @@ $sections = [
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
+    'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];

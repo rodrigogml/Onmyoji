@@ -246,12 +246,15 @@ SKILLS_COMPACT_HEADER_CHECK = r"""
     }).toString() + ')()';
     const dialogButton = (text) => `[...document.querySelectorAll('dialog[open] button:enabled')].find(button => button.textContent.trim() === ${JSON.stringify(text)})`;
     await command('Page.navigate', {url: base + '/?section=visao-geral'});
-    await waitFor("document.readyState === 'complete' && document.querySelector('#portal-view[data-portal-view=visao-geral]')",
+    await waitFor("document.readyState === 'complete' && document.querySelector('[data-settings-ready] #portal-view[data-portal-view=visao-geral]')",
         'A página inicial do portal não abriu.');
     await evaluate('(' + (() => {
         window.beforeSkillsNavigation = true;
         for (const link of document.head.querySelectorAll('link[href*="/skills"]')) link.remove();
-        document.querySelector('a[href="?section=skills"]').click();
+        const drawer = document.querySelector('#settings-drawer');
+        if (drawer.inert) document.querySelector('[data-settings-toggle]').click();
+        drawer.querySelector('[data-settings-next]').click();
+        drawer.querySelector('nav[data-drawer-view=settings]:not([hidden]) a[href="?section=skills"]').click();
     }).toString() + ')()');
     await waitFor("document.querySelector('[data-skill-switch]:enabled')", 'O catálogo não habilitou o switch.');
     await waitFor('window.beforeSkillsNavigation && ' + compactSwitch, 'O cartão navegável não carregou o switch sozinho à direita no cabeçalho.');

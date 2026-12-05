@@ -699,7 +699,8 @@ PORTAL_CHECK = r"""
             || document.querySelector('#portal-notifications [data-portal-notification=info]')) {
             throw new Error('O carregamento deve ser anunciado no corpo sem notificação informativa.');
         }
-        const link = window.originalDrawer.querySelector('a[href="?section=skills"]');
+        window.originalDrawer.querySelector('[data-settings-next]').click();
+        const link = window.originalDrawer.querySelector('nav[data-drawer-view=settings]:not([hidden]) a[href="?section=skills"]');
         link.scrollIntoView({block: 'nearest'});
         const {left, top, width, height} = link.getBoundingClientRect();
         const point = {x: left + width / 2, y: top + height / 2};
@@ -739,10 +740,7 @@ PORTAL_CHECK = r"""
     const invalidCsrf = await evaluate("(async () => { const r = await fetch('?section=skills&api=publication', {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':'invalid'}, body:JSON.stringify({skill:'fixture',enabled:false,revision:window.oldSkillRevision})}); return r.status; })()");
     if (invalidCsrf !== 403) throw new Error('A operação JSON aceitou um token CSRF inválido.');
 
-    await evaluate("document.querySelector('[data-settings-next]').click()");
-    await waitFor("document.querySelector('[data-settings-drawer][data-settings-view=settings]')",
-        'O menu de Configurações não abriu para acessar a atualização.');
-    await evaluate("document.querySelector('#settings-drawer nav:not([hidden]) a[href=\"?section=git\"]').click()");
+    await evaluate("document.querySelector('#settings-drawer nav[data-drawer-view=settings]:not([hidden]) a[href=\"?section=git\"]').click()");
     await waitFor("location.search === '?section=git' && document.getElementById('form-update:refresh-controls')", 'A navegação não abriu o Git.');
     await waitFor("!document.querySelector('#portal-settings-panel').textContent.includes('Aguardando consulta') && !document.querySelector('[data-update-loading]')", 'A entrada no Git não carregou o estado da atualização.');
     await evaluate(`(() => {
@@ -1878,7 +1876,7 @@ PORTAL_CHECK = r"""
     await evaluate('testRefreshTunnelHealth()');
     if (!await evaluate(`${tunnelStatus(true, 'degraded')}
         && originalTunnelHealth.title === 'A origem de teste está instável.'
-        && originalTunnelHealth.textContent.includes('Conexão instável')
+        && originalTunnelHealth.textContent.includes('Publicação degradada')
         && originalTunnelRow.isSameNode(document.querySelector('${forwardRow}')) && originalTunnelHealth.isConnected
         && originalTunnelTestDialog.isConnected && !originalTunnelTestDialog.open && window.testPageInstance === 'portal'
         && document.activeElement.id === '${testTunnel.slice(1)}'`)) {
@@ -1967,7 +1965,14 @@ PORTAL_CHECK = r"""
     await waitFor("chatDraft.clientHeight > singleLine * 2 && chatDraft.scrollHeight > chatDraft.clientHeight && chatDraft.clientHeight <= document.querySelector('[data-chat]').clientHeight * .35 + 2", 'O compositor da prévia não cresceu até o limite.');
     await evaluate("chatDraft.value = ''; chatDraft.dispatchEvent(new Event('input', {bubbles:true}));");
     await waitFor("chatDraft.clientHeight === singleLine", 'O compositor da prévia não voltou a uma linha.');
-    await evaluate("window.chatDraft = document.querySelector('[data-chat-input]'); window.chatDraft.value = 'Rascunho no portal'; document.querySelector('#settings-drawer a[href=\"?section=skills\"]').click()");
+    await evaluate(`(() => {
+        window.chatDraft = document.querySelector('[data-chat-input]');
+        window.chatDraft.value = 'Rascunho no portal';
+        const drawer = document.querySelector('#settings-drawer');
+        if (drawer.inert) document.querySelector('[data-settings-toggle]').click();
+        if (drawer.dataset.settingsView === 'main') drawer.querySelector('[data-settings-next]').click();
+        drawer.querySelector('nav[data-drawer-view=settings]:not([hidden]) a[href="?section=skills"]').click();
+    })()`);
     await waitFor("document.querySelector('[data-skills-list]')", 'A saída de Conversas não abriu as configurações.');
     await evaluate("history.back()");
     await waitFor("window.chatDraft.isConnected && window.chatDraft.value === 'Rascunho no portal'", 'O histórico descartou um rascunho de Conversas.');
