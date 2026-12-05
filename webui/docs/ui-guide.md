@@ -137,6 +137,8 @@ Em cada migração, verifique a renderização em 320 px e em desktop, a ordem d
 
 ## Menu lateral
 
+No celular, mantenha o dedo sobre a pequena alça perto da borda esquerda. Quando a beirada do menu aparecer, arraste para o centro e solte para abrir. Soltar antes de completar o arraste recolhe a prévia.
+
 No desktop, arraste a alça na borda direita do menu ou da lista de conversas para ajustar sua largura. Com a alça em foco, use as setas esquerda e direita ou as teclas **Início** e **Fim**. Quando há espaço, o painel pode chegar ao dobro da largura padrão. O navegador lembra as duas larguras separadamente. O menu principal e **Configurações** compartilham a mesma largura.
 
 O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do Shikigami como título. A área dos links rola enquanto **Configurações** e **Sair deste dispositivo** ficam no rodapé.

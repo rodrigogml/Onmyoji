@@ -167,6 +167,8 @@ DRAWER_CHECK = r"""
     const select = selector => `document.querySelector(${JSON.stringify(selector)})`;
     const click = selector => evaluate(`${select(selector)}.click()`);
     const drawer = select('[data-settings-drawer]');
+    const edge = select('[data-settings-edge]');
+    const preview = select('[data-settings-preview]');
     const brand = '[data-settings-toggle]';
     const next = '[data-settings-next]';
     const back = '[data-settings-back]';
@@ -220,6 +222,7 @@ DRAWER_CHECK = r"""
     const chosenHistory = `${activeTitle}
         && ${select('[data-chat-live-history] [data-chat-message-text]')}?.textContent === 'Histórico da conversa escolhida'`;
     await waitFor(chosenHistory, 'A conversa escolhida não abriu seu histórico no desktop.');
+    if (!await evaluate(`${edge} && !${edge}.getClientRects().length`)) throw Error('A faixa do gesto deve ficar oculta no desktop.');
 
     await command('Page.navigate', {url: base + '/'});
     await waitFor(`!location.search && ${select(`${selectedRow}:enabled`)}
@@ -258,6 +261,59 @@ DRAWER_CHECK = r"""
     await waitFor(`${chat}.dataset.chatPanel === 'messages' && ${drawer}.inert && ${select('[data-chat-region=threads]')}.inert`,
         'O chat não abriu no celular.');
     await evaluate(`${input}.value = 'Rascunho de navegação'; ${input}.dispatchEvent(new Event('input', {bubbles: true}))`);
+
+    await command('Emulation.setTouchEmulationEnabled', {enabled: true});
+    const edgePoint = await evaluate(`(() => {
+        const rect = ${edge}.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        if (${edge}.getAttribute('aria-hidden') !== 'true' || Math.abs(rect.left - 24) > 1
+            || rect.height <= 0 || rect.height >= innerHeight / 2 || Math.abs(y - innerHeight / 2) > 20
+            || !${edge}.contains(document.elementFromPoint(x, y))) return null;
+        return {x, y, outsideX: rect.right + 15};
+    })()`);
+    if (!edgePoint) throw Error('A faixa móvel deve ser estreita, central e recuada da borda esquerda.');
+    const touch = (type, point) => command('Input.dispatchTouchEvent', {type, touchPoints: point ? [{...point, id: 1}] : []});
+    const point = (delta = 0, outside = false) => ({x: (outside ? edgePoint.outsideX : edgePoint.x) + delta, y: edgePoint.y});
+    const closed = `${drawer}.inert && ${drawer}.getAttribute('aria-hidden') === 'true'
+        && ${select(brand)}.getAttribute('aria-expanded') === 'false'
+        && !document.documentElement.hasAttribute('data-settings-modal') && !${select('#main-content')}.inert`;
+    const revealed = `(${preview}) && getComputedStyle(${drawer}).visibility === 'visible' && ${drawer}.getBoundingClientRect().right`;
+    const waitClosed = detail => waitFor(`(${closed}) && !${preview}`, detail);
+    const holdEdge = async () => {
+        await touch('touchStart', point());
+        await waitFor(`(${closed}) && (${revealed}) >= 24 && (${revealed}) <= 32`,
+            'Pressionar a faixa deve revelar parte da barra lateral sem abri-la como modal.');
+    };
+    const pullDrawer = async () => {
+        for (const delta of [30, 65, 95]) await touch('touchMove', point(delta));
+        await waitFor(`(${closed}) && (${revealed}) >= 75`, 'O arrasto deve ampliar a prévia, mantendo o menu fechado até soltar.');
+    };
+
+    await touch('touchStart', point());
+    await touch('touchMove', point(95));
+    await touch('touchEnd');
+    await waitClosed('Um arrasto rápido não deve abrir o menu.');
+    await touch('touchStart', point(0, true));
+    await new Promise(resolve => setTimeout(resolve, 420));
+    await touch('touchMove', point(95, true));
+    await touch('touchEnd');
+    await waitClosed('Um gesto iniciado fora da faixa não deve abrir o menu.');
+    await holdEdge();
+    await touch('touchEnd');
+    await waitClosed('Soltar após a prévia, sem arrastar, deve manter o menu fechado.');
+    await holdEdge();
+    await pullDrawer();
+    await touch('touchCancel');
+    await waitClosed('Cancelar o toque depois de arrastar deve recolher a prévia.');
+    await holdEdge();
+    await pullDrawer();
+    await touch('touchEnd');
+    await waitFor(`!${drawer}.inert && ${drawer}.getAttribute('aria-modal') === 'true' && ${select(brand)}.getAttribute('aria-expanded') === 'true'
+        && ${select('#main-content')}.inert && !${preview} && !${edge}.getClientRects().length
+        && ${drawer}.contains(document.activeElement)`, 'O gesto completo deve abrir o mesmo menu modal e transferir o foco.');
+    await command('Emulation.setTouchEmulationEnabled', {enabled: false});
+
     await openSection('conversas');
     await waitFor(mobileList, 'Clicar em Conversas dentro de um chat móvel não abriu a lista.');
     await click(selectedRow);
