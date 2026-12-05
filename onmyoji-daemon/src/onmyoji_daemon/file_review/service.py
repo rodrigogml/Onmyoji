@@ -30,7 +30,7 @@ def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def build_chunks(original: str, proposed: str) -> list[dict[str, Any]]:
+def build_chunks(original: str, proposed: str, *, autojunk: bool = True) -> list[dict[str, Any]]:
     """Compara textos normalizados; linhas de ``before``/``after`` incluem terminadores.
 
     Os identificadores são estáveis para o mesmo par de snapshots. Índices de
@@ -39,7 +39,7 @@ def build_chunks(original: str, proposed: str) -> list[dict[str, Any]]:
     """
     before, after = original.splitlines(keepends=True), proposed.splitlines(keepends=True)
     chunks = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after).get_opcodes():
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=autojunk).get_opcodes():
         if tag == "equal":
             continue
         chunks.append({"id": f"chunk-{len(chunks)}", "tag": tag,
@@ -47,6 +47,13 @@ def build_chunks(original: str, proposed: str) -> list[dict[str, Any]]:
                        "proposed_start": j1 + 1, "proposed_end": j2 + 1,
                        "before": before[i1:i2], "after": after[j1:j2], "decision": "pending"})
     return chunks
+
+
+def compact_chunks(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Expõe intervalos e decisões quando o navegador já tem os dois textos."""
+    return [{key: chunk[key] for key in (
+        "id", "tag", "original_start", "original_end", "proposed_start", "proposed_end", "decision",
+    )} for chunk in chunks]
 
 
 def _no_links(path: Path) -> None:

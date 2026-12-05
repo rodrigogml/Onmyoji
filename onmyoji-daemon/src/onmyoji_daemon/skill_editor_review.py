@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .file_review import FileReviewError, FileReviewService, build_chunks
+from .file_review import FileReviewError, FileReviewService, build_chunks, compact_chunks
 from .file_review.service import _decode, _no_links
 from .setup_initial import load_system, workspace_directory
 from .skill_editor import (
@@ -62,14 +62,8 @@ def _public(view: dict[str, Any]) -> dict[str, Any]:
         ) if key in receipt}
     if view["status"] in {"editing", "conflict"}:
         public.update({key: view[key] for key in ("original", "proposed", "result")})
-        public["chunks"] = _compact_chunks(view["chunks"])
+        public["chunks"] = compact_chunks(view["chunks"])
     return public
-
-
-def _compact_chunks(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{key: chunk[key] for key in (
-        "id", "tag", "original_start", "original_end", "proposed_start", "proposed_end", "decision",
-    )} for chunk in chunks]
 
 
 def _inspect(service: FileReviewService, review_id: str, original: Path, proposal: Path) -> dict[str, Any]:
@@ -133,7 +127,7 @@ def handle_review(root: Path, skill_id: str, action: str, payload: dict[str, Any
                 visible_original = review.get("current_original", review["original"])
                 return {
                     "revision": revision, "result_hash": review["result_hash"], "original": visible_original,
-                    "chunks": _compact_chunks(build_chunks(visible_original, review["result"])),
+                    "chunks": compact_chunks(build_chunks(visible_original, review["result"])),
                 }
             if action == "review-save":
                 manual_result = payload.get("manualResult")

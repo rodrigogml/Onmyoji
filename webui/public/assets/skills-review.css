@@ -76,8 +76,7 @@
 .skills-review-toolbar,
 .skills-review-modes,
 .skills-review-actions,
-.skills-review-choices,
-.file-diff-navigation {
+.skills-review-choices {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -149,128 +148,6 @@
     grid-template-rows: auto minmax(14rem, 1fr);
 }
 
-.file-diff {
-    display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
-    min-inline-size: 0;
-    min-block-size: 0;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: .65rem;
-    background: var(--field);
-}
-
-.file-diff-bar,
-.file-diff-block-header {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: .4rem .7rem;
-    min-inline-size: 0;
-    padding: .45rem .55rem;
-    border-block-end: 1px solid var(--border);
-    background: var(--surface);
-}
-
-.file-diff-current {
-    margin: 0;
-    min-inline-size: 0;
-    font-size: .86rem;
-    font-weight: 650;
-}
-
-.file-diff-choices[hidden],
-.file-diff-navigation[hidden],
-.file-diff-columns[hidden] { display: none; }
-
-.file-diff-modes {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: .25rem;
-}
-
-.file-diff .skills-review-button,
-.file-diff-jump {
-    min-block-size: 2.25rem;
-    border: 1px solid var(--border);
-    border-radius: var(--button-radius);
-    background: var(--field);
-    color: var(--text);
-    font: inherit;
-    font-size: .82rem;
-}
-
-.file-diff .skills-review-button { padding: .25rem .5rem; }
-.file-diff .skills-review-button:hover:not(:disabled) { border-color: var(--gold); }
-
-.file-diff .file-diff-arrow {
-    display: inline-grid;
-    place-items: center;
-    inline-size: 2.25rem;
-    padding: 0;
-    font-size: 1.25rem;
-    line-height: 1;
-}
-
-.file-diff-arrow svg { inline-size: 1rem; block-size: 1rem; }
-
-.file-diff-jump {
-    inline-size: 5.5rem;
-    padding-inline: .45rem .2rem;
-}
-
-.file-diff-columns {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    min-inline-size: 0;
-    min-block-size: 0;
-}
-
-.file-diff-column {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-inline-size: 0;
-    min-block-size: 0;
-}
-
-.file-diff-column + .file-diff-column { border-inline-start: 1px solid var(--border); }
-
-.file-diff-column-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: .25rem;
-    padding: .35rem .6rem;
-    border-block-end: 1px solid var(--border);
-    color: var(--text);
-    background: var(--surface-hover);
-}
-
-.file-diff-column-head h5 {
-    margin: 0;
-    font-size: .84rem;
-    font-weight: 650;
-}
-
-.file-diff-range {
-    color: var(--muted);
-    font-size: .74rem;
-}
-
-.file-diff-scroll {
-    min-inline-size: 0;
-    min-block-size: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-}
-
-.file-diff-scroll:focus-visible { outline-offset: -2px; }
-
-.file-diff-lines,
-.file-diff-full-text,
 .skills-review-result-input {
     margin: 0;
     min-inline-size: 0;
@@ -278,84 +155,6 @@
     font-size: .84rem;
     line-height: 1.55;
     tab-size: 4;
-}
-
-.file-diff-lines { padding: .25rem 0; list-style: none; }
-
-.file-diff-lines > li {
-    display: grid;
-    grid-template-columns: 2.8rem 1rem minmax(0, 1fr);
-    padding-inline: .2rem .5rem;
-}
-
-.file-diff-number,
-.file-diff-sign {
-    color: var(--muted);
-    text-align: end;
-    font-variant-numeric: tabular-nums;
-    user-select: none;
-}
-
-.file-diff-sign { text-align: center; }
-
-.file-diff-lines code,
-.file-diff-full-text {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
-.file-diff-line-removed {
-    background: var(--danger-subtle);
-    box-shadow: inset 2px 0 var(--danger-text);
-}
-
-.file-diff-line-added {
-    background: color-mix(in srgb, var(--mint) 15%, var(--field));
-    box-shadow: inset 2px 0 var(--mint);
-}
-
-.file-diff-line-removed .file-diff-sign { color: var(--danger-text); }
-.file-diff-line-added .file-diff-sign { color: var(--mint); }
-
-.file-diff-lines > .file-diff-gap {
-    display: block;
-    padding-inline: .7rem;
-    background: var(--surface-hover);
-    border-block: 1px dashed var(--border);
-}
-
-.file-diff-eof,
-.file-diff-gap {
-    display: block;
-    color: var(--muted);
-    font-size: .75rem;
-    font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
-}
-
-.file-diff-full-text {
-    position: relative;
-    padding: .4rem .65rem;
-}
-
-.file-diff-full-text > :is(.file-diff-line-added, .file-diff-line-removed) {
-    padding-inline: .15rem;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
-}
-
-.file-diff-current-marker {
-    outline: 1px dashed var(--gold);
-    outline-offset: 1px;
-}
-
-.file-diff-boundary {
-    display: inline-block;
-    block-size: .85em;
-    vertical-align: middle;
-}
-.file-diff-boundary.file-diff-current-marker { border-inline-start: 2px solid var(--gold); }
-
-.skills-review-result-input {
     inline-size: 100%;
     min-block-size: 100%;
     padding: .75rem;
@@ -406,10 +205,6 @@
 
 .skills-review-extra-actions button { justify-content: start; }
 
-.skills-review-confirmation {
-    block-size: clamp(11rem, 42dvh, 24rem);
-}
-
 @media (min-width: 821px) and (min-height: 620px) {
     .skills-review-content:has(.skills-review-main) { block-size: 100%; }
     .skills-review-main { grid-template-rows: minmax(0, 1fr); }
@@ -421,7 +216,6 @@
     .skills-review-content:has(.skills-review-main):not(:has(.skills-review-error)) { grid-template-rows: revert; }
     .skills-review-main,
     .skills-review-main:has(.skills-review-warning) { grid-template-rows: revert; }
-    .skills-review-main .file-diff { min-block-size: 18rem; }
     .skills-review-content :is(button, select) { min-block-size: 2.75rem; }
     .skills-review-result-input {
         min-block-size: 9rem;
@@ -436,14 +230,5 @@
     .skills-review-content .skills-review-choices { flex-wrap: nowrap; gap: .25rem; }
     .skills-review-content .skills-review-choices button { padding-inline: .35rem; font-size: .76rem; }
     .skills-review-content .skills-review-choices button svg { inline-size: .75rem; }
-    .file-diff-columns {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: repeat(2, minmax(0, 1fr));
-    }
-    .file-diff-column + .file-diff-column {
-        border-inline-start: 0;
-        border-block-start: 1px solid var(--border);
-    }
-    .file-diff-scroll { max-block-size: 15rem; }
     .skills-review-write-actions { margin-inline-start: 0; }
 }

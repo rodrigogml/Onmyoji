@@ -203,9 +203,6 @@
 .skills-dialog-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; }
 .skills-dialog-footer .skills-tool-button { min-block-size: 2.75rem; padding-inline: .8rem; }
 .skills-danger-button { background: var(--danger-text); color: var(--background); }
-.skills-file-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
-.skills-file-comparison h4 { margin: 0 0 .3rem; font-size: .9rem; }
-.skills-file-comparison pre { overflow: auto; max-block-size: 37vh; margin: 0; padding: .5rem; background: var(--field); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .skills-keyboard-dialog {
     --skills-dialog-height: max(0px, calc(var(--skills-dialog-viewport-height, 100dvh) - 1.5rem));
@@ -264,8 +261,4 @@
 
 @media (width <= 820px) {
     .skills-tool-button { min-block-size: 2.55rem; }
-}
-
-@media (width <= 480px) {
-    .skills-file-comparison { grid-template-columns: minmax(0, 1fr); }
 }

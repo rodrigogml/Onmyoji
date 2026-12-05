@@ -1,5 +1,6 @@
 import { showPortalNotification } from './portal-notifications.js';
-import { dialog, element, fileComparison } from './skills-editor-dom.js';
+import { dialog, element } from './skills-editor-dom.js';
+import { showFileDiffDialog } from './file-diff.js';
 import { editSkillMetadata, readSkillMetadata, skillMetadataHeader } from './skills-metadata.js';
 import { applyDefinitionDraftEdits, applySourceEdits, changed, definitionDraft, definitionPath, skillRequester } from './skills-workspaces.js';
 
@@ -175,12 +176,11 @@ export function mountSkillsCatalog(root) {
             const input = { path: definitionPath, revision: file.revision, content };
             const prepared = await request('prepare-save', input, post);
             if (disposed) return;
-            const confirmation = await dialog(root, {
+            const confirmation = await showFileDiffDialog(root, {
                 title: `Confirmar metadados de ${card.id}`,
                 description: 'Confira as alterações que serão gravadas no cabeçalho de SKILL.md.',
-                body: fileComparison(skillMetadataHeader(source) || 'Sem cabeçalho YAML', skillMetadataHeader(content), 'Versão gravada', 'Resultado'),
+                original: skillMetadataHeader(source), proposed: skillMetadataHeader(content), left: 'Versão gravada', right: 'Resultado',
                 confirm: 'Confirmar e salvar',
-                keyboardAware: true,
             });
             if (!confirmation || disposed) return;
             if (!draftStillMatches()) {

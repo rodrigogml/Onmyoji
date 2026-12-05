@@ -60,8 +60,8 @@ function followVisualViewport(modal, content) {
 }
 
 export function dialog(root, { title, description, controls = [], confirm, danger = false, body, keyboardAware = false,
-    discard = false, confirmDisabled = false }) {
-    const modal = element('dialog', 'skills-editor-dialog');
+    discard = false, confirmDisabled = false, className = '' }) {
+    const modal = element('dialog', `skills-editor-dialog ${className}`.trim());
     if (discard) modal.setAttribute('role', 'alertdialog');
     const opener = document.activeElement;
     const form = element('form', 'skills-dialog-body');
@@ -103,7 +103,7 @@ export function dialog(root, { title, description, controls = [], confirm, dange
         const ok = button(confirm, null, { primary: true, className: danger ? 'skills-danger-button' : '' });
         ok.type = 'submit';
         ok.disabled = confirmDisabled;
-        if (danger || discard) cancel.autofocus = true;
+        if (danger || discard || className === 'skills-diff-dialog') cancel.autofocus = true;
         footer.append(ok);
     }
     form.append(footer);
@@ -132,19 +132,6 @@ export function dialog(root, { title, description, controls = [], confirm, dange
         modal.showModal();
         if (keyboardAware) stopFollowing = followVisualViewport(modal, content);
     });
-}
-
-export function fileComparison(before, after, leftTitle, rightTitle) {
-    const box = element('div', 'skills-file-comparison');
-    for (const [title, text] of [[leftTitle, before], [rightTitle, after]]) {
-        const pane = element('section');
-        const code = element('pre', '', text);
-        code.tabIndex = 0;
-        code.setAttribute('aria-label', title);
-        pane.append(element('h4', '', title), code);
-        box.append(pane);
-    }
-    return box;
 }
 
 export function parentPath(path) {

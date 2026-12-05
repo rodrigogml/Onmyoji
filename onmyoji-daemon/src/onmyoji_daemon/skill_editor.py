@@ -26,6 +26,7 @@ import tomllib
 from typing import Iterator
 
 from .config_publication import operational_file_mode
+from .file_review import build_chunks, compact_chunks
 
 
 MAX_TEXT_BYTES = 1024 * 1024
@@ -33,6 +34,8 @@ MAX_ASSET_BYTES = 5 * 1024 * 1024
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_TREE_RESULTS = 300
 MAX_TREE_SCAN = 10000
+_PREVIEW_MAX_LINES = 10_000
+_PREVIEW_MAX_LINE_PAIRS = 4_000_000
 _METADATA_HEADER_BYTES = 32 * 1024
 _METADATA_BATCH_BYTES = 1024 * 1024
 _METADATA_BATCH_FILES = 512
@@ -667,13 +670,27 @@ def _confirmation(payload: dict, path: str, previous: str, data: bytes) -> str:
     return hmac.new(key.encode('utf-8'), signed.encode('utf-8'), sha256).hexdigest()
 
 
+def _save_preview(original: str, data: bytes) -> list[dict] | None:
+    """Calcula intervalos no texto normalizado, com fallback para a conferência no navegador."""
+    before = _normalized(original)
+    after = _normalized(_decode(data))
+    if before == after:
+        return []
+    old_lines = len(before.splitlines())
+    new_lines = len(after.splitlines())
+    # Limita a memória dos blocos e o custo de comparar documentos densos.
+    if max(old_lines, new_lines) > _PREVIEW_MAX_LINES or old_lines * new_lines > _PREVIEW_MAX_LINE_PAIRS:
+        return None
+    return compact_chunks(build_chunks(before, after, autojunk=False))
+
+
 def _save(root: Path, skill_root: Path, path: Path, payload: dict, *, prepare: bool = False) -> dict:
     if is_proposal(path):
         raise SkillEditorError('protected', 'Use a revisão de proposta para alterar a definição correspondente.')
     kind = listing_entry(skill_root, path)['kind']
     if kind not in {'markdown', 'text'}:
         raise SkillEditorError('unsupported_file', 'A edição está disponível para arquivos de texto.')
-    original, _ = read_text_file(path)
+    original, original_text = read_text_file(path)
     previous_revision = revision_bytes(original)
     if not _revision_match(previous_revision, payload.get('revision')):
         raise _stale()
@@ -682,7 +699,9 @@ def _save(root: Path, skill_root: Path, path: Path, payload: dict, *, prepare: b
     if kind == 'markdown':
         ticket = _confirmation(payload, relative, previous_revision, data)
         if prepare:
-            return {'path': relative, 'revision': previous_revision, 'resultHash': ticket, 'changed': data != original, 'kind': kind}
+            changed = data != original
+            return {'path': relative, 'revision': previous_revision, 'resultHash': ticket, 'changed': changed, 'kind': kind,
+                    'chunks': _save_preview(original_text, data) if changed else []}
         if not _revision_match(ticket, payload.get('resultHash')):
             raise SkillEditorError('confirmation_required', 'Revise e confirme novamente o conteúdo antes de salvar.')
     elif prepare:

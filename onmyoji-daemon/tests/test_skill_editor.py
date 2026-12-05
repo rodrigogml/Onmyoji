@@ -8,7 +8,7 @@ import stat
 import pytest
 
 from onmyoji_daemon.shikigami_skills import ShikigamiSkillMaterializer
-from onmyoji_daemon.skill_editor import SkillEditorError, dispatch, revision_bytes
+from onmyoji_daemon.skill_editor import MAX_TEXT_BYTES, SkillEditorError, dispatch, revision_bytes
 
 
 @pytest.fixture
@@ -52,8 +52,6 @@ def test_catalog_metadata_reads_only_canonical_headers_in_order(instance):
 
 
 def test_catalog_metadata_preserves_valid_header_of_document_too_large_to_edit(instance):
-    from onmyoji_daemon.skill_editor import MAX_TEXT_BYTES
-
     root, source, _ = instance
     (source / 'SKILL.md').write_bytes(b'---\nname: Publicado\n---\n' + b'.' * MAX_TEXT_BYTES)
     assert dispatch(root, 'metadata', {}) == {'skills': [
@@ -129,12 +127,73 @@ def test_markdown_confirmation_binds_path_revision_result_and_session(instance):
     content = '---\nname: demo\n---\n\n# Edição\n'
     payload['content'] = content
     prepared = call(instance, 'prepare-save', **payload)
+    assert prepared['chunks'] == [{
+        'id': 'chunk-0', 'tag': 'replace', 'original_start': 5, 'original_end': 6,
+        'proposed_start': 5, 'proposed_end': 6, 'decision': 'pending',
+    }]
     saved = call(instance, 'save', **payload, resultHash=prepared['resultHash'])
     assert saved['content'] == content
     assert (source / 'SKILL.md').read_bytes() == content.replace('\n', '\r\n').encode('utf-8')
     with pytest.raises(SkillEditorError) as caught:
         call(instance, 'save', **payload, resultHash=prepared['resultHash'])
     assert caught.value.code == 'stale_revision'
+
+
+def test_markdown_preview_uses_normalized_lines_for_encoded_document(instance):
+    _, source, _ = instance
+    definition = source / 'SKILL.md'
+    original = codecs.BOM_UTF16_LE + 'Título\r\nPonte\u2028Antigo\r\n'.encode('utf-16-le')
+    definition.write_bytes(original)
+    current = call(instance, 'file', path=definition.name)
+    payload = {'path': definition.name, 'revision': current['revision'], 'content': current['content'], '_confirmationKey': 'a' * 64}
+    unchanged = call(instance, 'prepare-save', **payload)
+    assert not unchanged['changed'] and unchanged['chunks'] == []
+
+    payload['content'] = 'Título\nPonte\u2028Novo\n'
+    prepared = call(instance, 'prepare-save', **payload)
+    assert prepared['chunks'] == [{
+        'id': 'chunk-0', 'tag': 'replace', 'original_start': 3, 'original_end': 4,
+        'proposed_start': 3, 'proposed_end': 4, 'decision': 'pending',
+    }]
+    assert definition.read_bytes() == original
+    updated = call(instance, 'save', **payload, resultHash=prepared['resultHash'])
+    assert updated['content'] == payload['content']
+    assert definition.read_bytes() == codecs.BOM_UTF16_LE + 'Título\r\nPonte\u2028Novo\r\n'.encode('utf-16-le')
+
+
+def test_markdown_preview_keeps_repeated_context_between_changes(instance):
+    _, source, _ = instance
+    definition = source / 'SKILL.md'
+    context = 'Linha repetida\n' * 256
+    original = 'Início\nPrimeiro valor\n' + context + 'Último valor\nFim\n'
+    definition.write_text(original, encoding='utf-8')
+    current = call(instance, 'file', path=definition.name)
+    draft = 'Início\nPrimeiro ajuste\n' + context + 'Último ajuste\nFim\n'
+
+    prepared = call(instance, 'prepare-save', path=definition.name, revision=current['revision'], content=draft,
+                    _confirmationKey='a' * 64)
+
+    assert [(chunk['tag'], chunk['original_start'], chunk['original_end']) for chunk in prepared['chunks']] == [
+        ('replace', 2, 3), ('replace', 259, 260),
+    ]
+
+
+@pytest.mark.parametrize('line_count', [2_100, 10_001], ids=['pair-budget', 'line-limit'])
+def test_markdown_preview_fallback_keeps_confirmation_valid_at_the_file_limit(instance, line_count):
+    _, source, _ = instance
+    definition = source / 'SKILL.md'
+    prefix = 'Linha\n' * (line_count - 1)
+    original = prefix + 'a' * (MAX_TEXT_BYTES - len(prefix))
+    definition.write_bytes(original.encode())
+    desired = original[:-1] + 'b'
+    payload = {'path': definition.name, 'revision': revision_bytes(original.encode()), 'content': desired, '_confirmationKey': 'a' * 64}
+
+    prepared = call(instance, 'prepare-save', **payload)
+    assert prepared['changed'] and prepared['chunks'] is None
+    assert definition.read_bytes() == original.encode()
+    saved = call(instance, 'save', **payload, resultHash=prepared['resultHash'])
+    assert saved['content'] == desired
+    assert definition.read_bytes() == desired.encode()
 
 
 @pytest.mark.parametrize(('bom', 'codec', 'expected_bom'), (

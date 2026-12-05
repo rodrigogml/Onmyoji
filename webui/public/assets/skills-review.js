@@ -1,6 +1,6 @@
 import { button, dialog, element, leafName } from './skills-editor-dom.js';
 import { editorIcon } from './skills-editor-tools.js';
-import { composeDiff, createFileDiff, diffLines } from './file-diff.js';
+import { composeDiff, createFileDiff, diffLines, showFileDiffDialog } from './file-diff.js';
 
 function action(label, icon, handler, options) {
     const control = button(label, handler, options);
@@ -355,19 +355,14 @@ export function mountReview({ root, request, onReturn, onChange = () => {}, noti
         if (preview.revision !== view.revision || preview.result_hash !== view.result_hash) {
             throw new Error('O resultado mudou. Confira a revisão salva.');
         }
-        const comparison = createFileDiff({
-            original: preview.original ?? view.original, proposed: view.result, chunks: preview.chunks,
-            left: 'Versão gravada', right: 'Resultado',
-        });
-        comparison.root.classList.add('skills-review-confirmation');
         const title = conclude ? 'Concluir proposta' : 'Salvar alterações';
-        const approved = await dialog(root, {
+        const approved = await showFileDiffDialog(root, {
             title,
             description: conclude ? 'O resultado será gravado no arquivo original e o arquivo da proposta será removido.'
                 : 'O resultado será gravado no arquivo original. A proposta continua disponível para revisão.',
-            body: comparison.root,
+            original: preview.original ?? view.original, proposed: view.result, chunks: preview.chunks,
+            left: 'Versão gravada', right: 'Resultado',
             confirm: conclude ? 'Concluir proposta' : 'Confirmar e salvar alterações',
-            keyboardAware: true,
         });
         if (approved && !closed) await finalize('review-apply', { finalize: conclude });
     }

@@ -1,6 +1,7 @@
 import { showPortalNotification } from './portal-notifications.js';
 import { bindPanelResize } from './panel-resize.js';
-import { button, dialog, element, fileComparison, leafName, normalizeLink } from './skills-editor-dom.js';
+import { button, dialog, element, leafName, normalizeLink } from './skills-editor-dom.js';
+import { showFileDiffDialog } from './file-diff.js';
 import { blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
 import { attachFileEditor, fileBlockStyle, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
 import { mountReview } from './skills-review.js';
@@ -422,10 +423,10 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         panel.append(element('p', '', file.conflict ? 'O arquivo foi alterado fora do editor. Seu rascunho está preservado.' : file.error.message));
         if (file.conflict) {
             panel.append(button('Comparar versões', async () => {
-                const confirmed = await dialog(root, {
+                const confirmed = await showFileDiffDialog(root, {
                     title: 'Comparar com a versão atual',
                     description: 'Use a revisão atual como base para continuar com seu rascunho. Confira e salve o texto resultante quando estiver pronto.',
-                    body: fileComparison(file.conflict.content || '', file.draft, 'Versão atual', 'Seu rascunho'),
+                    original: file.conflict.content || '', proposed: file.draft, left: 'Versão atual', right: 'Seu rascunho',
                     confirm: 'Usar revisão atual como base',
                 });
                 if (confirmed) applyRemote(file, true);
@@ -579,10 +580,11 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
             if (file.kind === 'markdown') {
                 const prepared = await request('prepare-save', input, { method: 'POST' });
                 if (stopped) return false;
-                const approved = await dialog(root, {
+                const approved = await showFileDiffDialog(root, {
                     title: `Confirmar alterações em ${file.name}`,
                     description: 'Confira o resultado que será gravado na fonte da skill.',
-                    body: fileComparison(file.content, content, 'Versão gravada', 'Resultado'), confirm: 'Confirmar e salvar', keyboardAware: true,
+                    original: file.content, proposed: content, chunks: prepared.chunks, left: 'Versão gravada', right: 'Resultado',
+                    confirm: 'Confirmar e salvar',
                 });
                 if (!approved || stopped) return false;
                 input.resultHash = prepared.resultHash;
