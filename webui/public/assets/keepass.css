@@ -22,6 +22,14 @@
     min-inline-size: 0;
 }
 
+.keepass-editor-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
 .keepass-back {
     display: inline-flex;
     align-items: center;
@@ -79,7 +87,7 @@
     grid-template-columns: minmax(0, 1fr);
 }
 
-.keepass-fields .form-field > input[type="password"] {
+.keepass-fields .form-field > :is(input[type="password"], input[data-portal-secret]) {
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: 2.75rem;
@@ -89,6 +97,13 @@
     background: var(--field);
     color: var(--text);
     font-weight: 400;
+}
+
+@supports (-webkit-text-security: disc) {
+    input[data-portal-secret][hidden] {
+        display: block;
+        -webkit-text-security: disc;
+    }
 }
 
 .keepass-hint, .keepass-fields .form-field > small {

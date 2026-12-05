@@ -190,16 +190,22 @@ if ($method === 'POST' && $requestError === null) {
                 $submittedKind = 'pending';
             }
         } elseif ($section === 'keepass' && str_starts_with($action, 'keepass:')) {
+            keepassSettingsRequireReal($root);
+            keepassUnlockTouch($root, scope: 'settings');
             $operation = substr($action, strlen('keepass:'));
             $success = submitKeePass($root, $operation, $_POST);
         } elseif ($section === 'keepass' && $action === 'keepass-access:configure') {
             keepassUnlockSave($root, $_POST);
             $success = 'Senhas de acesso salvas.';
-            $keepassAccessFragments = ['keepass-unlock-panel'];
-        } elseif ($section === 'keepass' && $action === 'keepass-access:diagnose') {
-            keepassAccessDiagnose($root, $_POST);
-            $success = 'Diagnóstico do KeePass concluído.';
-            $keepassAccessFragments = ['keepass-unlock-panel'];
+            $keepassAccessFragments = ['portal-view'];
+        } elseif ($section === 'keepass' && $action === 'keepass-settings:unlock') {
+            keepassUnlockStart($root, $_POST['password'] ?? null, 'settings');
+            $success = 'Configurações desbloqueadas.';
+            $keepassAccessFragments = ['portal-view'];
+        } elseif ($section === 'keepass' && $action === 'keepass-settings:lock') {
+            keepassUnlockClear('settings');
+            $success = 'Configurações bloqueadas.';
+            $keepassAccessFragments = ['portal-view'];
         } elseif ($section === 'keepass-access' && $action === 'keepass-access:unlock') {
             keepassUnlockStart($root, $_POST['password'] ?? null);
             $success = 'Cofre desbloqueado.';
@@ -208,7 +214,7 @@ if ($method === 'POST' && $requestError === null) {
             keepassAccessOpen($root, $_POST);
             $success = 'Acesso ao cofre confirmado.';
         } elseif ($section === 'keepass-access' && $action === 'keepass-access:lock') {
-            keepassUnlockClear();
+            keepassUnlockClear('access');
             $success = 'Cofre bloqueado.';
             $keepassAccessFragments = ['keepass-access-panel'];
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
@@ -228,10 +234,13 @@ if ($method === 'POST' && $requestError === null) {
         $submittedMessage = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
         $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage()];
-        if (str_starts_with($action, 'keepass-access:')) {
+        if (str_starts_with($action, 'keepass-access:') || str_starts_with($action, 'keepass-settings:')
+            || ($section === 'keepass' && $error->getCode() === 403)) {
             if (in_array($error->getCode(), [403, 429], true)) {
                 $portalStatus = $error->getCode();
-                if ($action === 'keepass-access:open') {
+                if ($section === 'keepass' && $portalStatus === 403) {
+                    $keepassAccessFragments = ['portal-view'];
+                } elseif ($action === 'keepass-access:open') {
                     $keepassAccessFragments = ['keepass-access-panel'];
                 }
             }
@@ -284,7 +293,8 @@ if ($method === 'POST' && $requestError === null) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
         }
         $keepassCatalogChanged = $operation === 'create' && $errorCode === 'storage_failed';
-        if ($section === 'keepass' && ($revisionConflict || $keepassCatalogChanged || ($submittedMessage['kind'] === 'success' && $operation !== 'test'))) {
+        if ($section === 'keepass' && ($revisionConflict || $keepassCatalogChanged
+            || ($submittedMessage['kind'] === 'success' && $operation !== '' && $operation !== 'test'))) {
             $portalResponse['fragments'] = ['keepass-profiles'];
         }
         if ($keepassAccessFragments !== []) {
@@ -308,17 +318,25 @@ if (!$backgroundUpdate && !$isPortalRequest) {
 $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];
 $instance = readInstance($root);
 $keepassAccessError = null;
-if ($portalResponse === null || $portalResponse['fragments'] !== []) {
-    if ($section === 'keepass-access' || $section === 'keepass') {
-        try {
-            if ($section === 'keepass-access') {
-                $keepassAccessState = keepassAccessPanelState($root, $instance);
-            } else {
-                $keepassAccessConfigured = keepassUnlockConfigured($root);
-                $keepassDiagnostic = keepassAccessDiagnostic($root);
-            }
-        } catch (RuntimeException $error) {
-            $keepassAccessError = $error->getMessage();
+$keepassSettingsMode = 'locked';
+if (($section === 'keepass-access' || $section === 'keepass')
+    && ($portalResponse === null || $portalResponse['fragments'] !== [])) {
+    try {
+        if ($section === 'keepass-access') {
+            $keepassAccessState = keepassAccessPanelState($root, $instance);
+        } elseif (!keepassUnlockConfigured($root)) {
+            $keepassSettingsMode = 'initial';
+        } else {
+            $keepassSettingsMode = keepassUnlockState($root, 'settings')['mode'] ?? 'locked';
+        }
+    } catch (RuntimeException $error) {
+        $keepassAccessError = $error->getMessage();
+    }
+    if ($section === 'keepass' && $keepassSettingsMode !== 'real') {
+        $keepassProfile = '';
+        $returnToSection = '?section=keepass';
+        if (in_array('keepass-profiles', $portalResponse['fragments'] ?? [], true)) {
+            $portalResponse['fragments'] = ['portal-view'];
         }
     }
 }
@@ -398,7 +416,7 @@ switch ($section) {
     case 'keepass':
         $keepassState = [];
         try {
-            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+            if ($keepassSettingsMode === 'real') {
                 $keepassState = keepassCall($root, $instance, 'status');
             }
         } catch (RuntimeException $error) {

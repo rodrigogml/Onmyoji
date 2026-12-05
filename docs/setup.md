@@ -75,7 +75,7 @@ Se perder a senha real de **Cofre & 2FA**, redefina o acesso pelo terminal, na r
 php webui/reset_keepass_unlock.php --confirm
 ```
 
-O comando remove as duas senhas da ferramenta e revoga suas sessões, preservando os perfis, os arquivos KDBX e as senhas mestras. Cadastre as novas senhas em **Configurações › Geral › Cofres KeePass › Acesso à ferramenta**.
+O comando remove as duas senhas de acesso às telas e revoga suas autorizações, preservando os perfis, os arquivos KDBX e as senhas mestras. Cadastre as novas senhas em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**.
 
 No Windows, o setup concede durante o cadastro os direitos de partida e parada do serviço à conta que executa o painel. A conta padrão é a que executa o setup. Informe outra conta no cadastro quando o painel usar uma identidade diferente, inclusive quando o setup for aberto com credenciais de outro administrador. A conta de logon do daemon é escolhida à parte.
 

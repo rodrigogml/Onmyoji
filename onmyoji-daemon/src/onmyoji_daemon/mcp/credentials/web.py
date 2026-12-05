@@ -23,16 +23,12 @@ from .profile_lock import vault_catalog_revision, vault_profile_lock
 
 
 _NAME = re.compile(r"[A-Za-z0-9_-]+\Z")
-_CLI_VERSION = re.compile(r"(?:KeePassXC(?:-CLI)?[ \t]+)?([0-9]{1,4}(?:\.[0-9]{1,4}){1,3})", re.IGNORECASE)
-_CLI_OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*(?![\w-])")
-_CLI_PROBE_TIMEOUT = 2
 _VAULT_ACCESS_TIMEOUT = 2
 _COMMON = {"name", "revision"}
 _FIELDS = {
     "status": set(),
     "access_profiles": set(),
     "access_open": _COMMON,
-    "access_diagnose": _COMMON,
     "create": _COMMON | {"mode", "database", "executable", "roots", "password", "password_confirmation", "confirm", "file_revision", "windows_target"},
     "update": _COMMON | {"database", "executable", "roots"},
     "auth": _COMMON | {"windows_target"},
@@ -101,16 +97,6 @@ def _executable_choices(data: dict) -> dict[str, tuple[str, list[str]]]:
     return choices
 
 
-def _probe_cli(command: list[str], *arguments: str) -> str:
-    """Consulta somente metadados do executável, sem abrir o cofre."""
-    try:
-        completed = subprocess.run([*command, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=_CLI_PROBE_TIMEOUT)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-    return completed.stdout if completed.returncode == 0 else ""
-
-
 class KeePassWebProfiles:
     """Edita o catálogo da instância e encaminha segredos ao provedor do sistema."""
 
@@ -136,8 +122,8 @@ class KeePassWebProfiles:
             revision = vault_catalog_revision(self.root)
             if _field(payload, "revision", 64) != revision:
                 raise CredentialError("stale_revision", "Os perfis KeePass mudaram. Confira os dados atualizados e tente novamente.")
-            if action in {"access_open", "access_diagnose"}:
-                return self._access(action, name)
+            if action == "access_open":
+                return self._access_open(name)
             data = self._catalog()
             if action == "create":
                 return {"message": self._create(data, name, payload)}
@@ -160,46 +146,13 @@ class KeePassWebProfiles:
             raise CredentialError("stale_revision", "Os perfis KeePass mudaram durante a leitura. Recarregue a seção.")
         return {"revision": revision, "profiles": names}
 
-    def _access(self, action: str, name: str) -> dict:
-        """Abre o perfil ou testa seu CLI sob a revisão autorizada do catálogo."""
-        data = self.config.credentials()
-        profiles = data.get("profiles")
-        profile = profiles.get(name) if isinstance(profiles, dict) else None
-        if not isinstance(profile, dict):
+    def _access_open(self, name: str) -> dict:
+        """Confirma a abertura do perfil sob a revisão autorizada do catálogo."""
+        profiles = self.config.credentials().get("profiles")
+        if not isinstance(profiles, dict) or not isinstance(profiles.get(name), dict):
             raise CredentialError("profile_missing", "Perfil KeePass não encontrado.")
-        resolver = KeePassCredentialResolver(self.root)
-        if action == "access_open":
-            resolver.test_profile_access(name, timeout_seconds=_VAULT_ACCESS_TIMEOUT)
-            return {}
-
-        vaults = data.get("vaults")
-        vault_name = profile.get("vault")
-        vault = vaults.get(vault_name) if isinstance(vaults, dict) and isinstance(vault_name, str) else None
-        command = vault.get("cli_command", ["keepassxc-cli"]) if isinstance(vault, dict) else None
-        return self._diagnose_access(resolver, name, command)
-
-    @staticmethod
-    def _diagnose_access(resolver: KeePassCredentialResolver, name: str, command: list[str] | None) -> dict:
-        capabilities = {"list": False, "totp": False}
-        if not isinstance(command, list) or not command or not all(isinstance(value, str) and value for value in command):
-            return {"version": "", "capabilities": capabilities, "state": "unavailable"}
-        version_output = _probe_cli(command, "--version")
-        version = _CLI_VERSION.fullmatch(version_output.strip())
-        if not version:
-            return {"version": "", "capabilities": capabilities, "state": "unavailable"}
-
-        list_options = set(_CLI_OPTION.findall(_probe_cli(command, "help", "ls")))
-        totp_options = set(_CLI_OPTION.findall(_probe_cli(command, "help", "show")))
-        capabilities = {"list": {"--recursive", "--flatten"} <= list_options, "totp": "--totp" in totp_options}
-        state = "incompatible"
-        if all(capabilities.values()):
-            try:
-                resolver.test_profile_access(name, timeout_seconds=_VAULT_ACCESS_TIMEOUT)
-            except (OSError, ValueError):
-                state = "open_failed"
-            else:
-                state = "ready"
-        return {"version": version[1], "capabilities": capabilities, "state": state}
+        KeePassCredentialResolver(self.root).test_profile_access(name, timeout_seconds=_VAULT_ACCESS_TIMEOUT)
+        return {}
 
     def _catalog(self) -> dict:
         data = self.config.credentials()

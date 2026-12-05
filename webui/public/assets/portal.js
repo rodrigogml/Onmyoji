@@ -129,7 +129,8 @@ import { createUpdateProgress } from './update-progress.js';
         for (const previous of current.querySelectorAll(controls)) {
             const key = fieldKey(previous);
             const replacement = previous.id ? [...next.querySelectorAll('[id]')].find((field) => field.id === previous.id) : fields.get(key);
-            if (replacement && previous.type !== 'password' && previous.form !== submittedForm && dirty.has(previous)) {
+            if (replacement && !previous.matches('input[type="password"], [data-portal-secret]')
+                && previous.form !== submittedForm && dirty.has(previous)) {
                 if (['radio', 'checkbox'].includes(previous.type)) replacement.checked = previous.checked;
                 else if (!(replacement instanceof HTMLSelectElement) || [...replacement.options].some((option) => option.value === previous.value)) {
                     replacement.value = previous.value;
@@ -412,6 +413,10 @@ import { createUpdateProgress } from './update-progress.js';
             dialog.showModal();
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
+        for (const field of form.querySelectorAll('input[data-portal-secret]')) {
+            body.set(field.dataset.portalSecret, field.value);
+            field.value = '';
+        }
         const action = body.get('action');
         const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
         const worktreeUpdate = dialog && form.hasAttribute('data-update-worktree-form');
@@ -712,6 +717,9 @@ import { createUpdateProgress } from './update-progress.js';
     });
     window.addEventListener('pageshow', (event) => {
         if (event.persisted && ['keepass-access', 'keepass'].includes(currentSection())) location.reload();
+    });
+    window.addEventListener('pagehide', () => {
+        for (const field of document.querySelectorAll('input[data-portal-secret]')) field.value = '';
     });
     document.addEventListener('visibilitychange', schedulePoll);
     syncTabs();

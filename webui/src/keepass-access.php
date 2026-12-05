@@ -6,6 +6,14 @@ require_once __DIR__ . '/keepass-unlock.php';
 
 const KEEPASS_ACCESS_FAILURE = 'Falha ao acessar o KeePass. Verifique a versão da ferramenta.';
 
+/** Exige uma autorização real da tela de configuração antes de executar uma operação de perfil. */
+function keepassSettingsRequireReal(string $root): void
+{
+    if ((keepassUnlockState($root, 'settings')['mode'] ?? null) !== 'real') {
+        throw new RuntimeException('Desbloqueie as configurações dos cofres para continuar.', 403);
+    }
+}
+
 function keepassAccessSelection(array $form): array
 {
     $name = $form['name'] ?? null;
@@ -34,7 +42,7 @@ function keepassAccessPanelState(string $root, array $instance): array
             throw new RuntimeException('Catálogo de cofres inválido.');
         }
         if ($grant['revision'] !== null && !hash_equals($grant['revision'], $revision)) {
-            keepassUnlockClear();
+            keepassUnlockClear('access');
             return $state;
         }
         return $state + ['catalog' => ['revision' => $revision, 'profiles' => $profiles]];
@@ -55,7 +63,7 @@ function keepassAccessOpen(string $root, array $form): void
         try {
             $selection = keepassAccessSelection($form);
             if ($grant['revision'] !== null && !hash_equals($grant['revision'], $selection['revision'])) {
-                keepassUnlockClear();
+                keepassUnlockClear('access');
             } else {
                 keepassCall($root, readInstance($root), 'access_open', $selection);
                 keepassUnlockTouch($root, $selection['revision'], $selection['name']);
@@ -74,42 +82,4 @@ function keepassAccessOpen(string $root, array $form): void
         time_nanosleep(intdiv($remaining, 1_000_000_000), $remaining % 1_000_000_000);
     }
     throw new RuntimeException(KEEPASS_ACCESS_FAILURE);
-}
-
-function keepassAccessDiagnose(string $root, array $form): void
-{
-    $grant = keepassUnlockState($root);
-    if (($grant['mode'] ?? null) !== 'real') {
-        throw new RuntimeException('Desbloqueie a ferramenta para executar o diagnóstico.', 403);
-    }
-    $selection = keepassAccessSelection($form);
-    if ($grant['revision'] !== null && !hash_equals($grant['revision'], $selection['revision'])) {
-        keepassUnlockClear();
-        throw new RuntimeException('Desbloqueie a ferramenta para executar o diagnóstico.', 403);
-    }
-    $result = keepassCall($root, readInstance($root), 'access_diagnose', $selection);
-    $state = $result['state'] ?? null;
-    if (!in_array($state, ['ready', 'incompatible', 'unavailable', 'open_failed'], true)) {
-        throw new RuntimeException('O diagnóstico do KeePass não confirmou o resultado.');
-    }
-    $version = $result['version'] ?? '';
-    keepassUnlockTouch($root);
-    $_SESSION['keepassAccessDiagnostic'] = [
-        'grant' => $grant['grant'],
-        'profile' => $selection['name'],
-        'revision' => $selection['revision'],
-        'version' => is_string($version) && preg_match('/\A[0-9][0-9A-Za-z.+-]{0,63}\z/', $version) === 1 ? $version : '',
-        'list' => ($result['capabilities']['list'] ?? null) === true,
-        'totp' => ($result['capabilities']['totp'] ?? null) === true,
-        'state' => $state,
-    ];
-}
-
-/** Consome o resultado somente na mesma sessão de acesso real que executou o diagnóstico. */
-function keepassAccessDiagnostic(string $root): ?array
-{
-    $result = $_SESSION['keepassAccessDiagnostic'] ?? null;
-    unset($_SESSION['keepassAccessDiagnostic']);
-    $grant = $result === null ? null : keepassUnlockState($root);
-    return ($grant['mode'] ?? null) === 'real' && $grant['grant'] === $result['grant'] ? $result : null;
 }

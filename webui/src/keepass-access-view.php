@@ -7,7 +7,7 @@ $unlocked = array_key_exists('catalog', $keepassAccessState ?? []);
 $catalog = $keepassAccessState['catalog'] ?? null;
 $configured = $keepassAccessState['configured'] ?? false;
 $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofre' : 'Desbloquear cofre', static function () use (
-    $unlocked, $catalog, $configured, $keepassAccessError, $accessUrl, $csrf, $escape
+    $unlocked, $catalog, $configured, $keepassAccessError, $accessUrl, $csrf, $escape, $renderKeepassSecret
 ): void { ?>
     <?php if (isset($keepassAccessError)) : ?>
         <div class="form-fields"><p role="alert"><?= $escape($keepassAccessError) ?></p></div>
@@ -24,10 +24,7 @@ $renderContentPanel('keepass-access-panel', 'safe', $unlocked ? 'Selecionar cofr
             <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
             <input type="hidden" name="revision" value="">
             <input type="hidden" name="action" value="keepass-access:unlock">
-            <label class="form-field">
-                <span>Senha de acesso</span>
-                <input type="password" name="password" autocomplete="new-password" required>
-            </label>
+            <?php $renderKeepassSecret('password', 'Senha de acesso'); ?>
         </form>
         <footer class="form-footer">
             <button type="submit" class="primary-button" form="keepass-unlock-form"

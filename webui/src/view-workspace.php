@@ -78,8 +78,10 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php elseif ($section === 'tuneis') : ?>
         <?php require __DIR__ . '/tuneis-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>
-        <?php require __DIR__ . '/keepass-view.php'; ?>
-        <?php if ($selectedProfile === null) : ?>
+        <?php if ($keepassSettingsMode === 'real') : ?>
+            <?php require __DIR__ . '/keepass-view.php'; ?>
+        <?php endif; ?>
+        <?php if (($selectedProfile ?? null) === null) : ?>
             <?php require __DIR__ . '/keepass-unlock-view.php'; ?>
         <?php endif; ?>
     <?php elseif ($section === 'keepass-access') : ?>

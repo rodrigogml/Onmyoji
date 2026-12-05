@@ -8,7 +8,10 @@ $authLabel = $keepassAuthLabel($selectedProfile['auth_mode']);
 ?>
 
 <div class="keepass-editor" id="keepass-editor">
-    <a class="keepass-back" id="keepass-back" href="<?= $escape($keepassUrl) ?>"><?= $icon('arrow-left') ?>Voltar aos cofres</a>
+    <div class="keepass-editor-nav">
+        <a class="keepass-back" id="keepass-back" href="<?= $escape($keepassUrl) ?>"><?= $icon('arrow-left') ?>Voltar aos cofres</a>
+        <?php $renderKeepassSettingsLock(); ?>
+    </div>
     <?php $renderContentPanel('keepass-profile-settings-panel', 'safe', $name, static function () use (
         $escape, $keepassFormUrl, $keepassHidden, $keepassProfileFields, $keepassTestButton, $name, $selectedProfile
     ): void { ?>

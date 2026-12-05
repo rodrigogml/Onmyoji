@@ -18,12 +18,15 @@ function keepassUnlockConfigured(string $root): bool
     return keepassUnlockCredentials($root) !== null;
 }
 
-/** Publica os verificadores. Na troca, confirma a senha real e revoga os grants anteriores. */
+/** Publica os verificadores. A troca exige a autorização real das configurações e confirma a senha atual. */
 function keepassUnlockSave(string $root, #[SensitiveParameter] array $form): void
 {
     webAuthLocked($root, static function () use ($root, $form): void {
         $account = keepassUnlockRequireAdministrator($root);
         $previous = keepassUnlockCredentials($root);
+        if ($previous !== null && (keepassUnlockState($root, 'settings')['mode'] ?? null) !== 'real') {
+            throw new RuntimeException('Desbloqueie as configurações dos cofres para alterar as senhas.', 403);
+        }
         $real = $form['real_password'] ?? null;
         $decoy = $form['decoy_password'] ?? null;
         if (!keepassUnlockValidPassword($real, KEEPASS_UNLOCK_REAL_MIN_LENGTH)) {
@@ -57,11 +60,12 @@ function keepassUnlockSave(string $root, #[SensitiveParameter] array $form): voi
     });
 }
 
-/** Verifica o acesso e cria um grant na sessão administrativa atual, sem guardar a senha. */
-function keepassUnlockStart(string $root, #[SensitiveParameter] mixed $password): void
+/** Verifica a senha e autoriza somente a tela solicitada na sessão administrativa atual. */
+function keepassUnlockStart(string $root, #[SensitiveParameter] mixed $password, string $scope = 'access'): void
 {
-    keepassUnlockClear();
-    webAuthLocked($root, static function () use ($root, $password): void {
+    $key = keepassUnlockSessionKey($scope);
+    keepassUnlockClear($scope);
+    webAuthLocked($root, static function () use ($root, $password, $scope, $key): void {
         $account = keepassUnlockRequireAdministrator($root);
         $credentials = keepassUnlockCredentials($root);
         if ($credentials === null) {
@@ -69,7 +73,8 @@ function keepassUnlockStart(string $root, #[SensitiveParameter] mixed $password)
         }
         $mode = keepassUnlockAuthenticate($root, $account, $credentials, $password);
         $now = time();
-        $_SESSION['keepassUnlock'] = [
+        $_SESSION[$key] = [
+            'scope' => $scope,
             'account' => $account,
             'session' => hash('sha256', session_id()),
             'boot' => keepassUnlockBoot(),
@@ -84,10 +89,10 @@ function keepassUnlockStart(string $root, #[SensitiveParameter] mixed $password)
     });
 }
 
-/** Consulta o grant válido. Seus campos são exclusivos do servidor. */
-function keepassUnlockState(string $root): ?array
+/** Consulta a autorização da tela. O resultado é exclusivo do servidor. */
+function keepassUnlockState(string $root, string $scope = 'access'): ?array
 {
-    $state = $_SESSION['keepassUnlock'] ?? null;
+    $state = $_SESSION[keepassUnlockSessionKey($scope)] ?? null;
     if (!is_array($state)) {
         return null;
     }
@@ -95,12 +100,13 @@ function keepassUnlockState(string $root): ?array
     $revision = $state['revision'] ?? null;
     if (($selected !== null || $revision !== null) && (($state['mode'] ?? null) !== 'real'
         || !keepassUnlockIdentifier($revision) || !keepassUnlockProfileName($selected))) {
-        keepassUnlockClear();
+        keepassUnlockClear($scope);
         return null;
     }
     $now = time();
     try {
         if (session_status() === PHP_SESSION_ACTIVE && ($state['session'] ?? null) === hash('sha256', session_id())
+            && ($state['scope'] ?? 'access') === $scope
             && ($state['boot'] ?? null) === keepassUnlockBoot()
             && is_int($state['started'] ?? null) && $state['started'] <= $now && $state['started'] > $now - KEEPASS_UNLOCK_MAX_SECONDS
             && is_int($state['touched'] ?? null) && $state['touched'] >= $state['started'] && $state['touched'] <= $now
@@ -118,25 +124,26 @@ function keepassUnlockState(string $root): ?array
     } catch (RuntimeException) {
         // Registros indisponíveis invalidam a autorização local.
     }
-    keepassUnlockClear();
+    keepassUnlockClear($scope);
     return null;
 }
 
 /** Renova a inatividade após uso autorizado e registra opcionalmente o perfil aberto. */
-function keepassUnlockTouch(string $root, ?string $catalogRevision = null, ?string $profile = null): void
+function keepassUnlockTouch(string $root, ?string $catalogRevision = null, ?string $profile = null, string $scope = 'access'): void
 {
-    $state = keepassUnlockState($root);
+    $state = keepassUnlockState($root, $scope);
     if ($state === null) {
         throw new RuntimeException('Desbloqueie o acesso aos cofres novamente.');
     }
+    $key = keepassUnlockSessionKey($scope);
     if ($catalogRevision !== null || $profile !== null) {
         if ($state['mode'] !== 'real' || !keepassUnlockIdentifier($catalogRevision) || !keepassUnlockProfileName($profile)) {
             throw new RuntimeException('Não foi possível abrir o cofre selecionado.');
         }
-        $_SESSION['keepassUnlock']['selected'] = $profile;
-        $_SESSION['keepassUnlock']['revision'] = $catalogRevision;
+        $_SESSION[$key]['selected'] = $profile;
+        $_SESSION[$key]['revision'] = $catalogRevision;
     }
-    $_SESSION['keepassUnlock']['touched'] = time();
+    $_SESSION[$key]['touched'] = time();
 }
 
 /** Remove a configuração de acesso pela recuperação local e invalida todos os grants. */
@@ -162,9 +169,23 @@ function keepassUnlockReset(string $root): void
     });
 }
 
-function keepassUnlockClear(): void
+/** Revoga a autorização indicada ou ambas as autorizações da sessão. */
+function keepassUnlockClear(?string $scope = null): void
 {
-    unset($_SESSION['keepassUnlock']);
+    if ($scope === null) {
+        unset($_SESSION[keepassUnlockSessionKey('access')], $_SESSION[keepassUnlockSessionKey('settings')]);
+        return;
+    }
+    unset($_SESSION[keepassUnlockSessionKey($scope)]);
+}
+
+function keepassUnlockSessionKey(string $scope): string
+{
+    return match ($scope) {
+        'access' => 'keepassUnlock',
+        'settings' => 'keepassSettingsUnlock',
+        default => throw new RuntimeException('Operação KeePass inválida.', 400),
+    };
 }
 
 function keepassUnlockValidPassword(#[SensitiveParameter] mixed $password, int $minimum): bool

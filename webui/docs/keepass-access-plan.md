@@ -4,7 +4,7 @@
 
 ## Capacidades do KeePassXC
 
-A versão estável anunciada pelo projeto em 4 de dezembro de 2026 é a **2.8.0**. O diagnóstico da instância deve executar `--version` no comando configurado para o perfil e verificar as capacidades necessárias com a ajuda dos subcomandos. Ele precisa distinguir executável indisponível, operação incompatível e falha de abertura. O número da versão sozinho não determina se uma operação atende ao contrato do portal. [Distribuições oficiais](https://keepassxc.org/download/) · [Manual do CLI 2.8.0](https://github.com/keepassxreboot/keepassxc/blob/2.8.0/docs/man/keepassxc-cli.1.adoc)
+O planejamento das operações considera os subcomandos da versão **2.8.0** do KeePassXC. A configuração de cada cofre mantém a ação **Testar acesso**, que usa o executável e o provedor do perfil para verificar a abertura do KDBX. [Manual do CLI 2.8.0](https://github.com/keepassxreboot/keepassxc/blob/2.8.0/docs/man/keepassxc-cli.1.adoc)
 
 | Operação | Capacidade e integração prevista |
 | --- | --- |
@@ -16,7 +16,9 @@ O resolvedor atual já testa o acesso, resolve um campo ou código TOTP e lê ou
 
 ## Desbloqueio da ferramenta
 
-O portal exige uma sessão administrativa válida e um desbloqueio próprio de **Cofre & 2FA**. Cadastre duas senhas distintas, uma real e outra de disfarce, em **Acesso à ferramenta**. O serviço usa o provedor do perfil para abrir o KDBX quando uma autorização real permite a operação. A troca exige a senha real atual e revoga todas as autorizações existentes. A recuperação local exige acesso à conta operacional. O painel guarda verificadores com sal em `configs/web-ui/keepass-unlock.json`, verifica as duas senhas com o mesmo algoritmo e custo e limita as tentativas pelo mesmo contador. [Recuperação local](../../docs/setup.md#recuperar-o-acesso-ao-cofre--2fa) · [Armazenamento de senhas da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+O portal exige uma sessão administrativa válida e desbloqueios independentes para **Cofre & 2FA** e **Cofres KeePass**. Cadastre o par de senhas das telas em **Senhas de acesso às telas**. A troca exige desbloqueio real em **Cofres KeePass** e confirmação da senha real atual. A troca revoga todas as autorizações existentes. O painel guarda verificadores com sal em `configs/web-ui/keepass-unlock.json`, verifica as duas senhas com o mesmo algoritmo e custo e compartilha o limite de tentativas entre as telas. [Recuperação local](../../docs/setup.md#recuperar-o-acesso-ao-cofre--2fa) · [Armazenamento de senhas da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+
+O catálogo de configuração e suas operações exigem autorização real da tela de configurações. Com a senha de disfarce, a resposta contém apenas o painel vazio e o erro simulado de localização da ferramenta. As senhas das telas são digitadas em campos mascarados que ficam fora dos dados nativos do formulário. O JavaScript envia seus valores por POST e limpa os campos imediatamente. Os campos ficam disponíveis quando o navegador suporta a máscara. [Máscara de campos de texto](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/-webkit-text-security)
 
 | Senha apresentada | Estado no navegador | Ação **Abrir cofre** |
 | --- | --- | --- |
@@ -24,18 +26,18 @@ O portal exige uma sessão administrativa válida e um desbloqueio próprio de *
 | De disfarce | Exibe o mesmo seletor, com os mesmos nomes, ordem, controles e foco. | Exibe sempre a mesma falha visível de uma abertura genuína e permanece no seletor. |
 | Inválida | Mantém o formulário bloqueado e informa que não foi possível desbloquear. | A seleção permanece indisponível. |
 
-A mensagem comum é **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** A sessão de disfarce recebe uma autorização restrita ao seletor. O servidor encerra a tentativa antes de consultar o provedor, executar o CLI ou tocar no KDBX. Falhas de abertura genuínas e simuladas compartilham status HTTP, corpo da resposta, indicador de progresso e prazo mínimo de seis segundos. O diagnóstico detalhado da versão fica em **Cofres KeePass** e exige o desbloqueio real.
+A mensagem comum é **“Falha ao acessar o KeePass. Verifique a versão da ferramenta.”** A sessão de disfarce recebe uma autorização restrita ao seletor. O servidor encerra a tentativa antes de consultar o provedor, executar o CLI ou tocar no KDBX. Falhas de abertura genuínas e simuladas compartilham status HTTP, corpo da resposta, indicador de progresso e prazo mínimo de seis segundos.
 
 ## Sessão e proteção do conteúdo
 
 - A autorização da ferramenta fica na sessão administrativa do servidor. Uma abertura confirmada associa o perfil à revisão do catálogo. Cada novo acesso deve validar a autorização e toda ação POST usa o CSRF do portal.
-- A sessão da ferramenta expira após cinco minutos de inatividade ou trinta minutos no total. **Bloquear**, sair do portal, alterar as senhas ou reiniciar o serviço revoga a autorização. Se a revisão do catálogo mudar após a abertura, a ferramenta pede novo desbloqueio. A tela revalida o acesso ao voltar pelo histórico e usa `Cache-Control: no-store`. [Sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+- Cada autorização expira após cinco minutos de inatividade ou trinta minutos no total. **Bloquear** revoga a tela atual. Sair do portal, alterar as senhas ou reiniciar o serviço revoga as duas. Se a revisão do catálogo mudar após a abertura, a ferramenta pede novo desbloqueio. As telas revalidam o acesso ao voltar pelo histórico e usam `Cache-Control: no-store`. [Sessões da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - Reserve um canal local autenticado para operações que retornam conteúdo. A ponte atual grava a saída do Python em um arquivo temporário e pode atender diagnósticos de estado. O conteúdo das entradas e os códigos trafegam em memória. Leia a senha mestra pelo provedor somente durante uma operação autorizada, libere o banco aberto ao terminar e filtre as respostas por campo.
 - Na navegação, envie apenas identificadores, títulos, grupos e a indicação de TOTP. Revele senhas e códigos por ação explícita. Processos, parâmetros, URLs, logs, armazenamento do navegador e a sessão PHP devem ficar livres de senha mestra, semente TOTP e valores revelados. As ações de teste da configuração retornam estado operacional. Elas não concedem autorização para a ferramenta.
 
 ## Etapas de implementação
 
-1. **Bloqueio e seleção.** Entregue. Inclui cadastro das senhas, revogação de sessões, seletor de perfis, validação da abertura e diagnóstico do executável.
+1. **Bloqueio e seleção.** Entregue. Inclui cadastro das senhas, autorizações independentes, seletor de perfis e validação da abertura.
 2. **Navegação e TOTP.** Mostre grupos, caminho de navegação, busca por título dentro das raízes autorizadas e listagem no padrão de catálogo. Abra detalhes em painel próprio com ações explícitas para revelar e copiar. Para TOTP, mostre a validade calculada no servidor e só renove enquanto o código solicitado estiver visível e a sessão continuar válida.
 3. **Cadastros.** Adicione criação e edição de entradas e grupos, movimentação e exclusão confirmada. Aceite uma URI `otpauth://` ou uma chave de provisionamento para cadastrar e substituir o TOTP, com validação dos parâmetros e gravação protegida. Use revisão do banco e trava de escrita, valide a reabertura antes de publicar o KDBX criptografado e reaplique a autorização sobre a origem, o destino e os registros afetados. Trate conflitos com integrações e edições externas.
 4. **Validação.** Use KDBX sintéticos para cobrir títulos duplicados, raízes restritas, KDBX inacessível, CLI incompatível, TOTP com parâmetros variados, concorrência e falha durante a gravação. Compare a experiência do disfarce com a de falha genuína no navegador e verifique no servidor que o disfarce nunca consulta credenciais, abre arquivos ou grava conteúdo. Exercite bloqueio, expiração, tentativa direta na API, recarga, histórico e duas sessões independentes.

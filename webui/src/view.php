@@ -10,6 +10,9 @@ $portalOperationProgress = static function (array $operation, string $fallback) 
     <p class="portal-progress" data-portal-operation-progress role="status"><?= $escape($progress ?: $fallback) ?></p>
 <?php };
 $sectionUrl = static fn (string $id): string => '?section=' . rawurlencode($id);
+if ($section === 'keepass' || $section === 'keepass-access') {
+    require __DIR__ . '/keepass-screen-fields.php';
+}
 $versionedAsset = static function (string $name): string {
     $url = 'assets/' . $name;
     $digest = @hash_file('sha256', __DIR__ . '/../public/' . $url);
@@ -108,10 +111,8 @@ if ($portalResponse !== null) {
         }
         if (array_intersect($fragments, ['portal-view', 'portal-settings-panel'])) {
             require __DIR__ . '/view-workspace.php';
-        } elseif ($section === 'keepass' && in_array('keepass-profiles', $fragments, true)) {
+        } elseif ($section === 'keepass' && $keepassSettingsMode === 'real' && in_array('keepass-profiles', $fragments, true)) {
             require __DIR__ . '/keepass-view.php';
-        } elseif ($section === 'keepass' && in_array('keepass-unlock-panel', $fragments, true)) {
-            require __DIR__ . '/keepass-unlock-view.php';
         } elseif ($section === 'keepass-access') {
             require __DIR__ . '/keepass-access-view.php';
         } elseif ($section === 'tuneis') {

@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from tests.test_web_keepass_http import PASSWORD, keepass_panel, post_keepass, read_keepass
+from tests.test_web_keepass_http import PASSWORD, keepass_panel, post_keepass, read_keepass, unlock_keepass_settings
 from tests.web_admin_http import csrf_from, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -130,6 +130,23 @@ KEEPASS_NAVIGATION = r"""
         && !${visible(editor)} && !${visible(editorForm)} && !${visible(auth)}`)) {
         throw new Error('A lista alterou o título ou expôs o formulário de edição.');
     }
+    if (await evaluate(`${by('#keepass-diagnose-form, [value="keepass-access:diagnose"]')} !== null`)) {
+        throw new Error('A configuração real não deve oferecer a seleção de perfil para diagnóstico.');
+    }
+    const accessPasswords = '#keepass-unlock-dialog[open]';
+    await click('#keepass-edit-access');
+    await waitFor(visible(accessPasswords), 'O diálogo de alteração de senhas não abriu.');
+    if (!await evaluate(`(() => {
+        const form = ${by(accessPasswords + ' form')};
+        const field = form.querySelector('[data-portal-secret="current_password"]');
+        return field?.type === 'text' && !field.hasAttribute('name')
+            && field.getClientRects().length > 0 && getComputedStyle(field).webkitTextSecurity === 'disc'
+            && !new FormData(form).has(field.dataset.portalSecret);
+    })()`)) {
+        throw new Error('A senha real atual deve aparecer mascarada e ficar fora do formulário nativo.');
+    }
+    await click(accessPasswords + ' [data-portal-close-dialog]');
+    await waitFor('!' + visible(accessPasswords), 'O diálogo de alteração de senhas não fechou.');
     await assertCatalogPattern();
     await assertActionsFit(includeActions, list, true);
     await assertActionsFit(rowActions, second, true);
@@ -228,6 +245,7 @@ def test_keepass_catalog_and_editor_on_desktop_and_mobile(tmp_path: Path, keepas
     root, url, server = keepass_panel
     browser, cookies = new_browser()
     csrf = csrf_from(sign_in(browser, url, server=server))
+    unlock_keepass_settings(browser, url, csrf)
     revision, _ = read_keepass(browser, url)
     external = root / "tmp" / ("arquivo-da-equipe-" + "caminho-longo-" * 7 + "responsavel.kdbx")
     external.write_bytes(hashlib.sha256(PASSWORD.encode()).digest())

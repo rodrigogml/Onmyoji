@@ -3,57 +3,52 @@
 declare(strict_types=1);
 
 $settingsUrl = $sectionUrl('keepass');
-$accessConfigured = $keepassAccessConfigured ?? false;
-$diagnosticRevision = $keepassState['revision'] ?? '';
-$diagnosticProfiles = $keepassState['profiles'] ?? [];
-$diagnostic = ($keepassDiagnostic['revision'] ?? null) === $diagnosticRevision ? $keepassDiagnostic : null;
-$editAccessLabel = $accessConfigured ? 'Alterar senhas' : 'Configurar senhas';
 
-$renderContentPanel('keepass-unlock-panel', 'safe', 'Acesso à ferramenta', static function () use (
-    $accessConfigured, $settingsUrl, $editAccessLabel, $diagnosticRevision, $diagnosticProfiles, $diagnostic,
-    $keepassAccessError, $renderPanelHeading, $escape, $csrf
-): void { ?>
-    <?php if (isset($keepassAccessError)) : ?>
-        <div class="form-fields"><p role="alert"><?= $escape($keepassAccessError) ?></p></div>
-        <?php return; ?>
-    <?php endif; ?>
-    <div class="form-fields keepass-fields">
-        <p><?= $accessConfigured ? 'Senhas de acesso configuradas.' : 'Cadastre as duas senhas de acesso para habilitar Cofre &amp; 2FA.' ?></p>
-        <?php if ($accessConfigured && $diagnosticProfiles !== []) : ?>
-            <form id="keepass-diagnose-form" method="post" action="<?= $escape($settingsUrl) ?>" data-portal-form>
+if ($keepassSettingsMode === 'decoy') {
+    $renderContentPanel('keepass-settings-unavailable', 'safe', 'Cofres cadastrados', static function () use ($renderKeepassSettingsLock): void { ?>
+        <div class="form-fields keepass-fields">
+            <p role="alert">Não foi possível localizar a ferramenta KeePassXC. Verifique a instalação.</p>
+        </div>
+        <footer class="form-footer"><?php $renderKeepassSettingsLock(); ?></footer>
+    <?php });
+    return;
+}
+
+if ($keepassSettingsMode === 'locked') {
+    $renderContentPanel('keepass-settings-gate', 'safe', 'Desbloquear configurações', static function () use (
+        $settingsUrl, $keepassAccessError, $csrf, $escape, $renderKeepassSecret
+    ): void { ?>
+        <?php if ($keepassAccessError !== null) : ?>
+            <div class="form-fields keepass-fields"><p role="alert"><?= $escape($keepassAccessError) ?></p></div>
+        <?php else : ?>
+            <form class="form-fields keepass-fields" id="keepass-settings-unlock-form" method="post"
+                  action="<?= $escape($settingsUrl) ?>" autocomplete="off" data-portal-form>
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                <input type="hidden" name="revision" value="<?= $escape($diagnosticRevision) ?>">
-                <input type="hidden" name="action" value="keepass-access:diagnose">
-                <label class="form-field">
-                    <span>Perfil para diagnóstico</span>
-                    <select name="name" required>
-                        <option value="">Selecione um perfil</option>
-                        <?php foreach ($diagnosticProfiles as $profile) : ?>
-                            <option value="<?= $escape($profile['name']) ?>"<?= $profile['name'] === ($diagnostic['profile'] ?? null) ? ' selected' : '' ?>><?= $escape($profile['name']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <small>Desbloqueie Cofre &amp; 2FA com a senha real antes de executar o diagnóstico.</small>
-                </label>
+                <input type="hidden" name="revision" value="">
+                <input type="hidden" name="action" value="keepass-settings:unlock">
+                <?php $renderKeepassSecret('password', 'Senha de acesso'); ?>
             </form>
+            <footer class="form-footer">
+                <button class="primary-button" type="submit" form="keepass-settings-unlock-form"
+                        data-portal-pending="Desbloqueando…">Desbloquear</button>
+            </footer>
         <?php endif; ?>
-        <?php if ($diagnostic !== null) : ?>
-            <dl class="detail-list detail-list-plain" aria-label="Diagnóstico KeePassXC">
-                <div class="detail-row"><dt>Versão do KeePassXC</dt><dd><?= $escape($diagnostic['version'] ?: 'Indisponível') ?></dd></div>
-                <div class="detail-row"><dt>Listagem de entradas</dt><dd><?= $diagnostic['list'] ? 'Disponível' : 'Indisponível' ?></dd></div>
-                <div class="detail-row"><dt>Consulta de TOTP</dt><dd><?= $diagnostic['totp'] ? 'Disponível' : 'Indisponível' ?></dd></div>
-                <div class="detail-row"><dt>Resultado</dt><dd><?= match ($diagnostic['state']) {
-                    'ready' => 'Acesso confirmado',
-                    'open_failed' => 'Falha na abertura do KDBX',
-                    'incompatible' => 'Executável incompatível',
-                    'unavailable' => 'Executável indisponível',
-                } ?></dd></div>
-            </dl>
-        <?php endif; ?>
+    <?php });
+    return;
+}
+
+$changingPasswords = $keepassSettingsMode === 'real';
+$editAccessLabel = $changingPasswords ? 'Alterar senhas' : 'Configurar senhas';
+$renderContentPanel('keepass-unlock-panel', 'safe', 'Senhas de acesso às telas', static function () use (
+    $changingPasswords, $settingsUrl, $editAccessLabel, $renderPanelHeading, $renderKeepassSecret,
+    $renderKeepassSettingsLock, $escape, $csrf
+): void { ?>
+    <div class="form-fields keepass-fields">
+        <p><?= $changingPasswords ? 'As senhas protegem esta página e Cofre &amp; 2FA.' : 'Cadastre as senhas para habilitar esta página e Cofre &amp; 2FA.' ?></p>
     </div>
     <footer class="form-footer">
-        <?php if ($accessConfigured && $diagnosticProfiles !== []) : ?>
-            <button type="submit" class="primary-button secondary-button" form="keepass-diagnose-form"
-                    data-portal-pending="Executando diagnóstico…">Executar diagnóstico</button>
+        <?php if ($changingPasswords) : ?>
+            <?php $renderKeepassSettingsLock(); ?>
         <?php endif; ?>
         <button type="button" class="primary-button" id="keepass-edit-access" data-portal-show-dialog="keepass-unlock-dialog"
                 aria-haspopup="dialog" aria-controls="keepass-unlock-dialog">
@@ -68,30 +63,18 @@ $renderContentPanel('keepass-unlock-panel', 'safe', 'Acesso à ferramenta', stat
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="revision" value="">
                 <input type="hidden" name="action" value="keepass-access:configure">
-                <?php if ($accessConfigured) : ?>
-                    <label class="form-field">
-                        <span>Senha real atual</span>
-                        <input type="password" name="current_password" autocomplete="new-password" required>
-                    </label>
+                <?php if ($changingPasswords) : ?>
+                    <?php $renderKeepassSecret('current_password', 'Senha real atual'); ?>
                 <?php endif; ?>
-                <p>Use senhas diferentes. A real exige pelo menos <?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?> caracteres e a de disfarce, pelo menos <?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?>. A troca bloqueia as sessões abertas da ferramenta.</p>
+                <p>Use senhas diferentes. Mínimo de <?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?> caracteres para a real e <?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?> para a de disfarce.</p>
+                <?php if ($changingPasswords) : ?>
+                    <p>A troca bloqueia as sessões abertas nas duas telas.</p>
+                <?php endif; ?>
                 <div class="keepass-grid">
-                    <label class="form-field">
-                        <span>Senha real</span>
-                        <input type="password" name="real_password" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?>" required>
-                    </label>
-                    <label class="form-field">
-                        <span>Confirmar senha real</span>
-                        <input type="password" name="real_confirmation" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_REAL_MIN_LENGTH ?>" required>
-                    </label>
-                    <label class="form-field">
-                        <span>Senha de disfarce</span>
-                        <input type="password" name="decoy_password" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?>" required>
-                    </label>
-                    <label class="form-field">
-                        <span>Confirmar senha de disfarce</span>
-                        <input type="password" name="decoy_confirmation" autocomplete="new-password" minlength="<?= KEEPASS_UNLOCK_DECOY_MIN_LENGTH ?>" required>
-                    </label>
+                    <?php $renderKeepassSecret('real_password', 'Senha real', KEEPASS_UNLOCK_REAL_MIN_LENGTH); ?>
+                    <?php $renderKeepassSecret('real_confirmation', 'Confirmar senha real', KEEPASS_UNLOCK_REAL_MIN_LENGTH); ?>
+                    <?php $renderKeepassSecret('decoy_password', 'Senha de disfarce', KEEPASS_UNLOCK_DECOY_MIN_LENGTH); ?>
+                    <?php $renderKeepassSecret('decoy_confirmation', 'Confirmar senha de disfarce', KEEPASS_UNLOCK_DECOY_MIN_LENGTH); ?>
                 </div>
             </form>
         </div>
@@ -100,4 +83,4 @@ $renderContentPanel('keepass-unlock-panel', 'safe', 'Acesso à ferramenta', stat
             <button type="submit" class="primary-button" form="keepass-configure-form" data-portal-pending="Salvando senhas…">Salvar senhas</button>
         </footer>
     </dialog>
-<?php }, fragment: true);
+<?php });

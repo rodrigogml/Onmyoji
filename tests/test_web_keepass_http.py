@@ -24,6 +24,8 @@ PASSWORD = " senha-mestra-fixture-ç "
 NEW_PASSWORD = "outra-senha-mestra-ç"
 INVALID_PASSWORD = "senha-incorreta-fixture-ç"
 PRIVATE_OUTPUT = "conteudo-privado-keepass-fixture"
+SETTINGS_PASSWORD = "chave-real-do-painel-ç"
+SETTINGS_DECOY = "chave-alternativa-do-painel-ç"
 
 # O CLI simulado aceita apenas as chamadas esperadas e emite conteúdo privado
 # inclusive na falha, para detectar se a ponte repassa sua saída ao navegador.
@@ -161,7 +163,8 @@ def keepass_panel(tmp_path: Path):
 
 
 def assert_private(body: str) -> None:
-    assert all(secret.strip() not in body for secret in (PASSWORD, NEW_PASSWORD, INVALID_PASSWORD, PRIVATE_OUTPUT))
+    secrets = (PASSWORD, NEW_PASSWORD, INVALID_PASSWORD, PRIVATE_OUTPUT, SETTINGS_PASSWORD, SETTINGS_DECOY)
+    assert all(secret.strip() not in body for secret in secrets)
 
 
 def read_keepass(browser, url: str, route: str = ROUTE) -> tuple[str, str]:
@@ -173,9 +176,10 @@ def read_keepass(browser, url: str, route: str = ROUTE) -> tuple[str, str]:
     return revisions.pop(), page
 
 
-def post_keepass(browser, url: str, csrf: str, revision: str, action: str, expected: int = 200, *, route: str = ROUTE, **fields) -> dict:
+def post_keepass(browser, url: str, csrf: str, revision: str, action: str, expected: int = 200, *,
+                 route: str = ROUTE, namespace: str = "keepass", **fields) -> dict:
     status, headers, body = open_panel(browser, url, route, {
-        "csrf": csrf, "revision": revision, "action": f"keepass:{action}", **fields,
+        "csrf": csrf, "revision": revision, "action": f"{namespace}:{action}", **fields,
     }, headers=JSON_HEADERS)
     assert status == expected, body
     assert headers.get_content_type() == "application/json"
@@ -185,10 +189,22 @@ def post_keepass(browser, url: str, csrf: str, revision: str, action: str, expec
     return result
 
 
+def configured_passwords(real: str = SETTINGS_PASSWORD, decoy: str = SETTINGS_DECOY) -> dict[str, str]:
+    return {"real_password": real, "real_confirmation": real,
+            "decoy_password": decoy, "decoy_confirmation": decoy}
+
+
+def unlock_keepass_settings(browser, url: str, csrf: str, *, real: str = SETTINGS_PASSWORD, decoy: str = SETTINGS_DECOY) -> None:
+    """Cadastra as senhas iniciais e abre a configuração para preparar um cenário."""
+    post_keepass(browser, url, csrf, "", "configure", namespace="keepass-access", **configured_passwords(real, decoy))
+    post_keepass(browser, url, csrf, "", "unlock", namespace="keepass-settings", password=real)
+
+
 def test_web_keepass_manages_profiles_without_exposing_the_master_password(keepass_panel) -> None:
     root, url, server = keepass_panel
     browser, _ = new_browser()
     csrf = csrf_from(sign_in(browser, url, server=server))
+    unlock_keepass_settings(browser, url, csrf)
     revision, page = read_keepass(browser, url)
     assert 'value="keepass:create"' in page
 
@@ -266,6 +282,7 @@ def test_web_keepass_associates_external_vault_and_protects_orphan_recreation(ke
     root, url, server = keepass_panel
     browser, _ = new_browser()
     csrf = csrf_from(sign_in(browser, url, server=server))
+    unlock_keepass_settings(browser, url, csrf)
     existing_hash = hashlib.sha256(PASSWORD.encode()).digest()
     external = root / "tmp" / "Cofre da equipe.kdbx"
     external.write_bytes(existing_hash)
