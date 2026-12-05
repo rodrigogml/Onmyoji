@@ -41,14 +41,23 @@ CHECK = r"""
     });
     await command('Fetch.enable', {patterns: [{urlPattern: menuUrl + '*', requestStage: 'Request'}]});
     const composed = `(() => {
-        const blocks = [...document.querySelectorAll('.chat-content-block')];
+        const body = document.querySelector('.chat-message-body:has(.chat-table-scroll)');
+        const blocks = [...(body?.children ?? [])];
         return blocks.length === 5
             && blocks[0].textContent === 'Relatório parcial'
             && blocks[1].querySelector('a[download]')?.download === 'resultado.txt'
             && blocks[2].querySelector('img.chat-sticker')?.naturalWidth === 16
             && blocks[3].querySelector('audio')?.src.endsWith('?view=audio')
             && blocks[4].querySelector('td')?.textContent === 'Em andamento'
+            && getComputedStyle(body).borderTopWidth !== '0px'
             && document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'false';
+    })()`;
+    const standaloneSticker = `(() => {
+        const sticker = document.querySelector('.chat-content-block:only-child > .chat-sticker');
+        if (sticker?.naturalWidth !== 16) return false;
+        const body = getComputedStyle(sticker.closest('.chat-message-body'));
+        return body.backgroundColor === 'rgba(0, 0, 0, 0)'
+            && body.borderTopWidth === '0px' && body.paddingTop === '0px';
     })()`;
     const chatFailureText = 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.';
     const chatFailed = `document.querySelector('#portal-notifications')?.textContent.includes(${JSON.stringify(chatFailureText)})`;
@@ -90,10 +99,12 @@ CHECK = r"""
         throw new Error('O módulo de menu deve usar a versão publicada e evitar a cópia cacheada incompatível.');
     }
     await checkComposerLayout(1440);
+    await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão.');
     await command('Page.reload', {ignoreCache: true});
     await waitFor(composed, 'A composição não foi preservada após recarregar.');
     await resize(360, 800);
     await checkComposerLayout(360);
+    await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão no celular.');
 """
 
 
@@ -145,6 +156,7 @@ def test_web_shows_composition_during_active_turn_and_after_reload(tmp_path, mon
             {"type": "voice", "file_name": "voz.wav"},
             {"type": "table", "columns": ["Status"], "rows": [["Em andamento"]]},
         ])
+        call("send", request_id="figurinha", blocks=[{"type": "sticker", "sticker_id": "ok"}])
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, CHECK)
