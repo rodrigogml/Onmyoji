@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 
 from ..rpc import RpcServer
@@ -16,12 +17,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--token", required=True)
     args = parser.parse_args(argv)
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger(__package__).setLevel(logging.INFO)
     service = TunnelService(args.onmyoji_root, args.data_dir)
 
     def handler(method, params):
         if method == "ping":
             return {"service": "cloudflare-tunnel", "state": "running"}
         if method == "shutdown":
+            service.closing.set()
             service.stopped.set()
             return {"state": "stopping"}
         return service.rpc(method, params)

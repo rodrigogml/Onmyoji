@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import threading
 import time
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -1012,3 +1013,137 @@ def test_connectors_start_after_activation_keep_independent_state_and_mark_binar
     operation(service, "stop-connector", tunnel="outro", confirm=True)
     assert not service.connectors.status("outro")["running"] and service.connectors.status("painel")["running"]
     assert not service.catalog.read()["tunnels"]["outro"]["enabled"]
+
+
+def test_panel_connector_recovers_after_sustained_readiness_loss_without_republishing(available_connector, monkeypatch):
+    service, remote, first = available_connector
+    other = Mock()
+    other.status.return_value = {"running": True, "connected": True, "pid": 101}
+    reused = Mock()
+    reused.status.return_value = {"running": True, "connected": False, "pid": 102}
+    recovered = Mock()
+    recovered.status.return_value = {"running": True, "connected": True, "pid": 103}
+    launcher = Mock(side_effect=[first, other, reused, recovered])
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.TunnelProcess", launcher)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
+                        lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.panel_origin.read_panel_origin",
+                        lambda _root: {"url": "https://127.0.0.1:8443", "server_name": "akuma.local"})
+    tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
+                                              "revision": service.catalog.read()["revision"], "confirm": True})
+    key = tunnel["alias"]
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    rpc(service, "activate", administrative_ports=[39390])
+    wait_until(lambda: service.connectors.status(key)["connected"])
+    operation(service, "start-connector", tunnel="painel", confirm=True)
+    wait_until(lambda: service.connectors.status("painel")["connected"])
+    identifier = service.catalog.read()["tunnels"][key]["tunnel_id"]
+    writes = [call for call in remote.calls if call[1] != "GET"]
+
+    first.status.return_value = {"running": True, "connected": False, "pid": 100}
+    wait_until(lambda: not service.connectors.status(key)["connected"])
+    first.status.return_value = {"running": True, "connected": True, "pid": 100}
+    wait_until(lambda: service.connectors.status(key)["connected"])
+    first.stop.assert_not_called()
+    assert launcher.call_count == 2
+
+    with service.connectors.lock:
+        recovery = service.connectors.workers[key].recovery
+        recovery.grace_seconds = 0
+    first.status.return_value = {"running": True, "connected": False, "pid": 100}
+    wait_until(lambda: service.connectors.status(key).get("error_code") == "connector_unready")
+    assert service.connectors.status(key)["running"]
+    assert service.connectors.status(key)["recovery"]["retry_in_seconds"] > 0
+    first.stop.assert_not_called()
+    with service.connectors.lock:
+        recovery.next_attempt_at = 0
+    service.connectors.wake.set()
+
+    wait_until(lambda: service.connectors.status(key).get("pid") == 102)
+    first.stop.assert_called_once()
+    assert sum(path.endswith(f"/{identifier}/token") for _, _, path in remote.calls) == 1
+    wait_until(lambda: service.connectors.status(key).get("error_code") == "connector_unready")
+    with service.connectors.lock:
+        recovery.next_attempt_at = 0
+    service.connectors.wake.set()
+
+    wait_until(lambda: service.connectors.status(key).get("pid") == 103 and service.connectors.status(key)["connected"])
+    reused.stop.assert_called_once()
+    recovered.stop.assert_not_called()
+    other.stop.assert_not_called()
+    assert service.connectors.status("painel")["pid"] == 101
+    assert sum(path.endswith(f"/{identifier}/token") for _, _, path in remote.calls) == 2
+    assert [call for call in remote.calls if call[1] != "GET"] == writes
+
+
+def test_disabling_connector_during_token_lookup_prevents_a_late_launch(available_connector, monkeypatch):
+    service, _remote, process = available_connector
+    requested = threading.Event()
+    release_request = threading.Event()
+
+    def fetch_token(_account, _tunnel):
+        requested.set()
+        assert release_request.wait(5)
+        return "simulated-connector-token"
+
+    client = Mock()
+    client.tunnel_token.side_effect = fetch_token
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.credential_client",
+                        lambda _credentials, _account: client)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
+                        lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
+    operation(service, "start-connector", tunnel="painel", confirm=True)
+    rpc(service, "activate", administrative_ports=[39390])
+    try:
+        assert requested.wait(5)
+        with service.connectors.lock:
+            pending = service.connectors.workers["painel"]
+        operation(service, "stop-connector", tunnel="painel", confirm=True)
+    finally:
+        release_request.set()
+    wait_until(lambda: not pending.launching)
+    process.start.assert_not_called()
+    assert not service.connectors.status("painel")["running"]
+    assert not service.catalog.read()["tunnels"]["painel"]["enabled"]
+
+
+def test_connector_recovers_natively_while_fresh_token_is_requested(available_connector, monkeypatch):
+    service, _remote, process = available_connector
+    requested = threading.Event()
+    release_request = threading.Event()
+
+    def fetch_token(_account, _tunnel):
+        requested.set()
+        assert release_request.wait(5)
+        return "simulated-fresh-token"
+
+    client = Mock()
+    client.tunnel_token.side_effect = fetch_token
+    launcher = Mock(return_value=process)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.TunnelProcess", launcher)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
+                        lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
+    operation(service, "start-connector", tunnel="painel", confirm=True)
+    rpc(service, "activate", administrative_ports=[39390])
+    wait_until(lambda: service.connectors.status("painel")["connected"])
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.credential_client",
+                        lambda _credentials, _account: client)
+    process.status.return_value = {"running": True, "connected": False, "pid": 100}
+    with service.connectors.lock:
+        item = service.connectors.workers["painel"]
+        item.token_reused = True
+        item.recovery.grace_seconds = 0
+    wait_until(lambda: service.connectors.status("painel").get("error_code") == "connector_unready")
+    with service.connectors.lock:
+        item.recovery.next_attempt_at = 0
+    service.connectors.wake.set()
+    try:
+        assert requested.wait(5)
+        process.stop.assert_not_called()
+        process.status.return_value = {"running": True, "connected": True, "pid": 100}
+    finally:
+        release_request.set()
+    wait_until(lambda: not item.launching and service.connectors.status("painel")["connected"])
+    process.stop.assert_not_called()
+    assert launcher.call_count == 1

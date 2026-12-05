@@ -117,8 +117,10 @@ $connectorAction = static function (string $action, string $alias, string $label
     $rows = array_map(static function (array $tunnel) use ($instanceName, $requiresTunnelActivationConfirmation): array {
         $registered = isset($tunnel['destination_type']);
         $active = ($tunnel['active'] ?? $tunnel['enabled'] ?? false) === true;
+        $retryIn = $tunnel['recovery']['retry_in_seconds'] ?? null;
         $legacyStatus = match (true) {
             !empty($tunnel['connected']) => 'Conectado',
+            $active && $retryIn !== null => 'Nova tentativa em ' . (int) $retryIn . ' s',
             !empty($tunnel['running']) => 'Conectando',
             empty($tunnel['tunnel_id']) => 'A criar',
             default => 'Parado',
@@ -131,6 +133,9 @@ $connectorAction = static function (string $action, string $alias, string $label
             'pending' => !empty($tunnel['configuration_pending']) ? 'Aguardando validação' : 'Aguardando conexão',
             default => !empty($tunnel['configuration_pending']) ? 'Aguardando validação' : 'Conector parado',
         };
+        if ($active && $retryIn !== null && empty($tunnel['connected'])) {
+            $healthLabel .= ' · Nova tentativa em ' . (int) $retryIn . ' s';
+        }
         $reference = match ($tunnel['destination_type'] ?? '') {
             'instance' => ($tunnel['origin_url'] ?? '') ?: $instanceName,
             'forward' => $tunnel['destination_url'],

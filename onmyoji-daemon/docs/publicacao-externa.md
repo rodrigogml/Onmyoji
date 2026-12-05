@@ -372,9 +372,31 @@ prova acesso externo: consulte também `public_available` e o diagnóstico. Mini
 Apps continua local quando a publicação falha; OAuth remoto exige o caminho
 público pronto. URLs existentes e callbacks cadastrados são preservados.
 
-Uma morte inesperada do conector aciona a recuperação do serviço habilitado pelo
-Supervisor. A árvore de processos é contida para impedir conectores órfãos ou
-duas gerações simultâneas. Paradas explícitas encerram normalmente.
+### Recuperação de conectividade
+
+O Onmyōji verifica `/ready` nas métricas locais de cada conector habilitado.
+Isso cobre mudanças de rede e de IP público mesmo quando o processo continua
+vivo. Com pelo menos uma conexão pronta, o conector permanece em operação.
+Se a perda for sustentada depois da janela de reconexão nativa, o serviço
+substitui apenas o `cloudflared` afetado. O túnel integrado ao Gateway tem
+supervisão independente dos conectores do catálogo e uma janela de recuperação
+menor. O primeiro início tem uma janela maior para a tentativa nativa de
+conexão e fallback de protocolo.
+
+Falhas de partida são repetidas com espera progressiva de até 60 segundos.
+A retomada usa a identidade e a publicação existentes. Na primeira
+substituição elegível, pode reaproveitar em memória o token de execução
+do conector. A recuperação respeita a seleção do executável e a parada
+administrativa. O Supervisor continua responsável por recuperar os serviços
+que encerram com falha, com contenção da árvore de processos.
+
+Consulte `cloudflare-tunnel status` para distinguir processo ativo, resposta
+de `/ready`, conexões prontas e tempo até a próxima tentativa. Em
+`gateway status`, `publication_health` mostra se uma sondagem HTTPS com
+caminho efêmero chegou ao Gateway local e pelo hostname publicado. Essa
+sondagem também aparece em **Mini Apps**. Uma política de acesso, uma falha
+de origem ou um erro público podem impedir a confirmação HTTPS enquanto o
+`cloudflared` continua conectado. As sondagens HTTPS são diagnósticas.
 
 ## Migração da configuração antiga
 

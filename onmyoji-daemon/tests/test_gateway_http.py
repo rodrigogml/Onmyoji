@@ -16,6 +16,7 @@ from onmyoji_daemon.gateway.component import proxy as proxy_module
 from onmyoji_daemon.gateway.component.proxy import forwarded_headers, route_prefix
 from onmyoji_daemon.gateway.component.tls import server_context
 from onmyoji_daemon.gateway.exception import GatewayError
+from onmyoji_daemon.gateway import service as gateway_service
 from onmyoji_daemon.gateway.service import PublicGateway
 
 
@@ -30,6 +31,41 @@ def gateway(tmp_path):
 
 def gateway_ssl(gateway):
     return ssl.create_default_context(cafile=gateway.status()["ca_file"])
+
+
+def test_publication_health_checks_the_local_listener_and_the_public_route(gateway, monkeypatch):
+    check_http = gateway_service.check_http
+    status = gateway.status()
+    paths = []
+    edge_status = 530
+
+    def probe(url, label, *, public=False, **options):
+        if public:
+            assert url == "https://gateway.example.com"
+            assert options["path"] == paths[-1]
+            if edge_status == 530:
+                return {"state": "error", "http_status": 530, "label": label}
+            return check_http(status["http_url"], label, ca_file=status["ca_file"], **options)
+        paths.append(options["path"])
+        return check_http(url, label, **options)
+
+    monkeypatch.setattr(gateway_service, "check_http", probe)
+    gateway.context({"public_origin": "https://gateway.example.com", "tunnel": {"provisioned": True}})
+    gateway._probe_publication()
+    health = gateway.status()["publication_health"]
+    assert health["origin"]["state"] == "ok"
+    assert health["public"]["http_status"] == 530
+    assert health["checked_at"]
+    assert paths[0] not in str(gateway.status())
+    assert check_http(status["http_url"], "Gateway", ca_file=status["ca_file"], path=paths[0])["http_status"] == 404
+
+    edge_status = 204
+    gateway._probe_publication()
+    assert gateway.status()["publication_health"]["public"]["state"] == "ok"
+    assert paths[0] != paths[1]
+
+    gateway.context({"public_origin": "https://changed.example.com", "tunnel": {"provisioned": True}})
+    assert gateway.status()["publication_health"] == {}
 
 
 @asynccontextmanager

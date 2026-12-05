@@ -1,6 +1,8 @@
 """Processo cloudflared contido pelo Supervisor e autenticado somente por ambiente."""
 from __future__ import annotations
 
+from http.client import HTTPConnection, HTTPException
+import json
 import os
 from pathlib import Path
 import re
@@ -10,13 +12,12 @@ import subprocess
 import threading
 import time
 from typing import Any
-import urllib.request
 
 from .exception import TunnelError
 
 
 class TunnelProcess:
-    """Executa um conector; a recuperação do processo pertence ao Supervisor."""
+    """Executa e observa um conector cujo ciclo de vida pertence ao serviço."""
 
     def __init__(self, executable: str, token: str):
         if not shutil.which(executable) and not Path(executable).is_file():
@@ -77,13 +78,33 @@ class TunnelProcess:
 
     def status(self) -> dict[str, Any]:
         running = bool(self.process and self.process.poll() is None)
-        connected = False
+        readiness = "stopped"
+        connections = None
         if running:
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{self.metrics_port}/ready", timeout=0.2) as response:
-                    connected = response.status == 200
-            except OSError:
-                pass
+            readiness, connections = self._readiness()
         elif self.process and not self.last_error:
             self.last_error = f"cloudflared encerrou com código {self.process.returncode}."
-        return {"running": running, "connected": connected, "pid": self.process.pid if running and self.process else None, "last_error": self.last_error}
+        return {
+            "running": running, "connected": readiness == "ready",
+            "readiness": readiness, "ready_connections": connections,
+            "pid": self.process.pid if running and self.process else None, "last_error": self.last_error,
+        }
+
+    def _readiness(self) -> tuple[str, int | None]:
+        connection = HTTPConnection("127.0.0.1", self.metrics_port, timeout=0.2)
+        try:
+            connection.request("GET", "/ready")
+            response = connection.getresponse()
+            if response.status not in {200, 503}:
+                return "unexpected_response", None
+            readiness = "ready" if response.status == 200 else "no_connections"
+            try:
+                data = json.loads(response.read(1024))
+            except (ValueError, OSError, HTTPException):
+                return readiness, None
+            count = data.get("readyConnections") if isinstance(data, dict) else None
+            return readiness, count if type(count) is int and count >= 0 else None
+        except (OSError, HTTPException):
+            return "probe_unavailable", None
+        finally:
+            connection.close()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 import hashlib
+import logging
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,8 @@ import socket
 import ssl
 import subprocess
 import threading
-from typing import Any
+import time
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from ..mcp.credentials import CredentialError, KeePassCredentialResolver
@@ -18,6 +20,7 @@ from ..rpc import RpcError, call
 from ..state_layout import cloudflare_tunnel_state_path, gateway_tls_path
 from .client import CloudflareClient, gateway_ingress, validated_ingress
 from .configuration import TunnelConfiguration, TunnelDefinition, validate_origin
+from .connector_recovery import ConnectorRecovery
 from .exception import TunnelError
 from .installer import (
     CloudflaredInstaller, is_managed_cloudflared_path, managed_cloudflared_connector_in_use,
@@ -26,6 +29,11 @@ from .installer import (
 from .operations import TunnelOperations
 from .process import TunnelProcess
 from .recovery import PublicationRecovery
+
+
+CONNECTOR_HEALTH_INTERVAL = 1.0
+GATEWAY_RECOVERY_GRACE = 70.0
+logger = logging.getLogger(__name__)
 
 
 def active_binary_revision(settings: dict[str, Any], executable: str) -> str:
@@ -59,8 +67,9 @@ class TunnelService:
     """Fornece RPC mesmo sem configuração e inicia filhos somente após ativação.
 
     O Supervisor conclui a contenção do processo e fornece a origem HTTPS do
-    Gateway antes de ``activate``. Uma morte inesperada do conector termina o
-    wrapper com falha; a recuperação pertence ao Supervisor, sem outro watchdog.
+    Gateway antes de ``activate``. A perda sustentada da conexão é tratada
+    localmente. O Supervisor recupera o serviço se um conector em operação
+    encerrar fora de um ciclo de recuperação.
     O histórico fica em ``state/``. Um histórico legado em ``configs/`` lança
     ``legacy_operation_state`` até o setup migrá-lo com o daemon parado.
     """
@@ -76,9 +85,14 @@ class TunnelService:
         self.operations = TunnelOperations(self.root, cloudflare_tunnel_state_path(self.root))
         self.stopped, self.failed = threading.Event(), threading.Event()
         self.closing = threading.Event()
+        self.reconcile_lock = threading.Lock()
         self.state_lock, self.start_lock = threading.RLock(), threading.Lock()
         self.process: TunnelProcess | None = None
-        self.running_identity: tuple[str, str, str] | None = None
+        self.running_identity: tuple[str, ...] | None = None
+        self.token_identity: tuple[str, ...] | None = None
+        self.ready_process: TunnelProcess | None = None
+        self.recovering = False
+        self.recovery = ConnectorRecovery(grace_seconds=GATEWAY_RECOVERY_GRACE)
         self.origin: dict[str, str] | None = None
         self.last_error: str | None = None
         self.error_code: str | None = None
@@ -172,108 +186,166 @@ class TunnelService:
 
     def status(self) -> dict[str, Any]:
         """Distingue processo local, conexão Cloudflare e origem provisionada."""
+        with self.state_lock:
+            process, running_identity = self.process, self.running_identity
+            last_error, error_code, activated = self.last_error, self.error_code, self.activated
+            recovery = self.recovery.status(time.monotonic())
         try:
             settings = self.configuration.settings()
         except TunnelError as error:
             return {"configured": False, "provisioned": False, "running": False, "connected": False, "ingress_ready": False,
-                    "error_code": error.code, "last_error": str(error), "activated": self.activated}
+                    "error_code": error.code, "last_error": str(error), "activated": activated, "recovery": recovery}
         executable = str(settings.get("cloudflared_executable", "cloudflared"))
         resolved = runtime_cloudflared_path(executable, root=self.root)
-        with self.state_lock:
-            process = self.process
-            last_error, error_code = self.last_error, self.error_code
-        state = process.status() if process is not None else {"running": False, "connected": False, "pid": None, "last_error": last_error}
-        runtime_matches = not state["running"] or self.running_identity == self._identity(settings)
+        state = process.status() if process is not None else {"running": False, "connected": False, "pid": None,
+                                                               "last_error": None, "readiness": "stopped", "ready_connections": None}
+        runtime_matches = not state["running"] or running_identity == self._identity(settings)
         return {"configured": TunnelConfiguration.is_configured(settings), "provisioned": TunnelConfiguration.is_configured(settings) and bool(settings.get("tunnel_id")), "hostname": settings.get("hostname"),
                 "tunnel_id": settings.get("tunnel_id"), "cloudflared_executable": executable,
                 "cloudflared_available": bool(resolved), "cloudflared_resolved": resolved,
                 "cloudflared_running_executable": process.executable if process is not None and state["running"] else "",
                 "gateway_url": settings.get("gateway_url"), "ca_file": settings.get("ca_file"),
-                "ingress_ready": self._ingress_ready(settings) and runtime_matches, "activated": self.activated,
+                "ingress_ready": self._ingress_ready(settings) and runtime_matches, "activated": activated,
                 "managed_version": settings.get("managed_version"), "previous_executable": settings.get("previous_executable"),
                 "publication_scope": settings.get("publication_scope", "gateway"),
-                "error_code": error_code, **state}
+                **state, "error_code": error_code, "last_error": last_error or state["last_error"], "recovery": recovery}
 
     @staticmethod
-    def _identity(settings: dict[str, Any]) -> tuple[str, str, str]:
-        return tuple(str(settings.get(key, "")) for key in ("account_id", "tunnel_id", "cloudflared_executable"))
+    def _identity(settings: dict[str, Any]) -> tuple[str, ...]:
+        fields = ("account_id", "zone_id", "tunnel_id", "hostname", "cloudflared_executable",
+                  "catalog_zone_alias", "publication_scope", "credential_profile", "credential_entry_path", "credential_field",
+                  "dns_credential_profile", "dns_credential_entry_path", "gateway_url", "ca_file",
+                  "provisioned_gateway_url", "provisioned_ca_file")
+        return tuple(str(settings.get(key, "")) for key in fields)
 
-    def _start_connector(self) -> dict[str, Any]:
-        with self.start_lock:
-            settings = self.configuration.settings()
-            if TunnelConfiguration.is_configured(settings) and self.origin and any(settings.get(key) != value for key, value in self.origin.items()):
-                settings = self.configuration.configure(self.origin, validate_credentials=False)
-            if self.closing.is_set() or not self.activated or not TunnelConfiguration.is_configured(settings):
-                return self.status()
-            ingress_ready = self._ingress_ready(settings)
-            if ingress_ready:
-                validate_origin(settings["gateway_url"], settings["ca_file"])
-            elif not self._has_migrated_ca(settings):
-                return self.status()
-            with self.state_lock:
-                if self.process is not None and self.process.process is not None and self.process.process.poll() is None and self.running_identity == self._identity(settings):
-                    return self.status()
-            executable = runtime_cloudflared_path(settings["cloudflared_executable"], root=self.root)
-            if not executable:
-                raise TunnelError("executable_missing", "Selecione um executável cloudflared disponível fora de configs.")
-            if ingress_ready:
+    def _token_binding(self, settings: dict[str, Any], executable: str) -> tuple[str, ...]:
+        binding = (*self._identity(settings), executable)
+        if settings.get("catalog_zone_alias"):
+            from .management.catalog import CloudflareManagementCatalog
+
+            state = CloudflareManagementCatalog(self.root).read()
+            zone, account = CloudflareManagementCatalog.bound_zone(state, settings)
+            binding += tuple(str(account.get(key, "")) for key in ("credential_profile", "credential_entry_path"))
+            binding += tuple(str(zone.get(key, "")) for key in ("account", "domain", "credential_profile", "credential_entry_path"))
+        return binding
+
+    def _stopping(self) -> bool:
+        return self.closing.is_set() or self.stopped.is_set()
+
+    def _start_connector(self, *, automatic: bool = False, replace: TunnelProcess | None = None) -> None:
+        with self.state_lock:
+            origin, previous = self.origin, self.process
+        if self._stopping() or origin is None:
+            return
+        settings = self.configuration.settings()
+        if not TunnelConfiguration.is_configured(settings):
+            return
+        if any(settings.get(key) != value for key, value in origin.items()):
+            settings = self.configuration.configure(origin, validate_credentials=False)
+        ingress_ready = self._ingress_ready(settings)
+        if ingress_ready:
+            validate_origin(settings["gateway_url"], settings["ca_file"])
+        elif not self._has_migrated_ca(settings):
+            return
+        identity = self._identity(settings)
+        if (previous is not None and previous is not replace and previous.process is not None
+                and previous.process.poll() is None and self.running_identity == identity):
+            return
+        executable = runtime_cloudflared_path(str(settings.get("cloudflared_executable") or "cloudflared"), root=self.root)
+        if not executable:
+            raise TunnelError("executable_missing", "Selecione um executável cloudflared disponível fora de configs.")
+        binding = self._token_binding(settings, executable) if ingress_ready else None
+        if ingress_ready:
+            token = self._take_runtime_token(replace, binding)
+            if token is None:
                 token = self._client(settings).tunnel_token(settings["account_id"], settings["tunnel_id"])
-            else:
-                token = self._verified_migrated_route_token(settings)
-                if not token:
-                    return self.status()
-            if self.closing.is_set():
-                return self.status()
-            with managed_cloudflared_removal_lock(self.root, timeout=5):
-                current = str(self.configuration.settings().get("cloudflared_executable") or "cloudflared")
-                if runtime_cloudflared_path(current, root=self.root) != executable:
-                    raise TunnelError("executable_missing", "A seleção do cloudflared mudou durante a partida do conector.")
-                with self.state_lock:
-                    previous, self.process = self.process, None
-                if previous is not None:
-                    previous.stop()
-                process = TunnelProcess(executable, token)
-                try:
-                    process.start()
-                except Exception:
-                    process.stop()
-                    raise
-                with self.state_lock:
-                    if self.closing.is_set():
-                        process.stop()
-                    else:
-                        self.process = process
-                        self.running_identity = self._identity(settings)
-                        self.last_error, self.error_code = None, None
-            return self.status()
+        else:
+            token = self._verified_migrated_route_token(settings)
+            if not token:
+                self._record_recovery_failure("migrated_route_unconfirmed", "A rota migrada ainda não foi confirmada.", time.monotonic())
+                return
+        if self._stopping():
+            return
+        with self.start_lock, managed_cloudflared_removal_lock(self.root, timeout=5):
+            current = self.configuration.settings()
+            if runtime_cloudflared_path(str(current.get("cloudflared_executable") or "cloudflared"), root=self.root) != executable:
+                raise TunnelError("executable_missing", "A seleção do cloudflared mudou durante a partida do conector.")
+            if (self.origin != origin or self._identity(current) != identity
+                    or binding is not None and self._token_binding(current, executable) != binding):
+                raise TunnelError("connector_configuration_changed", "A configuração mudou durante a partida do conector.")
+            if self._stopping():
+                return
+            if replace is not None and replace.status()["connected"]:
+                return
+            self._replace_process(previous, executable, token, identity, binding, automatic)
+
+    def _take_runtime_token(self, previous: TunnelProcess | None, binding: tuple[str, ...] | None) -> str | None:
+        """Reutiliza uma vez o token do conector já confirmado na mesma publicação."""
+        with self.state_lock:
+            if previous is None or previous is not self.ready_process or binding != self.token_identity:
+                return None
+            self.ready_process = None
+            return previous.token
+
+    def _replace_process(self, previous: TunnelProcess | None, executable: str, token: str, identity: tuple[str, ...],
+                         binding: tuple[str, ...] | None, automatic: bool) -> None:
+        if previous is not None:
+            previous.stop()
+        with self.state_lock:
+            self.process = self.ready_process = None
+        if self._stopping():
+            return
+        process = TunnelProcess(executable, token)
+        try:
+            process.start()
+        except Exception:
+            process.stop()
+            raise
+        if self._stopping():
+            process.stop()
+            return
+        with self.state_lock:
+            if identity != self.running_identity:
+                self.recovery.reset()
+            self.process, self.running_identity, self.token_identity = process, identity, binding
+            self.recovering = automatic
+            self.recovery.started(time.monotonic())
+            self.last_error, self.error_code = None, None
 
     def _stop_connector(self) -> None:
         with self.start_lock:
             with self.state_lock:
                 process, self.process = self.process, None
+                self.ready_process = None
+                self.token_identity = None
             if process is not None:
                 process.stop()
 
     def _activate(self, params: dict[str, Any]) -> dict[str, Any]:
         gateway_url, ca_file = params.get("gateway_url"), params.get("ca_file")
         validate_origin(gateway_url, ca_file)
-        self.origin = {"gateway_url": gateway_url, "ca_file": ca_file}
-        self.activated = True
-        if self.operations.busy:
-            return self.status()
-        settings = self.configuration.settings()
-        if not TunnelConfiguration.is_configured(settings):
-            return self.status()
-        settings = self.configuration.configure(self.origin, validate_credentials=False)
-        if not (self._ingress_ready(settings) or self._has_migrated_ca(settings)):
-            return self.status()
+        with self.operations.lock:
+            if self._stopping():
+                return self.status()
+            with self.state_lock:
+                self.origin = {"gateway_url": gateway_url, "ca_file": ca_file}
+                self.activated = True
+            if self.operations.busy:
+                return self.status()
+            settings = self.configuration.settings()
+            if not TunnelConfiguration.is_configured(settings):
+                return self.status()
+            if any(settings.get(key) != value for key, value in self.origin.items()):
+                settings = self.configuration.configure(self.origin, validate_credentials=False)
+            if not (self._ingress_ready(settings) or self._has_migrated_ca(settings)):
+                return self.status()
 
-        def activate(progress):
-            progress("iniciando conector autorizado pelo Supervisor")
-            return self._start_with_recovery()
+            def activate(progress):
+                progress("iniciando conector autorizado pelo Supervisor")
+                return self._start_with_recovery()
 
-        if self.process is None or self.running_identity != self._identity(settings):
-            return self.operations.start("activate", activate)
+            if self.process is None or self.running_identity != self._identity(settings):
+                return self._operation("activate", activate)
         return self.status()
 
     def _configure(self, values: dict[str, Any], progress) -> dict[str, Any]:
@@ -475,16 +547,35 @@ class TunnelService:
             progress("removendo as versões gerenciadas de cloudflared")
             return CloudflaredInstaller(self.configuration).uninstall(True)
 
-    def _start_with_recovery(self) -> dict[str, Any]:
+    def _record_recovery_failure(self, code: str, message: str, now: float) -> None:
+        with self.state_lock:
+            if self._stopping():
+                return
+            if self.error_code != code:
+                logger.warning("O conector do Gateway aguarda recuperação (%s).", code)
+            self.last_error, self.error_code = message, code
+            self.recovery.failed(now)
+
+    def _start_with_recovery(self, *, automatic: bool = False, replace: TunnelProcess | None = None) -> dict[str, Any]:
         try:
-            return self._start_connector()
+            self._start_connector(automatic=automatic, replace=replace)
         except TunnelError as error:
-            with self.state_lock:
-                self.last_error, self.error_code = str(error), error.code
-            if error.code not in {"executable_missing", "executable_busy"}:
-                self.failed.set()
-                self.stopped.set()
+            self._record_recovery_failure(error.code, str(error), time.monotonic())
             raise
+        except (OSError, subprocess.SubprocessError) as error:
+            failure = TunnelError("connector_restart_failed", "Não foi possível iniciar ou substituir o conector do Gateway.")
+            self._record_recovery_failure(failure.code, str(failure), time.monotonic())
+            raise failure from error
+        return self.status()
+
+    def _operation(self, name: str, action: Callable[[Callable[[str], None]], Any]) -> dict[str, Any]:
+        def perform(progress):
+            with self.reconcile_lock:
+                if self._stopping():
+                    raise TunnelError("service_stopping", "O serviço Tunnel está encerrando.")
+                return action(progress)
+
+        return self.operations.start(name, perform)
 
     def rpc(self, method: str, params: dict[str, Any]) -> Any:
         """Executa o contrato administrativo; mutações externas exigem confirm=true."""
@@ -498,7 +589,7 @@ class TunnelService:
         if action == "operations.status":
             return self.operations.status(str(params.get("operation_id", "")))
         if action == "inspect-publication":
-            return self.operations.start(action, self._inspect_publication)
+            return self._operation(action, self._inspect_publication)
         if action not in {"configure", "provision", "adopt-publication", "rollback-publication", "install-cloudflared", "update-cloudflared",
                           "update-active-cloudflared",
                           "rollback-cloudflared", "use-cloudflared", "uninstall-cloudflared"}:
@@ -507,37 +598,86 @@ class TunnelService:
             raise TunnelError("confirmation_required", "A operação administrativa exige confirm=true.")
         if action == "configure":
             values = {key: value for key, value in params.items() if key != "confirm"}
-            return self.operations.start(action, lambda progress: self._configure(values, progress))
+            return self._operation(action, lambda progress: self._configure(values, progress))
         if action == "provision":
-            return self.operations.start(action, self._provision)
+            return self._operation(action, self._provision)
         if action in {"adopt-publication", "rollback-publication"}:
-            return self.operations.start(action, lambda progress: self._recover_publication(params, progress, action == "rollback-publication"))
+            return self._operation(action, lambda progress: self._recover_publication(params, progress, action == "rollback-publication"))
         if action == "uninstall-cloudflared":
             if set(params) != {"confirm"}:
                 raise TunnelError("invalid_arguments", "A desinstalação usa somente a pasta gerenciada da instância.")
-            return self.operations.start(action, self._uninstall)
+            return self._operation(action, self._uninstall)
         if action == "update-active-cloudflared":
             revision = params.get("binary_revision")
             if set(params) != {"confirm", "binary_revision"} or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
                 raise TunnelError("invalid_arguments", "Informe a revisão da seleção do cloudflared.")
-            return self.operations.start(action, lambda progress: self._update_active_binary(revision, progress))
-        return self.operations.start(action, lambda progress: self._install(params, progress, action == "rollback-cloudflared", action == "use-cloudflared"))
+            return self._operation(action, lambda progress: self._update_active_binary(revision, progress))
+        return self._operation(action, lambda progress: self._install(params, progress, action == "rollback-cloudflared", action == "use-cloudflared"))
+
+    def _monitor_once(self, now: float) -> None:
+        if self._stopping() or not self.activated or not self.reconcile_lock.acquire(blocking=False):
+            return
+        try:
+            if self.operations.busy:
+                return
+            attempt, replace = self._recovery_candidate(now)
+            if attempt:
+                try:
+                    self._start_with_recovery(automatic=True, replace=replace)
+                except TunnelError:
+                    pass
+        finally:
+            self.reconcile_lock.release()
+
+    def _recovery_candidate(self, now: float) -> tuple[bool, TunnelProcess | None]:
+        with self.state_lock:
+            process = self.process
+            if process is None:
+                return self.recovery.due(now), None
+        observed = process.status()
+        with self.state_lock:
+            if self._stopping() or self.process is not process:
+                return False, None
+            if not observed["running"]:
+                message = "O conector cloudflared encerrou inesperadamente."
+                if self.recovering:
+                    self.process = self.ready_process = None
+                    self.token_identity = None
+                    self._record_recovery_failure("connector_exited", message, now)
+                else:
+                    self.last_error, self.error_code = message, "connector_exited"
+                    logger.warning(message)
+                    self.failed.set()
+                    self.stopped.set()
+                return False, None
+            connected = observed["connected"] is True
+            if connected:
+                if self.recovering:
+                    logger.info("Conexão Cloudflare do Gateway confirmada após a retomada do conector.")
+                elif self.ready_process is process and self.recovery.unready_since is not None:
+                    logger.info("O cloudflared restabeleceu a conexão do Gateway.")
+                self.ready_process = process
+                self.recovering = False
+                self.last_error, self.error_code = None, None
+            elif self.recovery.unready_since is None:
+                logger.info("O conector do Gateway perdeu a conexão com a Cloudflare e está tentando reconectar.")
+            replace = self.recovery.observe(connected, now)
+        if replace:
+            logger.warning("O conector do Gateway continua sem conexão com a Cloudflare. Iniciando a recuperação.")
+        return replace, process if replace else None
 
     def _monitor(self) -> None:
         parent = os.environ.get("ONMYOJI_SUPERVISOR_PID", "")
-        expected_parent = int(parent) if parent.isdecimal() else None
-        while not self.closing.wait(0.1):
-            if os.name != "nt" and expected_parent is not None and os.getppid() != expected_parent:
+        if os.name != "nt" and parent.isdecimal():
+            threading.Thread(target=self._watch_parent, args=(int(parent),), daemon=True, name="onmyoji-tunnel-parent").start()
+        while not self.stopped.wait(CONNECTOR_HEALTH_INTERVAL):
+            self._monitor_once(time.monotonic())
+
+    def _watch_parent(self, expected_parent: int) -> None:
+        while not self.stopped.wait(0.1):
+            if os.getppid() != expected_parent:
                 self.stopped.set()
                 return
-            with self.state_lock:
-                process = self.process
-                if process is not None and process.process is not None and process.process.poll() is not None:
-                    self.last_error = "O conector cloudflared encerrou inesperadamente."
-                    self.error_code = "connector_exited"
-                    self.failed.set()
-                    self.stopped.set()
-                    return
 
     def close(self) -> None:
         """Encerra o conector e marca operações pendentes sem repetir suas escritas."""

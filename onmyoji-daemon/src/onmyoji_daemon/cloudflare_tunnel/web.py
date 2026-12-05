@@ -614,7 +614,11 @@ class CloudflareWebSetup:
                 if self._service("gateway").get("state") == "running":
                     live = self._call("gateway.status")
                     if isinstance(live, dict):
-                        gateway = {"ready": live.get("ready") is True, "http_url": _url(live.get("http_url")), "public_origin": _url(live.get("public_origin"))}
+                        gateway = {
+                            "ready": live.get("ready") is True, "http_url": _url(live.get("http_url")),
+                            "public_origin": _url(live.get("public_origin")),
+                            "publication_health": live.get("publication_health") if isinstance(live.get("publication_health"), dict) else {},
+                        }
         except (TunnelError, RpcError):
             pass
         directory = self._install_directory()

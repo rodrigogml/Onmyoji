@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import threading
 from pathlib import Path
 
@@ -18,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token", required=True)
     parser.add_argument("--http-port", type=int)
     args = parser.parse_args(argv)
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger(__package__).setLevel(logging.INFO)
     gateway = PublicGateway(args.onmyoji_root, args.data_dir, args.token, args.http_port)
     stopped = threading.Event()
     def handler(method, params):
