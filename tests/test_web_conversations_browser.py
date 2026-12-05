@@ -264,15 +264,19 @@ DRAWER_CHECK = r"""
 
     await command('Emulation.setTouchEmulationEnabled', {enabled: true});
     const edgePoint = await evaluate(`(() => {
-        const rect = ${edge}.getBoundingClientRect();
-        const x = rect.left + rect.width / 2;
+        const hitArea = ${edge};
+        const rect = hitArea.getBoundingClientRect();
+        const style = getComputedStyle(hitArea);
+        const x = 3;
         const y = rect.top + rect.height / 2;
-        if (${edge}.getAttribute('aria-hidden') !== 'true' || Math.abs(rect.left - 24) > 1
+        if (hitArea.getAttribute('aria-hidden') !== 'true' || Math.abs(rect.left) > 1 || Math.abs(rect.width - 40) > 1
             || rect.height <= 0 || rect.height >= innerHeight / 2 || Math.abs(y - innerHeight / 2) > 20
-            || !${edge}.contains(document.elementFromPoint(x, y))) return null;
+            || style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none'
+            || ['::before', '::after'].some(pseudo => getComputedStyle(hitArea, pseudo).content !== 'none')
+            || ![x, rect.right - 4].every(touchX => hitArea.contains(document.elementFromPoint(touchX, y)))) return null;
         return {x, y, outsideX: rect.right + 15};
     })()`);
-    if (!edgePoint) throw Error('A faixa móvel deve ser estreita, central e recuada da borda esquerda.');
+    if (!edgePoint) throw Error('A área invisível do gesto deve ocupar os primeiros 40 px da borda esquerda, no centro da altura.');
     const touch = (type, point) => command('Input.dispatchTouchEvent', {type, touchPoints: point ? [{...point, id: 1}] : []});
     const point = (delta = 0, outside = false) => ({x: (outside ? edgePoint.outsideX : edgePoint.x) + delta, y: edgePoint.y});
     const closed = `${drawer}.inert && ${drawer}.getAttribute('aria-hidden') === 'true'

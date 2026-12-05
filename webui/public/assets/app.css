@@ -1190,23 +1190,15 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
     .app-shell[data-settings-ready]:not([data-settings-open]) .settings-edge {
         position: fixed;
         top: 50%;
-        left: max(1.5rem, calc(env(safe-area-inset-left, 0px) + 0.5rem));
+        left: 0;
         z-index: 6;
-        display: grid;
-        place-items: center;
-        width: 1.5rem;
+        display: block;
+        width: 2.5rem;
         height: min(8rem, 28dvh);
         transform: translateY(-50%);
+        background: transparent;
         touch-action: pan-y pinch-zoom;
         user-select: none;
-    }
-
-    .settings-edge::before {
-        width: 0.2rem;
-        height: 1.7rem;
-        border-radius: 1rem;
-        background: var(--border-strong);
-        content: '';
     }
 
     .app-shell[data-settings-ready][data-settings-preview]:not([data-settings-open]) .sidebar {
