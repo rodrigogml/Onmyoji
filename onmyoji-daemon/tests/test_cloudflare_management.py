@@ -10,6 +10,7 @@ import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.client import CloudflareHTTPError
 from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
+from onmyoji_daemon.cloudflare_tunnel.installer import managed_cloudflared_removal_lock
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog, cloudflare_keepass_entry_path
 from onmyoji_daemon.cloudflare_tunnel.management.remote import ManagementCloudflareClient
 from onmyoji_daemon.cloudflare_tunnel.management.service import CloudflareManagementService
@@ -873,7 +874,7 @@ def test_supervisor_starts_management_with_private_activation_and_no_gateway(tmp
         supervisor.rpc.close()
 
 
-def test_connectors_start_after_activation_keep_independent_state_and_mark_binary_change(configured, monkeypatch):
+def test_connectors_start_after_activation_keep_independent_state_and_mark_binary_change(configured, monkeypatch, tmp_path):
     service, remote = configured
     processes = []
 
@@ -892,7 +893,8 @@ def test_connectors_start_after_activation_keep_independent_state_and_mark_binar
         def status(self):
             return {"running": self.running, "connected": self.running}
 
-    binary = ["first-cloudflared"]
+    first, second = str(tmp_path / "first-cloudflared"), str(tmp_path / "second-cloudflared")
+    binary = [first]
     for module in ("service", "connectors"):
         monkeypatch.setattr(f"onmyoji_daemon.cloudflare_tunnel.management.{module}.executable_status",
                             lambda _catalog: {"cloudflared_executable": "cloudflared", "cloudflared_resolved": binary[0],
@@ -904,12 +906,21 @@ def test_connectors_start_after_activation_keep_independent_state_and_mark_binar
     assert processes == [] and len(remote.tunnels) == 2
     rpc(service, "activate", administrative_ports=[39390])
     wait_until(lambda: len(processes) == 2 and all(item["connected"] for item in service.status()["tunnels"]))
-    binary[0] = "second-cloudflared"
-    wait_until(lambda: all(item["restart_pending"] and item["executable"] == "first-cloudflared" for item in service.status()["tunnels"]))
+    binary[0] = second
+    wait_until(lambda: all(item["restart_pending"] and item["executable"] == first for item in service.status()["tunnels"]))
     operation(service, "restart-connector", tunnel="painel", confirm=True)
     wait_until(lambda: len(processes) == 3 and service.connectors.status("painel")["connected"])
-    assert service.connectors.status("outro")["executable"] == "first-cloudflared"
-    assert service.connectors.status("painel")["executable"] == "second-cloudflared"
+    assert service.connectors.status("outro")["executable"] == first
+    assert service.connectors.status("painel")["executable"] == second
+
+    with managed_cloudflared_removal_lock(tmp_path):
+        assert rpc(service, "release-executable", executable=first, confirm=True) == {"released": True}
+        assert not service.connectors.status("outro")["running"]
+        assert service.connectors.status("painel")["running"]
+        assert service.catalog.read()["tunnels"]["outro"]["enabled"]
+    wait_until(lambda: service.connectors.status("outro")["connected"])
+    assert service.connectors.status("outro")["executable"] == second
+
     operation(service, "stop-connector", tunnel="outro", confirm=True)
     assert not service.connectors.status("outro")["running"] and service.connectors.status("painel")["running"]
     assert not service.catalog.read()["tunnels"]["outro"]["enabled"]

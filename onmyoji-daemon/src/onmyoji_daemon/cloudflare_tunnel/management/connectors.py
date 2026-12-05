@@ -1,16 +1,16 @@
 """Processos cloudflared externos supervisionados individualmente."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any
 
 from ...mcp.credentials import KeePassCredentialResolver
 from ..exception import TunnelError
-from ..installer import is_managed_cloudflared_path, managed_cloudflared_removal_lock, runtime_cloudflared_path
+from ..installer import managed_cloudflared_removal_lock, runtime_cloudflared_path
 from ..process import TunnelProcess
 from .catalog import CloudflareManagementCatalog
 from .remote import credential_client
@@ -61,6 +61,18 @@ class Connectors:
             if item and item.process is not None:
                 item.process.stop()
             self.workers.pop(tunnel, None)
+
+    def release_executable(self, executable: Path) -> None:
+        """Libera um executável em troca sem alterar as definições do catálogo.
+
+        O chamador mantém o lock do executável até terminar a alteração. A
+        reconciliação retoma os conectores habilitados após a liberação.
+        """
+        with self.lock:
+            for tunnel, item in list(self.workers.items()):
+                if item.executable and Path(item.executable) == executable:
+                    self.stop(tunnel)
+        self.wake.set()
 
     def set_registered_ready(self, tunnel: str, identifier: str = "") -> None:
         with self.lock:
@@ -178,10 +190,8 @@ class Connectors:
                         or entry.get("destination_type") and self.registered_ready.get(key) != entry["tunnel_id"]):
                     return
                 self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
-                managed = is_managed_cloudflared_path(self.catalog.root, executable)
-                guard = managed_cloudflared_removal_lock(self.catalog.root) if managed else nullcontext()
-                with guard:
-                    if managed and executable_status(self.catalog)["cloudflared_resolved"] != executable:
+                with managed_cloudflared_removal_lock(self.catalog.root):
+                    if executable_status(self.catalog)["cloudflared_resolved"] != executable:
                         raise TunnelError("executable_changed", "A seleção do cloudflared mudou durante a partida do conector.")
                     process = TunnelProcess(executable, token)
                     process.start()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import hmac
 from itertools import islice
@@ -36,6 +37,7 @@ from .management.catalog import (
 )
 from .management.remote import ManagementCloudflareClient, zone_api_token
 from .recovery import publication_backup_files
+from .service import active_binary_revision, release_catalog_executable, require_active_binary_revision
 from .web_miniapps import miniapps_bind, miniapps_status
 
 
@@ -75,6 +77,7 @@ ACTIONS = {
     "inspect_binary": ("path", "version", "online"),
     "use_binary": ("path", "version", "confirm"),
     "install_binary": ("path", "version", "confirm"),
+    "update_binary": ("binary_revision", "confirm"),
     "uninstall_binary": ("confirm",),
     "configure": (*CONFIG_FIELDS, "revision", "confirm"),
     "diagnose": (),
@@ -602,6 +605,7 @@ class CloudflareWebSetup:
             "managed_uninstall_blocked": tunnel.get("running") is True and
             is_managed_cloudflared_path(self.root, str(tunnel.get("cloudflared_running_executable") or binary)),
             "active_binary": binary, "active_binary_version": active_version or "",
+            "active_binary_revision": active_binary_revision(settings, binary) if issue is None else "",
             "active_binary_source": binary_source, "active_binary_available": bool(binary), "previous_binary_available": bool(previous_path),
             "binary_candidates": candidates, "binary_candidate_errors": candidate_errors,
             "tunnel": _public_tunnel(tunnel), "state": _text(service.get("state"), 30), "enabled": service.get("enabled") is True,
@@ -801,6 +805,66 @@ class CloudflareWebSetup:
             if service.get("state") != "running":
                 raise TunnelError("executable_status_unavailable", "Aguarde o serviço Cloudflare estabilizar antes de desinstalar.")
         return self._started_operation("uninstall-cloudflared", {"confirm": True})
+
+    def _update_service_status(self) -> dict[str, Any] | None:
+        try:
+            return self._service("cloudflare-tunnel")
+        except TunnelError as error:
+            if error.code != "daemon_unavailable" or not isinstance(error.__cause__, FileNotFoundError):
+                raise
+            return None
+
+    def _require_stopped_active_binary(self, revision: str, service: dict[str, Any] | None) -> str:
+        if service is not None and (service.get("state") not in {"stopped", "failed"} or service.get("pid")):
+            raise TunnelError("executable_status_unavailable", "Aguarde o serviço Cloudflare estabilizar antes de atualizar.")
+        settings = self.configuration.settings()
+        if service is None:
+            executable = _active_binary(settings, self.root)
+        else:
+            inventory = self._call("cloudflare-tunnel.executable-inventory")
+            executable = inventory.get("resolved") if isinstance(inventory, dict) else None
+            if not isinstance(executable, str) or (executable and not Path(executable).is_absolute()):
+                raise TunnelError("executable_status_unavailable", "O Daemon não confirmou o executável ativo.")
+            if executable:
+                executable = str(ensure_cloudflared_outside_configs(self.root, executable))
+        return require_active_binary_revision(settings, executable, revision)
+
+    def _update_binary(self, revision: str) -> dict[str, Any]:
+        """Atualiza apenas a seleção confirmada, sem iniciar serviços que estão parados."""
+        with initial_installation_lock(self.root):
+            service = self._update_service_status()
+            if service is not None and service.get("state") == "running":
+                return self._started_operation("update-active-cloudflared", {"confirm": True, "binary_revision": revision})
+
+            executable = self._require_stopped_active_binary(revision, service)
+            installer = CloudflaredInstaller(self.configuration)
+
+            def release(payload: dict[str, Any]) -> Any:
+                return self._call("cloudflare-management.release-executable", payload, timeout=45)
+
+            if is_managed_cloudflared_path(self.root, executable):
+                with managed_cloudflared_removal_lock(self.root):
+                    service = self._update_service_status()
+                    self._require_stopped_active_binary(revision, service)
+                    result = installer.install(True, adopt=True)
+                    if result.get("status") == "already_current" or Path(result["executable"]) == Path(executable):
+                        return {**result, "status": "already_current"}
+                    if service is not None:
+                        try:
+                            release_catalog_executable(executable, release)
+                        except TunnelError as error:
+                            raise TunnelError("connector_restart_failed", "O cloudflared foi atualizado, mas os conectores do catálogo não reiniciaram.") from error
+                    return {**result, "status": "updated"}
+
+            with ExitStack() as replacement:
+                def before_replace() -> None:
+                    replacement.enter_context(managed_cloudflared_removal_lock(self.root))
+                    current_service = self._update_service_status()
+                    self._require_stopped_active_binary(revision, current_service)
+                    if current_service is not None:
+                        release_catalog_executable(executable, release)
+
+                return installer.update_external(True, executable, before_replace=before_replace)
 
     def _management_operation(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Preserva as falhas do serviço e reconhece respostas de Supervisores anteriores."""
@@ -1326,6 +1390,11 @@ class CloudflareWebSetup:
             return self._binary_operation("install-cloudflared", arguments)
         if action == "uninstall_binary":
             return self._uninstall_binary()
+        if action == "update_binary":
+            revision = _field(payload, "binary_revision", 64)
+            if not re.fullmatch(r"[a-f0-9]{64}", revision):
+                raise TunnelError("invalid_arguments", "Informe a revisão da seleção do cloudflared.")
+            return self._update_binary(revision)
         if action == "rollback_binary":
             previous = self.configuration.settings().get("previous_executable")
             if not isinstance(previous, str) or not previous:

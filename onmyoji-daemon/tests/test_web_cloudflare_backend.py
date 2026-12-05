@@ -987,6 +987,79 @@ def test_uninstall_managed_binary_keeps_stopped_service_stopped(tmp_path, monkey
         assert not managed.exists()
 
 
+@pytest.mark.parametrize("selection_changed", [False, True])
+def test_update_with_tunnel_stopped_resolves_supervisor_selection_without_starting_it(tmp_path, monkeypatch, selection_changed):
+    setup = web.CloudflareWebSetup(tmp_path)
+    name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"
+    daemon_path = tmp_path / "daemon-path" / name
+    web_path = tmp_path / "web-path" / name
+    managed = setup._install_directory() / "versions" / "2026.11.2" / name
+    _executable(daemon_path, b"daemon selection")
+    _executable(web_path, b"web installation")
+    _executable(managed, b"managed installation")
+    monkeypatch.setattr(web, "_active_binary", lambda settings, root: str(web_path))
+    runtime = {"resolved": str(daemon_path), "paths": [str(daemon_path)]}
+    released = []
+
+    def call(method, payload=None, **kwargs):
+        if method == "ping":
+            return {"state": "running"}
+        if method == "status":
+            return {"state": "stopped", "pid": None}
+        if method == "cloudflare-tunnel.executable-inventory":
+            return runtime
+        if method == "cloudflare-management.release-executable":
+            released.append(payload)
+            return {"released": True}
+        pytest.fail(f"unexpected RPC while updating a stopped service's executable: {method}")
+
+    def update(installer, confirm, executable, *, before_replace):
+        assert confirm and executable == str(daemon_path)
+        if selection_changed:
+            runtime["resolved"] = str(web_path)
+        before_replace()
+        daemon_path.write_bytes(b"updated daemon selection")
+        return {"status": "updated", "executable": executable, "version": "2026.12.1"}
+
+    monkeypatch.setattr(setup, "_call", call)
+    monkeypatch.setattr(web.CloudflaredInstaller, "update_external", update)
+    status = setup.perform("status", {})
+    assert status["active_binary"] == str(daemon_path) and status["managed_installed"]
+    payload = {"confirm": True, "binary_revision": status["active_binary_revision"]}
+
+    if selection_changed:
+        with pytest.raises(web.TunnelError) as error:
+            setup.perform("update_binary", payload)
+        assert error.value.code == "stale_binary_selection"
+        assert not released and daemon_path.read_bytes() == b"daemon selection"
+    else:
+        assert setup.perform("update_binary", payload)["status"] == "updated"
+        assert released == [{"confirm": True, "executable": str(daemon_path)}]
+        assert daemon_path.read_bytes() == b"updated daemon selection"
+    assert web_path.read_bytes() == b"web installation"
+    assert managed.read_bytes() == b"managed installation"
+
+
+def test_update_requires_confirmation_and_delegates_without_a_client_path(tmp_path, monkeypatch):
+    setup = web.CloudflareWebSetup(tmp_path)
+    payload = {"confirm": True, "binary_revision": "a" * 64}
+    for bad_payload, code in [({"binary_revision": "a" * 64}, "confirmation_required"),
+                              ({**payload, "path": str(tmp_path / "other")}, "invalid_arguments"),
+                              ({**payload, "binary_revision": "wrong"}, "invalid_arguments")]:
+        with pytest.raises(web.TunnelError) as error:
+            setup.perform("update_binary", bad_payload)
+        assert error.value.code == code
+
+    monkeypatch.setattr(setup, "_update_service_status", lambda: {"state": "running"})
+
+    def start(action, params):
+        assert action == "update-active-cloudflared" and params == payload
+        return {"state": "queued"}
+
+    monkeypatch.setattr(setup, "_started_operation", start)
+    assert setup.perform("update_binary", payload) == {"state": "queued"}
+
+
 def test_binary_inventory_combines_daemon_paths_and_managed_versions(tmp_path, monkeypatch):
     setup = web.CloudflareWebSetup(tmp_path)
     name = "cloudflared.exe" if web.os.name == "nt" else "cloudflared"

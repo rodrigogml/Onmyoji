@@ -80,6 +80,7 @@ if action == 'status':
               'account_entry_path_template': account_entry_path, 'zone_entry_path_template': zone_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
               'active_binary_available': binary_available, 'active_binary_source': 'managed', 'management': management,
+              'active_binary_revision': 'b' * 64 if binary_available else '',
               'managed_installed': binary_available, 'managed_uninstall_blocked': binary_available,
               'tunnel': {'cloudflared_available': binary_available, 'running': binary_available, 'connected': binary_available},
               'daemon_running': True}
@@ -160,10 +161,10 @@ elif action == 'inspect_binary':
 elif action == 'use_binary':
     assert data['confirm'] is True and data['path'] == paths['2026.9.1']
     result = {'operation_id': 'b' * 32, 'state': 'queued', 'progress': 'Selecionando a versão anterior'}
-elif action == 'install_binary':
-    assert data['confirm'] is True
+elif action == 'update_binary':
+    assert data == {'confirm': True, 'binary_revision': 'b' * 64}
     time.sleep(1)
-    result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Instalação em andamento'}
+    result = {'operation_id': 'c' * 32, 'state': 'queued', 'progress': 'Atualização em andamento'}
 elif action in {'test_zone_credentials', 'save_zone'}:
     assert data['revision'] == revision
     key = 'zona-exemplo-test'
@@ -392,15 +393,15 @@ elif action in {'validate_account_keepass', 'test_account_credentials', 'save_ac
 elif action == 'operation_status':
     identifier = data['operation_id']
     assert identifier in {'b' * 32, 'c' * 32}
-    failed_poll = directory / 'install-poll-failed'
+    failed_poll = directory / 'update-poll-failed'
     if identifier == 'c' * 32 and not failed_poll.exists():
         failed_poll.touch()
-        print(json.dumps({'ok': False, 'error': {'code': 'daemon_unavailable', 'message': 'Não foi possível consultar a instalação de teste.'}}))
+        print(json.dumps({'ok': False, 'error': {'code': 'daemon_unavailable', 'message': 'Não foi possível consultar a atualização de teste.'}}))
         raise SystemExit
-    install_polled = directory / 'install-polled'
-    if identifier == 'c' * 32 and not install_polled.exists():
-        install_polled.touch()
-        result = {'operation_id': identifier, 'state': 'running', 'progress': 'Validando a instalação de teste'}
+    update_polled = directory / 'update-polled'
+    if identifier == 'c' * 32 and not update_polled.exists():
+        update_polled.touch()
+        result = {'operation_id': identifier, 'state': 'running', 'progress': 'Validando a atualização de teste'}
     else:
         active = '2026.9.1' if identifier == 'b' * 32 else '2026.11.0'
         active_file.write_text(active, encoding='utf-8')
@@ -420,7 +421,7 @@ PORTAL_CHECK = r"""
         return '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].some(status => status.getClientRects().length'
             + ' && status.matches("[role=status]") && status.textContent.includes(' + JSON.stringify(text) + '))';
     };
-    const binaryRequests = new Map([['cloudflare:use_binary', 0], ['cloudflare:install_binary', 0]]);
+    const binaryRequests = new Map([['cloudflare:use_binary', 0], ['cloudflare:update_binary', 0], ['cloudflare:install_binary', 0]]);
     const accountSaves = [];
     const keepassRequests = [];
     const accountActions = [];
@@ -479,8 +480,8 @@ PORTAL_CHECK = r"""
         }
     });
     const binaryImpact = 'reinicia o conector da publicação integrada';
-    const confirmBinaryChange = async (form, dialog, action) => {
-        const trigger = JSON.stringify(form + ' button[data-cloudflare-binary-confirmation-open]');
+    const confirmBinaryChange = async (triggerSelector, dialog, action) => {
+        const trigger = JSON.stringify(triggerSelector);
         const impact = JSON.stringify(dialog + '[open] [data-cloudflare-binary-impacts]');
         const opened = JSON.stringify(dialog + '[open]');
         const cancel = JSON.stringify(dialog + ' button[data-portal-close-dialog]');
@@ -514,11 +515,13 @@ PORTAL_CHECK = r"""
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-run-executable-diagnostic')", 'A aba Executável não foi aberta.');
     if (!await evaluate(`(() => {
         const update = document.querySelector('#cloudflare-update-binary-trigger');
+        const diagnose = document.querySelector('#cloudflare-run-executable-diagnostic');
         const uninstall = document.querySelector('#cloudflare-uninstall-binary-trigger');
         return update?.textContent.trim() === 'Atualizar' && !update.disabled && uninstall?.disabled
+            && update.closest('#cloudflare-executable-current') && update.closest('.form-footer') === diagnose?.closest('.form-footer')
             && !document.querySelector('#cloudflare-install-binary-trigger');
     })()`)) {
-        throw new Error('A instalação gerenciada deve oferecer atualização e bloquear a desinstalação com o conector em uso.');
+        throw new Error('Atualizar deve ficar ao lado do diagnóstico, e a desinstalação deve ficar bloqueada com o conector em uso.');
     }
     if (!await evaluate("typeof testRefreshTunnelHealth === 'function'")) {
         throw new Error('A consulta periódica de saúde dos túneis não foi agendada.');
@@ -618,26 +621,28 @@ PORTAL_CHECK = r"""
         form.elements.path.value = [...form.elements.path.options].find(item => item.label.includes('Versão anterior')).value;
         form.elements.path.dispatchEvent(new Event('change', {bubbles: true}));
     })()`);
-    await confirmBinaryChange('#cloudflare-select-binary', '#cloudflare-use-binary-confirmation', 'cloudflare:use_binary');
+    await confirmBinaryChange('#cloudflare-select-binary-trigger', '#cloudflare-use-binary-confirmation', 'cloudflare:use_binary');
     await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.9.1')", 'A versão anterior não foi selecionada.');
     if (binaryRequests.get('cloudflare:use_binary') !== 1) throw new Error('Confirmar a seleção precisa enviar uma única alteração.');
-    await confirmBinaryChange('#cloudflare-install-binary', '#cloudflare-install-binary-confirmation', 'cloudflare:install_binary');
-    await waitFor(hasProgress('#cloudflare-executable-install [data-portal-form-loading]', 'Atualizando cloudflared'), 'A atualização não informou progresso no próprio cartão.');
-    await waitFor(hasNotification('error', 'Não foi possível consultar a instalação de teste.'), 'A falha de consulta não apareceu na notificação.');
+    await confirmBinaryChange('#cloudflare-update-binary-trigger', '#cloudflare-update-binary-confirmation', 'cloudflare:update_binary');
+    await waitFor(hasProgress('#cloudflare-executable-current [data-portal-form-loading]', 'Atualizando cloudflared'), 'A atualização não informou progresso no próprio cartão.');
+    await waitFor(hasNotification('error', 'Não foi possível consultar a atualização de teste.'), 'A falha de consulta não apareceu na notificação.');
     await evaluate("document.querySelector('#portal-notifications [data-portal-notification=error] .portal-notification-retry:not([hidden])').click()");
-    await waitFor(hasProgress('#cloudflare-executable-install [data-portal-operation-progress]', 'Validando a instalação de teste'), 'O cartão não recebeu o progresso confirmado pelo daemon.');
-    if (await evaluate(hasNotification('info', 'Validando a instalação de teste')) ||
+    await waitFor(hasProgress('#cloudflare-executable-current [data-portal-operation-progress]', 'Validando a atualização de teste'), 'O cartão não recebeu o progresso confirmado pelo daemon.');
+    if (await evaluate(hasNotification('info', 'Validando a atualização de teste')) ||
         !await evaluate("[...document.querySelectorAll('#cloudflare-executavel [data-portal-poll]')].every(element => element.getClientRects().length === 0)")) {
-        throw new Error('A instalação deve apresentar um único andamento e manter o polling silencioso.');
+        throw new Error('A atualização deve apresentar um único andamento e manter o polling silencioso.');
     }
-    await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.11.0')", 'A instalação não atualizou a versão em uso.');
-    await waitFor(hasNotification('success', '2026.11.0'), 'A conclusão da instalação não apareceu como notificação de sucesso.');
-    if (await evaluate("document.querySelector('#cloudflare-executable-install [data-portal-operation-progress]')")) {
-        throw new Error('A instalação manteve um indicador ativo após concluir.');
+    await waitFor("document.querySelector('#cloudflare-executable-current')?.textContent.includes('2026.11.0')", 'A atualização não alterou a versão em uso.');
+    await waitFor(hasNotification('success', '2026.11.0'), 'A atualização concluída não apareceu como notificação de sucesso.');
+    if (await evaluate("document.querySelector('#cloudflare-executable-current [data-portal-operation-progress]')")) {
+        throw new Error('A atualização manteve um indicador ativo após concluir.');
     }
-    if (binaryRequests.get('cloudflare:install_binary') !== 1) throw new Error('Confirmar a instalação precisa enviar uma única alteração.');
+    if (binaryRequests.get('cloudflare:update_binary') !== 1 || binaryRequests.get('cloudflare:install_binary') !== 0) {
+        throw new Error('Confirmar a atualização deve enviar uma única atualização do executável em uso.');
+    }
     if (!await evaluate("window.testPageInstance === 'portal' && !document.querySelector('#cloudflare-executavel').textContent.includes('Operações recentes')")) {
-        throw new Error('A instalação recarregou o portal ou apresentou operações fora do bloco.');
+        throw new Error('A atualização recarregou o portal ou apresentou operações fora do bloco.');
     }
 
     await evaluate(`(() => {

@@ -60,6 +60,8 @@ if action in {'status', 'miniapps_status'}:
     versions_path = request_path.with_name('versions-status.json')
     if data.get('inspect_versions') is True and versions_path.exists():
         result.update(json.loads(versions_path.read_text(encoding='utf-8')))
+    if action == 'status' and result.get('active_binary'):
+        result['active_binary_revision'] = 'b' * 64
 else:
     request = dict(data)
     if 'api_token' in request:
@@ -197,17 +199,34 @@ else:
                   'result': {'status': 'new'}}
     elif action == 'diagnose_executable':
         result = {'checks': [{'label': 'Plataforma', 'state': 'ok', 'detail': 'cloudflared fixture'}]}
-    elif action in {'install_binary', 'uninstall_binary'}:
-        assert data == {'confirm': True}
+    elif action in {'install_binary', 'update_binary', 'uninstall_binary'}:
+        expected = {'confirm': True}
+        if action == 'update_binary':
+            expected['binary_revision'] = 'b' * 64
+        assert data == expected
         state_path = request_path.with_name('status.json')
         state = json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
-        if action == 'install_binary' and state.get('active_binary_version') == '2026.12.2':
-            result = {'status': 'already_current', 'version': '2026.12.2'}
-        elif action == 'install_binary':
-            version = '2026.12.2' if state.get('managed_installed') else '2026.12.1'
-            executable = str(Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin/versions' / version / 'cloudflared')
+        versions = Path(sys.argv[2]) / 'state/daemon/services/cloudflare-tunnel/bin/versions'
+        if action == 'install_binary':
+            assert not state.get('managed_installed')
+            version = '2026.12.1'
+            executable = str(versions / version / 'cloudflared')
             state.update(managed_installed=True, active_binary=executable, active_binary_version=version, active_binary_source='managed')
             result = {'executable': executable, 'version': version}
+        elif action == 'update_binary':
+            version = state['active_binary_version']
+            executable = state['active_binary']
+            if version == '2026.12.2':
+                result = {'status': 'already_current', 'executable': executable, 'version': version}
+            else:
+                if state['active_binary_source'] == 'managed':
+                    version = '2026.12.2'
+                    executable = str(versions / version / 'cloudflared')
+                else:
+                    assert state['active_binary_source'] == 'system' and not state['managed_installed']
+                    version = '2026.12.4'
+                state.update(active_binary=executable, active_binary_version=version)
+                result = {'executable': executable, 'version': version}
         else:
             assert state['managed_installed'] and not state.get('managed_uninstall_blocked')
             state['managed_installed'] = False
@@ -558,7 +577,8 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             update_trigger = 'id="cloudflare-update-binary-trigger"'
             uninstall_trigger = 'id="cloudflare-uninstall-binary-trigger"'
             assert install_trigger in page and 'Instalar versão oficial' in page
-            assert update_trigger not in page and uninstall_trigger not in page
+            assert re.search(rf"<button\b[^>]*{update_trigger}[^>]*\bdisabled\b", page)
+            assert uninstall_trigger not in page
 
             executable_url = url + "&tab=executavel"
             executable_fields = {"revision": "a" * 64, "confirm": "1"}
@@ -568,16 +588,30 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert installed["ok"] and installed["fragments"] == binary_fragments
             installed_markup = installed["markup"]
             assert install_trigger not in installed_markup and 'Instalar versão oficial' not in installed_markup
-            assert update_trigger in installed_markup and 'Atualizar</button>' in installed_markup
-            assert uninstall_trigger in installed_markup and 'Desinstalar</button>' in installed_markup
-            assert '2026.12.1' in installed_markup
+            current_panel = installed_markup.split('id="cloudflare-executable-current"', 1)[1].split("</section>", 1)[0]
+            managed_panel = installed_markup.split('id="cloudflare-executable-install"', 1)[1].split("</section>", 1)[0]
+            assert update_trigger in current_panel and 'Atualizar</button>' in current_panel
+            assert 'id="cloudflare-run-executable-diagnostic"' in current_panel
+            assert 'id="cloudflare-update-binary-confirmation"' in current_panel
+            assert f'name="binary_revision" value="{"b" * 64}"' in current_panel
+            assert update_trigger not in managed_panel and uninstall_trigger in managed_panel
+            assert 'Desinstalar</button>' in managed_panel and '2026.12.1' in current_panel
 
-            updated = post_json(executable_url, install_fields | {"version": "9999.1.1"})
+            update_fields = executable_fields | {"action": "cloudflare:update_binary", "binary_revision": "b" * 64}
+            previous_request = request_path.read_bytes()
+            assert not post_json(executable_url, update_fields | {"confirm": ""}, expected_status=422)["ok"]
+            assert not post_json(executable_url, update_fields | {"binary_revision": "invalid"}, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            updated = post_json(executable_url, update_fields | {"path": "foreign", "version": "9999.1.1"})
             assert updated["ok"] and updated["fragments"] == binary_fragments
+            assert updated["message"] == {"kind": "success", "text": "cloudflared 2026.12.2 atualizado."}
             assert '2026.12.2' in updated["markup"] and update_trigger in updated["markup"]
-            current = post_json(executable_url, install_fields)
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "update_binary", "data": {"confirm": True, "binary_revision": "b" * 64},
+            }
+            current = post_json(executable_url, update_fields)
             assert current["ok"] and current["message"] == {
-                "kind": "info", "text": "A instalação gerenciada do cloudflared já está atualizada.",
+                "kind": "info", "text": "A instalação atual do cloudflared já está atualizada.",
             }
             assert update_trigger in current["markup"]
 
@@ -609,9 +643,19 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             removed = post_json(executable_url, uninstall_fields | {"confirm": "1", "path": state["active_binary"]})
             assert removed["ok"] and removed["fragments"] == binary_fragments
             removed_markup = removed["markup"]
-            assert install_trigger in removed_markup and update_trigger not in removed_markup and uninstall_trigger not in removed_markup
+            assert install_trigger in removed_markup and update_trigger in removed_markup and uninstall_trigger not in removed_markup
             assert escape(state["active_binary"]) in removed_markup and managed_binary not in removed_markup
             assert json.loads(request_path.read_text(encoding="utf-8")) == {"action": "uninstall_binary", "data": {"confirm": True}}
+
+            external = post_json(executable_url, update_fields)
+            assert external["ok"] and external["fragments"] == binary_fragments
+            assert external["message"] == {"kind": "success", "text": "cloudflared 2026.12.4 atualizado."}
+            external_markup = external["markup"]
+            assert re.search(r"<dt>Versão</dt>\s*<dd>2026\.12\.4</dd>", external_markup)
+            assert escape(state["active_binary"]) in external_markup
+            assert install_trigger in external_markup and uninstall_trigger not in external_markup
+            external_state = json.loads(status_path.read_text(encoding="utf-8"))
+            assert external_state["active_binary"] == state["active_binary"] and not external_state["managed_installed"]
 
             manual_binary = str(tmp_path / "manual/cloudflared.exe")
             managed_binary_path = str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin/versions/2026.12.6/cloudflared")

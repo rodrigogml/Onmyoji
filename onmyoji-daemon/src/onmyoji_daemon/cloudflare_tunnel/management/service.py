@@ -35,6 +35,7 @@ ACTIONS = {
     "apply-route": {"preview_id", "confirm"}, "rollback-route": {"preview_id", "confirm"},
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
     "restart-connector": {"tunnel", "confirm"},
+    "release-executable": {"executable", "confirm"},
     "update-registered-tunnel": {"alias", "revision", "confirm", "hostname_label", "zone", "destination_type", "destination_url"},
     "set-registered-tunnel-active": {"alias", "revision", "confirm", "active"},
     "delete-registered-tunnel": {"alias", "revision", "confirm"},
@@ -362,6 +363,12 @@ class CloudflareManagementService:
             return self.operations.status(field(params, "operation_id", 32))
         if "confirm" in ACTIONS[action] and action != "test-registered-tunnel" and params.get("confirm") is not True:
             raise TunnelError("confirmation_required", "Confirme a operação Cloudflare antes de continuar.")
+        if action == "release-executable":
+            executable = Path(field(params, "executable", 4096))
+            if not executable.is_absolute() or ".." in executable.parts:
+                raise TunnelError("invalid_executable", "Informe o caminho absoluto do executável em atualização.")
+            self.connectors.release_executable(executable)
+            return {"released": True}
         with self.lock:
             if action == "diagnose":
                 return self.operations.start(action, lambda progress: self._diagnose(params, progress))

@@ -212,7 +212,7 @@ if ($method === 'POST' && $requestError === null) {
             $requestError = $submittedMessage;
         }
         $revisionConflict = $isPortalRequest && $error instanceof CloudflareWebException
-            && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview'], true);
+            && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview', 'stale_binary_selection'], true);
         if ($error instanceof CloudflareWebException) {
             $errorCode = $error->reason;
         }

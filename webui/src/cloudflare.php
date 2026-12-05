@@ -27,7 +27,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
 {
     $timeout = match ($action) {
         'status', 'operation_status' => 12,
-        'install_binary' => 240,
+        'install_binary', 'update_binary' => 240,
         'diagnose', 'inspect_binary', 'configure' => 50,
         default => 65,
     };
@@ -44,7 +44,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
 /** Encaminha somente os campos de uma ação autorizada para sua superfície. */
 function submitCloudflare(string $root, string $section, string $action, array $form, ?array &$results): array
 {
-    $binary = ['inspect_binary', 'use_binary', 'install_binary', 'uninstall_binary', 'rollback_binary', 'diagnose_executable'];
+    $binary = ['inspect_binary', 'use_binary', 'install_binary', 'update_binary', 'uninstall_binary', 'rollback_binary', 'diagnose_executable'];
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
         'save_zone', 'test_zone_credentials', 'delete_zone', 'diagnose_access',
         'list_tunnels', 'list_dns_records', 'prepare_remote_tunnel_delete', 'delete_remote_tunnel', 'import_gateway'];
@@ -73,6 +73,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
         'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
         'inspect_binary', 'use_binary' => ['path', 'version'],
+        'update_binary' => ['binary_revision'],
         'adopt_publication', 'provision', 'rollback_publication' => ['preview_id'],
         'operation_status' => ['operation_id'],
         'validate_account_keepass' => ['revision', ...$credentialReference],
@@ -125,6 +126,11 @@ function submitCloudflare(string $root, string $section, string $action, array $
                 throw new RuntimeException('Atualize a aba antes de salvar a configuração.');
             }
             $input[$name] = (int) $value;
+        } elseif ($name === 'binary_revision') {
+            if (!preg_match('/\A[a-f0-9]{64}\z/', $value)) {
+                throw new RuntimeException('Recarregue a aba para confirmar o executável em uso.');
+            }
+            $input[$name] = $value;
         } elseif ($name === 'page') {
             if (!preg_match('/\A[1-9][0-9]{0,4}\z/', $value) || (int) $value > 10_000) {
                 throw new RuntimeException('A página de DNS deve estar entre 1 e 10.000. Refine a busca pelo nome ou tipo de registro.');
@@ -297,7 +303,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     }
     if ($action !== 'operation_status' || ($results[$resultKey]['operation_id'] ?? null) === $identifier) {
         $results[$resultKey] = $response;
-        if ($resultKey === 'uninstall_binary' && ($response['state'] ?? 'succeeded') === 'succeeded') {
+        if (in_array($resultKey, ['uninstall_binary', 'update_binary'], true) && ($response['state'] ?? 'succeeded') === 'succeeded') {
             unset($results['inspect_binary']);
         }
         if ($resultKey === 'repair_registered_tunnel' && ($response['state'] ?? null) === 'succeeded'
@@ -353,6 +359,9 @@ function cloudflareCompletion(string $action, array $result): array
     if ($action === 'install_binary' && ($result['status'] ?? null) === 'already_current') {
         return ['kind' => 'info', 'text' => 'A instalação gerenciada do cloudflared já está atualizada.'];
     }
+    if ($action === 'update_binary' && ($result['status'] ?? null) === 'already_current') {
+        return ['kind' => 'info', 'text' => 'A instalação atual do cloudflared já está atualizada.'];
+    }
     if ($action === 'repair_registered_tunnel') {
         $reason = $result['followup_error'] ?? null;
         if (is_string($reason) && $reason !== '' && strlen($reason) <= 800 && !preg_match('/[\x00-\x1f\x7f]/', $reason)) {
@@ -372,6 +381,7 @@ function cloudflareCompletion(string $action, array $result): array
         'repair_registered_tunnel' => 'Verificação após a correção concluída.',
         'diagnose' => 'Diagnóstico concluído.',
         'install_binary' => $binary . ' instalado e selecionado.',
+        'update_binary' => $binary . ' atualizado.',
         'uninstall_binary' => 'Instalação gerenciada do cloudflared removida.',
         'use_binary' => $binary . ' selecionado.',
         'inspect_publication' => 'Consulta da publicação concluída.',

@@ -4,7 +4,9 @@ from __future__ import annotations
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
+import stat
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -260,6 +262,202 @@ def test_repeated_install_preserves_previous_version_without_downloading(install
     assert installer.install(True)["status"] == "already_current"
     assert config.path.read_bytes() == before
     assert config.settings()["previous_executable"] == "cloudflared"
+
+
+@pytest.fixture
+def external(installed):
+    installer, config, release, official = installed
+    path = config.root / "external" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    path.parent.mkdir()
+    path.write_bytes(b"previous external executable")
+    path.chmod(0o750)
+    config.configure_executable({"cloudflared_executable": str(path), "previous_executable": "cloudflared"})
+    return installer, config, release, official, path
+
+
+def test_update_external_keeps_path_permissions_and_configuration(external, monkeypatch):
+    installer, config, release, official, path = external
+    previous = path.read_bytes()
+    mode = stat.S_IMODE(path.stat().st_mode)
+    configuration = config.path.read_bytes()
+    calls = []
+
+    def run(command, **_options):
+        executable = Path(command[0])
+        assert command[1:] == ["--version"]
+        if executable == path:
+            calls.append("previous")
+            return SimpleNamespace(returncode=0, stdout="cloudflared version 2026.10.6")
+        assert executable.is_relative_to(config.root / "tmp")
+        assert executable.read_bytes() == official
+        calls.append("verified")
+        return SimpleNamespace(returncode=0, stdout="cloudflared version 2026.10.7")
+
+    def before_replace():
+        assert calls == ["previous", "verified"]
+        assert path.read_bytes() == previous
+        calls.append("replace")
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run", run)
+    result = installer.update_external(True, path, before_replace=before_replace)
+
+    assert result == {"status": "updated", "executable": str(path), "version": "2026.10.7", "digest": release["assets"][0]["digest"]}
+    assert calls == ["previous", "verified", "replace"]
+    assert path.read_bytes() == official
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+    assert config.path.read_bytes() == configuration
+    assert not cloudflared_bin_path(config.root).exists()
+    assert list((config.root / "tmp").iterdir()) == []
+
+
+def test_update_external_is_noop_for_identical_bytes(external, monkeypatch):
+    installer, config, _, official, path = external
+    path.write_bytes(official)
+    original = path.stat()
+    configuration = config.path.read_bytes()
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.urllib.request.urlopen",
+                        Mock(side_effect=AssertionError("O binário oficial já está disponível localmente.")))
+    before_replace = Mock(side_effect=AssertionError("Não há substituição nesse caso."))
+
+    assert installer.update_external(True, path, before_replace=before_replace)["status"] == "already_current"
+    assert installer._file_revision(path.stat()) == installer._file_revision(original)
+    assert config.path.read_bytes() == configuration
+    before_replace.assert_not_called()
+
+
+def test_update_external_rejects_a_downgrade_before_downloading(external, monkeypatch):
+    installer, _, _, _, path = external
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run",
+                        Mock(return_value=SimpleNamespace(returncode=0, stdout="cloudflared version 2026.10.80")))
+    download = Mock(side_effect=AssertionError("Versão local é mais recente."))
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.urllib.request.urlopen", download)
+    before_replace = Mock()
+
+    with pytest.raises(TunnelError) as error:
+        installer.update_external(True, path, before_replace=before_replace)
+
+    assert error.value.code == "downgrade_refused"
+    download.assert_not_called()
+    before_replace.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["checksum_mismatch", "invalid_executable"])
+def test_update_external_keeps_binary_when_release_does_not_validate(external, monkeypatch, failure):
+    installer, config, _, _, path = external
+    previous = path.read_bytes()
+    if failure == "checksum_mismatch":
+        monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.urllib.request.urlopen",
+                            lambda *_args, **_kwargs: io.BytesIO(b"unverified bytes"))
+    else:
+        monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.subprocess.run",
+                            Mock(return_value=SimpleNamespace(returncode=0, stdout="cloudflared version 2026.10.1")))
+    before_replace = Mock()
+
+    with pytest.raises(TunnelError) as error:
+        installer.update_external(True, path, before_replace=before_replace)
+
+    assert error.value.code == failure
+    assert path.read_bytes() == previous
+    assert list((config.root / "tmp").iterdir()) == []
+    before_replace.assert_not_called()
+
+
+def test_update_external_refuses_a_file_changed_while_connector_is_paused(external):
+    installer, config, _, _, path = external
+    before_replace = Mock(side_effect=lambda: path.write_bytes(b"changed by another installer"))
+
+    with pytest.raises(TunnelError) as error:
+        installer.update_external(True, path, before_replace=before_replace)
+
+    assert error.value.code == "stale_executable"
+    assert path.read_bytes() == b"changed by another installer"
+    assert list((config.root / "tmp").iterdir()) == []
+    before_replace.assert_called_once_with()
+
+
+@pytest.mark.parametrize("original_moved", [False, True])
+def test_update_external_restores_original_on_failed_replacement(external, monkeypatch, original_moved):
+    installer, config, _, _, path = external
+    previous = path.read_bytes()
+    configuration = config.path.read_bytes()
+
+    def replace(_staged, destination, backup):
+        if original_moved:
+            destination.replace(backup)
+        raise PermissionError(13, "private detail")
+
+    monkeypatch.setattr(installer, "_replace_external_file", replace)
+    with pytest.raises(TunnelError) as error:
+        installer.update_external(True, path)
+
+    assert error.value.code == "external_update_permission_denied"
+    assert "private detail" not in str(error.value)
+    assert path.read_bytes() == previous
+    assert config.path.read_bytes() == configuration
+    assert list((config.root / "tmp").iterdir()) == []
+
+
+def test_update_external_retries_a_transient_windows_sharing_error_once(external, monkeypatch):
+    installer, config, _, official, path = external
+    publish = installer._replace_external_file
+    sharing_error = PermissionError("sharing violation")
+    sharing_error.winerror = 32
+    original = path.read_bytes()
+    attempts = []
+
+    def replace(staged, destination, backup):
+        attempts.append(destination.read_bytes())
+        if len(attempts) == 1:
+            raise sharing_error
+        publish(staged, destination, backup)
+
+    monkeypatch.setattr(installer, "_replace_external_file", replace)
+    before_replace = Mock()
+
+    assert installer.update_external(True, path, before_replace=before_replace)["status"] == "updated"
+    before_replace.assert_called_once_with()
+    assert attempts == [original, original]
+    assert path.read_bytes() == official
+    assert list((config.root / "tmp").iterdir()) == []
+
+
+@pytest.mark.parametrize("external_volume", [True, False])
+def test_update_external_only_stages_in_another_volume_outside_instance(external, monkeypatch, external_volume):
+    original_installer, config, _, official, external_path = external
+    installer = CloudflaredInstaller(TunnelConfiguration(config.root / "instance"))
+    monkeypatch.setattr(installer, "_release", original_installer._release)
+    destination = external_path
+    if not external_volume:
+        destination = installer.configuration.root / external_path.name
+        destination.parent.mkdir()
+        destination.write_bytes(external_path.read_bytes())
+        destination.chmod(0o750)
+    previous = destination.read_bytes()
+    staging_root = installer.configuration.root / "tmp"
+    stat_path = Path.stat
+
+    def stat_with_other_volume(path, *, follow_symlinks=True):
+        info = stat_path(path, follow_symlinks=follow_symlinks)
+        if follow_symlinks and path.parent == staging_root and path.name.startswith("cloudflared-update-"):
+            return SimpleNamespace(st_dev=info.st_dev + 1)
+        return info
+
+    monkeypatch.setattr(Path, "stat", stat_with_other_volume)
+    if external_volume:
+        def before_replace():
+            copies = list(destination.parent.glob(".cloudflared-update-*/" + destination.name))
+            assert len(copies) == 1 and copies[0].read_bytes() == official
+            assert destination.read_bytes() == previous
+
+        assert installer.update_external(True, destination, before_replace=before_replace)["status"] == "updated"
+        assert destination.read_bytes() == official
+    else:
+        with pytest.raises(TunnelError) as error:
+            installer.update_external(True, destination)
+        assert error.value.code == "external_update_cross_volume"
+        assert destination.read_bytes() == previous
+    assert list(staging_root.iterdir()) == []
+    assert list(destination.parent.glob(".cloudflared-update-*")) == []
 
 
 @pytest.mark.parametrize("selected_managed", [True, False])

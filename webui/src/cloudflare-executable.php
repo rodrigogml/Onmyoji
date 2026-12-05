@@ -33,6 +33,7 @@ $managedUninstallBlocked = ($cloudflareState['managed_uninstall_blocked'] ?? fal
 $binaryAvailable = ($cloudflareState['active_binary_available'] ?? $cloudflareState['tunnel']['cloudflared_available'] ?? false) === true;
 $activeBinary = $cloudflareState['active_binary'] ?? ($binaryAvailable ? ($cloudflareState['inspection_path'] ?? '') : '');
 $activeBinary = $activeBinary ?: ($settings['cloudflared_executable'] ?? '');
+$activeBinaryRevision = $cloudflareState['active_binary_revision'] ?? '';
 $activeVersion = ($cloudflareState['active_binary_version'] ?? '') ?: ($versionOptions[$activeBinary]['version'] ?? '');
 $binarySource = ($cloudflareState['active_binary_source'] ?? '') ?: match (true) {
     !empty($settings['managed_version']) => 'managed',
@@ -52,9 +53,11 @@ $runningConnectors = array_column(array_filter(
 $integratedConnectorRunning = ($cloudflareState['tunnel']['running'] ?? false) === true;
 $selectionOperation = $cloudflareResults['use_binary'] ?? [];
 $installationOperation = $cloudflareResults['install_binary'] ?? [];
+$updateOperation = $cloudflareResults['update_binary'] ?? [];
 $uninstallationOperation = $cloudflareResults['uninstall_binary'] ?? [];
 $binaryBusy = in_array($selectionOperation['state'] ?? '', ['queued', 'running'], true)
     || in_array($installationOperation['state'] ?? '', ['queued', 'running'], true)
+    || in_array($updateOperation['state'] ?? '', ['queued', 'running'], true)
     || in_array($uninstallationOperation['state'] ?? '', ['queued', 'running'], true);
 $canChangeBinary = $cloudflareRevision !== '' && !$binaryBusy;
 $wantBinaryFragment = static fn (string $name): bool => ($cloudflareFragments ?? null) === null
@@ -62,7 +65,7 @@ $wantBinaryFragment = static fn (string $name): bool => ($cloudflareFragments ??
 
 $renderBinaryConfirmation = static function (
     string $id, string $form, string $title, string $confirm, string $description, bool $includeCandidate = false,
-    bool $destructive = false,
+    bool $destructive = false, string $targetPath = '',
 ) use ($runningConnectors, $integratedConnectorRunning, $escape, $icon): void { ?>
     <dialog class="cloudflare-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id) ?>-title">
         <header class="panel-header">
@@ -74,6 +77,8 @@ $renderBinaryConfirmation = static function (
                 <p class="cloudflare-help"><?= $escape($description) ?></p>
                 <?php if ($includeCandidate) : ?>
                     <p class="cloudflare-binary-path" data-cloudflare-binary-candidate></p>
+                <?php elseif ($targetPath !== '') : ?>
+                    <p class="cloudflare-binary-path"><?= $escape($targetPath) ?></p>
                 <?php endif; ?>
                 <?php if (!$destructive && ($runningConnectors !== [] || $integratedConnectorRunning)) : ?>
                     <div data-cloudflare-binary-impacts>
@@ -99,8 +104,9 @@ $renderBinaryConfirmation = static function (
 ?>
 <?php if ($wantBinaryFragment('current')) : ?>
 <?php $renderContentPanel('cloudflare-executable-current', 'terminal', 'Instalação atual', static function () use (
-    $binaryAvailable, $activeBinary, $activeVersion, $binarySource, $binarySourceLabel,
-    $cloudflareDetails, $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision
+    $binaryAvailable, $activeBinary, $activeBinaryRevision, $activeVersion, $binarySource, $binarySourceLabel,
+    $cloudflareDetails, $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $canChangeBinary,
+    $cloudflareOperations, $renderBinaryConfirmation
 ): void {
     $binaryRows = ['Executável' => $binaryAvailable && $activeBinary !== ''
         ? basename(str_replace('\\', '/', $activeBinary))
@@ -123,7 +129,25 @@ $renderBinaryConfirmation = static function (
             <button class="primary-button secondary-button" id="cloudflare-run-executable-diagnostic" type="submit"
                     data-portal-open-dialog="cloudflare-executable-dialog">Executar diagnóstico</button>
         </form>
+        <form id="cloudflare-update-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
+              data-cloudflare-binary-confirmation="cloudflare-update-binary-confirmation" data-portal-pending="Atualizando cloudflared…">
+            <?php $cloudflareForm('update_binary', $cloudflareRevision); ?>
+            <input type="hidden" name="binary_revision" value="<?= $escape($activeBinaryRevision) ?>">
+            <input type="hidden" name="confirm" value="1">
+            <button class="primary-button" id="cloudflare-update-binary-trigger" type="button"
+                    data-cloudflare-binary-confirmation-open="cloudflare-update-binary-confirmation"
+                    aria-haspopup="dialog" aria-controls="cloudflare-update-binary-confirmation"<?= $canChangeBinary && $binaryAvailable && $activeBinaryRevision !== '' ? '' : ' disabled' ?>>Atualizar</button>
+        </form>
     </footer>
+    <?php $cloudflareOperations('executavel', ['update_binary' => 'Atualizando cloudflared…']); ?>
+    <?php $renderBinaryConfirmation(
+        'cloudflare-update-binary-confirmation', 'cloudflare-update-binary',
+        'Atualizar cloudflared', 'Confirmar atualização',
+        $binarySource === 'managed'
+            ? 'Buscar e ativar a versão estável oficial mais recente da instalação gerenciada.'
+            : 'Buscar a versão estável oficial mais recente e atualizar o executável em uso no mesmo caminho.',
+        targetPath: $activeBinary,
+    ); ?>
 <?php }, classes: 'cloudflare-panel cloudflare-binary-current', headingId: 'cloudflare-binary-title', fragment: true); ?>
 <?php endif; ?>
 
@@ -222,14 +246,8 @@ $renderBinaryConfirmation = static function (
     $binaryUrl, $escape, $cloudflareForm, $cloudflareRevision, $installDirectory,
     $binaryInspection, $canChangeBinary, $managedInstalled, $managedUninstallBlocked, $cloudflareOperations,
     $renderBinaryConfirmation
-): void {
-    $pendingInstall = $managedInstalled ? 'Atualizando cloudflared…' : 'Instalando cloudflared…';
-    ?>
-    <form class="cloudflare-action-form" id="cloudflare-install-binary" method="post" action="<?= $escape($binaryUrl) ?>" data-portal-form
-          data-cloudflare-binary-confirmation="cloudflare-install-binary-confirmation"
-          data-portal-pending="<?= $escape($pendingInstall) ?>">
-        <?php $cloudflareForm('install_binary', $cloudflareRevision); ?>
-        <input type="hidden" name="confirm" value="1">
+): void { ?>
+    <div class="cloudflare-action-form">
         <div class="form-fields">
             <?php if ($installDirectory !== '') : ?>
                 <div>
@@ -245,16 +263,17 @@ $renderBinaryConfirmation = static function (
             <?php endif; ?>
         </div>
         <footer class="form-footer">
-            <button class="primary-button" id="<?= $managedInstalled ? 'cloudflare-update-binary-trigger' : 'cloudflare-install-binary-trigger' ?>"
-                    type="button" data-cloudflare-binary-confirmation-open="cloudflare-install-binary-confirmation"
-                    aria-haspopup="dialog" aria-controls="cloudflare-install-binary-confirmation"<?= $canChangeBinary ? '' : ' disabled' ?>><?= $managedInstalled ? 'Atualizar' : 'Instalar versão oficial' ?></button>
             <?php if ($managedInstalled) : ?>
                 <button class="primary-button danger-button" id="cloudflare-uninstall-binary-trigger" type="button" form="cloudflare-uninstall-binary"
                         data-cloudflare-binary-confirmation-open="cloudflare-uninstall-binary-confirmation" aria-haspopup="dialog"
                         aria-controls="cloudflare-uninstall-binary-confirmation"<?= $canChangeBinary && !$managedUninstallBlocked ? '' : ' disabled' ?>>Desinstalar</button>
+            <?php else : ?>
+                <button class="primary-button" id="cloudflare-install-binary-trigger" type="button" form="cloudflare-install-binary"
+                        data-cloudflare-binary-confirmation-open="cloudflare-install-binary-confirmation"
+                        aria-haspopup="dialog" aria-controls="cloudflare-install-binary-confirmation"<?= $canChangeBinary ? '' : ' disabled' ?>>Instalar versão oficial</button>
             <?php endif; ?>
         </footer>
-    </form>
+    </div>
     <?php if ($managedInstalled) : ?>
         <form id="cloudflare-uninstall-binary" method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form
               data-cloudflare-binary-confirmation="cloudflare-uninstall-binary-confirmation" data-portal-pending="Desinstalando cloudflared…">
@@ -266,14 +285,18 @@ $renderBinaryConfirmation = static function (
             'Desinstalar cloudflared', 'Desinstalar', 'Remover os executáveis instalados pelo Onmyōji nesta instância.',
             destructive: true,
         ); ?>
+    <?php else : ?>
+        <form id="cloudflare-install-binary" method="post" action="<?= $escape($binaryUrl) ?>" hidden data-portal-form
+              data-cloudflare-binary-confirmation="cloudflare-install-binary-confirmation" data-portal-pending="Instalando cloudflared…">
+            <?php $cloudflareForm('install_binary', $cloudflareRevision); ?>
+            <input type="hidden" name="confirm" value="1">
+        </form>
+        <?php $renderBinaryConfirmation(
+            'cloudflare-install-binary-confirmation', 'cloudflare-install-binary',
+            'Instalar cloudflared', 'Confirmar instalação', 'Baixar e ativar a versão estável oficial.',
+        ); ?>
     <?php endif; ?>
-    <?php $cloudflareOperations('executavel', ['install_binary' => $pendingInstall, 'uninstall_binary' => 'Desinstalando cloudflared…']); ?>
-    <?php $renderBinaryConfirmation(
-        'cloudflare-install-binary-confirmation', 'cloudflare-install-binary',
-        $managedInstalled ? 'Atualizar cloudflared' : 'Instalar cloudflared',
-        $managedInstalled ? 'Confirmar atualização' : 'Confirmar instalação',
-        $managedInstalled ? 'Buscar e ativar a versão estável oficial mais recente.' : 'Baixar e ativar a versão estável oficial.',
-    ); ?>
+    <?php $cloudflareOperations('executavel', ['install_binary' => 'Instalando cloudflared…', 'uninstall_binary' => 'Desinstalando cloudflared…']); ?>
 <?php }, classes: 'cloudflare-panel', headingId: 'cloudflare-binary-install-title', fragment: true); ?>
 <?php endif; ?>
 

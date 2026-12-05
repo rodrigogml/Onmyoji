@@ -1,7 +1,8 @@
-"""Instala versões oficiais verificadas sem sobrescrever um executável anterior."""
+"""Instala e atualiza o cloudflared com releases oficiais verificadas."""
 from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
 import hashlib
 from itertools import islice
 import json
@@ -25,11 +26,21 @@ from .installation_paths import ensure_cloudflared_outside_configs, managed_clou
 
 
 RELEASE_URL = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+MAX_BINARY_SIZE = 256 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _OfficialRelease:
+    version: str
+    asset_name: str
+    url: str
+    size: int
+    digest: str
 
 
 @contextmanager
 def managed_cloudflared_removal_lock(root: Path, *, timeout: float = 0) -> Iterator[None]:
-    """Serializa a remoção com a partida dos conectores do catálogo."""
+    """Serializa alterações no executável com a partida dos conectores locais."""
     from ..setup_initial import InitialSetupError, initial_installation_lock
 
     deadline = time.monotonic() + timeout
@@ -259,6 +270,65 @@ class CloudflaredInstaller:
             raise TunnelError("invalid_release", "Metadados da versão oficial inválidos.")
         return value
 
+    def _official_asset(self, selected_version: str | None = None) -> _OfficialRelease:
+        release = self._release(selected_version)
+        if release.get("draft") or release.get("prerelease"):
+            raise TunnelError("invalid_release", "Selecione uma versão oficial estável do cloudflared.")
+        version = str(release.get("tag_name", ""))
+        if not re.fullmatch(r"v?\d{4}\.\d+\.\d+", version):
+            raise TunnelError("invalid_release", "Identificador da versão oficial inválido.")
+        if selected_version is not None and version != selected_version:
+            raise TunnelError("invalid_release", "A fonte oficial não confirmou a versão selecionada.")
+        name = asset_name()
+        assets = release.get("assets")
+        matches = [asset for asset in assets if isinstance(asset, dict) and asset.get("name") == name] if isinstance(assets, list) else []
+        if len(matches) != 1:
+            raise TunnelError("asset_unavailable", "A versão oficial não oferece o binário desta plataforma.")
+        asset = matches[0]
+        digest = str(asset.get("digest", ""))
+        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            raise TunnelError("release_digest_missing", "A versão oficial não fornece SHA-256 verificável para este binário.")
+        url = str(asset.get("browser_download_url", ""))
+        expected_url = f"https://github.com/cloudflare/cloudflared/releases/download/{version}/{name}"
+        if url != expected_url:
+            raise TunnelError("invalid_release", "Origem de download diferente do repositório oficial.")
+        size = asset.get("size")
+        if type(size) is not int or not 0 < size <= MAX_BINARY_SIZE:
+            raise TunnelError("invalid_release", "O tamanho declarado do binário oficial é inválido.")
+        return _OfficialRelease(version, name, url, size, digest.lower())
+
+    def _staging_root(self) -> Path:
+        root = self.configuration.root
+        temporary_root = root / "tmp"
+        validate_managed_cloudflared_path(root, temporary_root)
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        return temporary_root
+
+    @staticmethod
+    def _matches_release(path: Path, release: _OfficialRelease) -> bool:
+        with path.open("rb") as stream:
+            return (os.fstat(stream.fileno()).st_size == release.size
+                    and "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() == release.digest)
+
+    def _stage_release(self, path: Path, release: _OfficialRelease, report: Callable[[str], None]) -> None:
+        report("baixando binário oficial")
+        try:
+            with urllib.request.urlopen(release.url, timeout=60) as response, path.open("wb") as output:
+                remaining = release.size + 1
+                while remaining and (chunk := response.read(min(remaining, 1024 * 1024))):
+                    output.write(chunk)
+                    remaining -= len(chunk)
+        except OSError as error:
+            raise TunnelError("download_failed", f"Não foi possível baixar cloudflared oficial ({_system_error_detail(error)}).") from error
+        report("verificando tamanho e SHA-256 do download")
+        if not self._matches_release(path, release):
+            raise TunnelError("checksum_mismatch", "SHA-256 ou tamanho do binário não corresponde à versão oficial.")
+        if os.name != "nt":
+            path.chmod(path.stat().st_mode | 0o111)
+        report("validando executável")
+        if probe_cloudflared(path)["version"] != release.version.removeprefix("v"):
+            raise TunnelError("invalid_executable", "O executável baixado não confirmou a versão esperada.")
+
     def install(self, confirm: bool, install_directory: str | None = None, adopt: bool = False, progress: Callable[[str], None] | None = None, version: str | None = None) -> dict[str, Any]:
         """Verifica SHA-256 e --version antes de trocar apenas a referência ativa."""
         if confirm is not True:
@@ -273,80 +343,36 @@ class CloudflaredInstaller:
         base = managed_cloudflared_directory(self.configuration.root, install_directory)
         validate_managed_cloudflared_path(self.configuration.root, base / "versions")
         report("consultando versão oficial")
-        selected_version = version
-        release = self._release(selected_version)
-        if release.get("draft") or release.get("prerelease"):
-            raise TunnelError("invalid_release", "Selecione uma versão oficial estável do cloudflared.")
-        version = str(release.get("tag_name", ""))
-        if not re.fullmatch(r"v?\d{4}\.\d+\.\d+", version):
-            raise TunnelError("invalid_release", "Identificador da versão oficial inválido.")
-        if selected_version is not None and version != selected_version:
-            raise TunnelError("invalid_release", "A fonte oficial não confirmou a versão selecionada.")
-        name = asset_name()
-        matches = [asset for asset in release.get("assets", []) if asset.get("name") == name]
-        if len(matches) != 1:
-            raise TunnelError("asset_unavailable", "A versão oficial não oferece o binário desta plataforma.")
-        asset = matches[0]
-        digest = str(asset.get("digest", ""))
-        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
-            raise TunnelError("release_digest_missing", "A versão oficial não fornece SHA-256 verificável para este binário.")
-        url = str(asset.get("browser_download_url", ""))
-        expected_url = f"https://github.com/cloudflare/cloudflared/releases/download/{version}/{name}"
-        if url != expected_url:
-            raise TunnelError("invalid_release", "Origem de download diferente do repositório oficial.")
-        destination = base / "versions" / version / ("cloudflared.exe" if name.endswith(".exe") else "cloudflared")
+        release = self._official_asset(version)
+        version = release.version
+        destination = base / "versions" / version / ("cloudflared.exe" if release.asset_name.endswith(".exe") else "cloudflared")
         validate_managed_cloudflared_path(self.configuration.root, destination)
-        size = asset.get("size")
-        if type(size) is not int or not 0 < size <= 256 * 1024 * 1024:
-            raise TunnelError("invalid_release", "O tamanho declarado do binário oficial é inválido.")
-        if (previous == str(destination) and managed == version and settings.get("managed_digest") == digest.lower()
+        if (previous == str(destination) and managed == version and settings.get("managed_digest") == release.digest
                 and destination.is_file()):
             try:
-                if destination.stat().st_size == size:
-                    with destination.open("rb") as stream:
-                        if "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() == digest.lower():
-                            return {"status": "already_current", "version": version, "digest": digest.lower(), "executable": previous,
-                                    "previous_executable": str(settings.get("previous_executable") or "")}
+                if self._matches_release(destination, release):
+                    return {"status": "already_current", "version": version, "digest": release.digest, "executable": previous,
+                            "previous_executable": str(settings.get("previous_executable") or "")}
             except OSError as error:
                 raise TunnelError("invalid_executable", f"Não foi possível verificar a versão instalada ({_system_error_detail(error)}).") from error
         try:
             base.mkdir(parents=True, exist_ok=True)
             if not os.access(base, os.W_OK):
                 raise TunnelError("install_permission_denied", "O diretório de instalação não permite gravação.")
-            if shutil.disk_usage(base).free < size * 2:
+            if shutil.disk_usage(base).free < release.size * 2:
                 raise TunnelError("insufficient_space", "Não há espaço suficiente no diretório de instalação.")
         except OSError as error:
             raise TunnelError("install_permission_denied", f"Não foi possível criar ou acessar o diretório de instalação ({_system_error_detail(error)}).") from error
-        temporary_root = self.configuration.root / "tmp"
-        validate_managed_cloudflared_path(self.configuration.root, temporary_root)
-        temporary_root.mkdir(parents=True, exist_ok=True)
+        temporary_root = self._staging_root()
         created = False
         try:
             with tempfile.TemporaryDirectory(prefix="cloudflared-install-", dir=temporary_root) as directory:
                 staged = Path(directory) / destination.name
-                report("baixando binário oficial")
-                try:
-                    with urllib.request.urlopen(url, timeout=60) as response, staged.open("wb") as output:
-                        shutil.copyfileobj(response, output)
-                except OSError as error:
-                    raise TunnelError("download_failed", f"Não foi possível baixar cloudflared oficial ({_system_error_detail(error)}).") from error
-                report("verificando tamanho e SHA-256 do download")
-                actual = hashlib.sha256(staged.read_bytes()).hexdigest()
-                if staged.stat().st_size != size or actual != digest.split(":", 1)[1].lower():
-                    raise TunnelError("checksum_mismatch", "SHA-256 do binário não corresponde à versão oficial.")
-                if os.name != "nt":
-                    staged.chmod(staged.stat().st_mode | 0o111)
-                report("validando executável")
-                try:
-                    checked = subprocess.run([str(staged), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise TunnelError("invalid_executable", f"Não foi possível validar o executável baixado ({_system_error_detail(error)}).") from error
-                if checked.returncode or version.lstrip("v") not in checked.stdout:
-                    raise TunnelError("invalid_executable", "O executável baixado não confirmou a versão esperada.")
+                self._stage_release(staged, release, report)
                 validate_managed_cloudflared_path(self.configuration.root, destination)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 if destination.exists():
-                    if hashlib.sha256(destination.read_bytes()).hexdigest() != actual:
+                    if not self._matches_release(destination, release):
                         raise TunnelError("version_conflict", "O diretório desta versão contém outro binário; nenhum arquivo foi substituído.")
                 else:
                     # O arquivo final é exclusivo: uma falha de cópia deve limpar
@@ -361,7 +387,7 @@ class CloudflaredInstaller:
                 report("ativando referência da versão")
                 if previous == str(destination):
                     before = {key: settings[key] for key in before if key in settings}
-                self.configuration.configure_executable({"cloudflared_executable": str(destination), "install_directory": str(base), "managed_version": version, "managed_digest": digest.lower(), **before})
+                self.configuration.configure_executable({"cloudflared_executable": str(destination), "install_directory": str(base), "managed_version": version, "managed_digest": release.digest, **before})
         except OSError as error:
             if created:
                 destination.unlink(missing_ok=True)
@@ -370,7 +396,152 @@ class CloudflaredInstaller:
             if created:
                 destination.unlink(missing_ok=True)
             raise
-        return {"version": version, "digest": digest.lower(), "executable": str(destination), "previous_executable": before.get("previous_executable", "")}
+        return {"version": version, "digest": release.digest, "executable": str(destination), "previous_executable": before.get("previous_executable", "")}
+
+    def _external_candidate(self, executable: str | Path) -> tuple[Path, os.stat_result]:
+        root = self.configuration.root
+        ensure_cloudflared_outside_configs(root, executable)
+        candidate = _local_executable(executable)
+        native_name = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+        if candidate.name.casefold() not in {native_name, asset_name()} or candidate.is_relative_to(cloudflared_bin_path(root)):
+            raise TunnelError("invalid_executable", "Selecione um executável cloudflared externo desta plataforma.")
+        if os.name == "nt":
+            from ctypes import windll
+
+            if not re.fullmatch(r"[A-Za-z]:", candidate.drive) or windll.kernel32.GetDriveTypeW(candidate.anchor) not in {2, 3, 6}:
+                raise TunnelError("invalid_executable", "O executável do cloudflared deve estar em um disco local.")
+        info = candidate.lstat()
+        if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_BINARY_SIZE
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise TunnelError("invalid_executable", "O executável precisa ser um arquivo regular de até 256 MiB.")
+        return candidate, info
+
+    @staticmethod
+    def _file_revision(info: os.stat_result) -> tuple[int, ...]:
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
+
+    def _check_external_candidate(self, executable: str | Path, destination: Path, original: os.stat_result) -> None:
+        try:
+            path, info = self._external_candidate(executable)
+            if path == destination and self._file_revision(info) == self._file_revision(original):
+                return
+        except (OSError, TunnelError) as error:
+            raise TunnelError("stale_executable", "O executável selecionado mudou durante a atualização. Confira a seleção e tente novamente.") from error
+        raise TunnelError("stale_executable", "O executável selecionado mudou durante a atualização. Confira a seleção e tente novamente.")
+
+    @staticmethod
+    def _replace_external_file(staged: Path, destination: Path, backup: Path) -> None:
+        if os.name != "nt":
+            staged.replace(destination)
+            return
+        from ctypes import get_last_error, WinDLL, WinError, wintypes
+
+        replace_file = WinDLL("kernel32", use_last_error=True).ReplaceFileW
+        replace_file.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID)
+        replace_file.restype = wintypes.BOOL
+        # ReplaceFileW mantém a DACL do destino e fornece backup na mesma unidade.
+        if not replace_file(str(destination), str(staged), str(backup), 0, None, None):
+            raise WinError(get_last_error())
+
+    def _publish_external_replacement(
+        self, executable: str | Path, destination: Path, original: os.stat_result, staged: Path, backup: Path,
+        stage_revision: tuple[int, ...],
+    ) -> None:
+        for attempt in range(4):
+            self._check_external_candidate(executable, destination, original)
+            if self._file_revision(staged.lstat()) != stage_revision:
+                raise TunnelError("checksum_mismatch", "A cópia verificada mudou durante a atualização.")
+            try:
+                self._replace_external_file(staged, destination, backup)
+                return
+            except OSError as error:
+                if getattr(error, "winerror", None) not in {32, 33} or backup.exists() or attempt == 3:
+                    raise
+                time.sleep((attempt + 1) / 100)
+
+    def update_external(
+        self, confirm: bool, executable: str | Path, progress: Callable[[str], None] | None = None, *,
+        before_replace: Callable[[], None] | None = None,
+    ) -> dict[str, str]:
+        """Atualiza a seleção externa já resolvida pelo chamador, sem reconfigurá-la.
+
+        before_replace só roda quando a release oficial já passou por todas as verificações.
+        confirmation_required exige confirmação, stale_executable indica alteração
+        concorrente e downgrade_refused protege uma versão local mais recente.
+        external_update_permission_denied preserva o erro operacional sanitizado.
+        external_update_recovery_required mantém o backup para recuperação manual.
+        """
+        if confirm is not True:
+            raise TunnelError("confirmation_required", "Atualizar cloudflared exige confirm=true.")
+        report = progress or (lambda _value: None)
+        directories = []
+        recovery_dir = None
+        try:
+            destination, original = self._external_candidate(executable)
+            report("consultando versão oficial")
+            release = self._official_asset()
+            result = {"version": release.version, "digest": release.digest, "executable": str(destination)}
+            if self._matches_release(destination, release):
+                self._check_external_candidate(executable, destination, original)
+                return {**result, "status": "already_current"}
+            self._check_external_candidate(executable, destination, original)
+            environment = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}}
+            try:
+                current_version = probe_cloudflared(destination, timeout=2, env=environment)["version"]
+            except TunnelError:
+                current_version = None
+            if current_version and tuple(map(int, current_version.split("."))) > tuple(map(int, release.version.removeprefix("v").split("."))):
+                raise TunnelError("downgrade_refused", "O executável selecionado é mais recente que a versão oficial estável.")
+            stage = Path(tempfile.mkdtemp(prefix="cloudflared-update-", dir=self._staging_root()))
+            directories.append(stage)
+            staged = stage / destination.name
+            self._stage_release(staged, release, report)
+            replacement_dir = stage
+            if stage.stat().st_dev != original.st_dev:
+                if destination.is_relative_to(self.configuration.root):
+                    raise TunnelError("external_update_cross_volume", "Não foi possível preparar a troca atômica deste executável dentro da instância.")
+                # O download fica em tmp/. A troca precisa de uma cópia na unidade do destino.
+                replacement_dir = Path(tempfile.mkdtemp(prefix=".cloudflared-update-", dir=destination.parent))
+                directories.append(replacement_dir)
+                prepared = replacement_dir / destination.name
+                shutil.copyfile(staged, prepared)
+                staged = prepared
+                if not self._matches_release(staged, release):
+                    raise TunnelError("checksum_mismatch", "A cópia para a unidade do executável mudou durante a atualização.")
+            with staged.open("r+b") as output:
+                if os.name != "nt":
+                    owner = os.fstat(output.fileno())
+                    if (owner.st_uid, owner.st_gid) != (original.st_uid, original.st_gid):
+                        os.fchown(output.fileno(), original.st_uid, original.st_gid)
+                    shutil.copystat(destination, staged)
+                os.fsync(output.fileno())
+            stage_revision = self._file_revision(staged.lstat())
+            backup = replacement_dir / "previous-cloudflared.exe"
+            report("atualizando o executável selecionado no mesmo caminho")
+            self._check_external_candidate(executable, destination, original)
+            if before_replace is not None:
+                before_replace()
+            try:
+                self._publish_external_replacement(executable, destination, original, staged, backup, stage_revision)
+            except OSError:
+                if backup.exists():
+                    try:
+                        if destination.exists():
+                            raise FileExistsError
+                        backup.replace(destination)
+                    except OSError as error:
+                        recovery_dir = replacement_dir
+                        raise TunnelError("external_update_recovery_required",
+                                          f"Não foi possível restaurar o executável. A cópia anterior foi preservada em {backup}.") from error
+                raise
+            return {**result, "status": "updated"}
+        except OSError as error:
+            raise TunnelError("external_update_permission_denied",
+                              f"Não foi possível atualizar o executável no caminho selecionado ({_system_error_detail(error)}).") from error
+        finally:
+            for directory in directories:
+                if directory != recovery_dir:
+                    shutil.rmtree(directory, ignore_errors=True)
 
     def uninstall(self, confirm: bool) -> dict[str, str]:
         """Remove releases gerenciadas e libera suas referências no arquivo de configuração.

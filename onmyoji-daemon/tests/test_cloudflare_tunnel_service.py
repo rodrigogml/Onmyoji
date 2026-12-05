@@ -18,6 +18,7 @@ import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import TunnelError, TunnelService
 from onmyoji_daemon.cloudflare_tunnel.installer import managed_cloudflared_removal_lock
+from onmyoji_daemon.cloudflare_tunnel.service import active_binary_revision
 from onmyoji_daemon.gateway.component.tls import server_context
 from onmyoji_daemon.mcp.credentials import CredentialError
 from onmyoji_daemon.rpc import call
@@ -588,6 +589,94 @@ def test_install_update_and_rollback_are_asynchronous(service, monkeypatch):
     operation = tunnel.rpc("cloudflare-tunnel.rollback-cloudflared", {"confirm": True})
     assert wait_operation(tunnel, operation)["result"] == {"version": "2026.10.6"}
     installer.rollback.assert_called_once_with(True)
+
+
+@pytest.mark.parametrize("outcome", ["updated", "already_current", "replacement_failed", "catalog_unavailable"])
+def test_update_active_external_restores_integrated_connector_after_replacement(service, monkeypatch, outcome):
+    tunnel, _, _, ca = service
+    confirm_existing_origin(tunnel, ca)
+    assert wait_operation(tunnel, activate(tunnel, ca))["state"] == "succeeded"
+    previous = FakeProcess.instances[0]
+    binary = Path(previous.executable)
+    revision = active_binary_revision(tunnel.configuration.settings(), str(binary))
+    initial_selection = tunnel.configuration.settings()
+    release = Mock(return_value={"released": True} if outcome != "catalog_unavailable" else {})
+    monkeypatch.setattr(tunnel, "_release_catalog_executable", release)
+
+    def update(confirm, executable, progress, *, before_replace):
+        assert confirm and executable == str(binary)
+        assert previous.status()["running"] and binary.read_bytes() == b"installed"
+        if outcome == "already_current":
+            return {"status": outcome, "executable": executable, "version": "2026.12.1"}
+        before_replace()
+        assert not previous.status()["running"]
+        if outcome == "replacement_failed":
+            raise TunnelError("update_permission_denied", "Não foi possível trocar o arquivo.")
+        binary.write_bytes(b"updated")
+        return {"status": outcome, "executable": executable, "version": "2026.12.1"}
+
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.installer.CloudflaredInstaller.update_external", Mock(side_effect=update))
+
+    operation = tunnel.rpc("cloudflare-tunnel.update-active-cloudflared", {"confirm": True, "binary_revision": revision})
+    result = wait_operation(tunnel, operation)
+
+    assert tunnel.configuration.settings() == initial_selection
+    if outcome == "already_current":
+        assert result["result"]["status"] == "already_current"
+        release.assert_not_called()
+    else:
+        release.assert_called_once_with({"executable": str(binary), "confirm": True})
+    if outcome == "catalog_unavailable":
+        assert result["error_code"] == "executable_in_use"
+    elif outcome == "replacement_failed":
+        assert result["error_code"] == "update_permission_denied"
+    else:
+        assert result["result"]["status"] == outcome
+    restarted = outcome in {"updated", "replacement_failed"}
+    assert previous.stops == int(restarted)
+    assert len(FakeProcess.instances) == 1 + int(restarted)
+    assert tunnel.status()["running"] and tunnel.status()["cloudflared_running_executable"] == str(binary)
+    assert binary.read_bytes() == (b"updated" if outcome == "updated" else b"installed")
+
+
+def test_update_active_managed_installs_new_release_and_releases_previous_binary(service, monkeypatch):
+    tunnel, _, _, _ = service
+    base = cloudflared_bin_path(tunnel.root)
+    name = Path(tunnel.configuration.settings()["cloudflared_executable"]).name
+    previous = base / "versions" / "2026.11.1" / name
+    installed = base / "versions" / "2026.12.1" / name
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(b"old release")
+    previous.chmod(0o700)
+    tunnel.configuration.configure_executable({"cloudflared_executable": str(previous)})
+    revision = active_binary_revision(tunnel.configuration.settings(), str(previous))
+    installer = Mock()
+    installer.install.return_value = {"executable": str(installed), "version": "2026.12.1"}
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.service.CloudflaredInstaller", Mock(return_value=installer))
+    release = Mock(return_value={"released": True})
+    monkeypatch.setattr(tunnel, "_release_catalog_executable", release)
+
+    operation = tunnel.rpc("cloudflare-tunnel.update-active-cloudflared", {"confirm": True, "binary_revision": revision})
+    result = wait_operation(tunnel, operation)
+
+    assert result["result"] == {"executable": str(installed), "version": "2026.12.1", "status": "updated"}
+    installer.install.assert_called_once()
+    installer.update_external.assert_not_called()
+    release.assert_called_once_with({"executable": str(previous), "confirm": True})
+
+
+def test_update_active_rejects_stale_revision_and_client_selected_path(service, monkeypatch):
+    tunnel, _, _, _ = service
+    installer = Mock()
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.service.CloudflaredInstaller", installer)
+    payload = {"confirm": True, "binary_revision": "0" * 64}
+
+    with pytest.raises(TunnelError) as error:
+        tunnel.rpc("cloudflare-tunnel.update-active-cloudflared", {**payload, "executable": "cloudflared"})
+    assert error.value.code == "invalid_arguments"
+    result = wait_operation(tunnel, tunnel.rpc("cloudflare-tunnel.update-active-cloudflared", payload))
+    assert result["error_code"] == "stale_binary_selection"
+    installer.assert_not_called()
 
 
 def test_service_rejects_unknown_method_and_non_object_parameters(service):

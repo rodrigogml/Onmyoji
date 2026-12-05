@@ -406,6 +406,8 @@ class Supervisor:
                     timeout = 200
                 elif method == "mini-apps.file-review.create":
                     timeout = 30
+                elif method == "cloudflare-management.release-executable":
+                    timeout = 50
                 elif method in {"telegram.outbound.send", "telegram.outbound.send_location", "telegram.reply.send_location"}:
                     timeout = 120
                 elif method == "telegram.sync-commands":

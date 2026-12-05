@@ -26,9 +26,11 @@ O `zone_id` informado na chamada tem precedência sobre o padrão do perfil. Nen
 
 Em **Configurações > Integrações > Cloudflare > Executável**, o seletor já mostra as versões do executável em uso, da seleção anterior e das instalações gerenciadas presentes em `state/daemon/services/cloudflare-tunnel/bin/`. Ao selecionar uma versão do histórico gerenciado, o painel confere o SHA-256 da release oficial. Use **Localizar e verificar** para buscar outras instalações no ambiente do daemon. Quando a verificação falha, o painel informa o caminho e o motivo. Para usar outra instalação fora de `configs/`, abra **Informar caminho manualmente** e verifique o caminho completo antes de selecionar. **Executar diagnóstico** abre um diálogo com o resultado de cada verificação.
 
-Em **Instalação gerenciada**, **Instalar versão oficial** aparece enquanto não houver um executável gerenciado. Depois da instalação, **Atualizar** consulta a versão estável oficial e **Desinstalar** remove, após confirmação, as versões instaladas pelo Onmyōji. A desinstalação fica indisponível enquanto os conectores usam a instalação gerenciada e preserva os executáveis do sistema e os caminhos manuais.
+Em **Instalação atual**, use **Atualizar**, ao lado de **Executar diagnóstico**, para aplicar a versão estável oficial ao executável em uso. Uma instalação gerenciada ativa a nova versão no diretório gerenciado. Uma instalação externa é atualizada no próprio caminho e exige permissão de gravação para o Daemon. Os conectores supervisionados que usam esse executável retomam a conexão após a troca.
 
-As três abas usam notificações para responder às ações. A seleção e a instalação de executáveis mostram o impacto nos conectores na confirmação, antes de qualquer alteração. Se a consulta de andamento falhar, **Consultar novamente** consulta a operação já iniciada.
+Em **Instalação gerenciada**, **Instalar versão oficial** aparece enquanto não houver um executável gerenciado. **Desinstalar** remove, após confirmação, as versões instaladas pelo Onmyōji. A desinstalação fica indisponível enquanto os conectores usam a instalação gerenciada e preserva os executáveis do sistema e os caminhos manuais.
+
+As três abas usam notificações para responder às ações. A seleção, instalação e atualização de executáveis mostram o impacto nos conectores na confirmação. Se a consulta de andamento falhar, **Consultar novamente** consulta a operação já iniciada.
 
 Em **Contas e Zonas > Incluir conta**, informe um alias e selecione o perfil KeePass. O alias é obrigatório, único e normalizado em kebab-case. Por exemplo, `Minha Conta` gera `minha-conta` em `<Shikigami>/Serviço/Cloudflare:Conta:minha-conta`. Marque **Personalizar entrada** para indicar outro caminho.
 
