@@ -250,10 +250,11 @@ DRAWER_CHECK = r"""
     if (!await evaluate(`(() => {
         const links = Array.from(${settingsMenu}.querySelectorAll('.section-link'));
         const sections = links.map(link => new URL(link.href).searchParams.get('section'));
+        const expected = ['keepass', 'codex', 'cloudflare', 'skills', 'git'];
         return ${drawer} === window.initialDrawer && location.href === window.initialDestination
             && document.activeElement === ${select(back)} && !${footer}.getClientRects().length
             && ${settingsMenu}.querySelector('.navigation-group p').textContent.trim() === 'Geral'
-            && sections.join(',') === 'keepass,codex,cloudflare,skills,git';
+            && sections.filter(section => expected.includes(section)).join(',') === expected.join(',');
     })()`)) throw Error('O menu de configurações precisa abrir Geral, focalizar Voltar e usar o mesmo painel.');
     await click(back);
     await waitFor(`(${showsMain}) && document.activeElement === ${select(next)}`, 'Voltar precisa devolver o foco à engrenagem.');

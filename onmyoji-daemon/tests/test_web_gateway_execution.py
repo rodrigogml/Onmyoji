@@ -71,10 +71,10 @@ class AppServer:
             ], "nextCursor": "next-page"}
         if method == "thread/start":
             self.threads += 1
-            return {"thread": {"id": f"thread-{self.threads}"}}
+            return {"thread": {"id": f"thread-{self.threads}", "cwd": params.get("cwd")}}
         thread = params["threadId"]
         if method == "thread/resume":
-            return {"thread": {"id": thread}}
+            return {"thread": {"id": thread, "cwd": params.get("cwd")}}
         if method == "thread/read":
             return {"thread": {"id": thread, "turns": self.history}}
         if method == "thread/inject_items":
@@ -148,6 +148,69 @@ def web_gateway(tmp_path, monkeypatch):
 def wait_idle(gateway):
     with gateway.workers_changed:
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
+
+
+def test_project_workspace_is_applied_to_thread_turn_and_sandbox(web_gateway, tmp_path):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    original, updated = tmp_path / "original", tmp_path / "updated"
+    original.mkdir()
+    updated.mkdir()
+    project = gateway.store.projects.create(owner, "Projeto", workspace=str(original), instructions="Use a pasta indicada.")
+    conversation = gateway.store.web_create(owner, project_id=project["id"])["id"]
+    gateway_id = "web:" + conversation
+    initial_request = app.request
+    unloads = []
+
+    def request(method, params, **kwargs):
+        if method == "thread/unsubscribe":
+            unloads.append(params["threadId"])
+            return {"status": "notLoaded"}
+        return initial_request(method, params)
+
+    app.request = request
+    gateway.store.web_submit(owner, conversation, "0" * 16, "Primeiro pedido")
+    gateway.store.projects.update(owner, project["id"], revision=1, changes={"workspace": str(updated)})
+    gateway.store.web_submit(owner, conversation, "1" * 16, "Próximo pedido")
+    gateway._wake_worker(gateway_id)
+    wait_idle(gateway)
+
+    starts = [params for method, params in app.calls if method in ("thread/start", "thread/resume")]
+    turns = [params for method, params in app.calls if method == "turn/start"]
+    assert [Path(params["cwd"]) for params in starts] == [original, updated]
+    assert [Path(params["cwd"]) for params in turns] == [original, updated]
+    assert [Path(params["sandboxPolicy"]["writableRoots"][0]) for params in turns] == [original, updated]
+    assert str(original) not in turns[1]["sandboxPolicy"]["writableRoots"]
+    assert "[PROJETO" in starts[1]["developerInstructions"]
+    assert "Use a pasta indicada." in starts[1]["developerInstructions"]
+    assert turns[0]["threadId"] == turns[1]["threadId"] and unloads == [turns[0]["threadId"]]
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    assert [record["text"] for record in history] == ["Primeiro pedido", "Resposta 1", "Próximo pedido", "Resposta 2"]
+
+
+def test_project_output_accepts_a_relative_file_in_the_effective_workspace(web_gateway, tmp_path):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    workspace = gateway.settings.root / "repositorio"
+    workspace.mkdir()
+    (workspace / "relatorio.txt").write_text("Relatório do projeto", encoding="utf-8")
+    project = gateway.store.projects.create(owner, "Projeto", workspace=str(workspace))
+    conversation = gateway.store.web_create(owner, project_id=project["id"])["id"]
+
+    def during_turn(context, event):
+        for request_id, name, published in (("output", "relatorio.txt", True),
+                                            ("private", "../configs/onmyoji-system.toml", False)):
+            response = gateway._app_request_event("item/tool/call", {**context, "namespace": "web_gateway", "tool": "send",
+                "arguments": {"request_id": request_id, "blocks": [{"type": "file", "file_path": name}]}}, event)
+            receipt = json.loads(response["contentItems"][0]["text"])
+            assert (receipt.get("status") == "published") is published
+
+    app.before_completion = during_turn
+    gateway.store.web_submit(owner, conversation, "p" * 16, "Publique o relatório")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    assert [item["name"] for message in history for item in message.get("attachments", [])] == ["relatorio.txt"]
 
 
 def test_web_publishes_ordered_media_during_turn_and_preserves_it_in_fork(web_gateway, monkeypatch):
@@ -347,6 +410,84 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
     assert app.turns == prior_turns + 1
     assert [method for method, _ in lifecycle][-3:] == mode_switch_calls
     assert set(known_goal_mode.values()) == {False}
+
+
+def test_reconfiguring_project_resumes_a_native_goal_with_the_new_workspace(web_gateway, tmp_path):
+    gateway, app = web_gateway
+    owner = "5" * 64
+    original, updated = tmp_path / "before", tmp_path / "after"
+    original.mkdir()
+    updated.mkdir()
+    project = gateway.store.projects.create(owner, "Projeto", workspace=str(original))
+    conversation = gateway.store.web_create(owner, project_id=project["id"])["id"]
+    gateway_id = "web:" + conversation
+    ordinary = app.request
+    started = threading.Event()
+    paused = threading.Event()
+    resumed = threading.Event()
+    event = {"process_epoch": app.process_epoch}
+    goal = None
+    contexts = []
+
+    def report_goal(thread, status):
+        nonlocal goal
+        goal = {"threadId": thread, "objective": "Concluir o roteiro", "status": status,
+                "updatedAt": (goal or {}).get("updatedAt", 0) + 1}
+        gateway._app_event("thread/goal/updated", {"threadId": thread, "goal": goal}, event)
+        return {"goal": goal}
+
+    def complete_turn(thread, turn, text):
+        gateway._app_event("item/completed", {"threadId": thread, "turnId": turn, "item": {
+            "id": "final-" + turn, "type": "agentMessage", "phase": "final_answer", "text": text,
+        }}, event)
+        gateway._app_event("turn/completed", {"threadId": thread, "turn": {"id": turn, "status": "completed"}}, event)
+
+    def request(method, params, **_kwargs):
+        thread = params.get("threadId")
+        if method in ("thread/start", "thread/resume"):
+            contexts.append(params)
+            return ordinary(method, params)
+        if method == "thread/unsubscribe":
+            return {"status": "notLoaded"}
+        if method == "thread/goal/get":
+            return {"goal": goal}
+        if method == "thread/goal/set" and params["status"] == "paused":
+            response = report_goal(thread, "paused")
+            paused.set()
+            return response
+        if method == "thread/goal/set" and params["status"] == "active":
+            response = report_goal(thread, "active")
+            if len(contexts) == 1:
+                gateway._app_event("turn/started", {"threadId": thread, "turn": {"id": "before"}}, event)
+                started.set()
+            else:
+                gateway._app_event("turn/started", {"threadId": thread, "turn": {"id": "after"}}, event)
+                active = gateway._goal_runs()[gateway_id].active
+                assert active.workspace == updated
+                workspace_roots = contexts[-1]["config"]["sandbox_workspace_write"]["writable_roots"]
+                from onmyoji_daemon.web_conversations.outbound import _outbox
+
+                outbox = _outbox(gateway, active)
+                assert outbox.is_relative_to(Path(workspace_roots[1]))
+                complete_turn(thread, "after", "Nova pasta aplicada")
+                report_goal(thread, "complete")
+                resumed.set()
+            return response
+        return ordinary(method, params)
+
+    app.request = request
+    assert gateway.web_goal_admit(owner, conversation, "start", "Concluir o roteiro", None, False)["pending"]
+    assert started.wait(3)
+    gateway.store.projects.update(owner, project["id"], revision=1, changes={"workspace": str(updated)})
+    gateway.web_project_changed(project["id"])
+    assert paused.wait(3)
+    assert not resumed.is_set()
+    complete_turn(goal["threadId"], "before", "Primeira pasta concluída")
+    assert resumed.wait(3)
+    wait_idle(gateway)
+    assert [Path(params["cwd"]) for params in contexts] == [original, updated]
+    assert gateway.web_goal_error(conversation) is None
+    assert gateway.store.web_history(owner, conversation)["messages"][-1]["text"] == "Nova pasta aplicada"
 
 
 def test_web_skill_change_only_invalidates_the_current_epoch(web_gateway, monkeypatch):

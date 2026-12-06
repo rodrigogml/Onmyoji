@@ -1470,7 +1470,7 @@ class WebConversationRepository:
                 AND (? IS NULL OR json_extract(value,'$.epoch')=?)""", ("web_goal:" + gateway_id, thread, epoch, epoch))
 
     def native_goal_turn(self, owner: str, conversation: str, generation: int, thread: str, epoch: str, turn: str,
-                         timeout: float) -> tuple[str, str, str] | None:
+                         timeout: float, *, execution_context: dict | None = None) -> tuple[str, str, str] | None:
         """Materializa uma continuação já iniciada pelo Codex, com a mesma identidade do Gateway."""
         with self._write():
             owned = self._owned(owner, conversation)
@@ -1482,7 +1482,7 @@ class WebConversationRepository:
                     AND process_epoch=? AND thread_id=? AND turn_id=?""", (gateway_id, generation, epoch, thread, turn)).fetchone():
                 return None
             inbox = self._goal_input(conversation, gateway_id, generation, "Continuação da meta",
-                                     {"source_trust": "AUTHORIZED_USER", "web_goal_continuation": True})
+                                     {"source_trust": "AUTHORIZED_USER", "web_goal_continuation": True, **(execution_context or {})})
             execution = self.store.reserve(gateway_id, generation, inbox, timeout)
             self.store.bind(execution, epoch, thread, turn)
             operation = self.store.operation(inbox, execution, "thread/goal/continue", turn)

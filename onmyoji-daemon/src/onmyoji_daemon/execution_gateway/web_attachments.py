@@ -19,10 +19,15 @@ class WebAttachmentPreparationError(RuntimeError):
     """Um anexo admitido não está disponível de forma íntegra para o turno."""
 
 
-def web_execution_staging(workspace: Path, execution: str) -> Path:
+def web_execution_staging(workspace: Path, execution: str, *, goal: str | None = None) -> Path:
     if not _IDENTIFIER.fullmatch(execution):
         raise WebAttachmentPreparationError("O identificador do turno Web é inválido.")
-    return workspace / ".onmyoji" / "web" / "staging" / execution
+    directory = workspace / ".onmyoji" / "web" / "staging"
+    if goal is not None:
+        if not _IDENTIFIER.fullmatch(goal):
+            raise WebAttachmentPreparationError("O identificador da meta Web é inválido.")
+        directory /= "goal-" + goal
+    return directory / execution
 
 
 def _attachment_suffix(name: str, mime: str) -> str:
@@ -73,10 +78,21 @@ def remove_web_execution_staging(workspace: Path, execution: str, resource: str)
     """Remove apenas a cópia transitória no diretório exato do turno."""
     try:
         directory = web_execution_staging(workspace, execution)
-        if Path(resource) != directory:
-            return False
+        candidate = Path(resource)
+        if candidate != directory:
+            parent = candidate.parent
+            if parent.parent != directory.parent or not parent.name.startswith("goal-"):
+                return False
+            directory = web_execution_staging(workspace, execution, goal=parent.name.removeprefix("goal-"))
+            if candidate != directory:
+                return False
         reject_links(directory)
         shutil.rmtree(directory)
+        if directory.parent.name.startswith("goal-"):
+            try:
+                directory.parent.rmdir()
+            except OSError:
+                pass
     except FileNotFoundError:
         return True
     except (OSError, ValueError, WebAttachmentPreparationError):

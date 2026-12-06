@@ -1358,6 +1358,11 @@ export function initializeChat(chat) {
             renderCatalogue();
             if (openFromProject) {
                 openFromProject = false;
+                const url = new URL(location.href);
+                if (url.searchParams.get('new') === '1') {
+                    url.searchParams.delete('new');
+                    window.history.replaceState(window.history.state, '', url);
+                }
                 const project = projects.defaultProject();
                 if (project) openDraft(project);
                 else if (!active) await restoreThread(requestNumber);

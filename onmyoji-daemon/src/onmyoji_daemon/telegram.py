@@ -268,6 +268,7 @@ class AppServerTurn:
     channel_type: str = "telegram"
     workspace: Path | None = None
     web_context: dict = field(default_factory=dict)
+    staging_goal: str | None = None
 
     def __post_init__(self) -> None:
         if not self.conversation_id:
@@ -1264,7 +1265,12 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
 
         workspace = self._web_run_workspace(project)
-        context_hash = hashlib.sha256(str(workspace).encode("utf-8")).hexdigest() if contextual else ""
+        context_hash = ""
+        if contextual:
+            settings = [str(workspace), self.settings.approval, self.settings.sandbox]
+            if goal_options is not None:
+                settings.extend((model, goal_options.get("reasoning_effort"), goal_options.get("service_tier"), execution_id))
+            context_hash = hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
         contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}:web-input-v5"
         self._execution_local.thread_contract = contract
         params = {
@@ -1289,7 +1295,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
         if project is not None:
-            policy = self._app_sandbox_policy(workspace, execution_id=execution_id)
+            sandbox_execution = f"goal-{execution_id}" if goal_options is not None and execution_id is not None else execution_id
+            policy = self._app_sandbox_policy(workspace, execution_id=sandbox_execution)
             if policy["type"] == "workspaceWrite":
                 params["config"]["sandbox_workspace_write"] = {"writable_roots": policy["writableRoots"], "network_access": False}
         if goal_options is not None:

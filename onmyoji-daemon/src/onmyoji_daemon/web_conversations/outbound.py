@@ -210,7 +210,8 @@ def _receipt(web, active, key, fingerprint=None):
 
 
 def _outbox(gateway, active):
-    directory = web_execution_staging(gateway.settings.project, active.execution_id) / "outbox"
+    directory = web_execution_staging(gateway.settings.project, active.execution_id,
+                                      goal=getattr(active, "staging_goal", None)) / "outbox"
     reject_links(directory)
     gateway.store.retain(str(directory.parent), active.execution_id)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -272,12 +273,16 @@ def _prepare(gateway, active, files, owner, conversation, block, maximum):
         path = _outbox(gateway, active) / name
     else:
         roots = transfer_roots(gateway.settings.root)
-        project_workspace = getattr(active, "workspace", None)
+        project_workspace = getattr(active, "workspace", None) if getattr(active, "web_context", {}).get("web_project") else None
+        value = Path(block["file_path"])
         if project_workspace is not None:
             roots.append(str(project_workspace))
-        path = authorized_file(block["file_path"], roots, maximum)
+            if not value.is_absolute() and not value.drive:
+                value = project_workspace / value
+        path = authorized_file(str(value), roots, maximum)
         workspace = gateway.settings.project.resolve()
-        if path.is_relative_to(gateway.settings.root.resolve()) or any(
+        project_file = project_workspace is not None and path.is_relative_to(project_workspace)
+        if (path.is_relative_to(gateway.settings.root.resolve()) and not project_file) or any(
             path.is_relative_to(workspace / ".onmyoji" / channel) for channel in ("web", "telegram")
         ):
             raise _error("invalid_source", "Selecione um arquivo de trabalho ou utilize o ID de anexo da conversa.")

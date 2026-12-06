@@ -504,7 +504,10 @@ class _Handler(BaseHTTPRequestHandler):
                         raise ValueError
                     resolve.with_speed(*options, strict_speed=True)
                 if resource:
-                    return 200, {"project": store.projects.update(owner, resource[1], revision=revision, changes=fields)}
+                    project = store.projects.update(owner, resource[1], revision=revision, changes=fields)
+                    if any(project[key] != saved[key] for key in ("workspace", "instructions", *PROJECT_OPTIONS)):
+                        gateway.web_project_changed(resource[1])
+                    return 200, {"project": project}
                 return 201, {"project": store.projects.create(owner, **fields)}
 
         return self.server.options.resolve_for(save)

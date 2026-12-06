@@ -29,6 +29,8 @@ class _GoalRun:
     goal: dict | None = None
     status: str = "starting"
     closing: bool = False
+    project_changed: threading.Event = field(default_factory=threading.Event)
+    resume_project: bool = False
 
 
 def _read_goal(client, epoch: str, thread: str) -> dict | None:
@@ -64,6 +66,14 @@ def _mutation_fields(action: str, objective: str | None, goal: dict | None, expe
 class WebGoalExecution:
     def _goal_runs(self) -> dict[str, _GoalRun]:
         return self.__dict__.setdefault("_native_web_goals", {})
+
+    def web_project_changed(self, project_id: str) -> None:
+        """Solicita a troca de contexto entre turnos de metas ativas do projeto."""
+        with self.app_server_lock:
+            for run in self._goal_runs().values():
+                if run.active.web_context.get("web_project", {}).get("id") == project_id and not run.closing:
+                    run.project_changed.set()
+                    run.changed.set()
 
     def web_goal_pending(self, conversation: str) -> bool:
         return self.store.web.goal_pending(conversation)
@@ -131,6 +141,8 @@ class WebGoalExecution:
                     with self.app_server_lock:
                         if run.closing or self._goal_runs().get(gateway_id) is not run:
                             raise WebConversationError("goal_conflict", "A execução da meta mudou. Atualize a conversa.")
+                        if action == "resume" and (run.project_changed.is_set() or run.resume_project):
+                            raise WebConversationError("goal_busy", "A meta está atualizando o contexto do projeto.")
                 goal = _read_goal(client, epoch, thread)
                 fields = _mutation_fields(action, objective, goal, expected, confirm)
                 if action == "edit" and run is None and goal["status"] == "active":
@@ -152,6 +164,9 @@ class WebGoalExecution:
                     with self.app_server_lock:
                         run.goal = updated
                         run.status = updated["status"] if updated else "cleared"
+                        if action in ("pause", "clear"):
+                            run.project_changed.clear()
+                            run.resume_project = False
                         run.changed.set()
                 elif updated is None or updated["status"] != "active":
                     self.store.web.release_native_goal(gateway_id, thread)
@@ -243,7 +258,7 @@ class WebGoalExecution:
                              channel_type="web", source_trust="WEB_OPERATOR",
                              execution_id=execution, inbox_id=inbox,
                              workspace=previous.workspace if previous else None,
-                             web_context=previous.web_context if previous else {})
+                             web_context=previous.web_context if previous else {}, staging_goal=run.slot.identifier)
 
     def _goal_by_thread(self, thread: str, epoch: str) -> _GoalRun | None:
         with self.app_server_lock:
@@ -276,7 +291,8 @@ class WebGoalExecution:
                 return True
             if active.turn_id:
                 continuation = self.store.web.native_goal_turn(run.owner, run.conversation, run.slot.generation, thread,
-                                                              run.epoch, turn_id, self.settings.turn_timeout)
+                                                              run.epoch, turn_id, self.settings.turn_timeout,
+                                                              execution_context=active.web_context)
                 if continuation is None:
                     return True
                 inbox, execution, operation = continuation
@@ -382,6 +398,22 @@ class WebGoalExecution:
                     self.store.save_terminal_output(execution, "not_started", None, "", "text", False)
             self._execution_local.active = None
             self.work.release()
+            if (run is not None and run.resume_project and run.status == "paused"
+                    and not slot.cancel_requested and not self.stop_event.is_set()
+                    and slot.generation == self._generation(slot.conversation_id)):
+                self._resume_project_goal(run)
+
+    def _resume_project_goal(self, run: _GoalRun) -> None:
+        """Admite a continuação pelo Gateway com as configurações atuais do projeto."""
+        from ..web_conversations.service import _ExecutionOptions
+
+        web_service = getattr(self, "_web_conversations", None)
+        options = web_service.server.options if web_service is not None else _ExecutionOptions(self)
+        try:
+            options.resolve_for(lambda resolve: self.web_goal_admit(
+                run.owner, run.conversation, "resume", None, goal_revision(run.goal), False, resolve_options=resolve))
+        except WebConversationError as error:
+            self._record_goal_error(run.conversation, error)
 
     def _mark_web_goal_uncertain(self, active) -> None:
         with self.store.lock, self.store.db:
@@ -413,6 +445,11 @@ class WebGoalExecution:
             if self.stop_event.is_set():
                 self._pause_native_web_goal(run)
                 return
+            if run.project_changed.is_set() and run.status == "active" and not run.slot.cancel_requested and not generation_lost:
+                run.project_changed.clear()
+                run.resume_project = self._pause_native_web_goal(run)
+                if run.status == "active" and not run.resume_project:
+                    run.project_changed.set()
             if pause_now or run.slot.cancel_requested or generation_lost or now >= deadline:
                 pause_now = False
                 deadline = now + self.settings.interrupt_grace_seconds
@@ -428,19 +465,22 @@ class WebGoalExecution:
             run.changed.wait(0.1)
             run.changed.clear()
 
-    def _pause_native_web_goal(self, run: _GoalRun) -> None:
+    def _pause_native_web_goal(self, run: _GoalRun) -> bool:
         try:
             with run.control:
                 goal = _read_goal(run.client, run.epoch, run.thread)
-                if goal and goal["status"] == "active":
+                paused = bool(goal and goal["status"] == "active")
+                if paused:
                     response = run.client.request("thread/goal/set", {"threadId": run.thread, "origin": "automatic", "status": "paused"},
                                                   timeout=8, process_epoch=run.epoch)
                     goal = response.get("goal")
                     if not isinstance(goal, dict) or goal.get("status") != "paused":
-                        return
+                        return False
                 with self.app_server_lock:
                     run.goal = goal
                     run.status = goal["status"] if goal else "cleared"
                     run.changed.set()
+                return paused
         except CodexProtocolError:
             self._record_goal_error(run.conversation, WebConversationError("goal_uncertain", "A pausa da meta não foi confirmada."))
+            return False
