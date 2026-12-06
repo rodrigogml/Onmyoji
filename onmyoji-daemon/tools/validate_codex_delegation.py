@@ -52,7 +52,7 @@ def _call(name: str, arguments: dict, ident: str) -> dict:
 class LoopbackProvider:
     """Provider falso que só devolve texto e chamadas de colaboração inofensivas."""
 
-    def __init__(self):
+    def __init__(self, *, before_response=None, select_output=None):
         self.hold = threading.Event()
         self.entered = threading.Event()
         self.child_hold = threading.Event()
@@ -72,6 +72,8 @@ class LoopbackProvider:
                 with owner.lock:
                     owner.requests.append(body)
                     number = len(owner.requests)
+                if before_response is not None:
+                    before_response(body, number)
                 text = _texts(body)
                 history = body.get("input", [])
                 last_user = max((index for index, item in enumerate(history) if _texts({"input": [item]}) in {"PROBE_PROFILE_PARENT", "PROBE_PROFILE_PARENT_AGAIN"}), default=-1)
@@ -164,6 +166,8 @@ class LoopbackProvider:
                         call = _call("ask_menu", {"question": "Menu sintético do Gateway", "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}, f"gateway_menu_{number}")
                         call["namespace"] = "telegram_gateway"
                         result = [call]
+                if select_output is not None:
+                    result = select_output(body, number) or result
                 response_id = f"resp_{number}"
                 events = [] if prefix else [{"type": "response.created", "response": {"id": response_id, "status": "in_progress", "output": []}}]
                 for index, item in enumerate(result, start=1 if prefix else 0):

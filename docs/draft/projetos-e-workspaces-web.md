@@ -101,5 +101,11 @@ As superfícies de entrada são o menu e o roteamento em `webui/public/index.php
 
 Usar as suítes existentes `test_web_conversation_repository.py`, `test_web_conversations_http.py`, `test_web_conversations_browser.py`, `test_web_codex_speed_browser.py`, `test_codex_app_server.py`, `test_codex_execution.py` e `test_instructions.py`. Acrescentar os casos específicos da migração, do contexto e dos componentes de Projetos. Executar com `python -B -m pytest`, com artefatos em `tmp/`. Antes de disponibilizar, testar upgrade de uma base populada e documentar recuperação com backup consistente do SQLite e dos metadados de arquivos. Atualizar o guia da Web UI, o contrato do Gateway e a documentação de instruções junto de cada entrega.
 
+Para reproduzir a validação nativa, execute da raiz em Windows ou Linux com o Codex local no `PATH` e um diretório de saída novo em `tmp/`. O laboratório usa repositórios de teste, um provedor local em loopback e um `CODEX_HOME` próprio.
+
+```sh
+python -B onmyoji-daemon/tools/validate_codex_projects.py --output tmp/projetos-app-server
+```
+
 > [!NOTE]
-> No Windows, o `codex-cli 0.173.0` abriu threads com os `AGENTS.md` e as skills das pastas informadas e carregou `.codex/config.toml` em um repositório confiável. Com o provider local determinístico, descarregar a thread antes de retomá-la aplicou a pasta nova e preservou o histórico. O sandbox `unelevated` permitiu ler e escrever na pasta selecionada em `workspace-write` e recusou a escrita na pasta anterior. Em `read-only`, a leitura funcionou e a escrita foi recusada na própria pasta. Testes do Gateway cobrem a pausa e a retomada de metas após editar a pasta. A retomada de metas contra o App Server real e a execução nativa no Linux ainda precisam de verificação.
+> No Windows, o `codex-cli 0.173.0` abriu threads com os `AGENTS.md` e as skills das pastas informadas e carregou `.codex/config.toml` em um repositório confiável. Descarregar a thread antes de retomá-la aplicou a pasta nova e preservou o histórico. O sandbox `unelevated` permitiu ler e escrever na pasta selecionada em `workspace-write` e recusou a escrita na pasta anterior. Em `read-only`, a leitura funcionou e a escrita foi recusada na própria pasta. Um teste pelo Gateway e pelo App Server real confirmou que a meta retomou na pasta nova, preservou a thread e registrou as respostas dos dois turnos. A execução nativa no Linux segue pendente.
