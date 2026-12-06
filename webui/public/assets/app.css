@@ -9,6 +9,8 @@
     --surface: #121b2a;
     --surface-hover: #1b2638;
     --field: #0d1523;
+    --table-row-odd: var(--surface);
+    --table-row-even: var(--surface-hover);
     --border: #263246;
     --border-strong: #39465d;
     --text: #f1f4fc;
@@ -35,6 +37,17 @@
     --sidebar-width: clamp(13.875rem, 17vw, 17.25rem);
     --content-padding: clamp(1.125rem, 2.75vw, 4.75rem);
     --content-icon-size: clamp(2.75rem, 4vw, 3.5rem);
+}
+
+/* Shared by portal, dialogs, Markdown previews and dynamically inserted tables. */
+table > tbody > tr:nth-child(odd),
+table > tbody > tr:nth-child(odd) > :is(th, td) {
+    background: var(--table-row-odd);
+}
+
+table > tbody > tr:nth-child(even),
+table > tbody > tr:nth-child(even) > :is(th, td) {
+    background: var(--table-row-even);
 }
 
 *, *::before, *::after {

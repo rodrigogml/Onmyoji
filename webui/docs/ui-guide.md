@@ -243,6 +243,10 @@ Enquanto o botão sinaliza que a ação está em execução, o painel pode anunc
 
 ## Cadastros e listagens
 
+Todas as tabelas da interface usam fundos alternados nas linhas do corpo (`tbody`): a primeira linha usa `--table-row-odd` (`--surface`) e a segunda usa `--table-row-even` (`--surface-hover`), repetindo a sequência. O padrão compartilhado fica em `public/assets/app.css` e cobre tabelas do portal, diálogos, detalhes do cofre, mensagens de Conversas e prévias Markdown de Skills, inclusive linhas inseridas ou substituídas por JavaScript.
+
+Aplique o mesmo fundo à linha inteira e às suas células `th` e `td`; o cabeçalho e a legenda mantêm seus estilos próprios. No responsivo, preserve a faixa de cor quando uma linha virar uma grade, como em Túneis, incluindo a área das ações. Use os tokens do tema, sem cores locais por tela e sem alterar as cores semânticas de texto, estados ou botões. Novas tabelas devem usar `thead` e `tbody` para herdar esse padrão automaticamente.
+
 Use `$renderDataTable($headings, $renderRows, caption: $caption)` para uma tabela de leitura, como a revisão de alterações locais. O template fornece a estrutura, os títulos de coluna e o estilo do cabeçalho. O corpo informa as linhas e usa `th scope="row"` no identificador. Informe `caption` para apresentar o nome da tabela ou `headingId` para associá-la a um título visível do painel. Use quebra de linha para caminhos longos.
 
 Use **Contas** e **Zonas** do Cloudflare como referência para tabelas de cadastro. O template `$renderCatalogTable($headingId, $identifierTitle, $rows, $renderActions)` recebe o ID do título do painel, o título da primeira coluna, as linhas com `id` e `label` e a função que renderiza as ações de cada linha.
