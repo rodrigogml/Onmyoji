@@ -89,6 +89,7 @@ if (($_GET['section'] ?? null) === 'mcp-email' && array_key_exists('signature_im
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
+    'projetos' => ['label' => 'Projetos', 'group' => 'Instância', 'icon' => 'projects'],
     'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
@@ -107,7 +108,6 @@ $sections = [
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
-    'projetos' => ['label' => 'Projetos', 'group' => '', 'icon' => 'projects'],
 ];
 $section = $_GET['section'] ?? 'conversas';
 if ($section === 'publicacao' && $method !== 'POST') {

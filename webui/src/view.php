@@ -99,7 +99,7 @@ $isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
 $navigationGroups = ['main' => [], 'settings' => []];
 foreach ($sections as $id => $item) {
-    if (!in_array($id, ['conversas', 'projetos'], true)) {
+    if ($id !== 'conversas') {
         $navigationGroups[$item['menu'] ?? 'main'][$item['group']][] = [$id, $item];
     }
 }
@@ -231,9 +231,6 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
                 <a class="section-link conversations-link" href="<?= $escape($sectionUrl('conversas')) ?>"<?= $isChat ? ' aria-current="page"' : '' ?>>
                     <?= $icon('chat') ?>
                     <span>Conversas</span>
-                </a>
-                <a class="section-link" href="<?= $escape($sectionUrl('projetos')) ?>"<?= $section === 'projetos' ? ' aria-current="page"' : '' ?>>
-                    <?= $icon('projects') ?><span>Projetos</span>
                 </a>
                 <?php $renderNavigation($navigationGroups['main']); ?>
             </nav>
