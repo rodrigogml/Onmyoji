@@ -87,7 +87,7 @@ PREFERENCES_CHECK = r"""
         throw Error('Excluir deve aparecer abaixo de Arquivar sem ficar escondido: ' + JSON.stringify(deletionVisibility));
     }
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 400, deviceScaleFactor: 1, mobile: false});
-    await waitFor("document.querySelector('[data-chat-menu]').getBoundingClientRect().bottom <= innerHeight - 7", 'O menu não acompanhou a redução da janela.');
+    await waitFor("document.querySelector('[data-chat-menu]:not([hidden])')?.getBoundingClientRect().bottom <= innerHeight - 7", 'O menu não acompanhou a redução da janela.');
     await evaluate("document.querySelector('[data-chat-delete]').scrollIntoView({block: 'nearest'})");
     const deletePoint = await evaluate(`(() => {
         const button = document.querySelector('[data-chat-delete]'), rect = button.getBoundingClientRect();
@@ -232,10 +232,15 @@ def test_composer_and_per_conversation_menu_on_mobile(tmp_path: Path, monkeypatc
     install_model_catalog(gateway, monkeypatch)
     gateway.apply_codex_defaults("fixture", "medium", "fast")
     catalog_client = gateway._app_client()
+    catalog_client.process_epoch = None
     model_list = catalog_client.request
 
-    def model_list_with_speeds(*args, **kwargs):
-        catalog = model_list(*args, **kwargs)
+    def model_list_with_speeds(method, params, **kwargs):
+        if method == "account/read":
+            return {"account": None}
+        if method == "account/rateLimits/read":
+            return {}
+        catalog = model_list(method, params, **kwargs)
         for model in catalog["data"]:
             if model["model"] == "fixture":
                 model["serviceTiers"] = [{"id": "standard", "name": "Normal"}, {"id": "fast", "name": "Rápida"}]

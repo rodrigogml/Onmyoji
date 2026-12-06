@@ -107,7 +107,7 @@ $sections = [
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
-    'projetos' => ['label' => 'Projetos', 'group' => '', 'icon' => 'overview'],
+    'projetos' => ['label' => 'Projetos', 'group' => '', 'icon' => 'projects'],
 ];
 $section = $_GET['section'] ?? 'conversas';
 if ($section === 'publicacao' && $method !== 'POST') {

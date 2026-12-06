@@ -3,7 +3,10 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     const picker = chat.querySelector('[data-chat-project-picker]');
     const selector = chat.querySelector('[data-chat-draft-project]');
     const context = chat.querySelector('[data-chat-project-context]');
+    const contextName = context.querySelector('[data-chat-project-context-name]');
+    const contextPath = context.querySelector('[data-chat-project-context-path]');
     const container = chat.querySelector('[data-chat-project-groups]');
+    const template = chat.querySelector('[data-chat-project-group-template]');
     const groups = new Map();
     const projects = new Map();
     function chooseFilter(requested) {
@@ -46,26 +49,17 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
 
     function group(id) {
         if (!groups.has(id)) {
-            const element = document.createElement('details');
-            element.className = 'chat-project-group';
-            element.open = true;
-            const heading = document.createElement('summary');
-            const list = document.createElement('ul');
-            const actions = document.createElement('div');
-            actions.className = 'chat-project-actions';
-            const start = document.createElement('button');
-            start.type = 'button';
-            start.className = 'chat-icon-button';
-            start.textContent = 'Nova conversa neste projeto';
+            const element = template.content.firstElementChild.cloneNode(true);
+            const heading = element.querySelector('[data-chat-project-group-name]');
+            const count = element.querySelector('[data-chat-project-group-count]');
+            const list = element.querySelector('ul');
+            const actions = element.querySelector('.chat-project-actions');
+            const start = element.querySelector('[data-chat-project-start]');
+            const browse = element.querySelector('[data-chat-project-browse]');
+            element.toggleAttribute('data-chat-no-project', !id);
             start.addEventListener('click', () => openDraft(id));
-            const browse = document.createElement('button');
-            browse.type = 'button';
-            browse.className = 'chat-icon-button';
-            browse.textContent = 'Ver todas';
             browse.addEventListener('click', () => { filter.value = id || 'none'; changeFilter(); });
-            actions.append(start, browse);
-            element.append(heading, actions, list);
-            groups.set(id, { element, heading, list, actions, start, browse });
+            groups.set(id, { element, heading, count, list, actions, start, browse });
         }
         return groups.get(id);
     }
@@ -96,8 +90,11 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             const count = searching || filterValue === 'pinned' || !project ? rows.length
                 : archived ? project.total_conversation_count - project.conversation_count : project.conversation_count;
             const name = project?.name || (id ? 'Projeto' : 'Sem projeto');
-            const label = `${name} · ${count}`;
-            if (target.heading.textContent !== label) target.heading.textContent = label;
+            if (target.heading.textContent !== name) target.heading.textContent = name;
+            if (target.count.textContent !== String(count)) {
+                target.count.textContent = count;
+                target.count.setAttribute('aria-label', `${count} ${count === 1 ? 'conversa' : 'conversas'}`);
+            }
             target.start.hidden = !id || archived || !activeProject(id);
             target.browse.hidden = filterValue !== 'all' || !project || count <= rows.length;
             target.actions.hidden = target.start.hidden && target.browse.hidden;
@@ -125,11 +122,12 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             selector.disabled = disabled;
             picker.hidden = existing || !projects.size;
             const project = lookup(recordId(thread));
-            const path = project?.workspace ?? defaultWorkspace;
+            const path = project ? (project.workspace ?? defaultWorkspace) || '' : '';
+            const name = project?.name || '';
             context.hidden = !project;
-            const label = [project?.name, path].filter(Boolean).join(' · ');
-            if (context.textContent !== label) context.textContent = label;
-            context.title = label;
+            if (contextName.textContent !== name) contextName.textContent = name;
+            if (contextPath.textContent !== path) contextPath.textContent = path;
+            context.title = [name, path].filter(Boolean).join(' · ');
         },
     };
 }

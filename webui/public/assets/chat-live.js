@@ -2287,7 +2287,8 @@ export function initializeChat(chat) {
             desktopFilesOpen = false;
             showPanel('files', false);
         } else {
-            showPanel(panel, false);
+            navigatePanel(panel);
+            syncRegions();
         }
     });
     if (typeof ResizeObserver === 'function') new ResizeObserver(syncRegions).observe(chat);

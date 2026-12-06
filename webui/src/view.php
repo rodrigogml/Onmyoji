@@ -22,6 +22,7 @@ $versionedAsset = static function (string $name): string {
 $icon = static function (string $name): string {
     $path = match ($name) {
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
+        'projects' => '<circle cx="12" cy="7.5" r="2.5"/><path d="M12 2.5V5m-1.2 4.7L5 21m8.2-11.3L19 21M7.8 15.5h8.4"/>',
         'instance' => '<path d="m12 3 8.5 4.7v8.6L12 21l-8.5-4.7V7.7L12 3Z"/><path d="m3.5 7.7 8.5 4.8 8.5-4.8M12 12.5V21m-4.2-15.6 8.4 4.7"/>',
         'code' => '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/>',
         'agent' => '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 4v3M2 11v5m20-5v5m-12 1h4"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/>',
@@ -55,6 +56,9 @@ $icon = static function (string $name): string {
         'chat' => '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9.4 11.5h.1m3 0h.1m3 0h.1"/>',
         'install' => '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
         'close' => '<path d="m6 6 12 12M18 6 6 18"/>',
+        'plus' => '<path d="M12 5v14M5 12h14"/>',
+        'archive' => '<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5v11h14v-11M10 13h4"/>',
+        'restore' => '<path d="M4 11a8 8 0 1 1 1.6 6M4 5v6h6"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
         'signature' => '<path d="M3 17c4.5-3 8.5-8.2 7-11-1.8-3.3-5.7 2-4.8 7.3.8 4.3 4.8 4 7-.7 1.5 4.4 4.2 2.9 6.8.8M4 21h16"/>',
         'image' => '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9" r="1.35"/><path d="m4 17 4.8-4.8 3.2 3.2 4.1-4.1 4.4 4.4"/>',
@@ -227,7 +231,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
                     <span>Conversas</span>
                 </a>
                 <a class="section-link" href="<?= $escape($sectionUrl('projetos')) ?>"<?= $section === 'projetos' ? ' aria-current="page"' : '' ?>>
-                    <?= $icon('overview') ?><span>Projetos</span>
+                    <?= $icon('projects') ?><span>Projetos</span>
                 </a>
                 <?php $renderNavigation($navigationGroups['main']); ?>
             </nav>

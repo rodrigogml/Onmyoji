@@ -310,6 +310,17 @@ dialog[data-portal-dialog][open] {
     flex-direction: column;
 }
 
+.portal-dialog-form {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+}
+
+dialog[data-portal-dialog]:has(> .portal-dialog-form) > .panel-header,
+.portal-dialog-form > .form-footer {
+    flex-shrink: 0;
+}
+
 .portal-dialog-body {
     min-height: 0;
     overflow-y: auto;

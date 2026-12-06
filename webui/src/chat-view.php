@@ -103,12 +103,26 @@ $renderRenameDialog = static function (): void { ?>
     </dialog>
 <?php };
 
-$renderCatalogueTools = static function () use ($chatIcon): void { ?>
+$renderCatalogueTools = static function (bool $live = false) use ($chatIcon, $icon, $escape, $sectionUrl): void { ?>
     <div class="chat-catalogue-tools">
         <label class="chat-search">
             <?= $chatIcon('search') ?>
             <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
         </label>
+        <?php if ($live) : ?>
+            <div class="chat-project-controls">
+                <label class="form-field">
+                    <select data-chat-project-filter aria-label="Filtrar por projeto">
+                        <option value="all">Todas as conversas</option>
+                        <option value="pinned">Fixadas</option>
+                        <option value="none">Sem projeto</option>
+                        <option value="archived-projects">Projetos arquivados</option>
+                    </select>
+                </label>
+                <a class="primary-button secondary-button catalog-icon-button" href="<?= $escape($sectionUrl('projetos')) ?>"
+                   aria-label="Gerenciar projetos" title="Gerenciar projetos"><?= $icon('projects') ?></a>
+            </div>
+        <?php endif; ?>
         <button class="chat-catalogue-switch" type="button" data-chat-show-archived><?= $chatIcon('archive') ?><span>Conversas arquivadas</span></button>
         <button class="chat-catalogue-switch" type="button" data-chat-show-active hidden><?= $chatIcon('back') ?><span>Voltar às conversas</span></button>
     </div>
@@ -147,11 +161,7 @@ if ($chatLive ?? false) :
             </div>
             <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span data-chat-new-label>Nova conversa</span></button>
         </div>
-        <?php $renderCatalogueTools(); ?>
-        <div class="chat-project-controls">
-            <select data-chat-project-filter aria-label="Filtrar por projeto"><option value="all">Todas</option><option value="pinned">Fixadas</option><option value="none">Sem projeto</option><option value="archived-projects">Projetos arquivados</option></select>
-            <a class="chat-icon-button" href="?section=projetos">Gerenciar projetos</a>
-        </div>
+        <?php $renderCatalogueTools(true); ?>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
             <section class="chat-share" data-chat-share aria-labelledby="chat-share-title" hidden>
                 <h3 id="chat-share-title">Compartilhar na conversa</h3>
@@ -159,8 +169,8 @@ if ($chatLive ?? false) :
                 <ul data-chat-share-files hidden></ul>
                 <p data-chat-share-prompt hidden>Escolha uma conversa da lista ou use o compositor de nova conversa.</p>
                 <p class="chat-feedback" data-chat-share-feedback role="status"></p>
-                <label class="chat-project-controls" data-chat-share-project-control hidden>
-                    Projeto da nova conversa
+                <label class="form-field" data-chat-share-project-control hidden>
+                    <span>Projeto da nova conversa</span>
                     <select data-chat-share-project></select>
                 </label>
                 <div class="chat-share-actions">
@@ -184,7 +194,11 @@ if ($chatLive ?? false) :
             <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
-                <p class="chat-project-context" data-chat-project-context hidden></p>
+                <p class="chat-project-context" data-chat-project-context hidden>
+                    <?= $icon('projects') ?>
+                    <span data-chat-project-context-name></span>
+                    <span data-chat-project-context-path></span>
+                </p>
             </div>
             <div class="chat-header-actions">
                 <button class="chat-icon-button chat-context-open" type="button" data-chat-context-open
@@ -204,9 +218,6 @@ if ($chatLive ?? false) :
             </div>
         </div>
         <div class="chat-composer-area">
-            <div class="chat-project-controls" data-chat-project-picker hidden>
-                <label>Projeto <select data-chat-draft-project><option value="">Sem projeto</option></select></label>
-            </div>
             <div class="chat-composer-notices">
             <p class="chat-feedback chat-history-feedback" id="chat-history-feedback" data-chat-history-feedback role="status"></p>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
@@ -231,6 +242,10 @@ if ($chatLive ?? false) :
                 </div>
             </div>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
+                <label class="form-field chat-draft-project" data-chat-project-picker hidden>
+                    <span><?= $icon('projects') ?>Projeto</span>
+                    <select data-chat-draft-project><option value="">Sem projeto</option></select>
+                </label>
                 <div class="chat-skill-suggestions chat-composer-popup" data-chat-skill-panel hidden>
                     <p class="chat-feedback" data-chat-skill-feedback role="status"></p>
                     <div id="chat-skill-suggestions" data-chat-skill-options role="listbox" aria-label="Sugestões de skills"></div>
@@ -356,53 +371,100 @@ if ($chatLive ?? false) :
             <pre tabindex="0" aria-label="Diferenças do arquivo" data-chat-diff-output hidden><code data-chat-diff-text></code></pre>
         </div>
     </dialog>
-    <dialog class="chat-rename-dialog chat-model-dialog" id="chat-model-dialog" data-chat-model-dialog aria-labelledby="chat-model-title">
-        <form data-chat-model-form>
+    <dialog id="chat-model-dialog" data-portal-dialog data-chat-model-dialog aria-labelledby="chat-model-title">
+        <header class="panel-header">
+            <?= $chatIcon('brain') ?>
             <h2 id="chat-model-title">Modelo</h2>
-            <label for="chat-model-select">Modelo</label>
-            <select id="chat-model-select" data-chat-model-select disabled><option value="">Herdar padrão</option></select>
-            <label for="chat-effort-select">Esforço de raciocínio</label>
-            <select id="chat-effort-select" data-chat-effort-select disabled><option value="">Herdar padrão</option></select>
-            <label for="chat-speed-select">Velocidade</label>
-            <select id="chat-speed-select" data-chat-speed-select disabled><option value="">Herdar padrão</option></select>
-            <p class="chat-model-status" data-chat-model-loading role="status" hidden>Consultando modelos…</p>
-            <div class="chat-rename-actions">
-                <button type="button" class="chat-icon-button" data-chat-model-retry hidden>Tentar novamente</button>
-                <button type="button" class="chat-icon-button" data-chat-model-cancel autofocus>Cancelar</button>
-                <button type="submit" class="chat-new-button" data-chat-model-save disabled>Salvar</button>
+        </header>
+        <form class="portal-dialog-form" data-chat-model-form>
+            <div class="portal-dialog-body">
+                <div class="form-fields">
+                    <label class="form-field">
+                        <span>Modelo</span>
+                        <select id="chat-model-select" data-chat-model-select disabled><option value="">Herdar padrão</option></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Esforço de raciocínio</span>
+                        <select id="chat-effort-select" data-chat-effort-select disabled><option value="">Herdar padrão</option></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Velocidade</span>
+                        <select id="chat-speed-select" data-chat-speed-select disabled><option value="">Herdar padrão</option></select>
+                    </label>
+                    <p class="chat-model-status" data-chat-model-loading role="status" hidden>Consultando modelos…</p>
+                </div>
             </div>
+            <footer class="form-footer">
+                <button type="button" class="primary-button secondary-button" data-chat-model-retry hidden>Tentar novamente</button>
+                <button type="button" class="primary-button secondary-button" data-chat-model-cancel autofocus>Cancelar</button>
+                <button type="submit" class="primary-button" data-chat-model-save disabled>Salvar</button>
+            </footer>
         </form>
     </dialog>
 
-    <dialog class="chat-rename-dialog chat-model-dialog" data-chat-customize-dialog aria-labelledby="chat-customize-title">
-        <form data-chat-customize-form>
+    <dialog data-portal-dialog data-chat-customize-dialog aria-labelledby="chat-customize-title">
+        <header class="panel-header">
+            <?= $icon('sliders') ?>
             <h2 id="chat-customize-title">Personalizar conversa</h2>
-            <label for="chat-comments-select">Comentários</label>
-            <select id="chat-comments-select" data-chat-comments-select>
-                <option value="false">Desativados</option>
-                <option value="true">Ativados</option>
-            </select>
-            <label for="chat-summary-select">Raciocínio</label>
-            <select id="chat-summary-select" data-chat-summary-select>
-                <option value="none">Desativado</option>
-                <option value="auto">Automático</option>
-                <option value="concise">Conciso</option>
-                <option value="detailed">Detalhado</option>
-            </select>
-            <label for="chat-execution-select">Execução</label>
-            <select id="chat-execution-select" data-chat-execution-select>
-                <option value="false">Desativada</option>
-                <option value="true">Ativada</option>
-            </select>
-            <label for="chat-conversation-instructions">Instruções adicionais</label>
-            <textarea id="chat-conversation-instructions" data-chat-conversation-instructions rows="4" maxlength="12000"></textarea>
-            <div class="chat-rename-actions">
-                <button type="button" class="chat-icon-button" data-chat-customize-cancel autofocus>Cancelar</button>
-                <button type="submit" class="chat-new-button" data-chat-customize-save>Salvar</button>
+        </header>
+        <form class="portal-dialog-form" data-chat-customize-form>
+            <div class="portal-dialog-body">
+                <div class="form-fields">
+                    <label class="form-field">
+                        <span>Comentários</span>
+                        <select id="chat-comments-select" data-chat-comments-select>
+                            <option value="false">Desativados</option>
+                            <option value="true">Ativados</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Raciocínio</span>
+                        <select id="chat-summary-select" data-chat-summary-select>
+                            <option value="none">Desativado</option>
+                            <option value="auto">Automático</option>
+                            <option value="concise">Conciso</option>
+                            <option value="detailed">Detalhado</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Execução</span>
+                        <select id="chat-execution-select" data-chat-execution-select>
+                            <option value="false">Desativada</option>
+                            <option value="true">Ativada</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Instruções adicionais</span>
+                        <textarea id="chat-conversation-instructions" data-chat-conversation-instructions rows="4" maxlength="12000"></textarea>
+                    </label>
+                </div>
             </div>
+            <footer class="form-footer">
+                <button type="button" class="primary-button secondary-button" data-chat-customize-cancel autofocus>Cancelar</button>
+                <button type="submit" class="primary-button" data-chat-customize-save>Salvar</button>
+            </footer>
         </form>
     </dialog>
 
+    <template data-chat-project-group-template>
+        <details class="chat-thread-group chat-project-group" open>
+            <summary class="chat-project-group-heading">
+                <span class="chat-project-group-icon"><?= $icon('projects') ?></span>
+                <span class="chat-project-group-name" data-chat-project-group-name></span>
+                <span class="chat-project-group-count" data-chat-project-group-count></span>
+                <span class="chat-project-group-toggle"><?= $chatIcon('chevron') ?></span>
+            </summary>
+            <ul></ul>
+            <div class="chat-project-actions">
+                <button type="button" class="chat-catalogue-switch" data-chat-project-start aria-label="Nova conversa neste projeto">
+                    <?= $chatIcon('plus') ?><span>Nova conversa</span>
+                </button>
+                <button type="button" class="chat-catalogue-switch" data-chat-project-browse>
+                    <span>Ver todas</span><?= $chatIcon('arrow-right') ?>
+                </button>
+            </div>
+        </details>
+    </template>
     <template data-chat-thread-template>
         <li class="chat-thread-row" data-chat-item>
             <span class="chat-thread-swipe-action" aria-hidden="true">

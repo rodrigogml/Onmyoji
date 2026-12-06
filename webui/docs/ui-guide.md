@@ -79,6 +79,8 @@ Em **Permissões de execução**, selecione o sandbox e a política de aprovaç�
 
 Abra **Projetos** no menu principal ou use **Gerenciar projetos** na lista de conversas. Cada projeto pode herdar a pasta da instância ou usar uma pasta local acessível ao daemon. **Verificar diretório** mostra o caminho e o modo de acesso do Codex. A conta do daemon precisa ter acesso à pasta e, se o modo permitir escrita, permissão para criar arquivos e subpastas. Alterar a pasta vale para os próximos trabalhos das conversas vinculadas. O histórico continua no mesmo projeto.
 
+O ícone de compasso identifica **Projetos** no menu e ao lado do filtro em **Conversas**. Use a seta ao lado do total de conversas para recolher ou expandir cada seção.
+
 Escolha o projeto no compositor ou use **Nova conversa neste projeto** na seção correspondente. O vínculo é definido no primeiro envio ou na criação de uma meta e acompanha a conversa e suas ramificações. Use os filtros do catálogo para ver conversas fixadas, sem projeto ou de projetos arquivados. Os rascunhos de texto e anexos do novo compositor são separados por projeto.
 
 Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
@@ -228,6 +230,7 @@ O ícone ao lado do caminho da pasta ou da entrada copia aquele caminho. Os íco
 
 ## Campos e formulários
 
+- Para formulários em diálogo, use `data-portal-dialog` no modal, `portal-dialog-form` no formulário e `portal-dialog-body` na área rolável. O cabeçalho e a área de ações ficam visíveis enquanto a pessoa percorre os campos.
 - Use `form-field` nos rótulos que envolvem um seletor ou um campo de texto. O CSS compartilhado define a tipografia, a distância entre rótulo e controle e a aparência do controle. Veja os seletores do **Codex CLI** e as mensagens de commit e merge em **Atualização do sistema**.
 - Use `disabled` nos campos que a pessoa não pode editar. Isso inclui valores derivados automaticamente e campos que dependem de uma validação anterior. Habilite o controle assim que a edição ficar disponível.
 - Mantenha as dependências na ordem em que serão usadas. Deixe a ação de validação junto aos dados que ela verifica e habilite a próxima etapa após a confirmação do servidor.

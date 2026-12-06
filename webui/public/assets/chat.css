@@ -147,6 +147,11 @@
     justify-content: space-between;
     gap: 0.5rem;
     width: 100%;
+    padding-inline: 0.85rem;
+}
+
+.chat-section-heading .chat-new-button {
+    padding-inline: 0.65rem;
 }
 
 .chat-thread-heading {
@@ -1856,7 +1861,7 @@ a.chat-file-card {
     font-size: 1.2rem;
 }
 
-.chat-rename-dialog input, .chat-model-dialog select {
+.chat-rename-dialog input {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.35rem 0.65rem;

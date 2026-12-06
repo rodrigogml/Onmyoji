@@ -788,6 +788,8 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
         project = gateway.store.projects.create(owner, "Pesquisa")
         gateway.store.web_create(owner, "Revisar fontes", project_id=project["id"])
         gateway.store.web_create(owner, "Assunto geral")
+        for index in range(12):
+            gateway.store.web_create(owner, f"Conversa geral {index + 1}")
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, "const projectId = " + json.dumps(project["id"]) + ";\n" + r"""
@@ -805,15 +807,37 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
                 await command('Page.navigate', {url: base + '/?section=projetos'});
                 await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Gerenciador não carregou.');
+                if (!await evaluate(`(() => {
+                    const menu = document.querySelector('.section-link[href="?section=projetos"] svg');
+                    const page = document.querySelector('.page-header svg');
+                    const panel = document.querySelector('.content-panel[data-projects-workspace]');
+                    const controls = [...panel.querySelectorAll('tbody tr:first-child .catalog-row-actions > :not([hidden])')];
+                    const top = controls[0]?.getBoundingClientRect().top;
+                    return menu?.innerHTML === page?.innerHTML && page?.querySelector('circle')
+                        && panel.querySelector('table.catalog-table tbody th[scope=row]')
+                        && controls.length >= 4 && controls.every(control => control.getBoundingClientRect().top === top);
+                })()`)) throw Error('Projetos deve usar o ícone e os componentes de cadastro do portal.');
                 await click('[data-projects-create]');
+                await waitFor("document.querySelector('[data-projects-dialog][data-portal-dialog]').open && document.activeElement.name === 'name'", 'O formulário deve abrir no diálogo padrão com foco no nome.');
                 await input('[data-projects-form] [name=name]', 'Administração');
                 await click('[data-projects-form] [type=submit]');
                 await waitFor("document.querySelector('[data-projects-list]').textContent.includes('Administração')", 'Projeto novo não apareceu.');
+                await click('[data-projects-delete]:not([hidden])');
+                await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
+                await click('[data-projects-delete-dialog] [value=cancel]');
+                await waitFor("!document.querySelector('[data-projects-delete-dialog]').open && document.querySelector('[data-projects-list]').textContent.includes('Administração')", 'Cancelar deve preservar o projeto.');
+                await click('[data-projects-delete]:not([hidden])');
+                await click('[data-projects-delete-dialog] [value=delete]');
+                await waitFor("!document.querySelector('[data-projects-list]').textContent.includes('Administração')", 'Confirmar deve remover o projeto vazio.');
                 await command('Page.navigate', {url: base + '/'});
                 await waitFor("document.querySelector('[data-chat-project-groups]')?.textContent.includes('Revisar fontes')", 'O catálogo não agrupou o projeto.');
                 await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Faltou a seção Sem projeto.');
-                await evaluate("[...document.querySelectorAll('.chat-project-group')].find(group => group.querySelector('summary').textContent.startsWith('Pesquisa')).querySelector('button').click()");
-                const selected = `document.querySelector('[data-chat-draft-project]').value === ${JSON.stringify(projectId)}`;
+                const projectGroup = `[...document.querySelectorAll('.chat-project-group')].find(group => group.querySelector('[data-chat-project-group-name]').textContent === 'Pesquisa')`;
+                await evaluate(`${projectGroup}.querySelector('summary').click()`);
+                await waitFor(`!(${projectGroup}).open`, 'O cabeçalho deve recolher sua seção.');
+                await evaluate(`${projectGroup}.querySelector('summary').click()`);
+                await evaluate(`${projectGroup}.querySelector('[data-chat-project-start]').click()`);
+                const selected = `document.querySelector('[data-chat-draft-project]')?.value === ${JSON.stringify(projectId)}`;
                 await waitFor(selected, 'A ação da seção não selecionou o projeto.');
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly", 'Rascunho do projeto não abriu.');
                 await input('[data-chat-input]', 'Rascunho Pesquisa');
@@ -826,10 +850,28 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor("document.querySelector('[data-chat-has-conversation]') && document.querySelector('[data-chat-project-context]').textContent.includes('Pesquisa') && document.querySelector('[data-chat-title]').textContent === 'Rascunho Pesquisa'", 'O celular não abriu a conversa vinculada.');
                 await click('[data-chat-show=threads]');
                 await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'threads'", 'Voltar no celular não abriu a lista.');
+                if (!await evaluate(`(() => {
+                    const list = document.querySelector('[data-chat-live-catalogue]');
+                    const controls = document.querySelector('.chat-project-controls');
+                    const pane = list.closest('.chat-threads');
+                    return controls.parentElement.matches('.chat-catalogue-tools') && list.scrollHeight > list.clientHeight
+                        && list.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1;
+                })()`)) throw Error('Os filtros devem preservar a região rolável de conversas.');
                 await select('[data-chat-project-filter]', projectId);
                 await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Rascunho Pesquisa') && !document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Filtro do projeto mostrou conversas de outro escopo.');
                 await click('.chat-project-controls a[href="?section=projetos"]');
                 await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Atalho Gerenciar projetos não abriu.');
+                await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+                await waitFor("getComputedStyle(document.querySelector('[data-projects-list] tbody tr')).display === 'grid' && document.documentElement.scrollWidth <= 320", 'O catálogo deve reorganizar as ações em uma tela de 320 px.');
+                await click('[data-projects-edit]');
+                if (!await evaluate(`(() => {
+                    const dialog = document.querySelector('[data-projects-dialog]');
+                    const body = dialog.querySelector('.portal-dialog-body');
+                    const footer = dialog.querySelector('.form-footer').getBoundingClientRect();
+                    return body.scrollHeight > body.clientHeight && footer.top >= body.getBoundingClientRect().bottom - 1
+                        && footer.bottom <= dialog.getBoundingClientRect().bottom;
+                })()`)) throw Error('O formulário deve rolar mantendo o rodapé do diálogo visível.');
+                await click('[data-projects-cancel]');
                 await click(`[data-projects-list] a[href$="project=${projectId}&new=1"]`);
                 await waitFor(`${selected} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && !document.querySelector('[data-chat-has-conversation]')`, 'O atalho não abriu o rascunho de projeto na navegação do portal.');
             """)

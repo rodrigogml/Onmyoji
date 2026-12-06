@@ -28,18 +28,11 @@ async function call(csrf, url, { method = 'GET', body } = {}) {
     return payload;
 }
 
-function textElement(tag, text, className = '') {
-    const element = document.createElement(tag);
-    element.textContent = text;
-    element.className = className;
-    return element;
-}
-
-function button(label, action) {
-    const element = textElement('button', label, 'chat-icon-button');
-    element.type = 'button';
-    element.addEventListener('click', action);
-    return element;
+function setBusy(button, busy) {
+    button.disabled = busy;
+    button.toggleAttribute('data-portal-busy', busy);
+    if (busy) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
 }
 
 function setOptions(select, options, value, inherited) {
@@ -58,8 +51,10 @@ export function initializeProjectsPage(root) {
     const form = lookup('form');
     const field = (name) => form.elements.namedItem(name);
     const dialog = lookup('dialog');
+    const deleteDialog = lookup('delete-dialog');
     const create = lookup('create');
-    const list = lookup('list');
+    const list = lookup('list').tBodies[0];
+    const rowTemplate = lookup('row');
     const filter = lookup('filter');
     const status = lookup('status');
     const retry = lookup('retry');
@@ -69,6 +64,7 @@ export function initializeProjectsPage(root) {
     const request = (url, options) => call(root.dataset.csrf, url, options);
     let projects = [];
     let current;
+    let deleting;
     let catalogue;
     let formEpoch = 0;
     let workspaceEpoch = 0;
@@ -77,38 +73,47 @@ export function initializeProjectsPage(root) {
     function render() {
         const displayed = projects.filter((project) => project.archived === (filter.value === 'archived'));
         list.replaceChildren(...displayed.map((project) => {
-            const row = document.createElement('li');
-            row.className = 'projects-row';
-            const copy = document.createElement('div');
-            copy.className = 'projects-copy';
-            const count = project.total_conversation_count;
-            copy.append(textElement('h2', project.name));
-            if (project.description) copy.append(textElement('p', project.description));
-            copy.append(textElement('p', `${count} ${count === 1 ? 'conversa' : 'conversas'} · ${project.model || 'Modelo herdado'}`));
-            copy.append(textElement('p', project.workspace || 'Pasta padrão da instância', 'projects-status'));
-            const actions = document.createElement('div');
-            actions.className = 'projects-actions';
-            const browse = textElement('a', 'Abrir conversas', 'chat-icon-button');
-            browse.href = `?section=conversas&project=${encodeURIComponent(project.id)}`;
-            actions.append(browse);
-            if (!project.archived) {
-                const start = textElement('a', 'Nova conversa', 'chat-icon-button');
-                start.href = `${browse.href}&new=1`;
-                actions.append(start);
+            const row = rowTemplate.content.firstElementChild.cloneNode(true);
+            const part = (name) => row.querySelector(`[data-projects-${name}]`);
+            function action(name, label) {
+                const control = part(name);
+                control.title = label;
+                control.setAttribute('aria-label', `${label}: ${project.name}`);
+                return control;
             }
-            actions.append(button('Editar', () => open(project)), button(project.archived ? 'Reativar' : 'Arquivar', () => {
-                void change(project, { archived: !project.archived });
-            }));
-            if (count === 0) actions.append(button('Excluir', () => {
-                if (window.confirm(`Excluir o projeto ${project.name}?`)) void change(project);
-            }));
-            row.append(copy, actions);
+            const count = project.total_conversation_count;
+            part('name').textContent = project.name;
+            part('description').textContent = project.description;
+            part('description').hidden = !project.description;
+            part('workspace-label').textContent = project.workspace || 'Pasta padrão da instância';
+            part('model-label').textContent = project.model || 'Modelo herdado';
+            part('count').textContent = `${count} ${count === 1 ? 'conversa' : 'conversas'}`;
+            const browse = action('browse', 'Abrir conversas');
+            browse.href = `?section=conversas&project=${encodeURIComponent(project.id)}`;
+            const start = action('start', 'Nova conversa');
+            start.hidden = project.archived;
+            if (!project.archived) start.href = `${browse.href}&new=1`;
+            action('edit', 'Editar projeto').addEventListener('click', () => void open(project));
+            part(project.archived ? 'archive' : 'restore').hidden = true;
+            const archive = action(project.archived ? 'restore' : 'archive', project.archived ? 'Reativar projeto' : 'Arquivar projeto');
+            archive.addEventListener('click', () => void change(project, { archived: !project.archived }, archive));
+            const remove = action('delete', 'Excluir projeto');
+            remove.hidden = count !== 0;
+            remove.addEventListener('click', () => {
+                deleting = { project, trigger: remove };
+                lookup('delete-description').textContent = `Excluir o projeto “${project.name}”?`;
+                deleteDialog.returnValue = '';
+                deleteDialog.showModal();
+            });
             return row;
         }));
         status.textContent = displayed.length ? '' : filter.value === 'archived' ? 'Nenhum projeto arquivado.' : 'Nenhum projeto ativo.';
     }
 
     async function load() {
+        const loading = lookup('loading');
+        loading.hidden = false;
+        status.textContent = '';
         retry.hidden = true;
         try {
             const response = await request('/api/projects');
@@ -118,16 +123,22 @@ export function initializeProjectsPage(root) {
         } catch (error) {
             status.textContent = error.message;
             retry.hidden = false;
+        } finally {
+            loading.hidden = true;
         }
     }
 
-    async function change(project, fields) {
+    async function change(project, fields, trigger) {
+        if (trigger) trigger.disabled = true;
         try {
             await request(projectUrl(project.id), { method: fields ? 'PATCH' : 'DELETE', body: { ...fields, revision: project.revision } });
             await load();
+            if (!root.contains(document.activeElement)) (filter.value === 'archived' ? filter : create).focus();
         } catch (error) {
             if (error.current) await load();
             status.textContent = error.message;
+        } finally {
+            if (trigger) trigger.disabled = false;
         }
     }
 
@@ -185,7 +196,7 @@ export function initializeProjectsPage(root) {
 
     function workspaceChanged() {
         workspaceEpoch += 1;
-        validate.disabled = false;
+        setBusy(validate, false);
         lookup('workspace-feedback').textContent = '';
         showWorkspace();
     }
@@ -196,12 +207,16 @@ export function initializeProjectsPage(root) {
     lookup('cancel').addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => { formEpoch += 1; workspaceChanged(); });
     dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
+    deleteDialog.addEventListener('close', () => {
+        if (deleteDialog.returnValue === 'delete' && deleting) void change(deleting.project, undefined, deleting.trigger);
+        deleting = undefined;
+    });
     field('workspace_mode').addEventListener('change', workspaceChanged);
     field('workspace').addEventListener('input', workspaceChanged);
     field('model').addEventListener('change', () => options({ model: field('model').value }));
     validate.addEventListener('click', async () => {
         const epoch = ++workspaceEpoch;
-        validate.disabled = true;
+        setBusy(validate, true);
         const notice = lookup('workspace-feedback');
         try {
             const workspace = field('workspace_mode').value === 'custom' ? field('workspace').value.trim() : null;
@@ -210,13 +225,14 @@ export function initializeProjectsPage(root) {
         } catch (error) {
             if (epoch === workspaceEpoch) notice.textContent = error.message;
         } finally {
-            if (epoch === workspaceEpoch) validate.disabled = false;
+            if (epoch === workspaceEpoch) setBusy(validate, false);
         }
     });
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (saving) return;
-        saving = submit.disabled = lookup('cancel').disabled = true;
+        saving = lookup('cancel').disabled = true;
+        setBusy(submit, true);
         feedback.textContent = '';
         const body = {
             name: field('name').value.trim(), description: field('description').value.trim(), instructions: field('instructions').value.trim() || null,
@@ -231,11 +247,13 @@ export function initializeProjectsPage(root) {
             await request(current ? projectUrl(current.id) : '/api/projects', { method: current ? 'PATCH' : 'POST', body });
             dialog.close();
             await load();
+            if (!root.contains(document.activeElement)) create.focus();
         } catch (error) {
             if (error.current) current = error.current;
             feedback.textContent = error.message;
         } finally {
-            saving = submit.disabled = lookup('cancel').disabled = false;
+            saving = lookup('cancel').disabled = false;
+            setBusy(submit, false);
         }
     });
     void load();
