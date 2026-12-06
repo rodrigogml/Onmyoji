@@ -904,10 +904,10 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                             const drawingHeight = svg.getBBox().height * svg.getScreenCTM().d;
                             return getComputedStyle(svg).stroke === 'rgb(255, 87, 87)'
                                 && avatar.top <= title.top + 1 && avatar.bottom >= preview.bottom - 1
-                                && avatar.right <= title.left && drawingHeight >= 32;
+                                && avatar.right <= title.left && drawingHeight >= 24 && drawingHeight <= 28;
                         });
                     })()`);
-                    if (!iconsFit) throw Error('Os ícones da lista devem ocupar as duas linhas e usar a cor principal da skin.');
+                    if (!iconsFit) throw Error('Os ícones da lista devem ter tamanho intermediário e usar a cor principal da skin.');
                 };
                 await checkCatalogueIcons();
                 if (!await evaluate(`(() => {

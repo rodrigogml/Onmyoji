@@ -471,7 +471,8 @@
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     align-self: stretch;
-    inline-size: 3rem;
+    place-items: center;
+    inline-size: 2.375rem;
     color: var(--gold);
 }
 
@@ -576,12 +577,12 @@
 
 .chat-thread-avatar svg {
     display: block;
-    inline-size: 100%;
-    block-size: 100%;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
 }
 
 .chat-thread-avatar [data-chat-thread-default-icon] svg {
-    scale: 1.15;
+    scale: 1.1;
 }
 
 .chat-send svg {
