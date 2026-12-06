@@ -340,12 +340,12 @@ class Supervisor:
 
     def _cloudflared_executable_version(self) -> dict[str, str]:
         """Sonda somente o executável efetivo no ambiente do Supervisor."""
-        from .cloudflare_tunnel.configuration import TunnelConfiguration
+        from .cloudflare_tunnel.configuration import CloudflaredConfiguration
         from .cloudflare_tunnel.exception import TunnelError
         from .cloudflare_tunnel.installer import asset_name, probe_cloudflared, runtime_cloudflared_path
 
         try:
-            settings = TunnelConfiguration(self.onmyoji_root).settings()
+            settings = CloudflaredConfiguration(self.onmyoji_root).settings()
             selected = str(settings.get("cloudflared_executable") or "cloudflared")
             resolved = runtime_cloudflared_path(selected, root=self.onmyoji_root)
             if not resolved:
@@ -375,20 +375,20 @@ class Supervisor:
     def handle(self, method: str, params: dict[str, Any]) -> Any:
         if method == "ping": return {"service": "onmyoji-daemon", "state": "running", **self.process_identity}
         if method == "list-services": return [self.status(name) for name in self.services]
-        if method == "cloudflare-tunnel.executable-inventory":
+        if method == "cloudflare-management.executable-inventory":
             if params:
                 raise RpcError("O inventário de executáveis não recebe parâmetros.", "invalid_arguments")
-            from .cloudflare_tunnel.configuration import TunnelConfiguration
+            from .cloudflare_tunnel.configuration import CloudflaredConfiguration
             from .cloudflare_tunnel.installer import runtime_cloudflared_path, system_cloudflared_paths
 
-            settings = TunnelConfiguration(self.onmyoji_root).settings()
+            settings = CloudflaredConfiguration(self.onmyoji_root).settings()
             resolved = runtime_cloudflared_path(str(settings.get("cloudflared_executable") or "cloudflared"), root=self.onmyoji_root)
             return {"paths": system_cloudflared_paths(root=self.onmyoji_root), "resolved": resolved}
-        if method == "cloudflare-tunnel.executable-version":
+        if method == "cloudflare-management.executable-version":
             if params:
                 raise RpcError("A consulta de versão do executável não recebe parâmetros.", "invalid_arguments")
             return self._cloudflared_executable_version()
-        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-tunnel.activate", "cloudflare-management.activate", "mini-apps.publication.update", "callbacks.publication.update"}:
+        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-management.activate", "mini-apps.publication.update", "callbacks.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:
             name = str(params.get("service") or "telegram")
@@ -417,7 +417,7 @@ class Supervisor:
                     timeout = 120
                 elif method == "mini-apps.file-review.create":
                     timeout = 30
-                elif method == "cloudflare-management.release-executable":
+                elif method in {"cloudflare-management.release-executable", "cloudflare-management.adopt-registered-tunnel"}:
                     timeout = 50
                 elif method in {"telegram.outbound.send", "telegram.outbound.send_location", "telegram.reply.send_location"}:
                     timeout = 120

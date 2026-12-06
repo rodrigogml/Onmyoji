@@ -34,7 +34,7 @@ ORIGIN_START_INTERVAL = 60
 LOG = logging.getLogger(__name__)
 REPAIR_LIFETIME = 300
 MAX_REPAIRS = 256
-OWNERSHIP_ERRORS = {"gateway_reserved", "gateway_only", "tunnel_ownership_unknown", "unsupported_remote_tunnel",
+OWNERSHIP_ERRORS = {"gateway_only", "tunnel_ownership_unknown", "unsupported_remote_tunnel",
                     "ingress_conflict", "dns_conflict", "zone_mismatch", "invalid_ingress", "invalid_origin", "origin_loop",
                     "panel_origin_unavailable", "panel_origin_ambiguous", "tunnel_name_conflict"}
 
@@ -125,8 +125,6 @@ class RegisteredTunnels:
                 (journal["account_id"] != account["account_id"] or journal["name"] != entry["name"]
                  or identifier and journal["tunnel_id"] != identifier)):
             raise TunnelError("tunnel_ownership_unknown", "A origem do Tunnel ID não pertence a este cadastro da instância.")
-        self.catalog.assert_unreserved(hostname=entry["hostname"], account_id=account["account_id"],
-                                       tunnel_id=journal["tunnel_id"] if journal else identifier, tunnel_name=entry["name"])
         if account.get("gateway_only"):
             raise TunnelError("gateway_only", "Confirme credenciais próprias de conta e zona para publicar este túnel.")
         return account
@@ -139,7 +137,6 @@ class RegisteredTunnels:
             raise TunnelError("zone_mismatch", "A zona da publicação possui outra identidade no catálogo.")
         if zone.get("gateway_only"):
             raise TunnelError("gateway_only", "Confirme credenciais próprias de conta e zona para publicar este túnel.")
-        self.catalog.assert_unreserved(hostname=host, account_id=account["account_id"], tunnel_id=identifier, tunnel_name=entry["name"])
         return TunnelDefinition(account["account_id"], zone["zone_id"], host, identifier, entry["name"]), zone
 
     def _origin(self, state, entry):
@@ -147,7 +144,7 @@ class RegisteredTunnels:
             url = _origin_url(entry["destination_url"])
             self.routes.validate_origin(url)
             host = (urlsplit(url).hostname or "").rstrip(".")
-            if (host == self.catalog.gateway().get("hostname") or host in state["hostnames"] or host in state["routes"]
+            if (host in state["hostnames"] or host in state["routes"]
                     or any(tunnel.get("hostname") == host for tunnel in state["tunnels"].values())):
                 raise TunnelError("origin_loop", "O destino não pode apontar para uma publicação Cloudflare desta instância.")
             return {"url": url}
@@ -283,17 +280,20 @@ class RegisteredTunnels:
                      origin_health=local)
 
     def _owned_dns(self, client, definition, journal, publication):
-        current = dns_snapshot(client.inspect_dns(definition, definition.tunnel_id))
+        record = client.inspect_dns(definition, definition.tunnel_id)
+        current = dns_snapshot(record)
+        if current is not None and publication.get("adopted_dns") == self._dns_fingerprint(record):
+            return current
         if current is not None and (current["managed_marker"] != journal["marker"] or
                                    publication["dns_id"] and current["id"] != publication["dns_id"]):
             raise TunnelError("dns_conflict", "O CNAME existente não pertence à publicação registrada deste túnel.")
         return current
 
     @staticmethod
-    def _owned_ingress(client, definition, rule):
+    def _owned_ingress(client, definition, rule, pending=None):
         configuration = client.get_configuration(definition)["config"]
         current = RegisteredTunnels._dedicated_rule(configuration, definition.hostname)
-        if current is not None and (rule is None or not rule_matches(rule, current)):
+        if current is not None and not any(expected is not None and rule_matches(expected, current) for expected in (rule, pending)):
             raise TunnelError("ingress_conflict", "O ingress contém regras que não correspondem à publicação registrada deste túnel.")
         return configuration, current
 
@@ -317,6 +317,10 @@ class RegisteredTunnels:
     def _fingerprint(value):
         return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    @classmethod
+    def _dns_fingerprint(cls, record):
+        return cls._fingerprint({key: record.get(key) for key in ("id", "type", "name", "content", "proxied", "comment")})
+
     @staticmethod
     def _stale_repair():
         return TunnelError("stale_repair", "A correção expirou ou o estado mudou após o diagnóstico. Execute o diagnóstico novamente.")
@@ -338,7 +342,6 @@ class RegisteredTunnels:
         if any(other["tunnel_id"] == target and other["alias"] != entry["alias"] for other in state["tunnels"].values()):
             return None
         try:
-            self.catalog.assert_unreserved(tunnel_id=target)
             return record if client.managed_tunnel_available(definition.account_id, target) else None
         except TunnelError:
             return None
@@ -352,7 +355,7 @@ class RegisteredTunnels:
         exists = tunnel_client.tunnel_exists(definition.account_id, definition.tunnel_id, definition.tunnel_name)
         current = self._owned_dns(dns_client, definition, journal, publication)
         if exists:
-            config, observed = self._owned_ingress(tunnel_client, definition, publication["rule"])
+            config, observed = self._owned_ingress(tunnel_client, definition, publication["rule"], publication.get("pending_rule"))
             desired = change_route(config, definition.hostname, observed, None)
         if current is not None:
             progress("retirando o CNAME criado pela instância")
@@ -370,6 +373,8 @@ class RegisteredTunnels:
         tunnel_client, dns_client = self.routes._clients(account, zone)
         rule = self._rule(definition.hostname, origin)
         publication = journal["publication"]
+        if publication and publication.get("adopted_origin") == self._fingerprint(origin):
+            rule = publication["rule"]
         if dns_repair is not None:
             candidate = self._replaceable_cname(state, entry, definition, tunnel_client, dns_client, journal, publication)
             if candidate is None or self._fingerprint(candidate) != dns_repair:
@@ -398,7 +403,8 @@ class RegisteredTunnels:
             publication = {"zone": entry["zone"], "zone_id": zone["zone_id"], "hostname": definition.hostname,
                            "rule": rule, "dns_id": ""}
         current = self._owned_dns(dns_client, definition, journal, publication) if dns_repair is None else None
-        configuration, observed = self._owned_ingress(tunnel_client, definition, None if new else publication["rule"])
+        configuration, observed = self._owned_ingress(tunnel_client, definition, None if new else publication["rule"],
+                                                      publication.get("pending_rule"))
         if new and current is not None:
             raise TunnelError("dns_conflict", "Já existe um CNAME para o hostname e ele não será adotado.")
         desired = change_route(configuration, definition.hostname, observed, rule)
@@ -406,9 +412,16 @@ class RegisteredTunnels:
             journal["publication"] = publication
             self._write(journal)
         if signature(configuration) != signature(desired):
+            publication["pending_rule"] = rule
+            self._write(journal)
             progress("aplicando o ingress do túnel")
             tunnel_client.set_configuration(definition, {"config": desired}, True)
             confirm_configuration(tunnel_client, definition, desired)
+        if publication["rule"] != rule or "pending_rule" in publication:
+            publication["rule"] = rule
+            publication.pop("pending_rule", None)
+            publication.pop("adopted_origin", None)
+            self._write(journal)
         if dns_repair is not None:
             progress("redirecionando somente o CNAME confirmado")
             publication["dns_id"] = candidate["id"]
@@ -425,6 +438,72 @@ class RegisteredTunnels:
             publication["dns_id"] = current["id"]
             self._write(journal)
         entry.update(tunnel_id=definition.tunnel_id, configuration_pending=False)
+        if publication.get("adopted_origin"):
+            options = rule.get("originRequest") or {}
+            return {"url": rule["service"], "ca_file": options.get("caPool"),
+                    "server_name": options.get("originServerName"), "public_host": options.get("httpHostHeader")}
+        return origin
+
+    def adopt(self, params: dict[str, Any], progress) -> dict[str, Any]:
+        """Inscreve um túnel dedicado já publicado após conferir suas identidades.
+
+        Conflitos de catálogo, ingress ou DNS interrompem a adoção antes de
+        gravar o vínculo. A adoção preserva o Tunnel ID e os recursos remotos.
+        """
+        identifier = params.get("tunnel_id", "")
+        if not isinstance(identifier, str) or not TUNNEL_ID.fullmatch(identifier):
+            raise TunnelError("invalid_tunnel_id", "Informe o Tunnel ID existente na Cloudflare.")
+        with self.serial, self.catalog.transaction(params.get("revision")) as state:
+            entry = self.catalog._registered_tunnel_definition(state, params)
+            account = self.catalog.require(state, "accounts", entry["account"])
+            zone = self.catalog.require(state, "zones", entry["zone"])
+            if account.get("gateway_only") or zone.get("gateway_only"):
+                raise TunnelError("unverified_credentials", "Confirme as credenciais da conta e da zona em Cloudflare antes de adotar.")
+            client, dns = self.routes._clients(account, zone)
+            progress("conferindo a identidade remota do túnel e seu CNAME")
+            remote = client.inspect_inventory_tunnel(account["account_id"], identifier)
+            name = remote["name"]
+            if any(other.get("tunnel_id") == identifier or (
+                other["account"] == entry["account"] and other["name"].casefold() == name.casefold()
+            ) for other in state["tunnels"].values()):
+                raise TunnelError("tunnel_in_use", "O túnel já pertence a outro cadastro local.")
+            client.check_tunnel(account["account_id"], identifier, name)
+            definition = TunnelDefinition(account["account_id"], zone["zone_id"], entry["hostname"], identifier, name)
+            record = dns.inspect_dns(definition, identifier)
+            snapshot = dns_snapshot(record)
+            if snapshot is None or snapshot["managed_marker"] or record.get("proxied") is not True:
+                raise TunnelError("dns_conflict", "A adoção exige o CNAME proxied deste túnel sem vínculo com outro cadastro.")
+            rule = self._dedicated_rule(client.get_configuration(definition)["config"], definition.hostname)
+            origin = self._origin(state, entry)
+            target = urlsplit((rule or {}).get("service", ""))
+            local = urlsplit(origin["url"])
+            same_origin = target == local
+            if entry["destination_type"] == "instance":
+                same_origin = (target.scheme == "https" and target.hostname in {"localhost", "127.0.0.1", "::1"}
+                               and target.port == local.port and not target.username and not target.password
+                               and target.path in ("", "/") and not target.query and not target.fragment)
+            if not same_origin:
+                raise TunnelError("ingress_conflict", "A rota publicada precisa apontar para o destino escolhido no formulário.")
+            options = rule.get("originRequest") or {}
+            if not isinstance(options, dict) or (target.scheme == "https" and options.get("noTLSVerify") is True):
+                raise TunnelError("invalid_ingress", "Habilite a verificação TLS da origem atual para adotar o túnel.")
+            key = self.catalog._new_tunnel_key(state, entry["hostname"], entry["zone"], entry["account"])
+            publication = {"hostname": definition.hostname, "zone": entry["zone"], "zone_id": definition.zone_id,
+                           "rule": rule, "dns_id": snapshot["id"], "adopted_dns": self._dns_fingerprint(record),
+                           "adopted_origin": self._fingerprint(origin)}
+            journal = {"schema_version": 1, "alias": key, "account_id": definition.account_id, "name": name,
+                       "tunnel_id": identifier, "marker": f"Onmyoji-route:{uuid4().hex}", "publication": publication,
+                       "deleting": False}
+            previous = self._read(key)
+            if previous is not None and {**journal, "marker": previous["marker"]} != previous:
+                raise TunnelError("tunnel_ownership_unknown", "Outro histórico local usa a chave deste hostname.")
+            if previous is None:
+                self._write(journal)
+            state["tunnels"][key] = {**entry, "alias": key, "name": name, "tunnel_id": identifier,
+                                     "enabled": True, "configuration_pending": False}
+        self.connectors.set_registered_ready(key, identifier)
+        self.wake.set()
+        return {"registered": True, "alias": key, "hostname": definition.hostname}
 
     def reconcile(self, key, progress=lambda _message: None, *, revision=None, dns_repair=None, automatic=False):
         """Atualiza o estado remoto e agenda novamente em caso de falha."""
@@ -456,11 +535,12 @@ class RegisteredTunnels:
                             journal = {"schema_version": 1, "alias": key, "account_id": account["account_id"], "name": entry["name"],
                                        "tunnel_id": "", "marker": f"Onmyoji-route:{uuid4().hex}", "publication": None, "deleting": False}
                             self._write(journal)
-                        if journal["publication"] is not None and journal["publication"]["rule"] != self._rule(entry["hostname"], origin):
+                        publication = journal["publication"]
+                        if publication is not None and (publication["hostname"], publication["zone"]) != (entry["hostname"], entry["zone"]):
                             if dns_repair is not None:
                                 raise self._stale_repair()
                             self._withdraw(state, entry, account, journal, progress)
-                        self._publish(state, entry, account, journal, origin, progress, dns_repair=dns_repair)
+                        origin = self._publish(state, entry, account, journal, origin, progress, dns_repair=dns_repair)
                 self.connectors.set_registered_ready(key, entry["tunnel_id"] if entry["enabled"] else "")
                 self._public_health(entry, origin, automatic=automatic, interval=interval)
                 return entry
@@ -606,7 +686,6 @@ class RegisteredTunnels:
                         != plan.evidence):
                     raise self._stale_repair()
                 name = entry["alias"][:48].rstrip("-") + "-" + uuid4().hex[:12]
-                self.catalog.assert_unreserved(account_id=definition.account_id, tunnel_name=name)
                 self._path(key).unlink(missing_ok=True)  # O journal ainda não contém recurso remoto.
                 entry["name"] = name
                 return

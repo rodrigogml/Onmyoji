@@ -4,7 +4,7 @@ const states = { running: 'Em execução', degraded: 'Com falhas', stopped: 'Par
 const serviceStates = { running: 'Em execução', starting: 'Iniciando', stopping: 'Parando', stopped: 'Parado', failed: 'Falha' };
 const services = { telegram: 'Gateway Telegram', 'mini-apps': 'Mini Apps', callbacks: 'Callbacks',
     'btg-payments-monitor': 'Monitor de pagamentos BTG', gateway: 'Gateway HTTP',
-    'cloudflare-tunnel': 'Cloudflare Tunnel', 'cloudflare-management': 'Gestão Cloudflare', 'task-scheduler': 'Agendador' };
+    'cloudflare-management': 'Gestão Cloudflare', 'task-scheduler': 'Agendador' };
 const actions = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
 const jobs = { queued: 'Solicitada', running: 'Em execução', success: 'Concluída', error: 'Falhou' };
 let dispose;

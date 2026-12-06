@@ -6,7 +6,7 @@ $daemonStateLabels = ['running' => 'Em execução', 'degraded' => 'Com falhas', 
     'unresponsive' => 'Sem resposta confirmada', 'not_installed' => 'Não instalado'];
 $daemonStateLabel = $daemonStateLabels[$daemon['state'] ?? ''] ?? 'Indisponível';
 $daemonServiceLabels = ['telegram' => 'Gateway Telegram', 'gateway' => 'Gateway HTTP', 'mini-apps' => 'Mini Apps',
-    'callbacks' => 'Callbacks', 'btg-payments-monitor' => 'Monitor de pagamentos BTG', 'cloudflare-tunnel' => 'Cloudflare Tunnel',
+    'callbacks' => 'Callbacks', 'btg-payments-monitor' => 'Monitor de pagamentos BTG',
     'cloudflare-management' => 'Gestão Cloudflare', 'task-scheduler' => 'Agendador'];
 ?>
 <div data-daemon-controls data-daemon-csrf="<?= $escape($csrf) ?>">

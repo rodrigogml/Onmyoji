@@ -42,7 +42,7 @@ def tunnel_registration(zone_setup, monkeypatch):
 
     monkeypatch.setattr(setup, "_call", unexpected)
     monkeypatch.setattr(setup, "_service", unexpected)
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", unexpected)
+    monkeypatch.setattr(setup.credentials, "resolve", unexpected)
     monkeypatch.setattr(web.ManagementCloudflareClient, "_call", unexpected)
     monkeypatch.setattr("socket.getaddrinfo", unexpected)
     return setup, catalog
@@ -207,8 +207,7 @@ def test_tunnel_registration_derives_an_available_alias_and_protects_its_zone(tu
     assert editing.value.code == "zone_in_use"
 
 
-@pytest.mark.parametrize(("reservation", "error"), [("route", "hostname_in_use"), ("gateway", "gateway_reserved"),
-                                                     ("other_zone", "hostname_in_use")])
+@pytest.mark.parametrize(("reservation", "error"), [("route", "hostname_in_use"),                                                      ("other_zone", "hostname_in_use")])
 def test_tunnel_registration_rejects_hostname_conflicts(tunnel_registration, reservation, error):
     setup, catalog = tunnel_registration
     payload = tunnel_values()
@@ -433,21 +432,6 @@ def test_zone_domain_is_unique_even_with_legacy_alias_and_distinct_zone_id(zone_
     assert catalog.read()["zones"]["zona_norte"]["credential_entry_path"] == r"Legado\DNS"
 
 
-def test_zone_identity_change_checks_existing_miniapps_binding_even_without_hostname_record(zone_setup):
-    setup, catalog = zone_setup
-    setup.perform("save_zone", zone_values(alias="zona_norte", credential_entry_path="Legado/DNS"))
-    publication = setup.configuration.path
-    publication.parent.mkdir(parents=True)
-    publication.write_text('schema_version = 1\ncatalog_zone_alias = "zona_norte"\n', encoding="utf-8")
-
-    with pytest.raises(web.TunnelError) as caught:
-        setup.perform("save_zone", zone_values(alias="zona_norte", domain="changed.example.com", revision=2,
-                                              credential_path_mode="standard"))
-
-    assert caught.value.code == "zone_in_use"
-    assert catalog.read()["zones"]["zona_norte"]["domain"] == "example.com"
-
-
 @pytest.mark.parametrize("domain", ["a-b.example.com", "x" * 63 + ".example.com"])
 def test_zone_internal_key_falls_back_when_derived_key_collides_or_exceeds_limit(zone_setup, domain):
     setup, catalog = zone_setup
@@ -503,7 +487,7 @@ def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_wi
         assert endpoint == f"/zones/{'b' * 32}/dns_records?per_page=1"
         return []
 
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    monkeypatch.setattr(setup.credentials, "resolve", resolve)
     monkeypatch.setattr(web.ManagementCloudflareClient, "_call", call)
     before = catalog.read()
 
@@ -518,7 +502,7 @@ def test_zone_access_uses_selected_entry_and_checks_zone_account_and_dns_read_wi
 def test_zone_access_refuses_wrong_cloudflare_account_before_dns_check(zone_setup, monkeypatch):
     setup, catalog = zone_setup
     payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args, **_kwargs: "fixture-zone-token")
+    monkeypatch.setattr(setup.credentials, "resolve", lambda *_args, **_kwargs: "fixture-zone-token")
 
     def call(_client, method, endpoint):
         assert (method, endpoint) == ("GET", f"/zones/{'b' * 32}")
@@ -536,7 +520,7 @@ def test_zone_access_sanitizes_dns_permission_failures(zone_setup, monkeypatch):
     setup, catalog = zone_setup
     payload = {name: value for name, value in zone_values(credential_path_mode="standard").items() if name != "confirm"}
     token = "fixture-zone-token"
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args, **_kwargs: token)
+    monkeypatch.setattr(setup.credentials, "resolve", lambda *_args, **_kwargs: token)
     monkeypatch.setattr(web.ManagementCloudflareClient, "check_zone", lambda *_args: None)
 
     def denied(_client, zone_id):
@@ -554,7 +538,7 @@ def test_zone_access_sanitizes_dns_permission_failures(zone_setup, monkeypatch):
 def test_zone_access_does_not_treat_incomplete_form_as_saved_row(zone_setup, monkeypatch):
     setup, _ = zone_setup
     setup.perform("save_zone", zone_values(alias="legacy_zone", credential_entry_path="Existing/Zone"))
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args: pytest.fail("Partial values must fail before KeePass."))
+    monkeypatch.setattr(setup.credentials, "resolve", lambda *_args: pytest.fail("Partial values must fail before KeePass."))
 
     with pytest.raises(web.TunnelError) as caught:
         setup.perform("test_zone_credentials", {"alias": "legacy_zone", "revision": 2, "credential_profile": "vault"})
@@ -582,7 +566,7 @@ def test_zone_access_checks_draft_values_even_if_they_cannot_be_saved(zone_setup
         return []
 
     monkeypatch.setattr(web.ManagementCloudflareClient, "_call", request)
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", lambda *_args, **_kwargs: "account-token")
+    monkeypatch.setattr(setup.credentials, "resolve", lambda *_args, **_kwargs: "account-token")
     assert setup.perform("test_zone_credentials", payload)["domain"] == domain
     with pytest.raises(web.TunnelError) as caught:
         setup.perform("save_zone", {**payload, "confirm": True})
@@ -627,7 +611,7 @@ def test_saved_zone_only_falls_back_when_a_legacy_standard_entry_is_missing(zone
             return {"id": "b" * 32, "name": "example.com", "account": {"id": "a" * 32}}
         return []
 
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    monkeypatch.setattr(setup.credentials, "resolve", resolve)
     monkeypatch.setattr(web.ManagementCloudflareClient, "_call", request)
     payload = {"alias": "zona_legada", "revision": before["revision"]}
     if expected_code:
@@ -659,7 +643,7 @@ def test_zone_access_reports_vault_cause_without_retrying_with_account_credentia
         calls.append((profile, path, field, diagnose_missing_entry))
         raise CredentialError(vault_error, "private stderr from KeePassXC")
 
-    monkeypatch.setattr(setup.configuration.credentials, "resolve", resolve)
+    monkeypatch.setattr(setup.credentials, "resolve", resolve)
     monkeypatch.setattr(web.ManagementCloudflareClient, "_call", lambda *_args: pytest.fail("Cloudflare deve aguardar uma senha válida."))
 
     with pytest.raises(web.TunnelError) as caught:
@@ -674,7 +658,7 @@ def test_zone_access_reports_vault_cause_without_retrying_with_account_credentia
 def test_delete_zone_confirmed_removes_only_catalog_record(zone_setup, monkeypatch):
     setup, catalog = zone_setup
     setup.perform("save_zone", zone_values(credential_path_mode="standard"))
-    monkeypatch.setattr(setup.configuration.credentials, "prepare_entry_removal", lambda *_args: pytest.fail("KeePass fica intacto."))
+    monkeypatch.setattr(setup.credentials, "prepare_entry_removal", lambda *_args: pytest.fail("KeePass fica intacto."))
     monkeypatch.setattr(setup, "_call", lambda *_args: pytest.fail("A exclusão é local."))
     request = {"alias": "example-com", "revision": 2}
 
@@ -695,7 +679,7 @@ def test_delete_zone_confirmed_removes_only_catalog_record(zone_setup, monkeypat
     assert not state["zones"] and state["revision"] == 3 and "principal" in state["accounts"]
 
 
-@pytest.mark.parametrize("dependency", ["hostname", "route", "miniapps", "legacy"])
+@pytest.mark.parametrize("dependency", ["hostname", "route"])
 def test_delete_zone_preserves_hostname_routes_and_integrated_publication(zone_setup, dependency):
     setup, catalog = zone_setup
     setup.perform("save_zone", zone_values(credential_path_mode="standard"))
@@ -720,25 +704,6 @@ def test_delete_zone_preserves_hostname_routes_and_integrated_publication(zone_s
 
     assert caught.value.code == "zone_in_use"
     assert catalog.read() == before
-
-
-@pytest.mark.parametrize("rpc_error", [
-    web.RpcError("unknown registered service"),
-    web.RpcError("O serviço solicitado não está registrado no Daemon.", "service_not_registered"),
-])
-def test_import_explains_when_the_running_daemon_lacks_cloudflare_management(tmp_path, monkeypatch, rpc_error):
-    setup = web.CloudflareWebSetup(tmp_path)
-
-    def call_rpc(method, payload):
-        assert method == "status" and payload == {"service": "cloudflare-management"}
-        raise rpc_error
-
-    monkeypatch.setattr(setup, "_call", call_rpc)
-
-    with pytest.raises(web.TunnelError, match=r"cloudflare-management.+Reinicie o serviço do Daemon") as caught:
-        setup.perform("import_gateway", {"confirm": True})
-
-    assert caught.value.code == "service_not_registered"
 
 
 def test_remote_tunnel_delete_check_explains_when_the_running_daemon_has_older_management(tmp_path, monkeypatch):
@@ -771,7 +736,7 @@ def test_status_is_read_only_and_shows_local_binary(tmp_path, monkeypatch):
 
     result = setup.perform("status", {})
 
-    assert result["tunnel"]["cloudflared_available"] is True
+    assert result["active_binary_available"] is True
     assert result["inspection_path"] == ""
     assert result["active_binary"] == str(binary)
     assert result["binary_candidates"] == [{"executable": str(binary), "source": "manual", "version": None,
@@ -791,7 +756,7 @@ def test_new_binary_is_checked_against_official_bytes_before_rpc(tmp_path, monke
     monkeypatch.setattr(web, "probe_cloudflared", lambda path: pytest.fail("the browser-selected file must not execute in the web process"))
     calls = []
     monkeypatch.setattr(setup, "_service", lambda name, start: calls.append((name, start)))
-    monkeypatch.setattr(setup, "_started_operation", lambda action, params: calls.append((action, params)) or {"state": "queued"})
+    monkeypatch.setattr(setup, "_binary_operation", lambda action, params: calls.append((action, params)) or {"state": "queued"})
 
     offline = setup.perform("inspect_binary", {"path": str(binary), "online": False})
     candidate = {"executable": str(binary), "version": None, "verified": False, "selectable": False,
@@ -803,13 +768,13 @@ def test_new_binary_is_checked_against_official_bytes_before_rpc(tmp_path, monke
     assert verified["candidates"] == [{**candidate, "version": "2026.11.0", "verified": True, "selectable": True}]
     assert verified["errors"] == []
     assert setup.perform("use_binary", {"path": str(binary), "confirm": True}) == {"state": "queued"}
-    assert calls == [("cloudflare-tunnel", True), ("use-cloudflared", {"executable": str(binary), "confirm": True,
+    assert calls == [("use-cloudflared", {"executable": str(binary), "confirm": True,
                                                                     "expected_version": "2026.11.0", "expected_digest": digest})]
 
     binary.write_bytes(b"changed bytes!!")
     with pytest.raises(web.TunnelError, match="SHA-256"):
         setup.perform("use_binary", {"path": str(binary), "confirm": True})
-    assert len(calls) == 2
+    assert len(calls) == 1
 
 
 def _executable(binary: Path, body: bytes) -> str:
@@ -913,9 +878,9 @@ def test_status_reads_version_only_for_path_selected_by_daemon(tmp_path, monkeyp
             return {"state": "running"}
         if method == "status":
             return {"state": "stopped"}
-        if method == "cloudflare-tunnel.executable-inventory":
+        if method == "cloudflare-management.executable-inventory":
             return {"resolved": str(daemon_binary), "paths": [str(web_binary), str(daemon_binary)]}
-        if method == "cloudflare-tunnel.executable-version":
+        if method == "cloudflare-management.executable-version":
             calls.append((payload, kwargs["timeout"]))
             return {"executable": str(daemon_binary if matching_path else web_binary), "version": "2026.12.2"}
         pytest.fail(f"RPC inesperada: {method}")
@@ -1015,9 +980,9 @@ def test_stale_external_path_metadata_uses_only_an_authorized_supervisor_probe(t
             return {"state": "running" if daemon_running else "stopped"}
         if method == "status":
             return {"state": "stopped"}
-        if method == "cloudflare-tunnel.executable-inventory":
+        if method == "cloudflare-management.executable-inventory":
             return {"resolved": str(binary)}
-        if method == "cloudflare-tunnel.executable-version":
+        if method == "cloudflare-management.executable-version":
             assert daemon_running and payload is None
             return {"executable": str(binary), "version": "2026.12.6"}
         pytest.fail(f"RPC inesperada: {method}")
@@ -1106,7 +1071,7 @@ def test_update_with_tunnel_stopped_resolves_supervisor_selection_without_starti
             return {"state": "running"}
         if method == "status":
             return {"state": "stopped", "pid": None}
-        if method == "cloudflare-tunnel.executable-inventory":
+        if method == "cloudflare-management.executable-inventory":
             return runtime
         if method == "cloudflare-management.release-executable":
             released.append(payload)
@@ -1150,13 +1115,12 @@ def test_update_requires_confirmation_and_delegates_without_a_client_path(tmp_pa
             setup.perform("update_binary", bad_payload)
         assert error.value.code == code
 
-    monkeypatch.setattr(setup, "_update_service_status", lambda: {"state": "running"})
 
-    def start(action, params):
-        assert action == "update-active-cloudflared" and params == payload
+    def update(revision):
+        assert revision == payload["binary_revision"]
         return {"state": "queued"}
 
-    monkeypatch.setattr(setup, "_started_operation", start)
+    monkeypatch.setattr(setup, "_update_binary", update)
     assert setup.perform("update_binary", payload) == {"state": "queued"}
 
 
@@ -1221,65 +1185,3 @@ def test_choose_managed_history_uses_pinned_release_and_preserves_rollback(tmp_p
     assert settings["cloudflared_executable"] == str(older) and settings["managed_digest"] == digest
     assert settings["previous_executable"] == str(current) and settings["previous_version"] == "2026.11.2"
     assert current.read_bytes() == b"active release" and older.read_bytes() == b"older verified release"
-
-
-def test_configure_requires_confirmation_revision_and_vault_reference(tmp_path, monkeypatch):
-    setup = web.CloudflareWebSetup(tmp_path)
-    monkeypatch.setattr(setup.configuration.credentials, "password_exists", lambda profile, entry: (profile, entry) == ("prod", "Agent/Serviço/CloudflareTunnel:APIToken"))
-    values = {"account_id": "a" * 32, "zone_id": "b" * 32, "hostname": "APP.EXAMPLE.COM",
-              "credential_profile": "prod", "credential_entry_path": "Agent/Serviço/CloudflareTunnel:APIToken",
-              "revision": setup.status()["revision"]}
-
-    with pytest.raises(web.TunnelError) as failure:
-        setup.perform("configure", values)
-    assert failure.value.code == "confirmation_required"
-    with pytest.raises(web.TunnelError) as failure:
-        setup.perform("configure", {**values, "confirm": True, "api_token": "private"})
-    assert failure.value.code == "invalid_arguments"
-    assert not setup.configuration.path.exists()
-
-    updated = setup.perform("configure", {**values, "confirm": True})
-    assert updated["settings"]["hostname"] == "app.example.com"
-    assert updated["settings"]["credential_profile"] == "prod"
-    with pytest.raises(web.TunnelError) as failure:
-        setup.perform("configure", {**values, "confirm": True})
-    assert failure.value.code == "stale_config"
-
-
-def test_provision_requires_recent_new_inspection(tmp_path, monkeypatch):
-    setup = web.CloudflareWebSetup(tmp_path)
-    calls = []
-    id_ = "a" * 32
-    inspection = {"operation_id": id_, "operation": "inspect-publication", "state": "succeeded", "finished_at": time.time(),
-                  "result": {"status": "existing", "hostname": "app.example.com", "new_origin": "https://localhost:39390"}}
-    monkeypatch.setattr(setup.configuration, "settings", lambda: {"hostname": "app.example.com", "gateway_url": "https://localhost:39390"})
-    monkeypatch.setattr(setup, "_operation", lambda identifier: inspection)
-    monkeypatch.setattr(setup, "_prepare_publication", lambda: calls.append("prepare") or {"gateway_url": "https://localhost:39390"})
-    monkeypatch.setattr(setup, "_started_operation", lambda action, params: calls.append(action) or {"state": "queued"})
-
-    with pytest.raises(web.TunnelError) as failure:
-        setup.perform("provision", {"preview_id": id_, "confirm": True})
-    assert failure.value.code == "stale_preview"
-    assert calls == []
-    inspection["result"]["status"] = "new"
-    assert setup.perform("provision", {"preview_id": id_, "confirm": True}) == {"state": "queued"}
-    assert calls == ["prepare", "provision"]
-
-    monkeypatch.setattr(setup, "_prepare_publication", lambda: {"gateway_url": "https://localhost:40800"})
-    with pytest.raises(web.TunnelError) as failure:
-        setup.perform("provision", {"preview_id": id_, "confirm": True})
-    assert failure.value.code == "stale_preview"
-
-
-def test_operation_status_reads_sanitized_history_when_daemon_is_offline(tmp_path):
-    setup = web.CloudflareWebSetup(tmp_path)
-    id_ = "a" * 32
-    history = Path(web.cloudflare_tunnel_state_path(tmp_path)) / "operations.json"
-    history.parent.mkdir(parents=True)
-    history.write_text(json.dumps({"operations": {id_: {"operation_id": id_, "operation": "inspect-publication", "state": "succeeded",
-                       "result": {"status": "existing", "tunnel_token": "private", "current_origin": "https://user:secret@example.com/"}}}}),
-                       encoding="utf-8")
-
-    result = setup.perform("operation_status", {"operation_id": id_})
-
-    assert result["result"] == {"status": "existing", "current_origin": ""}

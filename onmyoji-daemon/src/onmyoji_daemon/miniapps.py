@@ -151,7 +151,7 @@ class MiniAppsGateway:
         self.sockets: dict[str, set[web.WebSocketResponse]] = {}
         self.http_loop: asyncio.AbstractEventLoop | None = None; self.http_thread: threading.Thread | None = None
         self.http_runner: web.AppRunner | None = None; self.last_error: str | None = None
-        self.publication: dict[str, Any] = {"public_origin": None, "gateway_ready": False, "public_ready": False, "listeners": [], "tunnel": {"configured": False}}
+        self.publication: dict[str, Any] = {"public_origin": None, "gateway_ready": False, "public_ready": False, "listeners": []}
         self.http_ready = False
         self._migrate()
         self._restore_publications()
@@ -415,20 +415,14 @@ class MiniAppsGateway:
             "action": "Crie a Mini App no workspace e publique-a pelo MCP Mini Apps." if not apps else "Use 'Publicações Mini App' para consultar URLs e estado.",
         })
         publication = self.publication_status("a")
-        tunnel = dict(publication.get("tunnel") or {})
-        if not tunnel.get("configured"):
-            tunnel_state, tunnel_detail, tunnel_action = "info", "Não configurado; exposição pública é opcional.", "Configure um domínio somente se precisar de acesso externo."
-        elif not tunnel.get("provisioned"):
-            tunnel_state, tunnel_detail, tunnel_action = "action", "Configurado, mas o Tunnel e o DNS ainda não foram provisionados.", "Revise os dados e provisione o Tunnel com confirmação."
-        elif not tunnel.get("cloudflared_available"):
-            tunnel_state, tunnel_detail, tunnel_action = "action", "Tunnel provisionado, mas cloudflared não foi encontrado.", "Instale cloudflared oficial ou informe o caminho do executável."
-        elif not tunnel.get("running"):
-            tunnel_state, tunnel_detail, tunnel_action = "action", "Tunnel provisionado, porém parado.", "Consulte Publicação externa para diagnosticar e iniciar o Tunnel."
-        elif not publication.get("available"):
-            tunnel_state, tunnel_detail, tunnel_action = "action", "Transporte iniciado, mas a publicação externa ainda não está disponível.", "Confira Gateway, listener e conexão Cloudflare no menu Publicação externa."
-        else:
-            tunnel_state, tunnel_detail, tunnel_action = "ok", f"Em execução para {tunnel['hostname']}.", ""
-        checks.append({"id": "tunnel", "state": tunnel_state, "label": "Domínio e Cloudflare Tunnel", "detail": tunnel_detail, "action": tunnel_action})
+        origin = publication.get("public_origin")
+        checks.append({
+            "id": "public-host",
+            "state": "ok" if publication["available"] else "action" if origin else "info",
+            "label": "Endereço público",
+            "detail": origin or "A publicação pública é opcional.",
+            "action": "" if publication["available"] else "Selecione e valide um endereço para Mini Apps em Hosts da aplicação.",
+        })
         local_ready = gateway_ready and workspace_ready and tls_ready
         public_ready = local_ready and publication["available"]
         return {
@@ -437,7 +431,6 @@ class MiniAppsGateway:
             "local_url": f"https://localhost:{self.http_port}",
             "checks": checks,
             "apps": {"total": len(apps), "unhealthy": len(unhealthy), "items": app_summaries},
-            "tunnel": tunnel,
             "publication": {key: publication.get(key) for key in ("public_origin", "gateway_ready", "available", "checked_at")},
         }
 
@@ -715,7 +708,7 @@ class MiniAppsGateway:
             return {"schema_version": 1, "listeners": [{"path_prefix": "a", "target": f"https://127.0.0.1:{self.http_port}", "ca_file": str(self.tls_dir / "ca.pem"), "ready": self.http_ready}]}
         if action == "publication.update":
             with self.lock:
-                self.publication = {key: params.get(key) for key in ("public_origin", "gateway_ready", "public_ready", "listeners", "tunnel", "checked_at", "confirmed_at", "error_code", "last_error")}
+                self.publication = {key: params.get(key) for key in ("public_origin", "gateway_ready", "public_ready", "listeners", "checked_at", "confirmed_at", "error_code", "last_error")}
             return {"updated": True}
         if action == "status": return {"state": "running", "http_port": self.http_port, "apps": len(self.list()), "last_error": self.last_error}
         if action == "diagnose": return self.diagnose()

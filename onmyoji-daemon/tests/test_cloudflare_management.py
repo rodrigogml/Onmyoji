@@ -176,23 +176,20 @@ def operation(service, action, /, *, expected="succeeded", **params):
     return result["result"] if expected == "succeeded" else result
 
 
-def test_catalog_saves_and_rejects_a_stale_revision_and_reserved_gateway(tmp_path):
+def test_catalog_ignores_removed_tunnel_service_configuration(tmp_path):
     catalog = CloudflareManagementCatalog(tmp_path)
     assert catalog.status()["revision"] == 0 and not catalog.path.exists()
     configure(catalog)
-    legacy = catalog.gateway_configuration.path
+    legacy = catalog.root / 'configs/daemon/services/cloudflare-tunnel/tunnel.toml'
     legacy.parent.mkdir(parents=True, exist_ok=True)
     original = (f'schema_version = 1\naccount_id = "{ACCOUNT}"\nzone_id = "{ZONE}"\n'
                 f'hostname = "akuma.example.com"\ntunnel_id = "{GATEWAY_ID}"\ncredential_entry_path = "private/vault/ref"\n')
     legacy.write_text(original, encoding="utf-8")
 
     projected = CloudflareManagementCatalog(tmp_path).status()
-    assert projected["gateway"]["hostname"] == "akuma.example.com" and projected["gateway"]["reserved"]
-    assert "credential_entry_path" not in projected["gateway"]
     assert legacy.read_text(encoding="utf-8") == original
+    assert "gateway" not in projected
     for kind, values, code in [
-        ("hostname", {"hostname": "akuma.example.com", "zone": "main"}, "gateway_reserved"),
-        ("tunnel", {"alias": "taken", "account": "empresa", "name": "another-name", "tunnel_id": GATEWAY_ID}, "gateway_reserved"),
         ("hostname", {"hostname": "host.example.org", "zone": "main"}, "zone_mismatch"),
         ("origin", {"alias": "blocked", "url": "http://169.254.169.254"}, "invalid_origin"),
         ("origin", {"alias": "blocked", "url": "https://login:secret@example.org"}, "invalid_origin"),
@@ -202,6 +199,41 @@ def test_catalog_saves_and_rejects_a_stale_revision_and_reserved_gateway(tmp_pat
             _save(catalog, kind, **values)
         assert refusal.value.code == code
     assert catalog.status()["revision"] == projected["revision"]
+
+
+@pytest.mark.parametrize("conflict", [None, "wrong_listener", "managed_dns"])
+def test_adopts_existing_web_tunnel_with_same_dns_and_no_remote_writes(configured, monkeypatch, conflict):
+    from onmyoji_daemon.public_hosts.cloudflare import read_tunnel_inventory
+    from onmyoji_daemon import web_panel_origin
+
+    service, remote = configured
+    hostname = "akuma.example.com"
+    remote.tunnels[GATEWAY_ID] = {"id": GATEWAY_ID, "account_tag": ACCOUNT, "name": "publicado",
+                                  "config_src": "cloudflare", "status": "healthy"}
+    target = "https://localhost:39390" if conflict == "wrong_listener" else "https://localhost:4433"
+    remote.configurations[GATEWAY_ID] = {"ingress": [{"hostname": hostname, "service": target},
+                                                   {"service": "http_status:404"}]}
+    remote.dns[hostname] = {"id": "d" * 32, "type": "CNAME", "name": hostname, "proxied": True,
+                            "content": GATEWAY_ID + ".cfargotunnel.com",
+                            "comment": "Onmyoji-route:" + "d" * 32 if conflict == "managed_dns" else ""}
+    monkeypatch.setattr(web_panel_origin, "read_panel_origin", lambda _root: {"url": "https://127.0.0.1:4433"})
+    params = {"zone": "main", "hostname_label": "akuma", "destination_type": "instance",
+              "tunnel_id": GATEWAY_ID, "revision": service.catalog.read()["revision"], "confirm": True}
+
+    if conflict:
+        with pytest.raises(TunnelError) as rejected:
+            rpc(service, "adopt-registered-tunnel", **params)
+        assert rejected.value.code == {"wrong_listener": "ingress_conflict", "managed_dns": "dns_conflict"}[conflict]
+        assert "akuma-example-com" not in service.catalog.read()["tunnels"]
+    else:
+        result = rpc(service, "adopt-registered-tunnel", **params)
+        entry = service.catalog.read()["tunnels"][result["alias"]]
+        assert entry["tunnel_id"] == GATEWAY_ID and entry["enabled"]
+        route = read_tunnel_inventory(service.catalog.root).select(result["alias"], hostname)
+        assert route.points_to_web_ui and route.provisioned
+        journal = service.registered._read(result["alias"])
+        assert journal["publication"]["dns_id"] == remote.dns[hostname]["id"]
+    assert all(method == "GET" for _token, method, _path in remote.calls)
 
 
 def test_publish_edit_remove_and_rollback_only_owned_dns(configured):
@@ -270,7 +302,7 @@ def test_dns_inventory_refuses_invalid_filters(configured, fields, error):
 
 def test_tunnel_inventory_excludes_only_confirmed_remote_tunnel_and_preserves_dns(configured):
     service, remote = configured
-    gateway = service.catalog.gateway_configuration.path
+    gateway = service.catalog.root / 'configs/daemon/services/cloudflare-tunnel/tunnel.toml'
     gateway.parent.mkdir(parents=True, exist_ok=True)
     gateway.write_text(f'schema_version = 1\naccount_id = "{ACCOUNT}"\ntunnel_id = "{GATEWAY_ID}"\n', encoding="utf-8")
     local_id, active_id, external_id = (str(UUID(int=identifier)) for identifier in (101, 102, 103))
@@ -287,10 +319,10 @@ def test_tunnel_inventory_excludes_only_confirmed_remote_tunnel_and_preserves_dn
     assert inventory["local_links_verified"] is True
     contents = {item["tunnel_id"]: item for item in inventory["tunnels"]}
     assert "never-return-this-token" not in str(inventory)
-    assert contents[GATEWAY_ID]["reserved"] and contents[GATEWAY_ID]["delete_blocker"]
+    assert not contents[GATEWAY_ID]["reserved"] and contents[GATEWAY_ID]["delete_ticket"]
     assert contents[local_id]["local_alias"] == "painel" and contents[local_id]["delete_blocker"]
     assert contents[active_id]["status"] == "healthy" and contents[active_id]["delete_blocker"]
-    assert all("delete_ticket" not in contents[key] for key in (GATEWAY_ID, local_id, active_id))
+    assert all("delete_ticket" not in contents[key] for key in (local_id, active_id))
     selection = {"account": account, "tunnel_id": external_id, "delete_ticket": contents[external_id]["delete_ticket"]}
     with pytest.raises(TunnelError, match="Confirme"):
         rpc(service, "delete-remote-tunnel", **selection)
@@ -361,19 +393,15 @@ def test_prepare_remote_deletion_checks_current_connections_without_a_prior_list
 
 
 @pytest.mark.parametrize(("protection", "error"), [
-    ("reserved", "tunnel_in_use"), ("adopted", "tunnel_in_use"),
+    ("adopted", "tunnel_in_use"),
     ("unverified_connections", "invalid_response"),
 ])
 def test_prepare_remote_deletion_rejects_reserved_bound_or_unverified_tunnels(configured, protection, error):
     service, remote = configured
-    identifier = GATEWAY_ID if protection == "reserved" else str(UUID(int=106))
+    identifier = str(UUID(int=106))
     tunnel = {"id": identifier, "account_tag": ACCOUNT, "name": "externo", "config_src": "cloudflare"}
     remote.tunnels[identifier] = tunnel
-    if protection == "reserved":
-        gateway = service.catalog.gateway_configuration.path
-        gateway.parent.mkdir(parents=True, exist_ok=True)
-        gateway.write_text(f'schema_version = 1\naccount_id = "{ACCOUNT}"\ntunnel_id = "{identifier}"\n', encoding="utf-8")
-    elif protection == "adopted":
+    if protection == "adopted":
         _save(service.catalog, "tunnel", alias="externo", account="empresa", name="EXTERNO", tunnel_id=identifier)
     else:
         remote.connections[identifier] = [{"id": "conector-sem-inventario"}]
@@ -1137,25 +1165,6 @@ def test_zone_account_conflict_and_out_of_date_remote_preview_do_not_write(confi
     result = operation(service, "apply-route", preview_id=preview["preview_id"], confirm=True, expected="failed")
     assert result["error_code"] == "dns_conflict"
     assert not any(method != "GET" for _token, method, _path in remote.calls)
-
-
-def test_import_gateway_reuses_verified_zone_and_reserves_hostname_without_remote_write(configured):
-    service, remote = configured
-    legacy = service.catalog.gateway_configuration.path
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    source = (f'schema_version = 1\naccount_id = "{ACCOUNT}"\nzone_id = "{ZONE}"\n'
-              f'hostname = "akuma.example.com"\ntunnel_id = "{GATEWAY_ID}"\ncredential_profile = "vault"\n'
-              'credential_entry_path = "api/tunnel"\ndns_credential_profile = "vault"\ndns_credential_entry_path = "api/dns"\n')
-    legacy.write_text(source, encoding="utf-8")
-
-    result = operation(service, "import-gateway", confirm=True)
-    assert result == {"account": "empresa", "zone": "main", "hostname": "akuma.example.com", "tunnel_id": GATEWAY_ID, "imported": True}
-    revision = service.status()["revision"]
-    assert {"hostname": "akuma.example.com", "zone": "main", "reserved": True} in service.status()["hostnames"]
-    assert not operation(service, "import-gateway", confirm=True)["imported"]
-    assert service.status()["revision"] == revision
-    assert legacy.read_text(encoding="utf-8") == source
-    assert remote.calls == [("fake-dns-token", "GET", f"/zones/{ZONE}")] * 2
 
 
 def test_route_apply_distinguishes_confirmed_configuration_from_transport(configured):

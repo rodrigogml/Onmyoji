@@ -9,7 +9,6 @@ $remoteTunnels = $cloudflareResults['list_tunnels']['result'] ?? null;
 $remoteTunnelsRequest = $cloudflareResults['list_tunnels']['request'] ?? $remoteTunnels ?? [];
 $localTunnelAliases = array_change_key_case(array_column($management['tunnels'] ?? [], 'alias', 'tunnel_id'));
 $localLinksVerified = ($remoteTunnels['local_links_verified'] ?? false) === true;
-$reservedTunnelId = strtolower($management['gateway']['tunnel_id'] ?? '');
 $managedTunnelsUrl = $sectionUrl('tuneis');
 $remoteDetails = $cloudflareResults['inspect_remote_tunnel'] ?? [];
 $remoteDetailsRequest = $remoteDetails['request'] ?? [];
@@ -50,7 +49,7 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
 <?php $renderContentPanel('cloudflare-remote-tunnels', 'globe', 'Túneis na Cloudflare', static function () use (
     $cloudflareOperations, $remoteTunnelsUrl, $escape, $cloudflareForm, $icon,
     $catalogRevision, $remoteTunnels, $remoteTunnelsRequest, $accounts, $renderDataTable,
-    $localTunnelAliases, $localLinksVerified, $reservedTunnelId, $managedTunnelsUrl
+    $localTunnelAliases, $localLinksVerified, $managedTunnelsUrl
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'list_tunnels' => 'Consultando túneis na Cloudflare…',
@@ -91,7 +90,7 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
                 ['Nome', 'Estado', 'Configuração', 'Ações'],
                 static function () use (
                     $remoteTunnels, $escape, $icon, $remoteTunnelsUrl, $cloudflareForm, $catalogRevision,
-                    $localTunnelAliases, $localLinksVerified, $reservedTunnelId, $managedTunnelsUrl
+                    $localTunnelAliases, $localLinksVerified, $managedTunnelsUrl
                 ): void { ?>
                     <?php foreach ($remoteTunnels['tunnels'] as $remoteTunnel) : ?>
                         <?php
@@ -99,7 +98,7 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
                         $key = $escape(rawurlencode($tunnelId));
                         $localAlias = ($localTunnelAliases[strtolower($tunnelId)] ?? '')
                             ?: ($localLinksVerified ? ($remoteTunnel['local_alias'] ?? '') : '');
-                        $reserved = !empty($remoteTunnel['reserved']) || strtolower($tunnelId) === $reservedTunnelId;
+                        $reserved = !empty($remoteTunnel['reserved']);
                         $blocker = $remoteTunnel['delete_blocker'] ?? '';
                         ?>
                         <tr>

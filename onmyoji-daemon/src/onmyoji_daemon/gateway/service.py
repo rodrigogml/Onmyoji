@@ -51,14 +51,14 @@ class PublicGateway:
             raise GatewayError("invalid_config", "Porta HTTPS inválida.")
         self.registry = ListenerRegistry(self.data_dir / "listeners.sqlite3")
         self.public_origin: str | None = None
-        self.tunnel: dict[str, Any] = {}
+        self.public_ready = False
         self.context_lock = threading.RLock()
         self.http_loop: asyncio.AbstractEventLoop | None = None
         self.http_thread: threading.Thread | None = None
         self.http_runner: web.AppRunner | None = None
         self.ready = False
         self.last_error: str | None = None
-        self.proxy = HttpProxy(self.registry, self._origin, lambda: f"localhost:{self.http_port}", route_policy=self._authorize_publication)
+        self.proxy = HttpProxy(self.registry, self._origin, lambda: f"localhost:{self.http_port}")
         self.publication_test = PublicationTest()
         self.publication_health: dict[str, Any] = {}
         self.health_path: str | None = None
@@ -89,63 +89,38 @@ class PublicGateway:
         with self.context_lock:
             return self.public_origin
 
-    def _authorize_publication(self, request: web.Request, prefix: str | None) -> None:
-        """Restringe a publicação vinculada às Mini Apps aos namespaces a e oauth.
-
-        Usa a autoridade HTTP original. O acesso em loopback mantém os mesmos
-        limites e também suporta um Tunnel que envie Host da origem local.
-        """
-        with self.context_lock:
-            if self.tunnel.get("publication_scope") != "mini-apps":
-                return
-            origin = self.public_origin
-        authority = request.headers.getall("Host", [])
-        hosts = {"localhost", "127.0.0.1", f"localhost:{self.http_port}", f"127.0.0.1:{self.http_port}"}
-        if origin:
-            hostname = urlsplit(origin).hostname
-            hosts.update((hostname, f"{hostname}:443"))
-        if len(authority) != 1 or authority[0].lower() not in hosts or prefix not in {None, "a", "oauth"}:
-            raise web.HTTPNotFound()
-
     def context(self, params: dict) -> dict:
-        """Recebe a origem e o estado sanitizado do Tunnel fornecidos pelo Supervisor."""
+        """Recebe o endereço público escolhido para publicação pelo Supervisor."""
         origin = params.get("public_origin")
         if origin is not None:
             try:
                 parsed = urlsplit(origin) if isinstance(origin, str) else None
-                valid = parsed and not any(ord(char) <= 32 or ord(char) == 127 for char in origin) and parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and parsed.path in {"", "/"} and not parsed.query and not parsed.fragment and parsed.port in {None, 443}
+                valid = parsed and not any(ord(char) <= 32 or ord(char) == 127 for char in origin) and parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and parsed.path in {"", "/"} and not parsed.query and not parsed.fragment and (parsed.port is None or parsed.port > 0)
             except (ValueError, TypeError):
                 valid = False
             if not valid:
                 raise GatewayError("invalid_origin", "Origem pública inválida.")
             origin = origin.rstrip("/")
-        tunnel = params.get("tunnel", {})
-        if not isinstance(tunnel, dict):
-            raise GatewayError("invalid_context", "Estado público inválido.")
-        # The context is operational state, never a transport for credentials or
-        # arbitrary errors returned by a remote API.
-        fields = {"configured", "provisioned", "running", "connected", "ingress_ready", "hostname", "cloudflared_available", "last_error", "state",
-                  "publication_scope"}
         with self.context_lock:
             if origin != self.public_origin:
                 self.publication_test.close()
                 self.publication_health = {}
                 self.health_path = None
             self.public_origin = origin
-            self.tunnel = {key: value for key, value in tunnel.items() if key in fields and isinstance(value, (str, bool, int, type(None)))}
+            self.public_ready = bool(origin and params.get("public_ready") is True)
         return self.status()
 
     def status(self) -> dict:
         ca_file = self.tls_dir / "ca.pem"
         listeners = self.registry.list()
         with self.context_lock:
-            return {"service": "gateway", "ready": self.ready, "http_url": f"https://localhost:{self.http_port}", "http_port": self.http_port, "ca_file": str(ca_file), "public_origin": self.public_origin, "tunnel": dict(self.tunnel), "listeners": listeners, "publications": listeners, "last_error": self.last_error,
+            return {"service": "gateway", "ready": self.ready, "http_url": f"https://localhost:{self.http_port}", "http_port": self.http_port, "ca_file": str(ca_file), "public_origin": self.public_origin, "public_ready": self.public_ready, "listeners": listeners, "publications": listeners, "last_error": self.last_error,
                     "publication_health": dict(self.publication_health)}
 
     def _probe_publication(self) -> None:
         with self.context_lock:
             origin = self.public_origin
-            if not self.ready or not origin or not self.tunnel.get("provisioned"):
+            if not self.ready or not origin:
                 self.publication_health = {}
                 return
             path = _HEALTH_PATH + secrets.token_urlsafe(24)
@@ -197,7 +172,7 @@ class PublicGateway:
         """Administra o Gateway e a tentativa efêmera de acesso público.
 
         Iniciar o teste exige confirmação (``confirmation_required``) e origem,
-        HTTPS e Tunnel prontos (``publication_unavailable``). Consultar ou cancelar
+        HTTPS e um endereço público validado (``publication_unavailable``). Consultar ou cancelar
         uma sessão desconhecida resulta em ``test_not_found``.
         """
         action = method.removeprefix("gateway.")
@@ -209,8 +184,8 @@ class PublicGateway:
             if params.get("confirm") is not True:
                 raise GatewayError("confirmation_required", "Criar o teste temporário exige confirm=true.")
             with self.context_lock:
-                if not self.ready or not self.public_origin or not all(self.tunnel.get(field) is True for field in ("configured", "provisioned", "running", "connected", "ingress_ready")):
-                    raise GatewayError("publication_unavailable", "Teste indisponível: inicie Gateway e Tunnel, conclua o provisionamento e aguarde a conexão em Publicação externa.")
+                if not self.ready or not self.public_origin or not self.public_ready:
+                    raise GatewayError("publication_unavailable", "Inicie o Gateway e defina um endereço validado em Hosts da aplicação para testar a publicação.")
                 return self.publication_test.start(self.public_origin)
         if action == "publication-test.status":
             return self.publication_test.status(params.get("test_id"))
@@ -238,10 +213,8 @@ class PublicGateway:
         app.on_cleanup.append(self.proxy.close)
         async def handle(request):
             if request.raw_path.startswith(PublicationTest.PATH_PREFIX):
-                self._authorize_publication(request, None)
                 return await self.publication_test.handle(request)
             if request.raw_path.startswith(_HEALTH_PATH):
-                self._authorize_publication(request, None)
                 with self.context_lock:
                     if request.method in {"GET", "HEAD"} and request.raw_path == self.health_path:
                         return web.Response(status=204, headers={"Cache-Control": "no-store"})

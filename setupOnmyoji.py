@@ -42,12 +42,6 @@ from onmyoji_daemon import runtime as python_runtime
 from onmyoji_daemon.telegram_stickers import MAX_CONTEXT_LENGTH, STATIC_STICKER_TARGET_BYTES, STICKER_ID, convert_static as convert_static_sticker, discover as discover_stickers, discover_static_sources, load as load_sticker_catalog, save as save_sticker_catalog, sticker_folder, suggested_identifier
 from onmyoji_daemon import management as daemon_management
 from onmyoji_daemon.linux_service import DEDICATED_SETUP_ENVIRONMENT, ServiceLimits, account_command, account_name as linux_account_name, limits_json, limits_summary, linux_tool, load_execution_profile, provision_account, recommended_limits, save_execution_profile, validate_account
-from onmyoji_daemon.publication_diagnostics import diagnose as diagnose_publication
-from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
-from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
-from onmyoji_daemon.cloudflare_tunnel.installation_paths import ensure_cloudflared_outside_configs
-from onmyoji_daemon.cloudflare_tunnel.installer import inspect_cloudflared_directory, runtime_cloudflared_path
-from onmyoji_daemon.cloudflare_tunnel.recovery import publication_backup_files
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime, mcp_runtime_python, mcp_runtime_ready
 from onmyoji_daemon.mcp.ocr.runtime import DocumentError, install_runtime as install_document_runtime
 from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path, codex_home
@@ -134,21 +128,6 @@ class Ui:
 
 def prompt(label: str) -> str:
     return input(Ui.text(f"› {label}", Ui.violet, Ui.bold))
-
-
-def publication_test_cancelled() -> bool:
-    """Consulta X sem deixar uma thread de leitura pendente após o teste público."""
-    if not sys.stdin.isatty():
-        return False
-    if os.name == "nt":
-        import msvcrt
-        while msvcrt.kbhit():
-            if msvcrt.getwch().casefold() in {"x", "\x1b"}:
-                return True
-        return False
-    import select
-    ready, _, _ = select.select([sys.stdin], [], [], 0)
-    return bool(ready) and sys.stdin.readline().strip().casefold() in {"x", "\x1b"}
 
 
 def result(ok: bool, message: str) -> None:
@@ -2441,7 +2420,6 @@ def cloudflare_catalog_menu(root: Path) -> None:
         "3": ("zone", "Zonas", "Cadastrar ou editar zona"),
         "4": ("hostname", "Hostnames", "Cadastrar ou editar hostname"),
         "5": ("origin", "Origens", "Cadastrar ou editar origem HTTP(S)"),
-        "6": ("tunnel", "Túneis", "Cadastrar ou editar túnel"),
     }
 
     def ask_value(label: str, current: str = "", *, optional: bool = False) -> str | None:
@@ -2457,7 +2435,7 @@ def cloudflare_catalog_menu(root: Path) -> None:
 
     def list_catalog(state: dict) -> None:
         flow_heading("Catálogo Cloudflare", f"Revisão {state['revision']}")
-        for kind, title, _ in actions.values():
+        for kind, title, _ in (*actions.values(), ("tunnel", "Túneis", "")):
             entries = state[GROUPS[kind]]
             note(f"{title} ({len(entries)})")
             for entry in entries:
@@ -2467,8 +2445,6 @@ def cloudflare_catalog_menu(root: Path) -> None:
                     detail_key = {"account": "account_id", "zone": "domain", "origin": "url", "tunnel": "name"}[kind]
                     description = f"{entry['alias']} · {entry[detail_key]}"
                 print(f"    {description}")
-        if hostname := state["gateway"].get("hostname"):
-            note(f"{hostname} · reservado para a publicação integrada do Gateway")
 
     def save(kind: str, title: str, state: dict) -> None:
         flow_heading(title, "Cadastro no catálogo da instância")
@@ -2479,7 +2455,7 @@ def cloudflare_catalog_menu(root: Path) -> None:
         identifier = value.lower().rstrip(".") if kind == "hostname" else alias({"alias": value}, "alias")
         current = next((entry for entry in state[GROUPS[kind]] if entry.get(identity) == identifier), {})
         values = {identity: identifier}
-        if kind in {"zone", "tunnel", "hostname"}:
+        if kind in {"zone", "hostname"}:
             owner = "zone" if kind == "hostname" else "account"
             owners = [entry["alias"] for entry in state[GROUPS[owner]]]
             if not owners:
@@ -2494,7 +2470,6 @@ def cloudflare_catalog_menu(root: Path) -> None:
             "zone": [("domain", "Domínio da zona"), ("zone_id", "Zone ID")],
             "hostname": [],
             "origin": [("url", "URL HTTP(S) da origem")],
-            "tunnel": [("name", "Nome do túnel"), ("tunnel_id", "Tunnel ID existente")],
         }
         for key, label in fields[kind]:
             value = ask_value(label, current.get(key, ""), optional=key == "tunnel_id")
@@ -3804,306 +3779,16 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
             result(completed.returncode == 0, (completed.stdout or completed.stderr).strip())
 
-    def publication_command(*arguments: str, quiet: bool = True, read_result: bool = False) -> subprocess.CompletedProcess[str]:
-        return command([sys.executable, "-m", "onmyoji_daemon.cli", "--onmyoji-root", str(root), *arguments], quiet=quiet, capture_stdout=read_result)
-
-    def tunnel_settings() -> dict[str, object]:
-        try:
-            return TunnelConfiguration(root).settings()
-        except TunnelError:
-            return {}
-
-    def show_publication_diagnosis() -> bool:
-        flow_heading("Diagnóstico da publicação externa", "Daemon, KeePass, Gateway HTTPS, cloudflared e conexão do Tunnel")
-        checks = diagnose_publication(root, progress=lambda message: print("    → " + message, flush=True))
-        print()
-        print_checks(checks)
-        required = [check for check in checks if check.get("label") != "Mini Apps (opcional)"]
-        ready = bool(required) and all(check.get("state") == "ok" for check in required)
-        result(ready, "Publicação externa pronta; Gateway e conexão do Tunnel confirmados." if ready else "A publicação externa ainda não está pronta. Siga os próximos passos indicados ou execute W.")
-        return ready
-
-    def test_publication() -> bool:
-        """Confirma acesso ao link público temporário, com prazo e cancelamento local."""
-        flow_heading("Teste de acesso público", "Confirmação pelo navegador, independente de Mini Apps")
-
-        def response(*arguments: str) -> dict[str, object]:
-            completed = publication_command(*arguments)
-            if completed.returncode != 0:
-                raise ValueError("publication_test_unavailable")
-            value = json.loads(completed.stdout or "{}")
-            if not isinstance(value, dict):
-                raise ValueError("invalid_publication_test_response")
-            return value
-
-        test_id, state = "", "waiting"
-        try:
-            gateway = response("gateway", "status")
-            tunnel = response("cloudflare-tunnel", "status")
-            if gateway.get("ready") is not True or not str(gateway.get("public_origin") or "").startswith("https://"):
-                result(False, "O teste exige o Gateway HTTPS pronto e um hostname público configurado. Prepare a publicação na opção 4 e repita em T. Testar acesso público.")
-                return False
-            if any(tunnel.get(key) is not True for key in ("configured", "provisioned", "running", "connected", "ingress_ready")):
-                result(False, "O teste exige o Tunnel provisionado, conectado e com ingress confirmado para o Gateway atual. Consulte o diagnóstico (!) e repita em T. Testar acesso público.")
-                return False
-            started = response("gateway", "publication-test", "start", "--confirm")
-            identifier = started.get("test_id")
-            if not isinstance(identifier, str) or not re.fullmatch(r"[a-f0-9]{32}", identifier):
-                raise ValueError("invalid_publication_test_response")
-            test_id = identifier
-            url, duration = started.get("url"), started.get("expires_in_seconds")
-            if started.get("state") != "waiting" or not isinstance(url, str) or not url.startswith("https://") or any(character.isspace() for character in url) or type(duration) is not int or not 1 <= duration <= 120:
-                raise ValueError("invalid_publication_test_response")
-            note("Abra este link em um navegador. Para conferir o acesso externo, você pode usar o celular fora da rede local:")
-            print(f"\n    {url}\n", flush=True)
-            note(f"Aguardando a abertura do link por até {duration} segundos. X cancela" + ("." if os.name == "nt" else " (pressione Enter após X)."))
-            deadline = time.monotonic() + duration
-            next_poll, next_notice = 0.0, time.monotonic() + 10
-            while True:
-                if publication_test_cancelled():
-                    result(False, "Teste de acesso público cancelado.")
-                    return False
-                now = time.monotonic()
-                if now >= next_poll or now >= deadline:
-                    checked = response("gateway", "publication-test", "status", test_id)
-                    state = str(checked.get("state") or "")
-                    if state == "confirmed":
-                        result(True, "Acesso público confirmado: o Gateway recebeu a abertura do link HTTPS de teste.")
-                        return True
-                    if state in {"expired", "cancelled"}:
-                        result(False, "O link de teste expirou sem confirmação. Repita em T. Testar acesso público." if state == "expired" else "Teste de acesso público cancelado.")
-                        return False
-                    if state != "waiting":
-                        raise ValueError("invalid_publication_test_response")
-                    next_poll = now + 1
-                if now >= deadline:
-                    break
-                if now >= next_notice:
-                    note("Ainda aguardando a abertura do link; X cancela.")
-                    next_notice = now + 10
-                time.sleep(0.2)
-            result(False, "O link de teste expirou sem confirmação. Repita em T. Testar acesso público.")
-            return False
-        except KeyboardInterrupt:
-            result(False, "Teste de acesso público cancelado.")
-            return False
-        except (OSError, ValueError, subprocess.SubprocessError):
-            result(False, "Não foi possível confirmar o teste público. Confira o diagnóstico (!) e se o Gateway e o Daemon estão atualizados; repita em T. Testar acesso público.")
-            return False
-        finally:
-            if test_id and state not in {"confirmed", "expired", "cancelled"}:
-                try:
-                    publication_command("gateway", "publication-test", "cancel", test_id)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-
-    def cloudflared_installed(executable: str) -> bool:
-        selected = runtime_cloudflared_path(executable, root=root)
-        if not selected:
-            return False
-        try:
-            checked = subprocess.run(
-                [selected, "--version"], capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=10, check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return checked.returncode == 0 and "cloudflared" in checked.stdout.lower()
-
-    def start_publication_service(service: str) -> bool:
-        if not daemon_running():
-            result(False, "Inicie o daemon em Processo/Serviço do Daemon antes de executar esta ação.")
-            return False
-        completed = publication_command("start", service)
-        if completed.returncode != 0:
-            result(False, (completed.stderr or completed.stdout or f"Não foi possível iniciar {service}. Reinicie o daemon e consulte !.").strip()); return False
-        try: state = json.loads(completed.stdout or "{}")
-        except ValueError: state = {}
-        if not isinstance(state, dict) or state.get("state") != "running":
-            detail = str(state.get("last_error") or "O serviço não confirmou o estado running.") if isinstance(state, dict) else "Resposta de estado inválida."
-            result(False, f"Falha ao iniciar {service}: {detail} Consulte o diagnóstico (!)."); return False
-        result(True, f"Serviço {service} em execução.")
-        return True
-
-    def install_publication_binary(update: bool = False) -> bool:
-        flow_heading("Verificar ou atualizar cloudflared" if update else "Localizar ou instalar cloudflared", "Detecta instalação existente e consulta a versão oficial antes de decidir")
-        current = tunnel_settings()
-        managed_directory = cloudflared_bin_path(root)
-        note("Informe um caminho fora de configs/ para procurar um executável existente.")
-        note("A verificação não exige conta, domínio ou token. Um executável existente pode ser reutilizado sem download.")
-        configured = str(current.get("cloudflared_executable") or "cloudflared")
-        search_path = prompt(f"Caminho ou pasta do executável [{managed_directory}]: ").strip() or str(managed_directory)
-        if search_path.casefold() in {"x", "\x1b"}: return False
-        if not Path(search_path).is_absolute():
-            result(False, "Informe um caminho absoluto acessível ao usuário do daemon.")
-            return False
-        try:
-            ensure_cloudflared_outside_configs(root, search_path)
-            inspected = inspect_cloudflared_directory(search_path, configured, progress=note, root=root)
-        except (TunnelError, OSError) as error:
-            result(False, f"Não foi possível verificar o diretório: {error}"); return False
-        candidates = inspected["candidates"]
-        for error in inspected.get("errors", []):
-            result(False, f"{error['executable']}: {error['message']}")
-        latest = inspected.get("latest_version")
-        if latest:
-            note(f"Versão oficial estável mais recente: {latest}.")
-        else:
-            note("Não foi possível confirmar a versão oficial mais recente: " + str(inspected.get("latest_error") or "consulta indisponível") + ". A reutilização de um binário local validado continua disponível.")
-        if candidates:
-            selected = candidates[0]
-            if len(candidates) > 1:
-                labels = [f"{entry['executable']} · versão {entry['version']}" for entry in candidates]
-                choice = flow_choice("Executável encontrado para validar e utilizar", labels, labels[0])
-                if choice is None: return False
-                selected = candidates[labels.index(choice)]
-            result(True, f"Executável encontrado: {selected['executable']} · versão {selected['version']}.")
-            def version_key(value: str) -> tuple[int, ...]:
-                match = re.fullmatch(r"v?(\d{4})\.(\d+)\.(\d+)", value)
-                return tuple(int(part) for part in match.groups()) if match else ()
-            newer = bool(latest and version_key(str(latest)) > version_key(selected["version"]))
-            if newer:
-                note(f"Há atualização disponível: {selected['version']} → {latest}.")
-            elif latest:
-                note("A versão instalada já é a mais recente ou é posterior à release estável consultada.")
-            install_choice = f"Instalar nova versão {latest}" if newer else "Instalar cópia gerenciada"
-            choice = flow_choice("O que fazer com o cloudflared", ["Usar o executável existente", install_choice], "Usar o executável existente")
-            if choice is None: return False
-            if choice == "Usar o executável existente":
-                if not start_publication_service("cloudflare-tunnel"): return False
-                completed = publication_command("cloudflare-tunnel", "use-cloudflared", "--executable", selected["executable"], "--confirm", "--wait", quiet=False)
-                result(completed.returncode == 0, "Executável existente validado e selecionado. Nenhum arquivo foi baixado ou substituído." if completed.returncode == 0 else "Não foi possível selecionar o executável existente; confira o diagnóstico acima.")
-                return completed.returncode == 0
-        else:
-            note("Nenhum executável cloudflared válido foi encontrado no diretório informado.")
-        note(f"A instalação gerenciada grava cada versão em {managed_directory / 'versions'}.")
-        arguments = ["cloudflare-tunnel", "update-cloudflared" if update else "install-cloudflared", "--install-directory", str(managed_directory), "--confirm", "--wait"]
-        if latest: arguments.extend(["--version", str(latest)])
-        external = configured not in {"", "cloudflared"} and not current.get("managed_version")
-        if external:
-            note("Ao confirmar, a instância passará a usar a cópia gerenciada; o executável externo será preservado.")
-            arguments.append("--adopt")
-        if prompt("Baixar e instalar a versão oficial na pasta gerenciada? [s/N]: ").strip().casefold() not in {"s", "sim"}: return False
-        if not start_publication_service("cloudflare-tunnel"): return False
-        completed = publication_command(*arguments, quiet=False)
-        result(completed.returncode == 0, "cloudflared instalado e validado." if completed.returncode == 0 else "A instalação não foi concluída; consulte o resultado acima.")
-        return completed.returncode == 0
-
-    def configure_publication() -> bool:
-        flow_heading("Configurar Cloudflare e credencial", "Identificadores locais; API Token protegido pelo KeePass")
-        current = tunnel_settings()
-        legacy = root / "configs" / "daemon" / "services" / "mini-apps" / "tunnel.toml"
-        if not current.get("account_id") and legacy.is_file():
-            result(False, "Existe uma configuração legada. Use 8. Migrar configuração legada para preservar o Tunnel e suas URLs.")
-            return False
-        note("1. API Token: autoriza o acesso à Cloudflare e será salvo no campo senha do KeePass.")
-        note("Crie um API Token com Account > Cloudflare Tunnel > Edit e Zone > DNS > Edit, limitado à conta e à zona utilizadas.")
-        note("Onde criar: https://dash.cloudflare.com/profile/api-tokens")
-        credential = configure_mcp_password_reference(root, "Cloudflare Tunnel", vault_entry_path(root, "Serviço", "CloudflareTunnel", definition="APIToken"), str(current.get("credential_profile") or ""), str(current.get("credential_entry_path") or ""))
-        if credential is None: return False
-        note("2. Account ID e Zone ID identificam sua conta e o domínio; não são tokens e ficam em tunnel.toml.")
-        note("No painel Cloudflare, abra o domínio e copie Account ID e Zone ID na seção API da página Overview.")
-        note("Ajuda: https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/")
-        values: dict[str, str] = {}
-        for key, label in (("account_id", "Account ID da conta Cloudflare"), ("zone_id", "Zone ID do domínio Cloudflare")):
-            default = str(current.get(key) or "")
-            while True:
-                value = prompt(label + (f" [{default}]" if default else " [X cancela]") + ": ").strip() or default
-                if value.casefold() in {"x", "\x1b"}: return False
-                if re.fullmatch(r"[0-9a-fA-F]{32}", value):
-                    values[key] = value.lower(); break
-                result(False, f"{label} deve ter 32 caracteres hexadecimais, sem espaços. Copie o ID do painel; a credencial já foi tratada no KeePass.")
-        note("3. Hostname: endereço público completo deste Shikigami, como tsuki.seudominio.com, sem https:// nem caminho.")
-        note("O Zone ID deve pertencer ao domínio do hostname; essa relação será validada na Cloudflare antes de qualquer criação de DNS.")
-        note("O cloudflared conecta este computador à Cloudflare; não é necessário informar o IP público do computador.")
-        from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelDefinition
-        from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
-        hostname_default = str(current.get("hostname") or "")
-        while True:
-            hostname = prompt("Hostname público" + (f" [{hostname_default}]" if hostname_default else " [X cancela]") + ": ").strip() or hostname_default
-            if hostname.casefold() in {"x", "\x1b"}: return False
-            try:
-                TunnelDefinition(values["account_id"], values["zone_id"], hostname.lower()).validate()
-            except TunnelError as error:
-                result(False, str(error)); continue
-            values["hostname"] = hostname.lower(); break
-        values["credential_profile"], values["credential_entry_path"] = credential
-        note(f"Os identificadores e a referência KeePass serão gravados em {root / 'configs/daemon/services/cloudflare-tunnel/tunnel.toml'}.")
-        note("Esta etapa salva a configuração local; o provisionamento remoto será confirmado separadamente.")
-        if prompt("Salvar a configuração Cloudflare e a referência KeePass? [S/n]: ").strip().casefold() not in {"", "s", "sim"}: return False
-        completed = publication_command("cloudflare-tunnel", "configure", "--values", json.dumps(values))
-        if completed.returncode != 0:
-            result(False, (completed.stderr or completed.stdout or "A configuração não pôde ser salva.").strip()); return False
-        result(True, "Configuração Cloudflare e referência KeePass salvas. O token permanece no cofre.")
-        return True
-
-    def provision_publication() -> bool:
-        current = tunnel_settings()
-        if not all(current.get(key) for key in ("account_id", "zone_id", "hostname", "credential_profile", "credential_entry_path")):
-            result(False, "Configure Cloudflare e a credencial primeiro: opção 1 ou W. A instalação do binário, opção 3, é independente."); return False
-        executable = str(current.get("cloudflared_executable") or "cloudflared")
-        if not cloudflared_installed(executable) and not install_publication_binary(): return False
-        flow_heading("Verificar e preparar a publicação Cloudflare", "Recupera publicações existentes sem depender da instalação anterior")
-        note("O Gateway e o serviço administrativo serão preparados localmente. A consulta remota não altera Tunnel, ingress nem DNS.")
-        if not start_publication_service("gateway") or not start_publication_service("cloudflare-tunnel"): return False
-        note("Aguardando o Supervisor confirmar a origem HTTPS e a CA do Gateway no serviço Tunnel.")
-        deadline, origin = time.monotonic() + 10, {}
-        while time.monotonic() < deadline:
-            checked = publication_command("cloudflare-tunnel", "status")
-            try: origin = json.loads(checked.stdout or "{}") if checked.returncode == 0 else {}
-            except ValueError: origin = {}
-            if isinstance(origin, dict) and origin.get("activated") is True and origin.get("ca_file"): break
-            time.sleep(0.25)
-        else:
-            result(False, "O Supervisor não confirmou a origem HTTPS em 10 segundos. Nenhuma solicitação de provisionamento foi enviada; consulte o diagnóstico (!)."); return False
-        note("Consultando o DNS, a conta e a configuração remota com o API Token do KeePass.")
-        try:
-            inspected = publication_command("cloudflare-tunnel", "inspect-publication", "--wait", quiet=False, read_result=True)
-        except (OSError, subprocess.SubprocessError) as error:
-            result(False, f"Não foi possível executar a consulta Cloudflare: {error}"); return False
-        try: inspection = json.loads(inspected.stdout or "{}")
-        except ValueError: inspection = {}
-        if inspected.returncode != 0:
-            detail = inspection.get("error") if isinstance(inspection, dict) else None
-            stage = inspection.get("progress") if isinstance(inspection, dict) else None
-            code = inspection.get("error_code") if isinstance(inspection, dict) else None
-            result(False, "A consulta Cloudflare falhou. " + (f"Etapa: {stage}. " if stage else "") + (f"Código: {code}. " if code else "") + str(detail or "Confira o diagnóstico acima; nenhuma substituição foi solicitada."))
-            return False
-        preview = inspection.get("result") if isinstance(inspection, dict) and inspection.get("state") == "succeeded" else None
-        if not isinstance(preview, dict) or preview.get("status") not in {"new", "existing"}:
-            result(False, "A consulta não retornou uma prévia válida. Reinicie o serviço Cloudflare Tunnel para carregar o código atualizado e tente novamente."); return False
-        if preview["status"] == "existing":
-            preview_id = preview.get("preview_id")
-            if not isinstance(preview_id, str) or not re.fullmatch(r"[a-f0-9]{32}", preview_id):
-                result(False, "A consulta não retornou um identificador de prévia válido. Execute a consulta novamente."); return False
-            note(f"Publicação existente encontrada: {preview.get('hostname')}")
-            note(f"Tunnel: {preview.get('tunnel_name')} · ID {preview.get('tunnel_id')}")
-            if preview.get("configured_tunnel_id") and preview["configured_tunnel_id"] != preview.get("tunnel_id"):
-                note(f"O ID local {preview['configured_tunnel_id']} difere do DNS. Ao confirmar, o ID local será substituído pelo Tunnel encontrado acima.")
-            note(f"Origem atual: {preview.get('current_origin') or 'sem origem cadastrada'}")
-            note(f"Nova origem: {preview.get('new_origin')}")
-            note(str(preview.get("message") or "O Tunnel e seu DNS serão reutilizados; a origem e a validação TLS desta publicação serão atualizadas."))
-            note("DNS: o CNAME existente será preservado." if preview.get("dns_action") == "reuse" else "DNS: será criado o CNAME ausente para este Tunnel.")
-            note(f"Identificador da prévia e do backup: {preview_id}.")
-            note("Uma cópia da configuração anterior será guardada para restauração. As permissões de escrita são verificadas pela Cloudflare ao aplicar a alteração.")
-            if prompt("Reutilizar este Tunnel e substituir a configuração desta publicação? [s/N]: ").strip().casefold() not in {"s", "sim"}:
-                note("Reutilização cancelada; nenhuma substituição foi solicitada à Cloudflare."); return False
-            arguments = ["cloudflare-tunnel", "adopt-publication", "--preview-id", preview_id, "--confirm", "--wait"]
-        else:
-            note(f"Nenhuma publicação anterior foi encontrada para https://{current['hostname']}. Será criada a publicação para {preview.get('new_origin')}.")
-            if prompt("Provisionar hostname, ingress e DNS na Cloudflare? [s/N]: ").strip().casefold() not in {"s", "sim"}: return False
-            arguments = ["cloudflare-tunnel", "provision", "--confirm", "--wait"]
-        completed = publication_command(*arguments, quiet=False)
-        result(completed.returncode == 0, "Provisionamento concluído; confira a conexão no diagnóstico (!)." if completed.returncode == 0 else "Provisionamento não concluído; confira a etapa, o código de erro e o resultado acima.")
-        return completed.returncode == 0
+    def publication_command(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return command([sys.executable, "-m", "onmyoji_daemon.cli", "--onmyoji-root", str(root), *arguments], quiet=True)
 
     def configure_publication_gateway() -> bool:
-        if not start_publication_service("gateway"): return False
+        if not lifecycle("start", ["gateway"]): return False
         status = publication_command("gateway", "status")
         try: current = json.loads(status.stdout or "{}") if status.returncode == 0 else {}
         except ValueError: current = {}
         if not isinstance(current, dict) or not isinstance(current.get("http_port"), int):
-            result(False, (status.stderr or status.stdout or "Não foi possível consultar a porta do Gateway. Consulte o diagnóstico (!).").strip()); return False
+            result(False, (status.stderr or status.stdout or "Não foi possível consultar a porta do Gateway.").strip()); return False
         port = current["http_port"]
         while True:
             raw = prompt(f"Porta HTTPS local do Gateway [{port}]: ").strip() or str(port)
@@ -4114,52 +3799,14 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             result(False, "Informe uma porta numérica entre 1 e 65535.")
         if selected == port:
             result(True, f"Gateway HTTPS preparado na porta {port}."); return True
-        note("A alteração reinicia o Gateway; um ingress já provisionado precisará ser atualizado na opção 4.")
         if prompt("Salvar a porta e reiniciar o Gateway agora? [S/n]: ").strip().casefold() not in {"", "s", "sim"}: return False
         completed = publication_command("gateway", "configure", "--values", json.dumps({"http_port": selected}), "--confirm")
         if completed.returncode != 0:
             result(False, (completed.stderr or completed.stdout or "A porta não pôde ser salva.").strip()); return False
         return lifecycle("restart", ["gateway"])
 
-    def publication_wizard() -> None:
-        flow_heading("Assistente de publicação externa", "Gateway HTTPS e Tunnel Cloudflare, passo a passo")
-        note("O Gateway encaminha as requisições aos serviços locais; o Tunnel publica o Gateway no hostname Cloudflare.")
-        note("Mini Apps é um consumidor opcional e possui seu próprio wizard. X cancela a etapa atual; etapas já confirmadas permanecem salvas.")
-        print("\n  1. Verificar o daemon da instância")
-        if not daemon_running():
-            if not installed():
-                result(False, "Prepare o daemon em 'Validar runtime do daemon' e execute este wizard novamente."); return
-            if prompt("Iniciar o daemon agora para configurar a publicação? [S/n]: ").strip().casefold() not in {"", "s", "sim"}: return
-            if not daemon_control("start") or not wait_for_daemon_ready():
-                result(False, "O daemon não respondeu. Consulte o diagnóstico (!)."); return
-        registered = publication_command("list-services")
-        try: names = {item["name"] for item in json.loads(registered.stdout or "[]") if isinstance(item, dict) and "name" in item}
-        except (ValueError, TypeError): names = set()
-        if not {"gateway", "cloudflare-tunnel"} <= names:
-            result(False, "O daemon em memória ainda não reconhece Gateway e Tunnel. Reinicie-o em Processo/Serviço do Daemon e reabra W."); return
-        result(True, "Daemon respondendo com os serviços Gateway e Tunnel disponíveis.")
-        print("\n  2. Configurar token KeePass, conta Cloudflare e hostname")
-        if not configure_publication(): return
-        print("\n  3. Validar ou instalar o executável cloudflared")
-        executable = str(tunnel_settings().get("cloudflared_executable") or "cloudflared")
-        if cloudflared_installed(executable): result(True, "Executável cloudflared encontrado e validado.")
-        elif not install_publication_binary(): return
-        print("\n  4. Preparar o Gateway HTTPS local")
-        note("O certificado e a origem HTTPS são locais; confirme a porta que será usada pelo Tunnel.")
-        if not configure_publication_gateway(): return
-        print("\n  5. Descobrir, reutilizar ou criar a publicação e iniciar o Tunnel")
-        if not provision_publication(): return
-        print("\n  6. Retomar Gateway e Tunnel após reiniciar o daemon")
-        if prompt("Habilitar os dois serviços para início automático com o daemon? [S/n]: ").strip().casefold() in {"", "s", "sim"}:
-            if not lifecycle("enable", ["gateway"]) or not lifecycle("enable", ["cloudflare-tunnel"]): return
-        print("\n  7. Diagnóstico final")
-        show_publication_diagnosis()
-        print("\n  8. Confirmar o acesso pelo link público")
-        test_publication()
-        note("Para publicar aplicações, abra Daemon > M. Mini Apps > W. Para OAuth, abra Daemon > C. Callbacks.")
-
     def publication_listeners() -> None:
-        if not start_publication_service("gateway"): return
+        if not lifecycle("start", ["gateway"]): return
         completed = publication_command("gateway", "listeners", "list")
         flow_heading("Listeners públicos", "Cada primeiro segmento possui um proprietário exclusivo")
         result(completed.returncode == 0, (completed.stdout or completed.stderr).strip())
@@ -4175,88 +3822,28 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         completed = publication_command("gateway", "listeners", actions[selected], prefix, "--owner", owner, "--confirm")
         result(completed.returncode == 0, (completed.stdout or completed.stderr).strip())
 
-    def publication_migration() -> None:
-        flow_heading("Migrar configuração legada", "Usa o arquivo antigo de Mini Apps e mantém hostname, Tunnel ID e referências KeePass")
-        inspection = publication_command("publication-migrate", "inspect")
-        result(inspection.returncode == 0, (inspection.stdout or inspection.stderr).strip())
-        if inspection.returncode != 0: return
-        action = flow_choice("Operação de migração", ["Somente consultar", "Migrar", "Rollback"], "Somente consultar")
-        if action in {None, "Somente consultar"}: return
-        note("A transição exige uma janela de manutenção. O rollback da infraestrutura exige reinstalar a versão anterior para reativar o controlador legado.")
-        if prompt(f"{'Migrar' if action == 'Migrar' else 'Restaurar infraestrutura anterior'} agora? [s/N]: ").strip().casefold() not in {"s", "sim"}: return
-        completed = publication_command("publication-migrate", "apply" if action == "Migrar" else "rollback", "--confirm", quiet=False)
-        result(completed.returncode == 0, "Operação concluída; confira o estado informado." if completed.returncode == 0 else "Operação interrompida; consulte o diagnóstico e o manifesto de migração.")
-
-    def restore_publication() -> None:
-        flow_heading("Restaurar publicação anterior", "Usa o backup de uma reutilização confirmada neste setup")
-        backups = []
-        for path in publication_backup_files(TunnelConfiguration(root)):
-            try: saved = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError): continue
-            if isinstance(saved, dict) and saved.get("state") in {"applied", "applying", "failed", "rolling_back"}:
-                backups.append((path.stem, str(saved["state"])))
-        if not backups:
-            result(False, "Não há backup de substituição aplicada disponível para restaurar. As prévias apenas consultadas não alteraram a Cloudflare."); return
-        labels = [f"{identifier} · {state}" for identifier, state in backups]
-        selected = flow_choice("Backup da publicação a restaurar", labels, labels[0])
-        if selected is None: return
-        identifier = backups[labels.index(selected)][0]
-        note("A restauração recupera a origem e o TLS anteriores. Um CNAME anterior é preservado; somente um CNAME criado pela substituição pode ser removido.")
-        note("A origem antiga precisa estar em execução para atender requisições. Alterações posteriores ao backup impedem a restauração automática.")
-        if prompt("Restaurar a configuração anterior desta publicação? [s/N]: ").strip().casefold() not in {"s", "sim"}: return
-        if not start_publication_service("cloudflare-tunnel"): return
-        completed = publication_command("cloudflare-tunnel", "rollback-publication", "--preview-id", identifier, "--confirm", "--wait", quiet=False)
-        result(completed.returncode == 0, "Configuração anterior restaurada; confira a disponibilidade da origem antiga." if completed.returncode == 0 else "A restauração não foi concluída. Confira a etapa e o erro acima; o backup foi preservado.")
-
-    def publication_menu() -> None:
+    def gateway_menu() -> None:
         while True:
-            screen("Cloudflare" if cloudflare else "Publicação externa", "Gateway HTTP e Cloudflare Tunnel independentes de Mini Apps")
-            item("!.", "Diagnóstico da publicação externa", "Pré-requisitos, KeePass, Gateway, binário e conexão")
-            if cloudflare:
-                item("D.", "Perfis DNS", "Zonas e registros DNS da integração Cloudflare")
-                item("C.", "Catálogo Cloudflare", "Contas, zonas, hostnames, origens e túneis externos")
-            print()
-            item("W.", "Wizard de publicação externa", "Configura e prepara Gateway e Tunnel passo a passo")
-            item("T.", "Testar acesso público", "Link temporário e confirmação pelo navegador")
-            print()
-            item("1.", "Configurar Cloudflare e credencial", "Token no KeePass, Account ID, Zone ID e hostname")
-            item("2.", "Estado e diagnóstico", "Disponível mesmo sem configuração ou serviços iniciados")
-            item("3.", "Instalar ou atualizar cloudflared")
-            item("4.", "Preparar ou recuperar publicação", "Detecta e permite reutilizar Tunnel, ingress e DNS existentes")
-            item("5.", "Administrar serviços", "Iniciar, parar, reiniciar, habilitar ou desabilitar")
-            item("6.", "Listeners públicos")
-            item("7.", "Porta HTTPS do Gateway")
-            item("8.", "Migrar configuração legada", "Quando a instalação conserva o arquivo antigo de Mini Apps")
-            item("9.", "Restaurar publicação anterior", "Backup de uma reutilização confirmada neste setup")
+            screen("Gateway HTTP", "Encaminhamento de chamadas aos serviços da instância")
+            item("1.", "Listeners públicos")
+            item("2.", "Porta HTTPS do Gateway")
             item("X.", "Voltar")
             choice = prompt("Opção: ").strip().casefold()
             if choice in {"x", "\x1b"}: return
-            if choice in {"!", "2"}: show_publication_diagnosis()
-            elif choice == "d" and cloudflare: launch_mcp_configuration_menu(root, "cloudflare", "Cloudflare DNS")
-            elif choice == "c" and cloudflare: cloudflare_catalog_menu(root)
-            elif choice == "w": publication_wizard()
-            elif choice == "t": test_publication()
-            elif choice == "1":
-                if configure_publication(): test_publication()
-            elif choice == "3":
-                action = flow_choice("Executável cloudflared", ["Instalar", "Atualizar", "Restaurar versão anterior"], "Instalar")
-                if action == "Restaurar versão anterior":
-                    if prompt("Restaurar a versão anterior preservada do cloudflared? [s/N]: ").strip().casefold() not in {"s", "sim"}: continue
-                    if not start_publication_service("cloudflare-tunnel"): continue
-                    completed = publication_command("cloudflare-tunnel", "rollback-cloudflared", "--confirm", "--wait", quiet=False)
-                    result(completed.returncode == 0, "Versão anterior restaurada." if completed.returncode == 0 else "A versão anterior não pôde ser restaurada.")
-                elif action is not None: install_publication_binary(action == "Atualizar")
-            elif choice == "4":
-                if provision_publication(): test_publication()
-            elif choice == "5":
-                service = flow_choice("Serviço", ["Gateway HTTP", "Cloudflare Tunnel"], "Gateway HTTP")
-                if service is None: continue
-                action = flow_choice("Ação", ["Iniciar", "Parar", "Reiniciar", "Habilitar", "Desabilitar"], "Iniciar")
-                if action is not None: lifecycle({"Iniciar": "start", "Parar": "stop", "Reiniciar": "restart", "Habilitar": "enable", "Desabilitar": "disable"}[action], ["gateway" if service == "Gateway HTTP" else "cloudflare-tunnel"])
-            elif choice == "6": publication_listeners()
-            elif choice == "7": configure_publication_gateway()
-            elif choice == "8": publication_migration()
-            elif choice == "9": restore_publication()
+            if choice == "1": publication_listeners()
+            elif choice == "2": configure_publication_gateway()
+            else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
+
+    def cloudflare_menu() -> None:
+        while True:
+            screen("Cloudflare", "Perfis DNS e inventário da instância")
+            item("D.", "Perfis DNS", "Zonas e registros DNS da integração Cloudflare")
+            item("C.", "Catálogo Cloudflare", "Contas, zonas, hostnames, origens e túneis")
+            item("X.", "Voltar")
+            choice = prompt("Opção: ").strip().casefold()
+            if choice in {"x", "\x1b"}: return
+            if choice == "d": launch_mcp_configuration_menu(root, "cloudflare", "Cloudflare DNS")
+            elif choice == "c": cloudflare_catalog_menu(root)
             else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
     def miniapps_publications() -> None:
@@ -4293,8 +3880,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         apps = diagnosis.get("apps", {}) if isinstance(diagnosis.get("apps"), dict) else {}
         if int(apps.get("total", 0)) == 0: print("\n  Próximo passo local: crie a Mini App dentro do workspace e publique-a pelo MCP Mini Apps.")
         if choice == "Também em domínio público":
-            print("\n  Agora você verá os pré-requisitos do domínio. Se ainda não tiver domínio, token ou IDs Cloudflare, escolha voltar: nenhuma configuração pública é obrigatória neste momento.")
-            publication_menu()
+            note("No portal, escolha o endereço em Configurações > Hosts da aplicação. Para criar ou administrar um túnel, use a tela Túneis.")
 
     def miniapps_menu() -> None:
         while True:
@@ -4307,7 +3893,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             item("3.", "Gateway HTTPS e confiança local")
             item("4.", "Publicações Mini App")
             print()
-            item("5.", "Publicação externa compartilhada", "Gateway HTTP e Cloudflare Tunnel")
+            item("5.", "Gateway HTTP", "Listeners e porta HTTPS")
             print()
             item("X.", "Voltar")
             choice = prompt("Opção: ").strip().casefold()
@@ -4316,7 +3902,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             elif choice == "2": show_miniapps_diagnosis()
             elif choice == "3": miniapps_local_menu()
             elif choice == "4": miniapps_publications()
-            elif choice == "5": publication_menu()
+            elif choice == "5": gateway_menu()
             else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
     def callbacks_menu() -> None:
@@ -4350,7 +3936,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         else: result(False, "Desinstalação cancelada; a confirmação deve ser exatamente desinstalar.")
 
     if cloudflare:
-        publication_menu()
+        cloudflare_menu()
         return
 
     while True:
@@ -4367,7 +3953,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         item("T.", "Telegram", "Configuração, teste e pareamento")
         item("M.", "MiniApps", "Aplicações e HTTPS local")
         item("C.", "Callbacks", "Rotas OAuth das integrações")
-        item("P.", "Publicação externa", "Gateway HTTP e Cloudflare Tunnel compartilhados")
+        item("P.", "Gateway HTTP", "Listeners e porta HTTPS")
         item("N.", "Eventos do agente", "Listener HTTP local e incidentes")
         item("A.", "Agendamentos", "Consulta somente leitura das definições TOML")
         print()
@@ -4389,7 +3975,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             elif choice == "c": callbacks_menu()
             elif choice == "n": notification_menu(root)
             elif choice == "a": scheduler_menu(root)
-            else: publication_menu()
+            else: gateway_menu()
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 

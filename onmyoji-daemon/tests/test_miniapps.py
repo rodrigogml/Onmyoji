@@ -36,7 +36,7 @@ def test_rejects_root_outside_workspace(tmp_path):
 
 
 def test_rejects_gateway_state_outside_configs(tmp_path):
-    with pytest.raises(ValueError, match="configs"):
+    with pytest.raises(ValueError, match="deve pertencer à instância"):
         MiniAppsGateway(tmp_path, tmp_path / "workspace-state", "token", 39391)
 
 
@@ -70,20 +70,21 @@ def test_diagnose_distinguishes_local_readiness_from_optional_public_access(tmp_
         assert not diagnosis["public_ready"]
         assert checks["workspace"]["detail"] == str(workspace)
         assert checks["apps"]["state"] == "info"
-        assert checks["tunnel"]["state"] == "info"
-        assert "opcional" in checks["tunnel"]["detail"]
+        assert checks["public-host"]["state"] == "info"
+        assert "opcional" in checks["public-host"]["detail"]
     finally:
         gateway.stop_http()
         gateway.db.close()
 
 
-def test_diagnose_marks_an_independent_tunnel_without_cloudflared_as_action(tmp_path):
+def test_diagnose_reports_a_public_host_pending_validation(tmp_path):
     gateway, _workspace = configured_gateway(tmp_path)
-    gateway.rpc("mini-apps.publication.update", {"public_origin": "https://apps.example.com", "tunnel": {"configured": True, "provisioned": True, "running": False, "cloudflared_available": False}})
+    gateway.rpc("mini-apps.publication.update", {"public_origin": "https://apps.example.com", "public_ready": False})
     diagnosis = gateway.diagnose()
-    tunnel = next(item for item in diagnosis["checks"] if item["id"] == "tunnel")
-    assert tunnel["state"] == "action"
-    assert "cloudflared" in tunnel["detail"]
+    host = next(item for item in diagnosis["checks"] if item["id"] == "public-host")
+    assert host["state"] == "action"
+    assert host["detail"] == "https://apps.example.com"
+    assert "Hosts da aplicação" in host["action"]
     gateway.db.close()
 
 

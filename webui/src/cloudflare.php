@@ -29,6 +29,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
         'status', 'operation_status' => 12,
         'install_binary', 'update_binary' => 240,
         'inspect_binary' => 50,
+        'register_tunnel' => 90,
         default => 65,
     };
     try {
@@ -48,7 +49,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
         'save_zone', 'test_zone_credentials', 'delete_zone', 'diagnose_access',
         'list_tunnels', 'list_dns_records', 'inspect_remote_tunnel', 'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections',
-        'delete_remote_tunnel', 'import_gateway'];
+        'delete_remote_tunnel'];
     $remoteDeleteActions = ['prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections', 'delete_remote_tunnel'];
     $remoteTunnelActions = ['inspect_remote_tunnel', ...$remoteDeleteActions];
     $tunnels = ['save_tunnel', 'register_tunnel', 'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel',
@@ -81,7 +82,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'delete_account', 'delete_zone' => ['revision', 'alias'],
         'save_zone', 'test_zone_credentials' => ['revision', 'account', 'zone_id', 'domain', 'credential_source', ...$zoneReference],
         'save_tunnel' => ['revision', 'alias', 'account', 'name', 'tunnel_id'],
-        'register_tunnel' => $tunnelDefinition,
+        'register_tunnel' => [...$tunnelDefinition, ...(isset($form['tunnel_id']) && $form['tunnel_id'] !== '' ? ['tunnel_id'] : [])],
         'update_tunnel' => ['alias', ...$tunnelDefinition],
         'set_tunnel_active' => ['revision', 'alias', 'active'],
         'delete_registered_tunnel', 'test_registered_tunnel' => ['revision', 'alias'],
@@ -94,7 +95,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'cleanup_remote_tunnel_connections' => ['account', 'tunnel_id', 'cleanup_ticket'],
         'delete_remote_tunnel' => ['account', 'tunnel_id', 'delete_ticket'],
         'start_connector', 'stop_connector', 'restart_connector' => ['tunnel'],
-        'diagnose_executable', 'install_binary', 'uninstall_binary', 'rollback_binary', 'import_gateway' => [],
+        'diagnose_executable', 'install_binary', 'uninstall_binary', 'rollback_binary' => [],
         default => throw new RuntimeException('Operação Cloudflare inválida.'),
     };
     $input = [];
@@ -391,9 +392,6 @@ function cloudflareBinaryUpdateIsStale(array $results, array $state): bool
 /** Descreve a conclusão da ação com o tipo de notificação correspondente ao resultado. */
 function cloudflareCompletion(string $action, array $result): array
 {
-    if ($action === 'import_gateway' && ($result['imported'] ?? true) === false) {
-        return ['kind' => 'info', 'text' => 'A publicação atual já está cadastrada no catálogo Cloudflare.'];
-    }
     if ($action === 'install_binary' && ($result['status'] ?? null) === 'already_current') {
         return ['kind' => 'info', 'text' => 'A instalação gerenciada do cloudflared já está atualizada.'];
     }
@@ -423,7 +421,6 @@ function cloudflareCompletion(string $action, array $result): array
         'update_binary' => $binary . ' atualizado.',
         'uninstall_binary' => 'Instalação gerenciada do cloudflared removida.',
         'use_binary' => $binary . ' selecionado.',
-        'import_gateway' => 'Publicação atual importada para o catálogo Cloudflare.',
         'save_account' => 'Conta Cloudflare salva.',
         'update_tunnel' => 'Configuração do túnel salva.',
         'delete_registered_tunnel' => 'Túnel excluído.',

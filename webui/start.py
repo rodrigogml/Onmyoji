@@ -35,6 +35,8 @@ if DAEMON_SOURCE not in sys.path:
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
 from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP
 from onmyoji_daemon.public_hosts import proof
+from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
+from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
 from onmyoji_daemon.state_layout import service_tls_path
 from onmyoji_daemon.web_panel_hosts import https_origin, read_panel_hosts
@@ -74,7 +76,7 @@ CONVERSATION_PATTERN = re.compile(
     rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
     rf"(?:/messages(?:/{CONVERSATION_ID}(?:/queue)?)?|/attachments(?:/{CONVERSATION_ID})?|/fork/{CONVERSATION_ID})?)?"
 )
-PROJECT_PATTERN = re.compile(rf"/api/projects(?:/workspace/validate|/{CONVERSATION_ID})?")
+PROJECT_PATTERN = re.compile(rf"/api/projects(?:/workspace/(?:validate|browse)|/{CONVERSATION_ID})?")
 OAUTH_RESULT_PATTERN = re.compile(r"/oauth/result/[a-f0-9]{32}")
 UPLOAD_PATTERN = re.compile(rf"/api/conversations/{CONVERSATION_ID}/attachments")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
@@ -387,9 +389,9 @@ class _TlsProxy(ThreadingHTTPServer):
         try:
             origins, _ = read_panel_hosts(ROOT)
             origin = https_origin("https://" + _authority(hostname, 443 if port is None else port))
-        except (OSError, ValueError):
+            return origin in origins or PublicHostCatalog(ROOT).accepts_origin(origin)
+        except (OSError, ValueError, PublicHostError):
             return False
-        return origin in origins
 
     def process_request(self, request, client_address):
         client = ipaddress.ip_address(client_address[0].split("%", 1)[0])

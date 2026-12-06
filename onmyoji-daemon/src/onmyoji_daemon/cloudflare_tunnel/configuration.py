@@ -1,4 +1,4 @@
-"""Configuração local do Tunnel, contendo somente referências de credenciais."""
+"""Identidade remota de um túnel e configuração local do executável cloudflared."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,10 +11,8 @@ import tempfile
 import threading
 import tomllib
 from typing import Any
-from urllib.parse import urlsplit
 
 from ..config_publication import publish_instance_file
-from ..mcp.credentials import CredentialError, KeePassCredentialResolver
 from ..state_layout import cloudflare_tunnel_state_path, cloudflared_bin_path
 from .exception import TunnelError
 from .installation_paths import ensure_cloudflared_outside_configs, managed_cloudflared_directory, relocated_cloudflared_path
@@ -43,22 +41,6 @@ class TunnelDefinition:
             raise TunnelError("invalid_definition", "Nome do Tunnel inválido.")
 
 
-def validate_origin(gateway_url: str, ca_file: str, require_ca: bool = True) -> None:
-    """Aceita somente a origem HTTPS de loopback, com CA explícita quando ativa."""
-    if not isinstance(gateway_url, str):
-        raise TunnelError("invalid_origin", "A origem deve ser uma URL HTTPS de loopback com porta explícita.")
-    try:
-        value = urlsplit(gateway_url)
-        valid = value.scheme == "https" and value.hostname in {"localhost", "127.0.0.1", "::1"} and value.port is not None and value.port > 0
-    except (ValueError, TypeError):
-        valid = False
-        value = None
-    if not valid or value.username is not None or value.password is not None or value.path not in {"", "/"} or value.query or value.fragment:
-        raise TunnelError("invalid_origin", "A origem deve ser uma URL HTTPS de loopback com porta explícita.")
-    if require_ca and (not isinstance(ca_file, str) or not ca_file or not Path(ca_file).is_absolute() or not Path(ca_file).is_file()):
-        raise TunnelError("invalid_ca", "O arquivo absoluto da CA privada do Gateway é obrigatório.")
-
-
 def write_local_json(root: Path, path: Path, value: Any) -> None:
     """Substitui um estado local atomicamente, usando staging exclusivamente em tmp/."""
     atomic_text(root, path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
@@ -79,41 +61,36 @@ def atomic_text(root: Path, path: Path, content: str) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
-class TunnelConfiguration:
-    """Mescla alterações locais sem apagar IDs, referências ou versão instalada."""
+class CloudflaredConfiguration:
+    """Persiste a seleção do binário compartilhada pelos conectores do catálogo."""
 
-    STRING_KEYS = ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name", "credential_profile", "credential_entry_path", "credential_field",
-                   "dns_credential_profile", "dns_credential_entry_path", "catalog_zone_alias", "publication_scope", "cloudflared_executable", "gateway_url",
-                   "ca_file", "provisioned_gateway_url", "provisioned_ca_file", "managed_version", "managed_digest", "install_directory", "previous_executable",
-                   "previous_version", "previous_digest")
-    EXECUTABLE_KEYS = frozenset(("cloudflared_executable", "managed_version", "managed_digest", "install_directory", "previous_executable", "previous_version", "previous_digest"))
+    STRING_KEYS = ("cloudflared_executable", "managed_version", "managed_digest", "install_directory",
+                   "previous_executable", "previous_version", "previous_digest")
+    EXECUTABLE_KEYS = frozenset(STRING_KEYS)
     VERIFIED_EXTERNAL_KEYS = ("verified_external_executable", "verified_external_version", "verified_external_digest")
-    DEFAULTS = {"schema_version": 1, "tunnel_id": "", "tunnel_name": "onmyoji-gateway", "credential_field": "password", "cloudflared_executable": "cloudflared", "gateway_url": "https://localhost:39390", "ca_file": "", "timeout_seconds": 30}
+    DEFAULTS = {"schema_version": 1, "cloudflared_executable": "cloudflared"}
 
-    def __init__(self, root: Path, data_dir: Path | None = None, credentials: KeePassCredentialResolver | None = None):
+    def __init__(self, root: Path):
         self.root = root.resolve()
-        self.path = (data_dir or self.root / "configs" / "daemon" / "services" / "cloudflare-tunnel") / "tunnel.toml"
+        self.path = self.root / "configs" / "daemon" / "services" / "cloudflare-management" / "cloudflared.toml"
         self.verified_external_path = cloudflare_tunnel_state_path(self.root) / "verified-external.json"
-        self.credentials = credentials or KeePassCredentialResolver(self.root)
         self.lock = threading.RLock()
 
     def settings(self) -> dict[str, Any]:
-        # A substituição atômica permite consultar status durante validação do cofre.
         try:
-            values = tomllib.loads(self.path.read_text(encoding="utf-8"))
+            path = self.path if self.path.is_file() else self.path.parent.parent / "cloudflare-tunnel" / "tunnel.toml"
+            values = tomllib.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return self._verified_external_settings()
         except (OSError, tomllib.TOMLDecodeError) as error:
-            raise TunnelError("invalid_config", "Não foi possível ler a configuração do Tunnel.") from error
+            raise TunnelError("invalid_config", "Não foi possível ler a configuração do cloudflared.") from error
         if type(values.get("schema_version")) is not int or values["schema_version"] != 1:
-            raise TunnelError("unsupported_config", "Versão de configuração do Tunnel não suportada.")
+            raise TunnelError("unsupported_config", "Versão de configuração do cloudflared não suportada.")
+        settings = {key: values[key] for key in self.STRING_KEYS if key in values}
         for key in ("cloudflared_executable", "previous_executable", "install_directory"):
-            if isinstance(values.get(key), str):
-                values[key] = relocated_cloudflared_path(self.root, values[key])
-        for key in self.VERIFIED_EXTERNAL_KEYS:
-            values.pop(key, None)
-        values.update(self._verified_external_settings())
-        return values
+            if isinstance(settings.get(key), str):
+                settings[key] = relocated_cloudflared_path(self.root, settings[key])
+        return {**settings, **self._verified_external_settings()}
 
     def _verified_external_settings(self) -> dict[str, str]:
         try:
@@ -158,34 +135,13 @@ class TunnelConfiguration:
         if "install_directory" in supplied and settings.get("install_directory"):
             managed_cloudflared_directory(self.root, settings["install_directory"])
 
-    @classmethod
-    def is_configured(cls, values: dict[str, Any]) -> bool:
-        """Distingue um Tunnel definido de metadados locais apenas do instalador."""
-        effective = {**cls.DEFAULTS, **values}
-        if any(not isinstance(effective.get(key), str) or not effective[key].strip() for key in ("account_id", "zone_id", "hostname", "credential_profile", "credential_entry_path")):
-            return False
-        try:
-            TunnelDefinition(*(effective[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name"))).validate()
-        except TunnelError:
-            return False
-        dns = (effective.get("dns_credential_profile"), effective.get("dns_credential_entry_path"))
-        return (effective.get("credential_field") == "password" and
-                (not any(dns) or all(isinstance(value, str) and value.strip() for value in dns)) and
-                effective.get("publication_scope", "gateway") in ("gateway", "mini-apps"))
-
     def _persist(self, values: dict[str, Any]) -> None:
         lines = ["schema_version = 1"]
         lines.extend(f"{key} = {json.dumps(values[key], ensure_ascii=False)}" for key in self.STRING_KEYS if key in values)
-        lines.append(f"timeout_seconds = {values['timeout_seconds']}")
         atomic_text(self.root, self.path, "\n".join(lines) + "\n")
 
     def configure_executable(self, values: dict[str, Any]) -> dict[str, Any]:
-        """Persiste somente a seleção do binário, sem exigir Tunnel, Gateway ou cofre.
-
-        Campos de identidade, origem e credenciais continuam exclusivos de
-        ``configure``. Isso permite instalar e reverter versões antes de iniciar
-        a configuração de uma publicação externa.
-        """
+        """Valida e grava os metadados da seleção do executável."""
         if not isinstance(values, dict) or set(values) - self.EXECUTABLE_KEYS:
             raise TunnelError("invalid_config", "A instalação aceita somente metadados do executável cloudflared.")
         with self.lock:
@@ -206,122 +162,3 @@ class TunnelConfiguration:
                     raise TunnelError("invalid_digest", "SHA-256 registrado do executável inválido.")
             self._persist(merged)
             return merged
-
-    def configure(self, values: dict[str, Any], validate_credentials: bool = True) -> dict[str, Any]:
-        """Persiste a configuração mesclada; nunca aceita tokens ou campos desconhecidos."""
-        if not isinstance(values, dict) or set(values) - {*self.STRING_KEYS, "schema_version", "timeout_seconds"}:
-            raise TunnelError("invalid_config", "Configuração contém campos desconhecidos ou credenciais diretas.")
-        if values.get("catalog_zone_alias"):
-            from .management.catalog import CloudflareManagementCatalog
-            catalog = CloudflareManagementCatalog(self.root)
-            with catalog.transaction() as state:
-                return self._configure(values, validate_credentials, state)
-        return self._configure(values, validate_credentials)
-
-    def _configure(self, values: dict[str, Any], validate_credentials: bool, catalog_state: dict[str, Any] | None = None) -> dict[str, Any]:
-        with self.lock:
-            previous = self.settings()
-            merged = {**self.DEFAULTS, **previous, **values}
-            if type(merged.get("schema_version")) is not int or merged["schema_version"] != 1:
-                raise TunnelError("unsupported_config", "Versão de configuração do Tunnel não suportada.")
-            for key in self.STRING_KEYS:
-                if key in merged:
-                    if not isinstance(merged[key], str):
-                        raise TunnelError("invalid_config", "Os campos textuais da configuração devem ser strings.")
-                    merged[key] = merged[key].strip()
-            for key in ("account_id", "zone_id", "hostname", "credential_profile", "credential_entry_path"):
-                if not merged.get(key):
-                    raise TunnelError("incomplete_config", "Configuração do Tunnel incompleta.")
-            merged["hostname"] = merged["hostname"].lower()
-            if previous.get("catalog_zone_alias") and catalog_state is None and any(
-                key in values and previous.get(key) != merged.get(key) for key in (
-                    "account_id", "zone_id", "hostname", "catalog_zone_alias", "publication_scope",
-                    "credential_profile", "credential_entry_path", "dns_credential_profile", "dns_credential_entry_path",
-                )
-            ):
-                raise TunnelError("publication_bind_required", "Use o vínculo das Mini Apps para alterar os dados do catálogo Cloudflare.")
-            if previous.get("tunnel_id") and (previous.get("catalog_zone_alias") or merged.get("catalog_zone_alias")):
-                fields = ("account_id", "zone_id", "hostname")
-                if any(merged[key] != previous.get(key) for key in fields):
-                    raise TunnelError("publication_migration_required", "A publicação está provisionada. Mantenha o hostname atual até migrar os links e callbacks.")
-                if merged.get("publication_scope", "gateway") != previous.get("publication_scope", "gateway"):
-                    raise TunnelError("publication_migration_required", "Mantenha o escopo da publicação existente durante o vínculo ao catálogo.")
-            alias = merged.get("catalog_zone_alias", "")
-            dns_profile, dns_entry = merged.get("dns_credential_profile", ""), merged.get("dns_credential_entry_path", "")
-            if (alias and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", alias)) or bool(dns_profile) != bool(dns_entry) or (alias and not dns_profile):
-                raise TunnelError("invalid_credential_reference", "O vínculo ao catálogo exige uma referência KeePass de DNS completa.")
-            if merged.get("publication_scope", "gateway") not in {"gateway", "mini-apps"}:
-                raise TunnelError("invalid_publication_scope", "Escopo de publicação do Gateway inválido.")
-            bound = self._validate_catalog_binding(catalog_state, previous, merged) if catalog_state is not None else None
-            if any(key in values and merged[key] != previous.get(key) for key in ("account_id", "zone_id", "hostname", "tunnel_id")):
-                # Um ID preservado não comprova que a nova origem já foi aplicada.
-                for key in ("provisioned_gateway_url", "provisioned_ca_file"):
-                    if key not in values:
-                        merged.pop(key, None)
-            TunnelDefinition(*(merged[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name"))).validate()
-            if merged["credential_field"] not in {"password"}:
-                raise TunnelError("invalid_credential_field", "O token do Tunnel deve usar o campo password protegido do KeePass.")
-            if type(merged["timeout_seconds"]) is not int or not 1 <= merged["timeout_seconds"] <= 120:
-                raise TunnelError("invalid_timeout", "Timeout Cloudflare deve ficar entre 1 e 120 segundos.")
-            if not merged["cloudflared_executable"]:
-                raise TunnelError("invalid_executable", "Executável cloudflared obrigatório.")
-            self._validate_executable_paths(values, merged)
-            validate_origin(merged["gateway_url"], merged["ca_file"], require_ca=False)
-            if validate_credentials:
-                try:
-                    references = [(merged["credential_profile"], merged["credential_entry_path"])]
-                    # A entrada padrão legada pode exigir uma consulta de ausência no cofre.
-                    from .management.catalog import legacy_zone_uses_standard_entry
-                    legacy_dns = bool(bound and legacy_zone_uses_standard_entry(self.root, bound[0]))
-                    if dns_profile and not legacy_dns:
-                        references.append((dns_profile, dns_entry))
-                    available = all(self.credentials.password_exists(profile, entry) for profile, entry in dict.fromkeys(references))
-                    if available and legacy_dns and bound is not None:
-                        from .management.remote import zone_api_token
-                        zone_api_token(self.root, self.credentials, *bound)
-                except CredentialError as error:
-                    raise TunnelError("credential_unavailable", "Não foi possível validar a referência KeePass do Tunnel.") from error
-                if not available:
-                    raise TunnelError("credential_missing", "A entrada do cofre MCP não contém o token do Tunnel.")
-            self._persist(merged)
-            return merged
-
-    @staticmethod
-    def _validate_catalog_binding(state: dict[str, Any], previous: dict[str, Any], settings: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Confirma a associação do catálogo ao gravar sob o lock de escrita."""
-        from .management.catalog import CloudflareManagementCatalog, zone_credential_reference
-
-        zone_alias, hostname = settings["catalog_zone_alias"], settings["hostname"]
-        zone, account = CloudflareManagementCatalog.bound_zone(state, settings)
-        dns_reference = zone_credential_reference(zone, account)
-        expected = {"credential_profile": account["credential_profile"], "credential_entry_path": account["credential_entry_path"],
-                    "dns_credential_profile": dns_reference["credential_profile"], "dns_credential_entry_path": dns_reference["credential_entry_path"]}
-        if any(settings[key] != value for key, value in expected.items()):
-            raise TunnelError("stale_catalog", "A conta ou zona do catálogo mudou. Revise o vínculo antes de salvar.")
-        definition = TunnelDefinition(*(settings[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name")))
-        TunnelConfiguration._check_catalog_ownership(state, definition)
-        registered = state["hostnames"].get(hostname)
-        if (registered and registered["zone"] != zone_alias) or (not registered and previous.get("hostname") != hostname):
-            raise TunnelError("hostname_not_registered", "Cadastre este hostname na zona selecionada antes de vinculá-lo.")
-        return zone, account
-
-    def check_catalog_ownership(self, definition: TunnelDefinition) -> None:
-        """Valida a reserva do Gateway antes de acessar um túnel remoto."""
-        from .management.catalog import CloudflareManagementCatalog
-
-        self._check_catalog_ownership(CloudflareManagementCatalog(self.root).read(), definition)
-
-    @staticmethod
-    def _check_catalog_ownership(state: dict[str, Any], definition: TunnelDefinition) -> None:
-        from .management.catalog import CloudflareManagementCatalog
-
-        if definition.hostname in state["routes"]:
-            raise TunnelError("hostname_in_use", "O hostname pertence a uma rota externa do catálogo.")
-        CloudflareManagementCatalog.assert_tunnel_hostname_available(state, definition.hostname)
-        for entry in state["tunnels"].values():
-            account = state["accounts"].get(entry.get("account"), {})
-            if account.get("account_id") != definition.account_id:
-                continue
-            if (definition.tunnel_id and definition.tunnel_id == entry.get("tunnel_id")
-                    or definition.tunnel_name.casefold() == str(entry.get("name", "")).casefold()):
-                raise TunnelError("external_tunnel_owned", "O túnel pertence à gestão de túneis externos da instância.")

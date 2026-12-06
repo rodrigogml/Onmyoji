@@ -24,7 +24,7 @@ from onmyoji_daemon.gateway.service import PublicGateway
 def gateway(tmp_path):
     instance = PublicGateway(tmp_path, tmp_path / "configs" / "daemon" / "services" / "gateway", "private-token", 0)
     instance.start_http()
-    instance.context({"public_origin": "https://gateway.example.com", "tunnel": {"configured": True, "running": False}})
+    instance.context({"public_origin": "https://gateway.example.com"})
     yield instance
     instance.close()
 
@@ -50,7 +50,7 @@ def test_publication_health_checks_the_local_listener_and_the_public_route(gatew
         return check_http(url, label, **options)
 
     monkeypatch.setattr(gateway_service, "check_http", probe)
-    gateway.context({"public_origin": "https://gateway.example.com", "tunnel": {"provisioned": True}})
+    gateway.context({"public_origin": "https://gateway.example.com"})
     gateway._probe_publication()
     health = gateway.status()["publication_health"]
     assert health["origin"]["state"] == "ok"
@@ -64,7 +64,7 @@ def test_publication_health_checks_the_local_listener_and_the_public_route(gatew
     assert gateway.status()["publication_health"]["public"]["state"] == "ok"
     assert paths[0] != paths[1]
 
-    gateway.context({"public_origin": "https://changed.example.com", "tunnel": {"provisioned": True}})
+    gateway.context({"public_origin": "https://changed.example.com"})
     assert gateway.status()["publication_health"] == {}
 
 
@@ -439,12 +439,13 @@ def test_gateway_configuration_and_context_validate_without_leaking_fields(tmp_p
         assert instance.configure({"http_port": 39392, "confirm": True}) == {"http_port": 39392, "restart_required": True}
         assert instance.config_path.name == "config.toml"
         assert "39392" in instance.config_path.read_text(encoding="utf-8")
-        for bad in ("http://example.com", "https://user:secret@example.com", "https://example.com/path", "https://example.com:444", "https://example.com\n", " https://example.com", {}, 1):
+        for bad in ("http://example.com", "https://user:secret@example.com", "https://example.com/path", "https://example.com\n", " https://example.com", {}, 1):
             with pytest.raises(GatewayError):
                 instance.context({"public_origin": bad})
-        result = instance.context({"public_origin": "https://gateway.example.com/", "tunnel": {"running": True, "api_token": "secret", "credential": {"password": "secret"}}})
+        result = instance.context({"public_origin": "https://gateway.example.com/", "public_ready": True})
         assert result["public_origin"] == "https://gateway.example.com"
-        assert result["tunnel"] == {"running": True}
+        assert result["public_ready"] is True
+        assert "tunnel" not in result
     finally:
         instance.close()
 

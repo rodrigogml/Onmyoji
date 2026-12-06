@@ -92,11 +92,13 @@ def test_cloudflare_failure_is_sanitized(tmp_path, monkeypatch):
     assert "private upstream detail" not in str(raised.value)
 
 
-def test_gateway_hostname_cannot_be_changed_in_dns_mcp(tmp_path, monkeypatch):
+def test_registered_tunnel_hostname_cannot_be_changed_in_dns_mcp(tmp_path, monkeypatch):
     service, credentials = configured_service(tmp_path)
-    legacy = tmp_path / "configs" / "daemon" / "services" / "mini-apps" / "tunnel.toml"
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text('zone_id = "zone-default"\nhostname = "apps.example.test"\n', encoding="utf-8")
+    from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+
+    with CloudflareManagementCatalog(tmp_path).transaction() as state:
+        state["zones"]["example"] = {"zone_id": "zone-default", "domain": "example.test"}
+        state["tunnels"]["apps"] = {"zone": "example", "hostname": "apps.example.test"}
     with pytest.raises(CloudflareError) as create:
         service.invoke("dns", "create_dns_record", {
             "confirm": True, "body": {"name": "Apps.Example.Test.", "type": "CNAME"},
@@ -108,7 +110,7 @@ def test_gateway_hostname_cannot_be_changed_in_dns_mcp(tmp_path, monkeypatch):
     monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", request)
     with pytest.raises(CloudflareError) as update:
         service.invoke("dns", "update_dns_record", {
-            "confirm": True, "record_id": "gateway-record", "body": {"name": "other.example.test"},
+            "confirm": True, "record_id": "tunnel-record", "body": {"name": "other.example.test"},
         })
     assert update.value.code == "managed_dns_record"
     assert request.call_count == 1

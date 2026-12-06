@@ -20,7 +20,7 @@ import urllib.request
 
 from ..rpc import RpcError
 from ..state_layout import cloudflared_bin_path
-from .configuration import TunnelConfiguration
+from .configuration import CloudflaredConfiguration
 from .exception import TunnelError
 from .installation_paths import ensure_cloudflared_outside_configs, managed_cloudflared_directory, validate_managed_cloudflared_path
 
@@ -242,7 +242,7 @@ def probe_cloudflared(
 
 
 class CloudflaredInstaller:
-    def __init__(self, configuration: TunnelConfiguration):
+    def __init__(self, configuration: CloudflaredConfiguration):
         self.configuration = configuration
 
     def _previous_selection(self, settings: dict[str, Any]) -> dict[str, str]:

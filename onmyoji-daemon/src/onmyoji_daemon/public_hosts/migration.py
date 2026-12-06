@@ -7,13 +7,10 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from ..cloudflare_tunnel.exception import TunnelError
-from ..cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from ..web_panel_hosts import read_panel_hosts
 from .catalog import PublicHostCatalog
 from .cloudflare import read_tunnel_inventory
 from .exception import PublicHostError
-from .origin import https_origin
 
 
 def _new_alias(origin: str, hosts: dict) -> str:
@@ -37,13 +34,6 @@ def _plan(catalog: PublicHostCatalog, state: dict) -> tuple[dict, dict]:
     except PublicHostError as error:
         tunnels = None
         warnings.append({"code": error.code, "message": str(error)})
-    try:
-        gateway = CloudflareManagementCatalog(catalog.root).gateway().get("hostname")
-        gateway_origin = https_origin("https://" + gateway) if gateway else None
-    except (TunnelError, ValueError):
-        gateway_origin = None
-        warnings.append({"code": "legacy_gateway_unavailable", "message": "Não foi possível consultar o endereço do Gateway legado."})
-
     proposed = deepcopy(state)
     hosts = proposed["hosts"]
     bindings = proposed["bindings"]
@@ -75,7 +65,6 @@ def _plan(catalog: PublicHostCatalog, state: dict) -> tuple[dict, dict]:
         "revision": state["revision"],
         "tunnel_revision": tunnels.revision if tunnels else None,
         "candidates": candidates,
-        "legacy_gateway_origin": gateway_origin,
         "oauth_origin": selected,
         "bindings": {service: bindings[service] for service in ("web-ui", "callbacks") if service in bindings},
         "changed": state != proposed,

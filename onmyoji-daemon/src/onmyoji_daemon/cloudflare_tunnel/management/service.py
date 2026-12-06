@@ -16,8 +16,7 @@ from ..client import CloudflareHTTPError
 from ..exception import TunnelError
 from ..operations import TunnelOperations
 from .catalog import (
-    CF_ID, TUNNEL_ID, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog, alias, dns_name, field, within_zone,
-    zone_credential_reference,
+    CF_ID, TUNNEL_ID, TUNNEL_REGISTRATION_FIELDS, TUNNEL_UPDATE_FIELDS, CloudflareManagementCatalog, alias, dns_name, field,
 )
 from .connectors import Connectors, executable_status
 from .inventory_diagnostics import describe_replica, inspect_dependencies
@@ -30,7 +29,6 @@ from .routes import RouteOperations, provision_tunnel
 
 ACTIONS = {
     "status": set(), "activate": {"administrative_ports"}, "diagnose": {"account", "zone"},
-    "import-gateway": {"confirm"},
     "list-tunnels": {"account"}, "list-dns-records": {"zone", "query", "record_type", "page"},
     "inspect-remote-tunnel": {"account", "tunnel_id"},
     "prepare-delete-remote-tunnel": {"account", "tunnel_id"},
@@ -42,6 +40,7 @@ ACTIONS = {
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
     "restart-connector": {"tunnel", "confirm"},
     "release-executable": {"executable", "confirm"},
+    "adopt-registered-tunnel": {*TUNNEL_REGISTRATION_FIELDS, "tunnel_id"},
     "update-registered-tunnel": set(TUNNEL_UPDATE_FIELDS),
     "set-registered-tunnel-active": {"alias", "revision", "confirm", "active"},
     "delete-registered-tunnel": {"alias", "revision", "confirm"},
@@ -206,12 +205,6 @@ class CloudflareManagementService:
         return by_id, pending_names
 
     def _tunnel_delete_blocker(self, account, tunnel_id, name, claims, *, for_deletion=True):
-        try:
-            self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=tunnel_id, tunnel_name=name)
-        except TunnelError as error:
-            if error.code == "gateway_reserved":
-                return "", True, "O túnel está reservado para a publicação integrada de Mini Apps."
-            return "", False, str(error)
         by_id, pending_names = claims
         if local_alias := by_id.get(tunnel_id.lower()):
             return local_alias, False, "O túnel está vinculado ao catálogo do Onmyōji. Gerencie-o na página Túneis do menu principal."
@@ -352,30 +345,6 @@ class CloudflareManagementService:
         return {"zone": zone["alias"], "domain": zone["domain"], "account": account["alias"], "query": query,
                 "record_type": record_type, "page": page, "has_next": has_next, "records": records}
 
-    def _import_gateway(self, progress):
-        source = self.catalog.gateway_source()
-        if not all(isinstance(source.get(key), str) and CF_ID.fullmatch(source[key]) for key in ("account_id", "zone_id")) or not source.get("hostname"):
-            raise TunnelError("gateway_incomplete", "Configure conta, zona e hostname da publicação integrada antes de importar.")
-        hostname = dns_name(source["hostname"])
-        progress("consultando a identidade da zona da publicação integrada")
-        if source.get("catalog_zone_alias"):
-            zone, account = self.catalog.bound_zone(self.catalog.read(), source)
-            account_reference = self.catalog.credential_reference(account)
-            zone_reference = self.catalog.credential_reference(zone_credential_reference(zone, account))
-            token, _, _ = zone_api_token(self.catalog.root, self.credentials, zone, account)
-            client = ManagementCloudflareClient(token, timeout=8)
-        else:
-            account_reference = self.catalog.credential_reference(source)
-            zone_reference = self.catalog.credential_reference({
-                "credential_profile": source.get("dns_credential_profile") or source["credential_profile"],
-                "credential_entry_path": source.get("dns_credential_entry_path") or source["credential_entry_path"],
-            })
-            client = credential_client(self.credentials, zone_reference)
-        domain = client.zone_domain(source["zone_id"], source["account_id"])
-        if not within_zone(hostname, domain):
-            raise TunnelError("zone_mismatch", "O hostname integrado não pertence ao domínio confirmado na Cloudflare.")
-        return self.catalog.import_gateway(source, domain, account_reference, zone_reference)
-
     def _change_connector(self, action, tunnel_alias, progress):
         tunnel = self.catalog.require_operational_tunnel(self.catalog.read(), tunnel_alias)
         if action == "stop-connector":
@@ -448,6 +417,10 @@ class CloudflareManagementService:
             self.connectors.release_executable(executable)
             return {"released": True}
         with self.lock:
+            if action == "adopt-registered-tunnel":
+                if self.operations.busy:
+                    raise TunnelError("operation_in_progress", "Aguarde a operação Cloudflare atual para adotar o túnel.")
+                return self.registered.adopt(params, lambda _message: None)
             if action == "diagnose":
                 return self.operations.start(action, lambda progress: self._diagnose(params, progress))
             if action == "list-tunnels":
@@ -469,8 +442,6 @@ class CloudflareManagementService:
                     raise TunnelError("invalid_inventory_selection", "Consulte o inventário e selecione um túnel para excluir.")
                 callback = self._cleanup_remote_tunnel_connections if cleanup else self._delete_remote_tunnel
                 return self.operations.start(action, lambda progress: callback(account, tunnel_id, ticket, progress))
-            if action == "import-gateway":
-                return self.operations.start(action, self._import_gateway)
             if action == "preview-route":
                 return self.operations.start(action, lambda progress: self.routes.preview(params, progress))
             if action in {"apply-route", "rollback-route"}:

@@ -12,9 +12,7 @@ from urllib.parse import urlsplit
 from ..rpc import RpcError
 from ..gateway.exception import GatewayError
 from ..gateway.repository import validate_prefix, validate_target
-from ..cloudflare_tunnel.configuration import TunnelConfiguration, TunnelDefinition
-from ..cloudflare_tunnel.exception import TunnelError
-from ..cloudflare_tunnel.installer import runtime_cloudflared_path
+from ..public_hosts.exception import PublicHostError
 from ..state_layout import service_tls_path
 from ..web_panel_origin import read_panel_oauth_origin
 
@@ -28,14 +26,16 @@ class PublicationCoordinator:
     """
 
     def __init__(self, root: Path, services: dict, request: Callable[..., Any], administrative_ports: set[int] | None = None):
+        from ..public_hosts.catalog import PublicHostCatalog
+        from ..public_hosts.validation import HostValidation
+
         self.root, self.services, self.request = root, services, request
         self.administrative_ports = set(administrative_ports or ())
         self.lock = threading.RLock()
         self.descriptions: dict[str, tuple[str, dict, float]] = {}
         self.confirmations: dict[str, tuple[str, str, float]] = {}
-        self.activations: set[tuple[str, str, str]] = set()
-        self.tunnel: dict[str, Any] = {}
-        self.tunnel_generation = ""
+        self.hosts = PublicHostCatalog(root)
+        self.validation = HostValidation(self.hosts)
 
     @staticmethod
     def alive(service: Any) -> bool:
@@ -51,18 +51,6 @@ class PublicationCoordinator:
                     pass
             self.descriptions.pop(owner, None)
             self.confirmations.pop(owner, None)
-
-    def _offline_tunnel(self) -> dict[str, Any]:
-        try:
-            settings = TunnelConfiguration(self.root).settings()
-        except TunnelError:
-            settings = {}
-        executable = str(settings.get("cloudflared_executable") or "cloudflared")
-        configured = type(settings.get("schema_version")) is int and settings["schema_version"] == 1 and TunnelConfiguration.is_configured(settings)
-        return {"configured": configured, "provisioned": configured and bool(settings.get("tunnel_id")),
-                "hostname": settings.get("hostname"), "running": False, "connected": False,
-                "publication_scope": settings.get("publication_scope", "gateway"),
-                "cloudflared_available": bool(runtime_cloudflared_path(executable, root=self.root))}
 
     def validate_description(self, owner: str, description: dict) -> dict:
         """Restringe a declaração ao contrato HTTP autorizado no ServiceSpec.
@@ -126,34 +114,22 @@ class PublicationCoordinator:
         except (OSError, ValueError):
             return False
 
+    def _public_host(self, service: str) -> tuple[str | None, bool]:
+        try:
+            host = self.hosts.resolve(service)
+            if host["state"] != "configured":
+                return None, False
+            verified = any(
+                item["service"] == service and item["scope"] == "public" and item["code"] == "verified"
+                for item in self.validation.evidence(host)
+            )
+            return host["origin"], verified
+        except (PublicHostError, OSError):
+            return None, False
+
     def reconcile(self) -> None:
         """Atualiza publicações sem aguardar serviços ocupados com RPC de negócio."""
         gateway_service = self.services.get("gateway")
-        tunnel_service = self.services.get("cloudflare-tunnel")
-        tunnel_generation = tunnel_service.generation if tunnel_service else ""
-        if tunnel_generation != self.tunnel_generation:
-            self.tunnel = self._offline_tunnel()
-            self.tunnel_generation = tunnel_generation
-        if self.alive(tunnel_service):
-            try:
-                state = self.request("cloudflare-tunnel", "cloudflare-tunnel.status", {}, timeout=1, skip_busy=True)
-                if isinstance(state, dict) and tunnel_generation == tunnel_service.generation and self.alive(tunnel_service):
-                    self.tunnel = state
-                elif tunnel_generation != tunnel_service.generation or not self.alive(tunnel_service):
-                    self.tunnel = self._offline_tunnel()
-            except (OSError, RuntimeError, ValueError):
-                self.tunnel = {**self.tunnel, "running": False, "connected": None}
-        else:
-            self.tunnel = self._offline_tunnel()
-        hostname = self.tunnel.get("hostname")
-        if hostname:
-            try:
-                TunnelDefinition("known", "known", hostname).validate()
-            except TunnelError:
-                self.tunnel = {**self.tunnel, "hostname": None, "connected": False, "ingress_ready": False,
-                               "error_code": "invalid_hostname", "last_error": "Hostname público inválido."}
-                hostname = None
-        origin = "https://" + hostname if hostname else None
         gateway: dict = {}
         gateway_generation = gateway_service.generation if gateway_service else ""
         if self.alive(gateway_service):
@@ -165,17 +141,11 @@ class PublicationCoordinator:
                 pass
         if gateway.get("ready") and not (isinstance(gateway.get("http_url"), str) and isinstance(gateway.get("ca_file"), str)):
             gateway = {}
+        hosts = {service: self._public_host(service) for service in ("mini-apps", "callbacks")}
         if gateway.get("ready"):
-            activation = (tunnel_generation, gateway_generation, str(gateway.get("http_url")))
-            if self.alive(tunnel_service) and activation not in self.activations:
-                try:
-                    activated = self.request("cloudflare-tunnel", "cloudflare-tunnel.activate", {"gateway_url": gateway["http_url"], "ca_file": gateway["ca_file"]}, timeout=1, skip_busy=True)
-                    if activated is not None:
-                        self.activations.add(activation)
-                except (OSError, RuntimeError, ValueError):
-                    pass
             try:
-                self.request("gateway", "gateway.publication.context", {"public_origin": origin, "tunnel": self.tunnel}, timeout=1, skip_busy=True)
+                origin, verified = hosts["mini-apps"]
+                self.request("gateway", "gateway.publication.context", {"public_origin": origin, "public_ready": verified}, timeout=1, skip_busy=True)
             except (OSError, RuntimeError, ValueError):
                 pass
         for owner, service in self.services.items():
@@ -224,12 +194,13 @@ class PublicationCoordinator:
             confirmed_at = confirmation[2] if confirmation and confirmation[:2] == (generation, gateway_generation) else None
             if not gateway.get("ready"):
                 error_code, last_error = "gateway_unavailable", "O Gateway HTTP está indisponível."
+            origin, verified = hosts.get(owner, (None, False))
             snapshot = {"public_origin": origin, "gateway_ready": bool(gateway.get("ready")),
-                        "public_ready": bool(gateway.get("ready") and self.tunnel.get("provisioned") and self.tunnel.get("ingress_ready") and self.tunnel.get("running") and self.tunnel.get("connected") is True),
-                        "listeners": listeners, "tunnel": self.tunnel, "checked_at": time.time(),
+                        "public_ready": verified,
+                        "listeners": listeners, "checked_at": time.time(),
                         "confirmed_at": confirmed_at, "error_code": error_code, "last_error": last_error}
             if owner == "callbacks":
-                snapshot["web_origin"] = read_panel_oauth_origin(self.root)
+                snapshot["web_origin"] = origin if verified else read_panel_oauth_origin(self.root)
             with self.lock:
                 if generation == service.generation and self.alive(service):
                     try:

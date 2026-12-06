@@ -15,7 +15,6 @@ por referência recebe `root_path`, `entrypoint` e políticas de publicação.
 | Registro, catálogo, configuração local e TLS do listener de Mini Apps | `shikigami-miniapps/.state/` |
 | Registro compartilhado de listeners | `configs/daemon/services/gateway/` |
 | Material TLS do proxy público | `state/daemon/services/gateway/tls/` |
-| Configuração do Cloudflare Tunnel | `configs/daemon/services/cloudflare-tunnel/tunnel.toml` |
 | Executáveis gerenciados do Cloudflare Tunnel | `state/daemon/services/cloudflare-tunnel/bin/versions/` |
 | Perfis de vault | `configs/mcp/credentials.toml` |
 
@@ -53,10 +52,9 @@ ou o Tunnel estão parados. Ele declara o prefixo `a` ao Supervisor,
 que os associa ao processo conhecido e sincroniza o Gateway HTTP independente.
 O proxy preserva o path completo: as aplicações mantêm `/a/{app_id}/...`.
 
-O serviço não administra Cloudflare nem inicia `cloudflared`. Use **Daemon >
-Publicação externa** para configurar a infraestrutura compartilhada. A
-credencial do Tunnel é resolvida em memória pelo KeePass interno; sua configuração
-guarda somente referências. Consulte [Publicação externa](publicacao-externa.md).
+O Supervisor consulta o padrão de Mini Apps em **Hosts da aplicação**.
+Valide a rota de Mini Apps nesse endereço para publicar links externos.
+O portal **Túneis** administra os conectores Cloudflare. [Publicação externa](publicacao-externa.md).
 
 As respostas de publicação distinguem `local_url`, `public_url` configurada e
 `public_available`. Uma origem pública configurada pode permanecer consultável

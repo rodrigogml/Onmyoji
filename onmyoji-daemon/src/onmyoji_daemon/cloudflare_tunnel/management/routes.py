@@ -28,7 +28,6 @@ def provision_tunnel(catalog: CloudflareManagementCatalog, credentials: KeePassC
     if account.get("gateway_only"):
         raise TunnelError("gateway_only", "Confirme a credencial da conta para gestão externa no catálogo.")
     account_id, name, identifier = account["account_id"], tunnel["name"], tunnel["tunnel_id"]
-    catalog.assert_unreserved(account_id=account_id, tunnel_id=identifier, tunnel_name=name)
     client = credential_client(credentials, account)
     if identifier:
         progress("verificando a identidade do Tunnel remoto")
@@ -39,7 +38,6 @@ def provision_tunnel(catalog: CloudflareManagementCatalog, credentials: KeePassC
         raise TunnelError("tunnel_name_conflict", "Já existe um Tunnel com esse nome. Consulte o ID e cadastre-o para adotar.")
     progress("criando Tunnel remoto e registrando sua identidade")
     with catalog.transaction(state["revision"]) as checked:
-        catalog.assert_unreserved(account_id=account_id, tunnel_name=name)
         identifier = client.create(account_id, name)
         tunnel = {**tunnel, "tunnel_id": identifier}
         checked["tunnels"][tunnel_key] = tunnel
@@ -77,7 +75,6 @@ class RouteOperations:
         if tunnel["account"] != zone["account"]:
             raise TunnelError("zone_account_mismatch", "Zona e Tunnel precisam pertencer à mesma conta Cloudflare.")
         account = self.catalog.require(state, "accounts", tunnel["account"])
-        self.catalog.assert_unreserved(hostname=hostname, account_id=account["account_id"], tunnel_id=tunnel["tunnel_id"], tunnel_name=tunnel["name"])
         if account.get("gateway_only") or zone.get("gateway_only") or host.get("reserved"):
             raise TunnelError("gateway_only", "Confirme credenciais próprias de conta e zona para publicações externas.")
         definition = TunnelDefinition(account["account_id"], zone["zone_id"], hostname, tunnel["tunnel_id"], tunnel["name"])
@@ -146,7 +143,7 @@ class RouteOperations:
         key = alias(params, "origin")
         origin_url = self.catalog.require(state, "origins", key)["url"]
         host = (urlsplit(origin_url).hostname or "").rstrip(".")
-        if host in state["hostnames"] or host == self.catalog.gateway().get("hostname"):
+        if host in state["hostnames"]:
             raise TunnelError("origin_loop", "O hostname da própria publicação não pode ser usado como origem.")
         self.validate_origin(origin_url)
         return key, origin_url

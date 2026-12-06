@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .configuration import TunnelDefinition, validate_origin
+from .configuration import TunnelDefinition
 from .exception import TunnelError
 
 
@@ -44,23 +44,6 @@ def validated_ingress(config: Any) -> list[dict[str, Any]]:
             kind = "ausente" if "service" not in rule else ("texto vazio" if isinstance(service, str) else _json_type(service))
             raise TunnelError("invalid_ingress", f"Configuração Cloudflare inválida: config.ingress[{index}].service é {kind} (esperado texto não vazio). Nenhuma alteração remota foi realizada.")
     return ingress
-
-
-def gateway_ingress(previous: dict[str, Any], local_url: str, ca_file: str) -> list[dict[str, Any]]:
-    """Define TLS da origem local sem herdar SNI/Host de uma publicação antiga."""
-    origin = {"caPool": str(ca_file), "noTLSVerify": False}
-    inherited = previous.get("originRequest")
-    if inherited is None:
-        inherited = {}
-    if not isinstance(inherited, dict):
-        raise TunnelError("invalid_ingress", f"Configuração Cloudflare inválida: config.originRequest é {_json_type(inherited)} (esperado objeto). Nenhuma alteração remota foi realizada.")
-    parsed = urllib.parse.urlsplit(local_url)
-    if "originServerName" in inherited:
-        origin["originServerName"] = parsed.hostname
-    if "httpHostHeader" in inherited:
-        origin["httpHostHeader"] = parsed.netloc
-    return [{"service": local_url, "originRequest": origin}, {"service": "http_status:404"}]
-
 
 
 def _safe_endpoint(path: str) -> str:
@@ -271,33 +254,6 @@ class CloudflareClient:
         if not isinstance(config, dict) or not isinstance(config.get("config"), dict):
             raise TunnelError("invalid_ingress", "Configuração remota de ingress inválida.")
         self._call("PUT", f"/accounts/{definition.account_id}/cfd_tunnel/{definition.tunnel_id}/configurations", {"config": config["config"]})
-
-    def configure_ingress(self, definition: TunnelDefinition, tunnel_id: str, local_url: str, confirm: bool, ca_file: str, *, expected_previous: dict[str, Any] | None = None) -> None:
-        """Reutiliza a origem exata ou substitui somente um snapshot autorizado.
-
-        ``ingress_conflict`` indica publicação desconhecida ou alteração remota
-        posterior ao diagnóstico; nenhuma regra é sobrescrita nessa situação.
-        """
-        definition.validate()
-        self._confirmed(confirm)
-        validate_origin(local_url, ca_file)
-        current = self.get_configuration(TunnelDefinition(definition.account_id, definition.zone_id, definition.hostname, tunnel_id, definition.tunnel_name))
-        previous = current.get("config", {})
-        ingress = validated_ingress(previous)
-        named = [rule for rule in ingress if rule.get("hostname")]
-        unnamed = [rule for rule in ingress if not rule.get("hostname")]
-        if len(named) > 1 or any(rule.get("hostname") != definition.hostname or rule.get("path") for rule in named) or len(unnamed) > 1 or any(rule != {"service": "http_status:404"} for rule in unnamed) or (unnamed and ingress[-1] is not unnamed[0]):
-            raise TunnelError("ingress_conflict", "O Tunnel contém publicações adicionais; nenhuma regra foi substituída.")
-        desired = gateway_ingress(previous, local_url, ca_file)
-        desired[0] = {"hostname": definition.hostname, **desired[0]}
-        if expected_previous is not None and (not isinstance(expected_previous, dict) or expected_previous.get("config") != previous):
-            raise TunnelError("ingress_conflict", "A configuração remota mudou após o diagnóstico; nenhuma regra foi substituída.")
-        if ingress == desired:
-            return
-        if named and expected_previous is None:
-            raise TunnelError("ingress_conflict", "O hostname possui uma origem não confirmada; use a migração explícita para adotá-la.")
-        config = {"config": {**previous, "ingress": desired}}
-        self.set_configuration(TunnelDefinition(definition.account_id, definition.zone_id, definition.hostname, tunnel_id, definition.tunnel_name), config, True)
 
     def _dns_records_unfiltered_for_hostname(self, definition: TunnelDefinition) -> tuple[list[dict[str, Any]], bool]:
         """Varredura limitada somente para investigar uma recusa 81053."""

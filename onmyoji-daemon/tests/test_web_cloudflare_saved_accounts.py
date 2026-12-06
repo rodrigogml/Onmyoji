@@ -31,7 +31,7 @@ def saved_account(tmp_path, monkeypatch):
     vault.prepare_entry_removal.return_value = removal
     vault.remove_entry.return_value = True
     vault.database_path.return_value = removal.database
-    monkeypatch.setattr(setup.configuration, "credentials", vault)
+    monkeypatch.setattr(setup, "credentials", vault)
     return setup, catalog, vault
 
 
@@ -77,7 +77,7 @@ def test_invalid_saved_account_actions_preserve_catalog_and_vault(saved_account,
     assert vault.mock_calls == []
 
 
-@pytest.mark.parametrize(("dependency", "message"), [("zone", "zonas"), ("tunnel", "túneis"), ("miniapps", "publicação integrada")])
+@pytest.mark.parametrize(("dependency", "message"), [("zone", "zonas"), ("tunnel", "túneis")])
 def test_account_exclusion_preserves_dependent_resources(saved_account, dependency, message):
     setup, catalog, vault = saved_account
     if dependency == "tunnel":
@@ -85,11 +85,6 @@ def test_account_exclusion_preserves_dependent_resources(saved_account, dependen
     else:
         catalog.save("zone", {"alias": "zona", "account": "conta", "zone_id": "b" * 32, "domain": "example.com",
                               "credential_profile": "vault", "credential_entry_path": "Cloudflare/DNS", "confirm": True})
-    if dependency == "miniapps":
-        path = setup.configuration.path
-        path.parent.mkdir(parents=True)
-        path.write_text('schema_version = 1\ncatalog_zone_alias = "zona"\n', encoding="utf-8")
-
     assert catalog.status()["accounts"][0]["can_delete"] is False
     with pytest.raises(web.TunnelError) as failure:
         setup.perform("delete_account", {"alias": "conta", "revision": 2, "confirm": True, "delete_keepass": True})
@@ -148,7 +143,7 @@ def test_vault_error_reports_partial_delete_without_returning_secret(saved_accou
     assert not catalog.read()["accounts"]
 
 
-@pytest.mark.parametrize("source", ["account", "zone", "gateway", "legacy-gateway", "mcp-cloudflare"])
+@pytest.mark.parametrize("source", ["account", "zone", "mcp-cloudflare"])
 def test_optional_exclusion_protects_shared_entry_across_profiles(saved_account, source):
     setup, catalog, vault = saved_account
     if source in {"account", "zone"}:
@@ -156,11 +151,6 @@ def test_optional_exclusion_protects_shared_entry_across_profiles(saved_account,
     if source == "zone":
         catalog.save("zone", {"alias": "zona", "account": "outra", "zone_id": "c" * 32, "domain": "example.com",
                               "credential_profile": "alternativo", "credential_entry_path": ENTRY, "confirm": True})
-    if source in {"gateway", "legacy-gateway"}:
-        active = setup.configuration.path
-        path = active if source == "gateway" else active.parent.parent / "mini-apps" / "tunnel.toml"
-        path.parent.mkdir(parents=True)
-        path.write_text(f'schema_version = 1\ndns_credential_profile = "alternativo"\ndns_credential_entry_path = "{ENTRY}"\n', encoding="utf-8")
     if source == "mcp-cloudflare":
         path = McpConfiguration(setup.root).cloudflare_path
         path.parent.mkdir(parents=True)

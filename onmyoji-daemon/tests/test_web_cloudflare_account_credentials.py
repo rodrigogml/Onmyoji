@@ -26,7 +26,7 @@ def account_setup(tmp_path, monkeypatch):
     setup = web.CloudflareWebSetup(root)
     vault = Mock()
     vault.read_login.return_value = KeePassLogin(root / "fixture.kdbx", False)
-    monkeypatch.setattr(setup.configuration, "credentials", vault)
+    monkeypatch.setattr(setup, "credentials", vault)
     calls = []
 
     def cloudflare(client, method, endpoint):
@@ -342,7 +342,7 @@ def test_catalog_persistence_failure_can_reuse_written_vault_pair_without_overwr
     setup, _vault, _calls = account_setup
     resolver = KeePassCredentialResolver(setup.root)
     fields, writes = {}, []
-    monkeypatch.setattr(setup.configuration, "credentials", resolver)
+    monkeypatch.setattr(setup, "credentials", resolver)
     monkeypatch.setattr(resolver, "_settings", lambda _name: ({}, {}, {}))
     monkeypatch.setattr(resolver, "_command_settings", lambda *_args: ([], str(setup.root / "fixture.kdbx"), 5))
     monkeypatch.setattr(resolver, "_master_password", lambda _profile: "mock-master")

@@ -87,7 +87,7 @@ class McpApplication:
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if name.startswith(("mercado.", "mercadolivre.", "mercadopago.")):
             return self.mercado.call(name, arguments)
-        if name.startswith(("gateway.", "cloudflare_tunnel.", "cloudflare_management.")):
+        if name.startswith(("gateway.", "cloudflare_management.")):
             return self.publication.call(name, arguments)
         if name.startswith("pdf."):
             return self.pdf.call(name, arguments)

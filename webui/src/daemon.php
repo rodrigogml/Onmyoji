@@ -74,7 +74,6 @@ function readDaemon(string $root): array
         'callbacks' => 'Callbacks',
         'btg-payments-monitor' => 'Monitor de pagamentos BTG',
         'gateway' => 'Gateway HTTP',
-        'cloudflare-tunnel' => 'Cloudflare Tunnel',
         'cloudflare-management' => 'Gestão Cloudflare',
         'task-scheduler' => 'Agendador',
     ];

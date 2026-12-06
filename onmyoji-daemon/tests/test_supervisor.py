@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 import threading
@@ -10,7 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from onmyoji_daemon import management
-from onmyoji_daemon.cloudflare_tunnel import TunnelConfiguration, TunnelError, installer
+from onmyoji_daemon.cloudflare_tunnel import installer
+from onmyoji_daemon.cloudflare_tunnel.configuration import CloudflaredConfiguration
+from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.registry import btg_monitor_command, miniapps_command, telegram_command
 from onmyoji_daemon.rpc import RpcError, call
 from onmyoji_daemon.supervisor import Supervisor, endpoint
@@ -20,7 +23,7 @@ from onmyoji_daemon.management import default_service_description, default_servi
 def test_supervisor_exposes_registered_services(tmp_path):
     supervisor = Supervisor(tmp_path)
     assert [item["name"] for item in supervisor.handle("list-services", {})] == [
-        "telegram", "mini-apps", "btg-payments-monitor", "gateway", "cloudflare-tunnel", "cloudflare-management", "task-scheduler",
+        "telegram", "mini-apps", "callbacks", "btg-payments-monitor", "gateway", "cloudflare-management", "task-scheduler",
     ]
     assert supervisor.handle("status", {"service": "telegram"})["enabled"] is False
     assert supervisor.handle("status", {"service": "mini-apps"})["enabled"] is False
@@ -33,10 +36,10 @@ def test_cloudflare_inventory_does_not_start_the_tunnel_service(tmp_path, monkey
     monkeypatch.setattr(installer, "system_cloudflared_paths", lambda *, root: [executable])
     monkeypatch.setattr(installer, "runtime_cloudflared_path", lambda selected, *, root: executable if selected == "cloudflared" else "")
 
-    assert supervisor.handle("cloudflare-tunnel.executable-inventory", {}) == {"paths": [executable], "resolved": executable}
-    assert supervisor.handle("status", {"service": "cloudflare-tunnel"})["state"] == "stopped"
+    assert supervisor.handle("cloudflare-management.executable-inventory", {}) == {"paths": [executable], "resolved": executable}
+    assert supervisor.handle("status", {"service": "cloudflare-management"})["state"] == "stopped"
     with pytest.raises(RpcError, match="não recebe parâmetros"):
-        supervisor.handle("cloudflare-tunnel.executable-inventory", {"path": executable})
+        supervisor.handle("cloudflare-management.executable-inventory", {"path": executable})
 
 
 def test_cloudflare_version_uses_the_supervisors_path_without_starting_service(tmp_path, monkeypatch):
@@ -57,10 +60,10 @@ def test_cloudflare_version_uses_the_supervisors_path_without_starting_service(t
 
     monkeypatch.setattr(installer.subprocess, "run", run)
 
-    assert supervisor.handle("cloudflare-tunnel.executable-version", {}) == {"executable": str(binary), "version": "2026.12.1"}
-    assert supervisor.handle("status", {"service": "cloudflare-tunnel"})["state"] == "stopped"
+    assert supervisor.handle("cloudflare-management.executable-version", {}) == {"executable": str(binary), "version": "2026.12.1"}
+    assert supervisor.handle("status", {"service": "cloudflare-management"})["state"] == "stopped"
     with pytest.raises(RpcError) as error:
-        supervisor.handle("cloudflare-tunnel.executable-version", {"path": str(binary)})
+        supervisor.handle("cloudflare-management.executable-version", {"path": str(binary)})
     assert error.value.code == "invalid_arguments"
 
 
@@ -69,7 +72,7 @@ def test_cloudflare_version_returns_no_result_when_selection_is_unavailable(tmp_
     monkeypatch.setattr(installer, "runtime_cloudflared_path", lambda executable, *, root: "")
     monkeypatch.setattr(installer, "probe_cloudflared", lambda *args, **kwargs: pytest.fail("A seleção não está disponível."))
 
-    assert supervisor.handle("cloudflare-tunnel.executable-version", {}) == {}
+    assert supervisor.handle("cloudflare-management.executable-version", {}) == {}
 
 
 @pytest.mark.parametrize("name", ["cloudflared.bat", "arbitrary.exe"])
@@ -78,11 +81,11 @@ def test_cloudflare_version_rejects_wrapper_and_unrelated_selection(tmp_path, mo
     binary = tmp_path / name
     binary.write_bytes(b"unapproved executable")
     binary.chmod(0o700)
-    TunnelConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(binary)})
+    CloudflaredConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(binary)})
     monkeypatch.setattr(installer, "probe_cloudflared", lambda *args, **kwargs: pytest.fail("O nome não permite uma sonda."))
 
     with pytest.raises(RpcError) as error:
-        supervisor.handle("cloudflare-tunnel.executable-version", {})
+        supervisor.handle("cloudflare-management.executable-version", {})
     assert error.value.code == "invalid_executable"
 
 
@@ -95,7 +98,7 @@ def test_cloudflare_version_probes_only_the_canonical_local_target_of_runtime_li
     binary.write_bytes(b"executable target")
     binary.chmod(0o700)
     alias = tmp_path / name
-    TunnelConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(alias)})
+    CloudflaredConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(alias)})
     try:
         alias.symlink_to(binary)
     except OSError as error:
@@ -109,7 +112,7 @@ def test_cloudflare_version_probes_only_the_canonical_local_target_of_runtime_li
     monkeypatch.setattr(installer.subprocess, "run", run)
 
     expected = {} if private_target else {"executable": str(binary), "version": "2026.12.1"}
-    assert supervisor.handle("cloudflare-tunnel.executable-version", {}) == expected
+    assert supervisor.handle("cloudflare-management.executable-version", {}) == expected
 
 
 def test_cloudflare_version_refuses_a_selection_that_changed_during_resolution(tmp_path, monkeypatch):
@@ -118,12 +121,12 @@ def test_cloudflare_version_refuses_a_selection_that_changed_during_resolution(t
     binary = tmp_path / name
     binary.write_bytes(b"current selected executable")
     binary.chmod(0o700)
-    TunnelConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(binary)})
+    CloudflaredConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(binary)})
     monkeypatch.setattr(installer, "runtime_cloudflared_path", lambda *_args, **_kwargs: str(tmp_path / "former" / name))
     monkeypatch.setattr(installer, "probe_cloudflared", lambda *args, **kwargs: pytest.fail("A seleção já mudou."))
 
     with pytest.raises(RpcError, match="mudou durante a verificação") as error:
-        supervisor.handle("cloudflare-tunnel.executable-version", {})
+        supervisor.handle("cloudflare-management.executable-version", {})
     assert error.value.code == "invalid_executable"
 
 
@@ -132,7 +135,7 @@ def test_cloudflare_version_propagates_probe_failure_code(tmp_path, monkeypatch)
     binary = tmp_path / installer.asset_name()
     binary.write_bytes(b"known release path")
     binary.chmod(0o700)
-    TunnelConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(binary)})
+    CloudflaredConfiguration(tmp_path).configure_executable({"cloudflared_executable": str(binary)})
 
     def probe(path, **_kwargs):
         assert path == binary
@@ -141,7 +144,7 @@ def test_cloudflare_version_propagates_probe_failure_code(tmp_path, monkeypatch)
     monkeypatch.setattr(installer, "probe_cloudflared", probe)
 
     with pytest.raises(RpcError, match="Falha local") as error:
-        supervisor.handle("cloudflare-tunnel.executable-version", {})
+        supervisor.handle("cloudflare-management.executable-version", {})
     assert error.value.code == "invalid_executable"
 
 
@@ -176,6 +179,8 @@ def test_supervisor_persists_enablement_and_local_rpc(tmp_path):
 
 def test_supervisor_starts_mini_apps_service(tmp_path):
     supervisor = Supervisor(tmp_path)
+    mini_apps = supervisor.services["mini-apps"]
+    mini_apps.spec = replace(mini_apps.spec, command=lambda directory: miniapps_command(directory) + ["--http-port", "0"])
     state = supervisor.start("mini-apps")
     try:
         assert state["state"] == "running"

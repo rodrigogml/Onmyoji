@@ -24,7 +24,7 @@ from onmyoji_daemon.supervisor import Supervisor
 def gateway(tmp_path):
     instance = PublicGateway(tmp_path, tmp_path / "configs" / "daemon" / "services" / "gateway", "private-rpc", 0)
     instance.start_http()
-    instance.context({"public_origin": "https://gateway.example.com", "tunnel": dict.fromkeys(("configured", "provisioned", "running", "connected", "ingress_ready"), True)})
+    instance.context({"public_origin": "https://gateway.example.com", "public_ready": True})
     yield instance
     instance.close()
 
@@ -160,18 +160,17 @@ def test_start_requires_confirmation(gateway):
     assert error.value.code == "confirmation_required"
 
 
-@pytest.mark.parametrize("field", ["configured", "provisioned", "running", "connected", "ingress_ready"])
-def test_start_explains_incomplete_publication(gateway, field):
-    gateway.context({"public_origin": "https://gateway.example.com", "tunnel": {**gateway.tunnel, field: False}})
+def test_start_explains_incomplete_publication(gateway):
+    gateway.context({"public_origin": "https://gateway.example.com", "public_ready": False})
     with pytest.raises(GatewayError) as error:
         start(gateway)
     assert error.value.code == "publication_unavailable"
-    assert "inicie Gateway e Tunnel" in str(error.value)
+    assert "Hosts da aplicação" in str(error.value)
 
 
 def test_origin_change_or_shutdown_invalidates_attempt(gateway):
     attempt = start(gateway)
-    gateway.context({"public_origin": "https://other.example.com", "tunnel": gateway.tunnel})
+    gateway.context({"public_origin": "https://other.example.com", "public_ready": True})
     assert status(gateway, attempt)["state"] == "cancelled"
     assert request(gateway, urlsplit(attempt["url"]).path)[0] == 404
     attempt = start(gateway)
@@ -184,7 +183,7 @@ def test_origin_change_or_shutdown_invalidates_attempt(gateway):
 
 def test_no_public_origin_blocks_test_and_nonces_are_not_persisted(gateway):
     attempt = start(gateway)
-    gateway.context({"public_origin": None, "tunnel": gateway.tunnel})
+    gateway.context({"public_origin": None, "public_ready": True})
     with pytest.raises(GatewayError) as error:
         start(gateway)
     assert error.value.code == "publication_unavailable"

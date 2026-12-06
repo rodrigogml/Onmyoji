@@ -297,6 +297,14 @@ $connectorAction = static function (string $action, string $alias, string $label
                 <span>DNS completo</span>
                 <input type="text" value="<?= $escape($hostname) ?>" data-cloudflare-tunnel-hostname-preview disabled>
             </label>
+            <?php if (!$editing) : ?>
+                <label class="form-field cloudflare-field-wide">
+                    <span>Tunnel ID existente (opcional)</span>
+                    <input type="text" name="tunnel_id" maxlength="36" autocomplete="off" spellcheck="false"
+                           pattern="[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}">
+                    <small>Informe o ID para adotar um túnel Cloudflare já publicado neste hostname.</small>
+                </label>
+            <?php endif; ?>
             <fieldset class="form-field cloudflare-field-wide cloudflare-tunnel-types">
                 <legend>Tipo</legend>
                 <label class="cloudflare-confirmation">

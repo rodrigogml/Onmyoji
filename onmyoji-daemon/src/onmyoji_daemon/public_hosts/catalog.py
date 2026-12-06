@@ -204,6 +204,15 @@ class PublicHostCatalog:
         """Consulta a configuração e as pendências observáveis localmente."""
         return self._inspect(self.read(), alias)
 
+    def accepts_origin(self, origin: str) -> bool:
+        """Reconhece origens cadastradas e túneis publicados com destino à Web UI."""
+        state = self.read()
+        if any(host["origin"] == origin and self._inspect(state, alias)["state"] == "configured"
+               for alias, host in state["hosts"].items()):
+            return True
+        return any(route.origin == origin and route.points_to_web_ui and route.enabled and route.provisioned
+                   for route in read_tunnel_inventory(self.root).routes)
+
     def resolve(self, service: str, item: str | None = None) -> dict:
         """Seleciona a exceção antes do padrão, mantendo a seleção mesmo quando pendente."""
         _check_service(service)

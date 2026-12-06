@@ -14,7 +14,7 @@ from ...mcp.credentials import CredentialError, KeePassCredentialResolver
 from ..client import CloudflareClient, CloudflareHTTPError, validated_ingress
 from ..configuration import TunnelDefinition
 from ..exception import TunnelError
-from ..recovery import _normalized_config, _remote_matches
+from ..ingress_snapshot import _normalized_config, _remote_matches
 from .catalog import CF_ID, TUNNEL_ID, dns_name, legacy_zone_uses_standard_entry, within_zone
 
 

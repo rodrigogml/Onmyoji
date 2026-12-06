@@ -4,7 +4,7 @@ O módulo `mini_apps` administra publicações do Gateway Mini Apps e sua infrae
 
 ## Configuração
 
-Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Use **Daemon > Publicação externa** para administrar o Gateway compartilhado e o Cloudflare Tunnel. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
+Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Em **Hosts da aplicação**, selecione o endereço de Mini Apps. Use **Túneis** para administrar conexões da Cloudflare. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
 
 O módulo não tem perfis MCP independentes. Suas ferramentas administrativas são publicadas pelo servidor MCP; executar as operações depende da disponibilidade do daemon e da configuração do serviço. `mini_apps.status` e `mini_apps.diagnose` ajudam a verificar essa preparação.
 

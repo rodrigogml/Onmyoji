@@ -96,20 +96,18 @@ class CloudflareService:
         self, profile: Mapping[str, Any], defaults: Mapping[str, Any], operation: str,
         zone_id: str, record_id: str | None, path: str, body: Any,
     ) -> None:
-        """Reserva DNS do Gateway e das rotas de Tunnel às operações de publicação."""
+        """Reserva ao catálogo o DNS dos túneis e das rotas que ele publica."""
         catalog = CloudflareManagementCatalog(self.root)
         zone_key = zone_id.casefold()
         try:
             state = catalog.read()
-            gateway = catalog.gateway()
             zones = {key: zone for key, zone in state["zones"].items()
                      if str(zone.get("zone_id", "")).casefold() == zone_key}
-            managed_routes = [item for item in state["routes"].values() if item["zone"] in zones]
+            managed_routes = [item for group in ("tunnels", "routes") for item in state[group].values()
+                              if item.get("zone") in zones and item.get("hostname")]
         except (TunnelError, KeyError, TypeError) as error:
             raise CloudflareError("managed_dns_unverifiable", "Não foi possível verificar as reservas DNS das publicações.") from error
         protected_names = {self._dns_name(item.get("hostname")) for item in managed_routes}
-        if str(gateway.get("zone_id", "")).casefold() == zone_key:
-            protected_names.add(self._dns_name(gateway.get("hostname")))
         protected_names.discard("")
         protected_ids = {str(item["dns_record_id"]).casefold() for item in managed_routes if item.get("dns_record_id")}
         if not protected_names and not protected_ids:
@@ -122,7 +120,7 @@ class CloudflareService:
             f"{proposed_name}.{self._dns_name(zone.get('domain'))}"
             for zone in zones.values() if proposed_name and zone.get("domain")
         }
-        protected = CloudflareError("managed_dns_record", "Altere o DNS reservado pelo fluxo de publicação do Gateway ou da rota.")
+        protected = CloudflareError("managed_dns_record", "Altere o DNS reservado na configuração do túnel em Túneis.")
         if ({proposed_name, *expanded} & protected_names
                 or record_id is not None and record_id.casefold() in protected_ids):
             raise protected

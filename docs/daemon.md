@@ -8,8 +8,8 @@ Web e Telegram compartilham o armazenamento nativo do Codex em `state/sessions/c
 
 Na inicialização, o supervisor verifica as exclusões do `.gitignore` e procura arquivos operacionais rastreados pelo Git. As pendências aparecem em `state/daemon/runtime/logs/supervisor.log` e a inicialização prossegue normalmente. A sincronização do bloco é responsabilidade do [atualizador](setup.md#configuração-e-manutenção).
 
-O menu **Daemon > Publicação externa** administra os serviços `gateway` e
-`cloudflare-tunnel`, independentes de Mini Apps. Consulte a documentação de
+O menu **Daemon → Gateway HTTP** administra a porta HTTPS e os listeners locais.
+Gerencie túneis da Cloudflare em **Túneis** no portal. Consulte a documentação de
 [publicação externa e migração](../onmyoji-daemon/docs/publicacao-externa.md).
 
 ## Administração da instância

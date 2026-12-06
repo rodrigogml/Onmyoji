@@ -36,16 +36,6 @@ class PublicationToolRegistry:
             "gateway.status": ("Consulta disponibilidade local, listeners e publicação externa.", False, {}, []),
             "gateway.configure": ("Configura a porta HTTPS local do Gateway; reinicie para aplicar.", True, {"http_port": {"type": "integer", "minimum": 1, "maximum": 65535}}, ["http_port"]),
             "gateway.listeners_list": ("Lista as reservas de primeiro segmento do Gateway.", False, {}, []),
-            "cloudflare_tunnel.status": ("Consulta o Cloudflare Tunnel independente das Mini Apps.", False, {}, []),
-            "cloudflare_tunnel.configure": ("Atualiza a configuração do Tunnel preservando IDs e referências KeePass existentes.", True, {"values": {"type": "object"}}, ["values"]),
-            "cloudflare_tunnel.provision": ("Provisiona o hostname único, ingress e DNS; retorna operation_id para acompanhamento.", True, {}, []),
-            "cloudflare_tunnel.inspect_publication": ("Descobre a publicação existente por DNS/conta e retorna uma prévia para recuperação, sem alterar a Cloudflare; acompanhe pelo operation_id.", False, {}, []),
-            "cloudflare_tunnel.adopt_publication": ("Reutiliza a publicação da prévia confirmada, atualizando a origem e TLS do Gateway; retorna operation_id.", True, {"preview_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"}}, ["preview_id"]),
-            "cloudflare_tunnel.rollback_publication": ("Restaura a configuração remota anterior de uma recuperação confirmada, recusando mudanças posteriores; retorna operation_id.", True, {"preview_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"}}, ["preview_id"]),
-            "cloudflare_tunnel.install_cloudflared": ("Instala cloudflared oficial em state; retorna operation_id para acompanhamento.", True, {"install_directory": {"type": "string", "description": "Opcional. Quando informado, deve apontar para a pasta gerenciada em state."}, "version": {"type": "string"}, "adopt": {"type": "boolean"}}, []),
-            "cloudflare_tunnel.update_cloudflared": ("Atualiza cloudflared oficial em state; retorna operation_id para acompanhamento.", True, {"install_directory": {"type": "string", "description": "Opcional. Quando informado, deve apontar para a pasta gerenciada em state."}, "version": {"type": "string"}, "adopt": {"type": "boolean"}}, []),
-            "cloudflare_tunnel.rollback_cloudflared": ("Restaura a versão anterior preservada do cloudflared.", True, {}, []),
-            "cloudflare_tunnel.operation_status": ("Consulta resultado ou falha sanitizada de uma operação longa.", False, {"operation_id": {"type": "string", "minLength": 1}}, ["operation_id"]),
             "cloudflare_management.status": ("Lista contas, zonas, hostnames, túneis externos e conectores cadastrados.", False, {}, []),
             "cloudflare_management.list_tunnels": ("Consulta túneis da conta cadastrada, com indicação de recursos reservados.", False, {"account": alias}, ["account"]),
             "cloudflare_management.save_tunnel": ("Cadastra um túnel externo em uma conta autorizada. O conector provisiona o túnel remoto ao iniciar.", True,
@@ -65,7 +55,7 @@ class PublicationToolRegistry:
             tools[f"cloudflare_management.{action}_connector"] = (f"{title} o conector local do túnel indicado.", True, {"tunnel": alias}, ["tunnel"])
         for action in ("inspect", "enable", "disable", "remove", "restore"):
             tools["gateway.listeners_" + action] = ("Administra uma reserva de path pelo Gateway: " + action + ".", action != "inspect", {"path_prefix": {"type": "string", "minLength": 1}, "owner": {"type": "string"}}, ["path_prefix"])
-        for namespace in ("gateway", "cloudflare_tunnel", "cloudflare_management"):
+        for namespace in ("gateway", "cloudflare_management"):
             for action in ("start", "stop", "restart", "enable", "disable"):
                 tools[namespace + "." + action] = ("Administra o serviço pelo Supervisor: " + action + ".", True, {}, [])
         return tools
@@ -96,14 +86,10 @@ class PublicationToolRegistry:
         params = dict(arguments)
         if action in {"start", "stop", "restart", "enable", "disable"}:
             method, params = action, {"service": service}
-        elif action == "configure" and service == "cloudflare-tunnel":
-            if not isinstance(arguments["values"], dict): raise PublicationMcpError("values deve ser um objeto JSON.")
-            method, params = service + ".configure", {**arguments["values"], "confirm": True}
         elif service == "cloudflare-management":
             method = service + "." + ("operations.status" if action == "operation_status" else action.replace("_", "-"))
         else:
             action = action.replace("listeners_", "listeners.").replace("install_cloudflared", "install-cloudflared").replace("update_cloudflared", "update-cloudflared").replace("rollback_cloudflared", "rollback-cloudflared").replace("operation_status", "operations.status")
-            action = {"inspect_publication": "inspect-publication", "adopt_publication": "adopt-publication", "rollback_publication": "rollback-publication"}.get(action, action)
             method = service + "." + action
         try:
             host, port, token = self.endpoint_reader(self.root)

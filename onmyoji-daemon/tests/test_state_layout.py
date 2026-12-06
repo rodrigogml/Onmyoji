@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from onmyoji_daemon import state_layout
-from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
+from onmyoji_daemon.cloudflare_tunnel.configuration import CloudflaredConfiguration
 from onmyoji_daemon.state_layout import LAYOUT_VERSION, StateLayoutError, cloudflare_tunnel_state_path, cloudflared_bin_path, legacy_cloudflared_bin_path, migrate
 
 
@@ -237,14 +237,15 @@ def test_migrate_cloudflared_versions_and_restore_legacy_references(tmp_path, co
     current_operations = cloudflare_tunnel_state_path(tmp_path) / "operations.json"
     current_operations.parent.mkdir(parents=True)
     current_operations.write_bytes(b"current operations")
-    config = TunnelConfiguration(tmp_path)
+    config = CloudflaredConfiguration(tmp_path)
+    old_config = tmp_path / "configs/daemon/services/cloudflare-tunnel/tunnel.toml"
     content = {
         "schema_version": 1, "cloudflared_executable": str(active), "previous_executable": str(previous),
         "install_directory": str(legacy), "managed_version": "2026.11.2", "previous_version": "2026.11.1",
     }
     original = "\r\n".join(f"{key} = {json.dumps(value)}" for key, value in content.items()).encode()
     if not config_stashed:
-        config.path.write_bytes(original)
+        old_config.write_bytes(original)
         assert config.settings()["cloudflared_executable"] == str(active)
 
     assert migrate(tmp_path) == [str(legacy.relative_to(tmp_path))]
@@ -254,7 +255,7 @@ def test_migrate_cloudflared_versions_and_restore_legacy_references(tmp_path, co
     assert current_operations.read_bytes() == b"current operations"
     if config_stashed:
         assert not config.path.exists()
-        config.path.write_bytes(original)
+        old_config.write_bytes(original)
 
     destination = cloudflared_bin_path(tmp_path)
     settings = config.settings()
@@ -264,7 +265,7 @@ def test_migrate_cloudflared_versions_and_restore_legacy_references(tmp_path, co
         assert moved.read_bytes() == path.parent.name.encode()
     assert settings["install_directory"] == str(destination)
     assert settings["managed_version"] == "2026.11.2" and settings["previous_version"] == "2026.11.1"
-    assert config.path.read_bytes() == original
+    assert old_config.read_bytes() == original
     assert migrate(tmp_path) == []
 
 

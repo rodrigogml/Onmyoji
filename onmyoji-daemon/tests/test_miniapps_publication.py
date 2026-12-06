@@ -16,7 +16,7 @@ from onmyoji_daemon.miniapps import MiniAppsGateway
 from onmyoji_daemon.rpc import RpcServer, call
 
 
-def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_path):
+def test_publication_snapshot_preserves_configured_url_when_public_route_is_unavailable(tmp_path):
     root, workspace = tmp_path / "instance", tmp_path / "workspace"
     root.mkdir()
     workspace.mkdir()
@@ -28,7 +28,7 @@ def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_pat
     (app / "app.py").write_text("def create_app(): return None", encoding="utf-8")
     mini = MiniAppsGateway(root, root / "configs/daemon/services/mini-apps", "private", 39391)
     try:
-        mini.rpc("mini-apps.publication.update", {"public_origin": "https://gateway.example.com", "public_ready": False, "gateway_ready": True, "listeners": [{"path_prefix": "a", "enabled": True, "ready": True}], "tunnel": {"running": False}})
+        mini.rpc("mini-apps.publication.update", {"public_origin": "https://gateway.example.com", "public_ready": False, "gateway_ready": True, "listeners": [{"path_prefix": "a", "enabled": True, "ready": True}]})
         publication = mini.create({"root_path": str(app), "entrypoint": "app.py"})
         assert publication["public_url"] == "https://gateway.example.com/a/" + publication["id"] + "/"
         assert publication["local_url"].startswith("https://localhost:39391/a/")
@@ -47,8 +47,7 @@ def test_publication_snapshot_preserves_configured_url_when_tunnel_stops(tmp_pat
     ("mercadolivre", "/oauth/mcp/mercadolivre/callback"),
     ("mercadopago", "/oauth/mcp/mercadopago/callback"),
 ])
-@pytest.mark.parametrize("scope", ["gateway", "mini-apps"])
-def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatch, integration, callback, scope):
+def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatch, integration, callback):
     """Exercita o Gateway HTTPS, as sessões reais e adaptadores simulados."""
     root = tmp_path / "instance"
     root.mkdir()
@@ -64,7 +63,7 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
         gateway.start_http()
         origin = "https://gateway.example.com"
         portal = "https://panel.example.com"
-        gateway.rpc("gateway.publication.context", {"public_origin": origin, "tunnel": {"configured": True, "publication_scope": scope}})
+        gateway.rpc("gateway.publication.context", {"public_origin": origin, "public_ready": True})
         listeners = callbacks.rpc("callbacks.publication.describe", {})["listeners"]
         assert [item["path_prefix"] for item in listeners] == ["oauth"]
         result = gateway.rpc("gateway.publication.sync", {"owner": "callbacks", "generation": "one", "listeners": listeners})
@@ -115,10 +114,6 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
             context = ssl.create_default_context(cafile=gateway_status["ca_file"])
             headers = {"Host": "gateway.example.com"}
             async with ClientSession(connector=TCPConnector(ssl=context)) as session:
-                if scope == "mini-apps":
-                    spoofed_host = {"Host": "external.example.com", "X-Forwarded-Host": "gateway.example.com"}
-                    async with session.get(origin_url + callback, headers=spoofed_host) as response:
-                        assert response.status == 404
                 duplicate_state = [(key, value) for key, value in parameters.items()] + [("state", "another-state")]
                 async with session.get(origin_url + callback, params=duplicate_state, headers=headers) as response:
                     assert response.status == 400

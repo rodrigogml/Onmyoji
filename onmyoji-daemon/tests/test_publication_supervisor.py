@@ -12,7 +12,6 @@ import pytest
 from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.state_layout import cloudflared_bin_path
 from onmyoji_daemon.supervisor import Supervisor
-from onmyoji_daemon.cloudflare_tunnel.configuration import TunnelConfiguration
 
 
 def running(service, generation="one"):
@@ -22,7 +21,7 @@ def running(service, generation="one"):
 
 def test_internal_publication_writes_cannot_be_forwarded_by_administrative_rpc(tmp_path):
     supervisor = Supervisor(tmp_path)
-    for method in ("gateway.publication.sync", "gateway.publication.unavailable", "gateway.publication.context", "mini-apps.publication.update", "callbacks.publication.update", "cloudflare-tunnel.activate"):
+    for method in ("gateway.publication.sync", "gateway.publication.unavailable", "gateway.publication.context", "mini-apps.publication.update", "callbacks.publication.update", "cloudflare-management.activate"):
         with pytest.raises(RpcError) as caught:
             supervisor.handle(method, {"owner": "mini-apps"})
         assert caught.value.code == "internal_operation"
@@ -105,13 +104,13 @@ def test_old_generation_description_is_never_applied(tmp_path, monkeypatch):
 
 def test_intentional_nonzero_exit_is_not_recovered(tmp_path, monkeypatch):
     supervisor = Supervisor(tmp_path)
-    service = supervisor.services["cloudflare-tunnel"]
+    service = supervisor.services["cloudflare-management"]
     service.process = SimpleNamespace(poll=lambda: 1, returncode=1)
     service.enabled, service.intentional_stop = True, True
     calls = []
     monkeypatch.setattr(supervisor, "start", lambda name: calls.append(name))
     supervisor._recover_enabled_services_once()
-    assert supervisor.status("cloudflare-tunnel")["state"] == "stopped"
+    assert supervisor.status("cloudflare-management")["state"] == "stopped"
     assert calls == []
     supervisor.rpc.close()
 
@@ -142,80 +141,6 @@ def test_publisher_cannot_target_supervisor_rpc_or_announce_ambiguous_contract(t
         with pytest.raises(RpcError) as caught:
             supervisor.publications.validate_description("mini-apps", {"schema_version": 1, "listeners": [{**listener, "target": f"http://127.0.0.1:{supervisor.rpc.port}"}]})
         assert caught.value.code == "invalid_publication"
-    finally:
-        supervisor.rpc.close()
-
-
-def test_late_gateway_status_from_old_generation_never_activates_tunnel(tmp_path):
-    supervisor = Supervisor(tmp_path)
-    gateway, tunnel = supervisor.services["gateway"], supervisor.services["cloudflare-tunnel"]
-    running(gateway)
-    running(tunnel)
-    calls = []
-
-    def request(name, method, params, **kwargs):
-        calls.append(method)
-        if method == "gateway.status":
-            gateway.generation = "restarted"
-            return {"ready": True, "http_url": "https://localhost:39390", "ca_file": "ca.pem"}
-        return {}
-
-    try:
-        supervisor.publications.request = request
-        supervisor.publications.reconcile()
-        assert "cloudflare-tunnel.activate" not in calls
-        assert "gateway.publication.sync" not in calls
-    finally:
-        supervisor.rpc.close()
-
-
-def test_new_tunnel_generation_does_not_inherit_previous_connection(tmp_path):
-    supervisor = Supervisor(tmp_path)
-    tunnel = supervisor.services["cloudflare-tunnel"]
-    running(tunnel, "new")
-    coordinator = supervisor.publications
-    coordinator.tunnel_generation = "old"
-    coordinator.tunnel = {"hostname": "apps.example.com", "running": True, "connected": True}
-    coordinator.request = lambda *_args, **_kwargs: None
-    try:
-        coordinator.reconcile()
-        assert not coordinator.tunnel["connected"] and not coordinator.tunnel["running"]
-    finally:
-        supervisor.rpc.close()
-
-
-def test_offline_tunnel_with_only_installed_binary_is_not_configured_or_provisioned(tmp_path):
-    binary = cloudflared_bin_path(tmp_path) / "versions" / "2026.10.7" / "cloudflared.exe"
-    binary.parent.mkdir(parents=True)
-    binary.write_bytes(b"installed")
-    binary.chmod(0o755)
-    configuration = TunnelConfiguration(tmp_path)
-    configuration.configure_executable({"cloudflared_executable": str(binary), "managed_version": "2026.10.7"})
-    supervisor = Supervisor(tmp_path)
-    try:
-        supervisor.publications.reconcile()
-        status = supervisor.publications.tunnel
-        assert status["cloudflared_available"]
-        assert status["configured"] is False and status["provisioned"] is False
-        assert status["running"] is False and status["connected"] is False
-    finally:
-        supervisor.rpc.close()
-
-
-@pytest.mark.parametrize("field,value", [("tunnel_id", None), ("tunnel_id", []), ("tunnel_name", None), ("tunnel_name", []), ("hostname", 7)])
-def test_configuration_completeness_rejects_invalid_definition_types(field, value):
-    settings = {"schema_version": 1, "account_id": "account", "zone_id": "zone", "hostname": "gateway.example.com", "credential_profile": "vault", "credential_entry_path": "APIs/Tunnel", field: value}
-    assert TunnelConfiguration.is_configured(settings) is False
-
-
-def test_offline_tunnel_rejects_unsupported_schema_instead_of_reporting_provisioned(tmp_path):
-    path = tmp_path / "configs" / "daemon" / "services" / "cloudflare-tunnel" / "tunnel.toml"
-    path.parent.mkdir(parents=True)
-    path.write_text('schema_version = true\naccount_id = "account"\nzone_id = "zone"\nhostname = "gateway.example.com"\ncredential_profile = "vault"\ncredential_entry_path = "APIs/Tunnel"\ntunnel_id = "existing"\n', encoding="utf-8")
-    supervisor = Supervisor(tmp_path)
-    try:
-        status = supervisor.publications._offline_tunnel()
-        assert status["configured"] is False and status["provisioned"] is False
     finally:
         supervisor.rpc.close()
 
@@ -256,20 +181,6 @@ def test_publication_snapshot_reports_last_confirmation_and_sanitized_conflict(t
         coordinator.reconcile()
         assert snapshots[-1]["confirmed_at"] is None
     finally:
-        supervisor.rpc.close()
-
-
-def test_supervisor_starts_tunnel_without_miniapps_or_configuration(tmp_path):
-    supervisor = Supervisor(tmp_path)
-    try:
-        started = supervisor.start("cloudflare-tunnel")
-        assert started["state"] == "running", started
-        status = supervisor.handle("cloudflare-tunnel.status", {})
-        assert not status["configured"] and not status["running"]
-        assert supervisor.status("mini-apps")["state"] == "stopped"
-        assert supervisor.start("cloudflare-tunnel")["pid"] == supervisor.status("cloudflare-tunnel")["pid"]
-    finally:
-        supervisor.stop("cloudflare-tunnel")
         supervisor.rpc.close()
 
 

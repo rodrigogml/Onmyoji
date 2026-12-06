@@ -8,7 +8,6 @@ import ipaddress
 import json
 from pathlib import Path
 import re
-import tomllib
 from typing import Any
 import unicodedata
 from urllib.parse import urlsplit
@@ -17,7 +16,7 @@ from ...instance import identity
 from ...registry import CALLBACKS_HTTPS_PORT
 from ...setup_initial import InitialSetupError, initial_installation_lock
 from ...web_panel_hosts import https_origin, panel_hosts_path
-from ..configuration import TunnelConfiguration, TunnelDefinition, write_local_json
+from ..configuration import CloudflaredConfiguration, TunnelDefinition, write_local_json
 from ..exception import TunnelError
 from .origin_service import validate_service_binding
 
@@ -162,12 +161,12 @@ def _forward_destination(value: str) -> str:
 
 
 class CloudflareManagementCatalog:
-    """Persiste o catálogo da instância sem assumir a publicação do Gateway."""
+    """Persiste os recursos administrados pelo catálogo de túneis da instância."""
 
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.path = self.root / "configs" / "daemon" / "services" / "cloudflare-management" / "catalog.json"
-        self.gateway_configuration = TunnelConfiguration(self.root)
+        self.executable_configuration = CloudflaredConfiguration(self.root)
 
     def read(self) -> dict[str, Any]:
         try:
@@ -198,99 +197,20 @@ class CloudflareManagementCatalog:
                               and entry.get("configuration_pending") is False and entry.get("tunnel_id") and entry.get("hostname")})
             write_local_json(self.root, path, {"origins": origins})
 
-    def _gateway_settings(self) -> list[dict[str, Any]]:
-        settings = self.gateway_configuration.settings()
-        legacy = self.gateway_configuration.path.parent.parent / "mini-apps" / "tunnel.toml"
-        try:
-            old = tomllib.loads(legacy.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            old = {}
-        except (OSError, ValueError) as error:
-            raise TunnelError("gateway_unverified", "A reserva da publicação legada do Gateway não pôde ser verificada.") from error
-        return [settings, old]
-
-    def gateway(self) -> dict[str, Any]:
-        """Expõe identidade de publicação integrada, sem entradas ou segredos do Vault."""
-        return self._public_gateway(self.gateway_source())
-
-    @staticmethod
-    def _public_gateway(chosen: dict[str, Any]) -> dict[str, Any]:
-        return {**{key: chosen[key] for key in ("account_id", "zone_id", "hostname", "tunnel_id", "tunnel_name")
-                   if isinstance(chosen.get(key), str)}, "reserved": bool(chosen.get("hostname") or chosen.get("tunnel_id"))}
-
-    def gateway_source(self, gateway_settings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Lê a publicação integrada e usa a configuração legada quando ainda ativa."""
-        current, legacy = self._gateway_settings() if gateway_settings is None else gateway_settings
-        return current if current.get("hostname") or current.get("tunnel_id") else legacy
-
-    @staticmethod
-    def _import_alias(entries: dict[str, Any], prefix: str, identifier: str) -> str:
-        if prefix not in entries:
-            return prefix
-        for length in (8, 16, 32):
-            candidate = f"{prefix}-{identifier[:length]}"
-            if candidate not in entries:
-                return candidate
-        raise TunnelError("catalog_conflict", "Os aliases reservados para a importação já estão em uso.")
-
-    def import_gateway(self, source: dict[str, Any], domain: str, account_reference: dict[str, str],
-                       zone_reference: dict[str, str]) -> dict[str, Any]:
-        """Registra a projeção confirmada, preservando v1 e sem habilitar uso externo por importação."""
-        account_id, zone_id, hostname = source["account_id"], source["zone_id"], dns_name(source["hostname"])
-        imported = False
-        with self.transaction() as state:
-            if self.gateway_source() != source:
-                raise TunnelError("stale_config", "A publicação integrada mudou após a consulta de identidade.")
-            self.assert_tunnel_hostname_available(state, hostname)
-            account_key = next((key for key, item in state["accounts"].items() if item["account_id"] == account_id), None)
-            if account_key is None:
-                account_key = self._import_alias(state["accounts"], "gateway-account", account_id)
-                state["accounts"][account_key] = {"alias": account_key, "account_id": account_id,
-                                                  "gateway_only": True, **account_reference}
-                imported = True
-            zone_key = next((key for key, item in state["zones"].items() if item["zone_id"] == zone_id), None)
-            if zone_key is None:
-                zone_key = self._import_alias(state["zones"], "gateway-zone", zone_id)
-                state["zones"][zone_key] = {"alias": zone_key, "account": account_key, "zone_id": zone_id,
-                                            "domain": domain, "gateway_only": True, **zone_reference}
-                imported = True
-            zone = state["zones"][zone_key]
-            previous = state["hostnames"].get(hostname)
-            if (zone["account"] != account_key or zone["domain"] != domain or hostname in state["routes"]
-                    or previous and previous["zone"] != zone_key):
-                raise TunnelError("catalog_conflict", "O catálogo contém uma identidade incompatível com a publicação integrada.")
-            reserved = {"hostname": hostname, "zone": zone_key, "reserved": True}
-            if previous != reserved:
-                imported = True
-                state["hostnames"][hostname] = reserved
-        return {"account": account_key, "zone": zone_key, "hostname": hostname,
-                "tunnel_id": str(source.get("tunnel_id") or ""), "imported": imported}
-
-    def assert_unreserved(self, *, hostname: str = "", account_id: str = "", tunnel_id: str = "", tunnel_name: str = "") -> None:
-        hostname = _hostname_key(hostname)
-        for entry in self._gateway_settings():
-            gateway_host = _hostname_key(entry.get("hostname"))
-            same_account = bool(account_id) and str(entry.get("account_id") or "").lower() == account_id.lower()
-            if (hostname and hostname == gateway_host
-                    or tunnel_id and tunnel_id.lower() == str(entry.get("tunnel_id") or "").lower()
-                    or same_account and tunnel_name and tunnel_name.casefold() == str(entry.get("tunnel_name") or "onmyoji-gateway").casefold()):
-                raise TunnelError("gateway_reserved", "A publicação integrada do Gateway usa este hostname ou Tunnel.")
-
     def status(self) -> dict[str, Any]:
         state = self.read()
-        gateway_settings = self._gateway_settings()
         resources = {name: [state[name][key] for key in sorted(state[name])] for name in (*GROUPS.values(), "routes")}
         resources["accounts"] = [
-            {**account, "can_delete": not self._account_removal_dependencies(state, key, gateway_settings)}
+            {**account, "can_delete": not self._account_removal_dependencies(state, key)}
             for key, account in sorted(state["accounts"].items())
         ]
         resources["zones"] = []
         for key, zone in sorted(state["zones"].items()):
-            projected = {**zone, "can_delete": self._zone_removal_blocker(state, key, zone, gateway_settings) is None}
+            projected = {**zone, "can_delete": self._zone_removal_blocker(state, key) is None}
             if legacy_zone_uses_standard_entry(self.root, zone):
                 projected["legacy_standard_credential"] = True
             resources["zones"].append(projected)
-        return {"revision": state["revision"], **resources, "gateway": self._public_gateway(self.gateway_source(gateway_settings))}
+        return {"revision": state["revision"], **resources}
 
     def origin_ports(self) -> set[int]:
         """Reserva portas de origens autorizadas ao selecionar o transporte RPC."""
@@ -353,16 +273,6 @@ class CloudflareManagementCatalog:
             raise TunnelError("hostname_in_use", "O hostname já está vinculado a outro cadastro de túnel Cloudflare.")
 
     @staticmethod
-    def bound_zone(state: dict[str, Any], settings: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Obtém a zona e a conta vinculadas à mesma identidade da publicação integrada."""
-        zone = CloudflareManagementCatalog.require(state, "zones", settings["catalog_zone_alias"])
-        account = CloudflareManagementCatalog.require(state, "accounts", zone["account"])
-        if (settings["account_id"] != account["account_id"] or settings["zone_id"] != zone["zone_id"]
-                or not within_zone(settings["hostname"], zone["domain"])):
-            raise TunnelError("stale_catalog", "A conta ou zona do catálogo mudou. Revise o vínculo da publicação integrada.")
-        return zone, account
-
-    @staticmethod
     def credential_reference(params: dict[str, Any]) -> dict[str, str]:
         profile = field(params, "credential_profile", 100)
         entry = field(params, "credential_entry_path", 512)
@@ -397,8 +307,7 @@ class CloudflareManagementCatalog:
         with self.transaction(revision) as state:
             definition = self._registered_tunnel_definition(state, params)
             account_key = definition["account"]
-            account = self.require(state, "accounts", account_key)
-            key = self._new_tunnel_key(state, definition["hostname"], definition["zone"], account_key, account["account_id"])
+            key = self._new_tunnel_key(state, definition["hostname"], definition["zone"], account_key)
             state["tunnels"][key] = {**definition, "alias": key, "name": key, "configuration_pending": True,
                                      "tunnel_id": "", "enabled": False}
         return {"registered": True, "alias": key, "hostname": definition["hostname"]}
@@ -412,11 +321,9 @@ class CloudflareManagementCatalog:
         if account_key != previous["account"]:
             if previous.get("tunnel_id"):
                 raise TunnelError("tunnel_account_in_use", "O túnel remoto pertence à conta da zona atual. Escolha uma zona da mesma conta ou exclua este cadastro antes de usar outra conta.")
-            account = self.require(state, "accounts", account_key)
             if any(item["account"] == account_key and item["name"].casefold() == previous["name"].casefold()
                    for item in state["tunnels"].values()):
                 raise TunnelError("tunnel_name_conflict", "A conta da nova zona já tem um túnel com o mesmo nome.")
-            self.assert_unreserved(account_id=account["account_id"], tunnel_name=previous["name"])
         entry = {**previous, **definition}
         if definition["destination_type"] == "instance":
             entry.pop("destination_url", None)
@@ -453,7 +360,6 @@ class CloudflareManagementCatalog:
         if (any(hostname in (_hostname_key(key), _hostname_key(route.get("hostname"))) for key, route in routes.items())
                 or any(host.get("reserved") or host.get("zone") != zone_key for host in conflicting_hosts)):
             raise TunnelError("hostname_in_use", "O hostname já pertence a uma rota, a uma publicação ou a outra zona Cloudflare.")
-        self.assert_unreserved(hostname=hostname)
         entry = {"account": account_key, "zone": zone_key, "hostname": hostname, "destination_type": destination}
         if target:
             entry["destination_url"] = target
@@ -464,11 +370,9 @@ class CloudflareManagementCatalog:
             entry["revalidation_interval_minutes"] = revalidation_minutes(params)
         return entry
 
-    def _new_tunnel_key(self, state: dict[str, Any], hostname: str, zone: str, account: str, account_id: str) -> str:
+    def _new_tunnel_key(self, state: dict[str, Any], hostname: str, zone: str, account: str) -> str:
         reserved = {key.casefold() for key in state["tunnels"]}
         reserved.update(item["name"].casefold() for item in state["tunnels"].values() if item["account"] == account)
-        reserved.update(str(item.get("tunnel_name") or "onmyoji-gateway").casefold() for item in self._gateway_settings()
-                        if str(item.get("account_id") or "").lower() == account_id.lower())
         key = hostname.replace(".", "-")
         if len(key) <= 64 and key not in reserved:
             return key
@@ -495,16 +399,12 @@ class CloudflareManagementCatalog:
             state["accounts"][key] = entry
         return key
 
-    def _account_removal_dependencies(self, state: dict[str, Any], key: str,
-                                      gateway_settings: list[dict[str, Any]] | None = None) -> list[str]:
+    def _account_removal_dependencies(self, state: dict[str, Any], key: str) -> list[str]:
         zones = {zone for zone, item in state["zones"].items() if item.get("account") == key}
         tunnels = any(item.get("account") == key for item in state["tunnels"].values())
         dependencies = []
         if zones:
             dependencies.append("zonas")
-            settings = self._gateway_settings() if gateway_settings is None else gateway_settings
-            if any(item.get("catalog_zone_alias") in zones for item in settings):
-                dependencies.append("publicação integrada")
         if tunnels:
             dependencies.append("túneis")
         return dependencies
@@ -517,17 +417,11 @@ class CloudflareManagementCatalog:
             raise TunnelError("account_in_use", "A conta ainda está vinculada a " + ", ".join(dependencies) + ". Remova os vínculos antes de excluí-la.")
         return account
 
-    def _zone_removal_blocker(self, state: dict[str, Any], key: str, zone: dict[str, Any],
-                              gateway_settings: list[dict[str, Any]] | None = None) -> str | None:
+    def _zone_removal_blocker(self, state: dict[str, Any], key: str) -> str | None:
         if any(item.get("zone") == key for group in ("hostnames", "routes") for item in state[group].values()):
             return "A zona está vinculada a hostnames ou rotas. Remova esses vínculos antes de excluí-la."
         if any(item.get("zone") == key for item in state["tunnels"].values()):
             return "A zona está vinculada a túneis. Remova esses vínculos antes de excluí-la."
-        zone_id = str(zone.get("zone_id") or "").lower()
-        settings = self._gateway_settings() if gateway_settings is None else gateway_settings
-        if any(item.get("catalog_zone_alias") == key or (zone_id and str(item.get("zone_id") or "").lower() == zone_id)
-               for item in settings):
-            return "A zona está vinculada à publicação integrada. Desvincule a publicação antes de excluí-la."
         return None
 
     def delete_zone(self, key: str, revision: int) -> None:
@@ -538,21 +432,17 @@ class CloudflareManagementCatalog:
         """
         with self.transaction(revision) as state:
             zone = self.require(state, "zones", key)
-            blocker = self._zone_removal_blocker(state, key, zone)
+            blocker = self._zone_removal_blocker(state, key)
             if blocker is not None:
                 raise TunnelError("zone_in_use", blocker)
             del state["zones"][key]
 
     def other_credential_references(self, state: dict[str, Any], key: str) -> Iterator[tuple[str, str]]:
-        """Enumera referências de outras contas, zonas e publicações atuais ou legadas."""
+        """Enumera referências de outras contas e zonas do catálogo."""
         for group in ("accounts", "zones"):
             for entry_key, item in state[group].items():
                 if group != "accounts" or entry_key != key:
                     yield item.get("credential_profile", ""), item.get("credential_entry_path", "")
-        for item in self._gateway_settings():
-            for prefix in ("", "dns_"):
-                yield item.get(prefix + "credential_profile", ""), item.get(prefix + "credential_entry_path", "")
-
     @staticmethod
     def assert_new_account_alias(state: dict[str, Any], params: dict[str, Any]) -> str:
         """Valida a chave normalizada e detecta colisões com aliases legados."""
@@ -625,15 +515,13 @@ class CloudflareManagementCatalog:
         if previous_domain != domain and any(_saved_zone_domain(item) == domain for item in state["zones"].values()):
             raise TunnelError("duplicate_zone_domain", "O domínio já está cadastrado no catálogo Cloudflare.")
         if previous and (previous_domain != domain or any(previous[name] != entry[name] for name in ("account", "zone_id"))):
-            if (any(item.get("zone") == key for group in ("hostnames", "routes", "tunnels") for item in state[group].values())
-                    or any(settings.get("catalog_zone_alias") == key for settings in self._gateway_settings())):
+            if any(item.get("zone") == key for group in ("hostnames", "routes", "tunnels") for item in state[group].values()):
                 raise TunnelError("zone_in_use", "A zona está vinculada a hostnames, rotas, túneis ou à publicação integrada. Desvincule esses recursos antes de alterar o domínio, o Zone ID ou a conta.")
         return key, entry
 
     def _save_hostname(self, state, params):
         hostname, zone = dns_name(field(params, "hostname", 254)), alias(params, "zone")
         entry = self.require(state, "zones", zone)
-        self.assert_unreserved(hostname=hostname)
         self.assert_tunnel_hostname_available(state, hostname, allow_zone=zone)
         if not within_zone(hostname, entry["domain"]):
             raise TunnelError("zone_mismatch", "O hostname informado está fora do domínio da zona cadastrada.")
@@ -652,7 +540,7 @@ class CloudflareManagementCatalog:
 
     def _save_tunnel(self, state, params):
         key, account = alias(params, "alias"), alias(params, "account")
-        account_data = self.require(state, "accounts", account)
+        self.require(state, "accounts", account)
         name = field(params, "name", 100)
         previous = state["tunnels"].get(key, {})
         if "destination_type" in previous:
@@ -666,5 +554,4 @@ class CloudflareManagementCatalog:
         if any(other != key and item["account"] == account and (item["name"].casefold() == name.casefold()
                 or tunnel_id and item["tunnel_id"] == tunnel_id) for other, item in state["tunnels"].items()):
             raise TunnelError("duplicate_tunnel", "Já há um Tunnel com esse nome ou ID nesta conta.")
-        self.assert_unreserved(account_id=account_data["account_id"], tunnel_id=tunnel_id, tunnel_name=name)
         return key, {"alias": key, "account": account, "name": name, "tunnel_id": tunnel_id, "enabled": previous.get("enabled", False)}

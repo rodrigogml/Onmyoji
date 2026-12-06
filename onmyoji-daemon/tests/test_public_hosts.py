@@ -244,19 +244,15 @@ def test_import_projects_tunnel_and_direct_hosts_and_preserves_existing_default(
     monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: pytest.fail("unexpected network access"))
     root = tmp_path
     tunnels = _panel_tunnel(root)
-    gateway = tunnels.gateway_configuration.path
-    gateway.parent.mkdir(parents=True)
-    gateway.write_text('schema_version = 1\nhostname = "legado.example.com"\n', encoding="utf-8")
     source = panel_hosts_path(root)
     _write_json(source, {"origins": ["https://akuma.example.com", "https://[2001:db8::4]:8443"],
                          "oauth_origin": "https://akuma.example.com"})
-    legacy = {path: path.read_bytes() for path in (source, gateway, tunnels.path)}
+    legacy = {path: path.read_bytes() for path in (source, tunnels.path)}
     catalog = PublicHostCatalog(root)
     catalog.save("direto", 0, origin="https://[2001:db8::4]:8443")
     catalog.bind("callbacks", 1, host="direto")
 
     preview = preview_import(catalog)
-    assert preview["legacy_gateway_origin"] == "https://legado.example.com"
     by_origin = {candidate["origin"]: candidate for candidate in preview["candidates"]}
     assert by_origin["https://[2001:db8::4]:8443"]["alias"] == "direto"
     tunnel = by_origin["https://akuma.example.com"]
@@ -313,15 +309,15 @@ def test_preview_sanitizes_unavailable_source_catalogs(tmp_path):
     catalog = PublicHostCatalog(tmp_path)
     tunnels = _panel_tunnel(tmp_path)
     tunnels.path.write_text("{", encoding="utf-8")
-    gateway = tunnels.gateway_configuration.path
-    gateway.parent.mkdir(parents=True)
+    gateway = tmp_path / "configs/daemon/services/cloudflare-tunnel/tunnel.toml"
+    gateway.parent.mkdir(parents=True, exist_ok=True)
     gateway.write_text('senha = "segredo"\n[', encoding="utf-8")
     source = panel_hosts_path(tmp_path)
     _write_json(source, {"origins": ["https://akuma.example.com"]})
     preview = preview_import(catalog)
     assert preview["candidates"][0]["access"] == {"type": "direct"}
     assert [warning["code"] for warning in preview["warnings"]] == [
-        "tunnel_catalog_unavailable", "legacy_gateway_unavailable",
+        "tunnel_catalog_unavailable",
     ]
     assert "segredo" not in json.dumps(preview)
     with pytest.raises(PublicHostError) as invalid_id:

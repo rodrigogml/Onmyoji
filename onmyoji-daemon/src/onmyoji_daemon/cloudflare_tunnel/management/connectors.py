@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 def executable_status(catalog: CloudflareManagementCatalog) -> dict[str, Any]:
     """Reutiliza a seleção de executável validada na publicação integrada."""
-    settings = catalog.gateway_configuration.settings()
+    settings = catalog.executable_configuration.settings()
     executable = str(settings.get("cloudflared_executable") or "cloudflared")
     found = runtime_cloudflared_path(executable, root=catalog.root)
     return {"cloudflared_executable": executable, "cloudflared_resolved": found, "cloudflared_available": bool(found),
@@ -170,7 +170,6 @@ class Connectors:
         for key, entry in sorted(desired.items(), key=lambda pair: pair[1].get("destination_type") != "instance"):
             try:
                 account = self.catalog.require(state, "accounts", entry["account"])
-                self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
             except TunnelError as error:
                 self.stop(key)
                 with self.lock:
@@ -277,7 +276,6 @@ class Connectors:
                         item.observed = {**observed, "executable": item.executable, "restart_pending": item.executable != executable}
                         self._check_transport(key, item, True, time.monotonic())
                         return
-                    self.catalog.assert_unreserved(account_id=account["account_id"], tunnel_id=entry["tunnel_id"], tunnel_name=entry["name"])
                     if executable_status(self.catalog)["cloudflared_resolved"] != executable:
                         raise TunnelError("executable_changed", "A seleção do cloudflared mudou durante a partida do conector.")
                     process = TunnelProcess(executable, token)
