@@ -1,0 +1,87 @@
+.mcp-email-fields,
+.mcp-email-field-group,
+.mcp-email-advanced {
+    width: 100%;
+    min-width: 0;
+}
+
+.mcp-email-field-group,
+.mcp-email-fields:not([hidden]) {
+    display: grid;
+    gap: 0.8rem;
+}
+
+.mcp-email-field-group,
+.mcp-email-advanced {
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--border);
+}
+
+.mcp-email-fields {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.mcp-email-server {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(5rem, 0.35fr);
+    gap: 0.8rem;
+}
+
+.mcp-email-advanced > summary {
+    margin-block-end: 0.8rem;
+    color: var(--gold);
+    cursor: pointer;
+}
+
+.mcp-email-form :is(p, input, select, textarea) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.mcp-email-note {
+    margin: 0;
+    color: var(--muted);
+}
+
+.mcp-email-catalog .catalog-row-actions {
+    white-space: nowrap;
+}
+
+.mcp-email-catalog .catalog-row-actions form {
+    margin: 0;
+}
+
+@media (max-width: 45rem) {
+    .mcp-email-catalog :is(tbody, tr) {
+        display: grid;
+    }
+
+    .mcp-email-catalog thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .mcp-email-catalog tbody tr {
+        grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    }
+
+    .mcp-email-catalog tbody tr > :nth-child(2) {
+        max-width: 8rem;
+        text-align: end;
+        overflow-wrap: anywhere;
+    }
+
+    .mcp-email-catalog tbody tr > :last-child {
+        grid-column: 1 / -1;
+    }
+
+    .mcp-email-catalog .catalog-row-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+}

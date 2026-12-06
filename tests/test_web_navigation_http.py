@@ -170,9 +170,11 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
             assert result["fragments"] == ["portal-view"]
             assert "<h1>E-mail</h1>" in result["markup"]
             assert 'id="mcp-email-accounts"' in result["markup"]
-            assert 'id="mcp-email-protocols"' in result["markup"]
-            assert "IMAP ou POP3" in result["markup"]
-            assert "SMTP" in result["markup"]
+            request = Request(f"http://{address}/?section=mcp", headers={"Accept": "application/json"})
+            with browser.open(request, timeout=5) as response:
+                result = json.load(response)
+            assert 'id="mcp-email-shortcut"' in result["markup"]
+            assert "Gerenciar contas de e-mail" in result["markup"]
             assert read_section("publicacao").active_routes() == [("mini-apps", "page")]
         finally:
             server.terminate()

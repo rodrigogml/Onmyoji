@@ -30,7 +30,10 @@ def test_email_profile_binds_configured_values_to_its_edit_menu(tmp_path):
 
 def test_removal_is_case_insensitive_and_returns_to_accounts_menu(tmp_path):
     config = Mock(root=tmp_path); document = state(); config.email.side_effect = lambda: copy.deepcopy(document)
-    def save(value): document.clear(); document.update(copy.deepcopy(value))
+    def save(value, *, expected_revision):
+        from onmyoji_daemon.mcp.email.contracts import digest
+        assert expected_revision == digest(document)
+        document.clear(); document.update(copy.deepcopy(value))
     config.save_email.side_effect = save
     ui = Mock(); ui.prompt.side_effect = ["2", "9", "x"]; ui.select.return_value = "default"; ui.ask.return_value = "ReMoVeR"
     email_menu(config, ui)

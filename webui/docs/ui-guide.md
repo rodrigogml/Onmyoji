@@ -155,7 +155,9 @@ O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do 
 
 A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** começa por **Cofres KeePass**, seguido de **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
 
-Em **Configurações › MCP: Ferramentas**, **E-mail** apresenta os protocolos IMAP, POP3 e SMTP e indica onde gerenciar as contas no configurador. [Plano da tela de e-mail](mcp-email-plan.md)
+Abra **Configurações › MCP: Ferramentas › E-mail** ou **Integrações MCP › Gerenciar contas de e-mail**. A lista mostra as contas da instância, inclusive as cadastradas no configurador. Com **Adicionar conta**, escolha IMAP ou POP3 para recebimento e SMTP para envio e selecione o perfil e a entrada KeePass da senha. A conta nova é salva desabilitada. **Habilitar** testa cada conexão, e **Testar conexão** pode ser usado também em contas desabilitadas. O teste confirma a sessão e a autenticação sem ler mensagens nem enviar e-mail. Alterações de conexão em uma conta habilitada só são salvas se o novo teste passar.
+
+Use **Editar** para mudar a identidade, os servidores e portas ou as opções avançadas de IMAP, remetentes e diretórios no workspace. Use **Remover** e confirme para tirar a conta e sua checagem da instância. As configurações de checagem automática e o consentimento OAuth ficam no configurador de terminal. [Plano da tela de e-mail](mcp-email-plan.md)
 
 No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas senhas diferentes em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**. A senha real exige pelo menos seis caracteres e quatro dígitos já servem como senha de disfarce. As duas telas aceitam o mesmo par de senhas e têm desbloqueios independentes. Ao sair de uma tela protegida, o acesso àquela tela se encerra. No mesmo painel das senhas, ajuste **Bloquear após (minutos)** para aplicar o tempo de inatividade às duas telas. O padrão é cinco minutos.
 

@@ -76,6 +76,7 @@ require __DIR__ . '/../src/cloudflare.php';
 require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
+require __DIR__ . '/../src/mcp-email.php';
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],
@@ -275,6 +276,14 @@ if ($method === 'POST' && $requestError === null) {
             keepassVaultSelectProfile($root, $_POST);
             $success = 'Selecione um cofre para abrir.';
             $keepassAccessFragments = ['portal-view'];
+        } elseif ($section === 'mcp-email' && str_starts_with($action, 'mcp-email:')) {
+            $operation = substr($action, strlen('mcp-email:'));
+            if ($isPortalRequest) {
+                session_write_close();
+            }
+            $emailResult = submitMcpEmail($root, readInstance($root), $operation, $_POST);
+            $success = $emailResult['text'];
+            $submittedKind = $emailResult['kind'];
         } elseif ($section === 'apps' && $action === 'apps:set-external') {
             $success = webMiniAppsToggleExternal($root, $_POST);
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
@@ -315,6 +324,10 @@ if ($method === 'POST' && $requestError === null) {
             && in_array($error->reason, ['stale_config', 'stale_revision', 'stale_catalog', 'stale_preview', 'stale_binary_selection'], true);
         if ($error instanceof CloudflareWebException) {
             $errorCode = $error->reason;
+        }
+        if ($section === 'mcp-email' && $error instanceof WebPythonOperationException) {
+            $errorCode = $error->reason;
+            $revisionConflict = $errorCode === 'stale_revision';
         }
         if ($error instanceof KeePassWebException) {
             $errorCode = $error->reason;
@@ -359,6 +372,10 @@ if ($method === 'POST' && $requestError === null) {
         }
         if ($keepassAccessFragments !== []) {
             $portalResponse['fragments'] = $keepassAccessFragments;
+        }
+        if ($section === 'mcp-email') {
+            // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
+            $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
         }
         if ($section === 'apps' && $action === 'apps:set-external'
             && ($portalResponse['ok'] || ($portalStatus ?? null) === 409)) {
@@ -509,9 +526,19 @@ switch ($section) {
             $keepassState['error'] = $error->getMessage();
         }
         break;
+    case 'mcp-email':
+        $mcpEmailState = [];
+        $mcpEmailError = null;
+        try {
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+                $mcpEmailState = mcpEmailCall($root, $instance, 'status');
+            }
+        } catch (RuntimeException $error) {
+            $mcpEmailError = $error->getMessage();
+        }
+        break;
     case 'keepass-access':
     case 'mini-apps':
-    case 'mcp-email':
         break;
     case 'cloudflare':
     case 'tuneis':

@@ -17,7 +17,7 @@ from .codex_storage import move_codex_storage
 
 
 LAYOUT_VERSION = 7
-SETUP_VERSION = "2026.12.06.2"
+SETUP_VERSION = "2026.12.06.3"
 LISTENER_TLS_SERVICES = ("mini-apps", "callbacks")
 
 

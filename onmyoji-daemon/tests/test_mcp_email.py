@@ -151,7 +151,7 @@ def test_email_save_restores_previous_configuration_when_schedule_publication_fa
     def fail_publication(*_args, **_kwargs):
         raise OSError("indisponível")
 
-    monkeypatch.setattr("onmyoji_daemon.mcp.email.scheduling.publish_file", fail_publication)
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.scheduling.publish_instance_file", fail_publication)
     with pytest.raises(McpConfigurationError, match="configuração anterior foi restaurada"):
         config.save_email(document)
 
@@ -209,7 +209,7 @@ def test_smtp_deduplicates_and_records_partial_or_unknown_outcomes(tmp_path, mon
     assert smtp.sendmail.call_count == 1
     with pytest.raises(EmailError, match="request_id"): service.invoke("default", "send_message", {**args, "subject": "Alterado"})
     assert service.invoke("default", "get_submission_status", {"request_id": "one"}) == result
-    assert b"secret-body" not in (tmp_path / "configs/mcp/email/submissions.sqlite3").read_bytes()
+    assert b"secret-body" not in (tmp_path / "state/mcp/email/submissions.sqlite3").read_bytes()
     assert "private-secret" not in str(result)
 
 

@@ -1,6 +1,6 @@
 # Configuração do MCP de e-mail no portal
 
-**Configurações › MCP: Ferramentas › E-mail** abre `?section=mcp-email`. A página-base usa o ícone de envelope, o cabeçalho e os painéis compartilhados do portal. Ela informa os protocolos e encaminha o operador para **MCP › E-mail** no configurador. O cadastro pelo portal, o teste das conexões e a checagem automática fazem parte das próximas entregas.
+**Configurações › MCP: Ferramentas › E-mail** abre `?section=mcp-email`. O atalho no menu principal fica em **Integrações MCP**. O portal já lista, cadastra, edita, testa, habilita, desabilita e remove contas. O cadastro usa a referência de uma entrada KeePass para autenticação por senha. Nas contas existentes, mantém a configuração OAuth e a checagem automática. O consentimento OAuth e a edição do agendamento ainda são feitos pelo configurador.
 
 O painel administra as contas do módulo `email` do Onmyōji. Cada conta pode receber por IMAP ou POP3, enviar por SMTP ou combinar os dois. OAuth para os protocolos de correio pertence a este fluxo. A integração `google.gmail.*` e a administração `forward_email.*` têm escopos próprios. [Contrato do MCP de e-mail](../../onmyoji-daemon/docs/mcp-email.md)
 

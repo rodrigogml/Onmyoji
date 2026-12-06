@@ -26,7 +26,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'codex', 'apps', 'cloudflare', 'keepass', 'keepass-access', 'tuneis', 'mcp-email', 'git'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'codex', 'apps', 'cloudflare', 'keepass', 'keepass-access', 'tuneis', 'mcp', 'mcp-email', 'git'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -84,6 +84,14 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php endif; ?>
 
 <div class="workspace-panels<?= $section === 'codex' ? ' codex-settings-panels' : '' ?>">
+    <?php if ($section === 'mcp') : ?>
+        <?php $renderContentPanel('mcp-email-shortcut', 'mail', 'E-mail', static function () use ($escape, $sectionUrl): void { ?>
+            <div class="form-fields"><p>Receba por IMAP ou POP3 e envie por SMTP.</p></div>
+            <footer class="form-footer">
+                <a class="primary-button" href="<?= $escape($sectionUrl('mcp-email')) ?>">Gerenciar contas de e-mail</a>
+            </footer>
+        <?php }); ?>
+    <?php endif; ?>
     <?php if ($section === 'cloudflare') : ?>
         <?php require __DIR__ . '/cloudflare-view.php'; ?>
     <?php elseif ($section === 'mcp-email') : ?>

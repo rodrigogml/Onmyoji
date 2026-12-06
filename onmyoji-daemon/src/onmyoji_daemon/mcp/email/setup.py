@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import tomllib
 
-from .contracts import EmailError
+from .contracts import EmailError, digest
 from .scheduling import interval_seconds
 from .oauth import EmailOAuth
 from ..callback_client import invoke_oauth
@@ -177,6 +177,7 @@ def manage(config, ui, name):
     while True:
         data = config.email(); account = data["accounts"].get(name)
         if account is None: return
+        revision = digest(data)
         ui.profile_screen("MCP · Conta de e-mail", name + " · " + ("ATIVA" if account["enabled"] else "inativa"), account)
         for key, label in (("1.", "Identidade e descrição"), ("2.", "Recebimento IMAP / POP3"), ("3.", "Envio SMTP"), ("4.", "Pastas e cópia de enviados"), ("5.", "Raízes de anexos e arquivos"), ("6.", "Autorizar OAuth"), ("7.", "Testar conexão"), ("8.", "Desabilitar" if account["enabled"] else "Habilitar"), ("9.", "Remover conta"), ("10.", "Consultar ou cancelar OAuth remoto"), ("11.", "Checagem automática de novas mensagens"), ("12.", "Diagnóstico ou rebaseline da checagem")):
             ui.item(key, label)
@@ -241,7 +242,7 @@ def manage(config, ui, name):
             elif choice == "9":
                 answer = ui.ask("Digite REMOVER para confirmar", required=True)
                 if not answer or answer.casefold() != "remover": ui.result(False, "Conta não removida."); continue
-                del data["accounts"][name]; config.save_email(data); ui.result(True, "Conta removida. Credenciais e registro de submissões preservados."); return
+                del data["accounts"][name]; config.save_email(data, expected_revision=revision); ui.result(True, "Conta removida. Credenciais e registro de submissões preservados."); return
             elif choice == "11":
                 monitoring = edit_monitoring(config, ui, name, account)
                 if monitoring is None: continue
@@ -251,7 +252,7 @@ def manage(config, ui, name):
                 if action is None: continue
                 run_monitor_admin(config, ui, name, rebaseline=action == "Registrar caixa atual como novo baseline"); continue
             else: ui.result(False, "Opção inválida."); continue
-            config.save_email(data); ui.result(True, "Conta atualizada.")
+            config.save_email(data, expected_revision=revision); ui.result(True, "Conta atualizada.")
         except (ValueError, OSError): ui.result(False, "Não foi possível concluir a operação. Confira configuração, cofre e conexão.")
 
 
@@ -266,6 +267,7 @@ def email_menu(config, ui):
             name = ui.select("Conta de e-mail", names)
             if name: manage(config, ui, name)
         elif choice == "1":
+            revision = digest(data)
             name = ui.ask_new_profile_name("Nome da conta", data["accounts"])
             if not name: continue
             if name in names: ui.result(False, "Nome já utilizado."); continue
@@ -291,6 +293,6 @@ def email_menu(config, ui):
                 if not description: continue
                 account["description"] = description
                 if not edit_roots(config, ui, account): continue
-                data["accounts"][name] = account; config.save_email(data); ui.result(True, "Conta criada. Configure pastas e autorize OAuth em Gerenciar conta, quando aplicável.")
+                data["accounts"][name] = account; config.save_email(data, expected_revision=revision); ui.result(True, "Conta criada. Configure pastas e autorize OAuth em Gerenciar conta, quando aplicável.")
             except (ValueError, OSError): ui.result(False, "Conta não criada. Confira parâmetros de conexão e credenciais.")
         else: ui.result(False, "Opção inválida.")

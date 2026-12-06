@@ -12,7 +12,7 @@ from typing import Any
 
 from ..config_publication import publish_instance_file
 from .credentials import mcp_credentials_path
-from .reconciliation import McpReconciliation
+from .reconciliation import McpReconciliation, McpReconciliationError
 from .todoist import todoist_config_path
 from .btg.configuration import BtgConfigurationError, configuration_lock as btg_configuration_lock, empty_configuration as empty_btg, render_configuration as render_btg, validate_configuration as validate_btg
 from .google.configuration import empty_configuration as empty_google, render_configuration as render_google, validate_configuration as validate_google
@@ -240,10 +240,23 @@ class McpConfiguration:
         from .document_processing.configuration import load_configuration
         return [{"name": name, **profile} for name, profile in sorted(load_configuration(self.root, namespace)["profiles"].items()) if profile["enabled"]]
 
-    def save_email(self, data: dict[str, Any]) -> None:
+    def save_email(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
+        """Publica contas e agendamentos sob a mesma trava entre portal e setup."""
+        from ..setup_initial import InitialSetupError, initial_installation_lock
+        try:
+            with initial_installation_lock(self.root, filename="mcp-email.lock"):
+                self._save_email(data, expected_revision)
+        except InitialSetupError as error:
+            from .email.contracts import EmailError
+            raise EmailError("email_busy", "Outra configuração de e-mail está em andamento. Tente novamente.") from error
+
+    def _save_email(self, data: dict[str, Any], expected_revision: str | None) -> None:
         from datetime import datetime, timezone
+        from .email.contracts import digest, require
         from .email.scheduling import prepare_monitoring, preflight_email_schedules, reconcile_email_schedules
         previous = self.email()
+        require(expected_revision is None or expected_revision == digest(previous), "stale_revision",
+                "As contas mudaram em outra sessão. Reabra E-mail e confira a edição antes de salvar.")
         candidate = prepare_monitoring(previous, data, datetime.now(timezone.utc))
         try:
             validate_email(candidate)
@@ -251,22 +264,23 @@ class McpConfiguration:
             preflight_email_schedules(self.root, candidate)
         except ValueError as error:
             raise McpConfigurationError(str(error)) from error
-        self._save(self.email_path, render_email(candidate))
-        try:
-            reconcile_email_schedules(self.root, previous, candidate)
-        except (OSError, ValueError) as error:
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            self._save(self.email_path, render_email(candidate))
             try:
-                self._save(self.email_path, render_email(previous))
-                reconcile_email_schedules(self.root, candidate, previous)
-            except (OSError, ValueError) as rollback_error:
+                reconcile_email_schedules(self.root, previous, candidate)
+                mark_pending()
+            except (OSError, ValueError, McpReconciliationError) as error:
+                try:
+                    self._save(self.email_path, render_email(previous))
+                    reconcile_email_schedules(self.root, candidate, previous)
+                except (OSError, ValueError) as rollback_error:
+                    raise McpConfigurationError(
+                        "A atualização de e-mail falhou e a configuração anterior não pôde ser restaurada."
+                    ) from rollback_error
                 raise McpConfigurationError(
-                    "O agendamento de e-mail falhou e a configuração anterior não pôde ser restaurada."
-                ) from rollback_error
-            raise McpConfigurationError(
-                "O agendamento de e-mail falhou; a configuração anterior foi restaurada."
-            ) from error
+                    "A atualização de e-mail falhou; a configuração anterior foi restaurada."
+                ) from error
         data.clear(); data.update(copy.deepcopy(candidate))
-        McpReconciliation(self.root).mark_pending()
 
     def enabled_email_accounts(self) -> list[dict[str, Any]]:
         document = self.email()
