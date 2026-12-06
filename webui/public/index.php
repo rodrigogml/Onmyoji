@@ -93,7 +93,6 @@ $sections = [
     'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
-    'mcp' => ['label' => 'Integrações MCP', 'group' => 'Ferramentas', 'icon' => 'plug'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'server'],
     'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
     'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
@@ -647,7 +646,6 @@ switch ($section) {
         $planned = [
             'telegram' => ['Bot e credenciais', 'Pareamento e permissões', 'Mídia e preferências do agente'],
             'agendamentos' => ['Ingresso de eventos', 'Notificações do agente', 'Serviço do agendador'],
-            'mcp' => ['Integrações e perfis', 'Credenciais referenciadas', 'Diagnóstico e reconciliação'],
             'python' => ['Runtime', 'Bibliotecas e componentes', 'Diagnóstico'],
             'conversas' => ['Threads', 'Mensagens e anexos'],
         ];
