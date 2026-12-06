@@ -11,8 +11,13 @@ function mcpEmailCall(string $root, array $instance, string $action, array $inpu
 {
     $timeout = in_array($action, ['test', 'enable', 'edit'], true) ? 100 : 20;
     $signature = $action === 'signature_save' || $action === 'signature_image';
+    $maxInput = match ($action) {
+        'create', 'edit' => 98_304,
+        'signature_save', 'signature_image' => 1_420_000,
+        default => 32_768,
+    };
     return webPythonOperation($root, $instance, 'onmyoji_daemon.mcp.email.web', 'de e-mail', $action, $timeout, $input,
-        maxInputBytes: $signature ? 1_420_000 : 32768, maxOutputBytes: $signature ? 360_000 : 262144);
+        maxInputBytes: $maxInput, maxOutputBytes: $signature ? 360_000 : 262144);
 }
 
 /** Entrega a prévia pelo painel autenticado, sem expor a pasta de configuração. */
@@ -125,7 +130,7 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
 {
     $fields = match ($action) {
         'create', 'edit' => ['address', 'display_name', 'description', 'allowed_senders', 'readable_roots', 'writable_roots',
-            'sent_copy', 'smtp_copy_to', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
+            'sent_copy', 'smtp_copy_cc', 'smtp_copy_bcc', 'smtp_copy_to', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
         'remove' => ['confirm'],
         'signature_save' => ['signature_text', 'signature_items', 'image_offset', 'remove_signature_image'],
         'test', 'enable', 'disable' => [],

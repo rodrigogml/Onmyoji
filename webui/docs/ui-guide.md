@@ -139,9 +139,11 @@ Na linha de uma conta com envio SMTP, abra **Assinatura**. Use o editor para esc
 
 Ao selecionar uma imagem, o diálogo **Recortar imagem** abre sobre a assinatura e mostra as dimensões e o tamanho do arquivo original, a resolução prevista para a seleção e o limite de saída de **600 × 200 px e 120 KiB**. Arraste uma das quatro alças para redimensionar a seleção ou arraste pelo centro para movê-la. Use as setas quando uma alça ou a seleção estiver em foco, ou abra **Coordenadas exatas do recorte** para informar os pixels. Use **Selecionar tudo** e **Inserir imagem reduzida** para manter a área inteira. A largura e a altura de saída acompanham a proporção do recorte. O painel reduz a imagem quando um limite é ultrapassado e preserva o tamanho do recorte quando ele já cabe. Ao confirmar, o servidor processa o original, devolve a imagem pronta e o painel a insere no editor com as dimensões e o tamanho reais. Se o processamento falhar, o diálogo indica a causa e como corrigir, mantendo o recorte. Repita o fluxo para cada imagem e use **Salvar assinatura** para aplicar o conteúdo à conta.
 
-### Cópia obrigatória de e-mails enviados
+### Cópias automáticas de e-mails enviados
 
-Em **Configurações › MCP: Ferramentas › E-mail**, edite a conta e preencha **Envio › Cópia obrigatória (Cco)** com o endereço que acompanhará os envios. O MCP inclui esse destinatário em cada envio da conta e só transmite a mensagem se o servidor aceitar a cópia. Limpe o campo e salve para desativar.
+Em **Configurações › MCP: Ferramentas › E-mail**, edite a conta e use **Cópia automática (Cc)** para endereços visíveis aos destinatários e **Cópia oculta automática (Cco)** para endereços que ficam fora dos cabeçalhos. Separe os endereços de cada lista por vírgula ou quebra de linha. O MCP exige que o servidor SMTP aceite todos os endereços de cópia antes de transmitir a mensagem. Limpe uma lista e salve para desativá-la.
+
+Em **Opções avançadas**, **Remetentes adicionais (De)** autoriza endereços alternativos para o campo **De** da conta. Use esse recurso para aliases que o servidor SMTP permite usar com a mesma conta.
 
 ## Componentes de tela
 

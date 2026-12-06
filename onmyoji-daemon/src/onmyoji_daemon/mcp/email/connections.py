@@ -8,7 +8,7 @@ import smtplib
 import ssl
 
 from ..credentials import KeePassCredentialResolver
-from .contracts import EmailError, require
+from .contracts import EmailError, require, smtp_mailbox_key
 from .oauth import EmailOAuth
 
 
@@ -38,9 +38,9 @@ class RequiredCopyRefused(smtplib.SMTPException):
 
 
 def submit_with_required_copy(
-    client: smtplib.SMTP, sender: str, recipients: list[str], copy_to: str, raw: bytes, options: list[str],
+    client: smtplib.SMTP, sender: str, recipients: list[str], copies: list[str], raw: bytes, options: list[str],
 ) -> dict[str, tuple[int, bytes]]:
-    """Exige aceite do Cco no envelope antes de transmitir DATA na conexão da chamada."""
+    """Exige aceite de todas as cópias no envelope SMTP antes de transmitir DATA."""
     client.ehlo_or_helo_if_needed()
     mail_options = [f"size={len(raw)}", *options] if client.has_extn("size") else options
     code, response = client.mail(sender, mail_options)
@@ -48,21 +48,16 @@ def submit_with_required_copy(
         raise smtplib.SMTPSenderRefused(code, response, sender)
 
     recipients = list(dict.fromkeys(recipients))
-    local, domain = copy_to.rsplit("@", 1)
-    # O domínio é indiferente a maiúsculas. A caixa local pode distingui-las.
-    copy_in_recipients = None
-    for recipient in recipients:
-        recipient_local, recipient_domain = recipient.rsplit("@", 1)
-        if recipient_local == local and recipient_domain.lower() == domain.lower():
-            copy_in_recipients = recipient
-            break
-    code, _ = client.rcpt(copy_in_recipients or copy_to)
-    if code not in (250, 251):
-        raise RequiredCopyRefused
+    primary_addresses = {smtp_mailbox_key(recipient): recipient for recipient in recipients}
+    required_copies = {smtp_mailbox_key(copy_to): copy_to for copy_to in copies}
+    for key, copy_to in required_copies.items():
+        code, _ = client.rcpt(primary_addresses.get(key, copy_to))
+        if code not in (250, 251):
+            raise RequiredCopyRefused
 
     refused = {}
     for recipient in recipients:
-        if recipient == copy_in_recipients:
+        if smtp_mailbox_key(recipient) in required_copies:
             continue
         code, response = client.rcpt(recipient)
         if code == 421:

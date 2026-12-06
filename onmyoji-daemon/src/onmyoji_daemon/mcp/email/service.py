@@ -10,7 +10,7 @@ from pathlib import Path
 from ..callback_client import invoke_oauth
 from ..configuration import McpConfiguration
 from ..artifacts import ArtifactPathError, default_output
-from .configuration import validate_configuration, validate_roots
+from .configuration import smtp_copy_recipients, validate_configuration, validate_roots
 from .connections import Connections, RequiredCopyRefused, submit_with_required_copy
 from .contracts import EmailError, digest, identifier, require, text
 from .mailbox import Mailbox, decode, decoded
@@ -188,7 +188,10 @@ class EmailService:
                 if args.get("forward_format", "attachment") == "attachment": msg.add_attachment(original)
         if signature := account.get("signature"):
             messages.apply_signature(self.root, msg, signature, limits)
-        copy_to = account.get("smtp_copy_to", "")
+        cc, bcc = smtp_copy_recipients(account)
+        if cc:
+            messages.apply_automatic_cc(msg, cc)
+        copies = [*cc, *bcc]
         international = any(not value.isascii() for value in [sender, *recipients])
         raw = msg.as_bytes(policy=policy.SMTPUTF8 if international else policy.SMTP)
         require(len(raw) <= limits["max_message_bytes"], "message_too_large", "Mensagem excede o limite configurado.")
@@ -201,15 +204,15 @@ class EmailService:
                 options = ["SMTPUTF8"] if international else []
                 require(not options or client.has_extn("smtputf8"), "smtputf8_unavailable", "Servidor não oferece SMTPUTF8.")
                 attempted = True
-                if copy_to:
-                    refused = submit_with_required_copy(client, sender, recipients, copy_to, raw, options)
+                if copies:
+                    refused = submit_with_required_copy(client, sender, recipients, copies, raw, options)
                     result["automatic_copy_accepted"] = True
                 else:
                     refused = client.sendmail(sender, recipients, raw, mail_options=options)
                 result.update(status="partially_accepted" if refused else "accepted", accepted_recipients=[value for value in recipients if value not in refused], rejected_recipients=list(refused))
         except RequiredCopyRefused:
             result.update(status="rejected", reason="required_copy_rejected",
-                          message="O servidor SMTP recusou a cópia obrigatória. Confira o endereço e as regras do servidor.")
+                          message="O servidor SMTP recusou um destinatário de cópia obrigatória. Confira as listas Cc e Cco e as regras do servidor.")
         except smtplib.SMTPRecipientsRefused:
             result["status"] = "rejected"
         except smtplib.SMTPResponseException:

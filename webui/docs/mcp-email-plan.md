@@ -30,9 +30,9 @@ A ação **Assinatura** da conta SMTP abre o editor de texto e imagens. O botão
 
 Os diálogos de assinatura e recorte acompanham a área visível quando o teclado virtual abre. O cabeçalho e as ações continuam acessíveis enquanto o corpo do diálogo rola.
 
-### Cópia obrigatória
+### Cópias automáticas
 
-Nos campos SMTP de cada conta, mostre **Cópia obrigatória (Cco)** como um endereço único e opcional. Quando preenchido, o runtime exige o aceite do destinatário antes de transmitir a mensagem. [Contrato das submissões SMTP](../../onmyoji-daemon/docs/mcp-email.md#submissões-smtp)
+Nos campos SMTP de cada conta, apresente **Cópia automática (Cc)** e **Cópia oculta automática (Cco)** como campos de texto multilinha do formulário. Aceite vírgula e quebra de linha como separadores, indique a posição de endereços inválidos e destaque conflitos entre as listas ao salvar. A configuração anterior de endereço único abre em Cco e é atualizada para a lista ao salvar. [Contrato das submissões SMTP](../../onmyoji-daemon/docs/mcp-email.md#submissões-smtp)
 
 ### OAuth no painel
 

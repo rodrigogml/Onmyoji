@@ -30,5 +30,11 @@ def identifier(value: Any) -> str:
     return value
 
 
+def smtp_mailbox_key(address: str) -> tuple[str, str]:
+    """Compara caixas SMTP pela parte local e por um domínio indiferente a maiúsculas."""
+    local, domain = address.rsplit("@", 1)
+    return local, domain.lower()
+
+
 def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()

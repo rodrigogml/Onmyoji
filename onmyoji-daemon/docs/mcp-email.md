@@ -70,7 +70,11 @@ A assinatura é aplicada durante o envio e respeita os limites MIME da conta. Se
 
 ## Submissões SMTP
 
-Em **Editar conta › Envio**, configure **Cópia obrigatória (Cco)** para acompanhar os envios da conta. O endereço fica em `accounts.<conta>.smtp_copy_to`. O MCP inclui o destinatário no envelope SMTP de mensagens novas, respostas, encaminhamentos, rascunhos enviados e respostas automáticas. O endereço acrescentado pelo MCP fica fora dos cabeçalhos da mensagem. Se o servidor recusar o destinatário obrigatório, o MCP encerra a transação antes de transmitir o corpo e registra `required_copy_rejected`. O aceite da cópia indica que o servidor SMTP recebeu a submissão para aquele endereço.
+Em **Editar conta › Envio**, configure **Cópia automática (Cc)** e **Cópia oculta automática (Cco)** para acompanhar mensagens novas, respostas, encaminhamentos, rascunhos enviados e respostas automáticas. As listas ficam em `accounts.<conta>.smtp_copy_cc` e `accounts.<conta>.smtp_copy_bcc`. O antigo `smtp_copy_to` é lido como Cco até a conta ser salva com a nova lista. O painel aceita endereços separados por vírgula ou quebra de linha e exige que cada endereço configurado pertença a apenas uma lista.
+
+O MCP inclui os dois grupos no envelope SMTP. Os endereços de Cc são exibidos no cabeçalho **Cc** quando ainda não constam em **Para** ou **Cc**. Os endereços de Cco são acrescentados apenas ao envelope. Se o servidor recusar qualquer destinatário obrigatório, o MCP encerra a transação antes de transmitir o corpo e registra `required_copy_rejected`.
+
+Os **Remetentes adicionais (De)** ficam em `allowed_senders` e autorizam endereços alternativos para o campo **De**, inclusive em rascunhos. O endereço principal pode ser usado por padrão e a ferramenta pode solicitar um alias por `from_address`. O servidor precisa permitir o envio pelo alias com a credencial SMTP da conta.
 
 Envios usam `request_id` para reconhecer repetição da mesma chamada. O registro `configs/mcp/email/submissions.sqlite3` contém identidade, hash e resultado, sem corpo ou anexos. Estados `accepted` e `partially_accepted` significam aceite pelo servidor SMTP, não entrega ao destinatário. `unknown` indica resultado incerto; a integração não repete automaticamente nem permite usar a mesma chave com conteúdo diferente.
 

@@ -214,17 +214,20 @@ def test_smtp_deduplicates_and_records_partial_or_unknown_outcomes(tmp_path, mon
 
 
 @pytest.mark.parametrize("operation", ["send_message", "reply_message", "forward_message", "send_draft"])
-def test_required_copy_is_an_smtp_recipient_without_a_message_header(tmp_path, monkeypatch, operation):
-    copy_to = "arquivo@example.test"
+def test_automatic_cc_and_bcc_preserve_recipient_and_sender_roles(tmp_path, monkeypatch, operation):
+    cc = ["equipe@example.test", "gestao@example.test"]
+    bcc = ["arquivo@example.test", "auditoria@example.test"]
     recipient = "destino@example.test"
-    value = {**account(), "smtp_copy_to": copy_to}
+    alias = "financeiro@example.test"
+    value = {**account(), "smtp_copy_cc": cc, "smtp_copy_bcc": bcc, "allowed_senders": [alias]}
     config = configure(tmp_path, {"default": value})
-    assert config.email()["accounts"]["default"]["smtp_copy_to"] == copy_to
+    assert config.email()["accounts"]["default"]["smtp_copy_cc"] == cc
+    assert config.email()["accounts"]["default"]["smtp_copy_bcc"] == bcc
     client = Mock(spec=smtplib.SMTP)
     client.mail.return_value = client.rcpt.return_value = client.data.return_value = (250, b"OK")
     imap = FakeImap()
     draft = EmailMessage()
-    draft["From"], draft["To"] = value["address"], recipient
+    draft["From"], draft["To"], draft["Cc"] = alias, recipient, f"Equipe <{cc[0]}>"
     draft.set_content("Corpo")
     reference = Mailbox("default", value, empty_configuration()["defaults"], FakeConnections(imap)).reference(
         "Drafts" if operation == "send_draft" else "INBOX", 42, 1,
@@ -236,14 +239,19 @@ def test_required_copy_is_an_smtp_recipient_without_a_message_header(tmp_path, m
     if operation != "send_message":
         args["reference"] = reference
     if operation != "send_draft":
-        args.update(to=[recipient], text="Corpo")
+        args.update(to=[recipient], cc=[f"Equipe <{cc[0]}>"], from_address=alias, text="Corpo")
     service = EmailService(tmp_path)
     result = service.invoke("default", operation, args)
     assert result["status"] == "accepted" and result["automatic_copy_accepted"] is True
-    assert result["accepted_recipients"] == [recipient]
-    assert [call.args[0] for call in client.rcpt.call_args_list] == [copy_to, recipient]
+    assert result["accepted_recipients"] == [recipient, cc[0]]
+    assert [call.args[0] for call in client.rcpt.call_args_list] == [*cc, *bcc, recipient]
+    assert client.mail.call_args.args[0] == alias
     raw = client.data.call_args.args[0]
-    assert copy_to.encode() not in raw and b"Bcc:" not in raw
+    sent = parse_message(raw, 100_000)
+    assert [address.addr_spec for address in sent["To"].addresses] == [recipient]
+    assert [address.addr_spec for address in sent["Cc"].addresses] == cc
+    assert sent["Cc"].addresses[0].display_name == "Equipe"
+    assert all(address.encode() not in raw for address in bcc) and sent["Bcc"] is None
     assert service.invoke("default", operation, args) == result
     client.data.assert_called_once()
 
@@ -274,6 +282,21 @@ def test_required_copy_blocks_data_on_refusal_and_avoids_duplicate_recipients(
     else:
         client.data.assert_not_called()
         assert result.get("reason") == ("required_copy_rejected" if copy_status != 250 else None)
+
+
+def test_refusal_of_later_automatic_copy_blocks_the_entire_submission(tmp_path, monkeypatch):
+    cc, bcc = "equipe@example.test", "arquivo@example.test"
+    configure(tmp_path, {"default": {**account(), "smtp_copy_cc": [cc], "smtp_copy_bcc": [bcc]}})
+    client = Mock(spec=smtplib.SMTP)
+    client.mail.return_value = (250, b"OK")
+    client.rcpt.side_effect = [(250, b"OK"), (550, b"Refused")]
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.service.Connections", lambda *_args: FakeConnections(smtp=client))
+    result = EmailService(tmp_path).invoke("default", "send_message", {
+        "confirm": True, "request_id": "segunda-copia", "to": ["destino@example.test"], "text": "Corpo",
+    })
+    assert result["status"] == "rejected" and result["reason"] == "required_copy_rejected"
+    assert [call.args[0] for call in client.rcpt.call_args_list] == [cc, bcc]
+    client.data.assert_not_called()
 
 
 def test_confirmation_sender_injection_and_extra_arguments_are_rejected(tmp_path):

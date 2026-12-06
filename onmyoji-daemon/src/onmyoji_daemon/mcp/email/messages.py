@@ -12,7 +12,7 @@ import mimetypes
 import os
 import re
 
-from .contracts import require, text
+from .contracts import require, smtp_mailbox_key, text
 from .signature import read_image, signature_images
 
 
@@ -112,6 +112,22 @@ def addresses(values, label: str) -> list[str]:
     parsed = getaddresses(values)
     require(len(parsed) == len(values) and all(address and "@" in address and not any(c.isspace() for c in address) for _, address in parsed), "invalid_address", f"{label} inválido.")
     return [address for _, address in parsed]
+
+
+def apply_automatic_cc(message: EmailMessage, addresses: list[str]) -> None:
+    """Acrescenta as cópias visíveis que ainda não aparecem em Para ou Cc."""
+    current = message.get_all("Cc", [])
+    visible = {smtp_mailbox_key(value) for _, value in getaddresses([*message.get_all("To", []), *current]) if "@" in value}
+    additions = []
+    for address in addresses:
+        key = smtp_mailbox_key(address)
+        if key not in visible:
+            additions.append(address)
+            visible.add(key)
+    if additions:
+        if current:
+            del message["Cc"]
+        message["Cc"] = ", ".join([*map(str, current), *additions])
 
 
 def _body_text(part: EmailMessage) -> str:

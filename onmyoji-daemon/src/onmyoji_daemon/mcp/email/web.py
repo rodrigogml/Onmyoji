@@ -15,7 +15,7 @@ import sys
 
 from ..configuration import McpConfiguration, McpConfigurationError
 from ..credentials.keepass import CredentialError
-from .configuration import validate_configuration, validate_smtp_copy
+from .configuration import SMTP_COPY_FIELDS, smtp_copy_list, smtp_copy_recipients, validate_configuration
 from .connections import Connections
 from .contracts import EmailError, digest, identifier, require
 from .signature import (
@@ -35,8 +35,9 @@ def catalog(config: McpConfiguration, document: dict) -> dict:
         view = {key: account[key] for key in (
             "address", "description", "enabled", "allowed_senders", "readable_roots", "writable_roots", "folders"
         )}
+        cc, bcc = smtp_copy_recipients(account)
         view.update(name=name, display_name=account.get("display_name", "Conta"), sent_copy=account.get("sent_copy", "server"),
-                    smtp_copy_to=account.get("smtp_copy_to", ""), monitoring=account.get("monitoring", {}).get("enabled", False))
+                    smtp_copy_cc=cc, smtp_copy_bcc=bcc, monitoring=account.get("monitoring", {}).get("enabled", False))
         view["signature"] = {**signature_defaults(), **account.get("signature", {})}
         for kind in KINDS:
             if endpoint := account.get(kind):
@@ -86,13 +87,18 @@ def account_from_form(form: dict, previous: dict, vaults: list[str]) -> dict:
         account.pop(kind, None)
         if endpoint := endpoint_from_form(kind, form.get(kind, {}), previous.get(kind, {}), address, vaults):
             account[kind] = endpoint
-    if "smtp_copy_to" in form:
-        copy_to = form["smtp_copy_to"]
-        validate_smtp_copy(copy_to)
-        if copy_to:
-            require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir a cópia obrigatória.")
-            account["smtp_copy_to"] = copy_to
+    if "smtp_copy_to" in form and "smtp_copy_bcc" not in form:
+        form = {**form, "smtp_copy_bcc": form["smtp_copy_to"]}
+    for field, label in SMTP_COPY_FIELDS.items():
+        if field not in form:
+            continue
+        values = smtp_copy_list([part.strip() for part in re.split(r"[,\r\n]", form[field]) if part.strip()], label)
+        if values:
+            require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir as cópias automáticas.")
+            account[field] = values
         else:
+            account.pop(field, None)
+        if field == "smtp_copy_bcc":
             account.pop("smtp_copy_to", None)
     if "incoming" not in account:
         require(not account.get("monitoring", {}).get("enabled"), "monitoring_enabled",

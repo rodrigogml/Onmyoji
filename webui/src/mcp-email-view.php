@@ -22,7 +22,7 @@ $input = static function (string $name, string $label, mixed $value, int $max, b
     </label>
 <?php };
 
-$connection = static function (string $kind, array $endpoint, bool $isNew, string $copyTo = '') use ($escape, $input, $vaults): void {
+$connection = static function (string $kind, array $endpoint, bool $isNew, array $account = []) use ($escape, $input, $vaults): void {
     $incoming = $kind === 'incoming';
     $choices = $incoming ? ['' => 'Sem recebimento', 'imap' => 'IMAP', 'pop3' => 'POP3'] : ['' => 'Sem envio', 'smtp' => 'SMTP'];
     $protocol = $endpoint['protocol'] ?? ($incoming && $isNew ? 'imap' : '');
@@ -73,12 +73,15 @@ $connection = static function (string $kind, array $endpoint, bool $isNew, strin
                     'Grupo/Entrada'); ?>
             <?php endif; ?>
             <?php if (!$incoming) : ?>
-                <label class="form-field">
-                    <span>Cópia obrigatória (Cco)</span>
-                    <input type="email" name="smtp_copy_to" maxlength="254" value="<?= $escape($copyTo) ?>"
-                           placeholder="arquivo@exemplo.com" autocapitalize="none" spellcheck="false">
-                    <small class="mcp-email-note">O endereço recebe uma cópia de cada envio da conta. Se o servidor recusar a cópia, a mensagem não será enviada.</small>
-                </label>
+                <?php $copyHint = 'mcp-email-copy-hint-' . ($account['name'] ?? ''); ?>
+                <?php foreach (['smtp_copy_cc' => 'Cópia automática (Cc)', 'smtp_copy_bcc' => 'Cópia oculta automática (Cco)'] as $key => $label) : ?>
+                    <label class="form-field">
+                        <span><?= $escape($label) ?></span>
+                        <textarea name="<?= $key ?>" rows="2" maxlength="8192" inputmode="email"
+                                  autocapitalize="none" spellcheck="false" aria-describedby="<?= $escape($copyHint) ?>"><?= $escape(implode("\n", $account[$key] ?? [])) ?></textarea>
+                    </label>
+                <?php endforeach; ?>
+                <p class="mcp-email-note" id="<?= $escape($copyHint) ?>">Separe os endereços por vírgula ou por quebra de linha. O envio exige o aceite de todos os endereços de cópia.</p>
             <?php endif; ?>
         </fieldset>
     </section>
@@ -128,7 +131,7 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
         $input('display_name', 'Nome exibido no remetente', $account['display_name'] ?? '', 200, true);
         $input('description', 'Quando usar esta conta', $account['description'] ?? '', 240, true);
         $connection('incoming', $account['incoming'] ?? [], $creating);
-        $connection('smtp', $account['smtp'] ?? [], $creating, $account['smtp_copy_to'] ?? '');
+        $connection('smtp', $account['smtp'] ?? [], $creating, $account ?? []);
         ?>
         <details class="mcp-email-advanced">
             <summary>Opções avançadas</summary>
@@ -144,7 +147,13 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
                         <?php endforeach; ?>
                     </select>
                 </label>
-                <?php foreach (['allowed_senders' => 'Remetentes adicionais', 'readable_roots' => 'Diretórios para ler anexos', 'writable_roots' => 'Diretórios para salvar anexos'] as $key => $label) : ?>
+                <label class="form-field">
+                    <span>Remetentes adicionais (De)</span>
+                    <textarea name="allowed_senders" rows="2" maxlength="8192" placeholder="Um por linha"
+                              aria-describedby="<?= $escape('mcp-email-senders-hint-' . $name) ?>"><?= $escape(implode("\n", $account['allowed_senders'] ?? [])) ?></textarea>
+                </label>
+                <p class="mcp-email-note" id="<?= $escape('mcp-email-senders-hint-' . $name) ?>">Endereços alternativos que podem aparecer no campo De. O servidor SMTP também precisa autorizar o uso desses endereços.</p>
+                <?php foreach (['readable_roots' => 'Diretórios para ler anexos', 'writable_roots' => 'Diretórios para salvar anexos'] as $key => $label) : ?>
                     <label class="form-field">
                         <span><?= $escape($label) ?></span>
                         <textarea name="<?= $key ?>" rows="2" maxlength="8192" placeholder="Um por linha"><?= $escape(implode("\n", $account[$key] ?? [])) ?></textarea>
