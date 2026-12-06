@@ -203,7 +203,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
 <div class="app-shell<?= $isChat ? ' chat-shell' : '' ?>" data-settings-shell>
     <header class="topbar">
         <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($interfaceName . ' · Menu principal') ?>" title="Menu principal" disabled>
-            <img src="<?= $escape(skinAssetUrl($skin, 'logo')) ?>" alt="" width="56" height="56">
+            <img src="<?= $escape(skinMenuLogoUrl($skin)) ?>" alt="" width="56" height="56">
             <span class="brand-name"><?= $escape($interfaceName) ?></span>
         </button>
         <div class="header-tools">

@@ -47,7 +47,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_SKILL_BODY_BYTES = 8 * 1024 * 1024
 MAX_APP_BODY_BYTES = 8 * 1024 * 1024
 MAX_SIGNATURE_BODY_BYTES = 12 * 1024 * 1024
-MAX_SKIN_BODY_BYTES = 5 * 1024 * 1024
+MAX_SKIN_BODY_BYTES = 6 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
                   "Accept-Language", "If-None-Match", "If-Modified-Since", "Range", "X-CSRF-Token")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",

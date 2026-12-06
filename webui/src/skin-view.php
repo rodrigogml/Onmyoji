@@ -18,6 +18,9 @@ $previewUploads = $hasSkinPreview ? $skinImages : [];
 $previewLogo = $previewUploads['logo']['url'] ?? skinAssetUrl(
     $skin, $hasSkinPreview && $skinPreview['logoPath'] === null ? 'skin-default-logo' : 'logo',
 );
+$previewMenuLogo = $previewUploads['menuLogo']['url'] ?? (
+    $skinPreview['menuLogoPath'] === null ? $previewLogo : skinMenuLogoUrl($skin)
+);
 $previewIcon = $previewUploads['splash']['url'] ?? $previewUploads['icon']['url'] ?? match (true) {
     $skinPreview['splashPath'] !== null => skinAssetUrl($skin, 'skin-splash'),
     !$hasSkinPreview, $skinPreview['iconPath'] !== null => skinPwaAssetUrl($skin, 'pwa-icon-192.png'),
@@ -72,7 +75,7 @@ $renderSkinImage = static function (string $asset) use (
 };
 
 $renderContentPanel('skin-settings', 'palette', 'Identidade visual', static function () use (
-    $skin, $skinForm, $skinEditor, $skinErrors, $skinPreview, $previewLogo, $previewIcon, $previewName, $inheritedColors,
+    $skin, $skinForm, $skinEditor, $skinErrors, $skinPreview, $previewMenuLogo, $previewIcon, $previewName, $inheritedColors,
     $renderSkinError, $describeSkinError, $renderSkinColor, $renderSkinImage, $escape, $csrf, $icon,
 ): void { ?>
     <form class="skin-form" method="post" action="/?section=skin&amp;menu=settings" enctype="multipart/form-data">
@@ -99,6 +102,8 @@ $renderContentPanel('skin-settings', 'palette', 'Identidade visual', static func
                             <?php $renderSkinError('display_name'); ?>
                         </div>
                         <?php $renderSkinImage('logo'); ?>
+                        <?php $renderSkinImage('menuLogo'); ?>
+                        <p class="skin-help">O botão do menu herda o logotipo do portal. Use um PNG transparente para mostrar a cor do cabeçalho.</p>
                         <p class="skin-help">Imagens PNG, JPEG ou WebP de até 1 MiB e 2.048 pixels por lado.</p>
                         <?php if (!extension_loaded('gd')) : ?>
                             <p class="skin-help">O envio de imagens exige a extensão GD do PHP.</p>
@@ -134,7 +139,7 @@ $renderContentPanel('skin-settings', 'palette', 'Identidade visual', static func
                 <aside class="skin-preview" aria-labelledby="skin-preview-title">
                     <h2 id="skin-preview-title"><?= ($skinEditor['preview'] ?? null) !== null ? 'Prévia da Skin' : 'Skin em uso' ?></h2>
                     <div class="skin-preview-chrome">
-                        <img class="skin-preview-logo" src="<?= $escape($previewLogo) ?>" alt="" width="32" height="32">
+                        <img class="skin-preview-logo" src="<?= $escape($previewMenuLogo) ?>" alt="" width="32" height="32">
                         <strong><?= $escape($previewName) ?></strong>
                     </div>
                     <div class="skin-preview-selection"><span class="skin-preview-mark" aria-hidden="true"></span> Visão geral</div>

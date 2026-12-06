@@ -1,6 +1,8 @@
 """Exercita a edição da aparência com sessões independentes e PHP real."""
 
+from html import unescape
 from io import BytesIO
+import json
 from pathlib import Path
 import random
 import re
@@ -23,6 +25,7 @@ from webui import start
 ROOT = Path(__file__).resolve().parents[1]
 SKIN = "/?section=skin"
 LOGO = "/?asset=logo"
+MENU_LOGO = "/?asset=menu-logo"
 STYLES = "/?asset=skin-css"
 
 
@@ -86,13 +89,13 @@ def test_preview_upload_save_and_restore_use_distinct_revisions_and_sessions(ski
     other_browser, _ = new_browser(HTTPSHandler(context=trust))
     guest, _ = new_browser(HTTPSHandler(context=trust))
 
-    # O corpo com quatro imagens passa pelo limite específico da Skin no proxy HTTPS.
+    # O corpo com cinco imagens passa pelo limite específico da Skin no proxy HTTPS.
     size = (512, 512)
     upload = BytesIO()
     Image.frombytes("RGB", size, random.Random(2606).randbytes(size[0] * size[1] * 3)).save(upload, format="PNG")
     image = upload.getvalue()
     assert 512 * 1024 < len(image) < 1024 * 1024
-    assets = dict.fromkeys(("logo", "background", "icon", "splash"), image)
+    assets = dict.fromkeys(("logo", "menuLogo", "background", "icon", "splash"), image)
 
     with panel(php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)) as (url, process):
         csrf = csrf_from(sign_in(browser, url, server=process))
@@ -181,6 +184,98 @@ def test_skin_validates_request_and_preserves_existing_configuration(skin_panel,
         assert status == 200 and "A versão da configuração de Skin não é reconhecida." in fallback
         assert b"--background: #0b101c;" in get_bytes(guest, url, STYLES)[2]
         assert config.read_text(encoding="utf-8").startswith("schema_version = 99")
+
+
+def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path, monkeypatch):
+    php, config, default_logo = skin_panel
+    if subprocess.run([php, "-r", "exit(extension_loaded('gd') ? 0 : 1);"], check=False).returncode:
+        pytest.skip("GD não disponível no PHP CLI.")
+    browser, _ = new_browser()
+    guest, _ = new_browser()
+
+    logo_upload = BytesIO()
+    Image.new("RGB", (16, 16), (250, 234, 217)).save(logo_upload, format="PNG")
+    menu_upload = BytesIO()
+    menu_image = Image.new("RGBA", (16, 16))
+    menu_image.paste((248, 54, 56, 255), (4, 4, 12, 12))
+    menu_image.save(menu_upload, format="PNG")
+
+    def logo_src(page, element):
+        image = re.search(rf'{element}\s*<img\b[^>]*\bsrc="([^"]+)"', page)
+        assert image is not None
+        return unescape(image.group(1))
+
+    def resource(path):
+        status, headers, body = get_bytes(guest, url, path)
+        assert status == 200
+        return headers, body
+
+    def pwa_resources():
+        status, _, login = open_panel(guest, url)
+        assert status == 401
+        head_links = re.findall(r'<link rel="(?:icon|apple-touch-icon|apple-touch-startup-image)"[^>]*>', login)
+        assert head_links
+        hrefs = [unescape(re.search(r'\bhref="([^"]+)"', link).group(1)) for link in head_links]
+        icons = [href for href in hrefs if "/pwa-icon-" in href]
+        splash = next(href for href in hrefs if "/pwa-startup.png" in href)
+        _, manifest = resource("/manifest.webmanifest")
+        icons.extend(icon["src"] for icon in json.loads(manifest)["icons"])
+        login_logo = logo_src(login, r'<div class="brand">')
+        assert login_logo.startswith(LOGO + "&")
+        offline_headers, offline = resource("/offline.html")
+        assert offline_headers["X-Onmyoji-Offline-Revision"]
+        return (
+            head_links, manifest, [resource(path)[1] for path in dict.fromkeys([*icons, splash])],
+            login_logo, offline_headers["X-Onmyoji-Offline-Revision"], offline, resource("/service-worker.js")[1],
+        )
+
+    topbar = r'<button class="brand settings-toggle"[^>]*>'
+    with panel(php, tmp_path, monkeypatch) as (url, process):
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        status, _, initial = open_panel(browser, url, SKIN)
+        assert status == 200 and resource(logo_src(initial, topbar))[1] == default_logo
+
+        base = {"csrf": csrf, "brand[display_name]": "Minha marca"}
+        fields = base | {"revision": skin_field(initial, "revision")}
+        status, ordinary_skin = submit_skin(
+            browser, url, fields | {"action": "skin:save"},
+            {"logo": logo_upload.getvalue(), "splash": logo_upload.getvalue()},
+        )
+        assert status == 200
+        ordinary_topbar = logo_src(ordinary_skin, topbar)
+        ordinary_logo = resource(LOGO)[1]
+        assert resource(ordinary_topbar)[1] == resource(MENU_LOGO)[1] == ordinary_logo
+        ordinary_pwa = pwa_resources()
+
+        fields = base | {"revision": skin_field(ordinary_skin, "revision")}
+        status, preview = submit_skin(
+            browser, url, fields | {"action": "skin:preview"}, {"menuLogo": menu_upload.getvalue()},
+        )
+        assert status == 200 and logo_src(preview, topbar) == ordinary_topbar
+        preview_id = skin_field(preview, "preview_id")
+        preview_path = f"/?skin-preview={preview_id}&image=menuLogo"
+        assert f'src="{preview_path.replace("&", "&amp;")}"' in preview
+        assert get_bytes(guest, url, preview_path)[0] == 401
+
+        status, _, saved = open_panel(browser, url, SKIN, fields | {"action": "skin:save", "preview_id": preview_id})
+        assert status == 200 and "Skin salva." in saved
+        menu_path = logo_src(saved, topbar)
+        assert menu_path != ordinary_topbar and menu_path.startswith(MENU_LOGO + "&")
+        menu_png = resource(menu_path)[1]
+        with Image.open(BytesIO(menu_png)) as published:
+            assert published.getpixel((0, 0))[3] == 0
+            assert published.getpixel((8, 8)) == (248, 54, 56, 255)
+        assert "menu_logo =" in config.read_text(encoding="utf-8")
+        assert resource(LOGO)[1] == ordinary_logo
+        assert pwa_resources() == ordinary_pwa
+
+        status, _, removed = open_panel(browser, url, SKIN, base | {
+            "revision": skin_field(saved, "revision"), "action": "skin:save", "remove[menuLogo]": "1",
+        })
+        assert status == 200 and logo_src(removed, topbar) == ordinary_topbar
+        assert resource(MENU_LOGO)[1] == ordinary_logo
+        assert "menu_logo =" not in config.read_text(encoding="utf-8")
+        assert pwa_resources() == ordinary_pwa
 
 
 def test_skin_stays_accessible_from_settings_on_desktop_and_mobile(skin_panel, tmp_path, monkeypatch):

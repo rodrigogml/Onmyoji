@@ -39,6 +39,7 @@ const WEB_SKIN_IMAGES = [
     'background' => ['background', 'image', 'Imagem de fundo', 1600],
     'icon' => ['pwa', 'icon', 'Ícone do aplicativo', 768],
     'splash' => ['pwa', 'splash', 'Arte da tela de abertura no iOS', 1600],
+    'menuLogo' => ['brand', 'menu_logo', 'Logotipo do botão do menu', 768],
 ];
 
 function skinEmptyConfig(): array
@@ -51,7 +52,7 @@ function skinParse(string $contents): array
 {
     $config = skinEmptyConfig();
     $allowed = [
-        'brand' => ['display_name', 'logo'], 'palette' => array_keys(WEB_SKIN_PALETTE),
+        'brand' => ['display_name', 'logo', 'menu_logo'], 'palette' => array_keys(WEB_SKIN_PALETTE),
         'background' => ['pattern', 'image'], 'pwa' => [...array_keys(WEB_SKIN_PWA), 'icon', 'splash'],
     ];
     $section = '';
@@ -240,7 +241,7 @@ function skinLoad(string $root): array
         $relative = $config[$section][$field] ?? null;
         $path = $relative === null ? null : skinAssetContaining($root, $relative);
         $paths[$key . 'Path'] = $path;
-        $versions[] = $path === null ? '' : @hash_file('sha256', $path);
+        $versions[$key] = $path === null ? '' : @hash_file('sha256', $path);
         if ($relative !== null && $path === null) {
             $notices[] = $label . ' indisponível. O portal usa o recurso padrão.';
         }
@@ -250,11 +251,28 @@ function skinLoad(string $root): array
         $pattern = 'default';
     }
 
+    $themeConfig = $config;
+    $themeContents = $contents ?? '';
+    $menuLogoRevision = substr((string) $versions['menuLogo'], 0, 20);
+    unset($versions['menuLogo']);
+    if (isset($themeConfig['brand']['menu_logo'])) {
+        unset($themeConfig['brand']['menu_logo']);
+        // O PNG do botão tem revisão própria e não participa do cache do tema ou do PWA.
+        $themeContents = preg_replace('/^[ \t]*menu_logo[ \t]*=[^\n]*(?:\n|$)/m', '', $themeContents) ?? $themeContents;
+        if ($themeConfig['brand'] === []) {
+            $themeContents = preg_replace('/(?:\r?\n)?^[ \t]*\[brand\][^\n]*(?:\n|$)/m', '', $themeContents) ?? $themeContents;
+            if ($themeConfig === skinEmptyConfig()) {
+                $themeContents = '';
+            }
+        }
+    }
+
     return $paths + [
         'config' => $config, 'palette' => skinPalette($config), 'displayName' => $config['brand']['display_name'] ?? null,
         'pwa' => array_intersect_key($config['pwa'], WEB_SKIN_PWA), 'pattern' => $pattern,
-        'custom' => $config !== skinEmptyConfig(), 'notices' => $notices,
-        'revision' => substr(hash('sha256', ($contents ?? '') . implode('', $versions)), 0, 20),
+        'custom' => $themeConfig !== skinEmptyConfig(), 'notices' => $notices,
+        'revision' => substr(hash('sha256', $themeContents . implode('', $versions)), 0, 20),
+        'menuLogoRevision' => $menuLogoRevision,
         'fileRevision' => hash('sha256', $contents === null ? 'absent' : 'file:' . $contents),
     ];
 }
@@ -262,6 +280,13 @@ function skinLoad(string $root): array
 function skinAssetUrl(array $skin, string $asset): string
 {
     return '/?asset=' . $asset . '&v=' . $skin['revision'];
+}
+
+function skinMenuLogoUrl(array $skin): string
+{
+    return isset($skin['menuLogoPath'])
+        ? '/?asset=menu-logo&v=' . $skin['menuLogoRevision']
+        : skinAssetUrl($skin, 'logo');
 }
 
 function skinCss(array $skin, string $selector = ':root', ?string $backgroundUrl = null): string
@@ -314,6 +339,7 @@ function skinPublicAsset(string $root, array $skin, mixed $asset, string $method
 {
     $file = match ($asset) {
         'logo' => $skin['logoPath'] ?? $root . '/etc/ID Visual/logo_small.png',
+        'menu-logo' => $skin['menuLogoPath'] ?? $skin['logoPath'] ?? $root . '/etc/ID Visual/logo_small.png',
         'skin-default-logo' => $root . '/etc/ID Visual/logo_small.png',
         'skin-background' => $skin['backgroundPath'],
         'skin-splash' => $skin['splashPath'],

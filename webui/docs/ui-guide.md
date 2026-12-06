@@ -30,6 +30,8 @@ O Chrome atualiza a interface Web e o pacote instalado no Android em ciclos dife
 
 ## Skin da instância
 
+Em **Marca**, use **Logotipo do botão do menu** para aplicar um PNG transparente apenas ao botão do cabeçalho que abre o menu. Ao remover essa imagem, o botão herda o logotipo do portal. O ícone e a abertura do aplicativo instalado continuam com as artes configuradas em **Aplicativo instalado**.
+
 Abra **Configurações › Skin** para definir o nome de exibição, o logotipo, a paleta, as bordas e o fundo do portal. Os campos de cor vazios herdam os valores do Onmyōji. **Pré-visualizar** aplica os valores apenas à amostra da tela. **Restaurar padrão** prepara a paleta e os recursos originais na amostra. Use **Salvar** para publicar ou **Cancelar** para descartar a prévia.
 
 Em **Aplicativo instalado**, é possível definir a cor da barra, a cor da tela de abertura, o fundo do ícone adaptável e uma arte de abertura para Safari em iPhone e iPad. O ícone herda o logotipo quando fica vazio. O navegador atualiza os dados do aplicativo instalado segundo seu próprio ciclo. No Android, o sistema compõe a tela de abertura com o manifesto. No iOS, a arte é publicada nas dimensões suportadas pela Web UI.

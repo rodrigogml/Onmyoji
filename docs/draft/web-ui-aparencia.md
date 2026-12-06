@@ -35,7 +35,9 @@ As imagens referenciadas diretamente pelo arquivo devem ser PNGs locais dentro d
 
 O PHP gera uma folha da mesma origem com as propriedades da paleta e a carrega depois das folhas do portal. Textos e estados são validados contra os fundos efetivos da paleta ao salvar. As cores de estado têm valores próprios e podem ser personalizadas. A CSS recalcula os derivados na página e na amostra. A amostra recebe o tema candidato por uma folha restrita ao seu contêiner.
 
-A publicação usa a sessão administrativa e CSRF. Os uploads da prévia ficam sob `tmp/web-ui/`. A gravação serializada publica primeiro as imagens por hash de conteúdo e depois substitui o TOML. O lançador direciona o upload temporário para `tmp/web-ui/uploads/`, com limite de 5 MiB para o formulário completo.
+A publicação usa a sessão administrativa e CSRF. Os uploads da prévia ficam sob `tmp/web-ui/`. A gravação serializada publica primeiro as imagens por hash de conteúdo e depois substitui o TOML. O lançador direciona o upload temporário para `tmp/web-ui/uploads/`, com limite de 6 MiB para o formulário completo.
+
+O botão que abre o menu pode receber um PNG próprio por `[brand].menu_logo`. O botão herda o logotipo do portal quando o campo fica vazio. O botão e a prévia do cabeçalho usam a revisão do PNG. O manifesto, a abertura e a página offline continuam com a revisão dos recursos do aplicativo. O teste HTTP cobre a troca, a prévia, a remoção e a comparação dessas respostas antes e depois do envio.
 
 ## Aplicativo instalado
 
