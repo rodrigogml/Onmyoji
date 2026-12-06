@@ -41,7 +41,6 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
             <?php if ($live) : ?>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('brain') ?><span>Modelo</span></button>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="customize" data-chat-customize-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Personalizar conversa</span></button>
-                <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('chat') ?><span>Mostrar comentários do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
                 <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="voice" data-chat-voice-replies hidden><?= $chatIcon('microphone') ?><span>Receber respostas em áudio</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
             <?php endif; ?>
             <div class="chat-menu-divider" role="separator"></div>

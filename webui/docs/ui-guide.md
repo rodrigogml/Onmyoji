@@ -109,7 +109,9 @@ A mensagem enfileirada entra no histórico quando começa seu processamento, dep
 
 No menu da conversa, **Exportar conversa** baixa o histórico em Markdown. O arquivo reúne as falas com os respectivos remetentes, os comentários e resumos de raciocínio registrados, o Log do Trabalho, as falhas e as mudanças de configuração. Planos, nomes dos anexos e resumos das alterações de arquivos também entram na exportação quando disponíveis.
 
-Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, independentemente da opção de mostrar comentários.
+No menu de opções, abra **Personalizar conversa** para definir quais registros aparecem no **Log do Trabalho** daquela conversa. Os controles de **Comentários**, **Raciocínio** e **Execução** são independentes. Selecione a configuração desejada e clique em **Salvar**.
+
+Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, mesmo com **Comentários** desativados.
 
 Use o resumo de arquivos da resposta para abrir **Alterações**. Selecione um arquivo para consultar as linhas incluídas e removidas. A lista cobre as alterações registradas pelo Codex naquele turno. A interface indica quando a comparação está parcial ou indisponível.
 

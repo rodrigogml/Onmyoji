@@ -63,7 +63,6 @@ export function initializeChat(chat) {
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
     const restoreArchived = chat.querySelector('[data-chat-restore-archived]');
-    const activityToggle = chat.querySelector('[data-chat-activity-toggle]');
     const voiceReplies = chat.querySelector('[data-chat-voice-replies]');
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
@@ -455,7 +454,6 @@ export function initializeChat(chat) {
         modelShortcut.disabled = conversationMenu.disabled || isArchived;
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
-        activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
         voiceReplies.hidden = !active?.voiceAvailable || isArchived;
         voiceReplies.setAttribute('aria-checked', String(Boolean(active?.voiceAvailable && active.voiceRequested)));
         syncHistoryControls();
@@ -1614,28 +1612,6 @@ export function initializeChat(chat) {
         renameInput.select();
     }
 
-    async function toggleActivity() {
-        const thread = active;
-        if (!thread || thread.mutating) return;
-        const visible = thread.record.show_activity !== true;
-        try {
-            await updateConversation(thread, { show_activity: visible });
-            if (thread === active) notifyChat(conversationMenu,
-                { kind: 'info', text: visible ? 'Comentários do agente visíveis.' : 'Comentários do agente ocultos.' },
-                { key: 'chat-activity' });
-        } catch (error) {
-            if (thread === active) notifyChat(conversationMenu, {
-                kind: error.code === 'revision_conflict' ? 'warning' : 'error',
-                text: error.code === 'revision_conflict' ? 'As preferências mudaram. Confira a opção antes de tentar novamente.' : connectionMessage(error),
-            }, { key: 'chat-activity' });
-        } finally {
-            if (thread === active) {
-                renderHistory(thread, 'preserve');
-                void refreshHistory(thread);
-            }
-        }
-    }
-
     async function applyLifecycle({ action, thread, revision }) {
         if (action !== 'delete') {
             try {
@@ -2212,7 +2188,6 @@ export function initializeChat(chat) {
         files: () => setFilesOpen(true),
         model: () => { if (active && !active.mutating) openModel(active); },
         customize: () => { if (active && !active.mutating) openCustomize(active); },
-        activity: toggleActivity,
         voice: () => {
             if (!active?.voiceAvailable || active.sending || active.record.archived) return;
             active.voiceRequested = !active.voiceRequested;

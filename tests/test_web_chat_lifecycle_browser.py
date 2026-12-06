@@ -131,7 +131,7 @@ BROWSER_ACTIONS = r"""
                 && dots.length === 3 && new Set(dots.map(dot => dot.getAttribute('cx'))).size === 1
                 && new Set(dots.map(dot => dot.getAttribute('cy'))).size === 3
                 && ['rename', 'files', 'archive', 'delete'].every(action => actions.includes(action))
-                && !actions.some(action => ['restore', 'model', 'activity', 'voice'].includes(action))
+                && !actions.some(action => ['restore', 'model', 'customize', 'voice'].includes(action))
                 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
         })()`);
         if (!correctMenu) throw Error('O botão vertical ou as opções do menu móvel estão incorretos.');
@@ -224,11 +224,15 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
             'Arquivos pela lista não consultaram a conversa da linha.');
     });
     await click('[data-chat-conversation-menu]');
-    await click('[data-chat-activity-toggle]');
-    await waitFor("document.querySelector('#portal-notifications [data-portal-notification=info] p')?.textContent.includes('Comentários do agente visíveis')", 'Os comentários não mostraram confirmação no topo.');
-    if (!await evaluate("!document.querySelector('[data-chat-composer] [data-portal-notification], [data-chat-live-feedback]')")) throw Error('A informação ficou no compositor.');
-    await click('#portal-notifications [data-portal-notification=info] p');
-    await waitFor("!document.querySelector('#portal-notifications [data-portal-notification=info]')", 'Tocar na informação do topo deve descartá-la.');
+    await click('[data-chat-customize-settings]');
+    await evaluate("document.querySelector('[data-chat-comments-select]').value = 'true'");
+    await click('[data-chat-customize-save]');
+    const preferencesNotice = '#portal-notifications [data-portal-notification=success] p';
+    await waitFor(`document.querySelector(${JSON.stringify(preferencesNotice)})?.textContent === 'Preferências da conversa salvas.'`,
+        'Salvar as preferências deve mostrar confirmação no topo.');
+    if (!await evaluate("!document.querySelector('[data-chat-composer] [data-portal-notification], [data-chat-live-feedback]')")) throw Error('A confirmação ficou no compositor.');
+    await click(preferencesNotice);
+    await waitFor(`!document.querySelector(${JSON.stringify(preferencesNotice)})`, 'Tocar na confirmação do topo deve descartá-la.');
 
     await action('archive');
     if (!await evaluate("document.activeElement.matches('[data-chat-lifecycle-cancel]')")) throw Error('O foco inicial da confirmação deve ficar em Cancelar.');

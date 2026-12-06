@@ -117,9 +117,12 @@ PREFERENCES_CHECK = r"""
             return fetchPanel(url, options);
         };`);
     await click('[data-chat-conversation-menu]');
-    if (!await evaluate("document.querySelector('[data-chat-model-settings]').textContent.trim() === 'Modelo' && document.querySelector('[data-chat-customize-settings]').textContent.trim() === 'Personalizar conversa'")) {
-        throw Error('Modelo e personalização devem ter entradas separadas.');
-    }
+    if (!await evaluate(`(() => {
+        const menu = document.querySelector('[data-chat-menu]');
+        return menu.querySelector('[data-chat-model-settings]').textContent.trim() === 'Modelo'
+            && menu.querySelector('[data-chat-customize-settings]').textContent.trim() === 'Personalizar conversa'
+            && !menu.textContent.includes('Mostrar comentários do agente');
+    })()`)) throw Error('O menu deve ter entradas para Modelo e Personalizar conversa, com comentários na personalização.');
     await click('[data-chat-customize-settings]');
     if (!await evaluate(`(() => {
         const dialog = document.querySelector('[data-chat-customize-dialog]');
@@ -127,10 +130,12 @@ PREFERENCES_CHECK = r"""
             && !dialog.querySelector('[data-chat-model-select]')
             && catalogRequests.length === 0;
     })()`)) throw Error('Personalizar deve abrir apenas os controles de atividade sem consultar modelos.');
+    await choose('[data-chat-comments-select]', 'true');
     await choose('[data-chat-summary-select]', 'concise');
     await click('[data-chat-customize-save]');
     await waitFor("!document.querySelector('[data-chat-customize-dialog]').open", 'A personalização não foi salva.');
-    if (!await evaluate(`preferenceWrites.length === 1 && preferenceWrites[0].reasoning_summary === 'concise'
+    if (!await evaluate(`preferenceWrites.length === 1 && preferenceWrites[0].show_activity === true
+        && preferenceWrites[0].reasoning_summary === 'concise'
         && !['model', 'reasoning_effort', 'service_tier'].some(key => key in preferenceWrites[0])`)) {
         throw Error('Personalizar deve salvar apenas as preferências de atividade.');
     }
@@ -186,13 +191,17 @@ PREFERENCES_CHECK = r"""
     await waitFor("document.querySelector('[data-chat-model-dialog]').open && document.querySelector('[data-chat-model-save]:enabled')", 'O atalho deve abrir as mesmas preferências de modelo.');
     await click('[data-chat-model-cancel]');
     await waitFor("document.activeElement.matches('[data-chat-model-open]')", 'Fechar o diálogo deve devolver o foco ao atalho.');
-    await click('[data-chat-conversation-menu]');
-    await click('[data-chat-activity-toggle]');
-    await waitFor("document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'true'", 'O acompanhamento de atividade não foi habilitado.');
     await command('Page.reload');
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Primeira' && !document.querySelector('[data-chat-conversation-menu]').disabled", 'A thread não reabriu.');
     await click('[data-chat-conversation-menu]');
-    if (!await evaluate("document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'true'")) throw Error('A opção de atividade não persistiu.');
+    await click('[data-chat-customize-settings]');
+    if (!await evaluate(`document.querySelector('[data-chat-customize-dialog]').open
+        && document.querySelector('[data-chat-comments-select]').value === 'true'
+        && document.querySelector('[data-chat-summary-select]').value === 'concise'`)) {
+        throw Error('As preferências de comentários e raciocínio não persistiram.');
+    }
+    await click('[data-chat-customize-cancel]');
+    await click('[data-chat-conversation-menu]');
     await click('[data-chat-model-settings]');
     await waitFor("document.querySelector('[data-chat-model-select]').value === 'rapido' && document.querySelector('[data-chat-effort-select]').value === 'low'", 'As preferências não sobreviveram à recarga.');
     await waitFor("document.querySelectorAll('.chat-model-change').length === 1", 'A cápsula deve persistir sem duplicação após a recarga.');

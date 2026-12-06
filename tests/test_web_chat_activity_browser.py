@@ -125,11 +125,18 @@ ACTIVITY_CHECK = r"""
     await click('[data-chat-customize-save]');
     await waitFor("!document.querySelector('[data-chat-customize-dialog]').open", 'A preferência de execução não foi salva.');
     await click('[data-chat-conversation-menu]');
-    await click('[data-chat-activity-toggle]');
-    await waitFor("!document.querySelector('.chat-activity')", 'A preferência não ocultou os comentários.');
+    await click('[data-chat-customize-settings]');
+    await choose('[data-chat-comments-select]', 'false');
+    await click('[data-chat-customize-save]');
+    await waitFor("!document.querySelector('[data-chat-customize-dialog]').open && !document.querySelector('.chat-activity')",
+        'A preferência não ocultou os comentários.');
     await click('[data-chat-conversation-menu]');
-    await click('[data-chat-activity-toggle]');
-    await waitFor(`${entries}.length === 2 && ${entries}[1].querySelector('strong')`, 'Reativar não recuperou os comentários do turno encerrado.');
+    await click('[data-chat-customize-settings]');
+    await choose('[data-chat-comments-select]', 'true');
+    await click('[data-chat-customize-save]');
+    await waitFor(`!document.querySelector('[data-chat-customize-dialog]').open
+        && ${entries}.length === 2 && ${entries}[1].querySelector('strong')`,
+        'Reativar não recuperou os comentários do turno encerrado.');
     await command('Page.reload');
     await waitFor(`${entries}.length === 2 && ${entries}[1].querySelector('strong')`, 'Recarregar perdeu o histórico de comentários.');
     if (await evaluate("document.querySelector('.chat-activity').open")) throw Error('Os comentários do turno encerrado devem iniciar recolhidos no histórico.');

@@ -53,8 +53,7 @@ CHECK = r"""
             && blocks[4].querySelector('td')?.textContent === 'Em andamento'
             && getComputedStyle(body).borderTopWidth !== '0px'
             && [...(${responseActions})(body).querySelectorAll(${JSON.stringify(copyAndRead)})]
-                .filter(button => button.getClientRects().length).length === 2
-            && document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'false';
+                .filter(button => button.getClientRects().length).length === 2;
     })()`;
     const standaloneSticker = `(() => {
         const sticker = document.querySelector('.chat-content-block:only-child > .chat-sticker');
@@ -70,6 +69,16 @@ CHECK = r"""
     })()`;
     const chatFailureText = 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.';
     const chatFailed = `document.querySelector('#portal-notifications')?.textContent.includes(${JSON.stringify(chatFailureText)})`;
+    const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const checkCommentsDisabled = async () => {
+        await click('[data-chat-conversation-menu]');
+        await click('[data-chat-customize-settings]');
+        if (!await evaluate(`document.querySelector('[data-chat-customize-dialog]').open
+            && document.querySelector('[data-chat-comments-select]').value === 'false'`)) {
+            throw Error('A preferência de comentários deve estar desativada.');
+        }
+        await click('[data-chat-customize-cancel]');
+    };
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
     const checkComposerLayout = async (width) => {
         await waitFor(`innerWidth === ${width} && document.querySelector('[data-chat-input]')?.getBoundingClientRect().width > 0`,
@@ -107,10 +116,12 @@ CHECK = r"""
     if (!menuRequests.length || menuRequests.some(request => request.searchParams.get('v') !== menuVersion)) {
         throw new Error('O módulo de menu deve usar a versão publicada e evitar a cópia cacheada incompatível.');
     }
+    await checkCommentsDisabled();
     await checkComposerLayout(1440);
     await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão ou ações de resposta.');
     await command('Page.reload', {ignoreCache: true});
     await waitFor(composed, 'A composição não foi preservada após recarregar.');
+    await checkCommentsDisabled();
     await resize(360, 800);
     await checkComposerLayout(360);
     await waitFor(standaloneSticker, 'A figurinha avulsa deve aparecer sem balão ou ações de resposta no celular.');
