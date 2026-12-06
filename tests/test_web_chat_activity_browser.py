@@ -234,6 +234,11 @@ TURN_DETAILS_CHECK = r"""
     await click(file);
     await waitFor(`${dialog}?.open && ${node('[data-chat-diff-text]')}?.textContent.includes('+return <novo>')`,
         'A comparação deve mostrar a alteração em texto.');
+    if (!await evaluate(`${node('.chat-diff-added')}?.textContent === '+return <novo>'
+        && ${node('.chat-diff-removed')}?.textContent === '-return antigo'
+        && document.querySelectorAll('.chat-diff-added, .chat-diff-removed').length === 2`)) {
+        throw Error('A comparação deve destacar somente as linhas incluídas e removidas.');
+    }
     if (await changeRequests() !== 1) throw Error('O navegador deve buscar apenas a comparação selecionada.');
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile: false});
     await waitFor('innerWidth === 320', 'A página deve aceitar a largura móvel.');
@@ -299,7 +304,7 @@ def test_turn_details_update_live_and_restore_in_responsive_chat(tmp_path, monke
                 ]})
                 assert store.web.record_turn_files(inbox, execution, [{
                     "path": "juros.py", "kind": "modified", "added": 1, "removed": 1,
-                    "diff": "@@ -1 +1 @@\n-return antigo\n+return <novo>\n", "truncated": False,
+                    "diff": "--- a/juros.py\n+++ b/juros.py\n@@ -1 +1 @@\n-return antigo\n+return <novo>\n", "truncated": False,
                 }])
                 assert store.web.record_context_usage(inbox, execution, {"used_tokens": 24000, "context_window": 128000, "percent_used": 10})
                 store.save_terminal_output(execution, "completed", "A regra foi corrigida.", "item", "text", False)

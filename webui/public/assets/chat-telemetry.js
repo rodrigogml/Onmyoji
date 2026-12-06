@@ -153,7 +153,22 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
             if (activeDiff !== target || target.controller !== controller || !diffDialog.open) return;
             if (result?.id !== file.id || typeof result.diff !== 'string') throw new Error('invalid_diff');
             const displayLimit = 12000;
-            diffText.textContent = result.diff.slice(0, displayLimit);
+            const lines = document.createDocumentFragment();
+            let inHunk = false;
+            for (const [index, line] of result.diff.slice(0, displayLimit).split('\n').entries()) {
+                if (index > 0) lines.append('\n');
+                if (line.startsWith('diff --git ')) inHunk = false;
+                if (line.startsWith('@@ ')) inHunk = true;
+                if (inHunk && (line.startsWith('+') || line.startsWith('-'))) {
+                    const changedLine = document.createElement('span');
+                    changedLine.className = line.startsWith('+') ? 'chat-diff-added' : 'chat-diff-removed';
+                    changedLine.textContent = line;
+                    lines.append(changedLine);
+                } else {
+                    lines.append(line);
+                }
+            }
+            diffText.replaceChildren(lines);
             diffOutput.hidden = !diffText.textContent;
             diffStatus.textContent = result.truncated || result.diff.length > displayLimit ? 'Exibição parcial das diferenças.'
                 : diffOutput.hidden ? 'Nenhuma diferença de texto disponível.' : '';

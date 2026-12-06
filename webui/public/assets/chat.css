@@ -2441,6 +2441,22 @@ button.chat-changed-file:is(:hover, :focus-visible) {
     font-size: 0.82rem;
 }
 
+.chat-diff-added,
+.chat-diff-removed {
+    display: inline-block;
+    min-width: 100%;
+}
+
+.chat-diff-added {
+    background: color-mix(in srgb, var(--mint) 15%, var(--field));
+    box-shadow: inset 2px 0 var(--mint);
+}
+
+.chat-diff-removed {
+    background: var(--danger-subtle);
+    box-shadow: inset 2px 0 var(--danger-text);
+}
+
 @container chat-view (max-width: 1150px) {
     .chat-context-open:has([data-chat-context-percent]:not([hidden])) [data-chat-context-short] {
         display: none;
