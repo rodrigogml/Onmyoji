@@ -597,18 +597,24 @@ class _Handler(BaseHTTPRequestHandler):
             if query:
                 raise ValueError
             fields = self._json()
-            if fields.keys() - {"title", "client_creation_id", "project_id"} or any(
-                not isinstance(value, str) and not (key == "project_id" and value is None) for key, value in fields.items()
+            nullable = {"project_id", "model", "reasoning_effort", "service_tier"}
+            if fields.keys() - (nullable | {"title", "client_creation_id"}) or any(
+                not isinstance(value, str) and not (key in nullable and value is None) for key, value in fields.items()
             ):
                 raise ValueError
-            with store.lock:
-                settings = gateway.settings
-                output = load_system(settings.root)
-                conversation = store.web_create(owner, defaults=(settings.model, settings.effort, settings.service_tier),
-                                                show_activity=output["show_comments"],
-                                                reasoning_summary=output["model_reasoning_summary"],
-                                                show_execution=output["show_execution"], **fields)
-                return 201, {"conversation": conversation}
+            title = fields.pop("title", None)
+
+            def create(resolve):
+                with store.lock:
+                    settings = gateway.settings
+                    output = load_system(settings.root)
+                    return store.web.create(owner, title,
+                                            defaults=(settings.model, settings.effort, settings.service_tier),
+                                            show_activity=output["show_comments"],
+                                            reasoning_summary=output["model_reasoning_summary"],
+                                            show_execution=output["show_execution"], resolve_options=resolve, **fields)
+
+            return 201, {"conversation": self.server.options.resolve_for(create)}
         fork = FORK_PATH.fullmatch(path)
         if fork:
             if query:

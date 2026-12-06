@@ -663,11 +663,16 @@ class WebConversationRepository:
     def create(self, owner: str, title: str | None, *,
                defaults: tuple[str, str] | tuple[str, str, str] | None = None,
                show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False,
-               client_creation_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
+               client_creation_id: str | None = None, project_id: str | None = None,
+               model: str | None = None, reasoning_effort: str | None = None, service_tier: str | None = None,
+               resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
         """Cria o vínculo uma vez, com conflito se um reenvio trocar o projeto."""
         _validate_owner(owner)
         if project_id is not None:
             _validate_id(project_id)
+        _validate_option(model, "Modelo")
+        _validate_option(reasoning_effort, "Esforço de raciocínio")
+        _validate_option(service_tier, "Velocidade")
         auto_title = title is None
         if title is None:
             title = DEFAULT_TITLE
@@ -692,17 +697,30 @@ class WebConversationRepository:
                 if current["project_id"] != project_id:
                     raise WebConversationError("idempotency_conflict", "A conversa já foi criada com outro projeto.", current=current)
                 return current
+            project = None
             if project_id is not None:
                 self.store.projects.require_active(owner, project_id)
                 if self.store.project_settings is not None:
                     self.store.projects.context(owner, project_id, self.store.project_settings())
-            model, effort, speed = (*defaults, "")[:3] if defaults is not None else (None, None, None)
+                project = self.store.projects.get(owner, project_id)
+            initial_model, initial_effort, initial_speed = (*defaults, "")[:3] if defaults is not None else (None, None, None)
+            if any(value is not None for value in (model, reasoning_effort, service_tier)):
+                if resolve_options is None:
+                    raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
+                initial = {"execution_defaults": dict(zip(("model", "reasoning_effort", "service_tier"),
+                                                           (initial_model, initial_effort, initial_speed)))} if defaults else {}
+                resolve = self._resolve_with_defaults(resolve_options, initial, project)
+                if hasattr(resolve, "with_speed"):
+                    resolve.with_speed(model, reasoning_effort, service_tier, strict_speed=service_tier is not None)
+                else:
+                    resolve(model, reasoning_effort)
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort,initial_service_tier)
-                VALUES (?,0,?,?,?,?)""", (gateway_id, now, model, effort, speed))
+                VALUES (?,0,?,?,?,?)""", (gateway_id, now, initial_model, initial_effort, initial_speed))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
-                auto_title,show_activity,reasoning_summary,show_execution,project_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                auto_title,show_activity,reasoning_summary,show_execution,project_id,model,reasoning_effort,service_tier)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title, show_activity,
-                 reasoning_summary, show_execution, project_id))
+                 reasoning_summary, show_execution, project_id, model, reasoning_effort, service_tier))
             return self._conversation(self._owned(owner, identifier))
 
     def fork_source(self, owner: str, conversation: str, message: str) -> tuple[str, str, str]:

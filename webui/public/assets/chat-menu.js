@@ -432,7 +432,8 @@ export function bindModelPreferences(chat, { load, save, connectionMessage, proj
             await save(request.thread, fields, request.revision);
             if (target === request) {
                 dialog.close();
-                notifyChat(chat.querySelector('[data-chat-conversation-menu]'), { kind: 'success', text: 'Preferências da conversa salvas.' }, { key: 'chat-model' });
+                const anchor = request.thread.id ? '[data-chat-conversation-menu]' : '[data-chat-model-open]';
+                notifyChat(chat.querySelector(anchor), { kind: 'success', text: 'Preferências da conversa salvas.' }, { key: 'chat-model' });
             }
         } catch (error) {
             if (target !== request) return;

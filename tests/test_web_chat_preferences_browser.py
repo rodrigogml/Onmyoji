@@ -225,6 +225,37 @@ PREFERENCES_CHECK = r"""
     await click('[data-chat-model-save]');
     await waitFor("!document.querySelector('[data-chat-model-dialog]').open && preferenceWrites[2]?.service_tier === null",
         'Voltar a herdar precisa limpar a velocidade explícita.');
+    await click('[data-chat-show=threads]');
+    await click('[data-chat-new]');
+    await waitFor("document.querySelector('[data-chat-model-open]:enabled') && document.querySelector('[data-chat-conversation-menu]:disabled')",
+        'O atalho de modelo deve estar disponível no rascunho da conversa.');
+    await click('[data-chat-model-open]');
+    await waitFor("document.querySelector('[data-chat-model-dialog][open] [data-chat-model-select]:enabled')",
+        'O catálogo deve carregar antes da primeira mensagem.');
+    await choose('[data-chat-model-select]', 'rapido');
+    await choose('[data-chat-effort-select]', 'low');
+    await click('[data-chat-model-save]');
+    await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'A escolha do rascunho deve ser salva.');
+    await evaluate(`(() => {
+        const fetchChat = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+            const response = await fetchChat(url, options);
+            if (options?.method === 'POST' && new URL(url, location.href).pathname === '/api/conversations') {
+                window.creationResponse = {status: response.status, body: await response.clone().json(), sent: JSON.parse(options.body)};
+            }
+            return response;
+        };
+        const input = document.querySelector('[data-chat-input]');
+        input.value = 'Primeira mensagem com modelo escolhido';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+    })()`);
+    await click('[data-chat-send]');
+    await waitFor("Boolean(window.creationResponse)", 'O primeiro envio deve criar a conversa.');
+    const created = await evaluate("creationResponse.body.conversation");
+    if (created?.model !== 'rapido' || created.reasoning_effort !== 'low') {
+        throw Error('A conversa deve ser criada com as preferências escolhidas antes do envio: ' +
+            JSON.stringify(await evaluate("({status: creationResponse.status, error: creationResponse.body.error?.code, sent: creationResponse.sent})")));
+    }
 """
 
 

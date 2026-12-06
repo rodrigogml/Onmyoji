@@ -451,7 +451,7 @@ export function initializeChat(chat) {
         listRetry.hidden = !catalogueFailure;
         listRetry.disabled = loadingList;
         conversationMenu.disabled = !active || Boolean(active.mutating || active.sending || active.recoveringDraft);
-        modelShortcut.disabled = conversationMenu.disabled || isArchived;
+        modelShortcut.disabled = active ? conversationMenu.disabled || isArchived : Boolean(draft.sending);
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
         voiceReplies.hidden = !active?.voiceAvailable || isArchived;
@@ -1440,7 +1440,11 @@ export function initializeChat(chat) {
         await attachments.restoreDraft(draft);
         draft.creationId ??= newMessageId();
         const project = draft.record.project_id;
-        const body = { client_creation_id: draft.creationId, ...(project ? { project_id: project } : {}) };
+        const body = {
+            client_creation_id: draft.creationId,
+            ...(project ? { project_id: project } : {}),
+            ...draft.executionPreferences,
+        };
         const { conversation } = await request('/api/conversations', body);
         const thread = register(conversation);
         thread.draft = draft.draft;
@@ -2120,12 +2124,16 @@ export function initializeChat(chat) {
     const openCustomize = bindConversationPreferences(chat, { save: updateConversation, connectionMessage });
     const openModel = bindModelPreferences(chat, {
         load: ({ refresh = false } = {}) => request(refresh ? '/api/conversations/options?refresh=1' : '/api/conversations/options'),
-        save: updateConversation,
+        save(thread, fields, revision) {
+            if (thread.id) return updateConversation(thread, fields, revision);
+            thread.executionPreferences = fields;
+            thread.record = { ...thread.record, ...fields };
+        },
         connectionMessage,
         projectDefaults: projects.defaults,
     });
     modelShortcut.addEventListener('click', () => {
-        if (!modelShortcut.disabled && active) openModel(active);
+        if (!modelShortcut.disabled) openModel(composerThread());
     });
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
     const attachments = bindChatAttachments(chat, {
