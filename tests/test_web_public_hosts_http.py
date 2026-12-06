@@ -66,6 +66,11 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path):
             assert host_icon != navigation_icon("cloudflare", "Cloudflare")
             assert re.search(rf'{re.escape(host_icon)}\s*<h1>Hosts da aplicação</h1>', page)
             assert "via.example.com · akuma" in page
+            alias_format = (
+                "Use de 1 a 64 caracteres, começando por uma letra minúscula (a–z) ou um número (0–9). "
+                "Depois, também são permitidos hífens (-) e sublinhados (_). Um exemplo válido é akuma-web."
+            )
+            assert page.count(f'data-portal-pattern-message="{alias_format}"') == 2
             csrf = csrf_from(page)
 
             def post(action, revision="0", *, token=csrf, expected=200, **fields):
@@ -77,6 +82,9 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path):
 
             denied = post("save", token="invalid", expected=403, alias="indevido", source="direct", origin="https://no.example.com")
             assert not denied["ok"] and not PublicHostCatalog(tmp_path).path.exists()
+            invalid = post("save", expected=422, alias="-akuma", source="direct", origin="https://direto.example.com")
+            assert invalid["errorCode"] == "invalid_alias" and alias_format in str(invalid)
+            assert not PublicHostCatalog(tmp_path).path.exists()
             saved = post("save", alias="direto", source="direct", origin="https://direto.example.com")
             assert saved["ok"] and saved["fragments"] == ["portal-view"]
             assert "https://direto.example.com" in saved["markup"]

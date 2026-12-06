@@ -129,7 +129,11 @@ class PublicHostCatalog:
              route: str | None = None) -> dict:
         """Cadastra um endereço direto ou derivado. A origem de um alias existente é estável."""
         if not _valid_alias(alias):
-            raise PublicHostError("invalid_alias", "Informe um alias com até 64 letras minúsculas, números, hífens ou sublinhados.")
+            raise PublicHostError(
+                "invalid_alias",
+                "Use de 1 a 64 caracteres, começando por uma letra minúscula (a–z) ou um número (0–9). "
+                "Depois, também são permitidos hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.",
+            )
         if (origin is None) == (tunnel is None) or (route is not None and tunnel is None):
             raise PublicHostError("invalid_access", "Informe uma origem direta ou um túnel com sua rota.")
         with self.transaction(revision) as state:

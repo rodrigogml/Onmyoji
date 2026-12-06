@@ -29,6 +29,7 @@ $hostOptions = static function () use ($hosts, $escape): void {
 $renderContentPanel('hosts-catalog', 'globe', 'Endereços cadastrados', static function () use (
     $hosts, $routes, $publicHostsState, $hostsUrl, $fields, $renderCatalogTable, $services, $scopes, $escape
 ): void {
+    $aliasFormat = 'Use de 1 a 64 caracteres, começando por uma letra minúscula (a–z) ou um número (0–9). Depois, também são permitidos hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.';
     $rows = array_map(static fn (array $host): array => [
         ...$host, 'id' => 'host-' . $host['alias'], 'label' => $host['alias'],
         'details' => [$host['origin'], $host['access']['type'] === 'tunnel' ? 'Túnel · ' . $host['access']['tunnel_alias'] : 'Acesso direto'],
@@ -65,7 +66,8 @@ $renderContentPanel('hosts-catalog', 'globe', 'Endereços cadastrados', static f
                     <?php $fields('save'); ?>
                     <input type="hidden" name="source" value="<?= $escape($type) ?>">
                     <label class="form-field"><span>Alias</span>
-                        <input name="alias" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" required>
+                        <input name="alias" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" required
+                               title="<?= $escape($aliasFormat) ?>" data-portal-pattern-message="<?= $escape($aliasFormat) ?>">
                     </label>
                     <?php if ($type === 'direct') : ?>
                         <label class="form-field"><span>Endereço HTTPS</span>

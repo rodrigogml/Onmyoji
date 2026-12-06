@@ -160,7 +160,9 @@ document.addEventListener('invalid', (event) => {
         firstInvalid = null;
         if (!field.isConnected || field.validity.valid) return;
         const label = field.labels?.[0]?.textContent.trim() || field.getAttribute('aria-label');
-        const reason = field.validity.valueMissing && !field.validity.customError ? 'Preencha este campo.' : field.validationMessage;
+        const { valueMissing, patternMismatch, customError } = field.validity;
+        const patternMessage = patternMismatch && !customError ? field.dataset.portalPatternMessage : '';
+        const reason = valueMissing && !customError ? 'Preencha este campo.' : (patternMessage || field.validationMessage);
         field.setAttribute('aria-invalid', 'true');
         field.focus();
         showPortalNotification({ kind: 'error', text: label ? `${label} — ${reason}` : reason },
