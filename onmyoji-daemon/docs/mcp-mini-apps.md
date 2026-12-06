@@ -35,15 +35,17 @@ quando a memória MCP está desabilitada.
 Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`. Para estáticos, a origem servida é `app/public/` por padrão e pode ser indicada com `source_path` relativo a `app/`. Para backends, informe `kind="backend"`, o alias de `image` aprovado e `command` em argv.
 
 - `catalog_copy_source` com `slug`, `target_path` e `confirm=true` prepara uma pasta nova no workspace com `miniapp.toml` e `app/`.
-- `catalog_publish` com `slug` e `confirm=true` atualiza a pasta ativa e o manifesto. Informe `root_path` para selecionar outra cópia de trabalho. A publicação deixa os dados e os temporários no lugar. Para voltar ao código de um commit, republice suas fontes pelo workspace.
+- `catalog_publish` com `slug` e `confirm=true` atualiza `app/` e `miniapp.toml`. Informe `root_path` para selecionar outra cópia de trabalho. A publicação preserva `data/`, `tmp/` e `state/`. Para voltar ao código de um commit, republice suas fontes pelo workspace e confira a compatibilidade com o esquema do banco ativo.
 - `catalog_list` e `catalog_inspect` retornam o caminho privado do portal e o estado da URL externa. `catalog_update` registra metadados para a próxima publicação. `catalog_unpublish` encerra os dois acessos.
 
 Para abrir, envie ao usuário o caminho `/apps/<slug>`. Para disponibilizar uma URL externa de um app publicado, use `catalog_set_external` com `slug`, `enabled=true` e `confirm=true`. O endereço usa o túnel integrado da instância. Volte a `enabled=false` para revogar a exposição externa. [Catálogo e runtime de Mini Apps](plans/catalogo-mini-apps.md)
 
 ## Dados do app
 
+O backend executa os scripts versionados em `app/` para criar ou migrar seu banco em `data/`. As duas ferramentas abaixo operam sobre arquivos de dados. [Exemplo de criação de SQLite](../../docs/miniapp.md#sqlite-em-um-backend)
+
 - `catalog_copy_data` recebe `slug`, `target_path` e `confirm=true`. Informe uma pasta nova dentro do workspace. O serviço pausa o backend para copiar a árvore `data/` e devolve `data_revision`.
-- `catalog_restore_data` recebe `slug`, `source_path`, `expected_revision` e `confirm=true`. Use a `data_revision` da cópia para `expected_revision`. O serviço pausa o backend, confere a revisão atual e guarda o conjunto anterior sob `shikigami-miniapps/<slug>/state/backups/` antes de substituir `data/`.
+- `catalog_restore_data` recebe `slug`, `source_path`, `expected_revision` e `confirm=true`. Use `source_path` para indicar a cópia a restaurar e passe como `expected_revision` a `data_revision` obtida ao copiar o estado ativo. O serviço pausa o backend, confere essa revisão e guarda o conjunto anterior sob `shikigami-miniapps/<slug>/state/backups/` antes de substituir `data/`.
 
 Uma revisão divergente exige obter outra cópia ou aplicar a alteração de dados pelo próprio aplicativo. Para os backends cuja publicação ainda está no formato anterior, a importação usa o volume legado após a pausa do contêiner. O app volta a iniciar quando recebe uma nova requisição.
 

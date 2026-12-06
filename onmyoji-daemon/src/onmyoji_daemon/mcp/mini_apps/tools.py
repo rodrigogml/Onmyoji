@@ -50,7 +50,7 @@ class MiniAppsToolRegistry:
         "catalog_update": ("catalog.update", "Atualiza os metadados ou a origem da próxima versão.", True, {
             "slug": SLUG, "values": {"type": "object", "minProperties": 1, "properties": CATALOG_APP_FIELDS, "additionalProperties": False},
         }),
-        "catalog_publish": ("catalog.publish", "Atualiza o código e o manifesto ativos. Preserva data/ e tmp/.", True, {
+        "catalog_publish": ("catalog.publish", "Atualiza app/ e miniapp.toml. Preserva data/, tmp/ e state/.", True, {
             "slug": SLUG, "root_path": {"type": "string", "description": "Cópia de trabalho opcional dentro do workspace."},
         }),
         "catalog_copy_source": ("catalog.copy-source", "Copia o manifesto e app/ para editar no workspace.", True, {
@@ -62,7 +62,7 @@ class MiniAppsToolRegistry:
         "catalog_restore_data": ("catalog.restore-data", "Restaura data/ com backup e rejeita mudanças concorrentes.", True, {
             "slug": SLUG, "source_path": WORKSPACE_PATH,
             "expected_revision": {"type": "string", "minLength": 1, "pattern": r"^[a-f0-9]{64}$",
-                                  "description": "data_revision retornada pela cópia dos dados."},
+                                  "description": "data_revision retornada ao copiar o estado ativo de data/."},
         }),
         "catalog_unpublish": ("catalog.unpublish", "Encerra o acesso privado e externo à versão ativa.", True, {"slug": SLUG}),
         "catalog_set_external": ("catalog.set-external", "Habilita ou desabilita o endereço externo da Mini App publicada.", True, {

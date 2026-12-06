@@ -1,15 +1,16 @@
 # Workflows no MCP interno
 
-O módulo `workflows` entrega procedimentos operacionais completos dos serviços MCP ativos. As instruções curtas de roteamento indicam quando ler cada documento; o agente obtém seu conteúdo com `workflows.read`, sem materializar skills ou arquivos no workspace.
+O módulo `workflows` entrega procedimentos operacionais dos serviços MCP. As instruções de roteamento indicam quando ler cada documento. O agente obtém seu conteúdo com `workflows.read` diretamente do servidor MCP.
 
 ## Configuração e publicação
 
-Não há perfil, credencial ou habilitação global independente para Workflows. O catálogo é calculado conforme a configuração de cada serviço. Quando não há workflow disponível, a ferramenta não é publicada.
+O módulo usa a configuração dos serviços MCP. O roteiro de MiniApps está sempre no catálogo, inclusive quando a memória está desabilitada. O diagnóstico do módulo `mini_apps` indica se a instância consegue executar a publicação.
 
 Os documentos canônicos ficam em `onmyoji-daemon/resources/workflows/`. O catálogo interno associa cada identificador ao documento e ao gatilho de uso; a chamada aceita somente os identificadores publicados, sem permitir caminhos arbitrários.
 
 | Identificador | Quando fica disponível | Quando ler |
 | --- | --- | --- |
+| `miniapps-operations` | Disponível no MCP interno. | Ao receber um pedido para criar, alterar ou publicar um MiniApp do Shikigami. |
 | `memory-decision` | Memória habilitada. | Antes de responder a uma solicitação substantiva, decidir, planejar, agir ou perguntar ao usuário ou a terceiros. |
 | `memory-learning` | Memória habilitada. | Diante de correção, rejeição ou redirecionamento do usuário, antes de prosseguir na decisão afetada; também diante de preferência expressa, orientação futura, aprendizado comprovado ou pedido de manutenção, e antes de qualquer mutação de memória. |
 | `data-tables-schema-authoring` | Autoria de schemas Data Tables habilitada no setup. | Antes de criar ou alterar schemas destinados especificamente ao serviço MCP `data_tables`. |
@@ -17,10 +18,10 @@ Os documentos canônicos ficam em `onmyoji-daemon/resources/workflows/`. O catá
 
 ## Ferramenta e uso
 
-`workflows.read` recebe `id` e retorna `id`, `module` e `content`. Por exemplo:
+`workflows.read` recebe `id` e retorna `id`, `module` e `content`. Para ler o roteiro de MiniApps, envie o identificador abaixo.
 
 ```json
-{"id":"memory-decision"}
+{"id":"miniapps-operations"}
 ```
 
 O schema da ferramenta enumera os identificadores disponíveis na instância. Ao ocorrer um gatilho, o agente deve ler o documento completo, caso ainda não esteja no contexto atual, e seguir suas etapas antes de continuar.

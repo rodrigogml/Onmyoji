@@ -70,6 +70,9 @@ def test_miniapps_workflow_routes_a_plain_publication_request_without_memory(tmp
     assert "`mini_apps.catalog_create`" in guide["content"]
     assert "`mini_apps.catalog_publish`" in guide["content"]
     assert "`/apps/<slug>`" in guide["content"]
+    assert "`app/migrations/001_init.sql`" in guide["content"]
+    assert "`<slug>/data/tarefas.sqlite3`" in guide["content"]
+    assert "`state/` é reservado aos backups" in guide["content"]
 
 
 def test_mcp_contributions_use_the_same_availability_as_the_composer(tmp_path):
