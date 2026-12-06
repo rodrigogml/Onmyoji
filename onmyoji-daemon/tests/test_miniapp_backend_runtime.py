@@ -113,6 +113,20 @@ def canonical_paths(app_runtime):
     return data, scratch
 
 
+def test_backend_check_lists_aliases_and_verifies_local_image_without_starting(isolated_backend):
+    app_runtime, _, docker = isolated_backend
+
+    assert app_runtime.check_backend() == {
+        "approved_images": ["python"], "docker_ready": True, "image_ready": None, "message": "",
+    }
+    assert app_runtime.check_backend("python")["image_ready"] is True
+    rejected = app_runtime.check_backend("outra")
+    assert rejected["docker_ready"] and not rejected["image_ready"]
+    assert "aprovação" in rejected["message"]
+    assert app_runtime.publication_image("python") == IMAGE_ID
+    assert docker.container is None
+
+
 def test_backend_transports_http_internally_and_reuses_hardened_container(isolated_backend):
     app_runtime, publication, docker = isolated_backend
     headers = [("Accept", "text/plain"), ("Host", "portal.test"), ("Connection", "X-Hop"), ("X-Hop", "omit")]

@@ -28,6 +28,7 @@ from .memory.tools import MemoryToolRegistry
 from .data_tables.tools import DataTablesToolRegistry
 from .telegram.tools import TelegramToolRegistry
 from .mini_apps.tools import MiniAppsToolRegistry
+from .mini_apps.service import MiniAppsMcpError
 from .file_review.exception import FileReviewMcpError
 from .file_review.tools import FileReviewToolRegistry
 from .publication.tools import PublicationMcpError, PublicationToolRegistry
@@ -164,7 +165,7 @@ def create_server(root: Path):
             if params.name.startswith("excel.") and isinstance(error, DocumentError):
                 data = {"error": {"code": error.code, "message": str(error)}}
                 return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))], structured_content=data, is_error=True)
-            if isinstance(error, (PublicationMcpError, FileReviewMcpError, Bis10CmdError, ExcelExceptions)):
+            if isinstance(error, (PublicationMcpError, FileReviewMcpError, Bis10CmdError, ExcelExceptions, MiniAppsMcpError)):
                 data = {"error": error.as_dict()}
                 return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))], structured_content=data, is_error=True)
             if isinstance(error, MercadoError):

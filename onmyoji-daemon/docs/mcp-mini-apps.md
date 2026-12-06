@@ -34,11 +34,14 @@ quando a memória MCP está desabilitada.
 
 Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`. Para estáticos, a origem servida é `app/public/` por padrão e pode ser indicada com `source_path` relativo a `app/`. Para backends, informe `kind="backend"`, o alias de `image` aprovado e `command` em argv.
 
-- `catalog_copy_source` com `slug`, `target_path` e `confirm=true` prepara uma pasta nova no workspace com `miniapp.toml` e `app/`.
-- `catalog_publish` com `slug` e `confirm=true` atualiza `app/` e `miniapp.toml`. Informe `root_path` para selecionar outra cópia de trabalho. A publicação preserva `data/`, `tmp/` e `state/`. Para voltar ao código de um commit, republice suas fontes pelo workspace e confira a compatibilidade com o esquema do banco ativo.
+- `catalog_copy_source` com `slug`, um `target_path` absoluto e inexistente e `confirm=true` cria uma pasta com `miniapp.toml` e `app/` no workspace indicado por `diagnose`. A resposta fornece o `root_path` a editar e a `revision` que identifica a publicação copiada.
+- `catalog_publish` com `slug` e `confirm=true` atualiza `app/` e `miniapp.toml`. Na republicação, envie `root_path` da cópia editada e a `revision` daquela cópia em `expected_revision`. `release_changed` indica que é preciso reaplicar as alterações em uma cópia atualizada. A publicação preserva `data/`, `tmp/` e `state/`.
+- `catalog_check_backend` lista aliases aprovados e verifica a disponibilidade do Docker. Informe `image` para conferir a imagem local antes de editar ou publicar. A publicação valida novamente esses pré-requisitos. `catalog_inspect` mostra em `backend_status` o estado da última requisição da revisão ativa, quando houver.
 - `catalog_list` e `catalog_inspect` retornam o caminho privado do portal e o estado da URL externa. `catalog_update` registra metadados para a próxima publicação. `catalog_unpublish` encerra os dois acessos.
 
 Para abrir, envie ao usuário o caminho `/apps/<slug>`. Para disponibilizar uma URL externa de um app publicado, use `catalog_set_external` com `slug`, `enabled=true` e `confirm=true`. O endereço usa o túnel integrado da instância. Volte a `enabled=false` para revogar a exposição externa. [Catálogo e runtime de Mini Apps](plans/catalogo-mini-apps.md)
+
+Após publicar, revise `app/` e `miniapp.toml` no painel Git da instância. Use **Commit** para guardar a alteração localmente ou **Commit e push** para enviá-la ao remoto quando solicitado. Para recuperar um commit anterior, edite uma pasta de trabalho a partir das fontes desejadas e publique com a revisão atual conferida. Verifique a compatibilidade do código com o banco ativo.
 
 ## Dados do app
 

@@ -50,6 +50,22 @@ class CatalogError(ValueError):
         self.code = code
 
 
+def validate_publication_request(app: Any, params: dict[str, Any]) -> None:
+    """Exige a origem e a revisão conferida após a primeira publicação do app."""
+    has_history = app["revision"] > 0 or app["active_release"] is not None
+    if has_history and not params.get("root_path"):
+        raise CatalogError("publication_source_required", "Informe em root_path a cópia de trabalho que deseja republicar.")
+    if "expected_revision" not in params:
+        if has_history:
+            raise CatalogError("publication_revision_required", "Informe a revision da cópia de fontes em expected_revision.")
+        return
+    revision = params["expected_revision"]
+    if type(revision) is not int or revision < 0:
+        raise CatalogError("invalid_revision", "Informe uma revisão inteira da publicação.")
+    if revision != app["revision"]:
+        raise CatalogError("release_changed", "A publicação mudou. Copie as fontes atuais e reaplique suas alterações antes de publicar.")
+
+
 @dataclass(frozen=True)
 class CatalogRelease:
     """Projeção interna da versão publicável, sem caminhos de origem."""
@@ -321,7 +337,7 @@ class CatalogStore:
         except CatalogError:
             raise
         except ValueError:
-            raise CatalogError("invalid_source", "A origem deve ficar em um subdiretório do workspace.") from None
+            raise CatalogError("invalid_source", "A origem deve ficar em um subdiretório do workspace informado por mini_apps.diagnose.") from None
 
     @staticmethod
     def _application_source(source: Path) -> Path:
@@ -393,7 +409,7 @@ class CatalogStore:
 
     @staticmethod
     def _public(app: sqlite3.Row) -> dict[str, Any]:
-        result = {key: app[key] for key in ("id", "slug", "title", "description", "kind", "active_release", "previous_release")}
+        result = {key: app[key] for key in ("id", "slug", "title", "description", "kind", "active_release", "previous_release", "revision")}
         result["state"] = "published" if app["active_release"] else "draft"
         result["external_enabled"] = bool(app["external_enabled"])
         return result
@@ -617,7 +633,7 @@ class CatalogStore:
             tuple(json.loads(row["command"]) or ()), app["revision"], row["image_id"], data_path, tmp_path,
         )
 
-    def _copy_source(self, db: sqlite3.Connection, app: sqlite3.Row, target_path: Any) -> dict[str, str]:
+    def _copy_source(self, db: sqlite3.Connection, app: sqlite3.Row, target_path: Any) -> dict[str, str | int]:
         workspace = self._workspace()
         if not isinstance(target_path, str) or not target_path or "\x00" in target_path:
             raise CatalogError("invalid_source", "Informe um novo subdiretório absoluto do workspace em target_path.")
@@ -628,7 +644,7 @@ class CatalogStore:
                 raise ValueError
             parent = _directory(workspace, relative.parent, create=True)
         except (OSError, ValueError) as error:
-            raise CatalogError("invalid_source", "O destino da cópia deve ficar no workspace.") from error
+            raise CatalogError("invalid_source", "O destino da cópia deve ficar no workspace informado por mini_apps.diagnose.") from error
         try:
             canonical = self._app_root(app["slug"])
             source = _directory(canonical, Path("app"))
@@ -655,7 +671,7 @@ class CatalogStore:
             if target.resolve() == target and target.is_relative_to(workspace):
                 shutil.rmtree(target, ignore_errors=True)
             raise
-        return {"slug": app["slug"], "target_path": str(target), "root_path": str(target)}
+        return {"slug": app["slug"], "target_path": str(target), "root_path": str(target), "revision": app["revision"]}
 
     def release(self, slug: str, *, external: bool = False) -> CatalogRelease | None:
         """Retorna a versão ativa e íntegra para a rota, exigindo exposição explícita se externa."""
@@ -689,6 +705,7 @@ class CatalogStore:
         if action == "update":
             self._update(db, app, params.get("values"))
         elif action == "publish":
+            validate_publication_request(app, params)
             self._publish(db, app, params.get("root_path", app["root_path"]))
         elif action == "rollback":
             raise CatalogError("git_required", "Restaure as fontes do commit desejado no Git e publique novamente.")

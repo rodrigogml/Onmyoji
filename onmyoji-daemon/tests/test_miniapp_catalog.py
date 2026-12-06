@@ -46,7 +46,7 @@ def test_private_catalog_publishes_to_one_active_directory(instance):
     assert (first.path / "index.html").read_text(encoding="utf-8") == "versão 1"
     store.rpc("update", {**params, "values": {"title": "Novo título"}})
     assert store.release("dashboard").revision == first.revision
-    store.rpc("publish", params)
+    store.rpc("publish", {**params, "root_path": str(source), "expected_revision": first.revision})
     second = store.release("dashboard")
     assert second is not None and second.id != first.id
     assert second.path == first.path
@@ -88,7 +88,7 @@ def test_external_is_explicit_and_unpublishing_revokes_it(instance):
     stopped = store.rpc("unpublish", params)
     assert stopped["state"] == "draft" and stopped["external_enabled"] is False
     assert store.release("dashboard") is None and store.release("dashboard", external=True) is None
-    store.rpc("publish", params)
+    store.rpc("publish", {**params, "root_path": str(source), "expected_revision": stopped["revision"]})
     assert store.release("dashboard").id != externally_visible.id
     assert store.release("dashboard").revision > externally_visible.revision
     assert store.release("dashboard", external=True) is None
@@ -99,8 +99,9 @@ def test_enabling_external_exposure_checks_the_reviewed_release(instance):
     store = CatalogStore(root, data_dir, lambda: workspace)
     params = {"slug": "dashboard", "confirm": True}
     store.rpc("create", {**params, "title": "Dashboard", "root_path": str(source)})
-    first = store.rpc("publish", params)["active_release"]
-    latest = store.rpc("publish", params)["active_release"]
+    initial = store.rpc("publish", params)
+    first = initial["active_release"]
+    latest = store.rpc("publish", {**params, "root_path": str(source), "expected_revision": initial["revision"]})["active_release"]
 
     with pytest.raises(CatalogError) as stale:
         store.rpc("set-external", {**params, "enabled": True, "expected_release": first})
@@ -137,6 +138,7 @@ def test_a_failed_snapshot_keeps_the_current_version(instance, monkeypatch):
     store.rpc("publish", params)
     active = store.release("dashboard")
     assert active is not None
+    params.update(root_path=str(source), expected_revision=active.revision)
 
     paths = [source / "public" / ".env", source / "public" / "app.py"]
     for path in paths:
@@ -237,7 +239,7 @@ def test_backend_release_preserves_approved_runtime_metadata(instance):
     authorize.assert_called_once_with("python")
 
     authorize.return_value = "sha256:" + "3" * 64
-    store.rpc("publish", params)
+    store.rpc("publish", {**params, "root_path": str(source), "expected_revision": release.revision})
     with pytest.raises(CatalogError, match="Git"):
         store.rpc("rollback", params)
     assert store.release("dashboard").image_id == authorize.return_value
@@ -293,7 +295,7 @@ def test_copy_source_and_publish_preserve_operational_directories(instance):
     manifest = target / "miniapp.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace('"Dashboard"', '"Editado"'), encoding="utf-8")
 
-    store.rpc("publish", {**params, "root_path": str(target)})
+    activated = store.rpc("publish", {**params, "root_path": str(target), "expected_revision": copy["revision"]})
     assert store.rpc("inspect", params)["title"] == "Editado"
     assert (release.path / "index.html").read_text(encoding="utf-8") == "edicao"
     assert (release.data_path / "production.sqlite3").read_bytes() == b"production"
@@ -304,10 +306,42 @@ def test_copy_source_and_publish_preserve_operational_directories(instance):
         store.rpc("copy-source", {**params, "target_path": str(target)})
     assert existing.value.code == "target_exists"
     manifest.write_text('title = "Outro"\nslug = "other"\n', encoding="utf-8")
-    with pytest.raises(CatalogError):
-        store.rpc("publish", {**params, "root_path": str(target)})
+    with pytest.raises(CatalogError, match="Slug e tipo"):
+        store.rpc("publish", {**params, "root_path": str(target), "expected_revision": activated["revision"]})
     assert store.rpc("inspect", params)["title"] == "Editado"
     assert (release.path / "index.html").read_text(encoding="utf-8") == "edicao"
+
+
+def test_republication_requires_explicit_source_and_rejects_stale_copies(instance):
+    root, data_dir, workspace, source = instance
+    store = CatalogStore(root, data_dir, lambda: workspace)
+    params = {"slug": "dashboard", "confirm": True}
+    store.rpc("create", {**params, "title": "Dashboard", "root_path": str(source)})
+    original = store.rpc("publish", params)
+    copies = []
+    for name in ("edicao-a", "edicao-b"):
+        path = workspace / name
+        sources = store.rpc("copy-source", {**params, "target_path": str(path)})
+        assert sources["revision"] == original["revision"]
+        (path / "app/public/index.html").write_text(name, encoding="utf-8")
+        copies.append({**params, "root_path": sources["root_path"], "expected_revision": sources["revision"]})
+
+    failures = [
+        (params, "publication_source_required"),
+        ({**params, "root_path": copies[0]["root_path"]}, "publication_revision_required"),
+        ({**copies[0], "expected_revision": True}, "invalid_revision"),
+    ]
+    for arguments, code in failures:
+        with pytest.raises(CatalogError) as error:
+            store.rpc("publish", arguments)
+        assert error.value.code == code
+
+    activated = store.rpc("publish", copies[0])
+    assert activated["revision"] > original["revision"]
+    with pytest.raises(CatalogError) as stale:
+        store.rpc("publish", copies[1])
+    assert stale.value.code == "release_changed"
+    assert (store.release("dashboard").path / "index.html").read_text(encoding="utf-8") == "edicao-a"
 
 
 @pytest.mark.parametrize("name", ["app.sqlite3", "app.db-wal", "renomeado.txt"])
@@ -343,7 +377,7 @@ def test_failed_manifest_activation_restores_previous_code(instance, monkeypatch
 
     monkeypatch.setattr(Path, "replace", fail_manifest)
     with pytest.raises(OSError, match="Falha simulada"):
-        store.rpc("publish", params)
+        store.rpc("publish", {**params, "expected_revision": release.revision})
     assert store.release("dashboard") == release
     assert (release.path / "index.html").read_text(encoding="utf-8") == "versão 1"
 
@@ -380,7 +414,7 @@ def test_legacy_catalog_keeps_ids_and_reads_active_until_republished(instance):
     assert store.db_path == root / "shikigami-miniapps/.state/catalog.sqlite3"
     assert store.release("dashboard").path == legacy_path
     assert store.release("dashboard").data_path is None
-    store.rpc("publish", {"slug": "dashboard", "confirm": True})
+    store.rpc("publish", {"slug": "dashboard", "root_path": str(source), "expected_revision": 1, "confirm": True})
     activated = store.release("dashboard")
     assert activated.app_id == legacy_id
     assert activated.id != active_id

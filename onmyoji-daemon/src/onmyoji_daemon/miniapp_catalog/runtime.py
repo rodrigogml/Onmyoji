@@ -258,17 +258,50 @@ class BackendRuntime:
         except (OSError, ValueError):
             raise BackendRuntimeError("Confira a configuração do runtime em backend-images.toml.") from None
 
+    def _approved_images(self) -> dict[str, object]:
+        images = self._settings().get("images")
+        if not isinstance(images, dict):
+            raise BackendRuntimeError("Configure as imagens aprovadas em backend-images.toml.")
+        return images
+
     def authorize(self, image: str) -> str:
         """Retorna o ID imutável de um alias aprovado pelo operador da instância."""
         if not isinstance(image, str) or not ALIAS.fullmatch(image):
             raise BackendRuntimeError("Alias de imagem de backend inválido.")
-        images = self._settings().get("images")
-        if not isinstance(images, dict) or image not in images:
+        images = self._approved_images()
+        if image not in images:
             raise BackendRuntimeError("A imagem de backend precisa de aprovação em backend-images.toml.") from None
         digest = images[image]
         if not isinstance(digest, str) or not IMAGE.fullmatch(digest):
             raise BackendRuntimeError("A imagem aprovada deve ser identificada pelo ID local sha256 completo.")
         return digest
+
+    def publication_image(self, image: str) -> str:
+        """Confere Docker e imagem local antes de ativar o código do backend."""
+        digest = self.authorize(image)
+        with self.lock:
+            self._engine(refresh=True)
+            self._installed(digest)
+        return digest
+
+    def check_backend(self, image: str | None = None) -> dict:
+        """Lista aliases aprovados e verifica o Docker e a imagem pedida sem iniciar contêineres."""
+        aliases = []
+        docker_ready = False
+        image_ready = None if image is None else False
+        try:
+            aliases = sorted(alias for alias, digest in self._approved_images().items()
+                             if ALIAS.fullmatch(alias) and isinstance(digest, str) and IMAGE.fullmatch(digest))
+            with self.lock:
+                self._engine(refresh=True)
+                docker_ready = True
+                if image is not None:
+                    self._installed(self.authorize(image))
+                    image_ready = True
+            message = "" if aliases else "Aprove uma imagem em backend-images.toml."
+        except BackendRuntimeError as error:
+            message = str(error)
+        return {"approved_images": aliases, "docker_ready": docker_ready, "image_ready": image_ready, "message": message}
 
     def _resolve_docker(self) -> Path:
         configured = self._settings().get("docker_executable")
@@ -369,9 +402,10 @@ class BackendRuntime:
         except (UnicodeError, ValueError):
             raise BackendRuntimeError("O Docker retornou metadados inválidos.") from None
 
-    def _engine(self) -> None:
-        if self._engine_confirmed:
+    def _engine(self, *, refresh: bool = False) -> None:
+        if self._engine_confirmed and not refresh:
             return
+        self._engine_confirmed = False
         code, output = self._docker(
             "info", "--format",
             "{{.OSType}} {{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}} {{.PidsLimit}} {{json .SecurityOptions}}",

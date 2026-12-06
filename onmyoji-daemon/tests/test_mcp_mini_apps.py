@@ -33,6 +33,8 @@ def test_catalog_tools_have_explicit_arguments_and_delegate_rpc(tmp_path):
     assert {"slug", "enabled", "confirm"} == set(schemas["mini_apps.catalog_set_external"]["required"])
     assert schemas["mini_apps.catalog_set_external"]["additionalProperties"] is False
     assert "mini_apps.catalog_rollback" not in schemas
+    assert schemas["mini_apps.catalog_publish"]["properties"]["expected_revision"]["type"] == "integer"
+    assert schemas["mini_apps.catalog_check_backend"]["required"] == []
     assert {"slug", "target_path", "confirm"} == set(schemas["mini_apps.catalog_copy_source"]["required"])
     assert {"slug", "target_path", "confirm"} == set(schemas["mini_apps.catalog_copy_data"]["required"])
     assert {"slug", "source_path", "expected_revision", "confirm"} == set(schemas["mini_apps.catalog_restore_data"]["required"])
@@ -52,5 +54,6 @@ def test_catalog_publish_rpc_has_time_for_copy_and_preserves_domain_errors(tmp_p
         service.invoke("catalog.publish", args)
         rpc.assert_called_once_with("127.0.0.1", 1, "token", "mini-apps.catalog.publish", args, timeout=120)
         rpc.side_effect = RpcError("A publicação excedeu o limite de bytes.", "release_too_large")
-        with pytest.raises(MiniAppsMcpError, match="limite de bytes"):
+        with pytest.raises(MiniAppsMcpError, match="limite de bytes") as error:
             service.invoke("catalog.publish", args)
+        assert error.value.code == "release_too_large"

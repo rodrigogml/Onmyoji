@@ -415,6 +415,8 @@ class Supervisor:
                 elif method in {"mini-apps.catalog.publish", "mini-apps.catalog.unpublish",
                                 "mini-apps.catalog.copy-source", "mini-apps.catalog.copy-data", "mini-apps.catalog.restore-data"}:
                     timeout = 120
+                elif method == "mini-apps.catalog.check-backend":
+                    timeout = 45
                 elif method == "mini-apps.file-review.create":
                     timeout = 30
                 elif method in {"cloudflare-management.release-executable", "cloudflare-management.adopt-registered-tunnel"}:

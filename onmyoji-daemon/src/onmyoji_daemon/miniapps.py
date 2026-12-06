@@ -407,12 +407,20 @@ class MiniAppsGateway:
         apps = self.list()
         unhealthy = [item for item in apps if item["health"] != "ok"]
         app_summaries = [{key: item[key] for key in ("id", "alias", "state", "health", "url", "local_url", "public_url", "auth_type")} for item in apps]
+        catalog = self.catalog.rpc("list", {})["apps"]
+        published = sum(item["state"] == "published" for item in catalog)
+        drafts = len(catalog) - published
+        checks.append({
+            "id": "catalog", "state": "ok" if published else "info", "label": "Catálogo de Mini Apps",
+            "detail": f"{published} publicada(s), {drafts} sem publicação ativa.",
+            "action": "Consulte catalog_list ou catalog_inspect para ver as aplicações.",
+        })
         checks.append({
             "id": "apps",
             "state": "ok" if apps and not unhealthy else "info",
-            "label": "Mini Apps publicadas",
-            "detail": f"{len(apps)} publicada(s); {len(unhealthy)} com atenção." if apps else "Nenhuma Mini App foi publicada ainda.",
-            "action": "Crie a Mini App no workspace e publique-a pelo MCP Mini Apps." if not apps else "Use 'Publicações Mini App' para consultar URLs e estado.",
+            "label": "Publicações legadas por referência",
+            "detail": f"{len(apps)} publicada(s), {len(unhealthy)} com atenção." if apps else "Nenhuma publicação por referência.",
+            "action": "Use mini_apps.list para consultar as publicações por referência.",
         })
         publication = self.publication_status("a")
         origin = publication.get("public_origin")
@@ -431,6 +439,7 @@ class MiniAppsGateway:
             "local_url": f"https://localhost:{self.http_port}",
             "checks": checks,
             "apps": {"total": len(apps), "unhealthy": len(unhealthy), "items": app_summaries},
+            "catalog": {"total": len(catalog), "published": published, "drafts": drafts},
             "publication": {key: publication.get(key) for key in ("public_origin", "gateway_ready", "available", "checked_at")},
         }
 

@@ -22,7 +22,7 @@ from ..state_layout import MINIAPPS_STATE
 from .data import AppDataTransfer
 from .http_policy import APP_CSP
 from .runtime import BackendRuntime, BackendRuntimeError
-from .store import CatalogError, CatalogRelease, CatalogStore, static_file
+from .store import CatalogError, CatalogRelease, CatalogStore, static_file, validate_publication_request
 
 
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -46,7 +46,7 @@ class MiniAppCatalog:
     def __init__(self, root: Path, data_dir: Path, workspace: Callable[[], Path],
                  publication: Callable[[], dict[str, Any]]):
         self.runtime = BackendRuntime(root, root.resolve() / MINIAPPS_STATE)
-        self.store = CatalogStore(root, data_dir, workspace, authorize_image=self.runtime.authorize)
+        self.store = CatalogStore(root, data_dir, workspace, authorize_image=self.runtime.publication_image)
         self.data = AppDataTransfer(root, workspace)
         self.publication = publication
         self.launch_key = secrets.token_bytes(32)
@@ -54,6 +54,7 @@ class MiniAppCatalog:
         self.traffic = threading.Condition()
         self.paused: set[str] = set()
         self.inflight: dict[str, int] = {}
+        self.backend_results: dict[str, tuple[int, str, int]] = {}
         self.recovery_lock = threading.Lock()
 
     def _app_urls(self, app: dict[str, Any]) -> dict[str, Any]:
@@ -65,12 +66,26 @@ class MiniAppCatalog:
             published and app["external_enabled"] and isinstance(origin, str)
             and origin.startswith("https://")
         )
-        return {
+        result = {
             **app,
             "private_path": f"/apps/{slug}" if published else None,
             "external_url": f"{origin.rstrip('/')}/a/catalog/{slug}/" if configured else None,
             "external_available": configured and bool(publication.get("available")),
         }
+        if published and app["kind"] == "backend":
+            with self.traffic:
+                recorded = self.backend_results.get(slug)
+            if recorded and recorded[0] == app["revision"]:
+                result["backend_status"] = {"state": recorded[1], "http_status": recorded[2]}
+            else:
+                result["backend_status"] = {"state": "awaiting_request"}
+        return result
+
+    def _record_backend_result(self, release: CatalogRelease, state: str, status: int) -> None:
+        with self.traffic:
+            recorded = self.backend_results.get(release.slug)
+            if recorded is None or recorded[0] <= release.revision:
+                self.backend_results[release.slug] = (release.revision, state, status)
 
     def _sign(self, release: CatalogRelease, payload: str) -> str:
         context = f"{release.app_id}\n{release.id}\n{release.revision}\n{payload}".encode("ascii")
@@ -167,6 +182,8 @@ class MiniAppCatalog:
     def rpc(self, action: str, params: dict[str, Any]) -> Any:
         if action == "open":
             return self._open(params.get("slug"))
+        if action == "check-backend":
+            return self.runtime.check_backend(params.get("image"))
         if action == "list":
             return {"apps": [self._app_urls(app) for app in self.store.rpc(action, params)]}
         if action not in {"publish", "unpublish", "copy-source", "copy-data", "restore-data"}:
@@ -174,7 +191,10 @@ class MiniAppCatalog:
         if params.get("confirm") is not True:
             raise CatalogError("confirmation_required", "Confirme a operação com confirm=true.")
         slug = params.get("slug")
-        with self._maintenance(self.store.rpc("inspect", {"slug": slug})["slug"]):
+        inspected = self.store.rpc("inspect", {"slug": slug})
+        with self._maintenance(inspected["slug"]):
+            if action == "publish":
+                validate_publication_request(self.store.rpc("inspect", {"slug": slug}), params)
             previous = self.store.release(slug)
             try:
                 if action == "copy-source":
@@ -322,12 +342,14 @@ class MiniAppCatalog:
                     self._request_backend, release, request.method, target, upstream_headers, bytes(body),
                     mount.startswith("/a/catalog/"),
                 )
+                self._record_backend_result(release, "app_error" if response.status >= 500 else "responding", response.status)
                 for name, value in response.headers:
                     if name.lower() in APP_RESPONSE_HEADERS:
                         headers[name] = value
                     elif name.lower() == "location":
                         headers["Location"] = self._location(value, target, mount)
             except (BackendRuntimeError, ValueError) as error:
+                self._record_backend_result(release, "unavailable", 502)
                 raise web.HTTPBadGateway(text=str(error), headers=headers) from error
         return web.Response(status=response.status, headers=headers, body=response.body)
 

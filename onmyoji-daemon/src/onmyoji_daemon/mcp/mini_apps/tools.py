@@ -44,14 +44,19 @@ class MiniAppsToolRegistry:
         "oauth_cancel_active": ("oauth.cancel-active", "Cancela a autorização OAuth BTG ativa de um perfil.", True, {"profile": {"type": "string", "minLength": 1}}),
         "catalog_list": ("catalog.list", "Lista o catálogo de Mini Apps desta instância.", False, {}),
         "catalog_inspect": ("catalog.inspect", "Consulta estado e endereços de uma Mini App do catálogo.", False, {"slug": SLUG}),
+        "catalog_check_backend": ("catalog.check-backend", "Lista aliases aprovados e confere Docker e a imagem local antes da publicação.", False, {
+            "image": {"type": "string", "description": "Alias opcional da imagem a verificar no Docker local."},
+        }),
         "catalog_create": ("catalog.create", "Registra uma Mini App privada a partir do workspace.", True, {
             "slug": SLUG, "kind": {"type": "string", "enum": ["static", "backend"], "default": "static"}, **CATALOG_APP_FIELDS,
         }),
         "catalog_update": ("catalog.update", "Atualiza os metadados ou a origem da próxima versão.", True, {
             "slug": SLUG, "values": {"type": "object", "minProperties": 1, "properties": CATALOG_APP_FIELDS, "additionalProperties": False},
         }),
-        "catalog_publish": ("catalog.publish", "Atualiza app/ e miniapp.toml. Preserva data/, tmp/ e state/.", True, {
-            "slug": SLUG, "root_path": {"type": "string", "description": "Cópia de trabalho opcional dentro do workspace."},
+        "catalog_publish": ("catalog.publish", "Atualiza app/ e miniapp.toml. Na republicação, exige root_path e expected_revision da cópia de trabalho.", True, {
+            "slug": SLUG,
+            "root_path": {"type": "string", "description": "Pasta absoluta da cópia editada. Obrigatória após a primeira publicação."},
+            "expected_revision": {"type": "integer", "minimum": 0, "description": "revision retornada por catalog_copy_source. Obrigatória na republicação."},
         }),
         "catalog_copy_source": ("catalog.copy-source", "Copia o manifesto e app/ para editar no workspace.", True, {
             "slug": SLUG, "target_path": WORKSPACE_PATH,
@@ -93,10 +98,10 @@ class MiniAppsToolRegistry:
         key = name.removeprefix("mini_apps.")
         definition = self._TOOLS.get(key)
         if definition is None or not name.startswith("mini_apps."):
-            raise MiniAppsMcpError("Ferramenta Mini Apps indisponível.")
+            raise MiniAppsMcpError("Ferramenta Mini Apps indisponível.", "tool_unavailable")
         action, _description, writes, _properties = definition
         if not isinstance(arguments, dict):
-            raise MiniAppsMcpError("Argumentos Mini Apps inválidos.")
+            raise MiniAppsMcpError("Argumentos Mini Apps inválidos.", "invalid_arguments")
         if writes and arguments.get("confirm") is not True:
-            raise MiniAppsMcpError("Confirme a operação Mini Apps com confirm=true.")
+            raise MiniAppsMcpError("Confirme a operação Mini Apps com confirm=true.", "confirmation_required")
         return MiniAppsMcpService(self.root).invoke(action, dict(arguments))

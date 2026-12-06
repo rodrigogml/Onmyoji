@@ -103,10 +103,16 @@ quanto a publicação de um backend com imagem aprovada. O agente trabalha em
 uma pasta do workspace autorizado e o MCP escreve na biblioteca da instância.
 
 `catalog_publish` atualiza `app/` e `miniapp.toml`, preservando `data/`, `tmp/`
-e `state/`. O histórico avança quando essas fontes entram em um commit no Git
-da instância. Republicar fontes de um commit anterior troca o código e conserva
-o esquema e os registros atuais. Confira a compatibilidade do código antigo
-com esse esquema antes de voltar uma publicação.
+e `state/`. Para retomar um app, escolha um `target_path` inexistente sob o
+workspace indicado por `diagnose` e chame `catalog_copy_source`. Edite os
+arquivos no `root_path` retornado. Para republicar, envie esse caminho e a
+`revision` da mesma resposta em `expected_revision`. O gateway recusa uma
+cópia anterior se outra publicação já tiver sido aplicada.
+
+O histórico avança com um commit das fontes no Git da instância. O operador
+pode revisar os arquivos e fazer o commit no painel Git. Republicar fontes de
+um commit anterior troca o código e conserva o esquema e os registros ativos.
+Confira a compatibilidade do código antigo com esse esquema antes da troca.
 
 Para guardar uma cópia antes de uma migração incompatível, use
 `catalog_copy_data`. Para restaurar, passe a pasta da cópia desejada como

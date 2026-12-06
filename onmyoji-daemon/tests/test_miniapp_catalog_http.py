@@ -16,6 +16,7 @@ import pytest
 
 from onmyoji_daemon.miniapps import MiniAppsGateway
 from onmyoji_daemon.miniapp_catalog.data import DataTransferError
+from onmyoji_daemon.miniapp_catalog.store import CatalogError
 
 
 def catalog(gateway, action, **params):
@@ -64,6 +65,7 @@ def test_private_release_and_external_visibility_are_independent(gateway):
     assert published["private_path"] == "/apps/relatorio"
     assert published["external_url"] is None
     assert "root_path" not in catalog(service, "list")["apps"][0]
+    assert service.diagnose()["catalog"] == {"total": 1, "published": 1, "drafts": 0}
 
     ticket = catalog(service, "open", slug="relatorio")["path"]
     status, headers, html = request(service, "GET", ticket)
@@ -96,16 +98,37 @@ def test_private_release_and_external_visibility_are_independent(gateway):
 
     (output / "index.html").write_text("<h1>Segunda versão</h1>", encoding="utf-8")
     assert "Versão inicial" in request(service, "GET", ticket)[2].decode()
-    catalog(service, "publish", slug="relatorio", confirm=True)
+    second = catalog(service, "publish", slug="relatorio", confirm=True, root_path=str(source), expected_revision=published["revision"])
     assert request(service, "GET", ticket)[0] == 404
     current = catalog(service, "open", slug="relatorio")["path"]
     assert "Segunda versão" in request(service, "GET", current)[2].decode()
     (output / "index.html").write_text("<h1>Versão inicial</h1>", encoding="utf-8")
-    catalog(service, "publish", slug="relatorio", confirm=True)
+    catalog(service, "publish", slug="relatorio", confirm=True, root_path=str(source), expected_revision=second["revision"])
     assert request(service, "GET", ticket)[0] == 404
     assert request(service, "GET", current)[0] == 404
     restored = catalog(service, "open", slug="relatorio")["path"]
     assert "Versão inicial" in request(service, "GET", restored)[2].decode()
+
+
+def test_backend_publication_refuses_configured_image_when_docker_is_unavailable(gateway):
+    service, workspace = gateway
+    source = workspace / "backend"
+    source.mkdir()
+    (source / "server.py").write_text("# Código do backend\n", encoding="utf-8")
+    config = service.state_dir / "backend-images.toml"
+    docker = json.dumps(str(service.root / "docker-inexistente.exe"))
+    digest = "sha256:" + "a" * 64
+    config.write_text(f'docker_executable = {docker}\n[images]\npython = "{digest}"\n', encoding="utf-8")
+
+    preflight = catalog(service, "check-backend", image="python")
+    assert preflight["approved_images"] == ["python"]
+    assert not preflight["docker_ready"] and not preflight["image_ready"]
+    catalog(service, "create", slug="backend", title="Backend", kind="backend", image="python",
+            command=["python3", "server.py"], root_path=str(source), confirm=True)
+    with pytest.raises(CatalogError, match="Instale o cliente Docker") as error:
+        catalog(service, "publish", slug="backend", confirm=True)
+    assert error.value.code == "backend_unavailable"
+    assert catalog(service, "inspect", slug="backend")["state"] == "draft"
 
 
 def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gateway, monkeypatch):
@@ -118,7 +141,8 @@ def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gatewa
     monkeypatch.setattr(service.catalog.store, "authorize_image", lambda alias: image_id)
     catalog(service, "create", slug="form", title="Form", kind="backend", image="python",
             command=["python3", "server.py"], root_path=str(source), confirm=True)
-    catalog(service, "publish", slug="form", confirm=True)
+    published = catalog(service, "publish", slug="form", confirm=True)
+    assert published["backend_status"] == {"state": "awaiting_request"}
     ticket = catalog(service, "open", slug="form")["path"]
     captured = []
 
@@ -142,6 +166,7 @@ def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gatewa
         "X-Onmyoji-Token": "private", "Origin": "null", "Content-Type": "application/json",
     })
     assert status == 303
+    assert catalog(service, "inspect", slug="form")["backend_status"] == {"state": "responding", "http_status": 303}
     assert headers["Location"] == ticket + "saved?success=yes"
     assert "Set-Cookie" not in headers
     assert "Access-Control-Allow-Credentials" not in headers
@@ -175,7 +200,7 @@ def test_code_publication_and_sqlite_restore_have_separate_contracts(gateway, mo
         connection.execute("INSERT INTO messages VALUES ('first')")
 
     target = workspace / "edit"
-    catalog(service, "copy-source", slug="form", target_path=str(target), confirm=True)
+    sources = catalog(service, "copy-source", slug="form", target_path=str(target), confirm=True)
     assert not (target / "data").exists()
     copy = catalog(service, "copy-data", slug="form", target_path=str(target / "data"), confirm=True)
     with closing(sqlite3.connect(target / "data/app.sqlite3")) as connection, connection:
@@ -184,7 +209,7 @@ def test_code_publication_and_sqlite_restore_have_separate_contracts(gateway, mo
         connection.execute("INSERT INTO messages VALUES ('live')")
 
     (target / "app/server.py").write_text("# Código editado\n", encoding="utf-8")
-    catalog(service, "publish", slug="form", root_path=str(target), confirm=True)
+    catalog(service, "publish", slug="form", root_path=str(target), expected_revision=sources["revision"], confirm=True)
     assert (data_path.parent / "app/server.py").read_text(encoding="utf-8") == "# Código editado\n"
     with closing(sqlite3.connect(db_path)) as connection:
         assert connection.execute("SELECT text FROM messages").fetchall() == [("first",), ("live",)]
