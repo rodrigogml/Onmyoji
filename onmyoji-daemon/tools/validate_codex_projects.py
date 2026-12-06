@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import time
+from uuid import uuid4
 
 from validate_codex_delegation import ROOT, LoopbackProvider, _message, _texts
 
@@ -140,6 +141,25 @@ trust_level = "trusted"
         _wait_workers(gateway)
         history = gateway.store.web_history(owner, conversation)["messages"]
         assert sum(row["role"] == "assistant" for row in history) == 2, "Respostas da meta ausentes no histórico Web"
+        return owner, conversation, thread
+
+    def _resume_after_restart_and_fork(self, owner, conversation, thread):
+        self.phase = "resume"
+        gateway, client = self.gateway, self.client
+        client.stop()
+        client.start()
+        gateway.store.web_submit(owner, conversation, str(uuid4()), "Retomar conversa após reiniciar o Codex")
+        gateway._wake_worker("web:" + conversation)
+        _wait_workers(gateway)
+        assert gateway.store.web._thread("web:" + conversation) == thread, "O reinício perdeu a thread Web"
+        history = gateway.store.web_history(owner, conversation)["messages"]
+        answers = [row for row in history if row["role"] == "assistant"]
+        assert len(answers) == 3, "A retomada após o reinício perdeu uma resposta"
+        _, source, turn = gateway.store.web.fork_source(owner, conversation, answers[-1]["id"])
+        result = client.request("thread/fork", {"threadId": source, "lastTurnId": turn, "excludeTurns": True, "cwd": str(self.new)})
+        gateway._check_web_thread_workspace(result, self.new)
+        child = gateway.store.web.create_fork(owner, conversation, answers[-1]["id"], result["thread"]["id"])
+        assert child["project_id"] == gateway.store.web_history(owner, conversation)["conversation"]["project_id"], "A ramificação perdeu o projeto"
 
     def _sandbox(self, writable):
         self.phase = "sandbox"
@@ -176,7 +196,7 @@ trust_level = "trusted"
             assert configuration["model_reasoning_effort"] == "low", "Configuração local confiável ausente"
             catalogue = self.client.request("skills/list", {"cwds": [str(self.new)], "forceReload": True})["data"]
             assert any(item["name"] == "project-workspace-probe" for data in catalogue for item in data["skills"]), "Skill local ausente"
-            self._goal_change()
+            self._resume_after_restart_and_fork(*self._goal_change())
             self._sandbox(False)
             self._sandbox(True)
         finally:
