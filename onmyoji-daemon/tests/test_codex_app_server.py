@@ -108,6 +108,39 @@ def test_handshake_and_rpc_correlate_without_restarting_process(connected):
     assert [m["method"] for m in process.messages].count("initialize") == 1
 
 
+@pytest.mark.parametrize("unsupported_code", [None, -32600, -32601])
+def test_registers_only_managed_skills_before_serving_projects(monkeypatch, tmp_path, unsupported_code):
+    from onmyoji_daemon.shikigami_skills import ShikigamiSkillMaterializer
+
+    canonical = tmp_path / "shikigami-skills" / "shared"
+    canonical.mkdir(parents=True)
+    (canonical / "SKILL.md").write_text("Fixture da skill.", encoding="utf-8")
+    configuration = tmp_path / "configs" / "shikigami" / "skills.toml"
+    configuration.parent.mkdir(parents=True)
+    configuration.write_text('schema_version=1\n[skills.shared]\nenabled=true\nmode="managed_copy"\n', encoding="utf-8")
+    materializer = ShikigamiSkillMaterializer(tmp_path)
+    materializer.synchronize(tmp_path)
+    (materializer.target(tmp_path, "private")).mkdir()
+    process = Process()
+    if unsupported_code is not None:
+        def reject_registration(message):
+            if message["method"] == "skills/extraRoots/set":
+                process.stdout.emit({"id": message["id"], "error": {"code": unsupported_code, "message": "Unknown method"}})
+                return True
+            return False
+
+        process.on_write = reject_registration
+    client = configure(monkeypatch, tmp_path, [process])
+    try:
+        client.request("thread/start", {"cwd": str(tmp_path / "project")})
+        assert [message["method"] for message in process.messages] == [
+            "initialize", "initialized", "skills/extraRoots/set", "thread/start",
+        ]
+        assert process.messages[2]["params"] == {"extraRoots": [str(materializer.target(tmp_path, "shared"))]}
+    finally:
+        client.stop()
+
+
 def test_retired_client_does_not_restart_through_an_existing_reference(tmp_path):
     client = CodexAppServer(SimpleNamespace(root=tmp_path))
     assert client.retire_if_idle()

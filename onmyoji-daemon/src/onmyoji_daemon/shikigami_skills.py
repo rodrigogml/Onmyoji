@@ -96,7 +96,7 @@ class ShikigamiSkillMaterializer:
         target = ShikigamiSkillMaterializer.target(workspace, identifier)
         if any(path.is_symlink() for path in (workspace / ".agents", workspace / ".agents" / "skills", target)):
             raise ShikigamiSkillMaterializationError("A projeção de skills não pode atravessar links simbólicos no workspace.")
-        if target.absolute() != (workspace / ".agents" / "skills" / identifier).absolute():
+        if target.resolve() != target:
             raise ShikigamiSkillMaterializationError("O destino da skill está fora do local reservado do workspace.")
         return target
 
@@ -172,6 +172,30 @@ class ShikigamiSkillMaterializer:
         try:
             with skill_editor_lock(self.root):
                 return self._synchronize(workspace)
+        except (OSError, SkillEditorError) as error:
+            raise ShikigamiSkillMaterializationError(str(error)) from error
+
+    def registered_roots(self, workspace: Path) -> list[str]:
+        """Enumera apenas cópias habilitadas e íntegras para publicação no App Server."""
+        if not self.runtime_state_path.is_file():
+            return []
+        workspace = workspace.resolve()
+        try:
+            with skill_editor_lock(self.root):
+                configuration = self._configuration()
+                manifest = self._runtime_state()["workspaces"].get(str(workspace), {})
+                if not isinstance(manifest, dict) or not isinstance(manifest.get("skills", {}), dict):
+                    raise ShikigamiSkillMaterializationError("O manifesto de runtime da workspace está inválido.")
+                roots = []
+                for identifier, record in manifest.get("skills", {}).items():
+                    if configuration.get(identifier, {}).get("enabled") is not True:
+                        continue
+                    target = self._safe_target(workspace, identifier)
+                    if not isinstance(record, dict) or record.get("target") != str(target):
+                        raise ShikigamiSkillMaterializationError("O manifesto de runtime aponta a skill para outro destino.")
+                    if self._target_matches(target, record.get("content_sha256")):
+                        roots.append(str(target))
+                return roots
         except (OSError, SkillEditorError) as error:
             raise ShikigamiSkillMaterializationError(str(error)) from error
 

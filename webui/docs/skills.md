@@ -2,6 +2,8 @@
 
 Em **Configurações › Skills**, use o switch à direita do título de cada cartão para publicar a skill no workspace. A preferência é salva automaticamente no catálogo local. A cópia será criada, atualizada ou removida no próximo lançamento gerenciado ou quando o Gateway sincronizar a instância.
 
+O App Server atual também oferece as cópias gerenciadas do Shikigami nas conversas com pasta de projeto própria. O catálogo inclui as skills locais do projeto e respeita as regras de habilitação do Codex. Versões sem suporte a raízes adicionais continuam a descobrir as skills locais no diretório de cada conversa.
+
 **Nova skill** cria a pasta `shikigami-skills/<id>/` com um `SKILL.md` e registra a skill no catálogo local com a publicação desligada. Escolha um ID permanente em kebab-case, como `minha-skill`. Use até 64 caracteres, com letras minúsculas, números e hífens entre os grupos. O nome é obrigatório e a descrição é opcional. Depois de criar, use **Arquivos** para escrever a definição.
 
 Cada cartão mostra a **Fonte**, o **Nome** e a **Descrição**. Use **Editar metadados** para alterar o cabeçalho YAML de `SKILL.md` e conferir o resultado antes de salvar. **Arquivos** abre a fonte registrada em `shikigami-skills/<source>`.

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .codex_execution import CodexExecutionError, CodexLaunch
+from .shikigami_skills import ShikigamiSkillMaterializationError, ShikigamiSkillMaterializer
 
 
 def _safe_detail(value: object) -> str:
@@ -242,12 +243,13 @@ class CodexAppServer:
             self._launch_workers(runtime)
             self._request_runtime(runtime, "initialize", {"clientInfo": {"name": "onmyoji_execution_gateway", "title": "Onmyoji Execution Gateway", "version": "1.0"}, "capabilities": {"experimentalApi": True}}, 45)
             self._send_runtime(runtime, {"method": "initialized", "params": {}}, 45)
+            self._register_shikigami_skills(runtime, workspace)
             with self._lifecycle:
                 if runtime.closed.is_set() or self._runtime is not runtime:
                     raise runtime.error or CodexProtocolError("Codex App Server encerrou durante initialize")
                 self.state = "initialized"
                 runtime.ready.set()
-        except (CodexExecutionError, OSError, CodexProtocolError) as error:
+        except (CodexExecutionError, OSError, CodexProtocolError, ShikigamiSkillMaterializationError) as error:
             failure = error if isinstance(error, CodexProtocolError) else CodexProtocolError(str(error), kind="not_sent")
             self._start_error = failure
             if runtime:
@@ -260,6 +262,17 @@ class CodexAppServer:
                 if self._starting is waiter:
                     self._starting = None
                 waiter.set()
+
+    def _register_shikigami_skills(self, runtime: _Runtime, workspace: Path) -> None:
+        """Habilita no processo as skills da instância para qualquer diretório de projeto."""
+        roots = ShikigamiSkillMaterializer(self.settings.root).registered_roots(workspace)
+        if roots:
+            try:
+                self._request_runtime(runtime, "skills/extraRoots/set", {"extraRoots": roots}, 6)
+            except CodexProtocolError as error:
+                # Runtimes antigos recusam o método antes de interpretar suas raízes.
+                if error.rpc_code not in {-32600, -32601}:
+                    raise
 
     def _launch_workers(self, runtime: _Runtime) -> None:
         threading.Thread(target=self._writer, args=(runtime,), daemon=True).start()

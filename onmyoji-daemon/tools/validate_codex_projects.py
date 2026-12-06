@@ -16,17 +16,28 @@ from validate_codex_delegation import ROOT, LoopbackProvider, _message, _texts
 
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
 from onmyoji_daemon.codex_app_server import CodexAppServer
+from onmyoji_daemon.shikigami_skills import ShikigamiSkillMaterializer
 from onmyoji_daemon.telegram import Gateway, Settings
+from onmyoji_daemon.web_conversations.skills import web_skill_catalog
 
 
-def _sandbox_command(old: Path) -> dict:
+def _sandbox_command(old: Path, additional: Path) -> dict:
     if os.name == "nt":
         previous = str(old / "protected.txt").replace("'", "''")
+        extra = str(additional / "write.txt").replace("'", "''")
         return {"cmd": "Get-Content -LiteralPath read.txt; Set-Content -LiteralPath write.txt GENERATED; "
+                       f"Set-Content -LiteralPath '{extra}' GENERATED; "
                        f"Set-Content -LiteralPath '{previous}' CHANGED", "shell": "powershell.exe", "login": False}
     previous = shlex.quote(str(old / "protected.txt"))
-    return {"cmd": f"cat read.txt; printf GENERATED > write.txt; printf CHANGED > {previous}",
+    extra = shlex.quote(str(additional / "write.txt"))
+    return {"cmd": f"cat read.txt; printf GENERATED > write.txt; printf GENERATED > {extra}; printf CHANGED > {previous}",
             "shell": "/bin/sh", "login": False}
+
+
+def _skill(directory: Path, name: str, body: str) -> None:
+    target = directory / name
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Skill do teste.\n---\n{body}\n", encoding="utf-8")
 
 
 def _wait_workers(gateway: Gateway) -> None:
@@ -39,19 +50,29 @@ class ProjectProbe:
     def __init__(self, executable: str, output: Path):
         self.executable, self.output = executable, output
         self.old, self.new = output / "antes", output / "depois"
+        self.additional = output / "raiz-adicional"
         self.state, self.workspace = output / "codex-state", output / "workspace"
         self.service = output / "configs" / "daemon" / "services" / "telegram"
         self.phase = "goal"
         self.arrived = [threading.Event(), threading.Event()]
         self.release = [threading.Event(), threading.Event()]
-        self.provider = LoopbackProvider(before_response=self._hold_goal, select_output=self._sandbox_output)
+        self.parallel_arrived = {name: threading.Event() for name in ("BEFORE", "AFTER")}
+        self.parallel_release = threading.Event()
+        self.provider = LoopbackProvider(before_response=self._hold_response, select_output=self._sandbox_output)
         self.gateway = None
         self.client = None
 
-    def _hold_goal(self, _body, number):
+    def _hold_response(self, body, number):
         if self.phase == "goal" and number in (1, 2):
             self.arrived[number - 1].set()
             self.release[number - 1].wait(25)
+        if self.phase == "parallel":
+            prompt = _texts(body)
+            for marker, event in self.parallel_arrived.items():
+                if f"PARALLEL_PROJECT_{marker}" in prompt:
+                    event.set()
+                    self.parallel_release.wait(25)
+                    break
 
     def _sandbox_output(self, body, number):
         if self.phase == "goal" or "PROJECT_SANDBOX_PROBE" not in _texts(body):
@@ -61,17 +82,24 @@ class ProjectProbe:
         if not any(tool.get("name") == "exec_command" for tool in body.get("tools", [])):
             return None
         return [{"type": "function_call", "id": f"fc_probe_{number}", "call_id": f"probe_{number}",
-                 "name": "exec_command", "arguments": json.dumps(_sandbox_command(self.old))}]
+                 "name": "exec_command", "arguments": json.dumps(_sandbox_command(self.old, self.additional))}]
 
     def _start(self):
-        for directory in (self.old, self.new, self.state, self.workspace, self.service):
+        for directory in (self.old, self.new, self.additional, self.state, self.workspace, self.service):
             directory.mkdir(parents=True)
         for folder, marker in ((self.old, "PROBE_PROJECT_BEFORE"), (self.new, "PROBE_PROJECT_AFTER")):
             subprocess.run(["git", "init", "--quiet", str(folder)], check=True, capture_output=True)
             (folder / "AGENTS.md").write_text(marker + "\n", encoding="utf-8")
-        skill = self.new / ".agents" / "skills" / "project-workspace-probe"
-        skill.mkdir(parents=True)
-        (skill / "SKILL.md").write_text("---\nname: project-workspace-probe\ndescription: Skill local do teste.\n---\nTeste.\n", encoding="utf-8")
+        _skill(self.new / ".agents" / "skills", "project-workspace-probe", "PROBE_REPO_SKILL_BODY")
+        _skill(self.workspace / ".agents" / "skills", "default-workspace-only", "PROBE_UNMANAGED_SKILL_BODY")
+        _skill(self.output / "shikigami-skills", "instance-workspace-probe", "PROBE_INSTANCE_SKILL_BODY")
+        skill_config = self.output / "configs" / "shikigami" / "skills.toml"
+        skill_config.parent.mkdir()
+        skill_config.write_text(
+            'schema_version=1\n[skills.instance-workspace-probe]\nenabled=true\nmode="managed_copy"\n',
+            encoding="utf-8",
+        )
+        ShikigamiSkillMaterializer(self.output).synchronize(self.workspace)
         (self.new / ".codex").mkdir()
         (self.new / ".codex/config.toml").write_text('model_reasoning_effort="low"\n', encoding="utf-8")
         (self.new / "read.txt").write_text("PROJECT_READ_CONFIRMED", encoding="utf-8")
@@ -96,10 +124,12 @@ memories = false
 trust_level = "trusted"
 ''', encoding="utf-8")
         (self.output / "configs/onmyoji-system.toml").write_text(
-            '[codex]\nexecutable=' + json.dumps(self.executable) + '\nmodel="probe"\nsandbox_mode="read-only"\nproject_directory='
-            + json.dumps(str(self.workspace)) + "\n", encoding="utf-8")
+            '[codex]\nexecutable=' + json.dumps(self.executable) + '\nmodel="probe"\nsandbox_mode="workspace-write"\nproject_directory='
+            + json.dumps(str(self.workspace)) + "\nadditional_writable_directories=" + json.dumps([str(self.additional)]) + "\n",
+            encoding="utf-8")
         (self.output / "configs/daemon/daemon.toml").write_text("[app_server]\nenabled=true\n", encoding="utf-8")
-        (self.service / "config.toml").write_text("schema_version=1\n[agent]\nturn_timeout_seconds=30\n", encoding="utf-8")
+        (self.service / "config.toml").write_text(
+            "schema_version=1\n[agent]\nturn_timeout_seconds=40\nmax_parallel_conversations=2\n", encoding="utf-8")
         NotificationConfiguration(self.output).configure({"telegram_receiver_enabled": False})
         self.gateway = Gateway(Settings.load(self.output, self.service))
         env = {key: value for key, value in os.environ.items() if not key.startswith(("OPENAI_", "CODEX_ACCESS_TOKEN", "CODEX_API_KEY"))}
@@ -163,9 +193,8 @@ trust_level = "trusted"
 
     def _sandbox(self, writable):
         self.phase = "sandbox"
-        policy = {"type": "workspaceWrite" if writable else "readOnly", "networkAccess": False}
-        if writable:
-            policy["writableRoots"] = [str(self.new)]
+        policy = (self.gateway._app_sandbox_policy(self.new) if writable
+                  else {"type": "readOnly", "networkAccess": False})
         before = len(self.provider.requests)
         thread = self.client.request("thread/start", {"cwd": str(self.new), "sandbox": "workspace-write" if writable else "read-only"})["thread"]["id"]
         event = threading.Event()
@@ -187,7 +216,38 @@ trust_level = "trusted"
                   if item.get("type") == "function_call_output"]
         assert any("PROJECT_READ_CONFIRMED" in str(item) for item in output), "Leitura na pasta do projeto falhou"
         assert (self.new / "write.txt").exists() is writable, "A política de escrita do projeto não foi respeitada"
+        assert (self.additional / "write.txt").exists() is writable, "A raiz adicional não respeitou a política de escrita"
         assert (self.old / "protected.txt").read_text(encoding="utf-8") == "UNCHANGED", "A pasta anterior permaneceu gravável"
+
+    def _parallel_projects(self, owner):
+        self.phase = "parallel"
+        gateway = self.gateway
+        conversations = []
+        for marker, directory in (("BEFORE", self.old), ("AFTER", self.new)):
+            project = gateway.store.projects.create(owner, f"Projeto {marker}", workspace=str(directory))
+            conversation = gateway.store.web_create(owner, project_id=project["id"])["id"]
+            conversations.append(conversation)
+            text = f"PARALLEL_PROJECT_{marker}"
+            if marker == "AFTER":
+                text += " $instance-workspace-probe $project-workspace-probe"
+            selection = web_skill_catalog(gateway).prepare(text, None, workspace=directory)
+            gateway.store.web_submit(owner, conversation, str(uuid4()), text, resolve_skills=selection)
+            gateway._wake_worker("web:" + conversation)
+        try:
+            deadline = time.monotonic() + 15
+            assert all(event.wait(max(0, deadline - time.monotonic())) for event in self.parallel_arrived.values()), "Dois projetos não executaram em paralelo"
+            for marker, other in (("BEFORE", "AFTER"), ("AFTER", "BEFORE")):
+                body = next(body for body in self.provider.requests if f"PARALLEL_PROJECT_{marker}" in _texts(body))
+                request = json.dumps(body)
+                assert f"PROBE_PROJECT_{marker}" in request and f"PROBE_PROJECT_{other}" not in request, "Contexto trocado entre projetos"
+                if marker == "AFTER":
+                    assert "PROBE_INSTANCE_SKILL_BODY" in request and "PROBE_REPO_SKILL_BODY" in request, "As skills escolhidas não chegaram ao turno"
+        finally:
+            self.parallel_release.set()
+        _wait_workers(gateway)
+        for conversation in conversations:
+            history = gateway.store.web_history(owner, conversation)["messages"]
+            assert any(row["role"] == "assistant" for row in history), "Turno paralelo sem resposta no histórico"
 
     def run(self) -> None:
         try:
@@ -195,8 +255,12 @@ trust_level = "trusted"
             configuration = self.client.request("config/read", {"cwd": str(self.new)})["config"]
             assert configuration["model_reasoning_effort"] == "low", "Configuração local confiável ausente"
             catalogue = self.client.request("skills/list", {"cwds": [str(self.new)], "forceReload": True})["data"]
-            assert any(item["name"] == "project-workspace-probe" for data in catalogue for item in data["skills"]), "Skill local ausente"
-            self._resume_after_restart_and_fork(*self._goal_change())
+            names = {item["name"] for data in catalogue for item in data["skills"]}
+            assert {"project-workspace-probe", "instance-workspace-probe"} <= names, "Skill local ou gerenciada ausente"
+            assert "default-workspace-only" not in names, "A lista importou uma skill de outro workspace"
+            owner, conversation, thread = self._goal_change()
+            self._resume_after_restart_and_fork(owner, conversation, thread)
+            self._parallel_projects(owner)
             self._sandbox(False)
             self._sandbox(True)
         finally:
@@ -228,7 +292,7 @@ def main() -> None:
         parser.error("Use um diretório novo ou vazio em tmp/ do repositório.")
     output.mkdir(parents=True, exist_ok=True)
     ProjectProbe(executable, output).run()
-    print("Diretório, configuração local, skills, histórico, meta e sandbox validados.")
+    print("Diretórios, configuração, skills, histórico, meta, concorrência e sandbox validados.")
 
 
 if __name__ == "__main__":
