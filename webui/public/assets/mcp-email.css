@@ -82,6 +82,5 @@
 
     .mcp-email-catalog .catalog-row-actions {
         flex-wrap: wrap;
-        justify-content: flex-end;
     }
 }

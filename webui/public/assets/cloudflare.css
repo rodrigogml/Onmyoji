@@ -122,37 +122,6 @@
     display: contents;
 }
 
-.cloudflare-tunnel-switch[aria-checked="false"]:enabled {
-    color: var(--red);
-}
-
-.cloudflare-tunnel-switch[aria-checked="true"]:enabled {
-    color: var(--mint);
-}
-
-.cloudflare-tunnel-switch-track {
-    display: flex;
-    align-items: center;
-    inline-size: 1.35rem;
-    block-size: 0.85rem;
-    padding-inline: 0.12rem;
-    border: 1px solid currentColor;
-    border-radius: 1rem;
-    background: var(--field);
-}
-
-.cloudflare-tunnel-switch-track::after {
-    inline-size: 0.5rem;
-    block-size: 0.5rem;
-    border-radius: 50%;
-    background: currentColor;
-    content: '';
-}
-
-.cloudflare-tunnel-switch[aria-checked="true"] .cloudflare-tunnel-switch-track {
-    justify-content: flex-end;
-}
-
 .cloudflare-tunnel-health {
     color: var(--muted);
     font-size: 0.825rem;

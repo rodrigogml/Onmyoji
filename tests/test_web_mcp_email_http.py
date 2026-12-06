@@ -78,7 +78,11 @@ def test_email_catalog_persists_changes_from_admin_forms(tmp_path: Path) -> None
             status, result = submit("create", initial_revision, **profile)
             assert status == 200 and result["fragments"] == ["portal-view"]
             assert '<tr id="mcp-email-account-suporte">' in result["markup"]
-            assert "POP3" in result["markup"] and "Desabilitada" in result["markup"]
+            assert "POP3" in result["markup"] and "Inativa" in result["markup"]
+            assert 'id="mcp-email-active-suporte" type="submit" role="switch"' in result["markup"]
+            assert 'aria-checked="false" aria-label="Ativação da conta suporte"' in result["markup"]
+            assert 'title="Ativar conta"' in result["markup"]
+            assert 'class="activation-switch-icon" aria-hidden="true"' in result["markup"]
             account = tomllib.loads(configuration.read_text(encoding="utf-8"))["accounts"]["suporte"]
             assert account["incoming"]["port"] == 995 and "smtp" not in account
             assert "campo ignorado" not in configuration.read_text(encoding="utf-8")

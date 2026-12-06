@@ -109,12 +109,39 @@
     border-end-end-radius: 0.45rem;
 }
 
-.catalog-table-frame > .catalog-table tr > :not(:first-child) {
+.catalog-table-frame > .catalog-table tr > :not(:first-child, :last-child) {
     text-align: center;
 }
 
-.catalog-table-frame .catalog-row-actions {
-    justify-content: center;
+.activation-switch-icon {
+    display: flex;
+    align-items: center;
+    inline-size: 1.35rem;
+    block-size: 0.85rem;
+    padding-inline: 0.12rem;
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    background: var(--field);
+}
+
+.activation-switch-icon::after {
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: currentColor;
+    content: '';
+}
+
+.activation-switch[aria-checked="false"]:enabled > .activation-switch-icon {
+    color: var(--red);
+}
+
+.activation-switch[aria-checked="true"] > .activation-switch-icon {
+    justify-content: flex-end;
+}
+
+.activation-switch[aria-checked="true"]:enabled > .activation-switch-icon {
+    color: var(--mint);
 }
 
 .data-table caption {

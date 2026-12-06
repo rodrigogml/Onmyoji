@@ -898,7 +898,6 @@ PORTAL_CHECK = r"""
             const actionStyle = getComputedStyle(actionsCell);
             const actionPadding = parseFloat(actionStyle.paddingLeft) + parseFloat(actionStyle.paddingRight);
             const closeEnough = (left, right) => Math.abs(left - right) < 2;
-            const center = box => (box.left + box.right) / 2;
             return {
                 framed: tableInsets.every(inset => inset >= 0.25 * rem - 0.5 && inset <= 0.5 * rem + 0.5)
                     && document.documentElement.scrollWidth <= innerWidth,
@@ -909,8 +908,8 @@ PORTAL_CHECK = r"""
                 identifier: identifierCell.matches('th[scope=row]') && identifierCell.textContent.trim() === ${JSON.stringify(identifier)}
                     && [identifierHeading, identifierCell].every(cell => ['left', 'start'].includes(getComputedStyle(cell).textAlign))
                     && (innerWidth < 900 || identifierCell.getBoundingClientRect().width > actionsBox.width),
-                actions: actionsHeading.textContent.trim() === 'Ações' && getComputedStyle(actionsHeading).textAlign === 'center'
-                    && closeEnough(center(headingBox), (first.left + last.right) / 2)
+                actions: actionsHeading.textContent.trim() === 'Ações' && ['end', 'right'].includes(getComputedStyle(actionsHeading).textAlign)
+                    && closeEnough(headingBox.right - parseFloat(getComputedStyle(actionsHeading).paddingRight), last.right)
                     && closeEnough(actionsBox.width, last.right - first.left + actionPadding),
                 controls: buttons.length === 3 && edit.hasAttribute('data-cloudflare-open-dialog')
                     && test.matches('button[type=submit][data-portal-busy-button]') && !!test.querySelector('svg path[d^="M9 3h6"]')
@@ -1806,12 +1805,12 @@ PORTAL_CHECK = r"""
         return !row.cells[1].querySelector('button') && buttons.length === controls.length
             && buttons.every((button, index) => button.matches(controls[index])
                 && button.getAttribute('aria-label').includes('painel.hospedagem.exemplo.test'))
-            && buttons[2].classList.contains('catalog-icon-button') && !buttons[2].textContent.trim()
-            && row.querySelector('${activeSwitch} .cloudflare-tunnel-switch-track');
+            && buttons[2].classList.contains('catalog-icon-button')
+            && row.querySelector('${activeSwitch} .activation-switch-icon');
     })()`)) {
-        throw new Error('Status deve mostrar só a saúde. O switch deve estar entre Testar e Excluir, sem texto.');
+        throw new Error('Status deve mostrar só a saúde. O switch deve estar entre Testar e Excluir.');
     }
-    const inactiveSwitchColor = await evaluate(`getComputedStyle(document.querySelector('${activeSwitch}')).color`);
+    const inactiveSwitchColor = await evaluate(`getComputedStyle(document.querySelector('${activeSwitch} .activation-switch-icon')).color`);
     await openRegisteredTunnelDialog(editTunnel, editTunnelDialog);
     if (!await evaluate(`(() => {
         const form = document.querySelector('${editTunnelForm}');
@@ -1847,7 +1846,7 @@ PORTAL_CHECK = r"""
         && document.querySelector('${tunnelHealth}').textContent.includes('Conectado')`,
         'Confirmar a ativação não mudou o switch e a saúde operacional.');
     await waitFor(hasNotification('success', 'Túnel marcado como ativo.'), 'A ativação do túnel não foi confirmada.');
-    if (await evaluate(`getComputedStyle(document.querySelector('${activeSwitch}')).color`) === inactiveSwitchColor) {
+    if (await evaluate(`getComputedStyle(document.querySelector('${activeSwitch} .activation-switch-icon')).color`) === inactiveSwitchColor) {
         throw new Error('O ícone de ativação conservou a cor do estado inativo.');
     }
 

@@ -111,7 +111,7 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
     $name = $account['name'] ?? '';
     $creating = $name === '';
     $dialog($creating ? 'mcp-email-add' : 'mcp-email-edit-' . $name, $creating ? 'Adicionar conta' : 'Editar conta · ' . $name,
-        $creating ? 'Salvar desabilitada' : 'Salvar alterações', static function () use ($account, $creating, $name, $fields, $input, $connection, $escape): void {
+        $creating ? 'Salvar como inativa' : 'Salvar alterações', static function () use ($account, $creating, $name, $fields, $input, $connection, $escape): void {
         $fields($creating ? 'create' : 'edit', $name);
         if ($creating) {
             $input('name', 'Nome interno', '', 100, true, 'Ex. suporte');
@@ -167,22 +167,27 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
         $renderCatalogTable('mcp-email-accounts-title', 'Conta', $rows, static function (array $row) use ($fields, $button, $mcpEmailUrl, $escape): void {
             $account = $row['account'];
             $name = $account['name'];
+            $active = $account['enabled'];
+            $toggleLabel = $active ? 'Inativar conta' : 'Ativar conta';
             $button('edit', 'Editar', $name, ['dialog' => 'mcp-email-edit-' . $name]); ?>
             <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form>
                 <?php $fields('test', $name); $button('test', 'Testar conexão', $name); ?>
             </form>
-            <?php $button('delete', 'Remover', $name, ['dialog' => 'mcp-email-remove-' . $name]); ?>
             <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form>
-                <?php $fields($account['enabled'] ? 'disable' : 'enable', $name); ?>
-                <button class="primary-button secondary-button" type="submit" data-portal-busy-button="keep-label"
-                        aria-label="<?= $escape(($account['enabled'] ? 'Desabilitar' : 'Habilitar') . ' · ' . $name) ?>">
-                    <span data-portal-busy-label aria-hidden="true"></span><?= $account['enabled'] ? 'Desabilitar' : 'Habilitar' ?>
+                <?php $fields($active ? 'disable' : 'enable', $name); ?>
+                <button class="primary-button secondary-button catalog-icon-button activation-switch"
+                        id="mcp-email-active-<?= $escape($name) ?>" type="submit" role="switch"
+                        aria-checked="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $escape('Ativação da conta ' . $name) ?>"
+                        title="<?= $escape($toggleLabel) ?>" data-portal-busy-button>
+                    <span class="activation-switch-icon" aria-hidden="true"></span>
+                    <span data-portal-busy-label aria-hidden="true"></span>
                 </button>
             </form>
+            <?php $button('delete', 'Remover', $name, ['dialog' => 'mcp-email-remove-' . $name]); ?>
         <?php }, renderStatus: static function (array $row): void {
             $account = $row['account'];
             $missing = ($account['incoming']['vault_missing'] ?? false) || ($account['smtp']['vault_missing'] ?? false);
-            echo $account['enabled'] ? 'Habilitada' : 'Desabilitada';
+            echo $account['enabled'] ? 'Ativa' : 'Inativa';
             if ($missing) : ?><small class="catalog-row-detail">Perfil KeePass indisponível</small><?php endif;
             if ($account['monitoring']) : ?><small class="catalog-row-detail">Checagem automática</small><?php endif;
         });

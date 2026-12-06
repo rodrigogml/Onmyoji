@@ -132,17 +132,17 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
         return {"message": message, "connected": connected}
     if action in {"create", "edit"}:
         current = account_from_form(form, previous or {}, config.vault_profile_names())
-        message = "Conta cadastrada. Use Testar ou Habilitar na lista." if creating else "Conta atualizada."
+        message = "Conta cadastrada. Use Testar conexão ou Ativar conta na lista." if creating else "Conta atualizada."
     elif action == "remove":
         require(form.get("confirm") == "1", "confirmation_required", "Confirme a remoção da conta.")
         current = None
         message = "Conta removida. A entrada KeePass e o histórico de submissões foram preservados."
     else:
         current = {**previous, "enabled": action == "enable"}
-        message = "Conta habilitada." if current["enabled"] else "Conta desabilitada."
+        message = "Conta ativada." if current["enabled"] else "Conta inativada."
         if not current["enabled"] and current.get("monitoring", {}).get("enabled"):
             current["monitoring"] = {**current["monitoring"], "enabled": False}
-            message = "Conta e checagem automática desabilitadas."
+            message = "Conta inativada e checagem automática desabilitada."
     removed_smtp = previous and previous.get("smtp") and not (current and current.get("smtp"))
     disabled_smtp = previous and previous.get("smtp") and previous["enabled"] and current and not current["enabled"]
     if removed_smtp or disabled_smtp:

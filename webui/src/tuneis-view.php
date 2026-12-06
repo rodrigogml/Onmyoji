@@ -213,13 +213,13 @@ $connectorAction = static function (string $action, string $alias, string $label
                     <?php $registeredTunnelAction('set_tunnel_active', $row['alias']); ?>
                     <input type="hidden" name="active" value="<?= $active ? '0' : '1' ?>">
             <?php endif; ?>
-            <button class="primary-button secondary-button catalog-icon-button cloudflare-tunnel-switch" id="cloudflare-tunnel-active-<?= $key ?>"
+            <button class="primary-button secondary-button catalog-icon-button activation-switch" id="cloudflare-tunnel-active-<?= $key ?>"
                     type="<?= $confirmation ? 'button' : 'submit' ?>" role="switch" aria-checked="<?= $active ? 'true' : 'false' ?>"
                     aria-label="Ativação do túnel <?= $escape($row['label']) ?>" title="<?= $active ? 'Desativar túnel' : 'Ativar túnel' ?>"
                     data-portal-pending="<?= $active ? 'Desativando túnel…' : 'Ativando túnel…' ?>"
                     <?php if ($confirmation) : ?>aria-haspopup="dialog" aria-controls="cloudflare-activate-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-activate-tunnel-dialog-<?= $key ?>"<?php endif; ?><?= $row['delete_pending'] ? ' disabled' : $disabled ?>>
-                <span class="cloudflare-tunnel-switch-track" aria-hidden="true"></span>
+                <span class="activation-switch-icon" aria-hidden="true"></span>
                 <span class="tunnel-action-label"><?= $active ? 'Desativar' : 'Ativar' ?></span>
             </button>
             <?php if (!$confirmation) : ?></form><?php endif; ?>

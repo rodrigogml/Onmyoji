@@ -155,9 +155,9 @@ O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do 
 
 A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** começa por **Cofres KeePass**, seguido de **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
 
-Abra **Configurações › MCP: Ferramentas › E-mail** ou **Integrações MCP › Gerenciar contas de e-mail**. A lista mostra as contas da instância, inclusive as cadastradas no configurador. Com **Adicionar conta**, escolha IMAP ou POP3 para recebimento e SMTP para envio e selecione o perfil e a entrada KeePass da senha. A conta nova é salva desabilitada. **Habilitar** testa cada conexão, e **Testar conexão** pode ser usado também em contas desabilitadas. O teste confirma a sessão e a autenticação sem ler mensagens nem enviar e-mail. Alterações de conexão em uma conta habilitada só são salvas se o novo teste passar.
+Abra **Configurações › MCP: Ferramentas › E-mail** ou **Integrações MCP › Gerenciar contas de e-mail**. A lista mostra as contas da instância, inclusive as cadastradas no configurador. Com **Adicionar conta**, escolha IMAP ou POP3 para recebimento e SMTP para envio e selecione o perfil e a entrada KeePass da senha. A conta nova é salva como **Inativa**. **Ativar conta** testa cada conexão, e **Testar conexão** está disponível para contas ativas e inativas. O teste confirma a sessão e a autenticação sem ler mensagens nem enviar e-mail. Alterações de conexão em uma conta ativa só são salvas se o novo teste passar.
 
-Use **Editar** para mudar a identidade, os servidores e portas ou as opções avançadas de IMAP, remetentes e diretórios no workspace. Use **Remover** e confirme para tirar a conta e sua checagem da instância. As configurações de checagem automática e o consentimento OAuth ficam no configurador de terminal. [Plano da tela de e-mail](mcp-email-plan.md)
+Use **Editar** para mudar a identidade, os servidores e portas ou as opções avançadas de IMAP, remetentes e diretórios no workspace. Use o controle **Inativar conta** para interromper o uso da conta e sua checagem automática. Use **Remover** e confirme para tirar a conta da instância. As configurações de checagem automática e o consentimento OAuth ficam no configurador de terminal. [Plano da tela de e-mail](mcp-email-plan.md)
 
 No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas senhas diferentes em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**. A senha real exige pelo menos seis caracteres e quatro dígitos já servem como senha de disfarce. As duas telas aceitam o mesmo par de senhas e têm desbloqueios independentes. Ao sair de uma tela protegida, o acesso àquela tela se encerra. No mesmo painel das senhas, ajuste **Bloquear após (minutos)** para aplicar o tempo de inatividade às duas telas. O padrão é cinco minutos.
 
@@ -212,6 +212,12 @@ Na **Visão geral**, **Sistema** exibe a versão instalada e usa o resultado da 
 
 O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 
+### Controle de ativação
+
+Use **Ativar** e **Inativar** para ações sobre contas. Exiba **Ativa** ou **Inativa** como estado da conta. Para o controle, combine `primary-button secondary-button catalog-icon-button activation-switch` com `role="switch"` e `aria-checked` para representar o estado atual. O nome acessível identifica a ativação do item e permanece estável. O `title` informa a próxima ação.
+
+Use `activation-switch-icon` dentro do botão. O ícone é verde (`--mint`) quando o item está ativo e vermelho (`--red`) quando está inativo. A cor acompanha o estado atual. A moldura, o fundo e qualquer texto usam o estilo do botão secundário nos dois estados. O indicador se move para a direita quando o item está ativo e para a esquerda quando está inativo.
+
 ### Botão em execução
 
 Quando uma ação continuar após o clique, mantenha a aparência primária ou secundária do botão, bloqueie um novo acionamento e mostre o indicador de execução.
@@ -256,7 +262,7 @@ Use `$renderDataTable($headings, $renderRows, caption: $caption)` para uma tabel
 Use **Contas** e **Zonas** do Cloudflare como referência para tabelas de cadastro. O template `$renderCatalogTable($headingId, $identifierTitle, $rows, $renderActions)` recebe o ID do título do painel, o título da primeira coluna, as linhas com `id` e `label` e a função que renderiza as ações de cada linha.
 
 - Use o template de painel com a classe `catalog-panel`. A tabela fica próxima às bordas do painel e seu cabeçalho usa um fundo discreto. Use espaçamento entre os itens e antes do rodapé.
-- O identificador usa a largura disponível, fica alinhado à esquerda e é marcado com `th scope="row"`. A coluna **Ações** ocupa a largura necessária ao conteúdo, com título e botões centralizados.
+- O identificador usa a largura disponível, fica alinhado à esquerda e é marcado com `th scope="row"`. A coluna **Ações** ocupa a largura necessária ao conteúdo. Alinhe seu título e o grupo de botões à direita de cada item. Quando as ferramentas passarem para uma linha própria no celular, mantenha o grupo à direita.
 - Inclua apenas ações que se aplicam ao item. Use `primary-button secondary-button catalog-icon-button` para **Editar** com o lápis e **Testar** com o frasco. Use `primary-button catalog-icon-button danger-button` para **Excluir** com a lixeira. Reserve o check para indicar resultados.
 - Abra a edição em um diálogo modal e peça confirmação em um diálogo antes da exclusão. Inclua `title` e um `aria-label` que identifique a ação e o item em cada botão de ícone. Durante o teste, use o estado de botão em execução.
 - Em **Contas** e **Zonas**, mantenha a lixeira visível e deixe o servidor validar os vínculos ao confirmar a exclusão.
