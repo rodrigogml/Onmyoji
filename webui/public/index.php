@@ -11,7 +11,7 @@ $scriptNonce = bin2hex(random_bytes(16));
 
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
-header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-$scriptNonce'; connect-src 'self'; style-src 'self' 'nonce-$scriptNonce'; img-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-$scriptNonce'; connect-src 'self'; style-src 'self' 'nonce-$scriptNonce'; img-src 'self'; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
