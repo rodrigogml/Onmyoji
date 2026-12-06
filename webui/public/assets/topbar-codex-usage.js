@@ -4,6 +4,17 @@ const pollInterval = 20000;
 const requestTimeout = 28000;
 const shortMinutes = 5 * 60;
 const weekMinutes = 7 * 24 * 60;
+const resetDay = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
+const resetTime = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function windowSummary(window) {
+    const { used_percent: used, resets_at: reset } = window;
+    const usage = Number.isFinite(used) ? usagePercent.format(used / 100) : 'Uso não informado';
+    if (!Number.isInteger(reset)) return usage;
+    const date = new Date(reset * 1000);
+    if (!Number.isFinite(date.getTime())) return usage;
+    return `${usage} - ${resetDay.format(date)} ${resetTime.format(date)}`;
+}
 
 function codexWindows(usage) {
     const buckets = usage.buckets ?? [];
@@ -47,8 +58,7 @@ export function mountTopbarCodexUsage({ isCardLoading, durationLabel }) {
         const rows = windows.map((window) => {
             const name = window.duration_minutes === shortMinutes ? '5 h'
                 : window.duration_minutes === weekMinutes ? 'Semanal' : durationLabel(window);
-            const used = window.used_percent;
-            const text = Number.isFinite(used) ? `${usagePercent.format(used / 100)} usado` : 'Uso não informado';
+            const text = windowSummary(window);
             label.push(`${name} ${text}`);
             const row = document.createElement('div');
             const term = document.createElement('dt');

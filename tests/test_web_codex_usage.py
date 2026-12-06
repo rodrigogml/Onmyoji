@@ -395,6 +395,7 @@ def test_overview_retries_and_displays_zero_resets_on_mobile(tmp_path, monkeypat
 TOPBAR_USAGE_CHECK = r"""
     await command('Emulation.setDeviceMetricsOverride', {width:360, height:740, deviceScaleFactor:1, mobile:false});
     await command('Emulation.setTouchEmulationEnabled', {enabled: true});
+    await command('Emulation.setTimezoneOverride', {timezoneId: 'America/Sao_Paulo'});
     await command('Page.enable');
     await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
         const portalFetch = window.fetch.bind(window);
@@ -426,7 +427,9 @@ TOPBAR_USAGE_CHECK = r"""
 
     const button = "document.querySelector('[data-topbar-codex-usage]')";
     const popup = "document.querySelector('#topbar-codex-usage')";
-    const windowUsage = (kind, duration_minutes, used_percent) => ({kind, duration_minutes, used_percent, resets_at: null});
+    const windowUsage = (kind, duration_minutes, used_percent, resets_at = null) => (
+        {kind, duration_minutes, used_percent, resets_at}
+    );
     const summary = (...windows) => ({status: 'available', buckets: [
         {name: 'Outro produto', windows: [windowUsage('primary', 300, 90)]},
         {name: 'Codex', windows},
@@ -457,9 +460,13 @@ TOPBAR_USAGE_CHECK = r"""
     })()`;
 
     await waitFor(`${button} && window.topbarUsageReads?.length === 1`, 'A top bar deve consultar o consumo resumido já na área de conversas.');
-    await reply(0, summary(windowUsage('secondary', 10080, 73), windowUsage('primary', 300, 17)));
+    await reply(0, summary(
+        windowUsage('secondary', 10080, 73, Date.parse('2027-01-03T03:05:00Z') / 1000),
+        windowUsage('primary', 300, 17, Date.parse('2026-12-31T19:08:00Z') / 1000),
+    ));
     const dualDrawing = drawing({left: 17, right: 73});
-    const dualDescription = description('5 h', '17%', 'Semanal', '73%');
+    const dualLabels = ['5 h 17% - 31/12 16:08', 'Semanal 73% - 03/01 00:05'];
+    const dualDescription = description(...dualLabels);
     await waitFor(`(${dualDrawing}) && (${dualDescription})`, 'As janelas de 5 h e semanal devem ocupar as metades corretas, independentemente da ordem dos dados.');
     const point = await evaluate(`(() => {
         const button = ${button};
@@ -474,7 +481,7 @@ TOPBAR_USAGE_CHECK = r"""
     if (!point) throw Error('O botão do Codex deve ser acessível à esquerda do indicador de atualização.');
     await command('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]});
     await command('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
-    await waitFor(`${popup}.matches(':popover-open') && (${popupText('5 h', '17%', 'Semanal', '73%')})
+    await waitFor(`${popup}.matches(':popover-open') && (${popupText(...dualLabels)})
         && window.topbarUsageReads.length === 2`, 'Um toque no celular deve abrir o popover nativo com as duas janelas e iniciar uma atualização.');
     if (!await evaluate(`(() => {
         const rect = ${popup}.getBoundingClientRect();
@@ -482,7 +489,7 @@ TOPBAR_USAGE_CHECK = r"""
     })()`)) throw Error('O popover deve caber na largura do celular.');
 
     const preservesUsage = `(${dualDrawing}) && (${dualDescription}) && ${popup}.matches(':popover-open')
-        && (${popupText('5 h', '17%', 'Semanal', '73%')})`;
+        && (${popupText(...dualLabels)})`;
     await evaluate(`(() => {
         const observer = new MutationObserver(() => {
             if (!(${preservesUsage})) window.usageFlickered = true;
@@ -497,7 +504,8 @@ TOPBAR_USAGE_CHECK = r"""
     await evaluate('window.stopMonitoringUsage()');
     await reply(2, summary(windowUsage('primary', 10080, 41)));
     await waitFor(`(${drawing({full: 41})}) && (${description('Semanal', '41%')})
-        && (${popupText('Semanal', '41%')}) && !(${popupText('5 h')})`,
+        && (${popupText('Semanal', '41%')}) && !(${popupText('5 h')})`
+        + ` && ${popup}.querySelector('dd').textContent.replace(/\\s/g, '') === '41%'`,
         'Quando só houver janela semanal, deve aparecer um círculo inteiro e apenas a linha Semanal.');
 
     await command('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
