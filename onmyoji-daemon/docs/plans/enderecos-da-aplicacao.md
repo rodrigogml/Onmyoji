@@ -76,7 +76,7 @@ Na raiz da instância, use o Python do daemon e o módulo `onmyoji_daemon.cli`. 
 $env:PYTHONPATH = (Resolve-Path 'onmyoji-daemon/src').Path
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts list
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts tunnel-routes
-python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save painel --tunnel painel-web --revision 0
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save painel-web --tunnel painel-web --revision 0
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save direto --origin https://direto.example.com --revision 1
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts set-default mini-apps --host painel --revision 2
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts set-override mini-apps relatorio --host direto --revision 3

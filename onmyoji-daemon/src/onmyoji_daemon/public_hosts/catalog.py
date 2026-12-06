@@ -39,6 +39,13 @@ def _uses_host(binding: dict, alias: str) -> bool:
             or alias in binding.get("overrides", {}).values())
 
 
+def check_other_tunnel_link(hosts: dict, tunnel: str) -> None:
+    """Impede um novo vínculo quando o túnel ainda é usado por um alias legado."""
+    for alias, host in hosts.items():
+        if alias != tunnel and host["access"].get("tunnel_alias") == tunnel:
+            raise PublicHostError("duplicate_tunnel", f"O túnel {tunnel} já está vinculado ao host {alias}.")
+
+
 def _valid_item(item: object) -> bool:
     return isinstance(item, str) and 0 < len(item) <= 128 and item == item.strip() and item.isprintable()
 
@@ -146,12 +153,15 @@ class PublicHostCatalog:
              route: str | None = None, create_only: bool = False) -> dict:
         """Cadastra um endereço direto ou derivado. A origem de um alias existente é estável.
 
+        Um vínculo novo exige o alias do túnel. ``duplicate_origin`` protege a URL canônica.
         Na inclusão pelo portal, ``duplicate_alias`` protege um cadastro existente e
         ``invalid_tunnel_destination`` recusa rotas com destino diferente da Web UI.
         """
         _check_alias(alias)
         if (origin is None) == (tunnel is None) or (route is not None and tunnel is None):
             raise PublicHostError("invalid_access", "Informe uma origem direta ou um túnel com sua rota.")
+        if tunnel is not None and alias != tunnel:
+            raise PublicHostError("tunnel_alias_mismatch", f"Use o alias do próprio túnel ({tunnel}) para cadastrar este host.")
         with self.transaction(revision) as state:
             access = {"type": "direct"}
             if tunnel is not None:
@@ -172,18 +182,23 @@ class PublicHostCatalog:
                 raise PublicHostError("duplicate_alias", f"Já existe um host cadastrado com o alias {alias}. {next_step}")
             if alias in hosts and hosts[alias]["origin"] != origin:
                 raise PublicHostError("origin_changed", "Cadastre um novo alias para usar outro endereço HTTPS.")
-            if any(key != alias and host["origin"] == origin for key, host in hosts.items()):
-                raise PublicHostError("duplicate_origin", "O endereço HTTPS já está cadastrado em outro alias.")
+            for key, host in hosts.items():
+                if key != alias and host["origin"] == origin:
+                    raise PublicHostError("duplicate_origin", f"O endereço HTTPS {origin} já está cadastrado no host {key}.")
+            if tunnel is not None:
+                check_other_tunnel_link(hosts, tunnel)
             hosts[alias] = {"origin": origin, "access": access}
         return {"alias": alias, **hosts[alias], "revision": state["revision"]}
 
     def rename(self, alias: str, new_alias: str, revision: int) -> dict:
-        """Troca o identificador e suas referências sem alterar a origem ou a rota publicada."""
+        """Troca o alias e as referências de um host direto. Um host de túnel tem alias fixo."""
         from .validation import HostValidation
 
         _check_alias(new_alias)
         with self.transaction(revision) as state:
             host = self._require_host(state, alias)
+            if host["access"]["type"] == "tunnel":
+                raise PublicHostError("tunnel_alias_read_only", "O alias de um host vinculado é definido pelo túnel e não pode ser editado.")
             if new_alias != alias:
                 hosts = state["hosts"]
                 if new_alias in hosts:

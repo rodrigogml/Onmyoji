@@ -18,7 +18,7 @@ def register(subparsers) -> None:
     actions.add_parser("tunnel-routes", help="Lista as rotas de túnel cadastradas localmente")
     actions.add_parser("inspect", help="Consulta um host e sua pendência local").add_argument("alias")
     save = actions.add_parser("save", help="Cadastra um host direto ou vinculado a um túnel")
-    save.add_argument("alias")
+    save.add_argument("alias", help="Identificador do host. Para um vínculo, use o próprio alias do túnel.")
     save.add_argument("--revision", required=True, type=int)
     access = save.add_mutually_exclusive_group(required=True)
     access.add_argument("--origin")

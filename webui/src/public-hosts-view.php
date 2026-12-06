@@ -36,18 +36,22 @@ $renderContentPanel('hosts-catalog', 'globe', 'Endereços cadastrados', static f
         'id' => 'host-' . $host['alias'],
         'label' => $host['alias'],
         'details' => [$host['origin'], $host['access']['type'] === 'tunnel' ? 'Túnel · ' . $host['access']['tunnel_alias'] : 'Acesso direto'],
+        'canEdit' => $host['access']['type'] === 'direct',
     ], $hosts);
     if ($rows === []) : ?>
         <div class="form-fields"><p>Nenhum endereço cadastrado.</p></div>
     <?php endif;
     $renderCatalogTable('hosts-catalog-title', 'Host', $rows, static function (array $row) use ($escape, $icon): void {
         $alias = $row['label'];
-        $edit = 'hosts-edit-' . $alias;
         $delete = 'hosts-delete-' . $alias;
         ?>
-        <button class="primary-button secondary-button catalog-icon-button" type="button" id="<?= $escape('hosts-open-edit-' . $alias) ?>"
-                data-portal-show-dialog="<?= $escape($edit) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($edit) ?>"
-                title="Editar host" aria-label="<?= $escape('Editar host ' . $alias) ?>"><?= $icon('edit') ?></button>
+        <?php if ($row['canEdit']) :
+            $edit = 'hosts-edit-' . $alias;
+            ?>
+            <button class="primary-button secondary-button catalog-icon-button" type="button" id="<?= $escape('hosts-open-edit-' . $alias) ?>"
+                    data-portal-show-dialog="<?= $escape($edit) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($edit) ?>"
+                    title="Editar host" aria-label="<?= $escape('Editar host ' . $alias) ?>"><?= $icon('edit') ?></button>
+        <?php endif; ?>
         <button class="primary-button danger-button catalog-icon-button" type="button" id="<?= $escape('hosts-open-delete-' . $alias) ?>"
                 data-portal-show-dialog="<?= $escape($delete) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($delete) ?>"
                 title="Excluir host" aria-label="<?= $escape('Excluir host ' . $alias) ?>"><?= $icon('delete') ?></button>
@@ -86,32 +90,35 @@ $renderContentPanel('hosts-catalog', 'globe', 'Endereços cadastrados', static f
 
 <?php foreach ($hosts as $host) :
     $alias = $host['alias'];
-    $edit = 'hosts-edit-' . $alias;
     $delete = 'hosts-delete-' . $alias;
     ?>
-    <dialog id="<?= $escape($edit) ?>" data-portal-dialog data-portal-fit-viewport data-portal-fallback-focus="hosts-open-direct"
-            aria-labelledby="<?= $escape('title-' . $edit) ?>">
-        <header class="panel-header">
-            <?= $icon('edit') ?>
-            <h2 id="<?= $escape('title-' . $edit) ?>">Editar host</h2>
-        </header>
-        <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
-              data-portal-refresh-dialog data-portal-pending="Salvando host…">
-            <?php $fields('rename'); ?>
-            <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
-            <div class="portal-dialog-body form-fields">
-                <?php $aliasField('hosts-new-alias-' . $alias, 'new_alias', $alias); ?>
-                <div class="form-field">
-                    <label for="<?= $escape('hosts-origin-' . $alias) ?>">Endereço HTTPS</label>
-                    <input id="<?= $escape('hosts-origin-' . $alias) ?>" type="url" value="<?= $escape($host['origin']) ?>" disabled>
+    <?php if ($host['access']['type'] === 'direct') :
+        $edit = 'hosts-edit-' . $alias;
+        ?>
+        <dialog id="<?= $escape($edit) ?>" data-portal-dialog data-portal-fit-viewport data-portal-fallback-focus="hosts-open-direct"
+                aria-labelledby="<?= $escape('title-' . $edit) ?>">
+            <header class="panel-header">
+                <?= $icon('edit') ?>
+                <h2 id="<?= $escape('title-' . $edit) ?>">Editar host</h2>
+            </header>
+            <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
+                  data-portal-refresh-dialog data-portal-pending="Salvando host…">
+                <?php $fields('rename'); ?>
+                <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+                <div class="portal-dialog-body form-fields">
+                    <?php $aliasField('hosts-new-alias-' . $alias, 'new_alias', $alias); ?>
+                    <div class="form-field">
+                        <label for="<?= $escape('hosts-origin-' . $alias) ?>">Endereço HTTPS</label>
+                        <input id="<?= $escape('hosts-origin-' . $alias) ?>" type="url" value="<?= $escape($host['origin']) ?>" disabled>
+                    </div>
                 </div>
-            </div>
-            <footer class="form-footer">
-                <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-                <button class="primary-button" type="submit">Salvar</button>
-            </footer>
-        </form>
-    </dialog>
+                <footer class="form-footer">
+                    <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
+                    <button class="primary-button" type="submit">Salvar</button>
+                </footer>
+            </form>
+        </dialog>
+    <?php endif; ?>
 
     <dialog id="<?= $escape($delete) ?>" data-portal-dialog data-portal-fallback-focus="hosts-open-direct"
             aria-labelledby="<?= $escape('title-' . $delete) ?>">

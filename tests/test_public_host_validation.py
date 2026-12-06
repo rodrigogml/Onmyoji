@@ -148,7 +148,7 @@ def test_tunnel_and_direct_hosts_share_probe_and_detect_stale_evidence(tmp_path,
         state["tunnels"]["akuma"] = {"destination_type": "instance", "hostname": "akuma.example.com",
                                      "enabled": True, "configuration_pending": False, "tunnel_id": "abc"}
     catalog = PublicHostCatalog(tmp_path)
-    catalog.save("via-tunel", 0, tunnel="akuma")
+    catalog.save("akuma", 0, tunnel="akuma")
     catalog.save("direto", 1, origin="https://direto.example.com")
     check = validation.HostValidation(catalog)
     attempts = []
@@ -159,10 +159,10 @@ def test_tunnel_and_direct_hosts_share_probe_and_detect_stale_evidence(tmp_path,
         return "verified", "server_public_address", 200
 
     monkeypatch.setattr(validation, "_probe", run)
-    for alias in ("via-tunel", "direto"):
+    for alias in ("akuma", "direto"):
         assert check.probe(alias, "mini-apps", 2)["code"] == "verified"
     assert attempts == ["https://akuma.example.com", "https://direto.example.com"]
-    external = check.start_external("via-tunel", "mini-apps", 2)
+    external = check.start_external("akuma", "mini-apps", 2)
     data, _ = proof.check(tmp_path, external["nonce"])
     path = proof.PREFIXES["mini-apps"] + external["nonce"]
     assert proof.receive(tmp_path, "callbacks", path, "GET", "akuma.example.com") is None
@@ -170,9 +170,9 @@ def test_tunnel_and_direct_hosts_share_probe_and_detect_stale_evidence(tmp_path,
     assert proof.receive(tmp_path, "mini-apps", path, "GET", "akuma.example.com") == data["response"]
     with tunnels.transaction() as state:
         state["tunnels"]["akuma"]["tunnel_id"] = "other"
-    assert check.evidence(catalog.inspect("via-tunel")) == []
+    assert check.evidence(catalog.inspect("akuma")) == []
     with pytest.raises(PublicHostError) as stale:
-        check.confirm_external("via-tunel", "mini-apps", 2, external["nonce"])
+        check.confirm_external("akuma", "mini-apps", 2, external["nonce"])
     assert stale.value.code == "stale_probe"
 
 

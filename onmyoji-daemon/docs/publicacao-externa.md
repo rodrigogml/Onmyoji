@@ -7,11 +7,12 @@ destinos de encaminhamento usam a origem registrada no próprio túnel.
 **Configurações → Hosts da aplicação** lista os endereços HTTPS da Web UI em
 **Endereços cadastrados**. Use **Cadastrar host** para informar um alias e
 uma URL HTTPS que já abre o painel. Em **Vincular túnel**, escolha uma rota do
-catálogo de **Túneis** com destino **Interface web**. O endereço e o alias vêm da
-rota e do túnel selecionados. Cada alias pode identificar um único host.
+catálogo de **Túneis** com destino **Interface web**. O vínculo usa o próprio alias
+do túnel e o endereço da rota. Cada alias e cada origem HTTPS canônica identificam
+um único host no catálogo, mesmo entre cadastros de tipos diferentes.
 
-Na linha do host, **Editar host** troca o alias do catálogo. O endereço HTTPS, a
-rota, as validações vigentes e as referências de serviço acompanham o cadastro.
+**Editar host** troca o alias de um cadastro direto e preserva o endereço HTTPS,
+as validações vigentes e as referências de serviço. Vínculos de túnel têm alias fixo.
 **Excluir host** pede confirmação e remove o cadastro. O túnel continua gerenciado
 em **Túneis**. Se o host estiver vinculado a algum serviço, altere o vínculo antes da
 exclusão.

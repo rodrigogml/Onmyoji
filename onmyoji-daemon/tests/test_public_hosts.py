@@ -52,7 +52,7 @@ def test_direct_addresses_resolve_without_cloudflare(tmp_path, entered, origin):
         "revision": 1, "state": "configured", "reachability": "unverified",
     }
     assert catalog.save("painel", 1, origin=origin)["revision"] == 1
-    with pytest.raises(PublicHostError, match="outro alias") as duplicate:
+    with pytest.raises(PublicHostError, match="já está cadastrado no host painel") as duplicate:
         catalog.save("duplicado", 1, origin=entered)
     assert duplicate.value.code == "duplicate_origin"
     with pytest.raises(PublicHostError) as changed:
@@ -79,15 +79,15 @@ def test_default_and_item_override_are_independent_per_service(tmp_path):
     catalog = PublicHostCatalog(tmp_path)
     catalog.save("padrao", 0, origin="https://akuma.example.com")
     _panel_tunnel(tmp_path, hostname="apps.example.com", enabled=False, provisioned=False)
-    catalog.save("apps", 1, tunnel="akuma")
+    catalog.save("akuma", 1, tunnel="akuma")
     catalog.bind("mini-apps", 2, host="padrao")
-    catalog.bind("callbacks", 3, host="apps")
-    catalog.bind("mini-apps", 4, host="apps", item="financeiro")
+    catalog.bind("callbacks", 3, host="akuma")
+    catalog.bind("mini-apps", 4, host="akuma", item="financeiro")
 
     selected = catalog.resolve("mini-apps", "financeiro")
-    assert (selected["alias"], selected["selection"], selected["reason_code"]) == ("apps", "override", "tunnel_disabled")
+    assert (selected["alias"], selected["selection"], selected["reason_code"]) == ("akuma", "override", "tunnel_disabled")
     assert catalog.resolve("mini-apps", "agenda")["alias"] == "padrao"
-    assert catalog.resolve("callbacks")["alias"] == "apps"
+    assert catalog.resolve("callbacks")["alias"] == "akuma"
     assert catalog.resolve("webhooks")["state"] == "unbound"
 
     assert catalog.bind("mini-apps", 5, host=None, item="financeiro")["revision"] == 6
@@ -101,30 +101,29 @@ def test_default_and_item_override_are_independent_per_service(tmp_path):
 def test_tunnel_route_change_preserves_the_approved_origin(tmp_path):
     tunnels = _panel_tunnel(tmp_path, provisioned=False)
     catalog = PublicHostCatalog(tmp_path)
-    catalog.save("painel", 0, tunnel="akuma", route="AKUMA.EXAMPLE.COM.")
-    assert catalog.inspect("painel")["reason_code"] == "tunnel_not_provisioned"
+    catalog.save("akuma", 0, tunnel="akuma", route="AKUMA.EXAMPLE.COM.")
+    assert catalog.inspect("akuma")["reason_code"] == "tunnel_not_provisioned"
     with tunnels.transaction() as state:
         state["tunnels"]["akuma"].update(tunnel_id="configured", configuration_pending=False)
-    assert catalog.inspect("painel")["state"] == "configured"
+    assert catalog.inspect("akuma")["state"] == "configured"
     with tunnels.transaction() as state:
         state["tunnels"]["akuma"]["hostname"] = "novo.example.com"
-    inspection = catalog.inspect("painel")
+    inspection = catalog.inspect("akuma")
     assert inspection["origin"] == "https://akuma.example.com"
     assert inspection["reason_code"] == "tunnel_route_changed"
     with tunnels.transaction() as state:
         state["tunnels"]["akuma"].pop("hostname")
-    assert catalog.inspect("painel")["reason_code"] == "tunnel_route_missing"
+    assert catalog.inspect("akuma")["reason_code"] == "tunnel_route_missing"
     with tunnels.transaction() as state:
         state["tunnels"].clear()
-    assert catalog.inspect("painel")["reason_code"] == "tunnel_not_found"
+    assert catalog.inspect("akuma")["reason_code"] == "tunnel_not_found"
     tunnels.path.write_text("{", encoding="utf-8")
-    assert catalog.inspect("painel")["reason_code"] == "tunnel_catalog_unavailable"
+    assert catalog.inspect("akuma")["reason_code"] == "tunnel_catalog_unavailable"
 
 
-def test_renaming_host_keeps_tunnel_route_and_every_service_reference(tmp_path):
-    tunnels = _panel_tunnel(tmp_path)
+def test_renaming_direct_host_keeps_origin_and_every_service_reference(tmp_path):
     catalog = PublicHostCatalog(tmp_path)
-    host = catalog.save("antigo", 0, tunnel="akuma")
+    host = catalog.save("antigo", 0, origin="https://akuma.example.com")
     catalog.save("reservado", 1, origin="https://outro.example.com")
     with catalog.transaction(2) as state:
         state["bindings"] = {
@@ -145,39 +144,59 @@ def test_renaming_host_keeps_tunnel_route_and_every_service_reference(tmp_path):
     assert catalog.read() == before
     assert catalog.rename("antigo", "antigo", 3)["revision"] == 3
 
-    tunnel_before = tunnels.read()
     assert catalog.rename("antigo", "novo", 3) == {**host, "alias": "novo", "revision": 4}
     assert catalog.resolve("mini-apps")["alias"] == "novo"
     assert catalog.resolve("mini-apps", "financeiro")["alias"] == "novo"
     assert catalog.resolve("mini-apps", "agenda")["alias"] == "reservado"
     assert catalog.read()["bindings"]["web-ui"]["hosts"] == ["reservado", "novo"]
     assert set(catalog.read()["hosts"]) == {"novo", "reservado"}
-    assert tunnels.read() == tunnel_before
+
+
+def test_tunnel_link_requires_its_own_alias_and_rejects_a_second_legacy_link(tmp_path):
+    _panel_tunnel(tmp_path, hostname="novo.example.com")
+    catalog = PublicHostCatalog(tmp_path)
+    with pytest.raises(PublicHostError, match=r"próprio túnel \(akuma\)") as mismatch:
+        catalog.save("outro-alias", 0, tunnel="akuma")
+    assert mismatch.value.code == "tunnel_alias_mismatch"
+    assert not catalog.path.exists()
+
+    _write_json(catalog.path, {"schema_version": 1, "revision": 8, "bindings": {}, "hosts": {"legado": {
+        "origin": "https://antigo.example.com",
+        "access": {"type": "tunnel", "tunnel_alias": "akuma", "route": "antigo.example.com"},
+    }}})
+    before = catalog.read()
+    with pytest.raises(PublicHostError, match="já está vinculado ao host legado") as duplicate:
+        catalog.save("akuma", 8, tunnel="akuma")
+    assert duplicate.value.code == "duplicate_tunnel"
+    with pytest.raises(PublicHostError, match="não pode ser editado") as read_only:
+        catalog.rename("legado", "outro-alias", 8)
+    assert read_only.value.code == "tunnel_alias_read_only"
+    assert catalog.read() == before
 
 
 def test_deleting_host_checks_service_references_and_keeps_tunnel(tmp_path):
     tunnels = _panel_tunnel(tmp_path)
     catalog = PublicHostCatalog(tmp_path)
-    catalog.save("painel", 0, tunnel="akuma")
+    catalog.save("akuma", 0, tunnel="akuma")
     with catalog.transaction(1) as state:
         state["bindings"] = {
-            "web-ui": {"hosts": ["painel"]}, "callbacks": {"preferred_host": "painel"},
-            "mini-apps": {"overrides": {"agenda": "painel"}},
+            "web-ui": {"hosts": ["akuma"]}, "callbacks": {"preferred_host": "akuma"},
+            "mini-apps": {"overrides": {"agenda": "akuma"}},
         }
     with pytest.raises(PublicHostError, match="Callbacks, Mini Apps, Interface web") as in_use:
-        catalog.delete("painel", 2)
+        catalog.delete("akuma", 2)
     assert in_use.value.code == "host_in_use"
     assert catalog.read()["revision"] == 2
     with catalog.transaction(2) as state:
         state["bindings"].clear()
     with pytest.raises(PublicHostError) as stale:
-        catalog.delete("painel", 2)
+        catalog.delete("akuma", 2)
     assert stale.value.code == "stale_revision"
 
     tunnel_before = tunnels.read()
-    assert catalog.delete("painel", 3) == {"alias": "painel", "revision": 4}
+    assert catalog.delete("akuma", 3) == {"alias": "akuma", "revision": 4}
     with pytest.raises(PublicHostError) as missing:
-        catalog.delete("painel", 4)
+        catalog.delete("akuma", 4)
     assert missing.value.code == "host_not_found"
     assert catalog.read()["hosts"] == {}
     assert tunnels.read() == tunnel_before
@@ -192,10 +211,10 @@ def test_legacy_tunnel_with_multiple_routes_requires_a_hostname(tmp_path):
         state["routes"]["oauth.example.com"] = {"tunnel": "acesso"}
     catalog = PublicHostCatalog(tmp_path)
     with pytest.raises(PublicHostError) as ambiguous:
-        catalog.save("apps", 0, tunnel="acesso")
+        catalog.save("acesso", 0, tunnel="acesso")
     assert ambiguous.value.code == "ambiguous_tunnel_route"
-    assert catalog.save("apps", 0, tunnel="acesso", route="apps.example.com")["origin"] == "https://apps.example.com"
-    assert catalog.inspect("apps")["reachability"] == "unverified"
+    assert catalog.save("acesso", 0, tunnel="acesso", route="apps.example.com")["origin"] == "https://apps.example.com"
+    assert catalog.inspect("acesso")["reachability"] == "unverified"
 
 
 def test_stale_revision_and_concurrent_writer_preserve_configuration(tmp_path):
@@ -235,12 +254,12 @@ def test_invalid_tunnel_routes_do_not_appear_in_inventory(tmp_path):
     tunnels = _panel_tunnel(tmp_path)
     catalog = PublicHostCatalog(tmp_path)
     with pytest.raises(PublicHostError) as invalid:
-        catalog.save("painel", 0, tunnel="akuma", route="https://akuma.example.com")
+        catalog.save("akuma", 0, tunnel="akuma", route="https://akuma.example.com")
     assert invalid.value.code == "invalid_tunnel_route"
     with tunnels.transaction() as state:
         state["tunnels"]["akuma"]["hostname"] = "invalid!"
     with pytest.raises(PublicHostError) as missing:
-        catalog.save("painel", 0, tunnel="akuma")
+        catalog.save("akuma", 0, tunnel="akuma")
     assert missing.value.code == "tunnel_route_missing"
 
 
@@ -319,6 +338,7 @@ def test_import_projects_tunnel_and_direct_hosts_and_preserves_existing_default(
     by_origin = {candidate["origin"]: candidate for candidate in preview["candidates"]}
     assert by_origin["https://[2001:db8::4]:8443"]["alias"] == "direto"
     tunnel = by_origin["https://akuma.example.com"]
+    assert tunnel["alias"] == "akuma"
     assert tunnel["access"] == {"type": "tunnel", "tunnel_alias": "akuma", "route": "akuma.example.com"}
     assert preview["bindings"]["callbacks"]["preferred_host"] == "direto"
     with pytest.raises(PublicHostError) as confirm:
@@ -404,6 +424,17 @@ def test_import_requires_another_alias_when_generated_aliases_are_taken(tmp_path
     with pytest.raises(PublicHostError) as collision:
         preview_import(catalog)
     assert collision.value.code == "import_alias_conflict"
+
+
+def test_import_does_not_replace_a_tunnel_alias_already_used_by_another_host(tmp_path):
+    _panel_tunnel(tmp_path)
+    _write_json(panel_hosts_path(tmp_path), {"origins": ["https://akuma.example.com"]})
+    catalog = PublicHostCatalog(tmp_path)
+    catalog.save("akuma", 0, origin="https://outro.example.com")
+    with pytest.raises(PublicHostError, match="alias akuma do túnel") as collision:
+        preview_import(catalog)
+    assert collision.value.code == "import_alias_conflict"
+    assert catalog.read()["hosts"]["akuma"]["origin"] == "https://outro.example.com"
 
 
 def test_cli_supports_local_cadastro_and_import_without_daemon(tmp_path, capsys, monkeypatch):

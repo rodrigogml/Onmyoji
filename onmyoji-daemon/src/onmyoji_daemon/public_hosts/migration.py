@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlsplit
 
 from ..web_panel_hosts import read_panel_hosts
-from .catalog import PublicHostCatalog
+from .catalog import PublicHostCatalog, check_other_tunnel_link
 from .cloudflare import read_tunnel_inventory
 from .exception import PublicHostError
 
@@ -44,10 +44,17 @@ def _plan(catalog: PublicHostCatalog, state: dict) -> tuple[dict, dict]:
         alias = aliases.get(origin)
         existing = alias is not None
         if not existing:
-            alias = aliases[origin] = _new_alias(origin, hosts)
             access = {"type": "direct"}
             if len(matches) == 1:
-                access = {"type": "tunnel", "tunnel_alias": matches[0].tunnel_alias, "route": matches[0].hostname}
+                route = matches[0]
+                alias = route.tunnel_alias
+                if alias in hosts:
+                    raise PublicHostError("import_alias_conflict", f"O alias {alias} do túnel para {origin} já está cadastrado em outro endereço.")
+                check_other_tunnel_link(hosts, alias)
+                access = {"type": "tunnel", "tunnel_alias": alias, "route": route.hostname}
+            else:
+                alias = _new_alias(origin, hosts)
+            aliases[origin] = alias
             hosts[alias] = {"origin": origin, "access": access}
         candidates.append({"alias": alias, **hosts[alias], "existing": existing,
                            "matching_tunnels": [route.tunnel_alias for route in matches]})
