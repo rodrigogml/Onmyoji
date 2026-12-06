@@ -30,7 +30,7 @@ Um host pode atender várias funcionalidades. A prova de alcance da página inic
 
 ## Fase 1 Cadastro de hosts em paralelo
 
-Implementar o catálogo e seu resolvedor em `onmyoji-daemon/src/onmyoji_daemon/public_hosts/`. O catálogo usa `configs/public-hosts.json`, com versão de esquema, revisão de escrita, hosts e vínculos. O resolvedor reaproveita a normalização HTTPS hoje usada pela Web UI. Um adaptador de leitura do catálogo Cloudflare descreve alias, rota, origem derivada e revisão observada. O contrato de resolução retorna alias, origem canônica e motivo de pendência. Uma configuração válida é um endereço cadastrado, ainda sujeito à prova de alcance da fase 2.
+O catálogo e seu resolvedor ficam em `onmyoji-daemon/src/onmyoji_daemon/public_hosts/`. O catálogo usa `configs/public-hosts.json`, com versão de esquema, revisão de escrita, hosts e vínculos. O resolvedor reaproveita a normalização HTTPS da Web UI. Um adaptador de leitura do catálogo Cloudflare fornece alias, rota, origem derivada e revisão observada. A resolução retorna alias, origem canônica e motivo de pendência. Uma configuração válida é um endereço cadastrado, ainda sujeito à prova de alcance da fase 2.
 
 O desenho abaixo mostra dois meios de chegar ao mesmo painel. A origem de `painel` vem da rota cadastrada no túnel. A de `painel-direto` é cadastrada pelo operador. O exemplo usa endereços fictícios.
 
@@ -50,7 +50,11 @@ O desenho abaixo mostra dois meios de chegar ao mesmo painel. A origem de `paine
   },
   "bindings": {
     "web-ui": {"hosts": ["painel", "painel-direto"]},
-    "callbacks": {"hosts": ["painel"], "preferred_host": "painel"}
+    "callbacks": {"preferred_host": "painel"},
+    "mini-apps": {
+      "preferred_host": "painel",
+      "overrides": {"relatorio": "painel-direto"}
+    }
   }
 }
 ```
@@ -63,6 +67,25 @@ O desenho abaixo mostra dois meios de chegar ao mesmo painel. A origem de `paine
 | Testes | Cobrir endereços diretos válidos e inválidos, normalização e duplicatas, host direto sem configuração Cloudflare, túnel ainda sem rota ou com hostname alterado, importação repetida, conflito de revisão, mais de uma origem, configuração ausente e configuração inválida. Verificar que a importação usa somente arquivos locais e que os fluxos atuais dos consumidores passam com o novo catálogo presente. |
 
 **Aceite da fase 1.** Um operador consegue cadastrar um host direto e um host que referencia um túnel existente, inspecionar a origem resolvida dos dois e comparar a prévia com os endereços já usados. Rodar a importação novamente preserva os mesmos aliases e vínculos. Para reverter, restaurar somente a revisão anterior do catálogo novo.
+
+### Operação pela CLI
+
+Na raiz da instância, use o Python do daemon e o módulo `onmyoji_daemon.cli`. O exemplo parte de um catálogo vazio. Em uma instância existente, obtenha a revisão corrente em `list` antes de escrever.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path 'onmyoji-daemon/src').Path
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts list
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts tunnel-routes
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save painel --tunnel akuma --revision 0
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save direto --origin https://direto.example.com --revision 1
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts set-default mini-apps --host painel --revision 2
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts set-override mini-apps relatorio --host direto --revision 3
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts resolve mini-apps --item relatorio
+```
+
+Use `--route <hostname>` ao vincular um túnel com várias rotas. Os tipos de serviço são `web-ui`, `mini-apps`, `callbacks` para OAuth remoto e `webhooks`. Use `--clear` com `set-default` ou `set-override` para retirar a escolha. A inspeção informa pendências como túnel desativado ou rota divergente. O campo `reachability` fica em `unverified` nesta fase. As escolhas ficam preparadas no catálogo e entram em uso nas fases de migração dos serviços.
+
+Para importar, execute `public-hosts preview-import`, confira os candidatos e aplique o identificador retornado com `public-hosts apply-import --preview-id <identificador> --confirm`. A prévia preserva aliases já cadastrados e qualquer preferência de OAuth já definida no novo catálogo. Uma mudança nos dados observados exige nova prévia.
 
 ## Fase 2 Validação de endereços e rotas
 

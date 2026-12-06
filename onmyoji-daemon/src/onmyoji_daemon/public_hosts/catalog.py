@@ -1,0 +1,219 @@
+"""Configuração versionada e resolução de hosts por serviço e item."""
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from pathlib import Path
+import re
+
+from ..config_publication import write_instance_text
+from ..setup_initial import InitialSetupError, initial_installation_lock
+from .cloudflare import read_tunnel_inventory, tunnel_route_name
+from .exception import PublicHostError
+from .origin import https_origin
+
+
+SERVICES = ("web-ui", "mini-apps", "callbacks", "webhooks")
+ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+MAX_BYTES = 1024 * 1024
+
+
+def _valid_alias(alias: object) -> bool:
+    return isinstance(alias, str) and ALIAS.fullmatch(alias) is not None
+
+
+def _valid_item(item: object) -> bool:
+    return isinstance(item, str) and 0 < len(item) <= 128 and item == item.strip() and item.isprintable()
+
+
+def _check_service(service: str) -> None:
+    if service not in SERVICES:
+        raise PublicHostError("unknown_service", "Escolha um tipo de serviço cadastrado.")
+
+
+def _check_host(host: object) -> str:
+    if not isinstance(host, dict) or set(host) != {"origin", "access"}:
+        raise ValueError("Cadastro de host inválido.")
+    origin = https_origin(host["origin"])
+    if origin != host["origin"]:
+        raise ValueError("Origem do host fora do formato canônico.")
+    access = host["access"]
+    if access == {"type": "direct"}:
+        return origin
+    if (not isinstance(access, dict) or set(access) != {"type", "tunnel_alias", "route"}
+            or access["type"] != "tunnel" or not _valid_alias(access["tunnel_alias"])
+            or not isinstance(access["route"], str) or origin != "https://" + tunnel_route_name(access["route"])):
+        raise ValueError("Referência de túnel inválida.")
+    return origin
+
+
+def _check_catalog(state: object) -> None:
+    if (not isinstance(state, dict) or set(state) != {"schema_version", "revision", "hosts", "bindings"}
+            or type(state["schema_version"]) is not int or state["schema_version"] != 1
+            or type(state["revision"]) is not int or state["revision"] < 0
+            or not isinstance(state["hosts"], dict) or not isinstance(state["bindings"], dict)):
+        raise ValueError("Formato do catálogo de hosts inválido.")
+    hosts = state["hosts"]
+    if not all(_valid_alias(alias) for alias in hosts):
+        raise ValueError("Alias de host inválido.")
+    if len({_check_host(host) for host in hosts.values()}) != len(hosts):
+        raise ValueError("Origens HTTPS duplicadas.")
+    for service, binding in state["bindings"].items():
+        if service not in SERVICES or not isinstance(binding, dict) or set(binding) - {"preferred_host", "overrides", "hosts"}:
+            raise ValueError("Vínculo de serviço inválido.")
+        default = binding.get("preferred_host")
+        if default is not None and (not _valid_alias(default) or default not in hosts):
+            raise ValueError("O host padrão precisa existir no catálogo.")
+        listed = binding.get("hosts", [])
+        if (not isinstance(listed, list) or any(not _valid_alias(alias) or alias not in hosts for alias in listed)
+                or len(set(listed)) != len(listed)):
+            raise ValueError("A lista de hosts vinculados é inválida.")
+        overrides = binding.get("overrides", {})
+        if not isinstance(overrides, dict) or any(
+            not _valid_item(item) or not _valid_alias(alias) or alias not in hosts for item, alias in overrides.items()
+        ):
+            raise ValueError("Uma exceção de host é inválida.")
+
+
+class PublicHostCatalog:
+    """Mantém aliases e vínculos declarativos. A fase atual resolve somente dados locais."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.path = self.root / "configs" / "public-hosts.json"
+
+    def read(self) -> dict:
+        """Lê uma revisão inteira ou lança invalid_catalog para dados ilegíveis ou inconsistentes."""
+        try:
+            with self.path.open("rb") as source:
+                raw = source.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise ValueError("Limite do catálogo excedido.")
+            state = json.loads(raw)
+            _check_catalog(state)
+            return state
+        except FileNotFoundError:
+            return {"schema_version": 1, "revision": 0, "hosts": {}, "bindings": {}}
+        except (OSError, ValueError, RecursionError) as error:
+            raise PublicHostError("invalid_catalog", "O catálogo de hosts está ilegível ou inválido.") from error
+
+    @contextmanager
+    def transaction(self, revision: int | None = None):
+        """Serializa alterações e grava atomicamente quando a revisão observada ainda é válida."""
+        try:
+            with initial_installation_lock(self.root, filename="public-hosts.lock"):
+                state = self.read()
+                if revision is not None and (type(revision) is not int or revision != state["revision"]):
+                    raise PublicHostError("stale_revision", "O catálogo de hosts mudou. Consulte a revisão atual.")
+                before = json.dumps(state, sort_keys=True)
+                yield state
+                if json.dumps(state, sort_keys=True) != before:
+                    _check_catalog(state)
+                    state["revision"] += 1
+                    content = json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+                    if len(content.encode("utf-8")) > MAX_BYTES:
+                        raise PublicHostError("catalog_size", "O catálogo de hosts atingiu o tamanho máximo.")
+                    write_instance_text(self.root, self.path, content)
+        except InitialSetupError as error:
+            raise PublicHostError("operation_in_progress", "Outra alteração do catálogo de hosts está em andamento.") from error
+        except OSError as error:
+            raise PublicHostError("catalog_write_failed", "Não foi possível gravar o catálogo de hosts.") from error
+
+    @staticmethod
+    def _require_host(state: dict, alias: str) -> dict:
+        if not _valid_alias(alias) or alias not in state["hosts"]:
+            raise PublicHostError("host_not_found", "O host indicado não está cadastrado.")
+        return state["hosts"][alias]
+
+    def save(self, alias: str, revision: int, *, origin: str | None = None, tunnel: str | None = None,
+             route: str | None = None) -> dict:
+        """Cadastra um endereço direto ou derivado. A origem de um alias existente é estável."""
+        if not _valid_alias(alias):
+            raise PublicHostError("invalid_alias", "Informe um alias com até 64 letras minúsculas, números, hífens ou sublinhados.")
+        if (origin is None) == (tunnel is None) or (route is not None and tunnel is None):
+            raise PublicHostError("invalid_access", "Informe uma origem direta ou um túnel com sua rota.")
+        with self.transaction(revision) as state:
+            access = {"type": "direct"}
+            if tunnel is not None:
+                selected = read_tunnel_inventory(self.root).select(tunnel, route)
+                origin = selected.origin
+                access = {"type": "tunnel", "tunnel_alias": tunnel, "route": selected.hostname}
+            else:
+                try:
+                    origin = https_origin(origin)
+                except ValueError as error:
+                    raise PublicHostError("invalid_origin", str(error)) from error
+            hosts = state["hosts"]
+            if alias in hosts and hosts[alias]["origin"] != origin:
+                raise PublicHostError("origin_changed", "Cadastre um novo alias para usar outro endereço HTTPS.")
+            if any(key != alias and host["origin"] == origin for key, host in hosts.items()):
+                raise PublicHostError("duplicate_origin", "O endereço HTTPS já está cadastrado em outro alias.")
+            hosts[alias] = {"origin": origin, "access": access}
+        return {"alias": alias, **hosts[alias], "revision": state["revision"]}
+
+    def bind(self, service: str, revision: int, *, host: str | None, item: str | None = None) -> dict:
+        """Define ou limpa o padrão do serviço ou a exceção de um item."""
+        _check_service(service)
+        if item is not None and not _valid_item(item):
+            raise PublicHostError("invalid_item", "Informe um identificador de item válido.")
+        with self.transaction(revision) as state:
+            if host is not None:
+                self._require_host(state, host)
+            bindings = state["bindings"]
+            binding = bindings.get(service, {})
+            if item is None:
+                if host is None:
+                    binding.pop("preferred_host", None)
+                else:
+                    binding["preferred_host"] = host
+            else:
+                overrides = binding.get("overrides", {})
+                if host is None:
+                    overrides.pop(item, None)
+                else:
+                    overrides[item] = host
+                if overrides:
+                    binding["overrides"] = overrides
+                else:
+                    binding.pop("overrides", None)
+            if binding:
+                bindings[service] = binding
+            else:
+                bindings.pop(service, None)
+        return {"service": service, "item": item, "host": host, "revision": state["revision"]}
+
+    def _inspect(self, state: dict, alias: str) -> dict:
+        host = self._require_host(state, alias)
+        result = {"alias": alias, **host, "revision": state["revision"], "reachability": "unverified"}
+        access = host["access"]
+        if access["type"] == "direct":
+            return {**result, "state": "configured"}
+        try:
+            inventory = read_tunnel_inventory(self.root)
+            result["tunnel_revision"] = inventory.revision
+            route = inventory.select(access["tunnel_alias"], access["route"])
+            if not route.enabled:
+                raise PublicHostError("tunnel_disabled", "O túnel vinculado está desativado no catálogo.")
+            if not route.provisioned:
+                raise PublicHostError("tunnel_not_provisioned", "A rota vinculada aguarda provisionamento.")
+        except PublicHostError as error:
+            return {**result, "state": "pending", "reason_code": error.code, "message": str(error)}
+        return {**result, "state": "configured"}
+
+    def inspect(self, alias: str) -> dict:
+        """Consulta a configuração e as pendências observáveis localmente."""
+        return self._inspect(self.read(), alias)
+
+    def resolve(self, service: str, item: str | None = None) -> dict:
+        """Seleciona a exceção antes do padrão, mantendo a seleção mesmo quando pendente."""
+        _check_service(service)
+        if item is not None and not _valid_item(item):
+            raise PublicHostError("invalid_item", "Informe um identificador de item válido.")
+        state = self.read()
+        binding = state["bindings"].get(service, {})
+        override = binding.get("overrides", {}).get(item)
+        alias = override or binding.get("preferred_host")
+        result = {"service": service, "item": item}
+        if alias is None:
+            return {**result, "state": "unbound", "revision": state["revision"]}
+        return {**result, "selection": "override" if override else "default", **self._inspect(state, alias)}

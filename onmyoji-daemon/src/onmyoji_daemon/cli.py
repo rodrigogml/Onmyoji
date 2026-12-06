@@ -9,6 +9,7 @@ import sys
 import time
 
 from .rpc import RpcError, call
+from .public_hosts import cli as public_hosts_cli
 from .supervisor import Supervisor, endpoint
 from .telegram_commands import command_sync_is_current
 from . import management
@@ -48,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="action", required=True); sub.add_parser("run"); sub.add_parser("interactive"); sub.add_parser("list-services")
     from .task_scheduler.cli import register as register_task_cli
     register_task_cli(sub)
+    public_hosts_cli.register(sub)
     sub.add_parser("prepare-instance"); sub.add_parser("install-instance"); install_runtime = sub.add_parser("install-runtime"); install_runtime.add_argument("--repair", action="store_true"); install_runtime.add_argument("--use-sudo", action="store_true", help="Autoriza sudo somente para instalar bibliotecas no Python global"); install_runtime.add_argument("--check-only", action="store_true", help="Valida o runtime sem instalar dependências"); sub.add_parser("remove-instance")
     sub.add_parser("publication-diagnose", help="Diagnostica Gateway/Tunnel sem iniciar serviços ou alterar arquivos")
     sub.add_parser("process-status"); sub.add_parser("process-start")
@@ -124,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     migration = sub.add_parser("publication-migrate"); migration.add_argument("migration_action", choices=["inspect", "apply", "rollback"]); migration.add_argument("--confirm", action="store_true")
     tls = miniapps_sub.add_parser("tls"); tls_sub = tls.add_subparsers(dest="tls_action", required=True); tls_sub.add_parser("status"); trust = tls_sub.add_parser("install-trust"); trust.add_argument("--confirm", action="store_true")
     args = parser.parse_args(argv); root = args.onmyoji_root.resolve()
+    if args.action == "public-hosts":
+        return public_hosts_cli.run(root, args)
     def install_service_action():
         if args.resource_limits is not None and not isinstance(args.resource_limits, dict): return False, "--resource-limits deve conter um objeto JSON."
         return management.install_service(
