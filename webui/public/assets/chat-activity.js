@@ -2,6 +2,28 @@ import { notifyChat } from './chat-notifications.js';
 import { renderMessageText } from './chat-format.js';
 
 const activityKinds = ['commentary', 'reasoning_summary', 'execution'];
+let openCallButton;
+
+function showMcpCall(dialog, item) {
+    const call = item.details;
+    dialog.querySelector('[data-chat-mcp-title]').textContent = call.tool;
+    const status = document.createElement('p');
+    const parts = [item.text.slice(call.tool.length + ' · '.length), call.server];
+    if (Number.isSafeInteger(call.duration_ms)) parts.push(`${call.duration_ms} ms`);
+    status.textContent = parts.filter(Boolean).join(' · ');
+    const sections = [status];
+    for (const [key, label] of [['arguments', 'Parâmetros'], ['result', 'Retorno'], ['error', 'Erro']]) {
+        if (typeof call[key] !== 'string') continue;
+        const heading = document.createElement('h3');
+        heading.textContent = label;
+        const pre = document.createElement('pre');
+        pre.tabIndex = 0;
+        pre.setAttribute('aria-label', label);
+        pre.textContent = call[key];
+        sections.push(heading, pre);
+    }
+    dialog.querySelector('[data-chat-mcp-body]').replaceChildren(...sections);
+}
 
 export function visibleActivityKinds({ show_activity, reasoning_summary, show_execution }) {
     const kinds = [];
@@ -41,7 +63,9 @@ export function mergeCommentWindow(message, previous, visible) {
     }
     message.activity_before = missingBefore(comments, message.activity_start);
     const unchanged = comments.length === older.length
-        && comments.every((item, index) => item.id === older[index].id && item.kind === older[index].kind && item.text === older[index].text)
+        && comments.every((item, index) => item.id === older[index].id && item.kind === older[index].kind && item.text === older[index].text
+            && Boolean(item.details) === Boolean(older[index].details)
+            && (!item.details || item.updated_at === older[index].updated_at))
         && previous?.activity_before === message.activity_before;
     if (comments.length) message.activity = unchanged ? older : comments;
     else delete message.activity;
@@ -119,7 +143,32 @@ export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevio
                     entry.row.dataset.chatActivityEntry = item.kind;
                     entry.heading.replaceChildren(node.querySelector(`[data-chat-activity-kind="${item.kind}"]`).content.cloneNode(true));
                 }
-                if (entry.text !== item.text) {
+                if (item.kind === 'execution' && typeof item.details?.tool === 'string') {
+                    if (!entry.callButton) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'chat-mcp-call';
+                        button.setAttribute('aria-haspopup', 'dialog');
+                        button.addEventListener('click', () => {
+                            const dialog = document.querySelector('[data-chat-mcp-dialog]');
+                            showMcpCall(dialog, entry.call);
+                            openCallButton = button;
+                            dialog.showModal();
+                            dialog.addEventListener('close', () => { openCallButton = null; }, { once: true });
+                        });
+                        entry.callButton = button;
+                        entry.body.replaceChildren(button);
+                    }
+                    if (entry.call !== item) {
+                        entry.call = item;
+                        entry.callButton.textContent = item.text;
+                        if (openCallButton === entry.callButton) {
+                            const dialog = document.querySelector('[data-chat-mcp-dialog]');
+                            if (dialog.open) showMcpCall(dialog, item);
+                        }
+                    }
+                } else if (entry.text !== item.text || entry.callButton) {
+                    entry.callButton = null;
                     entry.body.replaceChildren();
                     renderMessageText(entry.body, item.text, codeTemplate);
                     entry.text = item.text;

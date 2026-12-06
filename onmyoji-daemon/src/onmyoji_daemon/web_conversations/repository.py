@@ -980,9 +980,10 @@ class WebConversationRepository:
                                   (conversation, message)).fetchone()
             if row is None:
                 raise WebConversationError("not_found", "Mensagem não encontrada.")
-        return self._project_message(row, activity_before)
+        return self._project_message(row, activity_before, export_activity=export_activity)
 
-    def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None) -> dict[str, Any]:
+    def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None, *,
+                         export_activity: bool = False) -> dict[str, Any]:
         message = _public_message(row[:-10])
         voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated, blocks, intermediate, media_final, queue = row[-10:]
         if queue == "queue":
@@ -1017,7 +1018,7 @@ class WebConversationRepository:
         elif voice_state:
             message["voice_state"] = voice_state
         if activity_inbox is not None:
-            self._project_activity(message, activity_inbox, activity_before)
+            self._project_activity(message, activity_inbox, activity_before, export_activity=export_activity)
         if details_inbox is not None:
             files = [_public_turn_file(file) for file in self.db.execute("""SELECT
                 id,path,kind,previous_path,added,removed,diff IS NOT NULL,truncated
@@ -1054,7 +1055,8 @@ class WebConversationRepository:
         else:
             self.db.execute("UPDATE web_messages SET activity_start=NULL WHERE id=?", (identifier,))
 
-    def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None) -> None:
+    def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None, *,
+                          export_activity: bool) -> None:
         # Correções compartilham a execução, mas dividem o log no ponto de entrada.
         peers = self.db.execute("""SELECT m.inbox_id,m.id,m.activity_start FROM web_messages m
             JOIN inbox_items i ON i.id=m.inbox_id WHERE m.role='user' AND m.state!='removed'
@@ -1069,13 +1071,15 @@ class WebConversationRepository:
             end = peers[index + 1][2] if index + 1 < len(peers) else end
             if index:
                 message['activity_start'] = start
-        rows = self.db.execute("""SELECT sequence,text,updated_at,kind FROM web_activity
+        rows = self.db.execute("""SELECT sequence,text,updated_at,kind,CASE WHEN NOT ? THEN details END FROM web_activity
             WHERE inbox_id=? AND sequence<? AND sequence>? AND sequence<=? ORDER BY sequence DESC LIMIT ?""",
-            (inbox, MAX_CURSOR if before is None else before, start, end, ACTIVITY_PAGE + 1))
+            (export_activity, inbox, MAX_CURSOR if before is None else before, start, end, ACTIVITY_PAGE + 1))
         comments = []
         remaining = ACTIVITY_PAGE_BYTES
-        for sequence, text, at, kind in rows:
+        for sequence, text, at, kind, details in rows:
             entry = {"id": sequence, "kind": kind, "text": text, "updated_at": at}
+            if details:
+                entry["details"] = json.loads(details)
             remaining -= len(json.dumps(entry, ensure_ascii=False).encode("utf-8")) + 1
             if len(comments) == ACTIVITY_PAGE or (comments and remaining < 0):
                 message["activity_before"] = comments[-1]["id"]
@@ -1162,7 +1166,7 @@ class WebConversationRepository:
                 {boundary} ORDER BY sequence {order} LIMIT ?""", (conversation, conversation, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
             for row in cursor:
-                message = self._project_message(row)
+                message = self._project_message(row, export_activity=export_activity)
                 remaining -= len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + 1
                 if messages and remaining < 0:
                     break
@@ -1583,7 +1587,8 @@ class WebConversationRepository:
         self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
         return inbox
 
-    def record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str) -> bool:
+    def record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str,
+                        details: dict[str, Any] | None = None) -> bool:
         """Registra atividade visível do turno em ordem e atualiza o estado das operações."""
         if (not isinstance(item_id, str) or not 1 <= len(item_id) <= 512
                 or kind not in ("commentary", "reasoning_summary", "execution") or not isinstance(text, str)):
@@ -1597,8 +1602,8 @@ class WebConversationRepository:
         except WebConversationError:
             return False
         with self._write():
-            cursor = self.db.execute("""INSERT INTO web_activity(inbox_id,sequence,item_id,text,updated_at,kind)
-                SELECT i.id,(SELECT COALESCE(MAX(sequence),0)+1 FROM web_activity WHERE inbox_id=i.id),:item,:text,:at,:kind
+            cursor = self.db.execute("""INSERT INTO web_activity(inbox_id,sequence,item_id,text,updated_at,kind,details)
+                SELECT i.id,(SELECT COALESCE(MAX(sequence),0)+1 FROM web_activity WHERE inbox_id=i.id),:item,:text,:at,:kind,:details
                 FROM execution_turns e
                 JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web' AND i.state IN ('running','accepted')
                 JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
@@ -1609,10 +1614,11 @@ class WebConversationRepository:
                     AND ((:kind='commentary' AND w.show_activity=1)
                         OR (:kind='reasoning_summary' AND w.reasoning_summary!='none')
                         OR (:kind='execution' AND w.show_execution=1))
-                ON CONFLICT(inbox_id,item_id) DO UPDATE SET text=excluded.text,updated_at=excluded.updated_at
+                ON CONFLICT(inbox_id,item_id) DO UPDATE SET text=excluded.text,updated_at=excluded.updated_at,details=excluded.details
                     WHERE web_activity.kind='execution' AND excluded.kind='execution'
-                        AND web_activity.text!=excluded.text""",
-                {"item": item_id, "text": text, "at": time.time(), "kind": kind, "execution": execution_id})
+                        AND (web_activity.text!=excluded.text OR web_activity.details IS NOT excluded.details)""",
+                {"item": item_id, "text": text, "at": time.time(), "kind": kind, "execution": execution_id,
+                 "details": json.dumps(details, ensure_ascii=True) if details is not None else None})
             return cursor.rowcount != 0
 
     def _active_telemetry(self, inbox: str, execution: str) -> tuple[str, int, str, str | None] | None:

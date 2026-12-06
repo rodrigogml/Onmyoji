@@ -30,6 +30,7 @@ from ..telegram_persistence import GatewayPersistenceError
 from ..telegram_process import ProcessRecoveryError, record_process, recover_process, mark_stopped
 from ..telegram_thread_lifecycle import TelegramThreadLifecycleError
 from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
+from .mcp_activity import mcp_activity_details
 from .recovery import ExecutionRecovery
 from .turn_telemetry import TurnTelemetry, normalize_context_usage, normalize_file_changes, normalize_plan, normalize_turn_diff
 from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
@@ -1374,10 +1375,16 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             return
         if not isinstance(item_type, str):
             return
+        details = None
         if item_type in _WEB_EXECUTION_ITEMS:
             status = item.get("status")
             label = _WEB_EXECUTION_STATUSES.get(status, "Concluído") if isinstance(status, str) else "Concluído"
-            kind, text = "execution", f"{_WEB_EXECUTION_ITEMS[item_type]} · {'Em execução' if started else label}"
+            title = _WEB_EXECUTION_ITEMS[item_type]
+            if item_type == "mcpToolCall":
+                details = mcp_activity_details(item, started=started)
+                if details:
+                    title = details["tool"]
+            kind, text = "execution", f"{title} · {'Em execução' if started else label}"
         elif started:
             return
         elif item_type == "agentMessage" and item.get("phase") == "commentary":
@@ -1389,7 +1396,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         else:
             return
         try:
-            self.store.web_record_activity(active.execution_id, identifier, kind=kind, text=text)
+            self.store.web_record_activity(active.execution_id, identifier, kind=kind, text=text, details=details)
         except sqlite3.Error:
             self._diagnostic("web.activity_unavailable", execution_id=active.execution_id)
 

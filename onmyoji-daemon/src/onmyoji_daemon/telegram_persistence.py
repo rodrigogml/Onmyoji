@@ -31,7 +31,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -220,6 +220,11 @@ class GatewayStore:
             if version <= 28:
                 migrate_project_icon_collection(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (29,?)", (time.time(),))
+
+            if version <= 29:
+                if "details" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_activity)")}:
+                    self.db.execute("ALTER TABLE web_activity ADD COLUMN details TEXT")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (30,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -569,8 +574,9 @@ class GatewayStore:
                              attachment_ids: list[str]) -> list[dict[str, Any]]:
         return self.web.attachments.for_turn(conversation, generation, inbox, attachment_ids)
 
-    def web_record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str) -> bool:
-        return self.web.record_activity(execution_id, item_id, kind=kind, text=text)
+    def web_record_activity(self, execution_id: str, item_id: str, *, kind: str, text: str,
+                            details: dict[str, Any] | None = None) -> bool:
+        return self.web.record_activity(execution_id, item_id, kind=kind, text=text, details=details)
 
     def finish_web_execution(self, execution_id: str, *, state: str, text: str = "", failure_code: str = "") -> None:
         with self.lock, self.db:

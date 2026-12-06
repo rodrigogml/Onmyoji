@@ -1288,6 +1288,42 @@ def test_web_log_reports_public_summaries_and_updates_execution_in_place(web_gat
     assert [(item["id"], item["kind"], item["text"]) for item in activity] == expected
 
 
+def test_web_mcp_call_persists_named_activity_and_safe_previews(web_gateway):
+    gateway, app = web_gateway
+    owner = "f" * 64
+    conversation = gateway.store.web_create(owner, show_execution=True)["id"]
+    message = gateway.store.web_submit(owner, conversation, "4" * 16, "Consultar")
+    during = []
+
+    def observe(context, event):
+        gateway._app_event("turn/started", {**context, "turn": {"id": context["turnId"]}}, event)
+        call = {
+            "id": "mcp-call", "type": "mcpToolCall", "server": "mcp-example", "tool": "find_invoice",
+            "arguments": {"page": 1, "apiKey": "PRIVATE_KEY_VALUE"}, "status": "inProgress",
+        }
+        gateway._app_event("item/started", {**context, "item": call}, event)
+        during.extend(gateway.store.web_message(owner, conversation, message["id"])["activity"])
+        call.update(status="failed", durationMs=24, error={"message": "Authorization: Bearer PRIVATE_BEARER"},
+                    result={"content": [{"type": "image", "data": "PRIVATE_IMAGE"}],
+                            "structuredContent": {"id": 42}, "_meta": {"secret": "PRIVATE_METADATA"}})
+        gateway._app_event("item/completed", {**context, "item": call}, event)
+
+    app.before_completion = observe
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    assert len(during) == 1 and during[0]["text"] == "find_invoice · Em execução"
+    assert "result" not in during[0]["details"]
+    finished, = gateway.store.web_message(owner, conversation, message["id"])["activity"]
+    assert finished["id"] == during[0]["id"]
+    assert finished["text"] == "find_invoice · Falhou"
+    details = finished["details"]
+    assert details["server"] == "mcp-example" and details["duration_ms"] == 24
+    assert '"page": 1' in details["arguments"] and '"id": 42' in details["result"]
+    assert "Authorization:" in details["error"] and "PRIVATE_" not in str(details)
+    exported, = gateway.store.web.message(owner, conversation, message["id"], export_activity=True)["activity"]
+    assert "details" not in exported
+
+
 def test_web_turn_telemetry_follows_bound_turn_and_uses_authoritative_diff(web_gateway):
     gateway, app = web_gateway
     owner = "f" * 64

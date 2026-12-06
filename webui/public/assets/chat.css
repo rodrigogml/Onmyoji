@@ -2421,6 +2421,34 @@ button.chat-changed-file:is(:hover, :focus-visible) {
     width: min(52rem, calc(100% - 1rem));
 }
 
+.chat-mcp-call {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    overflow-wrap: anywhere;
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+.chat-mcp-dialog h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.chat-mcp-dialog h3 {
+    margin: 1rem 0 0.4rem;
+    font-size: 0.92rem;
+}
+
+.chat-mcp-dialog pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .chat-diff-body {
     padding: 0.6rem;
 }

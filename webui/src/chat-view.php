@@ -382,6 +382,16 @@ if ($chatLive ?? false) :
             <pre tabindex="0" aria-label="Diferenças do arquivo" data-chat-diff-output hidden><code data-chat-diff-text></code></pre>
         </div>
     </dialog>
+    <dialog class="chat-image-dialog chat-diff-dialog chat-mcp-dialog" data-chat-mcp-dialog aria-labelledby="chat-mcp-title">
+        <div class="chat-image-bar">
+            <h2 id="chat-mcp-title" data-chat-mcp-title>Chamada MCP</h2>
+            <form method="dialog">
+                <button type="submit" class="chat-icon-button" title="Fechar"
+                        aria-label="Fechar detalhes da chamada" autofocus><?= $chatIcon('close') ?></button>
+            </form>
+        </div>
+        <div class="chat-diff-body" data-chat-mcp-body></div>
+    </dialog>
     <dialog id="chat-model-dialog" data-portal-dialog data-chat-model-dialog aria-labelledby="chat-model-title">
         <header class="panel-header">
             <?= $chatIcon('brain') ?>

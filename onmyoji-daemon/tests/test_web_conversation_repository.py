@@ -186,6 +186,7 @@ def test_v20_migration_keeps_existing_comments_and_disables_new_output(store):
     with store.db:
         store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=20")
         store.db.execute("ALTER TABLE web_activity DROP COLUMN kind")
+        store.db.execute("ALTER TABLE web_activity DROP COLUMN details")
         for column in ("reasoning_summary", "show_execution"):
             store.db.execute(f"ALTER TABLE web_conversations DROP COLUMN {column}")
         store.db.execute("INSERT INTO web_activity VALUES (?,1,'old','Comentário anterior',2)", (inbox,))

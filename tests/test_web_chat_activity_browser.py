@@ -66,6 +66,18 @@ ACTIVITY_CHECK = r"""
     await waitFor('innerWidth === 320', 'A página não entrou no modo estreito.');
     const mobile = await measure();
     if (!await fits()) throw Error('Os comentários não couberam na largura móvel.');
+    await click('.chat-mcp-call');
+    if (!await evaluate(`(() => {
+        const dialog = document.querySelector('[data-chat-mcp-dialog]');
+        return dialog.open && dialog.getBoundingClientRect().width <= innerWidth
+            && dialog.querySelector('h2').textContent === 'find_invoice'
+            && dialog.textContent.includes('mcp-example') && dialog.textContent.includes('24 ms')
+            && dialog.querySelector('[aria-label="Parâmetros"]').textContent.includes('"page": 1')
+            && dialog.querySelector('[aria-label="Retorno"]').textContent === '<b>Resultado</b>'
+            && !dialog.querySelector('b');
+    })()`)) throw Error('Os detalhes da chamada MCP devem caber no celular e renderizar o retorno como texto.');
+    await click('[data-chat-mcp-dialog] button[type="submit"]');
+    await waitFor("!document.querySelector('[data-chat-mcp-dialog]').open", 'O modal de chamada MCP deve fechar.');
     await evaluate(`window.previousEntry = ${entries}[0]`);
     await click('[data-chat-activity-more]');
     await waitFor(`${entries}[0]?.textContent.includes('Primeiro comentário')`, 'Os comentários anteriores não foram anexados ao início.');
@@ -178,9 +190,11 @@ def test_public_comments_stay_with_turn_and_preserve_user_attachment_layout(tmp_
         for index, (kind, text) in enumerate((
             ("commentary", "Primeiro comentário"),
             ("reasoning_summary", "Conferindo o documento."),
-            ("execution", "Encontrei o registro."),
+            ("execution", "find_invoice · Concluído"),
         )):
-            assert store.web_record_activity(execution, str(index), kind=kind, text=text)
+            details = {"tool": "find_invoice", "server": "mcp-example", "duration_ms": 24,
+                       "arguments": '{"page": 1}', "result": "<b>Resultado</b>"} if kind == "execution" else None
+            assert store.web_record_activity(execution, str(index), kind=kind, text=text, details=details)
         message_detail = store.web_message
         terminal = False
 
