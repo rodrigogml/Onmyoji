@@ -188,6 +188,11 @@ $connectorAction = static function (string $action, string $alias, string $label
                     data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
                     title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?><span class="tunnel-action-label">Gerenciar</span></button>
         <?php else : ?>
+            <?php if (filter_var($row['label'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false) : ?>
+                <a class="primary-button secondary-button catalog-icon-button" id="cloudflare-open-tunnel-<?= $key ?>"
+                   href="https://<?= $escape($row['label']) ?>" target="_blank" rel="noopener noreferrer"
+                   title="Abrir túnel em nova aba" aria-label="Abrir <?= $escape($row['label']) ?> em nova aba"><?= $icon('external-link') ?><span class="tunnel-action-label">Abrir</span></a>
+            <?php endif; ?>
             <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-edit-tunnel-<?= $key ?>" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-edit-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-edit-tunnel-dialog-<?= $key ?>"

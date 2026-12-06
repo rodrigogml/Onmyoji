@@ -1183,12 +1183,39 @@ def test_web_ui_tunnel_uses_the_same_actions_and_editor_as_forwarding(tmp_path: 
             run_browser_check(tmp_path, base, cookies, r"""
     await command('Page.navigate', {url: base + '/?section=tuneis'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-edit-tunnel-painel')", 'Túnel da Web UI ausente.');
-    const rows = await evaluate(`['painel', 'forward'].map(alias =>
-        [...document.querySelectorAll('#cloudflare-tunnel-record-' + alias + ' button')]
-            .map(button => button.querySelector('.tunnel-action-label').textContent.trim()))`);
-    for (const actions of rows) {
-        if (actions.join(',') !== 'Editar,Testar,Desativar,Excluir') throw new Error(JSON.stringify(rows));
+    const rows = await evaluate(`['painel', 'forward'].map(alias => {
+        const row = document.querySelector('#cloudflare-tunnel-record-' + alias);
+        const link = row.querySelector('a.catalog-icon-button');
+        return {
+            alias,
+            labels: [...row.querySelectorAll('.tunnel-action-label')].map(label => label.textContent.trim()),
+            url: link?.href,
+            newTab: link?.target === '_blank' && link.relList.contains('noopener') && link.relList.contains('noreferrer'),
+        };
+    })`);
+    for (const {alias, labels, url, newTab} of rows) {
+        if (labels.join(',') !== 'Abrir,Editar,Testar,Desativar,Excluir' || url !== 'https://' + alias + '.exemplo.test/' || !newTab) {
+            throw new Error(JSON.stringify(rows));
+        }
     }
+    // Use a local URL for the click so opening the tab never depends on public DNS.
+    const tabUrl = base + '/assets/app.css';
+    await command('Runtime.evaluate', {userGesture: true, expression: `(() => {
+        const link = document.querySelector('#cloudflare-open-tunnel-painel');
+        link.href = ${JSON.stringify(tabUrl)};
+        link.click();
+    })()`});
+    let openedTab;
+    const deadline = Date.now() + 5000;
+    while (!openedTab && Date.now() < deadline) {
+        const {targetInfos} = await command('Target.getTargets');
+        openedTab = targetInfos.find(target => target.type === 'page' && target.url === tabUrl);
+        if (!openedTab) await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    if (!openedTab || await evaluate('location.search') !== '?section=tuneis') {
+        throw new Error('O link do túnel não abriu em uma nova aba.');
+    }
+    await command('Target.closeTarget', {targetId: openedTab.targetId});
     for (const alias of ['painel', 'forward']) {
         await evaluate("document.querySelector('#cloudflare-edit-tunnel-" + alias + "').click()");
         const dialog = '#cloudflare-edit-tunnel-dialog-' + alias;
@@ -1254,26 +1281,26 @@ def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) ->
         const layouts = await evaluate(`['responsive', 'legado'].map(alias => {
             const row = document.querySelector('#cloudflare-tunnel-record-' + alias);
             const actions = row.querySelector('.catalog-row-actions');
-            const buttons = [...actions.querySelectorAll('button')];
-            const rects = buttons.map(button => button.getBoundingClientRect());
+            const controls = [...actions.querySelectorAll('.catalog-icon-button')];
+            const rects = controls.map(control => control.getBoundingClientRect());
             const actionsBox = actions.getBoundingClientRect();
             return {
                 alias,
-                count: buttons.length,
+                count: controls.length,
                 sameLine: rects.every(rect => Math.abs(rect.top - rects[0].top) < 2),
                 onNextLine: actionsBox.top >= row.cells[1].getBoundingClientRect().bottom,
                 inside: rects.every(rect => rect.left >= actionsBox.left - 1 && rect.right <= innerWidth),
                 rightAligned: Math.abs(actionsBox.right - rects.at(-1).right) < 1,
                 compact: rects.every(rect => Math.abs(rect.width - rect.height) < 2),
-                icons: buttons.every(button => button.firstElementChild.checkVisibility()),
-                names: buttons.every(button => button.getAttribute('aria-label') && button.title),
-                labels: buttons.every(button =>
-                    button.querySelector('.tunnel-action-label').checkVisibility() === ${!stacked}),
+                icons: controls.every(control => control.firstElementChild.checkVisibility()),
+                names: controls.every(control => control.getAttribute('aria-label') && control.title),
+                labels: controls.every(control =>
+                    control.querySelector('.tunnel-action-label').checkVisibility() === ${!stacked}),
                 overflow: document.documentElement.scrollWidth > innerWidth,
             };
         })`);
         for (const layout of layouts) {
-            const expectedCount = layout.alias === 'responsive' ? 4 : 1;
+            const expectedCount = layout.alias === 'responsive' ? 5 : 1;
             if (layout.count !== expectedCount || !layout.sameLine || layout.onNextLine !== stacked
                 || !layout.inside || !layout.rightAligned || (stacked && !layout.compact)
                 || !layout.icons || !layout.names || !layout.labels || layout.overflow) {
