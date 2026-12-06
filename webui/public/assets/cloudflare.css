@@ -179,30 +179,74 @@
     white-space: nowrap;
 }
 
-@media (max-width: 540px) {
-    #cloudflare-tunnel-table {
-        table-layout: fixed;
+#cloudflare-tunnel-table .catalog-icon-button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.35rem;
+    width: auto;
+    min-width: 0;
+    padding-inline: 0.6rem;
+}
+
+#cloudflare-tunnel-table .catalog-icon-button > :not(.tunnel-action-label) {
+    flex: none;
+}
+
+#cloudflare-tunnel-table .tunnel-action-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+    #cloudflare-tunnel-table,
+    #cloudflare-tunnel-table tbody {
+        display: block;
     }
 
-    #cloudflare-tunnel-table :is(th, td) {
-        padding-inline: 0.25rem;
+    #cloudflare-tunnel-table thead {
+        display: none;
+    }
+
+    #cloudflare-tunnel-table tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding-block: 0.5rem;
+    }
+
+    #cloudflare-tunnel-table tbody tr + tr {
+        border-block-start: 1px solid var(--border);
     }
 
     #cloudflare-tunnel-table tbody :is(th, td) {
-        vertical-align: top;
+        min-width: 0;
+        padding: 0.35rem 0.25rem;
+        text-align: start;
     }
 
-    #cloudflare-tunnel-table thead th:nth-child(2) {
-        width: 5.25rem;
-    }
-
-    #cloudflare-tunnel-table thead th:last-child {
-        width: 3.25rem;
+    #cloudflare-tunnel-table tbody td:last-child {
+        grid-column: 1 / -1;
     }
 
     #cloudflare-tunnel-table .catalog-row-actions {
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 0.35rem;
+    }
+
+    #cloudflare-tunnel-table .catalog-row-actions > * {
+        min-width: 0;
+    }
+
+    #cloudflare-tunnel-table .catalog-row-actions > :only-child {
+        grid-column: 1 / -1;
+    }
+
+    #cloudflare-tunnel-table .catalog-icon-button {
+        width: 100%;
+        padding-inline: 0.35rem;
     }
 }
 

@@ -198,24 +198,25 @@ $connectorAction = static function (string $action, string $alias, string $label
             <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-integrated-tunnel" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-integrated-tunnel-dialog"
                     data-cloudflare-open-dialog="cloudflare-integrated-tunnel-dialog"
-                    title="Configurar túnel da instância" aria-label="Configurar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?></button>
+                    title="Configurar túnel da instância" aria-label="Configurar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?><span class="tunnel-action-label">Configurar</span></button>
         <?php elseif ($row['legacy']) : ?>
             <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-tunnel-<?= $key ?>" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-manage-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
-                    title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?></button>
+                    title="Gerenciar túnel" aria-label="Gerenciar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?><span class="tunnel-action-label">Gerenciar</span></button>
         <?php else : ?>
             <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-edit-tunnel-<?= $key ?>" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-edit-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-edit-tunnel-dialog-<?= $key ?>"
-                    title="Editar túnel" aria-label="Editar túnel <?= $escape($row['label']) ?>"<?= $row['delete_pending'] ? ' disabled' : $disabled ?>><?= $icon('edit') ?></button>
+                    title="Editar túnel" aria-label="Editar túnel <?= $escape($row['label']) ?>"<?= $row['delete_pending'] ? ' disabled' : $disabled ?>><?= $icon('edit') ?><span class="tunnel-action-label">Editar</span></button>
             <form method="post" action="<?= $escape($tunnelsUrl) ?>" data-portal-form>
                 <?php $registeredTunnelAction('test_registered_tunnel', $row['alias'], false); ?>
                 <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-test-tunnel-<?= $key ?>" type="submit"
                         data-portal-open-dialog="cloudflare-registered-tunnel-diagnostic-dialog" data-portal-pending="Testando túnel…"
-                        data-portal-busy-button aria-haspopup="dialog" aria-controls="cloudflare-registered-tunnel-diagnostic-dialog"
+                        data-portal-busy-button="keep-label" aria-haspopup="dialog" aria-controls="cloudflare-registered-tunnel-diagnostic-dialog"
                         title="Testar túnel" aria-label="Testar túnel <?= $escape($row['label']) ?>"<?= $disabled ?>>
                     <span><?= $icon('test') ?></span>
+                    <span class="tunnel-action-label">Testar</span>
                     <span data-portal-busy-label aria-hidden="true"></span>
                 </button>
             </form>
@@ -236,12 +237,13 @@ $connectorAction = static function (string $action, string $alias, string $label
                     <?php if ($confirmation) : ?>aria-haspopup="dialog" aria-controls="cloudflare-activate-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-activate-tunnel-dialog-<?= $key ?>"<?php endif; ?><?= $row['delete_pending'] ? ' disabled' : $disabled ?>>
                 <span class="cloudflare-tunnel-switch-track" aria-hidden="true"></span>
+                <span class="tunnel-action-label"><?= $active ? 'Desativar' : 'Ativar' ?></span>
             </button>
             <?php if (!$confirmation) : ?></form><?php endif; ?>
             <button class="primary-button catalog-icon-button danger-button" id="cloudflare-delete-tunnel-<?= $key ?>" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-delete-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-delete-tunnel-dialog-<?= $key ?>"
-                    title="Excluir túnel" aria-label="Excluir túnel <?= $escape($row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?></button>
+                    title="Excluir túnel" aria-label="Excluir túnel <?= $escape($row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?><span class="tunnel-action-label">Excluir</span></button>
         <?php endif; ?>
     <?php };
     $renderCatalogTable('cloudflare-tunnels-title', 'Hostname', $rows, $renderTunnelActions,

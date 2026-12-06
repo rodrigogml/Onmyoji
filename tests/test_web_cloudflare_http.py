@@ -1202,3 +1202,65 @@ def test_integrated_tunnel_dialog_configures_and_polls_on_tunnels_page(tmp_path:
 """, timeout=45)
         finally:
             server.terminate()
+
+
+def test_tunnel_actions_keep_labels_on_one_responsive_row(tmp_path: Path) -> None:
+    from tests.web_chromium import run_browser_check
+
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(ROOT / "webui", tmp_path / "webui")
+    module = tmp_path / "onmyoji-daemon/src/onmyoji_daemon/cloudflare_tunnel/web.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(PYTHON_BRIDGE, encoding="utf-8")
+    config = tmp_path / "configs/onmyoji-system.toml"
+    config.parent.mkdir()
+    config.write_text(f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n',
+                      encoding="utf-8")
+    fixture = tmp_path / "tmp/status.json"
+    fixture.parent.mkdir(exist_ok=True)
+    fixture.write_text(json.dumps({"management": {"revision": 9, "accounts": [], "zones": [], "tunnels": [{
+        "alias": "responsive", "hostname": "long-hostname-for-responsive-layout.exemplo.test",
+        "destination_type": "forward", "destination_url": "http://127.0.0.1:8000",
+        "active": True, "operational_state": "active", "tunnel_id": REMOTE_TUNNEL_ID,
+    }]}}), encoding="utf-8")
+    create_admin(php, tmp_path)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{listener.getsockname()[1]}"
+    base = f"http://{address}"
+    browser, cookies = new_browser()
+    environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
+    with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+        try:
+            sign_in(browser, base, server=server)
+            run_browser_check(tmp_path, base, cookies, r"""
+    await command('Page.navigate', {url: base + '/?section=tuneis'});
+    await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-edit-tunnel-responsive')", 'Tunnel fixture missing.');
+    for (const width of [320, 360, 412, 540, 760, 1024, 1440]) {
+        await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
+        const layout = await evaluate(`(() => {
+            const row = document.querySelector('#cloudflare-tunnel-record-responsive');
+            const buttons = [...row.querySelectorAll('button')];
+            const rects = buttons.map(button => button.getBoundingClientRect());
+            return {
+                count: buttons.length,
+                sameLine: rects.every(rect => Math.abs(rect.top - rects[0].top) < 2),
+                inside: rects.every(rect => rect.left >= 0 && rect.right <= innerWidth),
+                labels: buttons.every(button => {
+                    const label = button.querySelector('.tunnel-action-label');
+                    return label?.textContent.trim() && label.getBoundingClientRect().width > 0
+                        && getComputedStyle(label).textOverflow === 'ellipsis';
+                }),
+                overflow: document.documentElement.scrollWidth > innerWidth,
+            };
+        })()`);
+        if (layout.count !== 4 || !layout.sameLine || !layout.inside || !layout.labels || layout.overflow) {
+            throw new Error('Invalid responsive actions at ' + width + 'px: ' + JSON.stringify(layout));
+        }
+    }
+""", timeout=45)
+        finally:
+            server.terminate()
