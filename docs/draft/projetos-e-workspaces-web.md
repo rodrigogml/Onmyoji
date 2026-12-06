@@ -108,4 +108,6 @@ python -B onmyoji-daemon/tools/validate_codex_projects.py --output tmp/projetos-
 ```
 
 > [!NOTE]
-> No Windows, o `codex-cli 0.173.0` abriu threads com os `AGENTS.md` e as skills das pastas informadas e carregou `.codex/config.toml` em um repositório confiável. Descarregar a thread antes de retomá-la aplicou a pasta nova e preservou o histórico. O sandbox `unelevated` permitiu ler e escrever na pasta selecionada em `workspace-write` e recusou a escrita na pasta anterior. Em `read-only`, a leitura funcionou e a escrita foi recusada na própria pasta. O teste pelo Gateway e pelo App Server real confirmou a retomada da meta no novo diretório, a reabertura da conversa depois de reiniciar o Codex e a ramificação no mesmo projeto. A execução nativa no Linux segue pendente.
+> O roteiro passou com `codex-cli 0.173.0` no Windows, com sandbox `unelevated`, e no Ubuntu 24.04, com namespaces de usuário habilitados na VM de teste. O Gateway abriu turnos paralelos em projetos distintos e o App Server aplicou as instruções, a configuração confiável e as skills de cada pasta, junto com as skills habilitadas do Shikigami. A troca de pasta preservou o histórico e a meta. Também foram verificadas a retomada depois de reiniciar o Codex e a ramificação no mesmo projeto.
+>
+> Em `workspace-write`, o sandbox permitiu escrever na pasta vigente e na raiz adicional autorizada e recusou a escrita na pasta anterior. Em `read-only`, permitiu leitura e recusou as duas escritas. A verificação de diretório reconheceu a restrição de escrita da conta do daemon nos dois sistemas.

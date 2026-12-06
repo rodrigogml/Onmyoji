@@ -18,7 +18,9 @@ from validate_codex_delegation import ROOT, LoopbackProvider, _message, _texts
 
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
 from onmyoji_daemon.codex_app_server import CodexAppServer
+from onmyoji_daemon.mcp.reconciliation import McpReconciliation
 from onmyoji_daemon.shikigami_skills import ShikigamiSkillMaterializer
+from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.web_conversations.projects import validate_project_workspace
 from onmyoji_daemon.web_conversations.repository import WebConversationError
@@ -46,7 +48,7 @@ def _skill(directory: Path, name: str, body: str) -> None:
 
 def _wait_workers(gateway: Gateway) -> None:
     with gateway.workers_changed:
-        if not gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=10):
+        if not gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=25):
             raise RuntimeError("O Gateway não encerrou a execução de teste.")
 
 
@@ -55,7 +57,7 @@ class ProjectProbe:
         self.executable, self.output = executable, output
         self.old, self.new = output / "antes", output / "depois"
         self.additional = output / "raiz-adicional"
-        self.state, self.workspace = output / "codex-state", output / "workspace"
+        self.state, self.workspace = codex_home(output), output / "workspace"
         self.service = output / "configs" / "daemon" / "services" / "telegram"
         self.phase = "goal"
         self.arrived = [threading.Event(), threading.Event()]
@@ -126,7 +128,11 @@ plugins = false
 memories = false
 [projects.{json.dumps(str(self.new))}]
 trust_level = "trusted"
+[mcp_servers.onmyoji]
+enabled = false
+command = "unused"
 ''', encoding="utf-8")
+        McpReconciliation(self.output).mark_synchronized()
         (self.output / "configs/onmyoji-system.toml").write_text(
             '[codex]\nexecutable=' + json.dumps(self.executable) + '\nmodel="probe"\nsandbox_mode="workspace-write"\nproject_directory='
             + json.dumps(str(self.workspace)) + "\nadditional_writable_directories=" + json.dumps([str(self.additional)]) + "\n",
@@ -181,7 +187,7 @@ trust_level = "trusted"
         self.phase = "resume"
         gateway, client = self.gateway, self.client
         client.stop()
-        client.start()
+        gateway._app_client()
         gateway.store.web_submit(owner, conversation, str(uuid4()), "Retomar conversa após reiniciar o Codex")
         gateway._wake_worker("web:" + conversation)
         _wait_workers(gateway)
