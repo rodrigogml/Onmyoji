@@ -214,12 +214,34 @@ export function bindCatalogueMode(chat, onMode) {
     const showActive = chat.querySelector('[data-chat-show-active]');
     const title = chat.querySelector('[data-chat-catalogue-title]');
     const search = chat.querySelector('[data-chat-search]');
+    const searchBar = search.parentElement;
+    const searchOpen = chat.querySelector('[data-chat-search-open]');
+    const searchClear = chat.querySelector('[data-chat-search-clear]');
+    function showSearch(visible) {
+        searchBar.hidden = !visible;
+        searchOpen.setAttribute('aria-expanded', String(visible));
+    }
+    searchOpen.addEventListener('click', () => {
+        showSearch(true);
+        search.focus({ preventScroll: true });
+    });
+    searchBar.addEventListener('focusout', (event) => {
+        if (!searchBar.contains(event.relatedTarget) && !search.value.trim()) showSearch(false);
+    });
+    searchClear.addEventListener('click', () => {
+        search.value = '';
+        search.focus({ preventScroll: true });
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     showArchived.addEventListener('click', () => onMode(true));
     showActive.addEventListener('click', () => onMode(false));
     return (archived, focus = false) => {
         title.textContent = archived ? 'Arquivadas' : 'Conversas';
         search.placeholder = archived ? 'Buscar arquivadas' : 'Buscar conversas';
         search.setAttribute('aria-label', search.placeholder);
+        searchOpen.setAttribute('aria-label', search.placeholder);
+        searchOpen.title = search.placeholder;
+        if (!search.value) showSearch(false);
         showArchived.hidden = archived;
         showActive.hidden = !archived;
         if (focus) (archived ? showActive : showArchived).focus({ preventScroll: true });

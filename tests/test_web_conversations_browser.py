@@ -16,6 +16,7 @@ from tests.web_chromium import run_browser_check
 
 
 CHAT_CHECK = r"""
+    await command('Emulation.setFocusEmulationEnabled', {enabled: true});
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {
         width, height, deviceScaleFactor: 1, mobile: false
     });
@@ -92,8 +93,22 @@ CHAT_CHECK = r"""
     await waitFor("document.querySelector('[data-chat-sequence=\"28\"]') && document.querySelector('[data-chat-live-latest]').hidden", 'O retorno às mensagens recentes falhou.');
     await click('[data-chat-live-more]');
     await waitFor("[...document.querySelectorAll('[data-chat-thread-title]')].some(e => e.textContent === 'Primeiro tópico')", 'O catálogo não trouxe a próxima página.');
+    const searchField = "document.querySelector('[data-chat-search]')";
+    const searchButton = "document.querySelector('[data-chat-search-open]')";
+    if (await evaluate(`${searchButton}.getAttribute('aria-expanded') !== 'false'`)) throw Error('A busca deve começar recolhida.');
+    await click('[data-chat-search-open]');
+    await waitFor(`document.activeElement === ${searchField}`, 'A lupa não colocou o foco na busca.');
+    await evaluate(`${searchButton}.focus()`);
+    await waitFor(`${searchButton}.getAttribute('aria-expanded') === 'false'`, 'A busca vazia não fechou ao perder o foco.');
+    await click('[data-chat-search-open]');
     await type('[data-chat-search]', 'projecao');
     await waitFor("document.querySelectorAll('[data-chat-thread]').length === 1 && document.querySelector('[data-chat-thread-title]').textContent === 'Primeiro tópico'", 'A busca não encontrou o conteúdo antigo.');
+    await evaluate(`${searchButton}.focus()`);
+    if (await evaluate(`${searchButton}.getAttribute('aria-expanded') !== 'true'`)) throw Error('A busca preenchida deve continuar aberta.');
+    await click('[data-chat-search-clear]');
+    await waitFor(`${searchField}.value === '' && document.activeElement === ${searchField} && document.querySelectorAll('[data-chat-thread]').length > 1`, 'Limpar busca não restaurou a lista nem o foco.');
+    await type('[data-chat-search]', 'projecao');
+    await waitFor("document.querySelectorAll('[data-chat-thread]').length === 1 && document.querySelector('[data-chat-thread-title]').textContent === 'Primeiro tópico'", 'Não foi possível buscar novamente.');
     await click('[data-chat-live-pin]');
     await waitFor("document.querySelector('[data-chat-live-list=pinned] [data-chat-live-pin]')?.getAttribute('aria-pressed') === 'true'", 'A conversa não foi fixada.');
     await click('[data-chat-thread]');
@@ -130,6 +145,7 @@ CHAT_CHECK = r"""
             window.catalogueFailures++;
             return Promise.resolve(new Response('{}', {status: 503}));
         }`);
+    await click('[data-chat-search-open]');
     await type('[data-chat-search]', 'projecao');
     const listFeedback = "document.querySelector('[data-chat-list-feedback][role=status]')";
     const listRetry = "document.querySelector('[data-chat-live-retry=list]')";
@@ -341,6 +357,9 @@ DRAWER_CHECK = r"""
     await touch('touchMove', point(1 / 3, 95));
     await touch('touchEnd');
     await waitClosed('Um arrasto rápido não deve abrir o menu.');
+    // O navegador pode interpretar o primeiro arrasto como voltar no histórico.
+    if (await evaluate(`${chat}.dataset.chatPanel === 'threads'`)) await click(selectedRow);
+    await waitFor(`${chat}.dataset.chatPanel === 'messages'`, 'A conversa precisa estar aberta para testar o próximo gesto.');
     await touch('touchStart', point(1 / 3, 0, 65));
     await new Promise(resolve => setTimeout(resolve, 420));
     await waitClosed('Pressionar fora dos primeiros 40 px não deve revelar o menu.');
@@ -761,6 +780,53 @@ def test_mobile_back_to_list_after_reload_without_a_list_predecessor(tmp_path: P
             run_browser_check(tmp_path, url, cookies, fixture + MOBILE_BACK_AFTER_RELOAD_CHECK)
 
 
+def test_catalogue_toolbar_filters_on_mobile(tmp_path: Path, monkeypatch) -> None:
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        project = gateway.store.projects.create(owner, "Pesquisa")
+        gateway.store.web_create(owner, "Revisar fontes", project_id=project["id"])
+        gateway.store.web_create(owner, "Assunto geral")
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            fixture = f"const project = {json.dumps(project['id'])};\n"
+            run_browser_check(tmp_path, url, cookies, fixture + r"""
+                const select = selector => `document.querySelector(${JSON.stringify(selector)})`;
+                const click = selector => evaluate(`${select(selector)}.click()`);
+                const catalogue = select('[data-chat-project-groups]');
+                const filter = select('[data-chat-project-filter]');
+                const option = `[data-chat-project-filter] button[value="${project}"]`;
+                await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile: false});
+                await command('Page.navigate', {url: base + '/'});
+                await waitFor(`${catalogue}?.textContent.includes('Assunto geral') && ${catalogue}.textContent.includes('Revisar fontes')`, 'A lista inicial não carregou.');
+                await click('[data-chat-filter-open]');
+                await waitFor(`${filter}.matches(':popover-open') && ${select(option)}`, 'O popover não mostrou o projeto.');
+                if (!await evaluate(`(() => {
+                    const buttons = [...document.querySelectorAll('.chat-catalogue-toolbar > button:not([hidden])')];
+                    const [archive, trigger, search] = buttons.map(button => button.getBoundingClientRect());
+                    const popup = ${filter}.getBoundingClientRect();
+                    return archive.top === trigger.top && trigger.top === search.top
+                        && archive.right < trigger.left && trigger.right <= search.left
+                        && popup.left >= 0 && popup.right <= innerWidth && popup.top >= trigger.bottom;
+                })()`)) throw Error('A barra e o popover não couberam na tela móvel.');
+                await click(option);
+                await waitFor(`!${filter}.matches(':popover-open')
+                    && ${catalogue}.textContent.includes('Revisar fontes') && !${catalogue}.textContent.includes('Assunto geral')
+                    && document.activeElement.matches('[data-chat-filter-open][data-chat-filter-active]')`, 'O filtro não limitou a lista ao projeto ou perdeu o foco.');
+                await click('[data-chat-filter-open]');
+                await waitFor(`${filter}.matches(':popover-open') && ${select(option)}.getAttribute('aria-pressed') === 'true'`, 'O popover perdeu a seleção.');
+                await click('[data-chat-project-filter] button[value="all"]');
+                await waitFor(`${catalogue}.textContent.includes('Assunto geral')`, 'Todas as conversas não restaurou a lista.');
+            """)
+
+
 def test_drawer_opens_mobile_catalogue_and_preserves_desktop_selection(tmp_path: Path, monkeypatch) -> None:
     php = shutil.which("php")
     if not php:
@@ -970,7 +1036,11 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                         && list.scrollHeight > list.clientHeight
                         && list.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1;
                 })()`)) throw Error('Os filtros devem preservar a região rolável de conversas.');
-                await select('[data-chat-project-filter]', projectId);
+                await click('[data-chat-filter-open]');
+                const filterOption = `[data-chat-project-filter]:popover-open button[value="${projectId}"]`;
+                await waitFor(`document.querySelector(${JSON.stringify(filterOption)})`, 'O popover não mostrou o projeto.');
+                await click(filterOption);
+                await waitFor("!document.querySelector('[data-chat-project-filter]').matches(':popover-open') && document.activeElement.matches('[data-chat-filter-open][data-chat-filter-active]')", 'O filtro não fechou ou não indicou a seleção.');
                 await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Rascunho Pesquisa') && !document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Filtro do projeto mostrou conversas de outro escopo.');
                 await click('.section-link[href="?section=projetos"]');
                 await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Projetos não abriu pelo menu principal.');

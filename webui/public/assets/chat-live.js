@@ -28,6 +28,7 @@ export function initializeChat(chat) {
     const listEmpty = chat.querySelector('[data-chat-live-list-empty]');
     const more = chat.querySelector('[data-chat-live-more]');
     const search = chat.querySelector('[data-chat-search]');
+    const searchOpen = chat.querySelector('[data-chat-search-open]');
     const create = chat.querySelector('[data-chat-new]');
     const createLabel = create.querySelector('[data-chat-new-label]');
     const title = chat.querySelector('[data-chat-title]');
@@ -568,7 +569,7 @@ export function initializeChat(chat) {
             triggerToFocus = [...history.querySelectorAll('[data-chat-turn-changes-for]')].find((button) =>
                 button.dataset.chatTurnChangesFor === previousSelection.messageId);
         }
-        const fallback = listTrigger ? search : (conversationMenu.disabled ? regions.get('messages') : conversationMenu);
+        const fallback = listTrigger ? searchOpen : (conversationMenu.disabled ? regions.get('messages') : conversationMenu);
         (triggerToFocus?.getClientRects().length ? triggerToFocus : fallback).focus({ preventScroll: true });
     }
 
@@ -1327,7 +1328,7 @@ export function initializeChat(chat) {
         let cursor = append ? catalogueCursor : null;
         const choices = [];
         const projectList = projects.load();
-        const filter = projects.filter.value;
+        const filter = projects.filterValue;
         loadingList = true;
         catalogue.setAttribute('aria-busy', 'true');
         syncControls();
@@ -1461,7 +1462,7 @@ export function initializeChat(chat) {
         if (!archivedCatalogue) {
             if (catalogueQuery) catalogueIds = new Set();
             search.value = '';
-            if (['all', project || 'none'].includes(projects.filter.value)) catalogueIds.add(thread.id);
+            if (['all', project || 'none'].includes(projects.filterValue)) catalogueIds.add(thread.id);
             renderCatalogue();
         }
         if (shouldOpen) {
@@ -1657,7 +1658,7 @@ export function initializeChat(chat) {
         if (active === thread) {
             clearSelection();
             showPanel('threads');
-            search.focus({ preventScroll: true });
+            searchOpen.focus({ preventScroll: true });
         }
         for (const key of [selectionKey(false), selectionKey(true)]) {
             if (readStorage(key) === thread.id) writeStorage(key, null);
@@ -1676,9 +1677,9 @@ export function initializeChat(chat) {
         catalogueIds.delete(thread.id);
         catalogueCursor = null;
         renderCatalogue();
-        if (catalogueHadFocus && !thread.row.isConnected) search.focus({ preventScroll: true });
+        if (catalogueHadFocus && !thread.row.isConnected) searchOpen.focus({ preventScroll: true });
         const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
-        notifyChat(search, { kind: outcome === 'missing' ? 'warning' : 'success',
+        notifyChat(searchOpen, { kind: outcome === 'missing' ? 'warning' : 'success',
             text: outcome === 'missing' ? 'A conversa não está mais disponível.' : messages[action] },
             { key: 'chat-lifecycle' });
         void loadConversations({ preserve: true });
@@ -2051,7 +2052,7 @@ export function initializeChat(chat) {
     });
     listRetry.addEventListener('click', async () => {
         await loadConversations({ preserve: true });
-        if (listRetry.hidden && document.activeElement === document.body) search.focus({ preventScroll: true });
+        if (listRetry.hidden && document.activeElement === document.body) searchOpen.focus({ preventScroll: true });
     });
     historyRetry.addEventListener('click', async () => {
         const thread = active;

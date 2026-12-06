@@ -9,6 +9,7 @@ export function initializeChat(chat) {
     if (!chat) return;
 
     const search = chat.querySelector('[data-chat-search]');
+    const searchOpen = chat.querySelector('[data-chat-search-open]');
     const searchEmpty = chat.querySelector('[data-chat-search-empty]');
     const title = chat.querySelector('[data-chat-title]');
     const timeline = chat.querySelector('[data-chat-timeline]');
@@ -175,7 +176,7 @@ export function initializeChat(chat) {
             syncRegions();
         }
         if (open) focusFiles();
-        else if (previousTrigger) (previousTrigger.getClientRects().length ? previousTrigger : search).focus({ preventScroll: true });
+        else if (previousTrigger) (previousTrigger.getClientRects().length ? previousTrigger : searchOpen).focus({ preventScroll: true });
         else (conversationMenu.disabled ? regions.get('messages') : conversationMenu)?.focus({ preventScroll: true });
     }
 
@@ -451,9 +452,9 @@ export function initializeChat(chat) {
             filterThreads();
             if (!active || active === thread) activate(preferredThread(), false);
             showPanel('threads');
-            search.focus({ preventScroll: true });
+            searchOpen.focus({ preventScroll: true });
             const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
-            notifyChat(search, { kind: 'success', text: messages[action] }, { key: 'chat-lifecycle' });
+            notifyChat(searchOpen, { kind: 'success', text: messages[action] }, { key: 'chat-lifecycle' });
         },
         failure: () => 'Não foi possível alterar a conversa de demonstração.',
     });

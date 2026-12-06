@@ -5,6 +5,7 @@ $chatIcon = static function (string $name) use ($icon): string {
     $path = match ($name) {
         'plus' => '<path d="M12 5v14M5 12h14"/>',
         'search' => '<circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.5 4.5"/>',
+        'filter' => '<path d="M4 6h16l-6 7v5l-4 2v-7z"/>',
         'pin' => '<path d="m15 3 6 6-3 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-3ZM9.5 14.5 4 20"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
         'more' => '<g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></g>',
@@ -107,22 +108,25 @@ $renderRenameDialog = static function (): void { ?>
 
 $renderCatalogueTools = static function (bool $live = false) use ($chatIcon): void { ?>
     <div class="chat-catalogue-tools">
-        <label class="chat-search">
-            <?= $chatIcon('search') ?>
-            <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
-        </label>
-        <?php if ($live) : ?>
-            <label class="form-field chat-project-filter">
-                <select data-chat-project-filter aria-label="Filtrar por projeto">
-                    <option value="all">Todas as conversas</option>
-                    <option value="pinned">Fixadas</option>
-                    <option value="none">Sem projeto</option>
-                    <option value="archived-projects">Projetos arquivados</option>
-                </select>
-            </label>
-        <?php endif; ?>
-        <button class="chat-catalogue-switch" type="button" data-chat-show-archived><?= $chatIcon('archive') ?><span>Conversas arquivadas</span></button>
-        <button class="chat-catalogue-switch" type="button" data-chat-show-active hidden><?= $chatIcon('back') ?><span>Voltar às conversas</span></button>
+        <div class="chat-catalogue-toolbar" role="group" aria-label="Ferramentas da lista de conversas">
+            <button class="chat-icon-button" type="button" data-chat-show-archived aria-label="Conversas arquivadas" title="Conversas arquivadas"><?= $chatIcon('archive') ?></button>
+            <button class="chat-icon-button" type="button" data-chat-show-active aria-label="Voltar às conversas" title="Voltar às conversas" hidden><?= $chatIcon('back') ?></button>
+            <?php if ($live) : ?>
+                <button class="chat-icon-button" type="button" data-chat-filter-open popovertarget="chat-catalogue-filter"
+                        aria-label="Filtrar conversas" title="Filtrar conversas"><?= $chatIcon('filter') ?></button>
+                <div class="chat-composer-popup chat-catalogue-filter" id="chat-catalogue-filter" data-chat-project-filter
+                     popover="auto" role="group" aria-label="Filtrar conversas">
+                    <div class="chat-project-options" data-chat-filter-options></div>
+                </div>
+            <?php endif; ?>
+            <button class="chat-icon-button" type="button" data-chat-search-open aria-controls="chat-catalogue-search"
+                    aria-expanded="false" aria-label="Buscar conversas" title="Buscar conversas"><?= $chatIcon('search') ?></button>
+        </div>
+        <div class="chat-search" id="chat-catalogue-search" hidden>
+            <input type="text" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
+            <button class="chat-icon-button" type="button" data-chat-search-clear
+                    aria-label="Limpar busca" title="Limpar busca"><?= $chatIcon('close') ?></button>
+        </div>
     </div>
 <?php };
 

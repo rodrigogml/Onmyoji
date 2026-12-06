@@ -307,17 +307,6 @@
     grid-template-columns: minmax(0, 1fr);
 }
 
-.chat-project-filter {
-    inline-size: auto;
-    margin-inline: 0.85rem;
-}
-
-@media (max-width: 820px) {
-    .chat-project-filter {
-        margin-inline: var(--chat-gutter);
-    }
-}
-
 .chat-project-group-heading {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
