@@ -4,20 +4,22 @@ import http.client
 import ipaddress
 import json
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import threading
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
-from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import read_panel_oauth_origin, read_panel_origin
+from onmyoji_daemon.web_panel_hosts import panel_hosts_path
+from onmyoji_daemon.web_panel_origin import PanelOriginError, read_panel_oauth_origin, read_panel_origin
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from webui import start
 
@@ -30,12 +32,12 @@ def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_
     certificate, private_key = tls_certificate(tmp_path)
     bundle = tmp_path / "bundle.pem"
     bundle.write_bytes(certificate.read_bytes() + private_key.read_bytes())
-    registration = start._register_tunnel_origin("192.168.4.8", 8443, bundle, "painel.lan")
+    registration = start._register_panel_origin("192.168.4.8", 8443, bundle, "painel.lan", "127.0.0.1")
     assert registration is not None
     try:
         origin = read_panel_origin(tmp_path)
-        assert origin["url"] == "https://192.168.4.8:8443"
-        assert origin["host_header"] == "192.168.4.8:8443"
+        assert origin["url"] == "https://127.0.0.1:8443"
+        assert origin["host_header"] == "127.0.0.1:8443"
         assert origin["server_name"] == "painel.lan"
         published = Path(origin["ca_file"])
         assert published.is_relative_to(tmp_path / "state/web-ui/panel-origins")
@@ -43,21 +45,43 @@ def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_
         ssl.create_default_context(cafile=origin["ca_file"])
         assert read_panel_oauth_origin(tmp_path) == "https://painel.lan:8443"
 
-        with registration.catalog.transaction() as state:
+        catalog = CloudflareManagementCatalog(tmp_path)
+        with catalog.transaction() as state:
             state["tunnels"]["panel"] = {"hostname": "panel.example.test", "destination_type": "instance",
                                          "enabled": True, "configuration_pending": False, "tunnel_id": "a" * 32}
+            state["tunnels"]["forward"] = {**state["tunnels"]["panel"], "destination_type": "forward",
+                                            "hostname": "forward.example.test"}
+        catalog.migrate_panel_hosts()
+        assert json.loads(panel_hosts_path(tmp_path).read_text(encoding="utf-8")) == {
+            "origins": ["https://panel.example.test"],
+        }
+        assert read_panel_oauth_origin(tmp_path) == "https://panel.example.test"
+        with catalog.transaction() as state:
+            state["tunnels"]["panel"]["enabled"] = False
+        catalog.migrate_panel_hosts()
         assert read_panel_oauth_origin(tmp_path) == "https://panel.example.test"
 
+        config = {"origins": ["https://panel.example.test", "https://direct.example.test:8443"]}
+        panel_hosts_path(tmp_path).write_text(json.dumps(config), encoding="utf-8")
+        assert read_panel_oauth_origin(tmp_path) is None
+        panel_hosts_path(tmp_path).write_text(json.dumps(config | {
+            "oauth_origin": "https://direct.example.test:8443",
+        }), encoding="utf-8")
+        assert read_panel_oauth_origin(tmp_path) == "https://direct.example.test:8443"
+
         value = json.loads(registration.path.read_text(encoding="utf-8"))
+        legacy = {name: setting for name, setting in value.items() if name != "loopback"}
+        registration.path.write_text(json.dumps(legacy), encoding="utf-8")
+        assert read_panel_origin(tmp_path)["url"] == "https://192.168.4.8:8443"
         registration.path.write_text(json.dumps({**value, "observed_at": 0}), encoding="utf-8")
-        with pytest.raises(TunnelError, match="Inicie o painel web"):
+        with pytest.raises(PanelOriginError, match="Inicie o painel web"):
             read_panel_origin(tmp_path)
         registration.next_heartbeat = 0
         registration.refresh()
         assert read_panel_origin(tmp_path) == origin
     finally:
         registration.close()
-    with pytest.raises(TunnelError, match="Inicie o painel web"):
+    with pytest.raises(PanelOriginError, match="Inicie o painel web"):
         read_panel_origin(tmp_path)
     assert read_panel_oauth_origin(tmp_path) is None
 
@@ -200,20 +224,17 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
                 worker.join(timeout=5)
 
 
-def test_tls_proxy_accepts_only_active_instance_tunnel_host_from_its_own_machine(panel_root):
+def test_tls_proxy_uses_configured_hosts_independently_of_tunnel_state(panel_root):
     certificate, private_key = tls_certificate(panel_root)
     server = start._tls_context(certificate, private_key)
     client = ssl.create_default_context(cafile=str(certificate))
     token = "backend-authorization-for-tunnel-test"
     hostname = "panel.example.test"
-    catalog = CloudflareManagementCatalog(panel_root)
-    with catalog.transaction() as state:
-        state["tunnels"]["panel"] = {"hostname": hostname, "destination_type": "instance", "enabled": True,
-                                    "configuration_pending": False, "tunnel_id": "a" * 32}
+    config = panel_hosts_path(panel_root)
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"origins": [f"https://{hostname}"]}), encoding="utf-8")
 
     with _php_server(token) as upstream, start._TlsProxy(("127.0.0.1", 0), server, upstream, token) as proxy:
-        proxy.tunnel_origin = start._register_tunnel_origin("127.0.0.1", proxy.server_port, certificate, None)
-        assert proxy.tunnel_origin is not None
         worker = threading.Thread(target=proxy.serve_forever, daemon=True)
         worker.start()
         try:
@@ -225,13 +246,59 @@ def test_tls_proxy_accepts_only_active_instance_tunnel_host_from_its_own_machine
             assert json.loads(data)["csrf"] == "fixture"
             assert not proxy.accepts_host(hostname, None, ipaddress.ip_address("192.168.4.15"))
             assert _request(proxy.server_port, context=client, headers={"Host": "other.example.test"})[0] == 400
-            with catalog.transaction() as state:
-                state["tunnels"]["panel"]["enabled"] = False
+            config.write_text('{"origins": []}', encoding="utf-8")
             assert _request(proxy.server_port, context=client, headers=headers)[0] == 400
         finally:
             proxy.shutdown()
             worker.join(timeout=5)
-            proxy.tunnel_origin.close()
+
+
+def test_tls_launcher_publishes_loopback_on_the_same_port_as_the_lan(panel_root, monkeypatch):
+    php = shutil.which("php")
+    if php is None:
+        pytest.skip("PHP CLI indisponível.")
+    addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM)
+    candidates = [ipaddress.ip_address(address[4][0]) for address in addresses]
+    host = next((ip for ip in candidates if start._lan_ip(ip)), None)
+    if host is None:
+        pytest.skip("Este ambiente não tem interface IPv4 privada.")
+    with socket.socket() as listener:
+        listener.bind((str(host), 0))
+        port = listener.getsockname()[1]
+    certificate, key = tls_certificate(panel_root)
+    server = start._tls_context(certificate, key)
+    client = ssl.create_default_context(cafile=str(certificate))
+    ready = threading.Event()
+    php_processes = []
+    start_php = start._start_php
+    register = start._register_panel_origin
+
+    def start_backend(*args, **kwargs):
+        process = start_php(*args, **kwargs)
+        php_processes.append(process)
+        return process
+
+    def register_origin(*args):
+        registration = register(*args)
+        ready.set()
+        return registration
+
+    monkeypatch.setattr(start, "_start_php", start_backend)
+    monkeypatch.setattr(start, "_register_panel_origin", register_origin)
+    with ThreadPoolExecutor() as executor:
+        launched = executor.submit(start._serve, Path(php), host, port, server, "localhost", certificate)
+        try:
+            assert ready.wait(10)
+            origin = read_panel_origin(panel_root)
+            assert origin["url"] == f"https://127.0.0.1:{port}"
+            assert origin["server_name"] == "localhost"
+            status, data, _ = _request(port, context=client)
+            assert status == 200 and json.loads(data)["proxy"] is True
+        finally:
+            for process in php_processes:
+                start.stop_server(process)
+        with pytest.raises(start.PanelLaunchError, match="servidor PHP encerrou"):
+            launched.result(timeout=5)
 
 
 def test_tls_panel_serves_only_registered_oauth_paths_without_portal_credentials(panel_root, monkeypatch):

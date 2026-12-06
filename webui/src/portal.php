@@ -15,11 +15,6 @@ function portalPublicationFragments(string $section, string $action): array
 {
     if ($section === 'tuneis') {
         $catalogFragments = ['cloudflare-tunnels', 'cloudflare-tunnel-editors'];
-        if (in_array($action, ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication',
-            'provision', 'rollback_publication', 'operation_status'], true)) {
-            return ['cloudflare-notice', ...$catalogFragments, 'integrated-tunnel-status', 'integrated-tunnel-bind',
-                'integrated-tunnel-publication', 'integrated-tunnel-operations', 'integrated-tunnel-diagnostics'];
-        }
         return ['cloudflare-notice', ...match ($action) {
             'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
             'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', ...$catalogFragments],

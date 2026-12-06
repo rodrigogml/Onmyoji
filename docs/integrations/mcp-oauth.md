@@ -6,7 +6,7 @@ O material TLS local do listener fica em `state/daemon/services/callbacks/tls/`.
 
 ## Endereços e requisitos
 
-Em **Daemon > Callbacks**, habilite o serviço e consulte o endereço HTTPS da Web UI. O lançador HTTPS encaminha as rotas abaixo, além de `/oauth/result/<sessionId>`, ao serviço local. Quando existir uma publicação única da Web UI no catálogo Cloudflare, o serviço sugere esse hostname. Sem essa publicação, usa o endereço HTTPS que o lançador registrou na rede local. O navegador que abre o consentimento precisa alcançar o endereço, e o provedor pode exigir DNS público ou um domínio verificável.
+Em **Daemon > Callbacks**, habilite o serviço e consulte o endereço HTTPS da Web UI. O lançador HTTPS encaminha as rotas abaixo, além de `/oauth/result/<sessionId>`, ao serviço local. Configure a origem de retorno em `oauth_origin` no arquivo `configs/web-ui/hosts.json`. Com uma única entrada em `origins`, Callbacks a sugere automaticamente. Com a lista vazia, usa o endereço HTTPS registrado pelo lançador. Quando a lista tem várias entradas, indique qual usar em `oauth_origin`. O navegador que abre o consentimento precisa alcançar o endereço, e o provedor pode exigir DNS público ou um domínio verificável. [Configuração dos hosts da Web UI](../setup.md#painel-administrativo)
 
 | Integração | Caminho da URI de retorno |
 | --- | --- |

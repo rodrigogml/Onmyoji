@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from ...instance import identity
 from ...registry import CALLBACKS_HTTPS_PORT
 from ...setup_initial import InitialSetupError, initial_installation_lock
+from ...web_panel_hosts import https_origin, panel_hosts_path
 from ..configuration import TunnelConfiguration, TunnelDefinition, write_local_json
 from ..exception import TunnelError
 from .origin_service import validate_service_binding
@@ -182,6 +183,20 @@ class CloudflareManagementCatalog:
                 or not isinstance(value.get("route_watermarks"), dict)):
             raise TunnelError("invalid_catalog", "O formato do catálogo Cloudflare é inválido.")
         return value
+
+    def migrate_panel_hosts(self) -> None:
+        """Preserva uma vez os hosts da Web UI já publicados na configuração legada."""
+        path = panel_hosts_path(self.root)
+        if path.exists():
+            return
+        with initial_installation_lock(self.root, filename="web-panel-hosts.lock"):
+            if path.exists():
+                return
+            tunnels = self.read()["tunnels"].values()
+            origins = sorted({https_origin("https://" + entry["hostname"]) for entry in tunnels
+                              if entry.get("destination_type") == "instance" and entry.get("enabled") is True
+                              and entry.get("configuration_pending") is False and entry.get("tunnel_id") and entry.get("hostname")})
+            write_local_json(self.root, path, {"origins": origins})
 
     def _gateway_settings(self) -> list[dict[str, Any]]:
         settings = self.gateway_configuration.settings()

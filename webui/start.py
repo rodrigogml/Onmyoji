@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -35,6 +36,8 @@ from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
 from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
 from onmyoji_daemon.state_layout import service_tls_path
+from onmyoji_daemon.web_panel_hosts import https_origin, read_panel_hosts
+from onmyoji_daemon.web_panel_origin import PanelOriginRegistration
 
 
 BACKEND_HOST = "127.0.0.1"
@@ -333,7 +336,6 @@ class _TlsProxy(ThreadingHTTPServer):
         self.backend_port = backend_port
         self.proxy_token = proxy_token
         self.allowed_hosts = {address[0], hostname}
-        self.tunnel_origin = None
         self._slots = threading.BoundedSemaphore(16)
         super().__init__(address, _ProxyHandler)
         if context is not None:
@@ -348,8 +350,14 @@ class _TlsProxy(ThreadingHTTPServer):
             return client.is_loopback and hostname in {"localhost", "127.0.0.1", "::1"} and port in {None, self.server_port}
         if hostname in self.allowed_hosts:
             return port in {None, self.server_port}
-        return (self.tunnel_origin is not None and (client.is_loopback or str(client) == self.server_address[0])
-                and port in {None, 443} and self.tunnel_origin.allows_public_hostname(hostname))
+        if not (client.is_loopback or str(client) == self.server_address[0] or (port or 443) == self.server_port):
+            return False
+        try:
+            origins, _ = read_panel_hosts(ROOT)
+            origin = https_origin("https://" + _authority(hostname, 443 if port is None else port))
+        except (OSError, ValueError):
+            return False
+        return origin in origins
 
     def process_request(self, request, client_address):
         client = ipaddress.ip_address(client_address[0].split("%", 1)[0])
@@ -423,14 +431,23 @@ def _tls_context(certificate: Path, key: Path) -> ssl.SSLContext:
     return context
 
 
-def _register_tunnel_origin(host: str, port: int, certificate: Path, hostname: str | None):
+def _register_panel_origin(host: str, port: int, certificate: Path, hostname: str | None, loopback: str | None):
     try:
-        from onmyoji_daemon.cloudflare_tunnel.management.panel_origin import PanelOriginRegistration
-
-        return PanelOriginRegistration(ROOT, host, port, certificate, hostname)
-    except (ImportError, OSError, ValueError):
-        print("A origem HTTPS do painel não pôde ser registrada para o Cloudflare Tunnel.", file=sys.stderr, flush=True)
+        return PanelOriginRegistration(ROOT, host, port, certificate, hostname, loopback)
+    except (OSError, ValueError):
+        print("A origem HTTPS da Web UI não pôde ser registrada.", file=sys.stderr, flush=True)
         return None
+
+
+def _migrate_panel_hosts() -> None:
+    from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
+    from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+    from onmyoji_daemon.setup_initial import InitialSetupError
+
+    try:
+        CloudflareManagementCatalog(ROOT).migrate_panel_hosts()
+    except (InitialSetupError, TunnelError, OSError, ValueError):
+        print("Não foi possível migrar os hosts HTTPS para configs/web-ui/hosts.json.", file=sys.stderr, flush=True)
 
 
 def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int, context: ssl.SSLContext | None,
@@ -451,9 +468,27 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
         else:
             raise PanelLaunchError("Não foi possível iniciar o PHP em uma porta local para o proxy do painel.")
         try:
-            with _TlsProxy((host, port), context, backend_port, proxy_token, hostname) as proxy:
-                registration = _register_tunnel_origin(host, port, certificate, hostname) if certificate else None
-                proxy.tunnel_origin = registration
+            with ExitStack() as stack:
+                proxy = stack.enter_context(_TlsProxy((host, port), context, backend_port, proxy_token, hostname))
+                registration = None
+                if certificate:
+                    _migrate_panel_hosts()
+                    loopback = host
+                    if host not in {"127.0.0.1", "::1"}:
+                        loopback = "127.0.0.1"
+                        try:
+                            local_proxy = stack.enter_context(
+                                _TlsProxy((loopback, port), context, backend_port, proxy_token, hostname)
+                            )
+                        except OSError:
+                            loopback = None
+                            print(f"A Web UI não pôde abrir a porta {port} em loopback.", file=sys.stderr, flush=True)
+                        else:
+                            worker = threading.Thread(target=local_proxy.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
+                            worker.start()
+                            stack.callback(worker.join)
+                            stack.callback(local_proxy.shutdown)
+                    registration = _register_panel_origin(host, port, certificate, hostname, loopback)
                 scheme = "https" if context is not None else "http"
                 print(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/", flush=True)
                 print("Ctrl+C encerra o painel.", flush=True)
@@ -498,13 +533,14 @@ def main() -> int:
         parser.error("use 127.0.0.1 ou ::1 para acesso local")
     if not local and not _lan_ip(listen):
         parser.error("o acesso de rede exige um endereço privado RFC 1918 ou IPv6 ULA explícito")
-    port = arguments.port if arguments.port is not None else (8080 if local else 8443)
+    tls = arguments.cert is not None and arguments.key is not None
+    port = arguments.port if arguments.port is not None else (8443 if tls else 8080)
     if not 1 <= port <= 65535:
         parser.error("--port deve estar entre 1 e 65535")
-    if local and (arguments.cert or arguments.key or arguments.lan_hostname):
-        parser.error("as opções TLS exigem um endereço explícito de rede")
-    if not local and (not arguments.cert or not arguments.key):
+    if not local and not tls:
         parser.error("o acesso de rede exige --cert e --key para HTTPS")
+    if not tls and (arguments.cert or arguments.key or arguments.lan_hostname):
+        parser.error("para configurar HTTPS, informe --cert e --key")
     hostname = arguments.lan_hostname.rstrip(".").lower() if arguments.lan_hostname else None
     if hostname is not None and (
         len(hostname) > 253 or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in hostname.split("."))
@@ -512,7 +548,7 @@ def main() -> int:
         parser.error("informe um nome DNS válido em --lan-hostname")
 
     try:
-        context = None if local else _tls_context(arguments.cert, arguments.key)
+        context = _tls_context(arguments.cert, arguments.key) if tls else None
         php = find_php(ROOT)
         if php is None:
             raise PanelLaunchError("PHP CLI compatível não encontrado. Use PHP 8.1 ou superior com sessões, proc_open e hash de senhas.")

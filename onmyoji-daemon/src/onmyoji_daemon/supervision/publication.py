@@ -16,6 +16,7 @@ from ..cloudflare_tunnel.configuration import TunnelConfiguration, TunnelDefinit
 from ..cloudflare_tunnel.exception import TunnelError
 from ..cloudflare_tunnel.installer import runtime_cloudflared_path
 from ..state_layout import service_tls_path
+from ..web_panel_origin import read_panel_oauth_origin
 
 
 class PublicationCoordinator:
@@ -228,8 +229,6 @@ class PublicationCoordinator:
                         "listeners": listeners, "tunnel": self.tunnel, "checked_at": time.time(),
                         "confirmed_at": confirmed_at, "error_code": error_code, "last_error": last_error}
             if owner == "callbacks":
-                from ..cloudflare_tunnel.management.panel_origin import read_panel_oauth_origin
-
                 snapshot["web_origin"] = read_panel_oauth_origin(self.root)
             with self.lock:
                 if generation == service.generation and self.alive(service):

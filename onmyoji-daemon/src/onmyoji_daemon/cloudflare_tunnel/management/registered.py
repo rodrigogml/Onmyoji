@@ -151,9 +151,12 @@ class RegisteredTunnels:
                     or any(tunnel.get("hostname") == host for tunnel in state["tunnels"].values())):
                 raise TunnelError("origin_loop", "O destino não pode apontar para uma publicação Cloudflare desta instância.")
             return {"url": url}
-        from .panel_origin import read_panel_origin
+        from ...web_panel_origin import PanelOriginError, read_panel_origin
 
-        return {**read_panel_origin(self.catalog.root), "public_host": entry["hostname"]}
+        try:
+            return {**read_panel_origin(self.catalog.root), "public_host": entry["hostname"]}
+        except PanelOriginError as error:
+            raise TunnelError(error.code, str(error)) from error
 
     @staticmethod
     def _rule(hostname, origin):

@@ -10,21 +10,11 @@ $accounts = $management['accounts'] ?? [];
 $zonesByAlias = array_column($management['zones'] ?? [], null, 'alias');
 $catalogTunnels = $management['tunnels'] ?? [];
 $tunnels = array_filter($catalogTunnels, static fn (array $record): bool => !isset($record['destination_type']));
-// The integrated connector is owned by a separate service, but belongs in this inventory.
-$integratedIdentity = $management['gateway'] ?? [];
-$integratedSettings = $cloudflareState['settings'] ?? [];
-$integratedLive = $cloudflareState['tunnel'] ?? [];
-$displayTunnels = [[
-    ...$integratedIdentity, ...$integratedLive,
-    'alias' => '__integrated__', 'integrated' => true, 'account' => '',
-    'name' => 'Túnel da instância',
-    'hostname' => $integratedIdentity['hostname'] ?? $integratedSettings['hostname'] ?? '',
-]];
-$displayTunnels = array_merge($displayTunnels, $catalogTunnels);
 $registeredTunnels = array_filter($catalogTunnels, static fn (array $record): bool => isset($record['destination_type']));
 $requiresTunnelActivationConfirmation = static fn (array $tunnel): bool => ($tunnel['active'] ?? $tunnel['enabled'] ?? false) !== true
     && empty($tunnel['delete_pending']) && (empty($tunnel['tunnel_id']) || !empty($tunnel['configuration_pending']));
 $instanceName = $instance['name'] ?? 'Shikigami';
+$cloudflareError = $cloudflareState['error'] ?? '';
 $catalogIssue = trim(($management['error'] ?? '') ?: $cloudflareError);
 $tunnelIncludeBlocker = match (true) {
     $catalogRevision === '' || !empty($management['error']) => ($catalogIssue ?: 'O catálogo Cloudflare está indisponível.')
@@ -106,7 +96,7 @@ $connectorAction = static function (string $action, string $alias, string $label
 <?php }; ?>
 
 <?php $renderContentPanel('cloudflare-tunnels', 'server', 'Túneis e conectores', static function () use (
-    $cloudflareOperations, $displayTunnels, $tunnels, $renderCatalogTable, $escape, $icon, $instanceName,
+    $cloudflareOperations, $catalogTunnels, $tunnels, $renderCatalogTable, $escape, $icon, $instanceName,
     $tunnelIncludeBlocker, $tunnelIncludeWarning, $catalogRevision, $tunnelsUrl, $registeredTunnelAction,
     $requiresTunnelActivationConfirmation
 ): void { ?>
@@ -126,7 +116,6 @@ $connectorAction = static function (string $action, string $alias, string $label
     <?php endforeach; ?>
     <?php
     $rows = array_map(static function (array $tunnel) use ($instanceName, $requiresTunnelActivationConfirmation): array {
-        $integrated = !empty($tunnel['integrated']);
         $registered = isset($tunnel['destination_type']);
         $active = ($tunnel['active'] ?? $tunnel['enabled'] ?? false) === true;
         $retryIn = $tunnel['recovery']['retry_in_seconds'] ?? null;
@@ -158,15 +147,14 @@ $connectorAction = static function (string $action, string $alias, string $label
             'failed', 'invalid_binding' => 'Não foi possível iniciar o serviço de origem.',
             default => '',
         };
-        $reference = $integrated ? (($tunnel['gateway_url'] ?? '') ?: $instanceName) : match ($tunnel['destination_type'] ?? '') {
+        $reference = match ($tunnel['destination_type'] ?? '') {
             'instance' => ($tunnel['origin_url'] ?? '') ?: $instanceName,
             'forward' => $tunnel['destination_url'],
             default => $tunnel['account'],
         };
         return [
             'id' => 'cloudflare-tunnel-record-' . rawurlencode($tunnel['alias']),
-            'label' => $integrated ? ($tunnel['hostname'] ?: $tunnel['name']) : ($registered ? $tunnel['hostname'] : $tunnel['name']),
-            'integrated' => $integrated,
+            'label' => $registered ? $tunnel['hostname'] : $tunnel['name'],
             'details' => [$reference],
             'legacy' => !$registered,
             'alias' => $tunnel['alias'],
@@ -179,7 +167,7 @@ $connectorAction = static function (string $action, string $alias, string $label
                 : $legacyStatus . (!empty($tunnel['restart_pending']) ? ' · Reinício pendente' : ''),
             'health_error' => implode(' ', array_filter([$tunnel['operational_error'] ?? '', $originRecovery])),
         ];
-    }, $displayTunnels);
+    }, $catalogTunnels);
     $disabled = $catalogRevision === '' ? ' disabled' : '';
     $renderTunnelStatus = static function (array $row) use ($escape): void { ?>
         <span class="cloudflare-tunnel-health" data-cloudflare-tunnel-live-status="<?= $escape($row['alias']) ?>"
@@ -194,12 +182,7 @@ $connectorAction = static function (string $action, string $alias, string $label
     $renderTunnelActions = static function (array $row) use ($registeredTunnelAction, $tunnelsUrl, $escape, $icon, $disabled): void {
         $key = $escape(rawurlencode($row['alias']));
         ?>
-        <?php if ($row['integrated']) : ?>
-            <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-integrated-tunnel" type="button"
-                    aria-haspopup="dialog" aria-controls="cloudflare-integrated-tunnel-dialog"
-                    data-cloudflare-open-dialog="cloudflare-integrated-tunnel-dialog"
-                    title="Configurar túnel da instância" aria-label="Configurar túnel <?= $escape($row['label']) ?>"><?= $icon('sliders') ?><span class="tunnel-action-label">Configurar</span></button>
-        <?php elseif ($row['legacy']) : ?>
+        <?php if ($row['legacy']) : ?>
             <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-manage-tunnel-<?= $key ?>" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-manage-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-manage-tunnel-dialog-<?= $key ?>"
@@ -523,20 +506,6 @@ $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !
                 </dialog>
             <?php endforeach; ?>
         </div>
-    </div>
-    <footer class="form-footer">
-        <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Fechar</button>
-    </footer>
-</dialog>
-
-<dialog class="cloudflare-dialog" id="cloudflare-integrated-tunnel-dialog" data-portal-dialog
-        aria-labelledby="cloudflare-integrated-tunnel-title">
-    <header class="panel-header">
-        <?= $icon('sliders') ?>
-        <h2 id="cloudflare-integrated-tunnel-title">Configurar túnel da instância</h2>
-    </header>
-    <div class="portal-dialog-body">
-        <?php require __DIR__ . '/tuneis-integrated-view.php'; ?>
     </div>
     <footer class="form-footer">
         <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Fechar</button>

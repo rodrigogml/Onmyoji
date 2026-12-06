@@ -858,7 +858,7 @@ def test_registered_instance_uses_the_panel_origin_and_tls_parameters(available_
     service, remote, _process = available_connector
     panel = {"url": "https://192.168.1.8:8443", "host_header": "192.168.1.8:8443",
              "ca_file": "C:/test-public.pem", "server_name": "akuma.local"}
-    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.panel_origin.read_panel_origin", lambda _root: panel)
+    monkeypatch.setattr("onmyoji_daemon.web_panel_origin.read_panel_origin", lambda _root: panel)
     check = Mock(return_value={"state": "ok"})
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", check)
     tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
@@ -1249,7 +1249,7 @@ def test_panel_connector_recovers_after_sustained_readiness_loss_without_republi
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.connectors.TunnelProcess", launcher)
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
                         lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
-    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.panel_origin.read_panel_origin",
+    monkeypatch.setattr("onmyoji_daemon.web_panel_origin.read_panel_origin",
                         lambda _root: {"url": "https://127.0.0.1:8443", "server_name": "akuma.local"})
     tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
                                               "revision": service.catalog.read()["revision"], "confirm": True})

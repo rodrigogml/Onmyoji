@@ -30,29 +30,16 @@ Na central do setup, **F. Cloudflare** abre as ações de publicação e dá ace
 aos perfis do MCP de zonas e registros DNS em **D. Perfis DNS**.
 [Perfis e operações DNS](mcp-cloudflare.md)
 
-Na Web UI, use **Integrações > Cloudflare** para cadastrar as contas, zonas e
-hostnames, consultar o binário e operar os túneis externos. A configuração do
-executável é compartilhada com o Tunnel integrado. O botão **Instalar versão
-oficial** usa o diretório mostrado. O setup de terminal aceita a seleção de uma
-instalação personalizada.
+Na Web UI, use **Configurações > Cloudflare** para cadastrar contas e zonas,
+selecionar o executável e consultar o inventário remoto. Use **Túneis** para
+editar, testar, ativar e excluir túneis do catálogo. O destino do tipo Web UI
+usa automaticamente o HTTPS de loopback na porta do painel. Os endereços
+aceitos pelo painel são configurados à parte. [Configuração da Web UI](../../docs/setup.md#painel-administrativo)
 
-Em **Serviços > Mini Apps**, vincule a publicação integrada ao hostname de uma
-zona cadastrada. O serviço salva as referências de conta e DNS do KeePass. Em
-uma publicação nova, o Gateway admite o hostname selecionado e encaminha
-somente `/a/` e `/oauth/`. Os diagnósticos e callbacks locais em loopback
-seguem a mesma restrição de prefixos da publicação. A configuração legada
-continua disponível para recuperação e preserva os listeners já expostos.
-
-Em uma publicação já provisionada, associe a conta, a zona e o hostname em uso.
-A troca desse endereço exige migração própria, pois os links das Mini Apps e
-as URIs OAuth ainda cadastradas com o endereço legado dependem dele. Quando uma
-referência KeePass for movida no catálogo, salve o vínculo outra vez para
-atualizar a seleção usada pela publicação.
-
-Na página Mini Apps, execute o diagnóstico para localizar pendências e consulte
-a publicação para obter a prévia de provisionamento ou adoção. Operações em
-andamento mostram o estado na página. A tela usa o Python da instância e os
-comandos do Daemon. As credenciais permanecem no KeePass.
+A configuração, o provisionamento, o diagnóstico e a recuperação da publicação
+legada do Gateway são feitos em **Daemon > Publicação externa**, no setup de
+terminal. Essa publicação pode servir links de Mini Apps e URIs OAuth que já
+foram cadastradas nos provedores.
 
 Use **!. Diagnóstico da publicação externa** para verificar pré-requisitos,
 runtime, credencial KeePass, executável, serviços, origem HTTPS e conexão. O
@@ -492,3 +479,14 @@ não faz parte da execução automática dos testes.
 
 Os contratos exercitados e as pendências preexistentes estão registrados em
 [Validação da publicação externa](validacao-publicacao-externa.md).
+
+## Pontos de desacoplamento da publicação legada do Gateway
+
+| Ponto | Acoplamento atual | Separação a fazer |
+| --- | --- | --- |
+| Identidade pública do Gateway | O Supervisor obtém o endereço de `cloudflare-tunnel.status`, injeta-o no Gateway e ativa o conector com a URL e a CA do listener local. A prontidão pública depende do estado desse conector. | Configurar a origem externa do Gateway e verificar a rota por HTTPS. Tratar o estado do conector como diagnóstico do transporte. |
+| Links e políticas de Mini Apps | O runtime e o catálogo recebem `public_origin` do snapshot do Gateway. Ele compõe links `/a/…`, participa da seleção de origem e influencia a disponibilidade exibida. | Consumir um host HTTPS configurado e a rota correspondente, aceitando publicação direta ou via túnel. Preservar os links existentes durante a transição. |
+| OAuth em endereços antigos | A origem da Web UI vem da configuração de hosts. Callbacks ainda permite a origem antiga do Gateway para perfis cuja URI cadastrada usa o listener `oauth`. | Inventariar as URIs existentes e manter o endereço antigo acessível durante a migração dos perfis. Conferir a correspondência com os endereços registrados nos provedores. |
+| Cadastro e inventário Cloudflare | `tunnel.toml` do Gateway e o catálogo têm identidades, credenciais e regras de propriedade próprias. `gateway_only`, `catalog_zone_alias` e as verificações de reserva protegem o tunnel ID, o DNS e as referências do KeePass. O inventário carrega o status legado junto com o catálogo. | Adotar o túnel e suas regras no catálogo com preservação do ID, ingress, DNS e credenciais. Depois da transferência, retirar a projeção e as reservas legadas. |
+| Executável e ciclo de vida | `cloudflare-tunnel` e `cloudflare-management` compartilham a seleção de `cloudflared`, mas iniciam e recuperam conectores por fluxos distintos. | Gerenciar o executável pela configuração do transporte e reconciliar conectores cadastrados pelo mesmo serviço. |
+| Setup, testes de publicação e recuperação | O setup e as operações de diagnóstico, inspeção, migração e rollback ainda tratam Gateway e Tunnel como o par de publicação. A prova externa do Gateway também exige um túnel conectado. | Separar ações do catálogo e provas do endereço HTTPS consumido. Migrar as proteções de propriedade e a recuperação antes de desativar os fluxos legados. |

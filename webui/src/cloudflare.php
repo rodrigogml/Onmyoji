@@ -28,7 +28,7 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
     $timeout = match ($action) {
         'status', 'operation_status' => 12,
         'install_binary', 'update_binary' => 240,
-        'diagnose', 'inspect_binary', 'configure' => 50,
+        'inspect_binary' => 50,
         default => 65,
     };
     try {
@@ -53,11 +53,9 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $remoteTunnelActions = ['inspect_remote_tunnel', ...$remoteDeleteActions];
     $tunnels = ['save_tunnel', 'register_tunnel', 'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel',
         'test_registered_tunnel', 'repair_registered_tunnel', 'start_connector', 'stop_connector', 'restart_connector'];
-    $integrated = ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication', 'provision',
-        'rollback_publication'];
     $allowed = match ($section) {
         'cloudflare' => [...$binary, ...$catalog],
-        'tuneis' => [...$tunnels, ...$integrated],
+        'tuneis' => $tunnels,
         'mini-apps' => [],
         default => [],
     };
@@ -74,11 +72,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $tunnelDefinition = ['revision', 'hostname_label', 'zone', 'destination_type', 'revalidation_interval_minutes',
         ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url', 'origin_windows_service'] : [])];
     $fields = match ($action) {
-        'configure' => ['revision', 'account_id', 'zone_id', 'hostname', 'credential_profile', 'credential_entry_path'],
-        'miniapps_bind' => ['revision', 'zone_alias', 'hostname'],
         'inspect_binary', 'use_binary' => ['path', 'version'],
         'update_binary' => ['binary_revision'],
-        'adopt_publication', 'provision', 'rollback_publication' => ['preview_id'],
         'operation_status' => ['operation_id'],
         'validate_account_keepass' => ['revision', ...$credentialReference],
         'save_account', 'test_account_credentials' => ['revision', ...$credentialReference, ...$accountCredentials],
@@ -99,7 +94,7 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'cleanup_remote_tunnel_connections' => ['account', 'tunnel_id', 'cleanup_ticket'],
         'delete_remote_tunnel' => ['account', 'tunnel_id', 'delete_ticket'],
         'start_connector', 'stop_connector', 'restart_connector' => ['tunnel'],
-        'diagnose', 'diagnose_executable', 'inspect_publication', 'install_binary', 'uninstall_binary', 'rollback_binary', 'import_gateway' => [],
+        'diagnose_executable', 'install_binary', 'uninstall_binary', 'rollback_binary', 'import_gateway' => [],
         default => throw new RuntimeException('Operação Cloudflare inválida.'),
     };
     $input = [];
@@ -158,15 +153,12 @@ function submitCloudflare(string $root, string $section, string $action, array $
             $input[$name] = trim($value);
         }
     }
-    if (!in_array($action, ['inspect_binary', 'diagnose', 'diagnose_executable', 'diagnose_access', 'list_tunnels', 'list_dns_records', 'test_registered_tunnel',
+    if (!in_array($action, ['inspect_binary', 'diagnose_executable', 'diagnose_access', 'list_tunnels', 'list_dns_records', 'test_registered_tunnel',
         'operation_status', 'inspect_remote_tunnel', 'prepare_remote_tunnel_delete', 'validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
         if (($form['confirm'] ?? null) !== '1') {
             throw new RuntimeException('Confirme a operação Cloudflare antes de continuar.');
         }
         $input['confirm'] = true;
-    }
-    if ($action === 'miniapps_bind' && ($form['register_hostname'] ?? null) === '1') {
-        $input['register_hostname'] = true;
     }
     if ($action === 'delete_account') {
         $deleteKeePass = $form['delete_keepass'] ?? '0';
@@ -362,9 +354,6 @@ function submitCloudflare(string $root, string $section, string $action, array $
         };
         return ['action' => $resultKey, ...$message];
     }
-    if (in_array($action, ['configure', 'miniapps_bind', 'provision', 'adopt_publication', 'rollback_publication'], true)) {
-        unset($results['inspect_publication'], $results['diagnose']);
-    }
     $message = $identifier === null
         ? cloudflareCompletion($resultKey, $response)
         : ['kind' => 'pending', 'text' => $response['progress'] ?? 'Operação em andamento.'];
@@ -426,17 +415,14 @@ function cloudflareCompletion(string $action, array $result): array
     $version = $result['version'] ?? '';
     $binary = is_string($version) && $version !== '' ? 'cloudflared ' . $version : 'cloudflared';
     $text = match ($action) {
-        'configure', 'miniapps_bind' => 'Configuração da publicação salva.',
         'inspect_binary' => 'Verificação do executável concluída.',
         'diagnose_executable' => '',
         'test_registered_tunnel' => '',
         'repair_registered_tunnel' => 'Verificação após a correção concluída.',
-        'diagnose' => 'Diagnóstico concluído.',
         'install_binary' => $binary . ' instalado e selecionado.',
         'update_binary' => $binary . ' atualizado.',
         'uninstall_binary' => 'Instalação gerenciada do cloudflared removida.',
         'use_binary' => $binary . ' selecionado.',
-        'inspect_publication' => 'Consulta da publicação concluída.',
         'import_gateway' => 'Publicação atual importada para o catálogo Cloudflare.',
         'save_account' => 'Conta Cloudflare salva.',
         'update_tunnel' => 'Configuração do túnel salva.',
