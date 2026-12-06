@@ -1213,7 +1213,7 @@ def test_web_ui_tunnel_uses_the_same_actions_and_editor_as_forwarding(tmp_path: 
             server.terminate()
 
 
-def test_tunnel_actions_keep_labels_on_one_responsive_row(tmp_path: Path) -> None:
+def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) -> None:
     from tests.web_chromium import run_browser_check
 
     php = shutil.which("php")
@@ -1233,7 +1233,7 @@ def test_tunnel_actions_keep_labels_on_one_responsive_row(tmp_path: Path) -> Non
         "alias": "responsive", "hostname": "long-hostname-for-responsive-layout.exemplo.test",
         "destination_type": "forward", "destination_url": "http://127.0.0.1:8000",
         "active": True, "operational_state": "active", "tunnel_id": REMOTE_TUNNEL_ID,
-    }]}}), encoding="utf-8")
+    }, {"alias": "legado", "name": "Túnel legado", "account": "principal"}]}}), encoding="utf-8")
     create_admin(php, tmp_path)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -1248,26 +1248,37 @@ def test_tunnel_actions_keep_labels_on_one_responsive_row(tmp_path: Path) -> Non
             run_browser_check(tmp_path, base, cookies, r"""
     await command('Page.navigate', {url: base + '/?section=tuneis'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-edit-tunnel-responsive')", 'Tunnel fixture missing.');
-    for (const width of [320, 360, 412, 540, 760, 1024, 1440]) {
+    for (const width of [320, 760, 761, 1024, 1440]) {
         await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
-        const layout = await evaluate(`(() => {
-            const row = document.querySelector('#cloudflare-tunnel-record-responsive');
-            const buttons = [...row.querySelectorAll('button')];
+        const stacked = width <= 760;
+        const layouts = await evaluate(`['responsive', 'legado'].map(alias => {
+            const row = document.querySelector('#cloudflare-tunnel-record-' + alias);
+            const actions = row.querySelector('.catalog-row-actions');
+            const buttons = [...actions.querySelectorAll('button')];
             const rects = buttons.map(button => button.getBoundingClientRect());
+            const actionsBox = actions.getBoundingClientRect();
             return {
+                alias,
                 count: buttons.length,
                 sameLine: rects.every(rect => Math.abs(rect.top - rects[0].top) < 2),
-                inside: rects.every(rect => rect.left >= 0 && rect.right <= innerWidth),
-                labels: buttons.every(button => {
-                    const label = button.querySelector('.tunnel-action-label');
-                    return label?.textContent.trim() && label.getBoundingClientRect().width > 0
-                        && getComputedStyle(label).textOverflow === 'ellipsis';
-                }),
+                onNextLine: actionsBox.top >= row.cells[1].getBoundingClientRect().bottom,
+                inside: rects.every(rect => rect.left >= actionsBox.left - 1 && rect.right <= innerWidth),
+                rightAligned: Math.abs(actionsBox.right - rects.at(-1).right) < 1,
+                compact: rects.every(rect => Math.abs(rect.width - rect.height) < 2),
+                icons: buttons.every(button => button.firstElementChild.checkVisibility()),
+                names: buttons.every(button => button.getAttribute('aria-label') && button.title),
+                labels: buttons.every(button =>
+                    button.querySelector('.tunnel-action-label').checkVisibility() === ${!stacked}),
                 overflow: document.documentElement.scrollWidth > innerWidth,
             };
-        })()`);
-        if (layout.count !== 4 || !layout.sameLine || !layout.inside || !layout.labels || layout.overflow) {
-            throw new Error('Invalid responsive actions at ' + width + 'px: ' + JSON.stringify(layout));
+        })`);
+        for (const layout of layouts) {
+            const expectedCount = layout.alias === 'responsive' ? 4 : 1;
+            if (layout.count !== expectedCount || !layout.sameLine || layout.onNextLine !== stacked
+                || !layout.inside || !layout.rightAligned || (stacked && !layout.compact)
+                || !layout.icons || !layout.names || !layout.labels || layout.overflow) {
+                throw new Error('Invalid tunnel actions at ' + width + 'px: ' + JSON.stringify(layout));
+            }
         }
     }
 """, timeout=45)

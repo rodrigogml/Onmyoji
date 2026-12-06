@@ -64,6 +64,8 @@ Cada etapa pode oferecer correções para o que foi verificado, como restaurar u
 
 **Editar** abre o cadastro com os valores atuais. **Inativar** interrompe o conector e retira a publicação gerenciada, conservando o cadastro e a identidade do túnel para reativação. **Excluir** pede confirmação e também remove o túnel criado pela instância na Cloudflare. Uma operação interrompida mantém o vínculo necessário para tentar de novo. A Cloudflare exige que todas as conexões do túnel tenham terminado antes da exclusão. [Exclusão de túnel na API da Cloudflare](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/delete/)
 
+Quando as ações passam para a linha abaixo do status, a lista de túneis exibe os botões como ícones alinhados à direita. Cada botão mantém seu nome para tecnologias assistivas.
+
 Para a **interface web da instância**, o daemon usa a origem registrada pelo lançador HTTPS. O arquivo de estado contém o endereço de escuta e a cadeia pública de certificados, e o túnel verifica o certificado ao conectar. O painel continua exigindo a conta administrativa. O lançador precisa estar em execução durante o uso da interface publicada.
 
 Em **Configurações > Cloudflare > Túneis e rotas**, selecione uma conta para consultar os túneis remotos. Cada linha representa um túnel da conta, com nome, ID e estado na Cloudflare. A coluna **Configuração** indica onde ficam as regras de encaminhamento, na Cloudflare ou no servidor do conector. Um túnel pode atender vários hostnames e pode ter sido cadastrado fora do Onmyōji. [Listagem de túneis na API da Cloudflare](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/list/)
