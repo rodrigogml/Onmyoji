@@ -482,6 +482,10 @@ Os contratos exercitados e as pendências preexistentes estão registrados em
 
 ## Pontos de desacoplamento da publicação legada do Gateway
 
+O plano por fases detalha os contratos de host, transporte e consumidor, a
+importação local da primeira fase e o corte do Gateway e do Tunnel legados.
+[Plano de migração dos endereços do Akuma](plans/enderecos-do-akuma.md)
+
 | Ponto | Acoplamento atual | Separação a fazer |
 | --- | --- | --- |
 | Identidade pública do Gateway | O Supervisor obtém o endereço de `cloudflare-tunnel.status`, injeta-o no Gateway e ativa o conector com a URL e a CA do listener local. A prontidão pública depende do estado desse conector. | Configurar a origem externa do Gateway e verificar a rota por HTTPS. Tratar o estado do conector como diagnóstico do transporte. |
