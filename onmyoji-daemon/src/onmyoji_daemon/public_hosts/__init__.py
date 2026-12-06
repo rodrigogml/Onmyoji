@@ -1,1 +1,1 @@
-"""Cadastro e resolução local dos endereços HTTPS do Akuma."""
+"""Cadastro e resolução local dos endereços HTTPS da instância Onmyōji."""

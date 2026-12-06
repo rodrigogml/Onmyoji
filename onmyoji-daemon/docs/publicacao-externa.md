@@ -484,7 +484,7 @@ Os contratos exercitados e as pendências preexistentes estão registrados em
 
 O plano por fases detalha os contratos de host, transporte e consumidor, a
 importação local da primeira fase e o corte do Gateway e do Tunnel legados.
-[Plano de migração dos endereços do Akuma](plans/enderecos-do-akuma.md)
+[Plano de migração dos endereços da aplicação](plans/enderecos-da-aplicacao.md)
 
 | Ponto | Acoplamento atual | Separação a fazer |
 | --- | --- | --- |

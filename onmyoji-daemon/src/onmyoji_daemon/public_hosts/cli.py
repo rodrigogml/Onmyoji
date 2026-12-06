@@ -1,4 +1,4 @@
-"""Comandos locais de administração do catálogo de hosts do Akuma."""
+"""Comandos locais de administração dos hosts da aplicação."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -12,7 +12,7 @@ from .migration import apply_import, preview_import
 
 
 def register(subparsers) -> None:
-    command = subparsers.add_parser("public-hosts", help="Cadastra e consulta endereços de acesso do Akuma")
+    command = subparsers.add_parser("public-hosts", help="Cadastra e consulta endereços de acesso da aplicação")
     actions = command.add_subparsers(dest="public_hosts_action", required=True)
     actions.add_parser("list", help="Lista hosts, vínculos e revisão do catálogo")
     actions.add_parser("tunnel-routes", help="Lista as rotas de túnel cadastradas localmente")

@@ -1,4 +1,4 @@
-"""Interface JSON local da tela de hosts do Akuma."""
+"""Interface JSON local da tela de hosts da aplicação."""
 from __future__ import annotations
 
 import argparse

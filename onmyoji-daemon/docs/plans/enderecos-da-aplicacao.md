@@ -1,6 +1,6 @@
-# Plano de migração dos endereços do Akuma
+# Plano de migração dos endereços da aplicação
 
-Cada funcionalidade que precisa de um endereço HTTPS do Akuma deve escolher um host cadastrado e validado para a rota que ela usa. Um host pode usar uma rota de túnel cadastrada ou um endereço direto. O formulário de túnel continua permitindo publicar a Web UI e obtém sua porta HTTPS pelo registro de escuta em loopback. A configuração do host pode ser reaproveitada por Callbacks, Mini Apps e futuros consumidores.
+Cada funcionalidade que precisa de um endereço HTTPS do Onmyōji deve escolher um host cadastrado e validado para a rota que ela usa. Um host pode usar uma rota de túnel cadastrada ou um endereço direto. O formulário de túnel continua permitindo publicar a Web UI e obtém sua porta HTTPS pelo registro de escuta em loopback. A configuração do host pode ser reaproveitada por Callbacks, Mini Apps e futuros consumidores.
 
 ## Contratos propostos
 
@@ -40,8 +40,8 @@ O desenho abaixo mostra dois meios de chegar ao mesmo painel. A origem de `paine
   "revision": 1,
   "hosts": {
     "painel": {
-      "origin": "https://akuma.example.com",
-      "access": {"type": "tunnel", "tunnel_alias": "akuma", "route": "akuma.example.com"}
+      "origin": "https://painel.example.com",
+      "access": {"type": "tunnel", "tunnel_alias": "painel-web", "route": "painel.example.com"}
     },
     "painel-direto": {
       "origin": "https://[2001:db8::10]:8443",
@@ -76,7 +76,7 @@ Na raiz da instância, use o Python do daemon e o módulo `onmyoji_daemon.cli`. 
 $env:PYTHONPATH = (Resolve-Path 'onmyoji-daemon/src').Path
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts list
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts tunnel-routes
-python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save painel --tunnel akuma --revision 0
+python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save painel --tunnel painel-web --revision 0
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts save direto --origin https://direto.example.com --revision 1
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts set-default mini-apps --host painel --revision 2
 python -B -m onmyoji_daemon.cli --onmyoji-root . public-hosts set-override mini-apps relatorio --host direto --revision 3
@@ -89,7 +89,7 @@ Para importar, execute `public-hosts preview-import`, confira os candidatos e ap
 
 ## Fase 2 Validação de endereços e rotas
 
-**Configurações → Hosts do Akuma** cadastra origens diretas, vincula rotas de túnel, salva padrões por serviço e apresenta a prévia de importação da Web UI. As preferências ficam preparadas para a migração dos consumidores.
+**Configurações → Hosts da aplicação** cadastra origens diretas, vincula rotas de túnel, salva padrões por serviço e apresenta a prévia de importação da Web UI. As preferências ficam preparadas para a migração dos consumidores.
 
 - **Testar do servidor** verifica DNS, conexão, TLS e a chegada ao listener selecionado. O resultado distingue endereço local e endereço público observado pelo servidor. A verificação usa o certificado válido para a autoridade cadastrada, inclusive para IP, e encerra a tentativa em caso de redirecionamento.
 - **Gerar link externo** abre uma tentativa de dois minutos. Abra o link em um navegador fora da rede do servidor e confirme a observação na mesma tela. A confirmação exige que o listener da rota tenha recebido o desafio. O uso de uma rede externa é informado pelo operador.

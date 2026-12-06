@@ -7,7 +7,7 @@ require_once __DIR__ . '/python-operation.php';
 function publicHostsCall(string $root, array $instance, string $action, array $input = []): array
 {
     return webPythonOperation($root, $instance, 'onmyoji_daemon.public_hosts.web',
-        'Hosts do Akuma', $action, $action === 'probe' ? 16 : 10, $input, maxOutputBytes: 1048576);
+        'Hosts da aplicação', $action, $action === 'probe' ? 16 : 10, $input, maxOutputBytes: 1048576);
 }
 
 function publicHostField(array $form, string $key): string

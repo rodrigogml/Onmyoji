@@ -20,9 +20,9 @@ PREFIXES = {
     "mini-apps": "/a/.well-known/onmyoji-host-proof/",
     "callbacks": "/oauth/.well-known/onmyoji-host-proof/",
 }
-RESPONSE = b"""<!doctype html><html lang="pt-BR"><meta charset="utf-8">
-<title>Rota do Akuma confirmada</title><h1>Rota confirmada</h1>
-<p>Esta chamada chegou ao Akuma. Volte a Hosts do Akuma para consultar o resultado.</p></html>"""
+RESPONSE = """<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<title>Rota confirmada</title><h1>Rota confirmada</h1>
+<p>A chamada chegou à instância do Onmyōji. Volte a Hosts da aplicação para consultar o resultado.</p></html>""".encode("utf-8")
 RESPONSE_HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",

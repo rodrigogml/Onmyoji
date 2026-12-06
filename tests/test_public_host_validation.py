@@ -69,6 +69,7 @@ def test_panel_proof_validates_tls_and_records_independent_external_receipt(tmp_
             assert proof.check(tmp_path, attempt["nonce"])[1] is None
         with browser.open(attempt["url"], timeout=5) as response:
             assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+            assert "Hosts da aplicação" in response.read().decode("utf-8")
         with pytest.raises(urllib.error.HTTPError, match="404"):
             browser.open(attempt["url"], timeout=5)
         external = check.confirm_external("painel", "web-ui", 1, attempt["nonce"])

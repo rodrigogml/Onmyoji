@@ -69,7 +69,7 @@ $renderContentPanel('hosts-catalog', 'globe', 'Endereços cadastrados', static f
                     </label>
                     <?php if ($type === 'direct') : ?>
                         <label class="form-field"><span>Endereço HTTPS</span>
-                            <input type="url" name="origin" placeholder="https://akuma.example.com" required>
+                            <input type="url" name="origin" placeholder="https://painel.example.com" required>
                         </label>
                     <?php else : ?>
                         <label class="form-field"><span>Rota cadastrada</span>

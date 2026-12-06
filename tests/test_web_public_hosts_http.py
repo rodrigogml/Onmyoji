@@ -31,7 +31,8 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path):
     folder = tmp_path / "configs"
     folder.mkdir()
     (folder / "onmyoji-system.toml").write_text(
-        f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8",
+        f'schema_version = 2\n[shikigami]\nidentity = "Instância de teste"\ninstalled = true\n'
+        f'[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8",
     )
     (tmp_path / "tmp/web-ui").mkdir(parents=True)
     create_admin(php, tmp_path)
@@ -50,7 +51,20 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path):
         try:
             sign_in(browser, base_url, server=server)
             status, _, page = open_panel(browser, base_url, page_path)
-            assert status == 200 and '<h1>Hosts do Akuma</h1>' in page
+            assert status == 200 and '<h1>Hosts da aplicação</h1>' in page
+            assert '<title>Instância de teste</title>' in page
+
+            def navigation_icon(section, label):
+                link = re.search(
+                    rf'<a class="section-link" href="\?section={section}"[^>]*>\s*(<svg\b.*?</svg>)\s*'
+                    rf'<span>{re.escape(label)}</span>', page, re.S,
+                )
+                assert link is not None
+                return link[1]
+
+            host_icon = navigation_icon("hosts", "Hosts da aplicação")
+            assert host_icon != navigation_icon("cloudflare", "Cloudflare")
+            assert re.search(rf'{re.escape(host_icon)}\s*<h1>Hosts da aplicação</h1>', page)
             assert "via.example.com · akuma" in page
             csrf = csrf_from(page)
 
