@@ -9,6 +9,7 @@ from onmyoji_daemon.instructions import InstructionComposer, InstructionError, T
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.instructions import McpInstructionRegistry
 from onmyoji_daemon.mcp.telegram.tools import TelegramToolRegistry
+from onmyoji_daemon.mcp.workflows import WorkflowRegistry
 
 
 def test_composition_has_order_and_overlay(tmp_path):
@@ -48,15 +49,34 @@ def test_missing_shikigami_instruction_file_is_optional(tmp_path):
 def test_composer_injects_only_available_workflow_routes(tmp_path):
     data = tmp_path / "configs" / "daemon" / "services" / "telegram"
     disabled = InstructionComposer(tmp_path, data, "instructions.md").compose(identity="Exemplo", telegram=False)
-    assert "[ONMYŌJI — WORKFLOWS MCP]" not in disabled.text
+    assert "miniapps-operations" in disabled.text
+    assert "memory-decision" not in disabled.text
     McpConfiguration(tmp_path).save_memory({"schema_version": 1, "enabled": True, "max_results": 5})
     enabled = InstructionComposer(tmp_path, data, "instructions.md").compose(identity="Exemplo", telegram=False)
     assert "memory-decision" in enabled.text and "workflows.read" in enabled.text
 
 
+def test_miniapps_workflow_routes_a_plain_publication_request_without_memory(tmp_path):
+    configuration = McpConfiguration(tmp_path)
+    for telegram in (False, True):
+        bundle = InstructionComposer(tmp_path, tmp_path / "telegram", "instructions.md").compose(
+            identity="Exemplo", telegram=telegram,
+        )
+        assert "`miniapps-operations`" in bundle.text
+        assert "pedir para criar, alterar ou publicar um MiniApp" in bundle.text
+    guide = WorkflowRegistry(configuration).call("workflows.read", {"id": "miniapps-operations"})
+    assert guide["module"] == "mini_apps"
+    assert "`app/public/`" in guide["content"]
+    assert "`mini_apps.catalog_create`" in guide["content"]
+    assert "`mini_apps.catalog_publish`" in guide["content"]
+    assert "`/apps/<slug>`" in guide["content"]
+
+
 def test_mcp_contributions_use_the_same_availability_as_the_composer(tmp_path):
     configuration = McpConfiguration(tmp_path)
-    assert McpInstructionRegistry(configuration).contributions() == ()
+    contributions = McpInstructionRegistry(configuration).contributions()
+    assert [item.source for item in contributions] == ["workflows-mcp"]
+    assert "miniapps-operations" in contributions[0].content
     configuration.save_memory({"schema_version": 1, "enabled": True, "max_results": 5})
     contributions = McpInstructionRegistry(configuration).contributions()
     assert [item.source for item in contributions] == ["workflows-mcp"]
@@ -69,22 +89,22 @@ def test_telegram_mcp_instructions_follow_the_same_lifecycle_as_its_tools(tmp_pa
     telegram = TelegramToolRegistry(tmp_path)
     assert telegram.definitions() == []
     assert telegram.developer_instructions() is None
-    assert McpInstructionRegistry(configuration).contributions() == ()
+    assert [item.source for item in McpInstructionRegistry(configuration).contributions()] == ["workflows-mcp"]
 
     ok, message = management.set_enabled(tmp_path, "telegram", True)
     assert ok, message
     contributions = McpInstructionRegistry(configuration).contributions()
-    assert [item.source for item in contributions] == ["telegram-mcp"]
-    assert contributions[0].content == telegram.developer_instructions()
-    assert "telegram.list_channels" in contributions[0].content
-    assert "telegram.send" in contributions[0].content
-    assert "telegram_gateway" in contributions[0].content
+    assert [item.source for item in contributions] == ["workflows-mcp", "telegram-mcp"]
+    assert contributions[1].content == telegram.developer_instructions()
+    assert "telegram.list_channels" in contributions[1].content
+    assert "telegram.send" in contributions[1].content
+    assert "telegram_gateway" in contributions[1].content
 
     ok, message = management.set_enabled(tmp_path, "telegram", False)
     assert ok, message
     assert telegram.definitions() == []
     assert telegram.developer_instructions() is None
-    assert McpInstructionRegistry(configuration).contributions() == ()
+    assert [item.source for item in McpInstructionRegistry(configuration).contributions()] == ["workflows-mcp"]
 
 
 @pytest.mark.parametrize("telegram_turn", [False, True])

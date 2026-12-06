@@ -108,14 +108,15 @@ def test_keyword_normalization_and_revision_keep_the_current_rule_identity(tmp_p
     assert service.invoke("get_instruction", {"id": created["id"]})["instruction"] == revised
 
 
-def test_workflows_are_published_and_read_only_when_memory_is_enabled(tmp_path: Path) -> None:
+def test_memory_workflows_are_published_only_when_memory_is_enabled(tmp_path: Path) -> None:
     configuration = McpConfiguration(tmp_path); workflows = WorkflowRegistry(configuration)
-    assert workflows.definitions() == [] and workflows.developer_instructions() is None
+    assert workflows.definitions()[0]["input_schema"]["properties"]["id"]["enum"] == ["miniapps-operations"]
+    assert "memory-decision" not in workflows.developer_instructions()
     enable(tmp_path)
     workflows = WorkflowRegistry(configuration)
     definition = workflows.definitions()[0]
     assert definition["name"] == "workflows.read"
-    assert definition["input_schema"]["properties"]["id"]["enum"] == ["memory-decision", "memory-learning"]
+    assert definition["input_schema"]["properties"]["id"]["enum"] == ["miniapps-operations", "memory-decision", "memory-learning"]
     instructions = workflows.developer_instructions()
     assert instructions and "memory-decision" in instructions and "workflows.read" in instructions
     for identifier in ("memory-decision", "memory-learning"):
@@ -131,7 +132,7 @@ def test_data_tables_schema_authoring_workflow_is_independent_of_enabled_schemas
 
     workflows = WorkflowRegistry(configuration)
     definition = workflows.definitions()[0]
-    assert definition["input_schema"]["properties"]["id"]["enum"] == ["data-tables-schema-authoring"]
+    assert definition["input_schema"]["properties"]["id"]["enum"] == ["miniapps-operations", "data-tables-schema-authoring"]
     instructions = workflows.developer_instructions()
     assert instructions and "data-tables-schema-authoring" in instructions and "exclusivamente ao serviço MCP data_tables" in instructions
     content = workflows.call("workflows.read", {"id": "data-tables-schema-authoring"})

@@ -30,7 +30,13 @@ class WorkflowRegistry:
         self.resources = Path(__file__).resolve().parents[3] / "resources" / "workflows"
 
     def available(self) -> tuple[Workflow, ...]:
-        workflows: list[Workflow] = []
+        workflows = [
+            Workflow(
+                "miniapps-operations", "mini_apps",
+                "Quando o usuário pedir para criar, alterar ou publicar um MiniApp do Shikigami, consulte o roteiro de autoria e publicação do catálogo.",
+                "miniapps-operations.md",
+            ),
+        ]
         if self.configuration.memory_tool_available():
             workflows.extend((
                 Workflow("memory-decision", "memory", "Antes de responder a uma solicitação substantiva, decidir, planejar, agir ou perguntar ao usuário ou a terceiros, aplique este procedimento de pesquisa.", "memory-decision.md"),

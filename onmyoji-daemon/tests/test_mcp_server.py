@@ -72,8 +72,10 @@ def test_main_starts_the_stdio_server_with_the_resolved_root(tmp_path, monkeypat
     assert len(started) == 1
 
 
-def test_server_advertises_workflow_routes_only_when_memory_is_enabled(tmp_path):
-    assert create_server(tmp_path).create_initialization_options().instructions is None
+def test_server_advertises_miniapps_and_adds_memory_routes_when_enabled(tmp_path):
+    instructions = create_server(tmp_path).create_initialization_options().instructions
+    assert "miniapps-operations" in instructions and "workflows.read" in instructions
+    assert "memory-decision" not in instructions
     McpConfiguration(tmp_path).save_memory({"schema_version": 1, "enabled": True, "max_results": 5})
     instructions = create_server(tmp_path).create_initialization_options().instructions
     assert instructions and "memory-decision" in instructions
@@ -82,13 +84,14 @@ def test_server_advertises_workflow_routes_only_when_memory_is_enabled(tmp_path)
 
 def test_server_initialization_explains_available_telegram_destinations(tmp_path):
     management.prepare_instance(tmp_path)
-    assert create_server(tmp_path).create_initialization_options().instructions is None
+    baseline = create_server(tmp_path).create_initialization_options().instructions
+    assert "miniapps-operations" in baseline
     ok, message = management.set_enabled(tmp_path, "telegram", True)
     assert ok, message
 
     server = create_server(tmp_path)
     instructions = server.create_initialization_options().instructions
-    assert instructions == TelegramToolRegistry(tmp_path).developer_instructions()
+    assert instructions == baseline + "\n\n" + TelegramToolRegistry(tmp_path).developer_instructions()
     assert "[ONMYŌJI — TELEGRAM MCP]" in instructions
     assert "telegram.list_channels" in instructions and "telegram.send" in instructions
     advertised = {item["name"] for item in server.document_application.definitions()}
@@ -96,4 +99,4 @@ def test_server_initialization_explains_available_telegram_destinations(tmp_path
 
     ok, message = management.set_enabled(tmp_path, "telegram", False)
     assert ok, message
-    assert create_server(tmp_path).create_initialization_options().instructions is None
+    assert create_server(tmp_path).create_initialization_options().instructions == baseline

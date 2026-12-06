@@ -27,6 +27,11 @@ Uma publicação informa `root_path`, `entrypoint` e as políticas de autentica�
 
 ## Catálogo por instância
 
+Pedidos em linguagem natural para criar, alterar ou publicar um MiniApp acionam
+o roteiro `miniapps-operations`, entregue sob demanda por `workflows.read`.
+O Shikigami recebe a rota na composição de instruções do Onmyōji, inclusive
+quando a memória MCP está desabilitada.
+
 Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`. Para estáticos, a origem servida é `app/public/` por padrão e pode ser indicada com `source_path` relativo a `app/`. Para backends, informe `kind="backend"`, o alias de `image` aprovado e `command` em argv.
 
 - `catalog_copy_source` com `slug`, `target_path` e `confirm=true` prepara uma pasta nova no workspace com `miniapp.toml` e `app/`.
