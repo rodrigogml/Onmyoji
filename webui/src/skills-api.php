@@ -41,7 +41,7 @@ function outputSkillAsset(array $asset, string $method, string $path): never
 function handleSkillsApi(string $root, string $method, bool $secure, mixed $action): never
 {
     $reads = ['catalog', 'metadata', 'tree', 'search', 'file', 'asset'];
-    $writes = ['publication', 'prepare-save', 'save', 'create', 'import', 'move', 'delete',
+    $writes = ['publication', 'create-skill', 'prepare-save', 'save', 'create', 'import', 'move', 'delete',
         'review-open', 'review-status', 'review-save', 'review-preview', 'review-apply', 'review-discard', 'review-cleanup'];
     if (!in_array($action, [...$reads, ...$writes], true)) {
         skillsApiError('unknown_operation', 'Operação de Skills desconhecida.', 404);
@@ -106,7 +106,7 @@ function handleSkillsApi(string $root, string $method, bool $secure, mixed $acti
             $error->reason === 'invalid_input' => 400,
             str_contains($error->reason, 'conflict'), str_contains($error->reason, 'stale'),
                 in_array($error->reason, ['already_exists', 'confirmation_required', 'file_changed', 'skills_busy',
-                    'destination_exists', 'proposal_changed'], true) => 409,
+                    'destination_exists', 'operation_pending', 'proposal_changed'], true) => 409,
             default => 422,
         };
         skillsApiError($error->reason, $error->getMessage(), $status, $error->details);

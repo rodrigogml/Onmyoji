@@ -60,7 +60,7 @@ function followVisualViewport(modal, content) {
 }
 
 export function dialog(root, { title, description, controls = [], confirm, danger = false, body, keyboardAware = false,
-    discard = false, confirmDisabled = false, className = '' }) {
+    discard = false, confirmDisabled = false, className = '', submit }) {
     const modal = element('dialog', `skills-editor-dialog ${className}`.trim());
     if (discard) modal.setAttribute('role', 'alertdialog');
     const opener = document.activeElement;
@@ -83,24 +83,45 @@ export function dialog(root, { title, description, controls = [], confirm, dange
         content.append(detail);
     }
     if (body) content.append(body);
-    for (const { name, label, value = '', type = 'text' } of controls) {
+    for (const { name, label, value = '', type = 'text', required = true, pattern, maxLength, placeholder, hint } of controls) {
         const field = element('label', 'form-field', label);
         const input = element(type === 'textarea' ? 'textarea' : 'input');
         input.name = name;
         if (type === 'textarea') input.rows = 4;
         else input.type = type;
         input.value = value;
-        input.required = true;
+        input.required = required;
+        if (maxLength != null) input.maxLength = maxLength;
+        if (placeholder) input.placeholder = placeholder;
+        if (pattern) {
+            input.pattern = pattern;
+            input.spellcheck = false;
+            input.setAttribute('autocapitalize', 'none');
+            input.setAttribute('autocorrect', 'off');
+        }
         field.append(input);
+        if (hint) {
+            const help = element('span', 'skills-dialog-hint', hint);
+            help.id = `${heading.id}-${name}-hint`;
+            input.setAttribute('aria-describedby', help.id);
+            field.append(help);
+        }
         content.append(field);
+    }
+    const errorMessage = submit ? element('p', 'skills-dialog-error') : null;
+    if (errorMessage) {
+        errorMessage.setAttribute('role', 'alert');
+        errorMessage.hidden = true;
+        content.append(errorMessage);
     }
     const footer = element('div', 'skills-dialog-footer');
     let finish;
+    let ok;
     const cancel = button(confirm ? 'Cancelar' : 'Fechar', () => finish(null));
     footer.append(cancel);
     if (discard) footer.append(button('Descartar', () => finish('discard'), { className: 'skills-danger-button' }));
     if (confirm) {
-        const ok = button(confirm, null, { primary: true, className: danger ? 'skills-danger-button' : '' });
+        ok = button(confirm, null, { primary: true, className: danger ? 'skills-danger-button' : '' });
         ok.type = 'submit';
         ok.disabled = confirmDisabled;
         if (danger || discard || className === 'skills-diff-dialog') cancel.autofocus = true;
@@ -112,6 +133,7 @@ export function dialog(root, { title, description, controls = [], confirm, dange
     return new Promise((resolve) => {
         let stopFollowing;
         let settled = false;
+        let busy = false;
         const settle = (value) => {
             if (settled) return;
             settled = true;
@@ -124,10 +146,40 @@ export function dialog(root, { title, description, controls = [], confirm, dange
             modal.close();
             settle(value);
         };
-        form.addEventListener('submit', (event) => {
+        form.addEventListener('submit', async (event) => {
             event.preventDefault();
-            if (confirm && !confirmDisabled) finish(Object.fromEntries(new FormData(form)));
+            if (!confirm || confirmDisabled || busy) return;
+            const values = Object.fromEntries(new FormData(form));
+            if (!submit) {
+                finish(values);
+                return;
+            }
+            busy = true;
+            form.setAttribute('aria-busy', 'true');
+            cancel.disabled = ok.disabled = true;
+            ok.textContent = `${confirm}…`;
+            errorMessage.hidden = true;
+            for (const field of content.querySelectorAll('input, textarea')) field.readOnly = true;
+            let invalidField;
+            try {
+                const result = await submit(values);
+                if (!settled) finish(result);
+            } catch (error) {
+                if (!settled) {
+                    errorMessage.textContent = error.message;
+                    errorMessage.hidden = false;
+                    invalidField = form.elements.namedItem(error.details?.field || '');
+                }
+            } finally {
+                busy = false;
+                form.removeAttribute('aria-busy');
+                cancel.disabled = ok.disabled = false;
+                ok.textContent = confirm;
+                for (const field of content.querySelectorAll('input, textarea')) field.readOnly = false;
+                if (!settled) (invalidField || ok).focus();
+            }
         });
+        modal.addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
         modal.addEventListener('close', () => settle(null), { once: true });
         modal.showModal();
         if (keyboardAware) stopFollowing = followVisualViewport(modal, content);

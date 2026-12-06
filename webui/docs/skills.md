@@ -2,6 +2,8 @@
 
 Em **Configurações › Skills**, use o switch à direita do título de cada cartão para publicar a skill no workspace. A preferência é salva automaticamente no catálogo local. A cópia será criada, atualizada ou removida no próximo lançamento gerenciado ou quando o Gateway sincronizar a instância.
 
+**Nova skill** cria a pasta `shikigami-skills/<id>/` com um `SKILL.md` e registra a skill no catálogo local com a publicação desligada. Escolha um ID permanente em kebab-case, como `minha-skill`. Use até 64 caracteres, com letras minúsculas, números e hífens entre os grupos. O nome é obrigatório e a descrição é opcional. Depois de criar, use **Arquivos** para escrever a definição.
+
 Cada cartão mostra a **Fonte**, o **Nome** e a **Descrição**. Use **Editar metadados** para alterar o cabeçalho YAML de `SKILL.md` e conferir o resultado antes de salvar. **Arquivos** abre a fonte registrada em `shikigami-skills/<source>`.
 
 Quando o teclado virtual abre, o diálogo de metadados acompanha a área visível. Role dentro do diálogo para acessar os campos e as ações de confirmação.

@@ -38,7 +38,11 @@ $renderSkillSourceStatus = static function (array $skill): void {
     <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-review.css')) ?>">
 <?php endif; ?>
 <?php if ($selectedSkillId === null) : ?>
-    <?php $renderPageHeader('skills', 'Skills'); ?>
+    <header class="workspace-header page-header skills-list-heading">
+        <?= $icon('skills') ?>
+        <h1>Skills</h1>
+        <button class="primary-button" type="button" data-skills-create disabled>Nova skill</button>
+    </header>
     <div class="workspace-panels skills-catalog" data-skills-list data-skills-publications
          data-revision="<?= $escape($skillState['revision']) ?>" data-csrf="<?= $escape($csrf) ?>">
         <?php foreach ($skillState['skills'] as $skill) :

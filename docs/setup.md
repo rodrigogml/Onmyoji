@@ -9,7 +9,7 @@ python setupOnmyoji.py
 python shikigami-skills/<nome-da-skill>/setupSkill.py
 ```
 
-`setupOnmyoji.py` é o configurador geral da instância. Ele descobre dinamicamente somente as skills próprias procurando por `setupSkill.py` dentro de `shikigami-skills/`; nenhum nome de skill é codificado no menu central. O menu principal usa `X` para sair. Ao escolher uma skill, o submenu oferece somente habilitar/desabilitar conforme o estado atual, configurar e `X` para voltar. A habilitação é registrada em `configs/shikigami/skills.toml`. Antes de abrir o Codex pelo CLI, Console ou Gateway, o launcher copia cada skill habilitada para `<workspace>/.agents/skills/<id>/`, sem links simbólicos.
+`setupOnmyoji.py` é o configurador geral da instância. Ele descobre as skills próprias em `shikigami-skills/` pelo `setupSkill.py` ou pelo `SKILL.md`. O menu principal usa `X` para sair. O submenu de uma skill permite habilitar ou desabilitar a publicação e voltar. A opção **Configurar** aparece quando a skill inclui um script de setup. A habilitação é registrada em `configs/shikigami/skills.toml`. Antes de abrir o Codex pelo CLI, Console ou Gateway, o launcher copia cada skill habilitada para `<workspace>/.agents/skills/<id>/`, sem links simbólicos.
 
 O menu principal oferece **K. KeePass**, antes de **C. Codex-CLI**, para criar ou associar cofres KDBX, administrar seus perfis e testar o acesso. O cofre é compartilhado pelas funcionalidades do Onmyōji, incluindo daemon e integrações MCP; abrir esse menu não instala nem exige o SDK MCP. Os perfis existentes continuam em `configs/mcp/credentials.toml`, e os cofres criados pelo setup continuam em `configs/mcp/vaults/`, preservando as referências já configuradas.
 

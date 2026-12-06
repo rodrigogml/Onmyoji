@@ -83,6 +83,68 @@ def request(browser, base, action, *, payload=None, csrf=None, **query):
         return response.code, response.headers, reader(response)
 
 
+def test_skill_creation_is_authenticated_and_updates_catalogue(tmp_path):
+    with skill_panel(tmp_path) as (_root, source, catalog, base, browser, csrf, _cookies):
+        values = {"id": "analise-diaria", "name": "Análise diária"}
+        anonymous, _ = new_browser()
+        assert request(anonymous, base, "create-skill", payload=values)[0] == 401
+        assert request(browser, base, "create-skill", payload=values, csrf="inválido")[0] == 403
+        assert request(browser, base, "create-skill")[0] == 405
+        invalid = request(browser, base, "create-skill", payload={**values, "id": "Analise_diaria"}, csrf=csrf)
+        assert invalid[0] == 400 and invalid[2]["error"]["details"] == {"field": "id"}
+        assert not (source.parent / values["id"]).exists()
+
+        status, _, created = request(browser, base, "create-skill", payload=values, csrf=csrf)
+        assert status == 200, created
+        assert created["data"]["enabled"] is False
+        assert request(browser, base, "create-skill", payload=values, csrf=csrf)[0] == 409
+        _, _, current = request(browser, base, "catalog")
+        skill = next(skill for skill in current["data"]["skills"] if skill["id"] == values["id"])
+        assert skill["definitionAvailable"] and not skill["enabled"]
+        assert "enabled = false # preservar" in catalog.read_text(encoding="utf-8")
+
+
+def test_create_skill_from_catalogue_in_chromium(tmp_path):
+    with skill_panel(tmp_path) as (root, _source, catalog, base, _browser, _csrf, cookies):
+        run_browser_check(tmp_path, base, cookies, r"""
+            await command('Emulation.setDeviceMetricsOverride', {width:390,height:780,deviceScaleFactor:1,mobile:true});
+            await command('Page.navigate', {url: base + '/?section=skills'});
+            const opener = "document.querySelector('[data-skills-create]:enabled')";
+            await waitFor(opener, 'Nova skill não apareceu no catálogo.');
+            await evaluate('window.skillCreationPage = true; ' + opener + '.click()');
+            const modal = "document.querySelector('dialog[open].skills-editor-dialog')";
+            await waitFor(modal + "?.querySelector('input[name=id]')", 'O formulário não foi exibido.');
+            await evaluate(`(() => {
+                const form = (${modal}).querySelector('form');
+                form.elements.id.value = 'ID_Invalido';
+                form.elements.name.value = 'Rotina do dia';
+                form.requestSubmit();
+            })()`);
+            await waitFor(modal + ".querySelector('input[name=id]').validity.patternMismatch", 'O formulário aceitou um ID fora de kebab-case.');
+            await evaluate(`(() => {
+                const form = (${modal}).querySelector('form');
+                form.elements.id.value = 'guia';
+                form.requestSubmit();
+            })()`);
+            await waitFor(modal + "?.querySelector('[role=alert]:not([hidden])')?.textContent.includes('já está em uso')", 'A colisão não apareceu no formulário.');
+            await evaluate(`(() => {
+                const form = (${modal}).querySelector('form');
+                if (form.elements.name.value !== 'Rotina do dia') throw new Error('O formulário perdeu o nome após a colisão.');
+                form.elements.id.value = 'rotina-do-dia';
+                form.requestSubmit();
+            })()`);
+            const card = "document.querySelector('[data-skill-publication=rotina-do-dia]')";
+            await waitFor(card + "?.querySelector('[data-skills-metadata]')?.textContent.includes('Rotina do dia')", 'A skill não apareceu com os metadados.');
+            if (!await evaluate(`window.skillCreationPage && !(${modal}) && !(${card}).querySelector('[data-skill-switch]').checked`)) {
+                throw new Error('O catálogo não foi atualizado na sessão ou publicou automaticamente.');
+            }
+            await evaluate(card + ".querySelector('.skills-card-actions a').click()");
+            await waitFor("document.querySelector('[data-skills-editor][data-skill=rotina-do-dia] [data-tree-path=\"SKILL.md\"]')", 'O editor não disponibilizou o arquivo criado.');
+        """)
+        assert (root / "shikigami-skills/rotina-do-dia/SKILL.md").is_file()
+        assert tomllib.loads(catalog.read_text(encoding="utf-8"))["skills"]["rotina-do-dia"]["enabled"] is False
+
+
 def test_skill_catalog_and_confirmed_document_save(tmp_path):
     with skill_panel(tmp_path) as (_root, source, catalog, base, browser, csrf, _cookies):
         definition = source / "SKILL.md"

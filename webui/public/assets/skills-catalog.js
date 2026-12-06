@@ -63,11 +63,36 @@ function updateCleanRetainedFile(skill, version, saved, edits, content) {
     Object.assign(retained, saved, { content, draft: content, conflict: undefined, error: undefined });
 }
 
-export function mountSkillsCatalog(root) {
+export function mountSkillsCatalog(root, { create, onCreated = () => {} } = {}) {
     const { csrf } = root.dataset;
     const controller = new AbortController();
     const cards = new Map();
     let disposed = false;
+
+    async function createSkill() {
+        const request = skillRequester(null, csrf);
+        const skill = await dialog(root, {
+            title: 'Nova skill',
+            description: 'A skill começa com a publicação desligada.',
+            controls: [
+                { name: 'id', label: 'ID da skill', pattern: '[a-z0-9]+(?:-[a-z0-9]+)*', maxLength: 64,
+                    placeholder: 'minha-skill', hint: 'Use letras minúsculas, números e hífens entre os grupos. O ID é permanente.' },
+                { name: 'name', label: 'Nome', maxLength: 128 },
+                { name: 'description', label: 'Descrição (opcional)', type: 'textarea', required: false, maxLength: 2048 },
+            ],
+            confirm: 'Criar skill',
+            keyboardAware: true,
+            submit: (values) => request('create-skill', values, { ...post, signal: controller.signal }),
+        });
+        if (!skill || disposed) return;
+        showPortalNotification({ text: `Skill ${skill.id} criada com a publicação desligada.`, kind: 'success' }, { key: 'skills-create' });
+        await onCreated(skill.id);
+    }
+
+    if (create) {
+        create.addEventListener('click', () => { void createSkill(); }, { signal: controller.signal });
+        create.disabled = false;
+    }
 
     function notify(card, text, kind) {
         if (!disposed) showPortalNotification({ text, kind }, { key: `skills-metadata:${card.id}`, toFocus: card.edit });
@@ -145,7 +170,7 @@ export function mountSkillsCatalog(root) {
                 title: `${current.kind === 'legacy' ? 'Adicionar' : 'Editar'} metadados de ${card.id}`,
                 description: resume ? `Os valores alterados anteriormente foram recuperados. ${instructions}` : instructions,
                 controls: fields.map(([name, label]) => ({ name, label, value: resume?.[name] ?? original[name],
-                    type: name === 'description' ? 'textarea' : 'text' })),
+                    type: name === 'description' ? 'textarea' : 'text', required: name === 'name' })),
                 confirm: hasDraft ? 'Aplicar ao rascunho' : 'Conferir alterações',
                 keyboardAware: true,
             });
@@ -210,6 +235,7 @@ export function mountSkillsCatalog(root) {
     return () => {
         disposed = true;
         controller.abort();
+        if (create) create.disabled = true;
         for (const modal of root.querySelectorAll('dialog.skills-editor-dialog[open]')) modal.close();
     };
 }

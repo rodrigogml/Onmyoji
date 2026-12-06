@@ -3,6 +3,11 @@
     gap: 1rem;
 }
 
+.skills-list-heading > [data-skills-create] {
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
 .skills-catalog > .content-panel {
     display: flex;
     flex-direction: column;
@@ -200,6 +205,8 @@
 .skills-dialog-body { display: grid; gap: .75rem; padding: 1rem; }
 .skills-dialog-body :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
 .skills-dialog-body p { color: var(--muted); }
+.skills-dialog-body .skills-dialog-error { color: var(--danger-text); }
+.skills-dialog-hint { color: var(--muted); font-size: .8rem; }
 .skills-dialog-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; }
 .skills-dialog-footer .skills-tool-button { min-block-size: 2.75rem; padding-inline: .8rem; }
 .skills-danger-button { background: var(--danger-text); color: var(--background); }

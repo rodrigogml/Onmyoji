@@ -623,6 +623,15 @@ def change_skill_publication(root: Path, identifier: str, enabled: bool, skills:
             state = _skill_state_status(root)
             if state is not None and not state[0]:
                 return state
+            if state is not None:
+                records = tomllib.loads(skill_state_path(root).read_text(encoding="utf-8")).get("skills", {})
+                added = records.keys() - {skill.identifier for skill in skills}
+                # O menu pode ter sido aberto antes de o painel criar uma skill sem script.
+                if added:
+                    discovered = [skill for skill in discover(root, describe_scripts=False)
+                                  if skill.identifier in added
+                                  and records[skill.identifier].get("source", skill.identifier) == skill.source.name]
+                    skills = [*skills, *discovered]
             identifiers = enabled_ids(root, skills)
             (identifiers.add if enabled else identifiers.discard)(identifier)
             return _save_enabled(root, identifiers, skills)

@@ -269,10 +269,17 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
                 const { mountSkillsPublication } = await import('/assets/skills-publication.js');
                 if (skillsView !== view || !view.isConnected) return;
                 stopSkillPublications = mountSkillsPublication(catalog);
-                if (catalog.querySelector('[data-skills-metadata]')) {
+                const create = view.querySelector('[data-skills-create]');
+                if (create || catalog.querySelector('[data-skills-metadata]')) {
                     const { mountSkillsCatalog } = await import('/assets/skills-catalog.js');
                     if (skillsView !== view || !view.isConnected) return;
-                    stopSkillCatalog = mountSkillsCatalog(catalog);
+                    stopSkillCatalog = mountSkillsCatalog(catalog, {
+                        create,
+                        onCreated: async (id) => {
+                            await navigate(new URL('?section=skills', location.href), false);
+                            document.querySelector(`[data-skill-publication="${CSS.escape(id)}"] .skills-card-actions a`)?.focus();
+                        },
+                    });
                 }
             }
             if (editor) {

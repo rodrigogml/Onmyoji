@@ -4,6 +4,7 @@ import base64
 import codecs
 from pathlib import Path
 import stat
+import tomllib
 
 import pytest
 
@@ -26,6 +27,101 @@ def instance(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 def call(instance: tuple[Path, Path, Path], action: str, **payload):
     return dispatch(instance[0], action, {'skill': 'public-id', **payload})
+
+
+def test_create_skill_appends_disabled_record_and_writes_escaped_metadata(instance, tmp_path):
+    root, source, catalog = instance
+    previous = catalog.read_bytes()
+    new = dispatch(root, 'create-skill', {
+        'id': 'nova-skill', 'name': ' Rotina: "Ágil" ', 'description': 'Linha 1\r\n---\nLinha 2', 'enabled': True,
+    })
+    contents = catalog.read_bytes()
+    assert contents.startswith(previous) and b'\n' not in contents.replace(b'\r\n', b'')
+    assert new == {'id': 'nova-skill', 'source': 'nova-skill', 'enabled': False, 'revision': revision_bytes(contents)}
+    record = tomllib.loads(contents.decode('utf-8'))['skills']['nova-skill']
+    assert record == {'enabled': False, 'mode': 'managed_copy', 'source': 'nova-skill'}
+    definition = source.parent / 'nova-skill' / 'SKILL.md'
+    assert definition.read_bytes() == ('---\nname: "Rotina: \\"Ágil\\""\n'
+                                      'description: "Linha 1\\n---\\nLinha 2"\n---\n\n').encode('utf-8')
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    ShikigamiSkillMaterializer(root).synchronize(workspace)
+    assert not (workspace / '.agents/skills/nova-skill').exists()
+
+
+@pytest.mark.parametrize(('overrides', 'field'), [
+    ({'id': ''}, 'id'), ({'id': 'a' * 65}, 'id'), ({'id': 'Nova-skill'}, 'id'), ({'id': 'nova_skill'}, 'id'),
+    ({'id': '../nova'}, 'id'), ({'id': 'nova--skill'}, 'id'), ({'id': 'nul'}, 'id'),
+    ({'name': None}, 'name'), ({'name': '  '}, 'name'), ({'name': 'Nome\nTítulo'}, 'name'),
+    ({'description': 'inválido\x00'}, 'description'),
+])
+def test_create_skill_rejects_invalid_id_and_metadata_without_creating_files(tmp_path, overrides, field):
+    with pytest.raises(SkillEditorError) as caught:
+        dispatch(tmp_path, 'create-skill', {'id': 'nova-skill', 'name': 'Nome', **overrides})
+    assert caught.value.code == 'invalid_input'
+    assert caught.value.details == {'field': field}
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_create_first_skill_initializes_catalog_and_rejects_existing_ids(tmp_path):
+    initial = {'id': 'primeira-skill', 'name': 'Primeira'}
+    dispatch(tmp_path, 'create-skill', initial)
+    definition = tmp_path / 'shikigami-skills/primeira-skill/SKILL.md'
+    assert definition.read_text(encoding='utf-8') == '---\nname: "Primeira"\n---\n\n'
+    with pytest.raises(SkillEditorError, match='catálogo') as caught:
+        dispatch(tmp_path, 'create-skill', {**initial, 'name': 'Outro nome'})
+    assert caught.value.code == 'already_exists'
+    assert 'Primeira' in definition.read_text(encoding='utf-8')
+
+
+def test_terminal_keeps_skill_created_after_the_menu_loaded_the_catalog(instance):
+    from onmyoji_daemon.setup_initial import Skill, change_skill_publication
+
+    root, source, catalog = instance
+    menu = [Skill('public-id', 'Skill existente', source, '')]
+    dispatch(root, 'create-skill', {'id': 'nova-skill', 'name': 'Nova skill'})
+
+    assert change_skill_publication(root, 'public-id', True, menu)[0]
+
+    records = tomllib.loads(catalog.read_text(encoding='utf-8'))['skills']
+    assert set(records) == {'public-id', 'nova-skill'}
+    assert records['public-id']['enabled'] is True
+    assert records['nova-skill'] == {'source': 'nova-skill', 'mode': 'managed_copy', 'enabled': False}
+    assert (source.parent / 'nova-skill' / 'SKILL.md').is_file()
+
+
+def test_create_skill_does_not_claim_a_reserved_source_or_existing_folder(instance):
+    root, source, catalog = instance
+    source.rename(source.with_name('OUTRA-SKILL'))
+    previous = catalog.read_bytes()
+    for skill_id in ('local-name', 'outra-skill'):
+        with pytest.raises(SkillEditorError) as caught:
+            dispatch(root, 'create-skill', {'id': skill_id, 'name': 'Nome'})
+        assert caught.value.code == 'already_exists'
+    assert catalog.read_bytes() == previous
+    assert (source.parent / 'OUTRA-SKILL/SKILL.md').exists()
+
+
+def test_create_skill_can_retry_after_catalog_write_fails(instance, monkeypatch):
+    from onmyoji_daemon import skill_editor
+
+    root, source, catalog = instance
+    previous = catalog.read_bytes()
+    write = skill_editor.write_atomic
+
+    def fail_catalog(root, path, data, *, previous):
+        if path == catalog:
+            raise PermissionError('catálogo indisponível')
+        write(root, path, data, previous=previous)
+
+    values = {'id': 'nova-skill', 'name': 'Nome'}
+    with monkeypatch.context() as patch:
+        patch.setattr(skill_editor, 'write_atomic', fail_catalog)
+        with pytest.raises(PermissionError):
+            dispatch(root, 'create-skill', values)
+    assert catalog.read_bytes() == previous
+    assert not (source.parent / 'nova-skill').exists()
+    assert dispatch(root, 'create-skill', values)['enabled'] is False
 
 
 def test_catalog_metadata_reads_only_canonical_headers_in_order(instance):

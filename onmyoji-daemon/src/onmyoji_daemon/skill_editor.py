@@ -7,7 +7,7 @@ import base64
 import binascii
 import codecs
 from collections import deque
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 import ctypes
 from datetime import date
 from difflib import SequenceMatcher
@@ -41,6 +41,7 @@ _METADATA_BATCH_BYTES = 1024 * 1024
 _METADATA_BATCH_FILES = 512
 CATALOG_PATH = 'configs/shikigami/skills.toml'
 _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*\Z')
+_NEW_SKILL_ID = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 _REVISION = re.compile(r'[a-f0-9]{64}\Z')
 _PROPOSAL = re.compile(r'(.+)-(\d{4}-\d{2}-\d{2})\.proposed\.md\Z', re.IGNORECASE)
 _MARKDOWN = {'.md', '.markdown', '.mdown', '.mkd'}
@@ -472,6 +473,96 @@ def _publication(root: Path, payload: dict) -> dict:
         return {'id': skill_id, 'enabled': enabled, 'revision': revision_bytes(updated)}
 
 
+def _new_skill_metadata(value: object, field: str, *, limit: int, multiline: bool = False) -> str:
+    label = 'no nome' if field == 'name' else 'na descrição'
+    if not isinstance(value, str) or len(value) > limit or any(
+        (ord(character) < 32 and not (multiline and character in '\r\n\t'))
+        or 127 <= ord(character) <= 159 or 0xd800 <= ord(character) <= 0xdfff
+        or (not multiline and character in '\u2028\u2029') for character in value
+    ):
+        raise SkillEditorError('invalid_input', f'Use até {limit} caracteres válidos {label}.', {'field': field})
+    return _normalized(value).strip()
+
+
+def _yaml_scalar(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False).replace('\u2028', r'\u2028').replace('\u2029', r'\u2029')
+
+
+def _append_skill_record(previous: bytes | None, catalog: dict, skill_id: str) -> bytes:
+    data = b'schema_version = 1\n' if previous is None else previous
+    newline = b'\r\n' if b'\r\n' in data else b'\n'
+    lines = [f'[skills."{skill_id}"]', 'enabled = false', 'mode = "managed_copy"', f'source = "{skill_id}"', '']
+    separator = newline if data.endswith(b'\n') else newline * 2
+    candidate = data + separator + newline.join(line.encode('ascii') for line in lines)
+    if len(candidate) > MAX_TEXT_BYTES:
+        raise SkillEditorError('too_large', 'O catálogo atingiu o limite de tamanho.')
+    record = {'enabled': False, 'mode': 'managed_copy', 'source': skill_id}
+    expected = {**catalog, 'skills': {**catalog.get('skills', {}), skill_id: record}}
+    try:
+        if tomllib.loads(candidate.decode('utf-8')) == expected:
+            return candidate
+    except tomllib.TOMLDecodeError:
+        pass
+    raise SkillEditorError('invalid_catalog', 'Não foi possível acrescentar a skill mantendo o formato do catálogo.')
+
+
+def _create_skill(root: Path, payload: dict) -> dict:
+    skill_id = payload.get('id')
+    if (not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64
+            or not _NEW_SKILL_ID.fullmatch(skill_id) or not _component(skill_id)):
+        raise SkillEditorError('invalid_input', 'Use um ID de até 64 caracteres com letras minúsculas, números e hífens entre os grupos.', {'field': 'id'})
+    name = _new_skill_metadata(payload.get('name'), 'name', limit=128)
+    if not name:
+        raise SkillEditorError('invalid_input', 'Informe o nome da skill.', {'field': 'name'})
+    description = _new_skill_metadata(payload.get('description', ''), 'description', limit=2048, multiline=True)
+    header = ['---', f'name: {_yaml_scalar(name)}']
+    if description:
+        header.append(f'description: {_yaml_scalar(description)}')
+    definition_bytes = '\n'.join([*header, '---', '', '']).encode('utf-8')
+
+    with skill_editor_lock(root):
+        try:
+            catalog_path, previous, catalog = _catalog(root)
+        except SkillEditorError as error:
+            if error.code != 'not_found':
+                raise
+            previous, catalog = None, {'schema_version': 1}
+            for directory in ('configs', 'configs/shikigami'):
+                resolve_entry(root, directory, must_exist=False).mkdir(exist_ok=True)
+            catalog_path = resolve_entry(root, CATALOG_PATH, must_exist=False)
+
+        sources = resolve_entry(root, 'shikigami-skills', must_exist=False)
+        sources.mkdir(exist_ok=True)
+        for identifier in catalog.get('skills', {}):
+            record = _record(catalog, identifier)
+            if skill_id in (identifier.casefold(), record.get('source', identifier).casefold()):
+                raise SkillEditorError('already_exists', 'Esse ID já está em uso no catálogo de skills.', {'field': 'id'})
+        if any(entry.name.casefold() == skill_id for entry in sources.iterdir()):
+            raise SkillEditorError('already_exists', 'Já existe uma pasta ou arquivo com esse ID na raiz das skills.', {'field': 'id'})
+
+        updated = _append_skill_record(previous, catalog, skill_id)
+        source = resolve_entry(sources, skill_id, must_exist=False)
+        source.mkdir()
+        reservation = source.stat()
+        definition = source / 'SKILL.md'
+        written = None
+        try:
+            write_atomic(root, definition, definition_bytes, previous=None)
+            written = _stat(definition)
+            write_atomic(root, catalog_path, updated, previous=previous)
+        except (OSError, SkillEditorError):
+            # Remova somente a reserva e a definição que esta tentativa ainda possui.
+            with suppress(OSError, SkillEditorError):
+                current = _stat(source)
+                if current is not None and os.path.samestat(current, reservation):
+                    saved = _stat(definition)
+                    if written is not None and saved is not None and _identity(saved) == _identity(written):
+                        definition.unlink()
+                    source.rmdir()
+            raise
+        return {'id': skill_id, 'source': skill_id, 'enabled': False, 'revision': revision_bytes(updated)}
+
+
 def is_proposal(path: Path) -> bool:
     return path.name.casefold().endswith('.proposed.md')
 
@@ -823,6 +914,8 @@ def dispatch(root: Path, action: str, payload: dict) -> dict:
         return _metadata(root)
     if action == 'publication':
         return _publication(root, payload)
+    if action == 'create-skill':
+        return _create_skill(root, payload)
     if action in {'review-open', 'review-status', 'review-save', 'review-apply', 'review-discard', 'review-cleanup', 'review-preview'}:
         from .skill_editor_review import handle_review
 
