@@ -18,7 +18,9 @@ if TYPE_CHECKING:
 
 
 PROJECT_OPTIONS = ("model", "reasoning_effort", "service_tier")
-_FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS, "instructions")
+DEFAULT_PROJECT_ICON = 1
+PROJECT_ICON_COUNT = 18
+_FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS, "instructions", "icon")
 _CHANGES = frozenset(_FIELDS) - {"id", "revision"}
 _SELECT = ",".join(f"p.{key}" for key in _FIELDS)
 
@@ -59,23 +61,37 @@ def migrate_project_options(database: sqlite3.Connection) -> None:
                 database.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT")
 
 
-def _network_mount(path: Path) -> bool:
-    if os.name == "nt":
-        from ctypes import windll
+def migrate_project_icons(database: sqlite3.Connection) -> None:
+    """Usa o primeiro ícone da coleção nos projetos de uma base anterior."""
+    if "icon" not in {row[1] for row in database.execute("PRAGMA table_info(web_projects)")}:
+        database.execute(f"ALTER TABLE web_projects ADD COLUMN icon INTEGER NOT NULL DEFAULT {DEFAULT_PROJECT_ICON}"
+                         f" CHECK(typeof(icon)='integer' AND icon BETWEEN {DEFAULT_PROJECT_ICON} AND {PROJECT_ICON_COUNT})")
 
-        return path.drive.startswith("\\\\") or windll.kernel32.GetDriveTypeW(str(path.anchor)) == 4
+
+def _mounted_file_systems() -> dict[Path, str]:
     try:
         entries = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return False
-    mounts = []
+        return {}
+    mounts = {}
     for entry in entries:
         fields, _, metadata = entry.partition(" - ")
         if metadata:
             mount = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields.split()[4]))
-            if path.is_relative_to(mount):
-                mounts.append((len(mount.parts), metadata.split()[0]))
-    kind = max(mounts, default=(0, ""))[1]
+            mounts[mount] = metadata.split()[0]
+    return mounts
+
+
+def _file_system_type(path: Path, mounts: dict[Path, str]) -> str:
+    return next((mounts[parent] for parent in (path, *path.parents) if parent in mounts), "")
+
+
+def _network_mount(path: Path, mounts: dict[Path, str] | None = None) -> bool:
+    if os.name == "nt":
+        from ctypes import windll
+
+        return path.drive.startswith("\\\\") or windll.kernel32.GetDriveTypeW(str(path.anchor)) == 4
+    kind = _file_system_type(path, _mounted_file_systems() if mounts is None else mounts)
     return kind in {"9p", "afs", "ceph", "cifs", "davfs", "glusterfs", "nfs", "nfs4", "smb3"} or kind.startswith(
         ("fuse.sshfs", "fuse.rclone", "fuse.glusterfs", "fuse.davfs"))
 
@@ -105,22 +121,31 @@ def _directory_access(path: Path, *, writable: bool) -> bool:
     return True
 
 
-def validate_project_workspace(settings, value: object, *, inherited: bool = False) -> Path:
-    """Resolve um diretório local sob a identidade do Gateway e sua política de acesso."""
+def _absolute_workspace(value: object) -> Path:
     if not isinstance(value, str) or not value.strip() or len(value) > 4096 or "\0" in value:
         raise WebConversationError("invalid_project_workspace", "Informe um diretório local absoluto no servidor.")
     path = Path(value)
     if not path.is_absolute() or path.drive.startswith("\\\\"):
         raise WebConversationError("invalid_project_workspace", "Informe um diretório local absoluto no servidor.")
+    return path
+
+
+def _protected_workspaces(settings) -> tuple[Path, ...]:
+    root = Path(settings.root).resolve()
+    return codex_home(root).resolve(), *((root / sub).resolve() for sub in ("configs", "state", "log", "sessions"))
+
+
+def validate_project_workspace(settings, value: object, *, inherited: bool = False) -> Path:
+    """Resolve um diretório local sob a identidade do Gateway e sua política de acesso."""
+    path = _absolute_workspace(value)
     try:
-        if _network_mount(path):
+        mounts = {} if os.name == "nt" else _mounted_file_systems()
+        if _network_mount(path, mounts):
             raise WebConversationError("invalid_project_workspace", "O diretório deve usar armazenamento local.")
         path = path.resolve(strict=True)
-        if _network_mount(path) or not path.is_dir():
+        if _network_mount(path, mounts) or not path.is_dir():
             raise WebConversationError("invalid_project_workspace", "O diretório deve usar armazenamento local.")
-        root = Path(settings.root).resolve()
-        protected = [codex_home(root).resolve(), *((root / sub).resolve() for sub in ("configs", "state", "log", "sessions"))]
-        if not inherited and any(path.is_relative_to(item) or item.is_relative_to(path) for item in protected):
+        if not inherited and any(path.is_relative_to(item) or item.is_relative_to(path) for item in _protected_workspaces(settings)):
             raise WebConversationError("invalid_project_workspace", "O diretório coincide com dados internos da instância.")
         if not _directory_access(path, writable=settings.sandbox != "read-only"):
             raise WebConversationError("project_workspace_unavailable", "O daemon não tem acesso ao diretório no modo atual.")
@@ -138,6 +163,12 @@ def project_instructions(value: object) -> str | None:
     if len(_validate_text(value, 12000, "Instruções")) > 12000:
         raise WebConversationError("invalid_request", "As instruções podem ter até 12.000 bytes em UTF-8.")
     return value.strip()
+
+
+def _project_icon(value: object) -> int:
+    if type(value) is not int or not DEFAULT_PROJECT_ICON <= value <= PROJECT_ICON_COUNT:
+        raise WebConversationError("invalid_project_icon", "Escolha um ícone da coleção de projetos.")
+    return value
 
 
 def _values(name: str, description: str, workspace: str | None, archived: bool) -> tuple[str, str, str | None, bool]:
@@ -199,7 +230,7 @@ class WebProjectRepository:
 
     def create(self, owner: str, name: str, *, description: str = "", workspace: str | None = None,
                model: str | None = None, reasoning_effort: str | None = None, service_tier: str | None = None,
-               instructions: str | None = None) -> dict[str, Any]:
+               instructions: str | None = None, icon: int = DEFAULT_PROJECT_ICON) -> dict[str, Any]:
         """Cria um projeto ativo. A ausência de caminho herda a pasta da instância."""
         _validate_owner(owner)
         values = _values(name, description, workspace, False)
@@ -209,8 +240,8 @@ class WebProjectRepository:
         identifier, now = secrets.token_urlsafe(18), time.time()
         with self._write():
             self.db.execute("""INSERT INTO web_projects(id,owner,name,description,workspace,archived,created_at,updated_at,
-                model,reasoning_effort,service_tier,instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (identifier, owner, *values, now, now, *options, project_instructions(instructions)))
+                model,reasoning_effort,service_tier,instructions,icon) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (identifier, owner, *values, now, now, *options, project_instructions(instructions), _project_icon(icon)))
             return self.get(owner, identifier)
 
     def _current(self, owner: str, identifier: str, revision: int) -> dict[str, Any]:
@@ -232,9 +263,9 @@ class WebProjectRepository:
             for key in PROJECT_OPTIONS:
                 _validate_option(updated[key], key)
             self.db.execute("""UPDATE web_projects SET name=?,description=?,workspace=?,archived=?,
-                revision=revision+1,updated_at=?,model=?,reasoning_effort=?,service_tier=?,instructions=? WHERE owner=? AND id=?""",
+                revision=revision+1,updated_at=?,model=?,reasoning_effort=?,service_tier=?,instructions=?,icon=? WHERE owner=? AND id=?""",
                 (*values, time.time(), *(updated[key] for key in PROJECT_OPTIONS), project_instructions(updated["instructions"]),
-                 owner, identifier))
+                 _project_icon(updated["icon"]), owner, identifier))
             return self.get(owner, identifier)
 
     def delete(self, owner: str, identifier: str, *, revision: int) -> None:

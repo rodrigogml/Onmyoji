@@ -1,6 +1,6 @@
 # Projetos, conversas e diretórios de trabalho
 
-**Status** A Web UI administra projetos, agrupa as conversas e oferece a seleção no compositor. O Gateway persiste o vínculo, resolve a configuração vigente ao aceitar trabalho e prepara o contexto do Codex. A seção 5 registra as verificações de runtime ainda em andamento. [Draft de Projetos](../../draft/20261206-projetos-configuracao-por-conversa.md)
+**Status** A Web UI administra projetos, agrupa as conversas e oferece a seleção no compositor. O Gateway persiste o vínculo, resolve a configuração vigente ao aceitar trabalho e prepara o contexto do Codex. A seção 5 registra as verificações de runtime. [Draft de Projetos](../../draft/20261206-projetos-configuracao-por-conversa.md)
 
 ## 1. Requisitos e decisões propostas
 
@@ -90,6 +90,10 @@ As superfícies de entrada são o menu e o roteamento em `webui/public/index.php
 | Arquivos enviados e log de alterações | Resolver caminhos relativos a partir do `cwd` do turno e usar a mesma raiz para normalizar diffs e mudanças. Validar a origem de anexos enviados pelo agente com base nas raízes efetivamente permitidas. Reservar tratamento próprio para o outbox e restringir o acesso aos arquivos internos do serviço. Pesquisa, downloads, histórico, exportação e ramificações devem seguir a propriedade da conversa. |
 | Título automático e serviços auxiliares | O título já roda em ambiente temporário próprio e processa a mensagem para rotulá-la. Preservar sua execução auxiliar. Diagnóstico, autenticação, conta e atualização do Codex continuam operações da instância. Renovar capacidades e caches quando a versão mudar. |
 | Telegram, CLI e eventos | Nessa entrega esses pontos de entrada continuam usando o contexto da instância. Uma integração futura poderá informar o projeto em uma criação autorizada pelo Gateway e usar o mesmo resolvedor de contexto e o mesmo contrato de execução. |
+
+`POST /api/projects/workspace/browse` recebe `workspace` nulo para apresentar as raízes locais ou um caminho para listar suas subpastas. A resposta traz a pasta atual, o pai, a possibilidade de seleção e o cursor `after` para carregar a próxima página. A escolha exige as permissões do modo de sandbox ativo. A gravação do projeto revalida o caminho.
+
+O campo `icon` do projeto seleciona um dos 18 símbolos internos. A Web UI consulta o símbolo pelo `project_id` da conversa. Alterar o símbolo atualiza a identificação visual de todas as conversas vinculadas.
 
 ## 5. Sequência de implementação e critérios de aceite
 

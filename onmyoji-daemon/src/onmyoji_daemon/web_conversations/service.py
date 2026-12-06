@@ -25,6 +25,7 @@ from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebA
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
+from .project_browser import browse_project_workspaces
 from .projects import PROJECT_OPTIONS, validate_project_workspace
 from .repository import WebConversationError
 from .skills import web_skill_catalog
@@ -44,6 +45,7 @@ MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
 PROJECTS_PATH = "/api/projects"
 PROJECT_WORKSPACE_PATH = "/api/projects/workspace/validate"
+PROJECT_BROWSER_PATH = "/api/projects/workspace/browse"
 USAGE_PATH = "/api/codex/usage"
 CODEX_LOGIN_PATH = "/api/codex/login"
 CODEX_SETTINGS_PATH = "/api/codex/settings"
@@ -78,7 +80,7 @@ COMPOSER_ERROR_STATUS = {
     "goal_confirmation_required": 409, "goal_conflict": 409, "goal_busy": 409, "goal_missing": 409,
     "goal_unavailable": 503, "goal_failed": 503, "goal_uncertain": 503,
     "project_archived": 409, "project_has_conversations": 409, "project_context_changed": 409,
-    "invalid_project_workspace": 400, "project_workspace_unavailable": 409,
+    "invalid_project_workspace": 400, "project_workspace_unavailable": 409, "invalid_project_icon": 400,
 }
 
 
@@ -471,6 +473,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return 200, {"project": store.projects.get(owner, resource[1])}
             return 200, {"projects": store.projects.list(owner), "default_workspace": str(gateway.settings.project)}
         fields = self._json()
+        if path == PROJECT_BROWSER_PATH:
+            if "workspace" not in fields or fields.keys() - {"workspace", "after"}:
+                raise ValueError
+            return 200, browse_project_workspaces(gateway.settings, fields["workspace"], after=fields.get("after"))
         if path == PROJECT_WORKSPACE_PATH:
             if fields.keys() != {"workspace"}:
                 raise ValueError
@@ -484,7 +490,7 @@ class _Handler(BaseHTTPRequestHandler):
             store.projects.delete(owner, resource[1], revision=fields["revision"])
             return 200, {"deleted": True}
         revision = fields.pop("revision", None) if resource else None
-        allowed = {"name", "description", "workspace", "instructions", *PROJECT_OPTIONS}
+        allowed = {"name", "description", "workspace", "instructions", "icon", *PROJECT_OPTIONS}
         if resource:
             allowed.add("archived")
         if fields.keys() - allowed or (not resource and "name" not in fields):
@@ -514,7 +520,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self.server.options.resolve_for(save)
 
     def _dispatch(self, owner, path, query):
-        if path in (PROJECTS_PATH, PROJECT_WORKSPACE_PATH) or PROJECT_PATH.fullmatch(path):
+        if path in (PROJECTS_PATH, PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH) or PROJECT_PATH.fullmatch(path):
             return self._projects(owner, path, query)
         if path == CODEX_LOGIN_PATH:
             if query:
@@ -760,7 +766,7 @@ class _Handler(BaseHTTPRequestHandler):
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
-            elif target.path == PROJECT_WORKSPACE_PATH or FORK_PATH.fullmatch(target.path) or QUEUE_ACTION_PATH.fullmatch(target.path):
+            elif target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH) or FORK_PATH.fullmatch(target.path) or QUEUE_ACTION_PATH.fullmatch(target.path):
                 allowed = "POST"
             elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"

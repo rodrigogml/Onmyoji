@@ -1,8 +1,11 @@
+import { paintProjectIcon } from './project-icons.js';
+
 export function bindChatProjects(chat, { request, changeFilter, selectDraft, openDraft, placeChildren }) {
     const filter = chat.querySelector('[data-chat-project-filter]');
     const picker = chat.querySelector('[data-chat-project-picker]');
     const selector = chat.querySelector('[data-chat-draft-project]');
     const context = chat.querySelector('[data-chat-project-context]');
+    const contextIcon = context.querySelector('[data-chat-project-context-icon]');
     const contextName = context.querySelector('[data-chat-project-context-name]');
     const contextPath = context.querySelector('[data-chat-project-context-path]');
     const container = chat.querySelector('[data-chat-project-groups]');
@@ -35,14 +38,20 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     async function load() {
         if (Date.now() < expires) return;
         if (!pending) {
-            pending = request('/api/projects').then((result) => {
+            const loading = request('/api/projects').then((result) => {
+                if (pending !== loading) return;
                 projects.clear();
                 for (const project of result.projects) projects.set(project.id, project);
                 defaultWorkspace = result.default_workspace;
                 setChoices(result.projects, filter);
                 setChoices(result.projects.filter((project) => !project.archived), selector);
                 expires = Date.now() + 3000;
-            }).catch(() => { expires = Date.now() + 3000; }).finally(() => { pending = undefined; });
+            }).catch(() => {
+                if (pending === loading) expires = Date.now() + 3000;
+            }).finally(() => {
+                if (pending === loading) pending = undefined;
+            });
+            pending = loading;
         }
         await pending;
     }
@@ -51,6 +60,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
         if (!groups.has(id)) {
             const element = template.content.firstElementChild.cloneNode(true);
             const heading = element.querySelector('[data-chat-project-group-name]');
+            const icon = element.querySelector('[data-chat-project-group-icon]');
             const count = element.querySelector('[data-chat-project-group-count]');
             const list = element.querySelector('ul');
             const actions = element.querySelector('.chat-project-actions');
@@ -59,12 +69,19 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             element.toggleAttribute('data-chat-no-project', !id);
             start.addEventListener('click', () => openDraft(id));
             browse.addEventListener('click', () => { filter.value = id || 'none'; changeFilter(); });
-            groups.set(id, { element, heading, count, list, actions, start, browse });
+            groups.set(id, { element, heading, icon, count, list, actions, start, browse });
         }
         return groups.get(id);
     }
 
     function render(ordered, { archived, searching, filterValue = filter.value }) {
+        for (const thread of ordered) {
+            const id = recordId(thread);
+            const icon = thread.control.querySelector('[data-chat-thread-project-icon]');
+            thread.control.querySelector('[data-chat-thread-default-icon]').hidden = Boolean(id);
+            icon.hidden = !id;
+            if (id) paintProjectIcon(icon, lookup(id)?.icon);
+        }
         const grouped = projects.size > 0;
         container.hidden = !grouped;
         if (!grouped) return false;
@@ -91,6 +108,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
                 : archived ? project.total_conversation_count - project.conversation_count : project.conversation_count;
             const name = project?.name || (id ? 'Projeto' : 'Sem projeto');
             if (target.heading.textContent !== name) target.heading.textContent = name;
+            if (id) paintProjectIcon(target.icon, project?.icon);
             if (target.count.textContent !== String(count)) {
                 target.count.textContent = count;
                 target.count.setAttribute('aria-label', `${count} ${count === 1 ? 'conversa' : 'conversas'}`);
@@ -108,6 +126,10 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
 
     filter.addEventListener('change', changeFilter);
     selector.addEventListener('change', () => selectDraft(selector.value));
+    document.addEventListener('portal:projects-changed', () => {
+        expires = 0;
+        pending = undefined;
+    });
     return {
         filter, selector, chooseFilter, load, render, defaultProject, activeProject,
         revision: (id) => lookup(id)?.revision ?? 0,
@@ -125,6 +147,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             const path = project ? (project.workspace ?? defaultWorkspace) || '' : '';
             const name = project?.name || '';
             context.hidden = !project;
+            if (project) paintProjectIcon(contextIcon, project.icon);
             if (contextName.textContent !== name) contextName.textContent = name;
             if (contextPath.textContent !== path) contextPath.textContent = path;
             context.title = [name, path].filter(Boolean).join(' · ');

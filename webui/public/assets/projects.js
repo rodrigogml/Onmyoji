@@ -1,16 +1,20 @@
+import { DEFAULT_PROJECT_ICON, PROJECT_ICON_COUNT, paintProjectIcon } from './project-icons.js';
+import { bindProjectWorkspaceBrowser } from './project-workspace-browser.js';
+
 const preferenceFields = ['model', 'reasoning_effort', 'service_tier'];
 
 function projectUrl(id) {
     return `/api/projects/${encodeURIComponent(id)}`;
 }
 
-async function call(csrf, url, { method = 'GET', body } = {}) {
+async function call(csrf, url, { method = 'GET', body, signal } = {}) {
     const response = await fetch(url, {
         method,
         headers: { Accept: 'application/json', ...(body === undefined ? {} : {
             'Content-Type': 'application/json', 'X-CSRF-Token': csrf,
         }) },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
     });
     const payload = await response.json();
     if (!response.ok) {
@@ -62,6 +66,29 @@ export function initializeProjectsPage(root) {
     const validate = lookup('validate');
     const submit = form.querySelector('[type="submit"]');
     const request = (url, options) => call(root.dataset.csrf, url, options);
+    const iconChoices = lookup('icon-options');
+    for (let icon = 1; icon <= PROJECT_ICON_COUNT; icon += 1) {
+        const option = document.createElement('label');
+        option.className = 'projects-icon-option';
+        option.title = `Ícone ${icon}`;
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'icon';
+        input.value = icon;
+        input.defaultChecked = icon === DEFAULT_PROJECT_ICON;
+        input.setAttribute('aria-label', option.title);
+        const glyph = document.createElement('span');
+        paintProjectIcon(glyph, icon);
+        option.append(input, glyph);
+        iconChoices.append(option);
+    }
+    bindProjectWorkspaceBrowser(lookup('workspace-dialog'), lookup('browse-workspace'), {
+        request, currentWorkspace: () => field('workspace').value.trim() || null,
+        selectWorkspace(value) {
+            field('workspace').value = value;
+            workspaceChanged();
+        },
+    });
     let projects = [];
     let current;
     let deleting;
@@ -83,6 +110,7 @@ export function initializeProjectsPage(root) {
             }
             const count = project.total_conversation_count;
             part('name').textContent = project.name;
+            paintProjectIcon(part('icon'), project.icon);
             part('description').textContent = project.description;
             part('description').hidden = !project.description;
             part('workspace-label').textContent = project.workspace || 'Pasta padrão da instância';
@@ -132,6 +160,7 @@ export function initializeProjectsPage(root) {
         if (trigger) trigger.disabled = true;
         try {
             await request(projectUrl(project.id), { method: fields ? 'PATCH' : 'DELETE', body: { ...fields, revision: project.revision } });
+            document.dispatchEvent(new Event('portal:projects-changed'));
             await load();
             if (!root.contains(document.activeElement)) (filter.value === 'archived' ? filter : create).focus();
         } catch (error) {
@@ -172,6 +201,7 @@ export function initializeProjectsPage(root) {
         lookup('workspace-feedback').textContent = '';
         lookup('dialog-title').textContent = project ? 'Editar projeto' : 'Novo projeto';
         for (const key of ['name', 'description', 'workspace', 'instructions']) field(key).value = project?.[key] ?? '';
+        field('icon').value = String(project?.icon ?? DEFAULT_PROJECT_ICON);
         field('workspace_mode').value = project?.workspace ? 'custom' : 'inherit';
         showWorkspace();
         options(project || {});
@@ -237,6 +267,7 @@ export function initializeProjectsPage(root) {
         const body = {
             name: field('name').value.trim(), description: field('description').value.trim(), instructions: field('instructions').value.trim() || null,
             workspace: field('workspace_mode').value === 'custom' ? field('workspace').value.trim() : null,
+            icon: Number(field('icon').value),
         };
         if (current) body.revision = current.revision;
         for (const key of preferenceFields) {
@@ -245,6 +276,7 @@ export function initializeProjectsPage(root) {
         }
         try {
             await request(current ? projectUrl(current.id) : '/api/projects', { method: current ? 'PATCH' : 'POST', body });
+            document.dispatchEvent(new Event('portal:projects-changed'));
             dialog.close();
             await load();
             if (!root.contains(document.activeElement)) create.focus();

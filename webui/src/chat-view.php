@@ -65,7 +65,10 @@ $renderCatalogueCard = static function (?array $thread = null, string $id = '', 
     ?>
     <div class="chat-thread-card<?= $live ? ' chat-thread-swipe-content' : '' ?>">
         <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
-            <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone'] ?? 'blue') ?>"><?= $chatIcon($thread['icon'] ?? 'chat') ?></span>
+            <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone'] ?? 'blue') ?>">
+                <?php if ($live) : ?><span data-chat-thread-default-icon><?= $chatIcon('chat') ?></span><span data-chat-thread-project-icon hidden></span>
+                <?php else : ?><?= $chatIcon($thread['icon'] ?? 'chat') ?><?php endif; ?>
+            </span>
             <span class="chat-thread-title" data-chat-thread-title><?= $escape($title) ?></span>
             <span class="chat-thread-summary" data-chat-thread-preview><span class="chat-thread-preview" data-chat-thread-snippet><?= $escape($thread['preview'] ?? '') ?></span></span>
         </button>
@@ -194,7 +197,7 @@ if ($chatLive ?? false) :
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
                 <p class="chat-project-context" data-chat-project-context hidden>
-                    <?= $icon('projects') ?>
+                    <span class="chat-project-context-icon" data-chat-project-context-icon></span>
                     <span data-chat-project-context-name></span>
                     <span data-chat-project-context-path></span>
                 </p>
@@ -448,7 +451,7 @@ if ($chatLive ?? false) :
     <template data-chat-project-group-template>
         <details class="chat-thread-group chat-project-group" open>
             <summary class="chat-project-group-heading">
-                <span class="chat-project-group-icon"><?= $icon('projects') ?></span>
+                <span class="chat-project-group-icon" data-chat-project-group-icon></span>
                 <span class="chat-project-group-name" data-chat-project-group-name></span>
                 <span class="chat-project-group-count" data-chat-project-group-count></span>
                 <span class="chat-project-group-toggle"><?= $chatIcon('chevron') ?></span>

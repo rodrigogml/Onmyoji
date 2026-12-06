@@ -83,6 +83,10 @@ Abra **Projetos** no menu principal ou use **Gerenciar projetos** na lista de co
 
 O ícone de compasso identifica **Projetos** no menu e ao lado do filtro em **Conversas**. Use a seta ao lado do total de conversas para recolher ou expandir cada seção.
 
+Ao usar um diretório próprio, abra **Procurar pasta** para navegar pelas unidades locais no Windows ou pela raiz no Linux. O seletor mostra pastas que a conta do Gateway consegue ler. **Escolher esta pasta** fica disponível quando a pasta atende ao modo de execução configurado. Salve o projeto para aplicar a escolha.
+
+Em **Ícone do projeto**, escolha um dos 18 símbolos da coleção. O símbolo aparece no cadastro, no cabeçalho da seção e no lugar do balão nos cartões das conversas vinculadas. Projetos existentes recebem o compasso como padrão e podem trocar de ícone a qualquer momento.
+
 Escolha o projeto no compositor ou use **Nova conversa neste projeto** na seção correspondente. O vínculo é definido no primeiro envio ou na criação de uma meta e acompanha a conversa e suas ramificações. Use os filtros do catálogo para ver conversas fixadas, sem projeto ou de projetos arquivados. Os rascunhos de texto e anexos do novo compositor são separados por projeto.
 
 Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.

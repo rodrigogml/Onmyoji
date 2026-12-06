@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/validate|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/queue|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/queue|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -142,7 +142,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $methods = match (true) {
         $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
-        $fork || $queueAction || $path === '/api/projects/workspace/validate' => ['POST'],
+        $fork || $queueAction || in_array($path, ['/api/projects/workspace/validate', '/api/projects/workspace/browse'], true) => ['POST'],
         $path === '/api/conversations/options', $message => ['GET'],
         $project => ['GET', 'PATCH', 'DELETE'],
         default => ['PATCH', 'DELETE'],

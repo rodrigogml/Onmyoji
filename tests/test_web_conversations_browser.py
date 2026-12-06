@@ -784,15 +784,22 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
     browser, cookies = new_browser()
+    selected_workspace = tmp_path / "Pesquisa local"
+    selected_workspace.mkdir()
     with closing(gateway.database):
-        project = gateway.store.projects.create(owner, "Pesquisa")
+        project = gateway.store.projects.create(owner, "Pesquisa", icon=6)
         gateway.store.web_create(owner, "Revisar fontes", project_id=project["id"])
         gateway.store.web_create(owner, "Assunto geral")
         for index in range(12):
             gateway.store.web_create(owner, f"Conversa geral {index + 1}")
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
-            run_browser_check(tmp_path, url, cookies, "const projectId = " + json.dumps(project["id"]) + ";\n" + r"""
+            fixture = (
+                f"const projectId = {json.dumps(project['id'])};\n"
+                f"const fixtureRoot = {json.dumps(str(tmp_path))};\n"
+                f"const selectedWorkspace = {json.dumps(str(selected_workspace))};\n"
+            )
+            run_browser_check(tmp_path, url, cookies, fixture + r"""
                 const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
                 const input = (selector, value) => evaluate(`(() => {
                     const field = document.querySelector(${JSON.stringify(selector)});
@@ -820,8 +827,22 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await click('[data-projects-create]');
                 await waitFor("document.querySelector('[data-projects-dialog][data-portal-dialog]').open && document.activeElement.name === 'name'", 'O formulário deve abrir no diálogo padrão com foco no nome.');
                 await input('[data-projects-form] [name=name]', 'Administração');
+                if (!await evaluate("document.querySelectorAll('[data-projects-icon-options] input[type=radio]').length === 18")) throw Error('A coleção deve oferecer 18 ícones.');
+                await click('[name=icon][value="18"]');
+                await select('[name=workspace_mode]', 'custom');
+                await click('[data-projects-browse-workspace]');
+                await waitFor("document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[data-projects-browser-list] button')", 'O seletor deve listar as raízes do servidor.');
+                await click('[data-projects-workspace-dialog] [value=cancel]');
+                await input('[name=workspace]', fixtureRoot);
+                await click('[data-projects-browse-workspace]');
+                await waitFor("document.querySelector('[data-projects-browser-list]').textContent.includes('Pesquisa local')", 'O seletor não listou a subpasta.');
+                if (!await evaluate("document.querySelector('[data-projects-browser-confirm]').disabled && !document.querySelector('[data-projects-browser-list]').textContent.includes('configs')")) throw Error('O seletor deve filtrar os dados internos da instância.');
+                await evaluate("[...document.querySelectorAll('[data-projects-browser-list] button')].find(button => button.textContent.trim() === 'Pesquisa local').click()");
+                await waitFor(`document.querySelector('[data-projects-browser-path]').textContent === ${JSON.stringify(selectedWorkspace)} && !document.querySelector('[data-projects-browser-confirm]').disabled`, 'A subpasta deve poder ser escolhida.');
+                await click('[data-projects-browser-confirm]');
+                await waitFor(`!document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[name=workspace]').value === ${JSON.stringify(selectedWorkspace)}`, 'O caminho escolhido não foi preenchido.');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor("document.querySelector('[data-projects-list]').textContent.includes('Administração')", 'Projeto novo não apareceu.');
+                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="18"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
                 await click('[data-projects-delete]:not([hidden])');
                 await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
                 await click('[data-projects-delete-dialog] [value=cancel]');
@@ -833,6 +854,14 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor("document.querySelector('[data-chat-project-groups]')?.textContent.includes('Revisar fontes')", 'O catálogo não agrupou o projeto.');
                 await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Faltou a seção Sem projeto.');
                 const projectGroup = `[...document.querySelectorAll('.chat-project-group')].find(group => group.querySelector('[data-chat-project-group-name]').textContent === 'Pesquisa')`;
+                if (!await evaluate(`(() => {
+                    const grouped = ${projectGroup};
+                    const general = document.querySelector('[data-chat-no-project] .chat-thread-avatar');
+                    return grouped.querySelector('summary [data-project-icon="6"]') &&
+                        grouped.querySelector('.chat-thread-avatar [data-chat-thread-project-icon]:not([hidden]) [data-project-icon="6"]') &&
+                        general.querySelector('[data-chat-thread-default-icon]:not([hidden]) svg') &&
+                        general.querySelector('[data-chat-thread-project-icon][hidden]');
+                })()`)) throw Error('O ícone do projeto deve substituir o balão apenas nas conversas vinculadas.');
                 await evaluate(`${projectGroup}.querySelector('summary').click()`);
                 await waitFor(`!(${projectGroup}).open`, 'O cabeçalho deve recolher sua seção.');
                 await evaluate(`${projectGroup}.querySelector('summary').click()`);
@@ -871,9 +900,12 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                     return body.scrollHeight > body.clientHeight && footer.top >= body.getBoundingClientRect().bottom - 1
                         && footer.bottom <= dialog.getBoundingClientRect().bottom;
                 })()`)) throw Error('O formulário deve rolar mantendo o rodapé do diálogo visível.');
-                await click('[data-projects-cancel]');
+                await click('[name=icon][value="12"]');
+                await click('[data-projects-form] [type=submit]');
+                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"12\"]')", 'O ícone atualizado não apareceu no cadastro.');
                 await click(`[data-projects-list] a[href$="project=${projectId}&new=1"]`);
                 await waitFor(`${selected} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && !document.querySelector('[data-chat-has-conversation]')`, 'O atalho não abriu o rascunho de projeto na navegação do portal.');
+                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"12\"]')", 'As conversas existentes não receberam o novo ícone.');
             """)
         linked = gateway.store.web_catalog(owner, project=project["id"])["conversations"]
         assert {record["title"] for record in linked} == {"Rascunho Pesquisa", "Revisar fontes"}

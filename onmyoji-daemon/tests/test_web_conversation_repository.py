@@ -21,6 +21,7 @@ from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.web_conversations import repository
 from onmyoji_daemon.web_conversations import attachments as attachment_storage
 from onmyoji_daemon.web_conversations import titles
+from onmyoji_daemon.web_conversations.project_browser import browse_project_workspaces
 from onmyoji_daemon.web_conversations.repository import (
     DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
 )
@@ -566,6 +567,35 @@ def test_v25_migration_preserves_an_existing_conversation_and_its_queue(store):
     assert history["queued_message"] == queued
     assert restored.projects.list(OWNER) == []
     assert store.db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_v28_migration_assigns_default_icon_and_preserves_project_binding(store):
+    project = store.projects.create(OWNER, "Projeto anterior", icon=15)
+    conversation = store.web_create(OWNER, "Histórico anterior", project_id=project["id"])
+    with store.db:
+        store.db.execute("ALTER TABLE web_projects DROP COLUMN icon")
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=28")
+
+    restored = GatewayStore(store.db, store.lock)
+    assert restored.projects.get(OWNER, project["id"]) == {**project, "icon": 1}
+    assert restored.web_history(OWNER, conversation["id"])["conversation"]["project_id"] == project["id"]
+
+
+def test_project_workspace_browser_paginates_readable_subdirectories(tmp_path):
+    location = tmp_path / "projetos"
+    location.mkdir()
+    settings = SimpleNamespace(root=tmp_path / "onmyoji", sandbox="workspace-write")
+    expected = [f"projeto-{index:02d}" for index in range(83)]
+    for name in reversed(expected):
+        (location / name).mkdir()
+    (location / "arquivo.txt").touch()
+
+    first = browse_project_workspaces(settings, str(location))
+    assert first["selectable"] and first["parent"] == str(tmp_path.resolve())
+    second = browse_project_workspaces(settings, first["workspace"], after=first["after"])
+    actual = [entry["name"] for page in (first, second) for entry in page["directories"]]
+    assert actual == expected
+    assert 0 < len(first["directories"]) < len(expected) and second["after"] is None
 
 
 def test_web_projects_are_owned_revisioned_and_keep_the_workspace_on_the_project(store, tmp_path):

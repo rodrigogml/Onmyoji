@@ -103,6 +103,7 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
     new = tmp_path / "segundo"
     old.mkdir()
     new.mkdir()
+    (tmp_path / "ruido.txt").write_text("arquivo fora do seletor", encoding="utf-8")
     certificate, key = tls_certificate(tmp_path)
     browser, _ = new_browser(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(certificate))))
     with closing(gateway.database), closing(start_web_conversations(gateway)), panel(
@@ -111,12 +112,29 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
         csrf = csrf_from(sign_in(browser, url, server=process))
         assert request(browser, url, "/api/projects", {"name": "Pesquisa"})[0] == 403
         assert request(browser, url, "/api/projects/workspace/validate", {"workspace": str(tmp_path / "configs")}, csrf=csrf)[0] == 400
+        browse = "/api/projects/workspace/browse"
+        assert request(browser, url, browse, {"workspace": None})[0] == 403
+        assert request(browser, url, browse, method="GET")[0] == 405
+        status, roots = request(browser, url, browse, {"workspace": None}, csrf=csrf)
+        assert status == 200 and roots["workspace"] is None and not roots["selectable"]
+        assert old.anchor in {entry["workspace"] for entry in roots["directories"]}
+        status, folders = request(browser, url, browse, {"workspace": str(tmp_path)}, csrf=csrf)
+        assert status == 200 and not folders["selectable"]
+        entries = {entry["name"]: entry["workspace"] for entry in folders["directories"]}
+        assert entries["primeiro"] == str(old.resolve()) and entries["segundo"] == str(new.resolve())
+        assert not {"configs", "state", "ruido.txt"} & entries.keys()
+        assert request(browser, url, browse, {"workspace": str(tmp_path / "configs")}, csrf=csrf)[0] == 409
+        assert request(browser, url, browse, {"workspace": "primeiro"}, csrf=csrf)[0] == 400
+        status, selected = request(browser, url, browse, {"workspace": entries["primeiro"]}, csrf=csrf)
+        assert status == 200 and selected["selectable"] and selected["parent"] == str(tmp_path.resolve())
+        assert request(browser, url, "/api/projects", {"name": "Pesquisa", "icon": "icon.svg"}, csrf=csrf)[0] == 400
         status, response = request(browser, url, "/api/projects", {
             "name": "Pesquisa", "workspace": str(old), "model": "rapido", "reasoning_effort": "low", "service_tier": "fast",
-            "instructions": "Use as referências do projeto.",
+            "instructions": "Use as referências do projeto.", "icon": 7,
         }, csrf=csrf)
         assert status == 201, response
         project = response["project"]
+        assert project["icon"] == 7
         endpoint = "/api/projects/" + project["id"]
         creation = {"project_id": project["id"], "client_creation_id": str(uuid4())}
         status, response = request(browser, url, "/api/conversations", creation, csrf=csrf)
@@ -130,8 +148,10 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
         assert request(browser, url, path, {"revision": 1, "instructions": "Registre as fontes."}, method="PATCH", csrf=csrf)[0] == 200
         send = {"client_message_id": str(uuid4()), "text": "Pedido anterior"}
         assert request(browser, url, f"{path}/messages", send, csrf=csrf)[0] == 202
-        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new)}, method="PATCH", csrf=csrf)
-        assert status == 200 and response["project"]["revision"] == 2
+        assert request(browser, url, endpoint, {"revision": 1, "icon": 19}, method="PATCH", csrf=csrf)[0] == 400
+        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new), "icon": 18}, method="PATCH", csrf=csrf)
+        assert status == 200 and response["project"]["revision"] == 2 and response["project"]["icon"] == 18
+        assert request(browser, url, endpoint)[1]["project"]["icon"] == 18
         status, response = request(browser, url, endpoint, {"revision": 1, "name": "Aba antiga"}, method="PATCH", csrf=csrf)
         assert status == 409 and response["project"]["workspace"] == str(new.resolve())
         for identifier in (first, second):
