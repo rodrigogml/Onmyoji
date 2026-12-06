@@ -1,9 +1,13 @@
 """Reconcilia confirmações do protocolo sem repetir entradas ou efeitos."""
 from __future__ import annotations
 
+import json
+import threading
 import time
 from typing import Any
 
+from ..codex_app_server import CodexProtocolError
+from ..instructions import TelegramTurnContext
 
 _TERMINAL = {"completed", "interrupted", "failed"}
 _WEB_CODEX_FAILURES = {
@@ -235,7 +239,8 @@ class ExecutionRecovery:
                 # Revalidar após I/O: descarte, cancelamento e novas provas podem
                 # ter vencido a consulta. Nenhum snapshot autoriza ressuscitar input.
                 current = self.database.execute("""SELECT o.state,e.state,e.result,e.generation,e.reply_mode,e.final_item_id,e.user_cancelled,
-                    COALESCE(i.origin,'telegram'),e.silent_completion,e.terminal_text,e.turn_id,i.state
+                    COALESCE(i.origin,'telegram'),e.silent_completion,e.terminal_text,e.turn_id,i.state,
+                    e.response_schema,i.turn_context,e.process_epoch
                     FROM input_operations o JOIN execution_turns e ON e.execution_id=o.execution_id JOIN inbox_items i ON i.id=o.inbox_id
                     WHERE o.operation_id=? AND e.execution_id=? AND e.thread_id=?""", (operation, execution, thread)).fetchone()
                 if not current or current[0] not in {"accepted", "uncertain"} or current[2] == "owner_discarded" or current[11] in {"cancelled", "failed"}:
@@ -260,7 +265,28 @@ class ExecutionRecovery:
                         answer = "O turno foi cancelado. As mensagens ainda na fila foram preservadas. Efeitos externos já iniciados podem exigir conferência."
                     answer = answer if current[3] == self._generation(conversation) else None
                     item_id = current[5] or final_item.get("id") or "recovered-final"
-                    if current[7] == "web":
+                    if current[12] and status == "completed" and not silent and not current[6] and current[3] == self._generation(conversation):
+                        from ..telegram import AppServerTurn
+
+                        web = current[7] == "web"
+                        context = json.loads(current[13] or "{}")
+                        project = context.get("web_project") if web else None
+                        workspace = self.settings.project
+                        try:
+                            if project is not None:
+                                workspace = self._web_run_workspace(project)
+                        except CodexProtocolError:
+                            workspace = None
+                        address, topic = (0, {}) if web else self._telegram_address(conversation)
+                        recovered = AppServerTurn(address, thread, threading.Event(), turn_id=target, status=status,
+                            final_text=final, final_item_id=item_id, reply_mode=current[4] or "text",
+                            conversation_id=conversation, generation=current[3], execution_id=execution,
+                            process_epoch=current[14] or "", origin=current[7], channel_type=current[7],
+                            telegram_topic_values=topic, response_schema=current[12], workspace=workspace,
+                            web_context={"web_project": project} if project and workspace is not None else {},
+                            source_trust="WEB_OPERATOR" if web else TelegramTurnContext.from_value(context).source_trust)
+                        self._save_turn_output(recovered, status, not web and self._conversation_settings(conversation)["delete_thoughts"])
+                    elif current[7] == "web":
                         web_answer = final if status == "completed" and not current[6] and current[3] == self._generation(conversation) else None
                         self.store.save_terminal_output(execution, "completed_silent" if silent else status,
                                                         web_answer, item_id, "text", False,
@@ -268,14 +294,15 @@ class ExecutionRecovery:
                     else:
                         self.store.save_terminal_output(execution, "completed_silent" if silent else status, answer, item_id, current[4] or "text", self._conversation_settings(conversation)["delete_thoughts"])
                     terminal = True
-                saved = self.database.execute("SELECT terminal_text,final_item_id,reply_mode FROM execution_turns WHERE execution_id=?", (execution,)).fetchone()
+                saved = self.database.execute("SELECT terminal_text,final_item_id,reply_mode,terminal_parts FROM execution_turns WHERE execution_id=?", (execution,)).fetchone()
             if terminal:
                 with self.app_server_lock:
                     active = self.app_turns.get(thread)
                     if active and active.execution_id == execution and active.turn_id in {None, target}:
                         active.turn_id, active.status = target, status
                         if saved:
-                            active.recovered_answer, active.final_item_id, active.reply_mode = saved
+                            active.recovered_answer, active.final_item_id, active.reply_mode = saved[:3]
+                            active.terminal_parts = json.loads(saved[3]) if saved[3] else None
                         active.completed.set()
                         if getattr(active, "detached", False):
                             self.app_turns.pop(thread, None)

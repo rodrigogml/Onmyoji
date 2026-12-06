@@ -1,4 +1,5 @@
 import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
+import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
 import { bindChatSkills } from './chat-skills.js';
@@ -634,62 +635,55 @@ export function initializeChat(chat) {
         markVisibleReplyRead();
     }
 
-    function renderComposition(thread, body, item) {
-        const byId = new Map((item.attachments ?? []).map((file) => [file.id, file]));
-        for (const block of item.blocks) {
-            const part = document.createElement('div');
-            part.className = 'chat-content-block';
-            if (block.type === 'text') {
-                renderMessageText(part, block.text, codeTemplate);
-            } else if (block.type === 'table') {
-                const viewport = document.createElement('div');
-                viewport.className = 'chat-table-scroll';
-                viewport.tabIndex = 0;
-                viewport.setAttribute('role', 'region');
-                viewport.setAttribute('aria-label', block.caption || 'Tabela da mensagem');
-                const table = document.createElement('table');
-                if (block.caption) table.createCaption().textContent = block.caption;
-                const heading = table.createTHead().insertRow();
-                for (const title of block.columns) {
-                    const cell = document.createElement('th');
-                    cell.scope = 'col';
-                    cell.textContent = title;
-                    heading.append(cell);
-                }
-                const rows = table.createTBody();
-                for (const values of block.rows) {
-                    const row = rows.insertRow();
-                    for (const value of values) row.insertCell().textContent = value;
-                }
-                viewport.append(table);
-                part.append(viewport);
-                if (navigator.clipboard?.writeText) {
-                    const copy = document.createElement('button');
-                    copy.type = 'button';
-                    copy.textContent = 'Copiar tabela';
-                    copy.addEventListener('click', async () => {
-                        const tsv = [block.columns, ...block.rows].map((row) =>
-                            row.map((value) => /["\t\r\n]/.test(value)
-                                ? '"' + value.replaceAll('"', '""') + '"' : value).join('\t')).join('\n');
-                        try {
-                            await navigator.clipboard.writeText(tsv);
-                            copy.textContent = 'Tabela copiada';
-                        } catch {
-                            copy.textContent = 'Copiar tabela novamente';
-                        }
-                    });
-                    part.append(copy);
-                }
-            } else if (block.attachment_id) {
-                const media = attachments.renderFile(thread, byId.get(block.attachment_id), block.type, block.caption);
-                if (media) part.append(media);
-                if (block.caption && block.type !== 'sticker') {
-                    const caption = document.createElement('p');
-                    caption.textContent = block.caption;
-                    part.append(caption);
-                }
+    function blocksChanged(before, after) {
+        return before !== after && JSON.stringify(before ?? null) !== JSON.stringify(after ?? null);
+    }
+
+    function filesEndpoint(thread) {
+        return conversationEndpoint(thread.id) + '/attachments';
+    }
+
+    async function submitBlock(thread, item, block, value, file) {
+        if (thread.record.archived || thread.deleted) throw new Error('Restaure a conversa para responder.');
+        const attempts = thread.blockAttempts ??= new Map();
+        const key = item.id + ':' + block.id;
+        const signature = JSON.stringify(value);
+        let attempt = attempts.get(key);
+        if (!attempt || attempt.file !== file || attempt.signature !== signature) {
+            const previous = file && attempt?.file === file ? attempt : null;
+            attempt = { id: newMessageId(), signature, file, upload: previous?.upload, attachment: previous?.attachment };
+            attempts.set(key, attempt);
+        }
+        try {
+            if (file && !attempt.attachment) {
+                attempt.upload ??= newMessageId();
+                const query = new URLSearchParams({ name: 'imagem-editada.png', upload_id: attempt.upload });
+                const { attachment } = await request(filesEndpoint(thread) + '?' + query, file);
+                if (!attachment?.id) throw new RequestError(0);
+                attempt.attachment = attachment.id;
             }
-            body.append(part);
+            const { message } = await request(endpoint(thread), {
+                client_message_id: attempt.id,
+                block_reply: { message_id: item.id, block_id: block.id, value },
+                ...(attempt.attachment ? { attachment_ids: [attempt.attachment] } : {}),
+            });
+            if (!validMessage(message)) throw new RequestError(0);
+            const source = thread.messages.get(item.id);
+            if (source) {
+                mergeMessage(thread, { ...source, blocks: source.blocks.map(current => current.id === block.id
+                    ? { ...current, answered: message.id, ...(block.type === 'grid' ? { accepted_changes: value.changes } : {}) }
+                    : current) });
+            }
+            if (!thread.hasNewer) mergeMessage(thread, message);
+            attempts.delete(key);
+            if (thread === active) {
+                renderHistory(thread, 'preserve');
+                void refreshHistory(thread);
+            }
+        } catch (error) {
+            if (error.code === 'block_already_answered') throw new Error('Este bloco já foi respondido.');
+            if (error.code === 'invalid_block_reply') throw new Error(error.detail || 'Revise os dados informados.');
+            throw new Error(connectionMessage(error) || 'Não foi possível enviar. Tente novamente.');
         }
     }
 
@@ -775,11 +769,18 @@ export function initializeChat(chat) {
             const failure = turnFailure(item);
             if (entry.item !== item || entry.completed !== completed) {
                 setTime(entry.node.querySelector('[data-chat-message-time]'), item.created_at);
-                if (!entry.item || (!item.blocks && entry.item.text !== item.text)) {
+                if (!entry.item || blocksChanged(entry.item.blocks, item.blocks)
+                    || (item.blocks ? !sameAttachments(entry.item.attachments, item.attachments) : entry.item.text !== item.text)) {
                     const body = entry.node.querySelector('[data-chat-message-text]');
-                    body.replaceChildren();
-                    if (item.blocks) renderComposition(thread, body, item);
-                    else renderMessageText(body, item.text, codeTemplate);
+                    if (item.blocks) renderResponseBlocks(body, item, codeTemplate, {
+                        renderFile: (file, kind, caption) => attachments.renderFile(thread, file, kind, caption),
+                        imageUrl: file => filesEndpoint(thread) + '/' + encodeURIComponent(file.id) + '?view=image',
+                        submit: (block, value, file) => submitBlock(thread, item, block, value, file),
+                    });
+                    else {
+                        body.replaceChildren();
+                        renderMessageText(body, item.text, codeTemplate);
+                    }
                     body.hidden = !item.blocks && !item.text;
                 }
                 if (!item.blocks && !sameAttachments(entry.item?.attachments, item.attachments)) {
@@ -918,6 +919,7 @@ export function initializeChat(chat) {
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
             && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
+            && !blocksChanged(previous?.blocks, message.blocks)
             && !attachmentsChanged && !commentsChanged && sameTelemetry(previous?.turn_details, message.turn_details)) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);

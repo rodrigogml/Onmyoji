@@ -977,6 +977,13 @@ class WebConversationRepository:
             message["intermediate"] = True
         if blocks is not None:
             message["blocks"] = json.loads(blocks)
+            for block in message["blocks"]:
+                if block.get("answered") and not self.db.execute(
+                    "SELECT 1 FROM web_messages WHERE id=? AND role='user' AND state!='removed'",
+                    (block["answered"],),
+                ).fetchone():
+                    block.pop("answered")
+                    block.pop("accepted_changes", None)
         context = json.loads(turn_context) if message["role"] == "user" else {}
         if not isinstance(context, dict):
             context = {}
@@ -985,6 +992,8 @@ class WebConversationRepository:
                      and isinstance(skill.get("id"), str) and PUBLIC_ID.fullmatch(skill["id"])] if isinstance(stored_skills, list) else []
         if skill_ids:
             message["skill_ids"] = skill_ids
+        if "web_block_reply" in context:
+            message["block_reply"] = context["web_block_reply"]
         if voice_state == "requested":
             message["reply_mode"] = "audio"
         elif voice_state:
@@ -1263,7 +1272,7 @@ class WebConversationRepository:
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
                attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
-               suggest_title: bool = False) -> dict[str, Any]:
+               suggest_title: bool = False, block_reply: dict | None = None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
         from .skills import validate_skill_ids
@@ -1283,7 +1292,7 @@ class WebConversationRepository:
         requested_skills = validate_skill_ids(skill_ids)
         if identifiers and len(text) <= MAX_TEXT and not text.strip():
             text = ""
-        encoded_text = _validate_text(text, MAX_TEXT, "Mensagem") if text or not identifiers else b""
+        encoded_text = _validate_text(text, MAX_TEXT, "Mensagem") if text or not (identifiers or block_reply) else b""
         # A chave de texto das mensagens antigas permanece válida e não colide com lotes de anexos.
         payload = (b"\0" + json.dumps([text, identifiers], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                    if identifiers else encoded_text)
@@ -1293,6 +1302,18 @@ class WebConversationRepository:
             payload = b"\0voice-notes\0" + json.dumps(notes, separators=(",", ":")).encode("ascii") + b"\0" + payload
         if requested_skills:
             payload = b"\0skills\0" + json.dumps(requested_skills, separators=(",", ":")).encode("ascii") + b"\0" + payload
+        if block_reply is not None:
+            from ..execution_gateway.response import MAX_REPLY_BYTES
+
+            if (text or notes or reply_mode != "text" or requested_skills or not isinstance(block_reply, dict)
+                    or set(block_reply) != {"message_id", "block_id", "value"}):
+                raise WebConversationError("invalid_block_reply", "A ação deve responder a um único bloco.")
+            _validate_id(block_reply["message_id"])
+            _validate_id(block_reply["block_id"])
+            encoded_reply = json.dumps(block_reply, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(encoded_reply) > MAX_REPLY_BYTES:
+                raise WebConversationError("invalid_block_reply", "A resposta do bloco ultrapassa o limite.")
+            payload = b"\0block\0" + encoded_reply + b"\0" + payload
         fingerprint = hashlib.sha256(payload).hexdigest()
         selected_skills = []
         selection_error = None
@@ -1313,6 +1334,8 @@ class WebConversationRepository:
                 return prior
             preferences = self._conversation(owned)
             self._check_writable(preferences)
+            if block_reply is not None:
+                source_blocks, source_block, text = self._block_reply(conversation, block_reply, identifiers)
             if requested_skills and resolve_skills is None:
                 raise WebConversationError("skills_unavailable", "O catálogo de skills do Codex está indisponível.")
             if selection_error is not None:
@@ -1324,6 +1347,8 @@ class WebConversationRepository:
             model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text),
                                        **self._execution_context(project, preferences)}
+            if block_reply is not None:
+                context["web_block_reply"] = {key: block_reply[key] for key in ("message_id", "block_id")}
             if selected_skills:
                 context["web_skills"] = selected_skills
             if notes:
@@ -1344,9 +1369,10 @@ class WebConversationRepository:
                     context["web_execution"]["reasoning_summary"] = preferences["reasoning_summary"]
             elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
-            if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
-                                                 context, attachment_batch_limit):
-                return appended
+            if block_reply is None:
+                if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
+                                                     context, attachment_batch_limit):
+                    return appended
             self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit,
                                                      voice_notes=notes)
             try:
@@ -1361,6 +1387,12 @@ class WebConversationRepository:
             self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at,voice_state)
                 VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now, "requested" if reply_mode == "audio" else None))
             self.attachments.attach(identifier, identifiers)
+            if block_reply is not None:
+                source_block["answered"] = identifier
+                if source_block["type"] == "grid":
+                    source_block["accepted_changes"] = block_reply["value"]["changes"]
+                self.db.execute("UPDATE web_messages SET blocks=?,updated_at=? WHERE conversation_id=? AND id=?",
+                                (json.dumps(source_blocks, ensure_ascii=False), now, conversation, block_reply["message_id"]))
             if auto_title and not self.db.execute(
                 "SELECT 1 FROM web_messages WHERE conversation_id=? AND role='user' AND state!='removed' AND id<>? LIMIT 1",
                 (conversation, identifier),
@@ -1377,6 +1409,33 @@ class WebConversationRepository:
             else:
                 self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, identifier)
+
+    def _block_reply(self, conversation, reply, attachments):
+        from ..execution_gateway.response import interaction_text
+        from .attachments import RASTER_FORMATS
+
+        row = self.db.execute("""SELECT blocks FROM web_messages WHERE conversation_id=? AND id=?
+            AND role='assistant' AND state='completed' AND intermediate=0""", (conversation, reply["message_id"])).fetchone()
+        blocks = json.loads(row[0]) if row and row[0] else []
+        block = next((value for value in blocks if value.get("id") == reply["block_id"]), None)
+        if block is None:
+            raise WebConversationError("not_found", "Bloco da conversa não encontrado.")
+        if block.get("answered") and self.db.execute(
+            "SELECT 1 FROM web_messages WHERE conversation_id=? AND id=? AND role='user' AND state!='removed'",
+            (conversation, block["answered"]),
+        ).fetchone():
+            raise WebConversationError("block_already_answered", "Este bloco já foi respondido.")
+        try:
+            text = interaction_text(block, reply["value"], len(attachments))
+            _validate_text(text, MAX_TEXT, "Resposta do bloco")
+        except (ValueError, WebConversationError) as error:
+            raise WebConversationError("invalid_block_reply", str(error)) from error
+        if block["type"] == "image_edit":
+            row = self.db.execute("SELECT media_type FROM web_attachments WHERE conversation_id=? AND id=?",
+                                  (conversation, attachments[0])).fetchone()
+            if not row or row[0] not in RASTER_FORMATS:
+                raise WebConversationError("invalid_block_reply", "O anexo deve ser uma imagem.")
+        return blocks, block, text
 
     def next_automatic_title(self, *, audio_inbox: str | None = None) -> tuple[str, str, str] | None:
         """Obtém o texto ou os nomes dos documentos do primeiro pedido, sem abrir anexos."""
@@ -1631,7 +1690,7 @@ class WebConversationRepository:
                       AND state IN ('accepted','done'))""", (*result, inbox, inbox, execution))
 
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "",
-               media_final: bool = False) -> None:
+               media_final: bool = False, response=None) -> None:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""
         if state not in {"completed", "failed", "uncertain"}:
             raise ValueError("Estado de projeção Web inválido.")
@@ -1653,16 +1712,28 @@ class WebConversationRepository:
                 (time.time(), inbox)).rowcount
             if not published:
                 state, failure_code = "failed", "empty_result"
-        elif state == "completed" and not text.strip():
+        elif state == "completed" and not text.strip() and response is None:
             state, failure_code = "failed", "empty_result"
         if previous not in {"completed", "failed"}:
             now = time.time()
             if state == "completed" and not media_final:
+                blocks = response.admit(self.db, conversation) if response is not None else None
+                if blocks is not None:
+                    from ..execution_gateway.response import response_text
+                    from .outbound import add_attachment
+
+                    text = response_text(blocks) or text
+                identifier = secrets.token_urlsafe(18)
                 public_text = text if len(text) <= MAX_REPLY else text[: MAX_REPLY - 1] + "…"
-                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at,voice_state)
-                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?)""",
-                    (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text,
-                     _search_key(public_text), now, now, "pending" if voice_state == "requested" else None))
+                wants_voice = voice_state == "requested" and not any(block["type"] in {"audio", "voice"} for block in blocks or [])
+                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at,voice_state,blocks)
+                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?,?)""",
+                    (conversation, self._sequence(conversation), identifier, inbox, public_text, _search_key(public_text),
+                     now, now, "pending" if wants_voice else None, json.dumps(blocks, ensure_ascii=False) if blocks is not None else None))
+                if blocks is not None:
+                    attachments = (response.files[block["attachment_id"]] for block in blocks if "attachment_id" in block)
+                    for position, file in enumerate(attachments):
+                        add_attachment(self.db, conversation, generation, identifier, position, file, now)
             public_failure = failure_code if failure_code in PUBLIC_FAILURES else "outcome_unknown" if state == "uncertain" else "turn_failed"
             self.db.execute("UPDATE web_messages SET state=?,failure_code=?,updated_at=? WHERE inbox_id=? AND role='user'",
                             (state, None if state == "completed" else public_failure, now, inbox))

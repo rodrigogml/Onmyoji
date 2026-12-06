@@ -40,6 +40,7 @@ class AppServer:
         self.hold_turn = False
         self.catalogue_unavailable = False
         self.before_completion = None
+        self.final_response = None
         self.terminal_error = None
         self.steer_error = None
         self._running = True
@@ -104,7 +105,7 @@ class AppServer:
                 "id": turn, "status": "failed", "error": self.terminal_error,
             }}, event)
             return {"turn": {"id": turn}}
-        for phase, text in (("commentary", "Comentário público"), ("final_answer", f"Resposta {self.turns}")):
+        for phase, text in (("commentary", "Comentário público"), ("final_answer", self.final_response or f"Resposta {self.turns}")):
             self.gateway._app_event("item/completed", {
                 **context, "item": {"id": phase, "type": "agentMessage", "phase": phase, "text": text},
             }, event)
@@ -141,6 +142,10 @@ def web_gateway(tmp_path, monkeypatch):
     with gateway.workers_changed:
         gateway.workers_changed.notify_all()
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
+    with gateway.app_server_lock:
+        slots = list(gateway._slots.values())
+    for slot in slots:
+        assert slot.done.wait(3)
     gateway.deliveries._executor.shutdown(wait=True)
     gateway.database.close()
 
@@ -749,6 +754,77 @@ def test_web_recovers_terminal_output_without_a_second_start(web_gateway):
     history = gateway.store.web_history(owner, conversation)["messages"]
     assert [(item["role"], item["text"]) for item in history] == [("user", "Trabalho de teste"), ("assistant", "Resposta recuperada")]
     assert gateway.store.web_message(owner, conversation, public["id"])["state"] == "completed"
+
+
+def test_web_uses_the_output_schema_and_stores_a_single_final_composition(web_gateway):
+    from jsonschema import validate
+
+    gateway, app = web_gateway
+    owner = "d" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    response = {"version": 1, "blocks": [
+        {"type": "markdown", "text": "**Resultado**"},
+        {"type": "file", "source": "outbox", "reference": "resultado.txt", "caption": ""},
+        {"type": "image", "source": "outbox", "reference": "ausente.png", "caption": "Imagem opcional"},
+    ]}
+    app.final_response = json.dumps(response)
+
+    def prepare(_params, _event):
+        active = next(iter(gateway.app_turns.values()))
+        directory = web_execution_staging(gateway.settings.project, active.execution_id) / "outbox"
+        directory.mkdir(parents=True)
+        (directory / "resultado.txt").write_text("dados", encoding="utf-8")
+
+    app.before_completion = prepare
+    request = gateway.store.web_submit(owner, conversation, "u" * 16, "Gere o relatório")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    params = next(values for method, values in app.calls if method == "turn/start")
+    validate(instance=response, schema=params["outputSchema"])
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    initial, message = history
+    assert initial["id"] == request["id"] and initial["state"] == "completed"
+    assert message["in_reply_to"] == initial["id"]
+    assert [block["type"] for block in message["blocks"]] == ["markdown", "file", "notice"]
+    assert message["attachments"][0]["id"] == message["blocks"][1]["attachment_id"]
+    assert "Imagem opcional" in message["blocks"][2]["text"]
+    assert gateway.store.web.attachments.get(owner, conversation, message["attachments"][0]["id"])["name"] == "resultado.txt"
+
+
+def test_web_recovers_composed_response_once_and_validates_block_replies(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    owner = "e" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    destination = "web:" + conversation
+    app.withhold_start = True
+    gateway.store.web_submit(owner, conversation, "b" * 16, "Pergunte algo")
+    gateway._wake_worker(destination)
+    wait_idle(gateway)
+    operation, execution = gateway.database.execute("SELECT operation_id,execution_id FROM input_operations").fetchone()
+    params = next(values for method, values in app.calls if method == "turn/start")
+    gateway.store.bind(execution, app.process_epoch, params["threadId"], "recovered")
+    gateway.store.operation_result(operation, "accepted", "test_ack")
+    question = {"type": "question", "question": "Qual opção?", "multiple": False, "free_text": True,
+                "options": [{"id": "one", "label": "Uma"}, {"id": "two", "label": "Duas"}]}
+    raw = json.dumps({"version": 1, "blocks": [question]})
+    app.history = [{"id": "recovered", "status": "completed", "items": [
+        {"type": "agentMessage", "phase": "final_answer", "id": "final", "text": raw}]}]
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
+    gateway._reconcile_conversation(destination)
+    gateway._reconcile_conversation(destination)
+    assistant, = [item for item in gateway.store.web_history(owner, conversation)["messages"] if item["role"] == "assistant"]
+    block, = assistant["blocks"]
+    interaction = {"message_id": assistant["id"], "block_id": block["id"],
+                   "value": {"selected": ["one", "two"], "text": ""}}
+    with pytest.raises(WebConversationError, match="Escolha uma opção"):
+        gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction)
+    interaction["value"] = {"selected": ["two"], "text": ""}
+    answer = gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction)
+    assert answer["text"].endswith("- Duas")
+    assert gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction)["id"] == answer["id"]
+    with pytest.raises(WebConversationError, match="já foi respondido"):
+        gateway.store.web_submit(owner, conversation, "s" * 16, "", block_reply=interaction)
+    assert sum(method == "turn/start" for method, _ in app.calls) == 1
 
 
 @pytest.mark.parametrize("protocol_error,expected", [

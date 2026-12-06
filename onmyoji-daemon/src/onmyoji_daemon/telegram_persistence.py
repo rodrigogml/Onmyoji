@@ -29,7 +29,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -202,6 +202,14 @@ class GatewayStore:
             if version <= 25:
                 migrate_project_options(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (26,?)", (time.time(),))
+
+            if version <= 26:
+                columns = {row[1] for row in self.db.execute("PRAGMA table_info(execution_turns)")}
+                if "response_schema" not in columns:
+                    self.db.execute("ALTER TABLE execution_turns ADD COLUMN response_schema INTEGER")
+                if "terminal_parts" not in columns:
+                    self.db.execute("ALTER TABLE execution_turns ADD COLUMN terminal_parts TEXT")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (27,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -540,11 +548,12 @@ class GatewayStore:
                    attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH,
                    reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                    skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
-                   suggest_title: bool = False) -> dict[str, Any]:
+                   suggest_title: bool = False, block_reply: dict | None = None) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
                                attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
-                               skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title)
+                               skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title,
+                               block_reply=block_reply)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:
@@ -776,7 +785,7 @@ class GatewayStore:
 
     def save_terminal_output(
         self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool,
-        *, web_failure_code: str | None = None,
+        *, web_failure_code: str | None = None, web_response=None, telegram_parts: list[dict] | None = None,
     ) -> None:
         """Persiste terminalidade e conteúdo antes de liberar a espera do turno.
 
@@ -798,7 +807,12 @@ class GatewayStore:
                 # substituir a resposta já confirmada e sua chave de entrega.
                 result = previous[1]
             else:
-                self.db.execute("UPDATE execution_turns SET state='terminal',result=?,terminal_text=?,final_item_id=?,reply_mode=?,delete_thoughts=?,delivery_state=CASE WHEN delivery_state IN ('sent','done','uncertain','suppressed') THEN delivery_state ELSE ? END,completed_at=? WHERE execution_id=?", (result, text, item, mode, int(delete_thoughts), "pending" if text is not None else "suppressed", time.time(), execution))
+                parts = json.dumps(telegram_parts, ensure_ascii=False) if telegram_parts is not None else None
+                self.db.execute("""UPDATE execution_turns SET state='terminal',result=?,terminal_text=?,terminal_parts=?,
+                    final_item_id=?,reply_mode=?,delete_thoughts=?,delivery_state=CASE WHEN delivery_state IN
+                    ('sent','done','uncertain','suppressed') THEN delivery_state ELSE ? END,completed_at=? WHERE execution_id=?""",
+                    (result, text, parts, item, mode, int(delete_thoughts),
+                     "pending" if text is not None else "suppressed", time.time(), execution))
             if previous and previous[2] and result in CONFIRMED_TERMINAL:
                 # O término correlacionado comprova o início deste turno, mas
                 # não a aceitação de uma entrada adicional enviada por steer.
@@ -814,7 +828,8 @@ class GatewayStore:
             self.db.execute("UPDATE inbox_items SET state='done' WHERE execution_id=? AND state='accepted'", (execution,))
             if previous and previous[4]:
                 if result in {"completed", "completed_silent"}:
-                    self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent")
+                    self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent",
+                                    response=web_response)
                 else:
                     if result == "interrupted":
                         failure = previous[6] or "turn_interrupted"
@@ -901,6 +916,6 @@ class GatewayStore:
             ingress = self.db.execute("UPDATE ingress_updates SET payload=NULL WHERE state IN ('done','failed','cancelled') AND created_at<? AND payload IS NOT NULL", (cutoff,)).rowcount
             inbox = self.db.execute("UPDATE inbox_items SET text='',turn_context='{}',attachment_ids='[]',structured_content='{}' WHERE state IN ('done','failed','cancelled') AND created_at<? AND (text!='' OR structured_content!='{}')", (cutoff,)).rowcount
             self.db.execute("UPDATE gateway_deliveries SET payload=NULL WHERE state IN ('sent','suppressed','failed') AND updated_at<? AND COALESCE(cleanup_state,'done')='done'", (cutoff,))
-            self.db.execute("UPDATE execution_turns SET terminal_text=NULL WHERE state='terminal' AND delivery_state IN ('done','suppressed') AND completed_at<?", (cutoff,))
+            self.db.execute("UPDATE execution_turns SET terminal_text=NULL,terminal_parts=NULL WHERE state='terminal' AND delivery_state IN ('done','suppressed') AND completed_at<?", (cutoff,))
         return {"ingress": ingress, "inbox": inbox}
 

@@ -115,7 +115,7 @@ if ($pwaType !== null) {
     return true;
 }
 
-if (preg_match('/\A\/assets\/[a-z0-9][a-z0-9_-]*\.(?:css|js)\z/D', $path) === 1) {
+if ($path === '/assets/chat-diagram.html' || preg_match('/\A\/assets\/[a-z0-9][a-z0-9_-]*\.(?:css|js)\z/D', $path) === 1) {
     $asset = __DIR__ . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . basename($path);
     if (realpath($asset) === $asset && is_file($asset)) {
         return false;

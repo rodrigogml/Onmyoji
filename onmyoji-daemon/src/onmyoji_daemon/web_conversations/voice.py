@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from io import BytesIO
+import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -69,23 +71,29 @@ class WebVoiceReplies:
     def _finish(self, message: str, audio: PreparedAttachment | None) -> bool:
         """Valida a resposta ainda existente, as cotas e o vínculo da execução na mesma transação."""
         with self.web._write():
-            target = self.web.db.execute("""SELECT m.conversation_id,i.generation FROM web_messages m
+            target = self.web.db.execute("""SELECT m.conversation_id,i.generation,m.blocks FROM web_messages m
                 JOIN inbox_items i ON i.id=m.inbox_id JOIN web_conversations w ON w.id=m.conversation_id
                 WHERE m.id=? AND m.voice_state='pending' AND m.role='assistant' AND i.origin='web'
                 AND i.chat_id=w.gateway_id""", (message,)).fetchone()
             if target is None:
                 return False
-            conversation, generation = target
+            conversation, generation, serialized = target
             attached = False
             now = time.time()
             if audio is not None and audio.media_type.startswith("audio/"):
                 count, used = self.web.db.execute("""SELECT COUNT(*),COALESCE(SUM(size),0) FROM web_attachments
                     WHERE conversation_id=?""", (conversation,)).fetchone()
                 if count < MAX_RETAINED_ATTACHMENTS and used + audio.size <= self.gateway.settings.max_retained_attachment_bytes:
-                    self.web.db.execute("""INSERT INTO web_attachments(id,conversation_id,generation,name,size,media_type,
-                        storage_path,sha256,created_at,expires_at,message_id,position) VALUES (?,?,?,?,?,?,?,?,?,?,?,0)""",
-                        (audio.id, conversation, generation, audio.name, audio.size, audio.media_type, str(audio.path),
-                         audio.sha256, now, 0, message))
+                    from .outbound import add_attachment
+
+                    blocks = json.loads(serialized) if serialized is not None else None
+                    position = sum("attachment_id" in block for block in blocks or [])
+                    add_attachment(self.web.db, conversation, generation, message, position, audio, now)
+                    if blocks is not None:
+                        blocks.append({"type": "voice", "id": secrets.token_urlsafe(18), "attachment_id": audio.id,
+                                       "caption": "", "name": audio.name})
+                        self.web.db.execute("UPDATE web_messages SET blocks=? WHERE id=?",
+                                            (json.dumps(blocks, ensure_ascii=False), message))
                     attached = True
             self.web.db.execute("UPDATE web_messages SET voice_state=?,updated_at=? WHERE id=?",
                                 ("ready" if attached else "unavailable", now, message))

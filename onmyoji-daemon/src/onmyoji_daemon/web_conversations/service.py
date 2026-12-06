@@ -74,6 +74,7 @@ LOGIN_ERROR_STATUS = {
 }
 COMPOSER_ERROR_STATUS = {
     "invalid_skills": 400, "skills_unavailable": 503,
+    "invalid_block_reply": 400, "block_already_answered": 409,
     "goal_confirmation_required": 409, "goal_conflict": 409, "goal_busy": 409, "goal_missing": 409,
     "goal_unavailable": 503, "goal_failed": 503, "goal_uncertain": 503,
     "project_archived": 409, "project_has_conversations": 409, "project_context_changed": 409,
@@ -704,7 +705,9 @@ class _Handler(BaseHTTPRequestHandler):
         if query:
             raise ValueError
         fields = self._json()
-        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids"}:
+        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply"}:
+            raise ValueError
+        if "block_reply" in fields and not isinstance(fields["block_reply"], dict):
             raise ValueError
         reply_mode = fields.get("reply_mode", "text")
         if reply_mode not in ("audio", "text"):
@@ -727,7 +730,7 @@ class _Handler(BaseHTTPRequestHandler):
                                              attachment_ids=identifiers, voice_note_ids=voice_notes,
                                              reply_mode=reply_mode, skill_ids=skill_ids, resolve_skills=resolve_skills,
                                              attachment_batch_limit=gateway.settings.max_batch_attachment_bytes,
-                                             suggest_title=self.server.titles is not None)
+                                              suggest_title=self.server.titles is not None, block_reply=fields.get("block_reply"))
         )
         gateway._wake_worker("web:" + conversation)
         if self.server.titles is not None:

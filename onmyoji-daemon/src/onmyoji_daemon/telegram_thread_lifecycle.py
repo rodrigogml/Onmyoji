@@ -256,7 +256,7 @@ class TelegramThreadLifecycle:
             WHERE chat_id=? AND generation=? AND state IN ('done','failed','cancelled')""", owner)
         self.database.execute("""UPDATE ingress_updates SET payload='{}' WHERE conversation_id=? AND generation=?
             AND state NOT IN ('received','preparing')""", owner)
-        self.database.execute("""UPDATE execution_turns SET terminal_text=NULL WHERE conversation_id=? AND generation=?
+        self.database.execute("""UPDATE execution_turns SET terminal_text=NULL,terminal_parts=NULL WHERE conversation_id=? AND generation=?
             AND state='terminal'""", owner)
         self.database.execute("""UPDATE related_work SET result_ref=NULL,result_hash=NULL WHERE execution_id IN (
             SELECT execution_id FROM execution_turns WHERE conversation_id=? AND generation=? AND state='terminal')""", owner)

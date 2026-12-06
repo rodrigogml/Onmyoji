@@ -1,6 +1,8 @@
 """Publicação de mensagens compostas na conversa Web ativa."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -11,6 +13,7 @@ import stat
 import time
 
 from ..mcp.artifacts import authorized_file, reject_links, transfer_roots
+from ..execution_gateway.response import MEDIA, UNAVAILABLE, response_text
 from ..execution_gateway.web_attachments import web_execution_staging
 from .attachments import MAX_RETAINED_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, migrate_web_attachments
 from .repository import MAX_ACTIVITY, WebConversationError, _search_key, _validate_text
@@ -305,10 +308,88 @@ def add_attachment(db, conversation, generation, message, position, attachment, 
          str(attachment.path), attachment.sha256, now, message, position))
 
 
+@dataclass
+class PreparedResponse:
+    blocks: list[dict]
+    files: dict
+    quota: int
+
+    def admit(self, db, conversation):
+        count, size = db.execute("""SELECT COUNT(*),COALESCE(SUM(size),0) FROM web_attachments
+            WHERE conversation_id=?""", (conversation,)).fetchone()
+        admitted = []
+        for block in self.blocks:
+            file = self.files.get(block.get("attachment_id"))
+            if file is not None:
+                if count >= MAX_RETAINED_ATTACHMENTS or size + file.size > self.quota:
+                    admitted.append(_unavailable(block["id"], block.get("caption")))
+                    continue
+                count += 1
+                size += file.size
+            admitted.append(block)
+        return admitted
+
+
+def _unavailable(identifier, caption):
+    return {"type": "notice", "id": identifier, "text": f"{caption} — {UNAVAILABLE}" if caption else UNAVAILABLE}
+
+
+@contextmanager
+def prepare_final_response(gateway, active, blocks):
+    """Prepara cópias privadas e remove as que a transação final não adotar."""
+    web, settings = gateway.store.web, gateway.settings
+    files = WebAttachmentFiles(settings.root, settings.project)
+    prepared = PreparedResponse([], {}, settings.max_retained_attachment_bytes)
+    remaining = settings.max_batch_attachment_bytes
+    with web.store.lock:
+        destination = web.db.execute("""SELECT w.id,w.owner FROM web_conversations w
+            JOIN conversations c ON c.chat_id=w.gateway_id
+            WHERE w.gateway_id=? AND c.generation=? AND w.archived=0""",
+            (active.conversation_id, active.generation)).fetchone()
+    try:
+        for block in blocks:
+            kind = block["type"]
+            identifier = secrets.token_urlsafe(18)
+            if kind not in (*MEDIA, "sticker"):
+                prepared.blocks.append({**block, "id": identifier})
+                continue
+            caption = block.get("caption")
+            attachment = None
+            try:
+                if destination is None:
+                    raise _error("turn_closed", "A conversa mudou durante a resposta.")
+                if kind == "sticker":
+                    source = block
+                else:
+                    key = {"outbox": "file_name", "workspace": "file_path", "attachment": "attachment_id"}[block["source"]]
+                    source = {key: block["reference"], "type": kind}
+                attachment, context = _prepare(gateway, active, files, destination[1], destination[0], source,
+                                               min(remaining, settings.max_attachment_bytes, settings.max_outbound_media_bytes))
+                _check_media("image" if kind == "image_edit" else kind, attachment.media_type)
+                prepared.files[attachment.id] = attachment
+                remaining -= attachment.size
+            except (OSError, ValueError, WebConversationError):
+                if attachment is not None:
+                    files.remove(attachment.id, str(attachment.path))
+                prepared.blocks.append(_unavailable(identifier, caption))
+                continue
+            prepared.blocks.append({"type": kind, "id": identifier, "attachment_id": attachment.id,
+                                    "caption": caption or context or "", "name": attachment.name})
+        yield prepared, response_text(prepared.blocks)
+    finally:
+        for attachment in prepared.files.values():
+            with web.store.lock:
+                attached = web.db.execute("SELECT 1 FROM web_attachments WHERE id=?", (attachment.id,)).fetchone()
+            if not attached:
+                files.remove(attachment.id, str(attachment.path))
+
+
 def copy_composition(web, files, cleanup, owner, source, target, message, serialized, now):
     blocks = json.loads(serialized)
     position = 0
     for block in blocks:
+        block.pop("answered", None)
+        block.pop("accepted_changes", None)
         if "attachment_id" not in block:
             continue
         if files is None:
@@ -323,7 +404,7 @@ def copy_composition(web, files, cleanup, owner, source, target, message, serial
         add_attachment(web.db, target, 0, message, position, attachment, now)
         block["attachment_id"] = attachment.id
         position += 1
-    if position:
+    if blocks:
         web.db.execute("UPDATE web_messages SET blocks=? WHERE id=?", (json.dumps(blocks, ensure_ascii=False), message))
 
 

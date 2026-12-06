@@ -42,7 +42,7 @@ export function turnFailure(message) {
 const activityLabels = { commentary: 'Comentário', reasoning_summary: 'Resumo do raciocínio', execution: 'Log do Trabalho' };
 const stepLabels = { pending: 'Pendente', inProgress: 'Em andamento', completed: 'Concluído' };
 const fileLabels = { added: 'Adicionado', modified: 'Modificado', deleted: 'Excluído', renamed: 'Renomeado' };
-const blockLabels = { file: 'Arquivo', image: 'Imagem', audio: 'Áudio', voice: 'Áudio', sticker: 'Figurinha' };
+const blockLabels = { file: 'Arquivo', image: 'Imagem', image_edit: 'Imagem', audio: 'Áudio', voice: 'Áudio', sticker: 'Figurinha' };
 const timeFormat = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
 
 function inline(value) {
@@ -96,12 +96,29 @@ export async function readConversationForExport(endpoint, request) {
 }
 
 function formatBlock(block, files) {
-    if (block.type === 'text') return block.text;
-    if (block.type === 'table') {
+    if (block.type === 'markdown' || block.type === 'text' && !block.id) return block.text;
+    if (block.type === 'text' || block.type === 'notice') return block.text.split('\n').map(inline).join('\n');
+    if (block.type === 'table' || block.type === 'grid') {
         const row = cells => '| ' + cells.map(inline).join(' | ') + ' |';
-        return [inline(block.caption), row(block.columns), row(block.columns.map(() => '---')), ...block.rows.map(row)]
+        const values = block.rows.map(values => [...values]);
+        for (const change of block.accepted_changes ?? []) values[change.row][change.column] = change.value;
+        return [inline(block.caption), row(block.columns), row(block.columns.map(() => '---')), ...values.map(row)]
             .filter(Boolean).join('\n');
     }
+    if (block.type === 'question') {
+        return [inline(block.question), ...block.options.map(option => '- ' + inline(option.label)),
+            block.answered ? 'Resposta enviada.' : ''].filter(Boolean).join('\n');
+    }
+    if (block.type === 'chart') {
+        return [inline(block.caption), ...block.values.map(item =>
+            '- ' + inline(item.label) + ' · ' + inline(item.value) + ' ' + inline(block.unit))].filter(Boolean).join('\n');
+    }
+    if (['html', 'svg', 'mermaid'].includes(block.type)) {
+        const fence = '~'.repeat(Math.max(2, ...(block.source.match(/~+/g) ?? []).map(value => value.length)) + 1);
+        const format = block.type === 'svg' ? 'xml' : block.type;
+        return [inline(block.caption || block.description), '', fence + format, block.source, fence].join('\n');
+    }
+    if (block.type === 'miniapp') return inline(block.title);
     const file = files.get(block.attachment_id);
     const label = blockLabels[block.type] ?? 'Anexo';
     return file ? `- ${label} ${inline(file.name)}${block.caption ? ` · ${inline(block.caption)}` : ''}` : inline(block.caption);

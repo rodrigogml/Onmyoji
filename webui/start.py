@@ -53,7 +53,7 @@ CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-A
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
-ASSET_PATTERN = re.compile(r"/assets/[a-z0-9][a-z0-9_-]*\.(?:css|js)")
+ASSET_PATTERN = re.compile(r"/assets/(?:[a-z0-9][a-z0-9_-]*\.(?:css|js)|chat-diagram\.html)")
 APP_SLUG_PATTERN = r"(?=[a-z0-9-]{1,63}(?:/|$))[a-z0-9]+(?:-[a-z0-9]+)*"
 APP_LAUNCH_PATTERN = re.compile(rf"/apps/{APP_SLUG_PATTERN}/?")
 APP_CONTENT_PATTERN = re.compile(rf"(?P<mount>/apps/{APP_SLUG_PATTERN}/_/[a-f0-9]{{64}}/)(?:[^\x00-\x20\x7f#]*)")

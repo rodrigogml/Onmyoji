@@ -254,6 +254,8 @@ class AppServerTurn:
     operation_id: str | None = None
     final_item_id: str = "final"
     final_items: dict[str, str] = field(default_factory=dict)
+    response_schema: int | None = None
+    terminal_parts: list[dict] | None = None
     suppressed: bool = False
     delete_on_finish: bool | None = None
     terminal_announced: bool = False
@@ -1276,11 +1278,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         params = {
             "cwd": str(workspace), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
             "developerInstructions": (
-                bundle.text + "\n\n[WEB — CONVERSA]\nUse web_gateway.send para entregar texto, tabelas e mídias "
-                "na conversa ativa durante o trabalho. Envie blocos na ordem desejada e confirme o recibo antes de "
-                "afirmar que entregou. Após timeout consulte get_delivery com a mesma request_id. "
-                "Conclua com texto final curto ou, se o último envio já for toda a resposta, use complete_with_delivery. "
-                "Quando web_gateway estiver disponível, use figurinhas cadastradas conforme o contexto e a política de frequência. "
+                bundle.text + "\n\n[WEB — CONVERSA]\nQuando o turno fornecer outputSchema, produza a resposta final "
+                "nesse contrato. Coloque o texto, os arquivos e os demais componentes na ordem em que devem aparecer. "
+                "Use get_outbox para preparar arquivos e list_stickers para consultar as figurinhas cadastradas. "
+                "Use web_gateway.send somente quando o operador precisar receber algo antes de o turno acabar. "
+                "Em um turno sem outputSchema, use a publicação Web para composição e complete_with_delivery para adotá-la como resposta final. "
                 "Novas entradas aguardam na fila por padrão. O operador também pode direcionar uma instrução ao turno ativo. "
                 "Considere a orientação ao continuar o trabalho.\nEm tarefas com várias etapas, escreva comentários públicos curtos "
                 "quando houver uma descoberta útil, uma decisão que mereça uma justificativa breve ou um resultado "
@@ -2630,6 +2632,17 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 if parts[0] in {"lg", "cfg", "ag"}:
                     self._diagnostic("menu.callback_ack", stage=parts[0], duration_ms=int((time.monotonic() - received_at) * 1000))
         threading.Thread(target=acknowledge, daemon=True).start()
+        if parts[0] == "rb":
+            from .execution_gateway.telegram_response import submit_telegram_choice
+
+            try:
+                valid = submit_telegram_choice(self, conversation_id, message.get("message_id"), data)
+            except GatewayPersistenceError:
+                self._ephemeral(conversation_id, "Não foi possível enfileirar a resposta. Tente novamente.")
+                return
+            if not valid:
+                self._ephemeral(conversation_id, "Seleção inválida ou expirada.")
+            return
         if len(parts) == 3 and parts[0] == "ag":
             try: index = int(parts[2])
             except ValueError: index = -1

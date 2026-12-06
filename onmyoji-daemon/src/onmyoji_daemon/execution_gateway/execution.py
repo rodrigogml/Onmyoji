@@ -709,6 +709,33 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             return "O turno foi cancelado. As mensagens ainda na fila foram preservadas."
         return self._public_turn_error(active.failure_detail)
 
+    def _save_turn_output(self, active, result, delete, web_failure_code=None):
+        """Valida a resposta final de um turno explícito e confirma sua projeção."""
+        from .response import parse_response
+
+        blocks = None
+        if (active.response_schema and active.final_text and not active.suppressed and not active.user_cancelled
+                and result != "completed_silent" and not active.sticker_only_sent):
+            active.final_text, parsed = parse_response(active.final_text)
+            if result == "completed":
+                blocks = parsed
+        answer = self._terminal_answer(active)
+        if blocks is not None:
+            if active.channel_type == "web":
+                from ..web_conversations.outbound import prepare_final_response
+
+                with prepare_final_response(self, active, blocks) as (response, projection):
+                    self.store.save_terminal_output(active.execution_id, result, projection or answer, active.final_item_id,
+                                                    active.reply_mode, delete, web_response=response)
+                return
+            from .telegram_response import telegram_parts
+
+            active.terminal_parts = telegram_parts(self, active, blocks)
+            if active.reply_mode == "audio" and all("text" in part and "question" not in part for part in active.terminal_parts):
+                active.terminal_parts = None
+        self.store.save_terminal_output(active.execution_id, result, answer, active.final_item_id, active.reply_mode,
+                                        delete, web_failure_code=web_failure_code, telegram_parts=active.terminal_parts)
+
     def _deliver_terminal(self, active: Any, answer: str, mode: str) -> None:
         """Entrega resultado persistido sem reiniciar geração do modelo."""
         def cancelled() -> bool:
@@ -723,7 +750,17 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         if cancelled():
             answer, mode = self._terminal_answer(active), "text"
         address, topic = active.chat_id, active.telegram_topic_values
-        if mode == "audio":
+        if active.terminal_parts and not active.user_cancelled:
+            from .telegram_response import deliver_telegram_parts
+
+            try:
+                deliver_telegram_parts(self, active, active.terminal_parts)
+            except DeliverySuppressed:
+                if not cancelled() or active.generation != self._generation(active.conversation_id):
+                    raise
+            else:
+                active.terminal_announced = True
+        if mode == "audio" and not active.terminal_announced and not active.user_cancelled:
             output = self._outbox(active.conversation_id, active.execution_id) / ("resposta." + self.settings.voice_format)
             self.store.retain(str(output.parent), active.execution_id)
             try:
@@ -770,14 +807,14 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             return
         try:
             with self.database_lock:
-                rows = self.database.execute("SELECT execution_id,conversation_id,generation,thread_id,turn_id,process_epoch,terminal_text,final_item_id,reply_mode,delete_thoughts,delivery_state,user_cancelled FROM execution_turns WHERE state='terminal' AND terminal_text IS NOT NULL AND delivery_state IN ('pending','sent') AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.execution_id=execution_turns.execution_id AND i.origin IN ('event','web')) ORDER BY completed_at LIMIT 32").fetchall()
-            for execution, conversation, generation, thread, turn, epoch, text, item, mode, delete, delivery_state, user_cancelled in rows:
+                rows = self.database.execute("SELECT execution_id,conversation_id,generation,thread_id,turn_id,process_epoch,terminal_text,final_item_id,reply_mode,delete_thoughts,delivery_state,user_cancelled,terminal_parts FROM execution_turns WHERE state='terminal' AND terminal_text IS NOT NULL AND delivery_state IN ('pending','sent') AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.execution_id=execution_turns.execution_id AND i.origin IN ('event','web')) ORDER BY completed_at LIMIT 32").fetchall()
+            for execution, conversation, generation, thread, turn, epoch, text, item, mode, delete, delivery_state, user_cancelled, parts in rows:
                 with self.app_server_lock:
                     if any(slot.identifier == execution and not slot.done.is_set() for slot in self._slots.values()):
                         continue
                 from ..telegram import AppServerTurn
                 address, topic = self._telegram_address(conversation)
-                active = AppServerTurn(address, thread or "", threading.Event(), turn_id=turn, conversation_id=conversation, generation=generation, process_epoch=epoch or "", execution_id=execution, final_item_id=item or "final", telegram_topic_values=topic, delete_on_finish=bool(delete), user_cancelled=bool(user_cancelled))
+                active = AppServerTurn(address, thread or "", threading.Event(), turn_id=turn, conversation_id=conversation, generation=generation, process_epoch=epoch or "", execution_id=execution, final_item_id=item or "final", telegram_topic_values=topic, delete_on_finish=bool(delete), user_cancelled=bool(user_cancelled), terminal_parts=json.loads(parts) if parts else None)
                 active.completed.set()
                 if generation != self._generation(conversation):
                     with self.database_lock, self.database:
@@ -862,6 +899,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
 
     def _app_turn(self, chat_id: Any, text: str, attachments: list[dict[str, Any]] | None = None, turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None) -> tuple[str | None, str]:
         from ..telegram import AppServerTurn
+        from .response import VERSION, output_schema
         conversation = str(chat_id)
         slot = getattr(self._execution_local, "slot", None)
         web = bool(slot and slot.inbox.get("origin") == "web")
@@ -898,12 +936,15 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             workspace=workspace, web_context=web_context,
         )
         active.execution_preferences = preferences
+        if web or not notification:
+            active.response_schema = VERSION
         if slot:
             active.execution_id, active.inbox_id = slot.identifier, slot.inbox["id"]
             slot.active = active
             self.store.bind(active.execution_id, active.process_epoch, thread)
             with self.database_lock, self.database:
-                self.database.execute("UPDATE execution_turns SET resource_revision=? WHERE execution_id=?", (getattr(self._execution_local, "thread_contract", None) if not email else None, active.execution_id))
+                self.database.execute("UPDATE execution_turns SET resource_revision=?,response_schema=? WHERE execution_id=?",
+                    (getattr(self._execution_local, "thread_contract", None) if not email else None, active.response_schema, active.execution_id))
         self._execution_local.active = active
         with self.app_server_lock:
             self.app_turns[thread] = active
@@ -940,6 +981,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                       else self._app_sandbox_policy())
             params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": self.settings.approval,
                       "sandboxPolicy": policy}
+            if active.response_schema:
+                media = web or self.settings.agent_outbound_media and active.source_trust in {"OWNER", "AUTHORIZED_USER"}
+                params["outputSchema"] = output_schema(web=web, media=media)
             if effort:
                 params["effort"] = effort
             if web:
@@ -1175,25 +1219,26 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         if method == "turn/started":
             return
         if method == "turn/completed":
+            if active.completed.is_set() and active.status in {"completed", "interrupted", "failed"}:
+                return
             turn = params.get("turn") if isinstance(params.get("turn"), dict) else params
             active.status = str(turn.get("status") or "completed")
             if active.status != "completed":
                 active.failure_detail = self._turn_failure_detail(turn)
+            if active.status == "completed" and not active.suppressed and not active.final_text:
+                item = self._visible_final_item(turn)
+                active.final_text = item.get("text", "")
+                if item.get("id"):
+                    active.final_item_id = str(item["id"])
             if active.inbox_id:
                 web = getattr(active, "channel_type", "telegram") == "web"
                 if web:
                     delete = False
-                    if active.status == "completed" and not active.suppressed and not active.final_text:
-                        item = self._visible_final_item(turn)
-                        active.final_text = item.get("text", "")
-                        if item.get("id"):
-                            active.final_item_id = str(item["id"])
                 else:
                     delete = active.delete_on_finish if active.delete_on_finish is not None else self._conversation_settings(active.conversation_id)["delete_thoughts"]
                 result = "completed_silent" if active.status == "completed" and active.silent_completion else active.status
                 web_failure_code = self._web_turn_failure_code(turn) if web else None
-                self.store.save_terminal_output(active.execution_id, result, self._terminal_answer(active),
-                                                active.final_item_id, active.reply_mode, delete, web_failure_code=web_failure_code)
+                self._save_turn_output(active, result, delete, web_failure_code)
                 if active.status == "completed" and active.sticker_only_sent and getattr(active, "origin", "telegram") == "event":
                     with self.database_lock, self.database:
                         self.database.execute("UPDATE notification_receipts SET delivery_state='confirmed' WHERE inbox_id=?", (active.inbox_id,))

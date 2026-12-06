@@ -5,7 +5,7 @@ Este índice reúne as referências da base e dos projetos do monorepo.
 | Contexto | Referências |
 | --- | --- |
 | Instalação e interface | [Setup](setup.md), [convenções da interface](setup-interface.md), [runtime Python](runtime-python.md) |
-| Web UI | [Plano de implementação e prévia em PHP](draft/web-ui.md), [instalação pelo navegador](../draft/instalacao-web.md), [plano de Projetos e diretórios de trabalho](draft/projetos-e-workspaces-web.md) |
+| Web UI | [Plano de implementação e prévia em PHP](draft/web-ui.md), [instalação pelo navegador](../draft/instalacao-web.md), [plano de Projetos e diretórios de trabalho](draft/projetos-e-workspaces-web.md), [respostas finais por blocos](../onmyoji-daemon/docs/respostas-por-blocos.md) |
 | Daemon | [Administração da instância](daemon.md), [eventos e agendamentos](eventos-agendamentos.md) |
 | E-mail | [MCP, protocolos e checagem automática](../onmyoji-daemon/docs/mcp-email.md) |
 | Excel | [MCP de leitura, edição, cálculo e validação](../onmyoji-daemon/docs/mcp-excel.md), [plano técnico](../onmyoji-daemon/docs/plans/mcp-excel.md) |

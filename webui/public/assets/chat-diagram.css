@@ -1,0 +1,6 @@
+:root { color-scheme: light; font: 1rem system-ui, sans-serif; }
+body { margin: 0; }
+main { min-height: 100dvh; display: grid; place-items: center; overflow: auto; box-sizing: border-box; padding: 0.5rem; }
+main:focus-visible { outline: 2px solid #235cc1; outline-offset: -2px; }
+svg { display: block; width: 100%; height: auto; }
+p { color: #40444f; text-align: center; }

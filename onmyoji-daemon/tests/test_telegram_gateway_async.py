@@ -12,6 +12,7 @@ import pytest
 
 from onmyoji_daemon import telegram_execution
 from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.execution_gateway.telegram_response import submit_telegram_choice
 from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.telegram_delivery import DeliveryOwner, DeliverySuppressed
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
@@ -56,6 +57,48 @@ class FakeTelegram:
         with self.changed:
             assert self.changed.wait_for(lambda: any(fragment in item["text"] and (chat is None or item["chat"] == chat) for item in self.sent), timeout=3)
             return next(item for item in self.sent if fragment in item["text"] and (chat is None or item["chat"] == chat))
+
+
+def test_telegram_structured_reply_sends_ordered_media_and_queues_one_button_answer(lab, monkeypatch):
+    gateway, client, api = lab.gateway, lab.client, lab.api
+    gateway.settings = replace(gateway.settings, agent_outbound_media=True)
+
+    def complete(params, turn):
+        from jsonschema import validate
+
+        thread = params["threadId"]
+        active = gateway.app_turns[thread]
+        outbox = gateway._outbox(active.conversation_id, active.execution_id)
+        (outbox / "resultado.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        envelope = {"version": 1, "blocks": [
+            {"type": "markdown", "text": "**Relatório**"},
+            {"type": "file", "source": "outbox", "reference": "resultado.pdf", "caption": ""},
+            {"type": "question", "question": "Enviar outro relatório?", "multiple": False, "free_text": True,
+             "options": [{"id": "yes", "label": "Sim"}, {"id": "no", "label": "Não"}]},
+        ]}
+        validate(instance=envelope, schema=params["outputSchema"])
+        client.item(thread, json.dumps(envelope))
+        client.complete(thread)
+
+    client.on_start = complete
+    gateway._enqueue_turn(9, "Mostre o relatório", [], {"conversation_kind": "private", "source_trust": "OWNER"})
+    menu = api.wait_text("Enviar outro relatório?", chat=9)
+    assert api.sent[0]["text"] == "<b>Relatório</b>"
+    assert api.files[0]["method"] == "sendDocument"
+    assert api.sent[0]["message_id"] < api.files[0]["message_id"] < menu["message_id"]
+    payload = menu["values"]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    with gateway.app_server_lock:
+        slot = gateway._slots.get("9")
+    if slot is not None:
+        assert slot.done.wait(3)
+    assert not submit_telegram_choice(gateway, "9", api.files[0]["message_id"], payload)
+    assert not submit_telegram_choice(gateway, "10", menu["message_id"], payload)
+    assert submit_telegram_choice(gateway, "9", menu["message_id"], payload)
+    assert submit_telegram_choice(gateway, "9", menu["message_id"], payload)
+    queued = gateway.store.next_input("9", 0)
+    assert queued["text"].endswith("- Sim")
+    assert gateway.database.execute("SELECT COUNT(*) FROM inbox_items WHERE source_key LIKE 'telegram-response:%'").fetchone()[0] == 1
 
 
 class FakeCodex:
