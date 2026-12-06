@@ -89,7 +89,8 @@ Para importar, execute `public-hosts preview-import`, confira os candidatos e ap
 
 ## Fase 2 Validação de endereços e rotas
 
-**Configurações → Hosts da aplicação** cadastra origens diretas, vincula rotas de túnel, salva padrões por serviço e apresenta a prévia de importação da Web UI. As preferências ficam preparadas para a migração dos consumidores.
+> [!NOTE]
+> Os painéis e botões abaixo descrevem a entrega original desta fase. A tela atual se dedica ao cadastro de endereços da Web UI. Consulte [Publicação externa](../publicacao-externa.md).
 
 - **Testar do servidor** verifica DNS, conexão, TLS e a chegada ao listener selecionado. O resultado distingue endereço local e endereço público observado pelo servidor. A verificação usa o certificado válido para a autoridade cadastrada, inclusive para IP, e encerra a tentativa em caso de redirecionamento.
 - **Gerar link externo** abre uma tentativa de dois minutos. Abra o link em um navegador fora da rede do servidor e confirme a observação na mesma tela. A confirmação exige que o listener da rota tenha recebido o desafio. O uso de uma rede externa é informado pelo operador.

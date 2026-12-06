@@ -306,9 +306,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $submittedKind = $emailResult['kind'];
         } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
             $operation = substr($action, strlen('hosts:'));
-            $hostResult = submitPublicHosts($root, readInstance($root), $operation, $_POST, $_SESSION['public_hosts_results']);
-            $success = $hostResult['text'];
-            $submittedKind = $hostResult['kind'];
+            $success = submitPublicHosts($root, readInstance($root), $operation, $_POST);
         } elseif ($section === 'apps' && $action === 'apps:set-external') {
             $success = webMiniAppsToggleExternal($root, $_POST);
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
@@ -356,7 +354,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         }
         if ($section === 'hosts' && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
-            $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_preview', 'stale_probe'], true);
+            $revisionConflict = $errorCode === 'stale_revision';
         }
         if ($error instanceof KeePassWebException) {
             $errorCode = $error->reason;
@@ -429,7 +427,6 @@ if (!$backgroundUpdate && !$isPortalRequest) {
     unset($_SESSION['message'], $_SESSION['update_result']);
 }
 $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];
-$publicHostsResults = $section === 'hosts' ? ($_SESSION['public_hosts_results'] ?? []) : [];
 $instance = readInstance($root);
 $keepassAccessError = null;
 $keepassSettingsMode = 'locked';

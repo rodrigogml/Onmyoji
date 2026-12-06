@@ -9,20 +9,20 @@ import shutil
 import socket
 import subprocess
 import sys
-from urllib.parse import urlsplit
 
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
-from onmyoji_daemon.public_hosts import proof
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
+from tests.web_chromium import run_browser_check
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path):
+@pytest.fixture
+def hosts_panel(tmp_path):
     php = shutil.which("php")
     if php is None:
         pytest.skip("PHP CLI indisponível")
@@ -37,73 +37,141 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path):
     (tmp_path / "tmp/web-ui").mkdir(parents=True)
     create_admin(php, tmp_path)
     with CloudflareManagementCatalog(tmp_path).transaction() as state:
-        state["tunnels"]["akuma"] = {"destination_type": "instance", "hostname": "via.example.com", "enabled": True,
-                                     "configuration_pending": False, "tunnel_id": "fixture"}
+        for alias, hostname, kind in (
+            ("akuma", "via.example.com", "instance"),
+            ("painel-alternativo", "outro.example.com", "instance"),
+            ("externo", "externo.example.com", "forward"),
+        ):
+            state["tunnels"][alias] = {"destination_type": kind, "hostname": hostname, "enabled": True,
+                                      "configuration_pending": False, "tunnel_id": "fixture"}
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{listener.getsockname()[1]}"
     env = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
-    browser, _ = new_browser()
+    browser, cookies = new_browser()
     base_url = "http://" + address
-    page_path = "/?section=hosts"
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
         try:
             sign_in(browser, base_url, server=server)
-            status, _, page = open_panel(browser, base_url, page_path)
-            assert status == 200 and '<h1>Hosts da aplicação</h1>' in page
-            assert '<title>Instância de teste</title>' in page
-
-            def navigation_icon(section, label):
-                link = re.search(
-                    rf'<a class="section-link" href="\?section={section}"[^>]*>\s*(<svg\b.*?</svg>)\s*'
-                    rf'<span>{re.escape(label)}</span>', page, re.S,
-                )
-                assert link is not None
-                return link[1]
-
-            host_icon = navigation_icon("hosts", "Hosts da aplicação")
-            assert host_icon != navigation_icon("cloudflare", "Cloudflare")
-            assert re.search(rf'{re.escape(host_icon)}\s*<h1>Hosts da aplicação</h1>', page)
-            assert "via.example.com · akuma" in page
-            alias_format = (
-                "Use de 1 a 64 caracteres, começando por uma letra minúscula (a–z) ou um número (0–9). "
-                "Depois, também são permitidos hífens (-) e sublinhados (_). Um exemplo válido é akuma-web."
-            )
-            assert page.count(f'data-portal-pattern-message="{alias_format}"') == 2
-            csrf = csrf_from(page)
-
-            def post(action, revision="0", *, token=csrf, expected=200, **fields):
-                code, _, body = open_panel(browser, base_url, page_path, {
-                    "action": "hosts:" + action, "revision": revision, "csrf": token, **fields,
-                }, headers={"Accept": "application/json"})
-                assert code == expected, body
-                return json.loads(body)
-
-            denied = post("save", token="invalid", expected=403, alias="indevido", source="direct", origin="https://no.example.com")
-            assert not denied["ok"] and not PublicHostCatalog(tmp_path).path.exists()
-            invalid = post("save", expected=422, alias="-akuma", source="direct", origin="https://direto.example.com")
-            assert invalid["errorCode"] == "invalid_alias" and alias_format in str(invalid)
-            assert not PublicHostCatalog(tmp_path).path.exists()
-            saved = post("save", alias="direto", source="direct", origin="https://direto.example.com")
-            assert saved["ok"] and saved["fragments"] == ["portal-view"]
-            assert "https://direto.example.com" in saved["markup"]
-            tunnel = post("save", "1", alias="via", source="tunnel", tunnel_route="akuma|via.example.com",
-                          origin="https://ignored.example.com")
-            assert tunnel["ok"] and "https://via.example.com" in tunnel["markup"] and "ignored.example.com" not in tunnel["markup"]
-            default = post("set_default", "2", service="mini-apps", host="via")
-            assert default["ok"]
-            assert PublicHostCatalog(tmp_path).resolve("mini-apps")["alias"] == "via"
-
-            attempt = post("start_external", "3", alias="direto", service="web-ui")
-            link = re.search(r'href="(https://direto\.example\.com/\.well-known/onmyoji-host-proof/([a-f0-9]{48}))"', attempt["markup"])
-            assert link is not None
-            confirmation = {"alias": "direto", "service": "web-ui", "nonce": link[2], "confirm": "1"}
-            waiting = post("confirm_external", "3", expected=422, **confirmation)
-            assert waiting["errorCode"] == "probe_waiting"
-            assert proof.receive(tmp_path, "web-ui", urlsplit(link[1]).path, "GET", "direto.example.com")
-            completed = post("confirm_external", "3", **confirmation)
-            assert completed["ok"] and "Navegador externo" in completed["markup"]
-            assert link[2] not in completed["markup"]
+            yield browser, cookies, base_url
         finally:
             server.terminate()
+
+
+def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts_panel):
+    browser, _, base_url = hosts_panel
+    page_path = "/?section=hosts"
+    status, _, page = open_panel(browser, base_url, page_path)
+    assert status == 200 and '<h1>Hosts da aplicação</h1>' in page
+    assert '<title>Instância de teste</title>' in page
+
+    def navigation_icon(section, label):
+        link = re.search(
+            rf'<a class="section-link" href="\?section={section}"[^>]*>\s*(<svg\b.*?</svg>)\s*'
+            rf'<span>{re.escape(label)}</span>', page, re.S,
+        )
+        assert link is not None
+        return link[1]
+
+    host_icon = navigation_icon("hosts", "Hosts da aplicação")
+    assert host_icon != navigation_icon("cloudflare", "Cloudflare")
+    assert re.search(rf'{re.escape(host_icon)}\s*<h1>Hosts da aplicação</h1>', page)
+    assert "via.example.com · akuma" in page
+    assert "outro.example.com · painel-alternativo" in page
+    assert "externo.example.com" not in page
+    assert page.count('name="alias"') == 1
+    assert 'data-portal-pattern-max-length="64"' in page
+    assert "Um exemplo válido é akuma-web." in page
+    assert all(f'id="hosts-{panel}"' not in page for panel in ("defaults", "validation", "import"))
+    csrf = csrf_from(page)
+
+    def post(action, revision="0", *, token=csrf, expected=200, **fields):
+        code, _, body = open_panel(browser, base_url, page_path, {
+            "action": "hosts:" + action, "revision": revision, "csrf": token, **fields,
+        }, headers={"Accept": "application/json"})
+        assert code == expected, body
+        return json.loads(body)
+
+    catalog = PublicHostCatalog(tmp_path)
+    direct = {"alias": "akuma", "origin": "https://via.example.com"}
+    denied = post("save", token="invalid", expected=403, **direct)
+    assert not denied["ok"] and not catalog.path.exists()
+    invalid = post("save", expected=422, **{**direct, "alias": "-akuma"})
+    assert invalid["errorCode"] == "invalid_alias" and "Comece o alias" in invalid["message"]["text"]
+    too_long = post("save", expected=422, **{**direct, "alias": "a" * 65})
+    assert too_long["errorCode"] == "invalid_alias_length" and "Você digitou 65" in too_long["message"]["text"]
+    assert not catalog.path.exists()
+
+    saved = post("save", **direct)
+    assert saved["ok"] and saved["fragments"] == ["portal-view"]
+    assert "https://via.example.com" in saved["markup"]
+    before = catalog.read()
+    collision = post("link_tunnel", "1", expected=422, tunnel_route="akuma|via.example.com")
+    assert collision["errorCode"] == "duplicate_alias" and collision["fragments"] == []
+    assert "Já existe um host cadastrado com o alias akuma." in collision["message"]["text"]
+    rejected = post("link_tunnel", "1", expected=422, tunnel_route="externo|externo.example.com")
+    assert rejected["errorCode"] == "invalid_tunnel_destination"
+    assert catalog.read() == before
+
+    tunnel = post("link_tunnel", "1", tunnel_route="painel-alternativo|outro.example.com", alias="ignorado")
+    assert tunnel["ok"] and "https://outro.example.com" in tunnel["markup"]
+    hosts = catalog.read()["hosts"]
+    assert set(hosts) == {"akuma", "painel-alternativo"}
+    assert hosts["akuma"]["access"] == {"type": "direct"}
+    assert hosts["painel-alternativo"]["access"] == {
+        "type": "tunnel", "tunnel_alias": "painel-alternativo", "route": "outro.example.com",
+    }
+
+
+def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_path, hosts_panel):
+    _, cookies, base_url = hosts_panel
+    run_browser_check(tmp_path, base_url, cookies, r'''
+        const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+        const click = selector => evaluate(element(selector) + '.click()');
+        const resize = width => command('Emulation.setDeviceMetricsOverride',
+            {width, height: 720, deviceScaleFactor: 1, mobile: false});
+        const errorIncludes = (dialog, part) => element(dialog + ' [data-portal-notification=error]')
+            + '?.textContent.includes(' + JSON.stringify(part) + ')';
+        const submit = dialog => click(dialog + ' button[type=submit]');
+        const write = (selector, value) => evaluate(element(selector) + '.value = ' + JSON.stringify(value));
+        const direct = '#hosts-direct-dialog';
+        const tunnel = '#hosts-tunnel-dialog';
+        const alias = direct + ' input[name=alias]';
+        const route = tunnel + ' select[name=tunnel_route]';
+
+        await resize(1366);
+        await command('Page.navigate', {url: base + '/?section=hosts'});
+        await waitFor("document.readyState === 'complete' && document.querySelector('#hosts-open-direct')", 'O catálogo não abriu.');
+        await click('#hosts-open-direct');
+        await waitFor('document.activeElement === ' + element(alias), 'O alias não recebeu o foco.');
+        await write(direct + ' input[name=origin]', 'https://via.example.com');
+
+        await write(alias, '-akuma');
+        await submit(direct);
+        await waitFor(errorIncludes(direct, 'Comece o alias'), 'A validação de formato não apareceu no diálogo.');
+        await write(alias, 'a'.repeat(65));
+        await submit(direct);
+        await waitFor(errorIncludes(direct, 'Você digitou 65'), 'A validação de tamanho não informou a quantidade digitada.');
+        await write(alias, 'akuma');
+        await submit(direct);
+        await waitFor("!document.querySelector('#hosts-direct-dialog').open && document.querySelector('#host-akuma')",
+            'O cadastro direto não atualizou a tabela e fechou o diálogo.');
+
+        await resize(320);
+        await click('#hosts-open-tunnel');
+        await waitFor("document.querySelector('#hosts-tunnel-dialog').open", 'O diálogo de túnel não abriu.');
+        if (!await evaluate("(() => { const dialog = document.querySelector('#hosts-tunnel-dialog').getBoundingClientRect(); "
+            + "const button = document.querySelector('#hosts-open-direct').getBoundingClientRect(); "
+            + "return [dialog, button].every(({left, right}) => left >= 0 && right <= innerWidth); })()")) {
+            throw Error('O diálogo ou a ação ultrapassou a tela de 320 px.');
+        }
+        await write(route, 'akuma|via.example.com');
+        await submit(tunnel);
+        await waitFor(errorIncludes(tunnel, 'Já existe um host cadastrado com o alias akuma'),
+            'A colisão de alias não apareceu no diálogo.');
+        await write(route, 'painel-alternativo|outro.example.com');
+        await submit(tunnel);
+        await waitFor("!document.querySelector('#hosts-tunnel-dialog').open && document.querySelector('#host-painel-alternativo')",
+            'O vínculo não atualizou a tabela com o alias do túnel.');
+    ''')

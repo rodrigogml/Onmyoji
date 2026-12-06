@@ -126,13 +126,19 @@ class PublicHostCatalog:
         return state["hosts"][alias]
 
     def save(self, alias: str, revision: int, *, origin: str | None = None, tunnel: str | None = None,
-             route: str | None = None) -> dict:
-        """Cadastra um endereço direto ou derivado. A origem de um alias existente é estável."""
+             route: str | None = None, create_only: bool = False) -> dict:
+        """Cadastra um endereço direto ou derivado. A origem de um alias existente é estável.
+
+        Na inclusão pelo portal, ``duplicate_alias`` protege um cadastro existente e
+        ``invalid_tunnel_destination`` recusa rotas com destino diferente da Web UI.
+        """
+        if isinstance(alias, str) and not 1 <= len(alias) <= 64:
+            raise PublicHostError("invalid_alias_length", f"Use de 1 a 64 caracteres no alias. Você digitou {len(alias)}.")
         if not _valid_alias(alias):
             raise PublicHostError(
                 "invalid_alias",
-                "Use de 1 a 64 caracteres, começando por uma letra minúscula (a–z) ou um número (0–9). "
-                "Depois, também são permitidos hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.",
+                "Comece o alias com uma letra minúscula (a–z) ou um número (0–9). "
+                "Use apenas esses caracteres, hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.",
             )
         if (origin is None) == (tunnel is None) or (route is not None and tunnel is None):
             raise PublicHostError("invalid_access", "Informe uma origem direta ou um túnel com sua rota.")
@@ -140,6 +146,8 @@ class PublicHostCatalog:
             access = {"type": "direct"}
             if tunnel is not None:
                 selected = read_tunnel_inventory(self.root).select(tunnel, route)
+                if create_only and not selected.points_to_web_ui:
+                    raise PublicHostError("invalid_tunnel_destination", "Escolha um túnel que aponte para a interface web desta instância.")
                 origin = selected.origin
                 access = {"type": "tunnel", "tunnel_alias": tunnel, "route": selected.hostname}
             else:
@@ -148,6 +156,10 @@ class PublicHostCatalog:
                 except ValueError as error:
                     raise PublicHostError("invalid_origin", str(error)) from error
             hosts = state["hosts"]
+            if create_only and alias in hosts:
+                next_step = ("Para vincular um túnel, escolha uma rota cujo alias esteja livre."
+                             if tunnel is not None else "Use outro alias para cadastrar este host.")
+                raise PublicHostError("duplicate_alias", f"Já existe um host cadastrado com o alias {alias}. {next_step}")
             if alias in hosts and hosts[alias]["origin"] != origin:
                 raise PublicHostError("origin_changed", "Cadastre um novo alias para usar outro endereço HTTPS.")
             if any(key != alias and host["origin"] == origin for key, host in hosts.items()):

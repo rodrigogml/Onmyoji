@@ -421,7 +421,7 @@ class MiniAppsGateway:
             "state": "ok" if publication["available"] else "action" if origin else "info",
             "label": "Endereço público",
             "detail": origin or "A publicação pública é opcional.",
-            "action": "" if publication["available"] else "Selecione e valide um endereço para Mini Apps em Hosts da aplicação.",
+            "action": "" if publication["available"] else "Cadastre o endereço em Hosts da aplicação e defina o padrão de Mini Apps pela CLI.",
         })
         local_ready = gateway_ready and workspace_ready and tls_ready
         public_ready = local_ready and publication["available"]

@@ -4,10 +4,14 @@
 **Interface web** usa a escuta HTTPS de loopback anunciada pela Web UI. Os
 destinos de encaminhamento usam a origem registrada no próprio túnel.
 
-**Configurações → Hosts da aplicação** cadastra endereços HTTPS já alcançáveis,
-vincula rotas de túnel e guarda o padrão escolhido por serviço. Valide o
-caminho de cada serviço antes de salvar ou divulgar o endereço. Mini Apps e
-Callbacks obtêm seus endereços públicos dessa configuração. Callbacks mantém
+**Configurações → Hosts da aplicação** lista os endereços HTTPS da Web UI em
+**Endereços cadastrados**. Use **Cadastrar host direto** para informar um alias e
+uma URL HTTPS que já abre o painel. Em **Vincular túnel**, escolha uma rota do
+catálogo de **Túneis** com destino **Interface web**. O endereço e o alias vêm da
+rota e do túnel selecionados. Cada alias pode identificar um único host.
+
+Mini Apps e Callbacks consultam o padrão do serviço no catálogo. Use
+`public-hosts set-default` para definir essa escolha pela CLI. Callbacks mantém
 também a origem aceita pela Web UI durante a transição de endereços.
 
 **Daemon → Gateway HTTP** administra a porta HTTPS local e os listeners por
@@ -21,8 +25,7 @@ proxy da própria interface recebe os caminhos que ela suporta.
    executável cloudflared.
 2. Em **Túneis**, cadastre o hostname, selecione o destino e ative o túnel.
 3. Em **Hosts da aplicação**, vincule a rota ou cadastre um endereço HTTPS
-   servido por outro meio. Valide `/` para a Web UI, `/a/` para Mini Apps ou
-   `/oauth/` para Callbacks e selecione o padrão do serviço correspondente.
+   servido por outro meio. Confira o acesso pelo endereço cadastrado.
 
 O catálogo persiste em `configs/daemon/services/cloudflare-management/catalog.json`.
 A seleção do executável fica em `configs/daemon/services/cloudflare-management/cloudflared.toml`.

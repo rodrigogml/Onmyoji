@@ -10,57 +10,31 @@ import sys
 from .catalog import PublicHostCatalog
 from .cloudflare import read_tunnel_inventory
 from .exception import PublicHostError
-from .migration import apply_import, preview_import
-from .validation import HostValidation
 
 
 FIELDS = {
     "list": (),
-    "save": ("alias", "revision", "origin", "tunnel", "route"),
-    "set_default": ("service", "revision", "host"),
-    "preview_import": (),
-    "apply_import": ("preview_id", "confirm"),
-    "probe": ("alias", "service", "revision"),
-    "start_external": ("alias", "service", "revision"),
-    "confirm_external": ("alias", "service", "revision", "nonce"),
-}
-REQUIRED = {
-    **FIELDS,
-    "save": ("alias", "revision"),
+    "save": ("alias", "revision", "origin"),
+    "link_tunnel": ("tunnel", "route", "revision"),
 }
 
 
 def perform(root: Path, action: str, payload: dict) -> dict:
-    if (action not in FIELDS or not isinstance(payload, dict)
-            or set(payload) - set(FIELDS[action]) or set(REQUIRED[action]) - set(payload)):
+    if action not in FIELDS or not isinstance(payload, dict) or payload.keys() != set(FIELDS[action]):
         raise PublicHostError("invalid_arguments", "Operação ou campos de host inválidos.")
     catalog = PublicHostCatalog(root)
-    validation = HostValidation(catalog)
     if action == "list":
         state = catalog.read()
-        hosts = [catalog._inspect(state, alias) for alias in state["hosts"]]
-        for host in hosts:
-            host["evidence"] = validation.evidence(host)
         try:
-            routes = [asdict(route) for route in read_tunnel_inventory(root).routes]
+            routes = [asdict(route) for route in read_tunnel_inventory(root).routes if route.points_to_web_ui]
             issue = None
         except PublicHostError as error:
             routes, issue = [], str(error)
-        return {"revision": state["revision"], "hosts": hosts, "bindings": state["bindings"],
+        return {"revision": state["revision"], "hosts": [{"alias": alias, **host} for alias, host in state["hosts"].items()],
                 "tunnel_routes": routes, "tunnel_issue": issue}
     if action == "save":
-        return catalog.save(**payload)
-    if action == "set_default":
-        return catalog.bind(**payload)
-    if action == "preview_import":
-        return preview_import(catalog)
-    if action == "apply_import":
-        return apply_import(catalog, **payload)
-    return {
-        "probe": validation.probe,
-        "start_external": validation.start_external,
-        "confirm_external": validation.confirm_external,
-    }[action](**payload)
+        return catalog.save(**payload, create_only=True)
+    return catalog.save(payload["tunnel"], **payload, create_only=True)
 
 
 def main() -> int:

@@ -161,8 +161,16 @@ document.addEventListener('invalid', (event) => {
         if (!field.isConnected || field.validity.valid) return;
         const label = field.labels?.[0]?.textContent.trim() || field.getAttribute('aria-label');
         const { valueMissing, patternMismatch, customError } = field.validity;
-        const patternMessage = patternMismatch && !customError ? field.dataset.portalPatternMessage : '';
-        const reason = valueMissing && !customError ? 'Preencha este campo.' : (patternMessage || field.validationMessage);
+        let reason = field.validationMessage;
+        if (!customError && valueMissing) {
+            reason = 'Preencha este campo.';
+        } else if (!customError && patternMismatch) {
+            const limit = Number(field.dataset.portalPatternMaxLength);
+            const length = [...field.value].length;
+            reason = limit > 0 && length > limit
+                ? `Use no máximo ${limit} caracteres. Você digitou ${length}.`
+                : (field.dataset.portalPatternMessage || reason);
+        }
         field.setAttribute('aria-invalid', 'true');
         field.focus();
         showPortalNotification({ kind: 'error', text: label ? `${label} — ${reason}` : reason },

@@ -185,7 +185,7 @@ class PublicGateway:
                 raise GatewayError("confirmation_required", "Criar o teste temporário exige confirm=true.")
             with self.context_lock:
                 if not self.ready or not self.public_origin or not self.public_ready:
-                    raise GatewayError("publication_unavailable", "Inicie o Gateway e defina um endereço validado em Hosts da aplicação para testar a publicação.")
+                    raise GatewayError("publication_unavailable", "Inicie o Gateway, cadastre o endereço em Hosts da aplicação e defina um padrão de Mini Apps com validação vigente.")
                 return self.publication_test.start(self.public_origin)
         if action == "publication-test.status":
             return self.publication_test.status(params.get("test_id"))
