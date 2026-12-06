@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/python-operation.php';
 
+const MCP_EMAIL_SIGNATURE_SOURCE_BYTES = 12 * 1024 * 1024;
+
 /** Executa a operação administrativa no mesmo runtime que lê o cadastro MCP. */
 function mcpEmailCall(string $root, array $instance, string $action, array $input = []): array
 {
@@ -16,13 +18,17 @@ function mcpEmailCall(string $root, array $instance, string $action, array $inpu
 /** Entrega a prévia pelo painel autenticado, sem expor a pasta de configuração. */
 function mcpEmailSignatureImage(string $root, string $method, mixed $name): never
 {
+    $scope = hash('sha256', session_id());
     session_write_close();
     if (($method !== 'GET' && $method !== 'HEAD') || !is_string($name) || preg_match('/\A[A-Za-z0-9_-]{1,100}\z/', $name) !== 1) {
         http_response_code(404);
         exit;
     }
     try {
-        $image = mcpEmailCall($root, readInstance($root), 'signature_image', ['name' => $name]);
+        $reference = array_intersect_key($_GET, ['ticket' => true, 'v' => true]);
+        $image = mcpEmailCall($root, readInstance($root), 'signature_image', [
+            'name' => $name, 'scope' => $scope, 'ticket' => $reference['ticket'] ?? '', 'asset' => $reference['v'] ?? '',
+        ]);
         $mime = $image['content_type'] ?? null;
         $data = base64_decode($image['image'] ?? '', true);
         if (!in_array($mime, ['image/jpeg', 'image/png'], true) || $data === false || $data === '') {
@@ -40,6 +46,80 @@ function mcpEmailSignatureImage(string $root, string $method, mixed $name): neve
     exit;
 }
 
+function mcpEmailSignatureError(string $code, string $message, int $status): never
+{
+    portalJson(['ok' => false, 'error' => compact('code', 'message')], $status);
+}
+
+/** Envia o original ao runtime para recortar e preparar a imagem que aparecerá no editor. */
+function mcpEmailPrepareSignatureImage(string $root, string $method, bool $secure): never
+{
+    if ($method !== 'POST') {
+        header('Allow: POST');
+        mcpEmailSignatureError('method_not_allowed', 'Envie a imagem pelo diálogo de recorte da assinatura.', 405);
+    }
+    $origin = ($secure ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
+    $csrf = $_SESSION['csrf'] ?? '';
+    if (($_SERVER['HTTP_ORIGIN'] ?? $origin) !== $origin || $csrf === ''
+        || !hash_equals($csrf, $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+        mcpEmailSignatureError('invalid_session', 'A sessão não autorizou o recorte. Recarregue o painel e tente novamente.', 403);
+    }
+    $scope = hash('sha256', session_id());
+    session_write_close();
+    if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/octet-stream') {
+        mcpEmailSignatureError('invalid_content_type', 'Envie o arquivo original pelo diálogo de recorte.', 415);
+    }
+    $input = array_intersect_key($_GET, array_flip(['name', 'x', 'y', 'width', 'height']));
+    if (!is_string($input['name'] ?? null) || preg_match('/\A[A-Za-z0-9_-]{1,100}\z/', $input['name']) !== 1) {
+        mcpEmailSignatureError('invalid_account', 'A conta de e-mail é inválida. Reabra a assinatura pela lista de contas.', 422);
+    }
+    foreach (['x', 'y', 'width', 'height'] as $key) {
+        if (!is_string($input[$key] ?? null) || preg_match('/\A[0-9]{1,8}\z/', $input[$key]) !== 1) {
+            mcpEmailSignatureError('invalid_signature_crop', 'As coordenadas são inválidas. Use Selecionar tudo ou ajuste as alças.', 422);
+        }
+    }
+    $directory = resolveOnmyojiPath($root, 'tmp/web-ui');
+    $id = bin2hex(random_bytes(16));
+    $path = $directory === null ? null : $directory . DIRECTORY_SEPARATOR . 'email-signature-input-' . $id;
+    $target = $path === null ? false : @fopen($path, 'xb');
+    if ($target === false) {
+        mcpEmailSignatureError('signature_input_unavailable', 'O servidor não conseguiu receber o arquivo. Confira o espaço e o acesso em tmp/web-ui e tente novamente.', 503);
+    }
+    if (PHP_OS_FAMILY !== 'Windows') {
+        @chmod($path, 0600);
+    }
+    try {
+        $source = fopen('php://input', 'rb');
+        $size = $source === false ? false : @stream_copy_to_stream($source, $target, MCP_EMAIL_SIGNATURE_SOURCE_BYTES + 1);
+        if ($source !== false) {
+            fclose($source);
+        }
+        fclose($target);
+        if ($size === false || (isset($_SERVER['CONTENT_LENGTH']) && $size < min((int) $_SERVER['CONTENT_LENGTH'], MCP_EMAIL_SIGNATURE_SOURCE_BYTES + 1))) {
+            $error = ['signature_input_incomplete', 'O envio ficou incompleto. Verifique a conexão com o painel e tente novamente.', 400];
+        } elseif ($size > MCP_EMAIL_SIGNATURE_SOURCE_BYTES) {
+            $error = ['signature_image_too_large', 'O original excede 12 MiB. Selecione um arquivo menor ou exporte uma cópia compactada.', 413];
+        } else {
+            $result = mcpEmailCall($root, readInstance($root), 'signature_prepare', [...$input, 'upload' => $id, 'scope' => $scope]);
+        }
+    } catch (WebPythonOperationException $exception) {
+        $status = match ($exception->reason) {
+            'signature_image_too_large' => 413,
+            'runtime_not_ready', 'signature_input_unavailable', 'signature_preview_unavailable', 'operation_failed' => 503,
+            default => 422,
+        };
+        $error = [$exception->reason, $exception->getMessage(), $status];
+    } catch (RuntimeException $exception) {
+        $error = ['signature_processing_unavailable', $exception->getMessage(), 503];
+    } finally {
+        @unlink($path);
+    }
+    if (isset($error)) {
+        mcpEmailSignatureError(...$error);
+    }
+    portalJson(['ok' => true, 'image' => $result]);
+}
+
 /** Encaminha somente os campos do cadastro. O formulário recebe referências KeePass. */
 function submitMcpEmail(string $root, array $instance, string $action, array $form): array
 {
@@ -47,14 +127,14 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
         'create', 'edit' => ['address', 'display_name', 'description', 'allowed_senders', 'readable_roots', 'writable_roots',
             'sent_copy', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
         'remove' => ['confirm'],
-        'signature_save' => ['signature_text', 'image_offset', 'remove_signature_image'],
+        'signature_save' => ['signature_text', 'signature_items', 'image_offset', 'remove_signature_image'],
         'test', 'enable', 'disable' => [],
         default => throw new RuntimeException('Operação de e-mail inválida.', 400),
     };
     $pick = static function (array $source, array $keys): array {
         $values = [];
         foreach (array_intersect_key($source, array_fill_keys($keys, true)) as $key => $value) {
-            $maximum = $key === 'signature_text' ? 16000 : 8192;
+            $maximum = in_array($key, ['signature_text', 'signature_items'], true) ? 16000 : 8192;
             if (!is_string($value) || strlen($value) > $maximum || !preg_match('//u', $value) || str_contains($value, "\0")) {
                 throw new RuntimeException('Dados de e-mail inválidos.', 400);
             }
@@ -69,6 +149,7 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
             throw new RuntimeException('Use a imagem preparada pelo recorte ou redimensionamento.', 400);
         }
         $input['signature_upload'] = $upload;
+        $input['scope'] = hash('sha256', session_id());
     }
     if (in_array($action, ['create', 'edit'], true)) {
         foreach (['incoming', 'smtp'] as $kind) {

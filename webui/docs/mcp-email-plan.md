@@ -26,7 +26,7 @@ O teste executa no runtime MCP e mostra resultado independente para cada conexã
 
 ### Assinatura no painel
 
-A ação **Assinatura** da conta SMTP abre um editor único para texto e imagem, com um botão de foto para inserir ou substituir o arquivo. A etapa de recorte apresenta os limites do sistema e atualiza as dimensões previstas conforme a proporção selecionada. As alças redimensionam o recorte e o centro move a seleção. O recorte e a prévia usam o arquivo local no navegador até salvar. O runtime confirma os limites e publica a imagem normalizada na configuração privada. No envio, o MCP monta o rodapé e incorpora a imagem por CID. [Contrato da assinatura SMTP](../../onmyoji-daemon/docs/mcp-email.md#assinatura-smtp-por-conta)
+A ação **Assinatura** da conta SMTP abre o editor de texto e imagens. O botão de foto abre um diálogo sobreposto que mostra os limites e a resolução prevista para o recorte. As alças redimensionam a seleção e o centro permite movê-la. Ao confirmar cada recorte, o painel envia o original e as coordenadas ao runtime. O runtime devolve uma prévia autenticada com os pixels definitivos. O editor insere a imagem na posição do cursor e a conta recebe as referências ordenadas ao salvar. No envio, o MCP incorpora as imagens por CID. [Contrato da assinatura SMTP](../../onmyoji-daemon/docs/mcp-email.md#assinatura-smtp-por-conta)
 
 ### OAuth no painel
 

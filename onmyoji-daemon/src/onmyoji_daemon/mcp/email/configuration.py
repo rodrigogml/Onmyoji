@@ -139,10 +139,13 @@ def render_configuration(data: dict) -> str:
         signature = account.get("signature")
         if signature is not None:
             lines.extend(("", f"[{prefix}.signature]"))
-            lines.extend(f"{key} = {quote(value)}" for key, value in signature.items() if key != "image")
+            lines.extend(f"{key} = {quote(value)}" for key, value in signature.items() if key not in {"image", "images"})
             if "image" in signature:
                 lines.extend(("", f"[{prefix}.signature.image]"))
                 lines.extend(f"{key} = {quote(value)}" for key, value in signature["image"].items())
+            for image in signature.get("images", []):
+                lines.extend(("", f"[[{prefix}.signature.images]]"))
+                lines.extend(f"{key} = {quote(value)}" for key, value in image.items())
         monitoring = account.get("monitoring")
         if monitoring is not None:
             lines.extend(("", f"[{prefix}.monitoring]"))

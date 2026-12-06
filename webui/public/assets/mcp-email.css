@@ -69,8 +69,18 @@
     font-weight: 620;
 }
 
-.mcp-email-signature-toolbar button {
+.mcp-email-signature-toolbar [data-signature-choose] {
+    display: grid;
+    place-items: center;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    padding: 0;
     margin-inline-start: auto;
+}
+
+.mcp-email-signature-toolbar [data-signature-choose] svg {
+    display: block;
+    margin: 0;
 }
 
 .mcp-email-signature-image svg {
@@ -104,10 +114,11 @@
     white-space: normal;
 }
 
-.mcp-email-signature-image :is(img, canvas) {
+.mcp-email-signature-image img {
     display: block;
     max-width: 100%;
     max-height: 16rem;
+    height: auto;
     object-fit: contain;
     border-radius: 0.35rem;
 }
@@ -162,10 +173,12 @@
     color: var(--text);
 }
 
-.mcp-email-signature-crop {
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 0.7rem;
+[data-signature-crop] [hidden] {
+    display: none;
+}
+
+.mcp-email-signature-crop-body {
+    padding: clamp(0.9rem, 3vw, 1.5rem);
 }
 
 .mcp-email-signature-size {
@@ -264,10 +277,6 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 0.5rem;
-}
-
-.mcp-email-signature-cancel:not([hidden]) {
-    justify-self: end;
 }
 
 .mcp-email-catalog .catalog-row-actions {

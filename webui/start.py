@@ -46,6 +46,7 @@ READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_SKILL_BODY_BYTES = 8 * 1024 * 1024
 MAX_APP_BODY_BYTES = 8 * 1024 * 1024
+MAX_SIGNATURE_BODY_BYTES = 12 * 1024 * 1024
 MAX_SKIN_BODY_BYTES = 5 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
                   "Accept-Language", "If-None-Match", "If-Modified-Since", "Range", "X-CSRF-Token")
@@ -176,6 +177,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _request_body_length(
         self, upload: bool, skills_api: bool = False, app_content: bool = False, skin_form: bool = False,
+        *, signature: bool = False,
     ) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or len(lengths) > 1:
@@ -186,6 +188,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         limit = MAX_APP_BODY_BYTES if app_content else MAX_SKILL_BODY_BYTES if skills_api else MAX_BODY_BYTES
         if skin_form:
             limit = MAX_SKIN_BODY_BYTES
+        if signature:
+            limit = MAX_SIGNATURE_BODY_BYTES
         if upload:
             limit = _gateway_file_limit()
         if length > limit:
@@ -233,7 +237,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             skills_api = params.get("section") == ["skills"] and len(params.get("api", [])) == 1
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             skin_form = params.get("section") == ["skin"] and "api" not in params and content_type == "multipart/form-data"
-            length = self._request_body_length(upload, skills_api, app_content is not None, skin_form)
+            signature = (params.get("section") == ["mcp-email"] and params.get("signature_prepare") == ["1"]
+                         and content_type == "application/octet-stream")
+            length = self._request_body_length(upload, skills_api, app_content is not None, skin_form, signature=signature)
             if app_content:
                 headers = self._app_headers()
         except PanelLaunchError:
@@ -242,6 +248,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         except OverflowError:
             if upload:
                 self._upload_error(413, "attachment_too_large")
+            elif signature:
+                self._upload_error(413, "signature_image_too_large")
             else:
                 self.send_error(413)
             return
@@ -442,7 +450,7 @@ def _start_php(php: Path, host: str, port: int, ready: str, proxy_token: str = "
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     return subprocess.Popen(
         [str(php), "-d", "display_errors=0", "-d", f"sys_temp_dir={php_tmp}", "-d", f"upload_tmp_dir={upload_tmp}",
-         "-d", "post_max_size=8M", "-S", _authority(host, port), "-t",
+         "-d", "post_max_size=12M", "-S", _authority(host, port), "-t",
          str(ROOT / "webui" / "public"), str(ROOT / "webui" / "panel_router.php")],
         cwd=ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

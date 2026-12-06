@@ -7,29 +7,29 @@ const fullArea = ({width, height}) => ({x: 0, y: 0, width, height});
 const isFull = ({rect, bitmap}) => rect.x === 0 && rect.y === 0 && rect.width === bitmap.width && rect.height === bitmap.height;
 
 function cropFields(container) {
-    const panel = container.querySelector('[data-signature-crop]');
+    const panel = document.getElementById(container.dataset.signatureCropId);
     return {
-        container,
+        container, panel,
         file: container.querySelector('[data-signature-file]'),
-        source: container.querySelector('[data-signature-source]'),
-        viewport: container.querySelector('[data-signature-viewport]'),
-        selection: container.querySelector('[data-signature-selection]'),
+        source: panel.querySelector('[data-signature-source]'),
+        viewport: panel.querySelector('[data-signature-viewport]'),
+        selection: panel.querySelector('[data-signature-selection]'),
+        controls: panel.querySelector('[data-signature-crop-controls]'),
+        original: panel.querySelector('[data-signature-original]'),
+        status: panel.querySelector('[data-signature-crop-status]'),
         outputSize: panel.querySelector('[data-signature-output-size]'),
-        panel,
-        cancel: container.querySelector('[data-signature-clear]'),
-        prepare: container.querySelector('[data-signature-prepare]'),
-        save: container.closest('dialog').querySelector('button[type="submit"]'),
-        edges: [...container.querySelectorAll('[data-signature-edge]')],
+        full: panel.querySelector('[data-signature-full]'),
+        prepare: panel.querySelector('[data-signature-prepare]'),
+        edges: [...panel.querySelectorAll('[data-signature-edge]')],
         maxWidth: Number(panel.dataset.maxWidth),
         maxHeight: Number(panel.dataset.maxHeight),
         maxBytes: Number(panel.dataset.maxKib) * 1024,
     };
 }
 
-function report(container, message = '', warning = false) {
-    const status = container.querySelector('[data-signature-status]');
-    status.hidden = !message;
+function report(status, message = '', warning = false) {
     status.textContent = message;
+    status.hidden = !message;
     status.toggleAttribute('data-signature-warning', warning);
 }
 
@@ -63,85 +63,130 @@ function renderCrop(crop) {
     for (const field of crop.edges) field.value = rect[field.dataset.signatureEdge];
     const [outputWidth, outputHeight] = scaledSize(rect, outputScale(crop));
     crop.outputSize.textContent = `Saída prevista ${outputWidth} × ${outputHeight} px`;
-    crop.prepare.textContent = isFull(crop) ? 'Inserir imagem reduzida' : 'Inserir recorte';
-}
-
-function clearCrop(container) {
-    const crop = crops.get(container) ?? cropFields(container);
-    crop.bitmap?.close();
-    crops.delete(container);
-    crop.file.value = '';
-    crop.panel.hidden = crop.cancel.hidden = true;
-    crop.save.disabled = false;
-    report(container);
+    crop.prepare.textContent = isFull(crop)
+        ? (outputScale(crop) < 1 || crop.originalFile.size > crop.maxBytes ? 'Inserir imagem reduzida' : 'Inserir imagem')
+        : 'Inserir recorte';
 }
 
 async function pickImage(container) {
     const crop = cropFields(container);
     const file = crop.file.files[0];
     if (!file) return;
-    crops.get(container)?.bitmap?.close();
-    crops.set(container, crop);
-    crop.panel.hidden = true;
-    crop.cancel.hidden = false;
-    crop.save.disabled = true;
-    report(container, 'Carregando imagem…');
+    crops.set(crop.panel, crop);
+    crop.originalFile = file;
+    crop.file.value = '';
+    crop.controls.hidden = true;
+    crop.prepare.disabled = true;
+    crop.panel.querySelector('details').open = false;
+    report(crop.status, 'Abrindo a imagem…');
+    crop.panel.showModal();
     try {
-        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
-            throw new Error('Escolha um PNG, JPEG ou WebP de até 12 MiB.');
+        if (!file.size) throw new Error('O arquivo está vazio. Cancele e selecione outra imagem.');
+        if (file.size > 12 * 1024 * 1024) {
+            throw new Error('O original excede 12 MiB. Cancele e selecione um arquivo menor ou exporte uma cópia compactada.');
         }
-        const bitmap = await createImageBitmap(file);
-        if (crops.get(container) !== crop) return bitmap.close();
+        if (file.type && !['image/png', 'image/jpeg', 'image/webp', 'application/octet-stream'].includes(file.type)) {
+            throw new Error('O formato do arquivo não é compatível. Exporte uma cópia em PNG, JPEG ou WebP.');
+        }
+        let bitmap;
+        try {
+            bitmap = await createImageBitmap(file, {imageOrientation: 'from-image'});
+        } catch {
+            throw new Error('O navegador não conseguiu abrir o arquivo. Exporte uma cópia em PNG, JPEG ou WebP e selecione-a novamente.');
+        }
+        if (crops.get(crop.panel) !== crop || !crop.panel.open) return bitmap.close();
         crop.bitmap = bitmap;
-        if (bitmap.width * bitmap.height > 20_000_000) throw new Error('Escolha uma imagem de até 20 megapixels.');
+        if (bitmap.width * bitmap.height > 20_000_000) {
+            throw new Error('A resolução original excede 20 megapixels. Exporte uma cópia menor e selecione-a novamente.');
+        }
         crop.rect = fullArea(bitmap);
-        crop.type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
         const scale = Math.min(1, 640 / bitmap.width, 280 / bitmap.height);
         crop.source.width = Math.max(1, Math.round(bitmap.width * scale));
         crop.source.height = Math.max(1, Math.round(bitmap.height * scale));
-        crop.panel.hidden = false;
         renderCrop(crop);
-        const info = label(bitmap.width, bitmap.height, file.size);
         const above = bitmap.width > crop.maxWidth || bitmap.height > crop.maxHeight || file.size > crop.maxBytes;
-        report(container, above ? `Original ${info}. Acima do limite de saída.` : `Original ${info}`, above);
-        crop.panel.scrollIntoView({block: 'nearest'});
+        report(crop.original, `Original ${label(bitmap.width, bitmap.height, file.size)}${above ? ' · acima do limite de saída' : ''}`, above);
+        report(crop.status);
+        crop.controls.hidden = false;
+        crop.prepare.disabled = false;
     } catch (error) {
-        if (crops.get(container) !== crop) return;
+        if (crops.get(crop.panel) !== crop || !crop.panel.open) return;
         crop.bitmap?.close();
         crop.bitmap = null;
-        const message = error instanceof DOMException ? 'Não foi possível abrir essa imagem.' : error.message;
-        report(container, message, true);
+        report(crop.status, error.message, true);
     }
 }
 
-async function prepareImage(crop) {
-    const {rect, bitmap, container} = crop;
-    const canvas = document.createElement('canvas');
-    let ratio = outputScale(crop);
-    crop.prepare.disabled = true;
+async function requestImage(form, rect, file, signal) {
+    const url = new URL(form.getAttribute('action'), document.baseURI);
+    url.searchParams.set('signature_prepare', '1');
+    url.searchParams.set('name', form.elements.name.value);
+    for (const [key, value] of Object.entries(rect)) url.searchParams.set(key, value);
+    let response;
     try {
-        let blob;
-        do {
-            [canvas.width, canvas.height] = scaledSize(rect, ratio);
-            const context = canvas.getContext('2d');
-            context.imageSmoothingQuality = 'high';
-            context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
-            blob = await new Promise(resolve => canvas.toBlob(resolve, crop.type, 0.85));
-            if (crops.get(container) !== crop || rect !== crop.rect) return;
-            if (!blob) throw new Error('Não foi possível preparar essa imagem.');
-            ratio *= 0.8;
-        } while (blob.size > crop.maxBytes);
-        const data = new Uint8Array(await blob.arrayBuffer());
-        if (crops.get(container) !== crop || rect !== crop.rect) return;
-        let binary = '';
-        for (const byte of data) binary += String.fromCharCode(byte);
-        clearCrop(container);
-        insertSignatureImage(container, canvas, btoa(binary));
-        report(container, label(canvas.width, canvas.height, blob.size));
+        response = await fetch(url, {
+            method: 'POST', body: file, signal, mode: 'same-origin', credentials: 'same-origin',
+            headers: {'Content-Type': 'application/octet-stream', 'Accept': 'application/json', 'X-CSRF-Token': form.elements.csrf.value},
+        });
+    } catch {
+        throw new Error('O envio foi interrompido. Verifique a conexão com o painel e tente novamente.');
+    }
+    const reply = await response.json().catch(() => null);
+    if (!response.ok || !reply?.ok) {
+        const messages = {
+            401: 'A sessão expirou. Entre no painel novamente para inserir a imagem.',
+            403: 'A sessão não autorizou o recorte. Recarregue o painel e tente novamente.',
+            413: 'O original excede o limite de envio. Cancele e escolha um arquivo menor.',
+        };
+        throw new Error(reply?.error?.message || messages[response.status]
+            || `O servidor não confirmou o processamento (HTTP ${response.status}). Tente novamente ou consulte o diagnóstico do painel.`);
+    }
+    return reply.image;
+}
+
+function loadPreview(form, metadata) {
+    const url = new URL(form.getAttribute('action'), document.baseURI);
+    url.searchParams.set('signature_image', form.elements.name.value);
+    url.searchParams.set('ticket', metadata.ticket);
+    const preview = new Image(metadata.width, metadata.height);
+    preview.alt = 'Imagem da assinatura';
+    preview.draggable = false;
+    return new Promise((resolve, reject) => {
+        preview.onload = () => resolve(preview);
+        preview.onerror = () => reject(new Error('O recorte foi processado, mas a prévia não carregou. Verifique a conexão e tente inserir novamente.'));
+        preview.src = url.href;
+    });
+}
+
+async function prepareImage(crop) {
+    const {container, panel, rect} = crop;
+    const form = container.closest('form');
+    crop.request = new AbortController();
+    crop.prepare.disabled = crop.full.disabled = true;
+    for (const field of crop.edges) field.disabled = true;
+    panel.setAttribute('aria-busy', 'true');
+    report(crop.status, 'Enviando a imagem e preparando o recorte…');
+    try {
+        const metadata = await requestImage(form, rect, crop.originalFile, crop.request.signal);
+        if (crops.get(panel) !== crop || !panel.open) return;
+        const preview = await loadPreview(form, metadata);
+        if (crops.get(panel) !== crop || !panel.open || !container.isConnected) return;
+        crop.inserted = true;
+        panel.close();
+        insertSignatureImage(container, preview, metadata.ticket);
+        report(container.querySelector('[data-signature-status]'), `Imagem inserida · ${label(metadata.width, metadata.height, metadata.bytes)}`);
     } catch (error) {
-        if (crops.get(container) === crop) report(container, error.message, true);
+        if (crops.get(panel) === crop && panel.open) {
+            report(crop.status, error.message, true);
+            crop.status.scrollIntoView({block: 'nearest'});
+        }
     } finally {
-        crop.prepare.disabled = false;
+        if (crops.get(panel) === crop) {
+            crop.request = null;
+            crop.prepare.disabled = crop.full.disabled = false;
+            for (const field of crop.edges) field.disabled = false;
+            panel.removeAttribute('aria-busy');
+        }
     }
 }
 
@@ -171,17 +216,16 @@ function point(event, {source, bitmap}) {
     return {x, y};
 }
 
-const activeCrop = target => crops.get(target.closest('[data-signature-editor]'));
+const activeCrop = target => crops.get(target.closest('[data-signature-crop]'));
 
 document.addEventListener('change', ({target}) => {
-    const container = target.closest('[data-signature-editor]');
-    if (!container) return;
     if (target.matches('[data-signature-file]')) {
-        void pickImage(container);
+        void pickImage(target.closest('[data-signature-editor]'));
         return;
     }
-    const crop = crops.get(container);
-    if (!crop?.bitmap || !target.matches('[data-signature-edge]')) return;
+    if (!target.matches('[data-signature-edge]')) return;
+    const crop = activeCrop(target);
+    if (!crop?.bitmap || crop.request) return;
     const {bitmap} = crop;
     const [left, top, width, height] = crop.edges.map(input => Math.round(input.valueAsNumber) || 0);
     const x = clamp(left, 0, bitmap.width - 1);
@@ -192,22 +236,36 @@ document.addEventListener('change', ({target}) => {
 document.addEventListener('click', ({target}) => {
     const button = target.closest('[data-signature-full], [data-signature-clear], [data-signature-prepare]');
     if (!button) return;
-    const container = button.closest('[data-signature-editor]');
+    const panel = button.closest('[data-signature-crop]');
     if (button.hasAttribute('data-signature-clear')) {
-        clearCrop(container);
-        container.querySelector('[data-signature-choose]').focus();
+        panel.close();
         return;
     }
-    const crop = crops.get(container);
-    if (!crop?.bitmap) return;
+    const crop = crops.get(panel);
+    if (!crop?.bitmap || crop.request) return;
     if (button.hasAttribute('data-signature-full')) selectArea(crop, fullArea(crop.bitmap));
     else void prepareImage(crop);
 });
 
+document.addEventListener('close', ({target}) => {
+    const crop = crops.get(target);
+    if (!crop || target.open) return;
+    crop.request?.abort();
+    crop.bitmap?.close();
+    crop.prepare.disabled = true;
+    crop.full.disabled = false;
+    for (const field of crop.edges) field.disabled = false;
+    target.removeAttribute('aria-busy');
+    crops.delete(target);
+    if (!crop.inserted && crop.container.closest('dialog')?.open) {
+        crop.container.querySelector('[data-signature-choose]').focus({preventScroll: true});
+    }
+}, true);
+
 document.addEventListener('pointerdown', event => {
     if (!event.target.closest('[data-signature-viewport]')) return;
     const crop = activeCrop(event.target);
-    if (!crop?.bitmap || crop.drag || event.button !== 0) return;
+    if (!crop?.bitmap || crop.request || crop.drag || event.button !== 0) return;
     const handle = event.target.closest('[data-signature-handle]');
     const inside = crop.selection.contains(event.target);
     const mode = handle ? 'resize' : inside && !isFull(crop) ? 'move' : 'draw';
@@ -217,7 +275,7 @@ document.addEventListener('pointerdown', event => {
 
 document.addEventListener('pointermove', event => {
     const crop = activeCrop(event.target);
-    if (!crop?.drag || crop.drag.pointer !== event.pointerId) return;
+    if (!crop?.drag || crop.request || crop.drag.pointer !== event.pointerId) return;
     const {mode, start, rect, corner} = crop.drag;
     const end = point(event, crop);
     const dx = end.x - start.x;
@@ -239,7 +297,7 @@ document.addEventListener('keydown', event => {
     const delta = arrows[event.key];
     if (!delta || !event.target.matches('[data-signature-selection], [data-signature-handle]')) return;
     const crop = activeCrop(event.target);
-    if (!crop?.bitmap) return;
+    if (!crop?.bitmap || crop.request) return;
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;
     const [dx, dy] = delta.map(value => value * step);
@@ -250,16 +308,9 @@ document.addEventListener('keydown', event => {
 document.addEventListener('submit', event => {
     const container = event.target.querySelector('[data-signature-editor]');
     if (!container) return;
-    const crop = crops.get(container);
-    const error = crop ? 'Insira ou cancele a imagem selecionada antes de salvar.' : serializeSignature(container);
+    const error = serializeSignature(container);
     if (!error) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (crop) (crop.bitmap ? crop.prepare : crop.cancel).focus();
-    report(container, error, true);
+    report(container.querySelector('[data-signature-status]'), error, true);
 }, true);
-
-document.addEventListener('reset', ({target}) => {
-    const container = target.querySelector('[data-signature-editor]');
-    if (container) queueMicrotask(() => clearCrop(container));
-});

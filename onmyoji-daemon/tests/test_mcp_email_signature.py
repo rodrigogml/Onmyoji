@@ -5,6 +5,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from io import BytesIO
+import json
 from unittest.mock import Mock
 
 from PIL import Image
@@ -118,3 +119,53 @@ def test_signature_appends_to_existing_related_body_without_touching_attachments
 def test_invalid_image_cannot_be_stored():
     with pytest.raises(EmailError, match="Não foi possível abrir a imagem"):
         normalize_image(b"<svg></svg>", signature_defaults())
+
+
+def test_signature_previews_are_cropped_bound_to_session_and_saved_in_order(tmp_path):
+    config = McpConfiguration(tmp_path)
+    config.credentials_path.parent.mkdir(parents=True)
+    config.credentials_path.write_text('[profiles.local]\nvault = "cofre"\n', encoding="utf-8")
+    name = "conta"
+    web.dispatch(config, "create", {
+        "revision": web.dispatch(config, "status", {})["revision"], "name": name,
+        "address": "conta@example.test", "display_name": "Conta", "description": "Suporte",
+        "smtp": {"host": "mail.example.test", "security": "tls", "credential_profile": "local",
+                 "credential_entry_path": "e-mail/conta", "protocol": "smtp"},
+    })
+    upload = "a" * 32
+    directory = tmp_path / "tmp" / "web-ui"
+    directory.mkdir(parents=True)
+    (directory / f"email-signature-input-{upload}").write_bytes(image_bytes())
+    scope = "sessao-do-editor"
+    source = {"name": name, "upload": upload, "scope": scope, "x": "0", "y": "0"}
+    with pytest.raises(EmailError, match="ajuste as alças"):
+        web.dispatch(config, "signature_prepare", {**source, "width": "801", "height": "200"})
+    first = web.dispatch(config, "signature_prepare", {**source, "width": "800", "height": "400"})
+    second = web.dispatch(config, "signature_prepare", {**source, "width": "200", "height": "400"})
+    assert (first["width"], first["height"]) == (400, 200)
+    assert (second["width"], second["height"]) == (100, 200)
+    assert "signature" not in config.email()["accounts"][name]
+    assert not (tmp_path / "configs/mcp/email/signatures").exists()
+    with pytest.raises(EmailError, match="outra sessão"):
+        web.dispatch(config, "signature_image", {"name": name, "ticket": first["ticket"], "scope": "Outra"})
+    preview = web.dispatch(config, "signature_image", {"name": name, "ticket": first["ticket"], "scope": scope})
+    assert preview["content_type"] == "image/png"
+
+    web.dispatch(config, "signature_save", {
+        "name": name, "scope": scope, "revision": web.dispatch(config, "status", {})["revision"],
+        "signature_text": "Olá 🐱 equipe", "signature_items": json.dumps([
+            {"ticket": first["ticket"], "offset": 4}, {"ticket": second["ticket"], "offset": 5},
+        ]),
+    })
+    signature = config.email()["accounts"][name]["signature"]
+    assert [(item["sha256"], item["offset"]) for item in signature["images"]] == [
+        (first["sha256"], 4), (second["sha256"], 5),
+    ]
+    assert preview == web.dispatch(config, "signature_image", {"name": name, "asset": first["sha256"]})
+    message = EmailMessage()
+    message.set_content("Corpo")
+    messages.apply_signature(tmp_path, message, signature, {"max_attachment_bytes": 1024 * 1024})
+    html = message.get_body(("html",)).get_content()
+    images = [part for part in message.walk() if part.get_content_maintype() == "image"]
+    assert len(images) == 2
+    assert html.index(f'cid:{images[0]["Content-ID"][1:-1]}') < html.index("🐱") < html.index(f'cid:{images[1]["Content-ID"][1:-1]}')

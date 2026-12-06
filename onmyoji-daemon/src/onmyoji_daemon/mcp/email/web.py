@@ -8,6 +8,7 @@ import imaplib
 import json
 from pathlib import Path
 import poplib
+import re
 import socket
 import ssl
 import sys
@@ -17,7 +18,10 @@ from ..credentials.keepass import CredentialError
 from .configuration import validate_configuration
 from .connections import Connections
 from .contracts import EmailError, digest, identifier, require
-from .signature import normalize_image, read_image, signature_defaults, signature_image_limits, store_image, validate_signature
+from .signature import (
+    MAX_SIGNATURE_IMAGES, MAX_SOURCE_BYTES, MAX_UPLOAD, normalize_image, read_image, read_preview,
+    signature_defaults, signature_image_limits, signature_images, stage_preview, store_image, validate_signature,
+)
 
 
 KINDS = ("incoming", "smtp")
@@ -118,12 +122,76 @@ def test_connections(root: Path, account: dict, limits: dict) -> tuple[bool, str
     return not failed, " · ".join(results) + "."
 
 
+def prepare_signature_image(root: Path, name: str, form: dict) -> dict:
+    """Processa o arquivo original e vincula o resultado à sessão que iniciou o recorte."""
+    upload = form.get("upload", "")
+    require(re.fullmatch(r"[a-f0-9]{32}", upload) is not None, "invalid_signature_image", "Envie a imagem original novamente.")
+    path = root / "tmp" / "web-ui" / f"email-signature-input-{upload}"
+    require(not path.is_symlink(), "invalid_signature_image", "Envie a imagem original novamente.")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_SOURCE_BYTES + 1)
+    except OSError as error:
+        raise EmailError("signature_input_unavailable", "O servidor não conseguiu ler o arquivo recebido. Tente inserir a imagem novamente.") from error
+    fields = ("x", "y", "width", "height")
+    require(all(isinstance(form.get(key), str) and re.fullmatch(r"[0-9]{1,8}", form[key]) for key in fields),
+            "invalid_signature_crop", "As coordenadas do recorte são inválidas. Use Selecionar tudo ou ajuste as alças.")
+    crop = {key: int(form[key]) for key in fields}
+    image = normalize_image(data, signature_image_limits(), crop)
+    try:
+        ticket, metadata = stage_preview(root, name, form["scope"], image)
+    except OSError as error:
+        raise EmailError("signature_preview_unavailable", "O servidor não conseguiu gravar a prévia. Confira o espaço e o acesso em tmp/web-ui e tente novamente.") from error
+    return {"ticket": ticket, **metadata}
+
+
+def save_signature_images(root: Path, name: str, previous: dict, signature: dict, form: dict) -> None:
+    """Valida a ordem inteira antes de publicar os ativos usados pelo novo rodapé."""
+    try:
+        items = json.loads(form["signature_items"])
+    except ValueError as error:
+        raise EmailError("invalid_signature", "A lista de imagens é inválida. Reabra o editor e tente novamente.") from error
+    require(isinstance(items, list) and len(items) <= MAX_SIGNATURE_IMAGES, "invalid_signature",
+            f"Use até {MAX_SIGNATURE_IMAGES} imagens na assinatura.")
+    saved = {asset["sha256"]: asset for asset in signature_images(previous)}
+    staged = {}
+    signature["images"] = []
+    for item in items:
+        require(isinstance(item, dict) and set(item) in ({"ticket", "offset"}, {"asset", "offset"}),
+                "invalid_signature", "A referência de uma imagem é inválida. Reinsira a imagem antes de salvar.")
+        if "ticket" in item:
+            image = read_preview(root, name, form["scope"], item["ticket"])
+            metadata = image.metadata()
+            staged[metadata["sha256"]] = image
+        else:
+            asset = item["asset"]
+            require(isinstance(asset, str) and asset in saved, "invalid_signature",
+                    "A imagem salva não pertence a esta conta. Reinsira a imagem antes de salvar.")
+            metadata = saved[asset]
+            if (metadata["width"] > signature["max_width"] or metadata["height"] > signature["max_height"]
+                    or metadata["bytes"] > signature["max_kib"] * 1024):
+                image = normalize_image(read_image(root, metadata).data, signature)
+                metadata = image.metadata()
+                staged[metadata["sha256"]] = image
+        signature["images"].append({**metadata, "offset": item["offset"]})
+    validate_signature(signature)
+    for image in staged.values():
+        store_image(root, image)
+
+
 def save_signature(config: McpConfiguration, document: dict, name: str, form: dict, revision: str) -> dict:
     account = document["accounts"][name]
     require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir uma assinatura.")
     signature = signature_defaults()
     signature["text"] = form.get("signature_text", "").replace("\r\n", "\n").replace("\r", "\n")
     validate_signature(signature)
+    if "signature_items" in form:
+        save_signature_images(config.root, name, account.get("signature", {}), signature, form)
+        account["signature"] = signature
+        config.save_email(document, expected_revision=revision)
+        return {"message": "Assinatura salva."}
+    require(not account.get("signature", {}).get("images"), "invalid_signature",
+            "Recarregue o painel para editar a assinatura com múltiplas imagens.")
     previous_image = account.get("signature", {}).get("image")
     offset = form.get("image_offset", "")
     if offset:
@@ -134,6 +202,7 @@ def save_signature(config: McpConfiguration, document: dict, name: str, form: di
             data = b64decode(upload, validate=True)
         except (binascii.Error, ValueError) as error:
             raise EmailError("invalid_signature_image", "A imagem enviada não pôde ser lida.") from error
+        require(len(data) <= MAX_UPLOAD, "signature_image_too_large", "Recarregue o painel para preparar esta imagem.")
         signature["image"] = store_image(config.root, normalize_image(data, signature))
     elif previous_image and form.get("remove_signature_image") != "1":
         if (previous_image["width"] > signature["max_width"] or previous_image["height"] > signature["max_height"]
@@ -156,11 +225,21 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     validate_configuration(document)
     if action == "status":
         return catalog(config, document)
-    if action == "signature_image":
-        account = document["accounts"].get(identifier(form.get("name")), {})
-        metadata = account.get("signature", {}).get("image")
-        require(bool(metadata), "signature_image_missing", "Esta conta não tem imagem de assinatura.")
-        image = read_image(config.root, metadata)
+    if action in {"signature_image", "signature_prepare"}:
+        name = identifier(form.get("name"))
+        account = document["accounts"].get(name, {})
+        if action == "signature_prepare":
+            require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir uma assinatura.")
+            return prepare_signature_image(config.root, name, form)
+        if ticket := form.get("ticket"):
+            require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir uma assinatura.")
+            image = read_preview(config.root, name, form["scope"], ticket)
+        else:
+            asset = form.get("asset", "")
+            metadata = next((item for item in signature_images(account.get("signature", {}))
+                             if not asset or item["sha256"] == asset), None)
+            require(bool(metadata), "signature_image_missing", "Esta conta não tem imagem de assinatura com essa referência.")
+            image = read_image(config.root, metadata)
         return {"content_type": f"image/{image.subtype}", "image": b64encode(image.data).decode("ascii")}
     revision = form.get("revision")
     require(revision == digest(document), "stale_revision", "As contas mudaram em outra sessão. Reabra E-mail e confira a edição antes de salvar.")
@@ -211,7 +290,8 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, required=True)
-    parser.add_argument("action", choices=("status", "create", "edit", "remove", "test", "enable", "disable", "signature_save", "signature_image"))
+    parser.add_argument("action", choices=("status", "create", "edit", "remove", "test", "enable", "disable",
+                                           "signature_save", "signature_image", "signature_prepare"))
     args = parser.parse_args()
     try:
         result = dispatch(McpConfiguration(args.home), args.action, json.load(sys.stdin))

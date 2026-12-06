@@ -36,46 +36,31 @@ function insertText(writing, text) {
     writing.dispatchEvent(new Event('input', {bubbles: true}));
 }
 
-export function insertSignatureImage(container, canvas, upload) {
+export function insertSignatureImage(container, image, ticket) {
     const {writing, insertion} = editor(container);
-    const current = writing.querySelector('[data-signature-image]');
-    const marker = container.querySelector('[data-signature-image-template]').content.firstElementChild.cloneNode(true);
-    marker.prepend(canvas);
-    marker.dataset.signaturePrepared = '';
-    canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'Imagem da assinatura');
+    const template = container.querySelector('[data-signature-image-template]');
+    const marker = document.importNode(template.content.firstElementChild, true);
+    marker.prepend(image);
+    marker.dataset.signatureTicket = ticket;
     const range = document.createRange();
-    if (current) {
-        current.replaceWith(marker);
-    } else if (insertion && writing.contains(insertion.startContainer)) {
+    if (insertion && writing.contains(insertion.startContainer)) {
         insertion.collapse(true);
         insertion.insertNode(marker);
     } else {
-        if (writing.textContent) writing.append('\n');
+        if (writing.childNodes.length === 1 && writing.firstChild.nodeName === 'BR') writing.replaceChildren();
+        if (writing.hasChildNodes()) writing.append('\n');
         writing.append(marker);
     }
     range.setStartAfter(marker);
     range.collapse(true);
     placeCaret(writing, range);
-    editor(container).upload = upload;
-    refreshToolbar(container);
-}
-
-function refreshToolbar(container) {
-    const image = editor(container).writing.querySelector('[data-signature-image]');
-    const button = container.querySelector('[data-signature-choose]');
-    const label = image ? 'Substituir imagem' : 'Inserir imagem';
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    container.querySelector('[data-signature-saved]').hidden = !image || image.hasAttribute('data-signature-prepared');
 }
 
 export function serializeSignature(container) {
-    const {writing, upload} = editor(container);
+    const {writing} = editor(container);
     const form = container.closest('form');
     let lines = '';
-    let position = '';
-    let image = null;
+    const items = [];
     function read(node) {
         if (node.nodeType === Node.TEXT_NODE) {
             lines += node.data.replaceAll('\u00a0', ' ');
@@ -83,15 +68,16 @@ export function serializeSignature(container) {
         }
         if (!(node instanceof HTMLElement)) return;
         if (node.hasAttribute('data-signature-image')) {
-            position = [...lines].length;
-            image = node;
+            const offset = [...lines].length;
+            const {signatureTicket: ticket, signatureAsset: asset} = node.dataset;
+            items.push(ticket ? {ticket, offset} : {asset, offset});
             return;
         }
         if (node.matches('br')) {
             lines += '\n';
             return;
         }
-        if (node.matches('div, p') && (lines || image) && !lines.endsWith('\n')) lines += '\n';
+        if (node.matches('div, p') && (lines || items.length) && !lines.endsWith('\n')) lines += '\n';
         node.childNodes.forEach(read);
     }
     if (!(writing.childNodes.length === 1 && writing.firstChild.nodeName === 'BR')) writing.childNodes.forEach(read);
@@ -99,10 +85,11 @@ export function serializeSignature(container) {
         writing.focus();
         return 'Use até 4.000 caracteres na assinatura.';
     }
+    if (items.length > 100) {
+        return 'Use até 100 imagens na assinatura. Remova algumas imagens antes de salvar.';
+    }
     form.elements.signature_text.value = lines;
-    form.elements.image_offset.value = position;
-    form.elements.remove_signature_image.value = image ? '' : '1';
-    form.elements.signature_upload.value = image?.hasAttribute('data-signature-prepared') ? upload : '';
+    form.elements.signature_items.value = JSON.stringify(items);
     return '';
 }
 
@@ -130,14 +117,9 @@ document.addEventListener('click', ({target}) => {
     range.collapse(true);
     marker.remove();
     placeCaret(state.writing, range);
-    refreshToolbar(container);
     const status = container.querySelector('[data-signature-status]');
     status.hidden = true;
     status.textContent = '';
-});
-
-document.addEventListener('input', ({target}) => {
-    if (target.matches('[data-signature-writing]')) refreshToolbar(target.closest('[data-signature-editor]'));
 });
 
 document.addEventListener('focusin', ({target}) => {
@@ -172,7 +154,5 @@ document.addEventListener('reset', ({target}) => {
     queueMicrotask(() => {
         state.writing.replaceChildren(...state.original.map(node => node.cloneNode(true)));
         state.lastCaret = state.insertion = null;
-        state.upload = '';
-        refreshToolbar(container);
     });
 });

@@ -13,7 +13,7 @@ import os
 import re
 
 from .contracts import require, text
-from .signature import read_image
+from .signature import read_image, signature_images
 
 
 class PlainHTML(HTMLParser):
@@ -132,11 +132,11 @@ def _replace_body(part: EmailMessage, value: str, subtype: str) -> None:
 def apply_signature(root: Path, message: EmailMessage, signature: dict, limits: dict) -> None:
     """Acrescenta o rodapé no envio, preservando alternativas MIME e anexos do rascunho."""
     text_footer = signature.get("text", "")
-    asset = read_image(root, signature["image"]) if "image" in signature else None
-    if not text_footer and asset is None:
+    assets = [(read_image(root, item), item["offset"], make_msgid()) for item in signature_images(signature)]
+    if not text_footer and not assets:
         return
-    require(asset is None or len(asset.data) <= limits["max_attachment_bytes"], "attachment_too_large",
-            "A imagem de assinatura excede o limite de anexos da conta. Reduza-a no painel.")
+    require(all(len(asset.data) <= limits["max_attachment_bytes"] for asset, _, _ in assets), "attachment_too_large",
+            "Uma imagem da assinatura excede o limite de anexos da conta. Recorte-a ou remova-a no painel.")
     plain = message.get_body(preferencelist=("plain",))
     html = message.get_body(preferencelist=("html",))
     if plain is None and html is None:
@@ -149,21 +149,20 @@ def apply_signature(root: Path, message: EmailMessage, signature: dict, limits: 
     if plain is not None and text_footer:
         separator = "\n\n" if original_plain.strip() else ""
         _replace_body(plain, original_plain.rstrip("\r\n") + separator + text_footer, "plain")
-    if html is None and asset is None:
+    if html is None and not assets:
         return
-    footer = escape(text_footer).replace("\n", "<br>\n")
-    if asset is not None:
-        cid = make_msgid()
+    pieces = []
+    start = 0
+    for asset, offset, cid in assets:
         image = (f'<img src="cid:{cid[1:-1]}" alt="Assinatura" width="{asset.width}" height="{asset.height}" '
                  'style="vertical-align:middle;max-width:100%;height:auto">')
-        offset = signature.get("image_offset")
         if offset is None:
-            footer = f"{footer}<br>\n{image}" if footer else image
-        else:
-            before = escape(text_footer[:offset]).replace("\n", "<br>\n")
-            after = escape(text_footer[offset:]).replace("\n", "<br>\n")
-            footer = before + image + after
-    footer = f'\n<div class="onmyoji-signature">{footer}</div>\n'
+            offset = len(text_footer)
+            image = f"<br>\n{image}" if text_footer else image
+        pieces.extend((escape(text_footer[start:offset]).replace("\n", "<br>\n"), image))
+        start = offset
+    pieces.append(escape(text_footer[start:]).replace("\n", "<br>\n"))
+    footer = f'\n<div class="onmyoji-signature">{"".join(pieces)}</div>\n'
     if html is None:
         plain.add_alternative(escape(original_plain).replace("\n", "<br>\n") + footer, subtype="html")
         html = plain.get_payload()[-1]
@@ -172,11 +171,13 @@ def apply_signature(root: Path, message: EmailMessage, signature: dict, limits: 
         closing = re.search(r"</(?:body|html)\s*>", original_html, re.IGNORECASE)
         offset = closing.start() if closing else len(original_html)
         _replace_body(html, original_html[:offset] + footer + original_html[offset:], "html")
-    if asset is not None:
+    if assets:
         related = next((part for part in message.walk()
                         if part.get_content_type() == "multipart/related" and any(child is html for child in part.iter_parts())), html)
-        filename = "assinatura.jpg" if asset.subtype == "jpeg" else "assinatura.png"
-        related.add_related(asset.data, maintype="image", subtype=asset.subtype, cid=cid, filename=filename, disposition="inline")
+        for index, (asset, _, cid) in enumerate(assets, 1):
+            extension = "jpg" if asset.subtype == "jpeg" else "png"
+            related.add_related(asset.data, maintype="image", subtype=asset.subtype, cid=cid,
+                                filename=f"assinatura-{index}.{extension}", disposition="inline")
 
 
 def inline_images(account: dict, args: dict, limits: dict, attachment_cache: dict[str, bytes] | None = None) -> list[tuple[Path, str, bytes, str, str]]:
