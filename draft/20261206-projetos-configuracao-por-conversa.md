@@ -56,7 +56,7 @@ Consequências esperadas:
 - Uma configuração explícita em nível de conversa prevalece sobre alterações nos níveis superiores.
 - A interface deve distinguir valores definidos localmente de valores herdados.
 
-O diretório efetivo de uma conversa vinculada é registrado na criação. A herança do diretório padrão da instância é resolvida nesse momento.
+O projeto define o diretório de trabalho ou herda a pasta padrão da instância. O Gateway resolve essa configuração em cada nova admissão de trabalho para todas as conversas vinculadas.
 
 ### 3.2. Configuração efetiva
 
@@ -106,7 +106,7 @@ As instruções do Projeto são uma contribuição adicional ao mecanismo de com
 
 ### 4.5. Diretório de trabalho
 
-Todo Projeto tem um diretório efetivo. A opção inicial **Usar pasta padrão da instância** herda o diretório configurado no Codex CLI. **Usar diretório próprio** aceita uma pasta local existente, acessível pela conta do daemon. O Gateway considera o acesso de leitura e escrita efetivo da instalação, inclusive no sandbox isolado. No modo de escrita, o diretório efetivo entra na política do Codex como raiz gravável conforme a política da instância. Se a pasta registrada se tornar indisponível, o histórico continua acessível para consulta e o envio indica o problema.
+Todo Projeto tem um diretório efetivo. A opção inicial **Usar pasta padrão da instância** herda o diretório configurado no Codex CLI. **Usar diretório próprio** aceita uma pasta local existente, acessível pela conta do daemon. O Gateway considera o acesso de leitura e escrita efetivo da instalação, inclusive no sandbox isolado. No modo de escrita, o diretório efetivo entra na política do Codex como raiz gravável conforme a política da instância. Se a pasta efetiva se tornar indisponível, o histórico continua acessível para consulta e o envio indica o problema.
 
 O diretório efetivo orienta a descoberta de `AGENTS.md`, skills e configurações locais compatíveis com o runtime. O `README.md` fica disponível para leitura pelo agente e pode ser referenciado pelas instruções do repositório. A pasta é uma escolha do Projeto, exibida na conversa para consulta. [Contrato de diretório efetivo](../docs/draft/projetos-e-workspaces-web.md#o-que-o-diretório-próprio-deve-entregar)
 
@@ -139,7 +139,7 @@ A primeira entrega cobre criação, seleção e administração de Projetos pela
 
 ## 6. Associação entre Projetos e conversas
 
-O usuário seleciona um Projeto ou **Sem projeto** ao criar a conversa. Essa escolha é permanente e independe de renomeações. O histórico permanece no contexto em que foi criado, inclusive quando duas conversas usam a mesma pasta de trabalho.
+O usuário seleciona um Projeto ou **Sem projeto** ao criar a conversa. Essa escolha é permanente e independe de renomeações e mudanças de diretório. O histórico pertence à conversa e acompanha seu vínculo com o Projeto.
 
 ### 6.1. Conversas sem Projeto
 
@@ -149,7 +149,7 @@ A seleção de Projeto não deve ser obrigatória.
 
 ### 6.2. Novas conversas e ramificações
 
-Para trabalhar em outro Projeto, o usuário inicia uma conversa independente no contexto escolhido. Uma ramificação preserva o Projeto e o diretório da conversa de origem.
+Para trabalhar em outro Projeto, o usuário inicia uma conversa independente no contexto escolhido. Uma ramificação preserva o vínculo da conversa de origem e usa o diretório efetivo atual desse Projeto.
 
 ### 6.3. Efeito de alterações no Projeto sobre conversas existentes
 
@@ -160,7 +160,7 @@ Há duas estratégias possíveis:
 
 Recomendação preliminar: adotar herança dinâmica para as propriedades não sobrescritas, mantendo overrides explícitos em nível de conversa. Mudanças em instruções do Projeto também passariam a valer nas próximas interações, e a revisão aplicada seria registrada para rastreabilidade.
 
-O diretório de trabalho registrado na criação acompanha a conversa vinculada. Alterações na pasta padrão do Projeto se aplicam a novas conversas.
+Ao editar a pasta, considera-se que o mesmo Projeto mudou de local. O novo diretório vale para os próximos trabalhos admitidos em todas as conversas vinculadas, inclusive as existentes. O usuário é responsável pela coerência entre o conteúdo da nova pasta e o histórico acumulado. O Gateway valida o acesso à pasta e atualiza o contexto da execução. Trabalhos já admitidos usam o diretório resolvido para aquela execução.
 
 ## 7. Overrides em nível de conversa
 
@@ -281,7 +281,7 @@ A tabela reúne as decisões de escopo e as recomendações de configuração pa
 | Valores não definidos | Herdar dinamicamente do nível superior. |
 | Conversas existentes | Receber alterações nas propriedades herdadas do Projeto. |
 | Conversas sem Projeto | Manter o comportamento vigente de padrões de execução registrados na criação e usar a pasta padrão da instância. |
-| Diretório de trabalho do Projeto | Pasta padrão da instância ou pasta local própria validada com as permissões do daemon e do sandbox. Registrar o caminho efetivo na criação de cada conversa vinculada. |
+| Diretório de trabalho do Projeto | Pasta padrão da instância ou pasta local própria validada com as permissões do daemon e do sandbox. Cada nova execução em uma conversa vinculada usa o diretório efetivo vigente do Projeto. |
 | Overrides por conversa | Permitir sobrescritas individuais. |
 | Instruções da conversa | Complementar, nunca substituir, instruções superiores. |
 | Vínculo da conversa | Permanente desde a criação, inclusive para **Sem projeto**. |
@@ -293,7 +293,7 @@ A tabela reúne as decisões de escopo e as recomendações de configuração pa
 
 ## 13. Questões técnicas a investigar
 
-Antes de liberar a execução com pasta própria, validar em Windows e Linux a retomada e a ramificação no diretório registrado, a descoberta de instruções e perfis locais e a leitura e a escrita sob a conta do daemon e o sandbox ativo. Confirmar também metas nativas e recuperação de trabalhos após reinício. O plano detalhado define os casos de aceite e as dependências por fluxo.
+Antes de liberar a execução com pasta própria, validar em Windows e Linux a retomada e a ramificação após a mudança de diretório do mesmo Projeto, a descoberta de instruções e perfis locais e a leitura e a escrita sob a conta do daemon e o sandbox ativo. Confirmar também metas nativas e recuperação de trabalhos após reinício. O plano detalhado define os casos de aceite e as dependências por fluxo.
 
 ## 14. Etapas sugeridas
 
@@ -312,3 +312,4 @@ Antes de liberar a execução com pasta própria, validar em Windows e Linux a r
 | 2026-12-06 | Inclusão de recomendações preliminares, decisões a confirmar, questões técnicas e etapas sugeridas. |
 | 2026-12-06 | Revisão da navegação, das seções por Projeto, do diretório de trabalho efetivo e dos impactos de execução. |
 | 2026-12-06 | Definição do vínculo permanente, dos diretórios locais com validação de sandbox e da primeira entrega na Web UI com contrato de criação no Gateway. |
+| 2026-12-06 | Diretório de trabalho definido no Projeto e aplicado a todas as conversas vinculadas nas próximas admissões de trabalho. |
