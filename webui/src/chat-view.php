@@ -105,25 +105,21 @@ $renderRenameDialog = static function (): void { ?>
     </dialog>
 <?php };
 
-$renderCatalogueTools = static function (bool $live = false) use ($chatIcon, $icon, $escape, $sectionUrl): void { ?>
+$renderCatalogueTools = static function (bool $live = false) use ($chatIcon): void { ?>
     <div class="chat-catalogue-tools">
         <label class="chat-search">
             <?= $chatIcon('search') ?>
             <input type="search" data-chat-search aria-label="Buscar conversas" placeholder="Buscar conversas" autocomplete="off">
         </label>
         <?php if ($live) : ?>
-            <div class="chat-project-controls">
-                <label class="form-field">
-                    <select data-chat-project-filter aria-label="Filtrar por projeto">
-                        <option value="all">Todas as conversas</option>
-                        <option value="pinned">Fixadas</option>
-                        <option value="none">Sem projeto</option>
-                        <option value="archived-projects">Projetos arquivados</option>
-                    </select>
-                </label>
-                <a class="primary-button secondary-button catalog-icon-button" href="<?= $escape($sectionUrl('projetos')) ?>"
-                   aria-label="Gerenciar projetos" title="Gerenciar projetos"><?= $icon('projects') ?></a>
-            </div>
+            <label class="form-field chat-project-filter">
+                <select data-chat-project-filter aria-label="Filtrar por projeto">
+                    <option value="all">Todas as conversas</option>
+                    <option value="pinned">Fixadas</option>
+                    <option value="none">Sem projeto</option>
+                    <option value="archived-projects">Projetos arquivados</option>
+                </select>
+            </label>
         <?php endif; ?>
         <button class="chat-catalogue-switch" type="button" data-chat-show-archived><?= $chatIcon('archive') ?><span>Conversas arquivadas</span></button>
         <button class="chat-catalogue-switch" type="button" data-chat-show-active hidden><?= $chatIcon('back') ?><span>Voltar às conversas</span></button>
@@ -244,10 +240,6 @@ if ($chatLive ?? false) :
                 </div>
             </div>
             <form class="chat-composer" data-chat-composer aria-label="Compor mensagem">
-                <label class="form-field chat-draft-project" data-chat-project-picker hidden>
-                    <span><?= $icon('projects') ?>Projeto</span>
-                    <select data-chat-draft-project><option value="">Sem projeto</option></select>
-                </label>
                 <div class="chat-skill-suggestions chat-composer-popup" data-chat-skill-panel hidden>
                     <p class="chat-feedback" data-chat-skill-feedback role="status"></p>
                     <div id="chat-skill-suggestions" data-chat-skill-options role="listbox" aria-label="Sugestões de skills"></div>
@@ -263,6 +255,9 @@ if ($chatLive ?? false) :
                           aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
+                        <button class="chat-icon-button" type="button" data-chat-project-open data-chat-project-selected=""
+                                popovertarget="chat-project-panel" aria-label="Projeto da conversa" title="Projeto da conversa"
+                                aria-controls="chat-project-panel" aria-haspopup="dialog" aria-expanded="false" hidden><?= $icon('projects') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-goal-open aria-label="Meta da conversa" title="Meta da conversa"
                                 aria-controls="chat-goal-panel" aria-haspopup="dialog" aria-expanded="false" disabled><?= $chatIcon('goal') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-model-open aria-label="Modelo" title="Modelo"
@@ -277,6 +272,11 @@ if ($chatLive ?? false) :
                     </div>
                 </div>
             </form>
+            <section id="chat-project-panel" class="chat-project-panel chat-composer-popup" data-chat-project-panel
+                     popover="auto" role="dialog" aria-labelledby="chat-project-title">
+                <h2 id="chat-project-title">Projeto da conversa</h2>
+                <div class="chat-project-options" data-chat-project-options></div>
+            </section>
             <section id="chat-goal-panel" class="chat-goal-panel chat-composer-popup" data-chat-goal-panel
                      popover="manual" role="dialog" aria-labelledby="chat-goal-title" hidden>
                 <header>

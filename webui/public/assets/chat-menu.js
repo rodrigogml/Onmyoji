@@ -1,5 +1,24 @@
 import { notifyChat } from './chat-notifications.js';
 
+export function positionChatPopover(popup, anchor, maxWidth) {
+    const rect = anchor.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const leftEdge = viewport?.offsetLeft ?? 0;
+    const rightEdge = leftEdge + (viewport?.width ?? document.documentElement.clientWidth);
+    const topEdge = viewport?.offsetTop ?? 0;
+    const bottomEdge = topEdge + (viewport?.height ?? document.documentElement.clientHeight);
+    const gutter = 8;
+    const above = rect.top - topEdge;
+    const below = bottomEdge - rect.bottom;
+    const placeAbove = above >= below;
+    const width = Math.max(0, Math.min(maxWidth, rightEdge - leftEdge - 2 * gutter));
+    const left = Math.max(leftEdge + gutter, Math.min(rect.left, rightEdge - width - gutter));
+    popup.style.width = width + 'px';
+    popup.style.left = left + 'px';
+    popup.style.maxHeight = Math.max(0, (placeAbove ? above : below) - gutter * 2) + 'px';
+    popup.style.top = (placeAbove ? Math.max(topEdge + gutter, rect.top - gutter - popup.offsetHeight) : rect.bottom + gutter) + 'px';
+}
+
 function bindMenuKeyboard(menu, close) {
     const items = () => [...menu.querySelectorAll('[role^="menuitem"]:not(:disabled):not([hidden])')];
     menu.addEventListener('keydown', (event) => {

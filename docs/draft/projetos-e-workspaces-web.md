@@ -24,10 +24,10 @@
 
 ### Conversas
 
-**Conversas** segue como entrada principal e abre o catálogo. Ao lado de **Nova conversa**, oferecer **Gerenciar projetos**, que abre a página **Projetos**. O menu principal do portal também oferece **Projetos** junto de **Conversas**. O painel **Configurações → Codex CLI** continua sendo o lugar para os padrões da instância, inclusive a pasta padrão e as permissões globais.
+**Conversas** abre o catálogo e **Projetos**, no menu principal, abre o cadastro. O painel **Configurações → Codex CLI** reúne os padrões da instância, inclusive a pasta padrão e as permissões globais.
 
 ```text
-Conversas                         Nova conversa   Gerenciar projetos
+Conversas                         Nova conversa
 Buscar conversas                  Todas   Fixadas   Projeto ▾   Arquivadas
 
 ▾ Onmyōji · 2                     Nova conversa neste projeto
@@ -43,7 +43,7 @@ Buscar conversas                  Todas   Fixadas   Projeto ▾   Arquivadas
 | Cabeçalho do catálogo | Busca de título e conteúdo, filtros **Todas**, **Fixadas** e por projeto ou **Sem projeto**, e acesso a **Conversas arquivadas**. A busca atua no escopo escolhido e cobre todas as páginas. |
 | Seções por projeto | Cada projeto ativo com conversas tem uma seção recolhível com nome, contagem no escopo atual e ação **Nova conversa neste projeto**. Mostrar as fixadas primeiro dentro da seção e ordenar as demais por atividade recente. Ordenar as seções pela atividade mais recente, com desempate estável. **Sem projeto** tem seção própria. Cada conversa aparece uma vez. |
 | Carregamento | Obter do servidor os resumos e contagens das seções independentemente da página de conversas. Usar prévias limitadas e **Ver todas** para abrir o catálogo do projeto com paginação própria. A busca global mantém paginação de resultados e agrupa os cartões da página carregada. Um projeto vazio pode abrir pelo seletor ou pelo gerenciador. |
-| Compositor novo | **Nova conversa** abre o compositor com **Sem projeto** ou com o projeto selecionado no filtro. A ação da seção já seleciona seu projeto. Exibir o seletor antes do primeiro envio e mostrar a pasta efetiva. Criar o registro no primeiro envio de texto, anexo ou voz, ou ao iniciar uma meta. Manter rascunhos distintos por projeto e conta, incluindo o rascunho existente em **Sem projeto**. |
+| Compositor novo | **Nova conversa** abre o compositor com **Sem projeto** ou com o projeto selecionado no filtro. A ação da seção já seleciona seu projeto. O compasso abre o popover de seleção na barra de ações, antes da meta, e ganha fundo destacado quando o projeto está selecionado. Criar o registro no primeiro envio de texto, anexo ou voz, ou ao iniciar uma meta. Manter rascunhos distintos por projeto e conta, incluindo o rascunho existente em **Sem projeto**. |
 | Conversa aberta | Mostrar o projeto no cabeçalho e o diretório efetivo para o próximo envio. Atualizar quando a configuração do projeto mudar, indicando em separado a pasta de um turno em andamento se for diferente. Em **Modelo, raciocínio e velocidade**, mostrar a origem por campo e a ação **Voltar a herdar**. |
 | Mobile e teclado | Usar o mesmo catálogo agrupado na vista móvel, com ações visíveis sem passar o mouse. Cabeçalhos expansíveis têm foco, estado acessível e ação própria. A busca revela seções com resultados. Ao voltar da conversa ou depois de atualizar o catálogo, restaurar seção, foco e posição de rolagem. |
 

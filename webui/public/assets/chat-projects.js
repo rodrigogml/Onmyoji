@@ -1,9 +1,11 @@
+import { positionChatPopover } from './chat-menu.js';
 import { paintProjectIcon } from './project-icons.js';
 
 export function bindChatProjects(chat, { request, changeFilter, selectDraft, openDraft, placeChildren }) {
     const filter = chat.querySelector('[data-chat-project-filter]');
-    const picker = chat.querySelector('[data-chat-project-picker]');
-    const selector = chat.querySelector('[data-chat-draft-project]');
+    const button = chat.querySelector('[data-chat-project-open]');
+    const popup = chat.querySelector('[data-chat-project-panel]');
+    const options = chat.querySelector('[data-chat-project-options]');
     const context = chat.querySelector('[data-chat-project-context]');
     const contextIcon = context.querySelector('[data-chat-project-context-icon]');
     const contextName = context.querySelector('[data-chat-project-context-name]');
@@ -28,11 +30,42 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     const defaultProject = () => activeProject(filter.value);
     const recordId = (thread) => thread.record.project_id || '';
 
-    function setChoices(options, node) {
-        const selected = node.value;
-        const fixed = node.dataset.chatProjectFilter !== undefined ? Array.from(node.options).slice(0, 4) : [new Option('Sem projeto', '')];
-        node.replaceChildren(...fixed, ...options.map(({ id, name }) => new Option(name, id)));
-        if (Array.from(node.options).some(({ value }) => value === selected)) node.value = selected;
+    function choices() {
+        return [
+            { text: 'Sem projeto', value: '' },
+            ...[...projects.values()].filter(project => !project.archived)
+                .map(({ id, name, icon }) => ({ text: name, value: id, icon })),
+        ];
+    }
+
+    function close() {
+        if (popup.matches(':popover-open')) popup.hidePopover();
+    }
+
+    function position() {
+        if (popup.matches(':popover-open')) positionChatPopover(popup, button, 296);
+    }
+
+    function renderOptions() {
+        const focused = options.contains(document.activeElement) ? document.activeElement.dataset.chatProjectOption : undefined;
+        const items = choices().map(({ text, value, icon }) => {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.dataset.chatProjectOption = value;
+            option.setAttribute('aria-pressed', String(value === button.dataset.chatProjectSelected));
+            const emblem = document.createElement('span');
+            if (value) paintProjectIcon(emblem, icon);
+            const label = document.createElement('span');
+            label.textContent = text;
+            option.append(emblem, label);
+            return option;
+        });
+        options.replaceChildren(...items);
+        position();
+        if (focused !== undefined) {
+            const replacement = items.find(item => item.dataset.chatProjectOption === focused) ?? items[0];
+            replacement.focus();
+        }
     }
 
     async function load() {
@@ -43,8 +76,11 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
                 projects.clear();
                 for (const project of result.projects) projects.set(project.id, project);
                 defaultWorkspace = result.default_workspace;
-                setChoices(result.projects, filter);
-                setChoices(result.projects.filter((project) => !project.archived), selector);
+                const selected = filter.value;
+                const fixed = Array.from(filter.options).slice(0, 4);
+                filter.replaceChildren(...fixed, ...result.projects.map(({ id, name }) => new Option(name, id)));
+                if (Array.from(filter.options).some(({ value }) => value === selected)) filter.value = selected;
+                if (popup.matches(':popover-open')) renderOptions();
                 expires = Date.now() + 3000;
             }).catch(() => {
                 if (pending === loading) expires = Date.now() + 3000;
@@ -125,13 +161,42 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     }
 
     filter.addEventListener('change', changeFilter);
-    selector.addEventListener('change', () => selectDraft(selector.value));
+    popup.addEventListener('beforetoggle', ({ newState }) => {
+        if (newState === 'open') renderOptions();
+    });
+    popup.addEventListener('toggle', ({ newState }) => {
+        const open = newState === 'open';
+        button.setAttribute('aria-expanded', String(open));
+        if (open) {
+            position();
+            const selected = options.querySelector('[aria-pressed="true"]') ?? options.firstElementChild;
+            selected.focus();
+        }
+    });
+    popup.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        button.focus({ preventScroll: true });
+    });
+    options.addEventListener('click', (event) => {
+        const choice = event.target.closest('[data-chat-project-option]');
+        if (!choice || button.disabled) return;
+        close();
+        const id = choice.dataset.chatProjectOption;
+        if (id !== button.dataset.chatProjectSelected) selectDraft(id);
+        if (!button.hidden) button.focus({ preventScroll: true });
+    });
+    window.addEventListener('resize', position);
+    window.visualViewport?.addEventListener('resize', position);
+    window.visualViewport?.addEventListener('scroll', position);
     document.addEventListener('portal:projects-changed', () => {
         expires = 0;
         pending = undefined;
     });
     return {
-        filter, selector, chooseFilter, load, render, defaultProject, activeProject,
+        filter, choices, close, chooseFilter, load, render, defaultProject, activeProject,
         revision: (id) => lookup(id)?.revision ?? 0,
         defaults(thread) {
             const project = lookup(recordId(thread));
@@ -140,10 +205,14 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             return { values };
         },
         sync(thread, existing, disabled) {
-            selector.value = recordId(thread);
-            selector.disabled = disabled;
-            picker.hidden = existing || !projects.size;
-            const project = lookup(recordId(thread));
+            if (existing || disabled) close();
+            const id = recordId(thread);
+            const project = lookup(id);
+            button.hidden = existing;
+            button.disabled = disabled;
+            button.dataset.chatProjectSelected = id;
+            button.title = project ? `Projeto da conversa · ${project.name}` : 'Projeto da conversa';
+            button.setAttribute('aria-label', button.title);
             const path = project ? (project.workspace ?? defaultWorkspace) || '' : '';
             const name = project?.name || '';
             context.hidden = !project;

@@ -1,3 +1,5 @@
+import { positionChatPopover } from './chat-menu.js';
+
 const statuses = Object.freeze({
     active: 'Ativa', paused: 'Pausada', blocked: 'Bloqueada', complete: 'Concluída',
     usageLimited: 'Limite de uso atingido', budgetLimited: 'Orçamento atingido',
@@ -80,23 +82,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
     }
 
     function position() {
-        if (!panel) return;
-        const rect = button.getBoundingClientRect();
-        const viewport = window.visualViewport;
-        const leftEdge = viewport?.offsetLeft ?? 0;
-        const rightEdge = leftEdge + (viewport?.width ?? document.documentElement.clientWidth);
-        const topEdge = viewport?.offsetTop ?? 0;
-        const bottomEdge = topEdge + (viewport?.height ?? document.documentElement.clientHeight);
-        const gutter = 8;
-        const above = rect.top - topEdge;
-        const below = bottomEdge - rect.bottom;
-        const placeAbove = above >= below;
-        const width = Math.max(0, Math.min(432, rightEdge - leftEdge - 2 * gutter));
-        const left = Math.max(leftEdge + gutter, Math.min(rect.left, rightEdge - width - gutter));
-        popup.style.width = width + 'px';
-        popup.style.left = left + 'px';
-        popup.style.maxHeight = Math.max(0, (placeAbove ? above : below) - gutter * 2) + 'px';
-        popup.style.top = (placeAbove ? Math.max(topEdge + gutter, rect.top - gutter - popup.offsetHeight) : rect.bottom + gutter) + 'px';
+        if (panel) positionChatPopover(popup, button, 432);
     }
 
     function close(restore = false) {

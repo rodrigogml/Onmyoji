@@ -530,7 +530,10 @@ export function initializeChat(chat) {
         fileClose.title = closeLabel;
         attachments.showDirectory(visible && view === 'files' ? filesThread : undefined);
         telemetry.renderDetails({ view, visible, active, messageId: telemetrySelection?.messageId, showTabs: Boolean(active && !filesFromList) });
-        if (regions.get('messages').inert) attachments.recorder.leave();
+        if (regions.get('messages').inert) {
+            projects.close();
+            attachments.recorder.leave();
+        }
     }
 
     function showPanel(panel, focus = true) {
@@ -2160,7 +2163,7 @@ export function initializeChat(chat) {
         draftReady: attachments.restoreDraft,
         async projectChoices() {
             await projects.load();
-            return { options: [...projects.selector.options], selected: projects.defaultProject() };
+            return { options: projects.choices(), selected: projects.defaultProject() };
         },
         showList() {
             changeCatalogue(false, false);
@@ -2271,6 +2274,7 @@ export function initializeChat(chat) {
         if (!chat.isConnected || !chat.getClientRects().length) {
             telemetry.dismissDiff(false);
             goals.close();
+            projects.close();
             skills.hide();
             extensionsExpiry = 0;
             return;

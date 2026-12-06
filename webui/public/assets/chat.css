@@ -646,7 +646,7 @@
     max-height: calc(100dvh - 1rem);
 }
 
-:is(.chat-conversation-actions, .chat-queue-actions) button {
+:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button {
     display: flex;
     align-items: center;
     gap: 0.6rem;
@@ -666,14 +666,14 @@
     opacity: 0.55;
 }
 
-:is(.chat-conversation-actions, .chat-queue-actions) button:not(:disabled):hover,
-:is(.chat-conversation-actions, .chat-queue-actions) button:focus-visible {
+:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button:not(:disabled):hover,
+:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button:focus-visible {
     background: var(--surface-hover);
     color: var(--gold);
     outline-offset: -2px;
 }
 
-:is(.chat-conversation-actions, .chat-queue-actions) svg {
+:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) svg {
     width: 1rem;
     height: 1rem;
 }
@@ -742,8 +742,8 @@
     height: 1.125rem;
 }
 
-/* A meta ativa colore o fundo; aria-expanded continua indicando o painel aberto pela borda e pelo ícone. */
-.chat-icon-button[data-chat-goal-active='true'] {
+/* O fundo destaca o estado, e aria-expanded indica a abertura do painel. */
+.chat-icon-button:is([data-chat-goal-active='true'], [data-chat-project-selected]:not([data-chat-project-selected=''])) {
     background: color-mix(in srgb, var(--gold) 28%, var(--surface));
 }
 
@@ -1578,7 +1578,7 @@ a.chat-file-card {
     margin: 0;
 }
 
-.chat-goal-panel {
+:is(.chat-goal-panel, .chat-project-panel) {
     position: fixed;
     inset: auto;
     box-sizing: border-box;

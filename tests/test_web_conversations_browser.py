@@ -811,6 +811,14 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                     field.value = ${JSON.stringify(value)};
                     field.dispatchEvent(new Event('change', {bubbles: true}));
                 })()`);
+                const projectButton = '[data-chat-project-open]';
+                const projectPopup = "document.querySelector('[data-chat-project-panel]').matches(':popover-open')";
+                const chooseProject = async (project) => {
+                    await click(projectButton);
+                    await waitFor(projectPopup, 'O botão de projeto não abriu o popover.');
+                    await evaluate(`[...document.querySelectorAll('[data-chat-project-option]')].find(option => option.dataset.chatProjectOption === ${JSON.stringify(project)}).click()`);
+                    await waitFor(`!(${projectPopup})`, 'Escolher um projeto deve fechar o popover.');
+                };
                 await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
                 await command('Page.navigate', {url: base + '/?section=projetos'});
                 await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Gerenciador não carregou.');
@@ -866,40 +874,72 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor(`!(${projectGroup}).open`, 'O cabeçalho deve recolher sua seção.');
                 await evaluate(`${projectGroup}.querySelector('summary').click()`);
                 await evaluate(`${projectGroup}.querySelector('[data-chat-project-start]').click()`);
-                const selected = `document.querySelector('[data-chat-draft-project]')?.value === ${JSON.stringify(projectId)}`;
+                const selected = `document.querySelector('[data-chat-project-open]')?.dataset.chatProjectSelected === ${JSON.stringify(projectId)}`;
                 await waitFor(selected, 'A ação da seção não selecionou o projeto.');
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly", 'Rascunho do projeto não abriu.');
+                if (!await evaluate(`(() => {
+                    const trigger = document.querySelector('[data-chat-project-open]');
+                    const goal = document.querySelector('[data-chat-goal-open]');
+                    const prior = goal.dataset.chatGoalActive;
+                    goal.dataset.chatGoalActive = 'true';
+                    const same = getComputedStyle(goal).backgroundColor === getComputedStyle(trigger).backgroundColor;
+                    if (prior === undefined) delete goal.dataset.chatGoalActive;
+                    else goal.dataset.chatGoalActive = prior;
+                    return trigger.parentElement.firstElementChild === trigger && trigger.nextElementSibling === goal && same
+                        && !document.querySelector('[data-chat-draft-project]');
+                })()`)) throw Error('O projeto deve ocupar a primeira posição e usar o mesmo fundo da meta ativa.');
                 await input('[data-chat-input]', 'Rascunho Pesquisa');
-                await select('[data-chat-draft-project]', '');
+                await chooseProject('');
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly && !document.querySelector('[data-chat-input]').value", 'Rascunho vazou para Sem projeto.');
-                await select('[data-chat-draft-project]', projectId);
+                if (!await evaluate("document.querySelector('[data-chat-project-open]').dataset.chatProjectSelected === ''")) throw Error('Sem projeto deve limpar o destaque.');
+                await chooseProject(projectId);
                 await waitFor(`${selected} && document.querySelector('[data-chat-input]').value === 'Rascunho Pesquisa'`, 'Rascunho do projeto não voltou.');
-                await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 740, deviceScaleFactor: 1, mobile: false});
+                await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+                await evaluate("document.querySelector('[data-chat-project-open]').focus()");
+                await click(projectButton);
+                await waitFor(`${projectPopup} && document.activeElement.matches('[data-chat-project-option][aria-pressed="true"]')`, 'O popover deve focar o projeto selecionado.');
+                if (!await evaluate(`(() => {
+                    const popup = document.querySelector('[data-chat-project-panel]').getBoundingClientRect();
+                    const project = document.querySelector('[data-chat-project-open]').getBoundingClientRect();
+                    const goal = document.querySelector('[data-chat-goal-open]').getBoundingClientRect();
+                    return popup.left >= 0 && popup.right <= innerWidth && popup.bottom <= project.top
+                        && project.right <= goal.left && document.documentElement.scrollWidth <= innerWidth;
+                })()`)) throw Error('O popover e a barra do compositor devem caber em 320 px.');
+                for (const type of ['keyDown', 'keyUp']) await command('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape'});
+                await waitFor(`!(${projectPopup}) && document.activeElement.matches('[data-chat-project-open]')`, 'Escape deve fechar o popover e devolver o foco ao botão.');
                 await click('[data-chat-send]');
                 await waitFor("document.querySelector('[data-chat-has-conversation]') && document.querySelector('[data-chat-project-context]').textContent.includes('Pesquisa') && document.querySelector('[data-chat-title]').textContent === 'Rascunho Pesquisa'", 'O celular não abriu a conversa vinculada.');
                 await click('[data-chat-show=threads]');
                 await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'threads'", 'Voltar no celular não abriu a lista.');
                 if (!await evaluate(`(() => {
                     const list = document.querySelector('[data-chat-live-catalogue]');
-                    const controls = document.querySelector('.chat-project-controls');
+                    const filter = document.querySelector('[data-chat-project-filter]');
                     const pane = list.closest('.chat-threads');
-                    return controls.parentElement.matches('.chat-catalogue-tools') && list.scrollHeight > list.clientHeight
+                    return Boolean(filter.closest('.chat-catalogue-tools')) && !pane.querySelector('a[href="?section=projetos"]')
+                        && list.scrollHeight > list.clientHeight
                         && list.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1;
                 })()`)) throw Error('Os filtros devem preservar a região rolável de conversas.');
                 await select('[data-chat-project-filter]', projectId);
                 await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Rascunho Pesquisa') && !document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Filtro do projeto mostrou conversas de outro escopo.');
-                await click('.chat-project-controls a[href="?section=projetos"]');
-                await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Atalho Gerenciar projetos não abriu.');
-                await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+                await click('.section-link[href="?section=projetos"]');
+                await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Projetos não abriu pelo menu principal.');
                 await waitFor("getComputedStyle(document.querySelector('[data-projects-list] tbody tr')).display === 'grid' && document.documentElement.scrollWidth <= 320", 'O catálogo deve reorganizar as ações em uma tela de 320 px.');
                 await click('[data-projects-edit]');
                 if (!await evaluate(`(() => {
                     const dialog = document.querySelector('[data-projects-dialog]');
                     const body = dialog.querySelector('.portal-dialog-body');
                     const footer = dialog.querySelector('.form-footer').getBoundingClientRect();
+                    const grid = dialog.querySelector('[data-projects-icon-options]');
+                    const bounds = grid.getBoundingClientRect();
+                    const rows = new Set([...grid.children].map(option => option.getBoundingClientRect().top)
+                        .filter(top => top < bounds.bottom));
                     return body.scrollHeight > body.clientHeight && footer.top >= body.getBoundingClientRect().bottom - 1
-                        && footer.bottom <= dialog.getBoundingClientRect().bottom;
-                })()`)) throw Error('O formulário deve rolar mantendo o rodapé do diálogo visível.');
+                        && footer.bottom <= dialog.getBoundingClientRect().bottom
+                        && bounds.right <= body.getBoundingClientRect().right && grid.scrollWidth === grid.clientWidth
+                        && grid.scrollHeight > grid.clientHeight && rows.size === 3;
+                })()`)) throw Error('Em 320 px a grade deve rolar após três linhas sem alargar o diálogo.');
+                await evaluate("document.querySelector('[name=icon][value=\"18\"]').focus()");
+                await waitFor("document.querySelector('[data-projects-icon-options]').scrollTop > 0", 'O último ícone deve ser alcançável pelo teclado.');
                 await click('[name=icon][value="12"]');
                 await click('[data-projects-form] [type=submit]');
                 await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"12\"]')", 'O ícone atualizado não apareceu no cadastro.');
