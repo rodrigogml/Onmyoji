@@ -128,7 +128,36 @@ CHECK = r"""
 """
 
 
-def test_web_shows_composition_during_active_turn_and_after_reload(tmp_path, monkeypatch):
+COPY_CHECK = r"""
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(
+        `document.querySelector('.chat-message-assistant:has(.chat-table-scroll) [data-chat-message-action="copy"]')
+            && document.querySelector('.chat-message-user [data-chat-message-action="copy"]')`,
+        'Os bot?es de c?pia n?o apareceram na conversa.'
+    );
+    const copied = await evaluate(`(async () => {
+        const writes = [];
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true, value: {writeText: async text => writes.push(text)},
+        });
+        try {
+            document.querySelector('.chat-message-assistant:has(.chat-table-scroll) [data-chat-message-action="copy"] svg').dispatchEvent(
+                new MouseEvent('click', {bubbles: true})
+            );
+            document.querySelector('.chat-message-user [data-chat-message-action="copy"]').click();
+            return writes;
+        } finally {
+            delete navigator.clipboard;
+        }
+    })()`);
+    if (copied.length !== 2 || !copied[0].includes('Relatório parcial') || copied[1] !== 'Envie os resultados') {
+        throw new Error(`A cópia deve usar o texto da resposta e o da mensagem do usuário. ${JSON.stringify(copied)}`);
+    }
+"""
+
+
+@pytest.mark.parametrize("scenario", [CHECK, COPY_CHECK], ids=["composition", "message-copy"])
+def test_web_shows_composition_during_active_turn_and_after_reload(tmp_path, monkeypatch, scenario):
     from PIL import Image
 
     php = shutil.which("php")
@@ -179,4 +208,4 @@ def test_web_shows_composition_during_active_turn_and_after_reload(tmp_path, mon
         call("send", request_id="figurinha", blocks=[{"type": "sticker", "sticker_id": "ok"}])
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
-            run_browser_check(tmp_path, url, cookies, CHECK)
+            run_browser_check(tmp_path, url, cookies, scenario)

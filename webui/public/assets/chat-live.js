@@ -2033,10 +2033,10 @@ export function initializeChat(chat) {
     }, { passive: true });
     window.addEventListener('pagehide', saveAnchor);
     history.addEventListener('click', (event) => {
-        const copy = event.target.closest('[data-chat-user-message-actions] [data-chat-message-action="copy"]');
+        const copy = event.target.closest('[data-chat-message-action="copy"]');
         if (copy) {
             const message = active?.messages.get(copy.closest('[data-chat-message]')?.dataset.chatMessage);
-            if (message?.role === 'user' && message.text?.trim()) void copyMessageText(copy, message.text);
+            if (message?.text?.trim()) void copyMessageText(copy, message.text);
             return;
         }
         const fork = event.target.closest('[data-chat-message-action="fork"]');
