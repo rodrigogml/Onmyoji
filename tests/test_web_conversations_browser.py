@@ -835,9 +835,25 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await click('[data-projects-create]');
                 await waitFor("document.querySelector('[data-projects-dialog][data-portal-dialog]').open && document.activeElement.name === 'name'", 'O formulário deve abrir no diálogo padrão com foco no nome.');
                 await input('[data-projects-form] [name=name]', 'Administração');
-                if (!await evaluate("document.querySelectorAll('[data-projects-icon-options] input[type=radio]').length === 18")) throw Error('A coleção deve oferecer 18 ícones.');
-                await click('[name=icon][value="18"]');
+                if (!await evaluate(`(() => {
+                    const collection = [...document.querySelectorAll('[data-projects-icon-options] svg')].map(icon => icon.innerHTML);
+                    const system = [...document.querySelectorAll('svg:not([data-project-icon])')].map(icon => icon.innerHTML);
+                    return new Set(collection).size === 28 && collection.every(glyph => !system.includes(glyph));
+                })()`)) throw Error('A coleção deve oferecer 28 símbolos distintos dos controles do portal.');
+                await click('[name=icon][value="28"]');
                 await select('[name=workspace_mode]', 'custom');
+                const workspaceControlsFit = (stacked) => evaluate(`(() => {
+                    const input = document.querySelector('[name=workspace]').getBoundingClientRect();
+                    const browse = document.querySelector('[data-projects-browse-workspace]');
+                    const icon = browse.getBoundingClientRect();
+                    const verify = document.querySelector('[data-projects-validate]').getBoundingClientRect();
+                    const row = browse.closest('.projects-workspace-actions').getBoundingClientRect();
+                    return browse.textContent.trim() === '' && browse.getAttribute('aria-label') === 'Procurar pasta'
+                        && Boolean(browse.querySelector('svg')) && Math.abs(input.right - icon.left) <= 2
+                        && Math.abs(input.bottom - icon.bottom) <= 1 && Math.abs(verify.right - row.right) <= 1
+                        && (${stacked} ? verify.top > icon.bottom : Math.abs(verify.bottom - icon.bottom) <= 1);
+                })()`);
+                if (!await workspaceControlsFit(false)) throw Error('A navegação deve ficar acoplada ao campo em desktop.');
                 await click('[data-projects-browse-workspace]');
                 await waitFor("document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[data-projects-browser-list] button')", 'O seletor deve listar as raízes do servidor.');
                 await click('[data-projects-workspace-dialog] [value=cancel]');
@@ -850,7 +866,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await click('[data-projects-browser-confirm]');
                 await waitFor(`!document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[name=workspace]').value === ${JSON.stringify(selectedWorkspace)}`, 'O caminho escolhido não foi preenchido.');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="18"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
+                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="28"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
                 await click('[data-projects-delete]:not([hidden])');
                 await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
                 await click('[data-projects-delete-dialog] [value=cancel]');
@@ -886,12 +902,14 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                     if (prior === undefined) delete goal.dataset.chatGoalActive;
                     else goal.dataset.chatGoalActive = prior;
                     return trigger.parentElement.firstElementChild === trigger && trigger.nextElementSibling === goal && same
+                        && trigger.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon="6"]')
+                        && trigger.querySelector('[data-chat-project-button-default][hidden]')
                         && !document.querySelector('[data-chat-draft-project]');
                 })()`)) throw Error('O projeto deve ocupar a primeira posição e usar o mesmo fundo da meta ativa.');
                 await input('[data-chat-input]', 'Rascunho Pesquisa');
                 await chooseProject('');
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly && !document.querySelector('[data-chat-input]').value", 'Rascunho vazou para Sem projeto.');
-                if (!await evaluate("document.querySelector('[data-chat-project-open]').dataset.chatProjectSelected === ''")) throw Error('Sem projeto deve limpar o destaque.');
+                if (!await evaluate("document.querySelector('[data-chat-project-open]').dataset.chatProjectSelected === '' && document.querySelector('[data-chat-project-button-default]:not([hidden]) svg') && document.querySelector('[data-chat-project-button-icon][hidden]')")) throw Error('Sem projeto deve exibir o ícone geral e limpar o destaque.');
                 await chooseProject(projectId);
                 await waitFor(`${selected} && document.querySelector('[data-chat-input]').value === 'Rascunho Pesquisa'`, 'Rascunho do projeto não voltou.');
                 await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
@@ -938,14 +956,17 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                         && bounds.right <= body.getBoundingClientRect().right && grid.scrollWidth === grid.clientWidth
                         && grid.scrollHeight > grid.clientHeight && rows.size === 3;
                 })()`)) throw Error('Em 320 px a grade deve rolar após três linhas sem alargar o diálogo.');
-                await evaluate("document.querySelector('[name=icon][value=\"18\"]').focus()");
+                await select('[name=workspace_mode]', 'custom');
+                if (!await workspaceControlsFit(true)) throw Error('Em 320 px, a verificação deve ficar abaixo do campo e à direita.');
+                await select('[name=workspace_mode]', 'inherit');
+                await evaluate("document.querySelector('[name=icon][value=\"28\"]').focus()");
                 await waitFor("document.querySelector('[data-projects-icon-options]').scrollTop > 0", 'O último ícone deve ser alcançável pelo teclado.');
-                await click('[name=icon][value="12"]');
+                await click('[name=icon][value="28"]');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"12\"]')", 'O ícone atualizado não apareceu no cadastro.');
+                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"28\"]')", 'O ícone atualizado não apareceu no cadastro.');
                 await click(`[data-projects-list] a[href$="project=${projectId}&new=1"]`);
                 await waitFor(`${selected} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && !document.querySelector('[data-chat-has-conversation]')`, 'O atalho não abriu o rascunho de projeto na navegação do portal.');
-                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"12\"]')", 'As conversas existentes não receberam o novo ícone.');
+                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"28\"]') && document.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon=\"28\"]')", 'A lista de conversas e o botão retraído devem exibir o novo ícone.');
             """)
         linked = gateway.store.web_catalog(owner, project=project["id"])["conversations"]
         assert {record["title"] for record in linked} == {"Rascunho Pesquisa", "Revisar fontes"}

@@ -21,7 +21,9 @@ from .config_publication import write_instance_bytes, write_instance_text
 from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
-from .web_conversations.projects import WebProjectRepository, migrate_project_icons, migrate_project_options, migrate_web_projects
+from .web_conversations.projects import (
+    WebProjectRepository, migrate_project_icon_collection, migrate_project_icons, migrate_project_options, migrate_web_projects,
+)
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
@@ -29,7 +31,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -214,6 +216,10 @@ class GatewayStore:
             if version <= 27:
                 migrate_project_icons(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (28,?)", (time.time(),))
+
+            if version <= 28:
+                migrate_project_icon_collection(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (29,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

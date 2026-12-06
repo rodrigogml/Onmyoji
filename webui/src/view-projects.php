@@ -88,16 +88,20 @@ $renderContentPanel(
                                     <option value="custom">Usar diretório próprio</option>
                                 </select>
                             </label>
-                            <div class="projects-workspace-controls" data-projects-custom hidden>
-                                <label class="form-field">
-                                    <span>Pasta local no servidor</span><input type="text" name="workspace" maxlength="4096" spellcheck="false">
-                                </label>
-                                <button type="button" class="primary-button secondary-button" data-projects-browse-workspace
-                                        aria-haspopup="dialog" aria-controls="projects-workspace-dialog">Procurar pasta</button>
+                            <div class="projects-workspace-actions">
+                                <div class="projects-workspace-field" data-projects-custom hidden>
+                                    <label class="form-field" for="projects-workspace-input">Pasta local no servidor</label>
+                                    <div class="form-field projects-workspace-controls">
+                                        <input type="text" id="projects-workspace-input" name="workspace" maxlength="4096" spellcheck="false">
+                                        <button type="button" class="primary-button secondary-button catalog-icon-button" data-projects-browse-workspace
+                                                aria-haspopup="dialog" aria-controls="projects-workspace-dialog"
+                                                aria-label="Procurar pasta" title="Procurar pasta"><?= $icon('folder-search') ?></button>
+                                    </div>
+                                </div>
+                                <button type="button" class="primary-button secondary-button" data-projects-validate data-portal-busy-button="keep-label">
+                                    <span data-portal-busy-label aria-hidden="true"></span>Verificar diretório
+                                </button>
                             </div>
-                            <button type="button" class="primary-button secondary-button" data-projects-validate data-portal-busy-button="keep-label">
-                                <span data-portal-busy-label aria-hidden="true"></span>Verificar diretório
-                            </button>
                             <p class="projects-status" data-projects-workspace-feedback role="status"></p>
                             <p class="projects-status" data-projects-workspace-change hidden>A pasta atualizada valerá para os próximos trabalhos das conversas existentes.</p>
                         </fieldset>

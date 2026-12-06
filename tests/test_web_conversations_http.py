@@ -148,10 +148,10 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
         assert request(browser, url, path, {"revision": 1, "instructions": "Registre as fontes."}, method="PATCH", csrf=csrf)[0] == 200
         send = {"client_message_id": str(uuid4()), "text": "Pedido anterior"}
         assert request(browser, url, f"{path}/messages", send, csrf=csrf)[0] == 202
-        assert request(browser, url, endpoint, {"revision": 1, "icon": 19}, method="PATCH", csrf=csrf)[0] == 400
-        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new), "icon": 18}, method="PATCH", csrf=csrf)
-        assert status == 200 and response["project"]["revision"] == 2 and response["project"]["icon"] == 18
-        assert request(browser, url, endpoint)[1]["project"]["icon"] == 18
+        assert request(browser, url, endpoint, {"revision": 1, "icon": 29}, method="PATCH", csrf=csrf)[0] == 400
+        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new), "icon": 28}, method="PATCH", csrf=csrf)
+        assert status == 200 and response["project"]["revision"] == 2 and response["project"]["icon"] == 28
+        assert request(browser, url, endpoint)[1]["project"]["icon"] == 28
         status, response = request(browser, url, endpoint, {"revision": 1, "name": "Aba antiga"}, method="PATCH", csrf=csrf)
         assert status == 409 and response["project"]["workspace"] == str(new.resolve())
         for identifier in (first, second):

@@ -78,6 +78,7 @@ $icon = static function (string $name): string {
         'arrow-up' => '<path d="M12 20V4m-6 6 6-6 6 6"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
         'folder' => '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
+        'folder-search' => '<path d="M12 18.5H5.5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v2"/><circle cx="16.5" cy="15" r="3.5"/><path d="m19 17.5 2.5 2.5"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
         'copy' => '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
         'user' => '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1.5a7 7 0 0 1 14 0V20"/>',

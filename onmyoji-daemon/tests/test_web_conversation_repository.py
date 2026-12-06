@@ -22,6 +22,7 @@ from onmyoji_daemon.web_conversations import repository
 from onmyoji_daemon.web_conversations import attachments as attachment_storage
 from onmyoji_daemon.web_conversations import titles
 from onmyoji_daemon.web_conversations.project_browser import browse_project_workspaces
+from onmyoji_daemon.web_conversations.projects import migrate_project_icons
 from onmyoji_daemon.web_conversations.repository import (
     DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
 )
@@ -569,16 +570,24 @@ def test_v25_migration_preserves_an_existing_conversation_and_its_queue(store):
     assert store.db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_v28_migration_assigns_default_icon_and_preserves_project_binding(store):
+@pytest.mark.parametrize("previous_version", [27, 28])
+def test_project_icon_collection_migration_preserves_project_binding(store, previous_version):
     project = store.projects.create(OWNER, "Projeto anterior", icon=15)
     conversation = store.web_create(OWNER, "Histórico anterior", project_id=project["id"])
     with store.db:
         store.db.execute("ALTER TABLE web_projects DROP COLUMN icon")
-        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=28")
+        if previous_version == 28:
+            migrate_project_icons(store.db)
+            store.db.execute("UPDATE web_projects SET icon=? WHERE id=?", (project["icon"], project["id"]))
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>?", (previous_version,))
 
     restored = GatewayStore(store.db, store.lock)
-    assert restored.projects.get(OWNER, project["id"]) == {**project, "icon": 1}
+    assert restored.projects.get(OWNER, project["id"]) == {**project, "icon": 1 if previous_version == 27 else 15}
     assert restored.web_history(OWNER, conversation["id"])["conversation"]["project_id"] == project["id"]
+    assert restored.projects.update(OWNER, project["id"], revision=project["revision"], changes={"icon": 28})["icon"] == 28
+    assert restored.db.execute("PRAGMA foreign_key_check").fetchall() == []
+    with pytest.raises(sqlite3.IntegrityError), restored.db:
+        restored.db.execute("UPDATE web_projects SET icon=29 WHERE id=?", (project["id"],))
 
 
 def test_project_workspace_browser_paginates_readable_subdirectories(tmp_path):

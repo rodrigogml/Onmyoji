@@ -4,6 +4,8 @@ import { paintProjectIcon } from './project-icons.js';
 export function bindChatProjects(chat, { request, changeFilter, selectDraft, openDraft, placeChildren }) {
     const filter = chat.querySelector('[data-chat-project-filter]');
     const button = chat.querySelector('[data-chat-project-open]');
+    const buttonDefault = button.querySelector('[data-chat-project-button-default]');
+    const buttonIcon = button.querySelector('[data-chat-project-button-icon]');
     const popup = chat.querySelector('[data-chat-project-panel]');
     const options = chat.querySelector('[data-chat-project-options]');
     const context = chat.querySelector('[data-chat-project-context]');
@@ -211,6 +213,9 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             button.hidden = existing;
             button.disabled = disabled;
             button.dataset.chatProjectSelected = id;
+            buttonDefault.hidden = Boolean(id);
+            buttonIcon.hidden = !id;
+            if (id) paintProjectIcon(buttonIcon, project?.icon);
             button.title = project ? `Projeto da conversa · ${project.name}` : 'Projeto da conversa';
             button.setAttribute('aria-label', button.title);
             const path = project ? (project.workspace ?? defaultWorkspace) || '' : '';

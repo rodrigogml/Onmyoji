@@ -257,7 +257,10 @@ if ($chatLive ?? false) :
                     <div class="chat-compose-tools">
                         <button class="chat-icon-button" type="button" data-chat-project-open data-chat-project-selected=""
                                 popovertarget="chat-project-panel" aria-label="Projeto da conversa" title="Projeto da conversa"
-                                aria-controls="chat-project-panel" aria-haspopup="dialog" aria-expanded="false" hidden><?= $icon('projects') ?></button>
+                                aria-controls="chat-project-panel" aria-haspopup="dialog" aria-expanded="false" hidden>
+                            <span data-chat-project-button-default><?= $icon('projects') ?></span>
+                            <span data-chat-project-button-icon hidden></span>
+                        </button>
                         <button class="chat-icon-button" type="button" data-chat-goal-open aria-label="Meta da conversa" title="Meta da conversa"
                                 aria-controls="chat-goal-panel" aria-haspopup="dialog" aria-expanded="false" disabled><?= $chatIcon('goal') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-model-open aria-label="Modelo" title="Modelo"

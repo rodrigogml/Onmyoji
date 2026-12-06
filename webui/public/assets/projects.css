@@ -87,12 +87,43 @@
     outline-offset: 2px;
 }
 
-.projects-workspace-controls {
+.projects-workspace-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
     gap: 0.65rem;
     inline-size: 100%;
+}
+
+.projects-workspace-actions > [data-projects-validate] {
+    grid-column: 2;
+    justify-self: end;
+}
+
+.projects-workspace-field {
+    display: grid;
+    gap: 0.35rem;
+    min-inline-size: 0;
+}
+
+.projects-workspace-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0;
+}
+
+.projects-workspace-controls > input[type="text"] {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.projects-workspace-controls > button {
+    margin-inline-start: -1px;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+}
+
+.projects-workspace-controls > :focus-visible {
+    z-index: 1;
 }
 
 .projects-browser-body {
@@ -182,12 +213,12 @@
 }
 
 @media (max-width: 460px) {
-    .projects-workspace-controls {
+    .projects-workspace-actions {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .projects-workspace-controls > button {
-        justify-self: start;
+    .projects-workspace-actions > [data-projects-validate] {
+        grid-column: 1;
     }
 }
 
@@ -412,6 +443,11 @@
 .chat-project-panel > h2 {
     margin: 0 0 0.45rem;
     font-size: 1rem;
+}
+
+[data-chat-project-open] > span {
+    display: grid;
+    place-items: center;
 }
 
 .chat-project-options {
