@@ -33,6 +33,47 @@ def test_migrate_moves_legacy_operational_state_without_leaving_legacy_files(tmp
     assert migrate(tmp_path) == []
 
 
+@pytest.mark.parametrize("service", ["mini-apps", "callbacks"])
+def test_v7_migrates_existing_listener_tls_without_reissuing_material(tmp_path: Path, service: str):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 6}', encoding="utf-8")
+    legacy = tmp_path / "configs" / "daemon" / "services" / service / "tls"
+    legacy.mkdir(parents=True)
+    names = ("ca.pem", "ca-key.pem", "gateway.pem", "gateway-key.pem")
+    for name in names:
+        (legacy / name).write_bytes(f"fixture {name}".encode())
+
+    with pytest.raises(StateLayoutError, match="material TLS legado foi preservado"):
+        state_layout.listener_tls_path(tmp_path, service)
+
+    assert migrate(tmp_path) == [str(legacy.relative_to(tmp_path))]
+    current = state_layout.listener_tls_path(tmp_path, service)
+    assert current == tmp_path / "state" / "daemon" / "services" / service / "tls"
+    assert not legacy.exists()
+    assert all((current / name).read_bytes() == f"fixture {name}".encode() for name in names)
+    assert migrate(tmp_path) == []
+
+
+def test_v7_preserves_both_tls_directories_when_destination_exists(tmp_path: Path):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 6}', encoding="utf-8")
+    relative = Path("daemon/services/mini-apps/tls/ca.pem")
+    legacy = tmp_path / "configs" / relative
+    current = tmp_path / "state" / relative
+    for path, content in ((legacy, b"CA original"), (current, b"outra CA")):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(content)
+
+    with pytest.raises(StateLayoutError, match="preservou os dois caminhos"):
+        migrate(tmp_path)
+
+    assert legacy.read_bytes() == b"CA original"
+    assert current.read_bytes() == b"outra CA"
+    assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 6
+
+
 def test_migrate_refuses_active_supervisor_and_conflicting_destination(tmp_path: Path):
     lock = tmp_path / "configs/daemon/runtime/supervisor.lock"
     lock.parent.mkdir(parents=True)

@@ -2,6 +2,8 @@
 
 Callbacks recebe os retornos de autorização e exibe o resultado no navegador. Os adaptadores MCP mantêm a identidade do provedor, a troca do código, as credenciais e o armazenamento de tokens. O agente apresenta a URL de consentimento no canal atual e acompanha a sessão no daemon.
 
+O material TLS local do listener fica em `state/daemon/services/callbacks/tls/`. O layout de estado v7 move as chaves e os certificados existentes sem trocar a CA. Depois da migração, o lançador HTTPS da Web UI precisa ser reiniciado para ler o novo caminho.
+
 ## Endereços e requisitos
 
 Em **Daemon > Callbacks**, habilite o serviço e consulte o endereço HTTPS da Web UI. O lançador HTTPS encaminha as rotas abaixo, além de `/oauth/result/<sessionId>`, ao serviço local. Quando existir uma publicação única da Web UI no catálogo Cloudflare, o serviço sugere esse hostname. Sem essa publicação, usa o endereço HTTPS que o lançador registrou na rede local. O navegador que abre o consentimento precisa alcançar o endereço, e o provedor pode exigir DNS público ou um domínio verificável.

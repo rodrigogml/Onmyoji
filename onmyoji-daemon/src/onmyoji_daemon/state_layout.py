@@ -16,8 +16,9 @@ from pathlib import Path
 from .codex_storage import move_codex_storage
 
 
-LAYOUT_VERSION = 6
+LAYOUT_VERSION = 7
 SETUP_VERSION = "2026.12.06.1"
+LISTENER_TLS_SERVICES = ("mini-apps", "callbacks")
 
 
 class StateLayoutError(RuntimeError):
@@ -51,8 +52,24 @@ def legacy_codex_bin_path(root: Path) -> Path:
     return root.resolve() / "configs" / "codex-cli"
 
 
+def service_tls_path(root: Path, service: str) -> Path:
+    """Localiza o material TLS privado de um serviço identificado pelo daemon."""
+    return state_path(root, "daemon", "services", service, "tls")
+
+
 def gateway_tls_path(root: Path) -> Path:
-    return state_path(root, "daemon", "services", "gateway", "tls")
+    return service_tls_path(root, "gateway")
+
+
+def _legacy_service_tls_path(root: Path, service: str) -> Path:
+    return root.resolve() / "configs" / "daemon" / "services" / service / "tls"
+
+
+def listener_tls_path(root: Path, service: str) -> Path:
+    """Exige a migração do material legado antes que o listener possa emitir uma CA."""
+    if os.path.lexists(_legacy_service_tls_path(root, service)):
+        raise StateLayoutError(f"Conclua a migração do estado antes de iniciar {service}. O material TLS legado foi preservado.")
+    return service_tls_path(root, service)
 
 
 def daemon_runtime_path(root: Path) -> Path:
@@ -206,7 +223,7 @@ def migrate(root: Path) -> list[str]:
     if _move_private_directory(legacy_cloudflared, cloudflared_bin_path(root), "cloudflared"):
         moved.append(str(legacy_cloudflared.relative_to(root)))
     if version < 4:
-        legacy_tls = root / "configs" / "daemon" / "services" / "gateway" / "tls"
+        legacy_tls = _legacy_service_tls_path(root, "gateway")
         try:
             if _move_private_directory(legacy_tls, gateway_tls_path(root), "material TLS do Gateway"):
                 moved.append(str(legacy_tls.relative_to(root)))
@@ -227,6 +244,11 @@ def migrate(root: Path) -> list[str]:
                     moved.append(str(legacy_reviews.relative_to(root)))
         except SkillEditorError as error:
             raise StateLayoutError(str(error)) from error
+    if version < 7:
+        for service in LISTENER_TLS_SERVICES:
+            legacy_tls = _legacy_service_tls_path(root, service)
+            if _move_private_directory(legacy_tls, service_tls_path(root, service), f"material TLS de {service}", atomic=True):
+                moved.append(str(legacy_tls.relative_to(root)))
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

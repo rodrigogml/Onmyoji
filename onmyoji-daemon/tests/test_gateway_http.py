@@ -14,7 +14,7 @@ from yarl import URL
 
 from onmyoji_daemon.gateway.component import proxy as proxy_module
 from onmyoji_daemon.gateway.component.proxy import forwarded_headers, route_prefix
-from onmyoji_daemon.gateway.component.tls import server_context
+from onmyoji_daemon.gateway.component.tls import ensure_material, server_context
 from onmyoji_daemon.gateway.exception import GatewayError
 from onmyoji_daemon.gateway import service as gateway_service
 from onmyoji_daemon.gateway.service import PublicGateway
@@ -459,6 +459,18 @@ def test_https_publication_requires_valid_explicit_ca_before_changing_routes(gat
         assert failure.value.code == "invalid_ca"
         assert gateway.registry.inspect("a")["target"] == "http://localhost:8100"
         assert [item["path_prefix"] for item in gateway.registry.list()] == ["a"]
+
+
+def test_gateway_only_accepts_state_ca_for_its_own_listener(gateway, tmp_path):
+    callback_ca, _, _ = ensure_material(tmp_path / "state/daemon/services/callbacks/tls")
+    endpoint = {"target": "https://localhost:8101", "ready": True, "ca_file": str(callback_ca)}
+
+    with pytest.raises(GatewayError) as failure:
+        publish(gateway, endpoint, prefixes=("a",), owner="mini-apps")
+    assert failure.value.code == "invalid_ca"
+
+    publish(gateway, endpoint, prefixes=("oauth",), owner="callbacks")
+    assert gateway.registry.inspect("oauth")["ca_file"] == str(callback_ca)
 
 
 def test_gateway_uses_explicit_ca_for_case_insensitive_https_scheme(gateway):

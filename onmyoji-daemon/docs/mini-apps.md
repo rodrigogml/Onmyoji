@@ -12,17 +12,25 @@ por referência recebe `root_path`, `entrypoint` e políticas de publicação.
 | Conteúdo | Localização |
 | --- | --- |
 | Código e assets publicados | Um subdiretório do workspace configurado do Shikigami (`codex.project_directory`) |
-| Registro de aplicações, sessões, TLS e eventos | `configs/daemon/services/mini-apps/` |
-| Registro compartilhado de listeners e TLS do proxy público | `configs/daemon/services/gateway/` |
+| Registro de aplicações, sessões e eventos | `configs/daemon/services/mini-apps/` |
+| Material TLS do listener de Mini Apps | `state/daemon/services/mini-apps/tls/` |
+| Registro compartilhado de listeners | `configs/daemon/services/gateway/` |
+| Material TLS do proxy público | `state/daemon/services/gateway/tls/` |
 | Configuração do Cloudflare Tunnel | `configs/daemon/services/cloudflare-tunnel/tunnel.toml` |
 | Executáveis gerenciados do Cloudflare Tunnel | `state/daemon/services/cloudflare-tunnel/bin/versions/` |
 | Perfis de vault | `configs/mcp/credentials.toml` |
 
 O Gateway rejeita uma raiz fora do workspace, inclusive caminhos que escapem
-por link simbólico. Ele também rejeita qualquer diretório de estado fora de
-`configs/`. Em cada início, publicação, recarga e atendimento público, a raiz
+por link simbólico. O registro de aplicações fica sob `configs/`. Em cada
+início, publicação, recarga e atendimento público, a raiz
 registrada é conferida novamente contra o workspace vigente. Uma publicação que
 deixe de ser válida é marcada com erro e não é servida.
+
+A atualização para o layout de estado v7 move os certificados e chaves existentes
+de Mini Apps e Callbacks com o daemon parado, preservando a confiança já configurada.
+O atualizador exclui as pastas TLS operacionais da preservação de alterações locais,
+inclusive enquanto o `.gitignore` da instância está guardado no stash. Após a migração,
+reinicie o lançador HTTPS da Web UI para que ele passe a ler as CAs em `state/`.
 
 Alterações no diretório publicado são consumidas diretamente pelo Gateway; não
 há sincronização de arquivos. Para mover uma Mini App, atualize sua publicação

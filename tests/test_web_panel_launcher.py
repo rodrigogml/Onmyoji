@@ -239,7 +239,7 @@ def test_tls_panel_serves_only_registered_oauth_paths_without_portal_credentials
     certificate, key = tls_certificate(panel_root)
     panel_context = start._tls_context(certificate, key)
     client_context = ssl.create_default_context(cafile=str(certificate))
-    callback_directory = panel_root / "configs/daemon/services/callbacks/tls"
+    callback_directory = panel_root / "state/daemon/services/callbacks/tls"
     callback_directory.mkdir(parents=True)
     callback_certificate, callback_key = tls_certificate(callback_directory)
     shutil.copyfile(callback_certificate, callback_directory / "ca.pem")

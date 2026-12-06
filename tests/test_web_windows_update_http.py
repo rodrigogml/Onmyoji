@@ -382,6 +382,8 @@ def test_windows_update_allows_only_the_deletions_caused_by_moving_tracked_runti
     moves = {
         "archived_sessions/rollout.jsonl": "state/sessions/codex/archived_sessions/rollout.jsonl",
         "configs/daemon/services/gateway/tls/ca-key.pem": "state/daemon/services/gateway/tls/ca-key.pem",
+        "configs/daemon/services/mini-apps/tls/ca-key.pem": "state/daemon/services/mini-apps/tls/ca-key.pem",
+        "configs/daemon/services/callbacks/tls/gateway-key.pem": "state/daemon/services/callbacks/tls/gateway-key.pem",
         "state_5.sqlite": "state/sessions/codex/state_5.sqlite",
     }
     for old in moves:
@@ -1057,6 +1059,7 @@ def test_web_update_preserves_settings_without_capturing_legacy_sessions_and_key
     git(root, "commit", "-qam", "Configurações da instância passíveis de versionamento")
     runtime_files = [
         "archived_sessions/rollout.jsonl", "configs/daemon/services/gateway/tls/ca-key.pem",
+        "configs/daemon/services/mini-apps/tls/ca-key.pem", "configs/daemon/services/callbacks/tls/gateway-key.pem",
         "state_5.sqlite", "logs_1.sqlite-wal", "installation_id", "models_cache.json", "version.json",
         "rules/default.rules", "packages/cache.json", ".sandbox_migration", "session_index.jsonl.lock",
     ]

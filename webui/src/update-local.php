@@ -13,9 +13,13 @@ const WEBUI_UPDATE_LEGACY_CODEX = [
     'auth.json', 'config.toml', 'history.jsonl', 'history.jsonl.lock', 'installation_id', 'models_cache.json',
     'session_index.jsonl', 'session_index.jsonl.lock', 'version.json',
 ];
-const WEBUI_UPDATE_LEGACY_GATEWAY_TLS = 'configs/daemon/services/gateway/tls';
+const WEBUI_UPDATE_TLS_MOVES = [
+    'configs/daemon/services/gateway/tls' => 'state/daemon/services/gateway/tls',
+    'configs/daemon/services/mini-apps/tls' => 'state/daemon/services/mini-apps/tls',
+    'configs/daemon/services/callbacks/tls' => 'state/daemon/services/callbacks/tls',
+];
 const WEBUI_UPDATE_LEGACY_RUNTIME = [
-    ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets', WEBUI_UPDATE_LEGACY_GATEWAY_TLS,
+    ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets',
     'configs/codex-cli', 'configs/web-runtime', 'configs/shikigami/linux-execution.json',
     'configs/web-ui/admin-auth.json', 'configs/web-ui/tls',
 ];
@@ -31,10 +35,10 @@ final class UpdateLocalRestoreConflict extends RuntimeException
 {
 }
 
-/** Exclui artefatos do Codex em instâncias cujo .gitignore ainda permite esses caminhos. */
+/** Exclui estado operacional, inclusive quando o stash retira a regra local do .gitignore. */
 function updateLocalRuntimeExclusions(string $root, array $location = []): array
 {
-    $runtime = WEBUI_UPDATE_LEGACY_RUNTIME;
+    $runtime = [...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_TLS_MOVES), ...array_values(WEBUI_UPDATE_TLS_MOVES)];
     $directory = $location[1] ?? $root;
     $entries = @scandir($directory, SCANDIR_SORT_NONE);
     if ($entries === false) {
@@ -116,9 +120,11 @@ function updateLocalMigratedDestination(string $source): ?string
         || preg_match('~\A(?:state|logs|goals|memories|queue|thread_history)_\d+\.sqlite(?:-shm|-wal|-journal)?\z~', $top)) {
         return 'state/sessions/codex/' . $source;
     }
-    $tls = WEBUI_UPDATE_LEGACY_GATEWAY_TLS . '/';
-    if (str_starts_with(strtolower($source), $tls)) {
-        return 'state/daemon/services/gateway/tls/' . substr($source, strlen($tls));
+    $lower = strtolower($source);
+    foreach (WEBUI_UPDATE_TLS_MOVES as $legacy => $destination) {
+        if (str_starts_with($lower, $legacy . '/')) {
+            return $destination . substr($source, strlen($legacy));
+        }
     }
     return null;
 }
@@ -846,7 +852,7 @@ function keepLocalUpdateBackup(string $root, string $revision): string
 function updateLocalPrivatePath(string $path): bool
 {
     $path = strtolower($path);
-    foreach (WEBUI_UPDATE_LEGACY_RUNTIME as $runtime) {
+    foreach ([...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_TLS_MOVES)] as $runtime) {
         if ($path === $runtime || str_starts_with($path, $runtime . '/')) {
             return true;
         }

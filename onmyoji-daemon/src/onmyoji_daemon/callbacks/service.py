@@ -13,6 +13,7 @@ from aiohttp import web
 
 from ..gateway.component.tls import ensure_material, server_context
 from ..mcp.oauth_broker import BTG_INTEGRATION, OAUTH_ADAPTERS, OAUTH_CALLBACKS, McpOAuthBroker, OAuthError, oauth_callback_urls
+from ..state_layout import listener_tls_path
 
 
 class CallbacksService:
@@ -23,6 +24,7 @@ class CallbacksService:
         self.data_dir = data_dir.resolve()
         if not self.data_dir.is_relative_to(self.root / "configs"):
             raise ValueError("O estado de Callbacks deve permanecer em configs/.")
+        self.tls_dir = listener_tls_path(self.root, "callbacks")
         self.http_port = http_port
         self.http_ready = False
         self.http_loop: asyncio.AbstractEventLoop | None = None
@@ -68,7 +70,7 @@ class CallbacksService:
         if action == "publication.describe":
             return {"schema_version": 1, "listeners": [{
                 "path_prefix": "oauth", "target": f"https://127.0.0.1:{self.http_port}",
-                "ca_file": str(self.data_dir / "tls" / "ca.pem"), "ready": self.http_ready,
+                "ca_file": str(self.tls_dir / "ca.pem"), "ready": self.http_ready,
             }]}
         if action == "publication.update":
             with self.lock:
@@ -157,7 +159,7 @@ class CallbacksService:
         for callback_path in OAUTH_CALLBACKS:
             app.router.add_route("GET", callback_path, self.mcp_oauth_callback)
         app.router.add_route("GET", "/oauth/result/{session_id}", self.mcp_oauth_result)
-        tls_dir = self.data_dir / "tls"
+        tls_dir = self.tls_dir
         ensure_material(tls_dir)
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=3)
         await runner.setup()

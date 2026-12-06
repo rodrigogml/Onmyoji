@@ -15,6 +15,7 @@ from ..gateway.repository import validate_prefix, validate_target
 from ..cloudflare_tunnel.configuration import TunnelConfiguration, TunnelDefinition
 from ..cloudflare_tunnel.exception import TunnelError
 from ..cloudflare_tunnel.installer import runtime_cloudflared_path
+from ..state_layout import service_tls_path
 
 
 class PublicationCoordinator:
@@ -101,7 +102,7 @@ class PublicationCoordinator:
             result = {"path_prefix": prefix, "target": target_url, "ready": item["ready"]}
             if target.scheme == "https":
                 ca_file = Path(str(item.get("ca_file") or "")).resolve()
-                expected_tls_root = self.root / "configs" / "daemon" / "services" / owner / "tls"
+                expected_tls_root = service_tls_path(self.root, owner)
                 tls_root = expected_tls_root.resolve()
                 if tls_root != expected_tls_root or not ca_file.is_relative_to(tls_root) or ca_file.name != "ca.pem" or not ca_file.is_file():
                     raise RpcError("CA do listener não pertence ao serviço.", "invalid_publication")

@@ -32,7 +32,7 @@ def test_internal_publication_writes_cannot_be_forwarded_by_administrative_rpc(t
 def test_declarations_cannot_publish_another_port_prefix_or_ca(tmp_path):
     supervisor = Supervisor(tmp_path)
     coordinator = supervisor.publications
-    ca = tmp_path / "configs/daemon/services/mini-apps/tls/ca.pem"
+    ca = tmp_path / "state/daemon/services/mini-apps/tls/ca.pem"
     ca.parent.mkdir(parents=True)
     ca.write_text("public-certificate", encoding="utf-8")
     listener = {"path_prefix": "a", "target": "https://127.0.0.1:39391", "ca_file": str(ca), "ready": True}
@@ -82,7 +82,7 @@ def test_old_generation_description_is_never_applied(tmp_path, monkeypatch):
     running(supervisor.services["gateway"])
     mini = supervisor.services["mini-apps"]
     running(mini)
-    ca = tmp_path / "configs/daemon/services/mini-apps/tls/ca.pem"
+    ca = tmp_path / "state/daemon/services/mini-apps/tls/ca.pem"
     ca.parent.mkdir(parents=True)
     ca.touch()
     methods = []

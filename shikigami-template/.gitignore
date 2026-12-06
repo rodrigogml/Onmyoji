@@ -106,6 +106,7 @@
 /configs/shikigami/linux-execution.json
 /configs/daemon/services/gateway/tls/
 /configs/daemon/services/mini-apps/tls/
+/configs/daemon/services/callbacks/tls/
 /configs/daemon/services/mini-apps/*.sqlite3
 /configs/daemon/services/mini-apps/*.sqlite3-*
 /configs/mcp/secrets/

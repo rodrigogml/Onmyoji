@@ -12,6 +12,7 @@ import tempfile
 
 from .codex_storage import NATIVE_PATHS
 from .config_publication import publish_file
+from .state_layout import LISTENER_TLS_SERVICES
 
 
 BEGIN = b"# BEGIN ONMYOJI MANAGED GITIGNORE"
@@ -27,6 +28,7 @@ _NATIVE_DIRECTORIES = (
 _OPERATIONAL_DIRECTORIES = (
     *_NATIVE_DIRECTORIES, "state", "tmp", "venv", "configs/codex-cli",
     "configs/web-runtime", "configs/daemon/services/gateway/tls", "configs/mcp/secrets",
+    *(f"configs/daemon/services/{service}/tls" for service in LISTENER_TLS_SERVICES),
     "configs/web-ui/tls",
 )
 _OPERATIONAL_FILES = (

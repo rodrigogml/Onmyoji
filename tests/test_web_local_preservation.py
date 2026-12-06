@@ -163,6 +163,34 @@ def test_new_changes_can_be_preserved_without_discarding_an_existing_stash(repos
     assert git(repository, "show", "refs/stash^3:second.txt") == "segundo conjunto"
 
 
+def test_stashing_the_gitignore_keeps_legacy_listener_tls_out_of_local_recovery(repository):
+    ignore = repository / ".gitignore"
+    original = "/tmp/\n/state/\n"
+    ignore.write_text(original, encoding="utf-8")
+    git(repository, "add", ".gitignore")
+    git(repository, "commit", "-m", "Exclusões de uma instalação anterior")
+    tls_roots = [f"configs/daemon/services/{service}/tls" for service in ("mini-apps", "callbacks")]
+    keys = [f"{directory}/ca-key.pem" for directory in tls_roots]
+    for key in keys:
+        path = repository / key
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fixture de chave local")
+    updated = original + "".join(f"/{directory}/\n" for directory in tls_roots)
+    ignore.write_text(updated, encoding="utf-8")
+    (repository / "draft.txt").write_text("configuração local", encoding="utf-8")
+
+    outcome = backend(repository, SNAPSHOT + 'echo json_encode(preserveLocalUpdate($root, $revision, "stash"));')
+
+    assert outcome["status"] == "stashed"
+    assert ignore.read_text(encoding="utf-8") == original
+    assert not git(repository, "ls-tree", "-r", "refs/stash^3", "--", *keys)
+    assert backend(repository, 'echo json_encode(updatePreparedLocalStash($root, updateReadLocalJournal($root)));')["phase"] == "prepared"
+    restored = backend(repository, 'echo json_encode(updateFinishLocalPreservation($root, "Atualizado."));')
+    assert "Alterações locais restauradas." in restored
+    assert ignore.read_text(encoding="utf-8") == updated
+    assert all((repository / key).read_bytes() == b"fixture de chave local" for key in keys)
+
+
 def test_preservation_rejects_changed_snapshot_and_pending_merge(repository):
     ignore_local_state(repository)
     before = git(repository, "rev-parse", "HEAD")

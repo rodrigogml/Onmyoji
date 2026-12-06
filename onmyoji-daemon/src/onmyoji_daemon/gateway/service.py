@@ -23,7 +23,7 @@ from .exception import GatewayError
 from .repository import ListenerRegistry
 from ..cloudflare_tunnel.management.health import check_http
 from ..config_publication import write_instance_text
-from ..state_layout import gateway_tls_path
+from ..state_layout import LISTENER_TLS_SERVICES, gateway_tls_path, service_tls_path
 
 
 _LOG = logging.getLogger(__name__)
@@ -172,17 +172,22 @@ class PublicGateway:
         while not stopped.wait(15):
             self._probe_publication()
 
-    def _validate_ca_files(self, listeners: Any) -> None:
+    def _validate_ca_files(self, owner: Any, listeners: Any) -> None:
         if not isinstance(listeners, list):
             return
+        state_ca = service_tls_path(self.root, owner) / "ca.pem" if owner in LISTENER_TLS_SERVICES else None
         for item in listeners:
             ca = item.get("ca_file") if isinstance(item, dict) else None
             target = item.get("target") if isinstance(item, dict) else None
             if isinstance(target, str) and target.partition(":")[0].lower() == "https" and ca is None:
                 raise GatewayError("invalid_ca", "Destinos HTTPS exigem uma CA explícita.")
             if ca is not None:
-                if not isinstance(ca, str) or not Path(ca).is_absolute() or not Path(ca).resolve().is_relative_to(self.root / "configs") or not Path(ca).is_file():
-                    raise GatewayError("invalid_ca", "A CA do destino deve ser um arquivo local de configs/.")
+                path = Path(ca) if isinstance(ca, str) else None
+                if path is None or not path.is_absolute() or not path.is_file():
+                    raise GatewayError("invalid_ca", "A CA do destino deve ser um arquivo local da instância.")
+                resolved = path.resolve()
+                if not resolved.is_relative_to(self.root / "configs") and not (path == state_ca == resolved):
+                    raise GatewayError("invalid_ca", "A CA do destino deve estar em configs/ ou na pasta TLS do próprio serviço.")
                 try:
                     ssl.create_default_context(cafile=ca)
                 except (OSError, ValueError):
@@ -214,8 +219,9 @@ class PublicGateway:
         if action == "publication.context":
             return self.context(params)
         if action == "publication.sync":
-            self._validate_ca_files(params.get("listeners"))
-            return {"listeners": self.registry.sync(params.get("owner"), params.get("generation"), params.get("listeners"), params.get("available", True))}
+            owner, listeners = params.get("owner"), params.get("listeners")
+            self._validate_ca_files(owner, listeners)
+            return {"listeners": self.registry.sync(owner, params.get("generation"), listeners, params.get("available", True))}
         if action == "publication.unavailable":
             return {"listeners": self.registry.unavailable(params.get("owner"), params.get("generation"))}
         if action == "listeners.list":

@@ -34,6 +34,7 @@ if DAEMON_SOURCE not in sys.path:
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
 from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
+from onmyoji_daemon.state_layout import service_tls_path
 
 
 BACKEND_HOST = "127.0.0.1"
@@ -95,13 +96,13 @@ def _gateway_file_limit() -> int:
 
 
 def _callbacks_connection() -> http.client.HTTPSConnection:
-    ca_file = ROOT / "configs" / "daemon" / "services" / "callbacks" / "tls" / "ca.pem"
+    ca_file = service_tls_path(ROOT, "callbacks") / "ca.pem"
     context = ssl.create_default_context(cafile=ca_file)
     return http.client.HTTPSConnection(BACKEND_HOST, CALLBACKS_HTTPS_PORT, context=context, timeout=200)
 
 
 def _miniapps_connection() -> http.client.HTTPSConnection:
-    ca_file = ROOT / "configs" / "daemon" / "services" / "mini-apps" / "tls" / "ca.pem"
+    ca_file = service_tls_path(ROOT, "mini-apps") / "ca.pem"
     context = ssl.create_default_context(cafile=ca_file)
     return http.client.HTTPSConnection(BACKEND_HOST, SERVICES["mini-apps"].publication_port, context=context, timeout=35)
 

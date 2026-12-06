@@ -31,6 +31,7 @@ from aiohttp import web
 from .rpc import RpcServer
 from .gateway.component.tls import ensure_material, install_trust, server_context
 from .miniapp_catalog.service import MiniAppCatalog
+from .state_layout import listener_tls_path
 
 
 STATES = {"CREATED", "PUBLISHED_UNCLAIMED", "ACTIVE", "UNPUBLISHED", "EXPIRED", "ERROR", "DELETED"}
@@ -133,6 +134,7 @@ def _json(value: Any) -> str: return json.dumps(value, ensure_ascii=False, separ
 class MiniAppsGateway:
     def __init__(self, root: Path, data_dir: Path, token: str, http_port: int):
         self.root, self.data_dir, self.token, self.http_port = root.resolve(), data_dir.resolve(), token, http_port
+        self.tls_dir = listener_tls_path(self.root, "mini-apps")
         state_root = self.root / "configs"
         try: self.data_dir.relative_to(state_root)
         except ValueError as error: raise ValueError("Estado do Gateway Mini Apps deve permanecer em configs/") from error
@@ -381,7 +383,7 @@ class MiniAppsGateway:
         except ValueError as error:
             checks.append({"id": "workspace", "state": "action", "label": "Workspace do Shikigami", "detail": str(error), "action": "Configure o workspace no menu Codex-CLI."})
             workspace_ready = False
-        tls_dir = self.data_dir / "tls"
+        tls_dir = self.tls_dir
         tls_ready = all((tls_dir / name).is_file() for name in ("ca.pem", "gateway.pem", "gateway-key.pem"))
         checks.append({
             "id": "tls",
@@ -702,7 +704,7 @@ class MiniAppsGateway:
         if action == "file-review.status": return self.file_review_status(params.get("review_id"))
         if action == "file-review.cancel": return self.cancel_file_review(params)
         if action == "publication.describe":
-            return {"schema_version": 1, "listeners": [{"path_prefix": "a", "target": f"https://127.0.0.1:{self.http_port}", "ca_file": str(self.data_dir / "tls" / "ca.pem"), "ready": self.http_ready}]}
+            return {"schema_version": 1, "listeners": [{"path_prefix": "a", "target": f"https://127.0.0.1:{self.http_port}", "ca_file": str(self.tls_dir / "ca.pem"), "ready": self.http_ready}]}
         if action == "publication.update":
             with self.lock:
                 self.publication = {key: params.get(key) for key in ("public_origin", "gateway_ready", "public_ready", "listeners", "tunnel", "checked_at", "confirmed_at", "error_code", "last_error")}
@@ -719,11 +721,13 @@ class MiniAppsGateway:
         if action == "reload": return self.reload(str(params["id"]))
         if action == "delete": return self.delete(str(params["id"]))
         if action == "tls.status":
-            ca, cert, _key = ensure_material(self.data_dir / "tls")
+            ca, cert, _key = ensure_material(self.tls_dir)
             return {"ready": True, "ca_certificate": str(ca), "gateway_certificate": str(cert)}
         if action == "tls.install-trust":
             if not bool(params.get("confirm", False)): raise ValueError("instalação da CA requer confirmação")
-            ca, _cert, _key = ensure_material(self.data_dir / "tls"); install_trust(ca); return {"installed": True}
+            ca, _cert, _key = ensure_material(self.tls_dir)
+            install_trust(ca)
+            return {"installed": True}
         raise ValueError("unknown mini-apps method")
 
     def _admin(self, request: web.Request) -> None:
@@ -772,7 +776,8 @@ class MiniAppsGateway:
         self.catalog.register_routes(app.router)
         app.router.add_route("*", "/a/{app_id}/{tail:.*}", self.public_request)
         app.router.add_route("*", "/a/{app_id}", self.public_request)
-        tls_dir = self.data_dir / "tls"; ensure_material(tls_dir)
+        tls_dir = self.tls_dir
+        ensure_material(tls_dir)
         self.http_runner = web.AppRunner(app, access_log=None)
         await self.http_runner.setup()
         try:
