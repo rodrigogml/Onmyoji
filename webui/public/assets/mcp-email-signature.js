@@ -1,158 +1,172 @@
-const editors = new WeakMap();
-const label = (width, height, bytes) => `${width} × ${height} px · ${bytes.toLocaleString('pt-BR')} bytes`;
+import {insertSignatureImage, serializeSignature} from './mcp-email-signature-editor.js';
 
-function editorFields(container) {
-    const form = container.closest('form');
+const crops = new WeakMap();
+const label = (width, height, bytes) => `${width} × ${height} px · ${bytes.toLocaleString('pt-BR')} bytes`;
+const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
+const fullArea = ({width, height}) => ({x: 0, y: 0, width, height});
+const isFull = ({rect, bitmap}) => rect.x === 0 && rect.y === 0 && rect.width === bitmap.width && rect.height === bitmap.height;
+
+function cropFields(container) {
     return {
-        container, form,
+        container,
         file: container.querySelector('[data-signature-file]'),
         source: container.querySelector('[data-signature-source]'),
-        preview: container.querySelector('[data-signature-preview]'),
+        viewport: container.querySelector('[data-signature-viewport]'),
+        selection: container.querySelector('[data-signature-selection]'),
         status: container.querySelector('[data-signature-status]'),
-        crop: container.querySelector('[data-signature-crop]'),
+        panel: container.querySelector('[data-signature-crop]'),
+        cancel: container.querySelector('[data-signature-clear]'),
         prepare: container.querySelector('[data-signature-prepare]'),
-        upload: form.elements.signature_upload,
+        save: container.closest('dialog').querySelector('button[type="submit"]'),
         edges: [...container.querySelectorAll('[data-signature-edge]')],
         limits: [...container.querySelectorAll('[data-signature-limit]')],
     };
 }
 
-function report(editor, message = '') {
-    editor.status.hidden = !message;
-    editor.status.textContent = message;
+function report(container, message = '', warning = false) {
+    const status = container.querySelector('[data-signature-status]');
+    status.hidden = !message;
+    status.textContent = message;
+    status.toggleAttribute('data-signature-warning', warning);
 }
 
-function invalidate(editor, message = 'Confirme o recorte ou a redução da imagem antes de salvar.') {
-    editor.upload.value = '';
-    editor.preview.hidden = true;
-    editor.file.setCustomValidity(message);
-}
-
-function fullArea(image) {
-    return {x: 0, y: 0, width: image.width, height: image.height};
-}
-
-function selectedArea(editor) {
-    const {rect, bitmap} = editor;
-    return rect.x !== 0 || rect.y !== 0 || rect.width !== bitmap.width || rect.height !== bitmap.height;
-}
-
-function renderCrop(editor) {
-    const {source, bitmap, rect} = editor;
+function renderCrop(crop) {
+    const {source, bitmap, rect, selection} = crop;
     const context = source.getContext('2d');
+    context.clearRect(0, 0, source.width, source.height);
     context.drawImage(bitmap, 0, 0, source.width, source.height);
-    const sx = source.width / bitmap.width;
-    const sy = source.height / bitmap.height;
-    const x = rect.x * sx;
-    const y = rect.y * sy;
-    const width = rect.width * sx;
-    const height = rect.height * sy;
-    context.fillStyle = 'rgba(11, 16, 28, 0.60)';
+    const x = source.width * rect.x / bitmap.width;
+    const y = source.height * rect.y / bitmap.height;
+    const width = source.width * rect.width / bitmap.width;
+    const height = source.height * rect.height / bitmap.height;
+    context.fillStyle = 'rgba(11, 16, 28, 0.58)';
     context.fillRect(0, 0, source.width, y);
     context.fillRect(0, y, x, height);
     context.fillRect(x + width, y, source.width - x - width, height);
     context.fillRect(0, y + height, source.width, source.height - y - height);
-    context.strokeStyle = '#fff';
-    context.strokeRect(x, y, width, height);
-    for (const field of editor.edges) field.value = rect[field.dataset.signatureEdge];
-    editor.prepare.textContent = selectedArea(editor) ? 'Aplicar recorte' : 'Confirmar redução';
+    selection.style.left = `${100 * rect.x / bitmap.width}%`;
+    selection.style.top = `${100 * rect.y / bitmap.height}%`;
+    selection.style.width = `${100 * rect.width / bitmap.width}%`;
+    selection.style.height = `${100 * rect.height / bitmap.height}%`;
+    selection.toggleAttribute('data-signature-full-area', isFull(crop));
+    for (const field of crop.edges) field.value = rect[field.dataset.signatureEdge];
+    crop.prepare.textContent = isFull(crop) ? 'Inserir imagem reduzida' : 'Inserir recorte';
 }
 
-function resetImage(container) {
-    const editor = editors.get(container) ?? editorFields(container);
-    editor.bitmap?.close();
-    editors.delete(container);
-    editor.file.value = '';
-    invalidate(editor, '');
-    editor.crop.hidden = true;
-    report(editor);
+function clearCrop(container) {
+    const crop = crops.get(container) ?? cropFields(container);
+    crop.bitmap?.close();
+    crops.delete(container);
+    crop.file.value = '';
+    crop.panel.hidden = crop.cancel.hidden = true;
+    crop.save.disabled = false;
+    report(container);
 }
 
 async function pickImage(container) {
-    const editor = editorFields(container);
-    const file = editor.file.files[0];
-    editors.get(container)?.bitmap?.close();
-    editors.set(container, editor);
-    editor.crop.hidden = true;
-    if (!file) return resetImage(container);
-    invalidate(editor, 'Aguarde o carregamento da imagem.');
-    report(editor, 'Carregando imagem…');
+    const crop = cropFields(container);
+    const file = crop.file.files[0];
+    if (!file) return;
+    crops.get(container)?.bitmap?.close();
+    crops.set(container, crop);
+    crop.panel.hidden = true;
+    crop.cancel.hidden = false;
+    crop.save.disabled = true;
+    report(container, 'Carregando imagem…');
     try {
         if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
             throw new Error('Escolha um PNG, JPEG ou WebP de até 12 MiB.');
         }
         const bitmap = await createImageBitmap(file);
-        if (editors.get(container) !== editor) return bitmap.close();
-        editor.bitmap = bitmap;
+        if (crops.get(container) !== crop) return bitmap.close();
+        crop.bitmap = bitmap;
         if (bitmap.width * bitmap.height > 20_000_000) throw new Error('Escolha uma imagem de até 20 megapixels.');
-        editor.rect = fullArea(bitmap);
-        editor.type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+        crop.rect = fullArea(bitmap);
+        crop.type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
         const scale = Math.min(1, 640 / bitmap.width, 280 / bitmap.height);
-        editor.source.width = Math.max(1, Math.round(bitmap.width * scale));
-        editor.source.height = Math.max(1, Math.round(bitmap.height * scale));
-        editor.crop.hidden = false;
-        invalidate(editor);
-        renderCrop(editor);
+        crop.source.width = Math.max(1, Math.round(bitmap.width * scale));
+        crop.source.height = Math.max(1, Math.round(bitmap.height * scale));
+        crop.panel.hidden = false;
+        renderCrop(crop);
         const info = label(bitmap.width, bitmap.height, file.size);
         const above = bitmap.width > 600 || bitmap.height > 200 || file.size > 120 * 1024;
-        report(editor, above ? `${info}. Acima da recomendação de 600 × 200 px ou 122.880 bytes. Recorte ou confirme a redução.` : info);
+        report(container, above ? `${info}. Acima da recomendação de 600 × 200 px ou 122.880 bytes.` : info, above);
+        crop.panel.scrollIntoView({block: 'nearest'});
     } catch (error) {
-        if (editors.get(container) !== editor) return;
-        editor.bitmap?.close();
-        editor.bitmap = null;
+        if (crops.get(container) !== crop) return;
+        crop.bitmap?.close();
+        crop.bitmap = null;
         const message = error instanceof DOMException ? 'Não foi possível abrir essa imagem.' : error.message;
-        editor.file.setCustomValidity(message);
-        report(editor, message);
+        report(container, message, true);
     }
 }
 
-function resizePreview(editor, width, height) {
-    const {preview, bitmap, rect} = editor;
-    preview.width = width;
-    preview.height = height;
-    const context = preview.getContext('2d');
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height, 0, 0, width, height);
-}
-
-async function prepareImage(editor) {
-    if (!editor.limits.every(input => input.reportValidity())) return;
-    const [width, height, kib] = editor.limits.map(input => input.valueAsNumber);
-    const {rect, preview, upload, file} = editor;
+async function prepareImage(crop) {
+    const invalid = crop.limits.find(input => !input.checkValidity());
+    if (invalid) {
+        invalid.closest('details').open = true;
+        invalid.reportValidity();
+        return;
+    }
+    const [width, height, kib] = crop.limits.map(input => input.valueAsNumber);
+    const {rect, bitmap, container} = crop;
+    const canvas = document.createElement('canvas');
     let ratio = Math.min(1, width / rect.width, height / rect.height);
-    editor.prepare.disabled = true;
+    crop.prepare.disabled = true;
     try {
         let blob;
         do {
-            resizePreview(editor, Math.max(1, Math.floor(rect.width * ratio)), Math.max(1, Math.floor(rect.height * ratio)));
-            blob = await new Promise(resolve => preview.toBlob(resolve, editor.type, 0.85));
-            if (editors.get(editor.container) !== editor || rect !== editor.rect) return;
+            canvas.width = Math.max(1, Math.floor(rect.width * ratio));
+            canvas.height = Math.max(1, Math.floor(rect.height * ratio));
+            const context = canvas.getContext('2d');
+            context.imageSmoothingQuality = 'high';
+            context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
+            blob = await new Promise(resolve => canvas.toBlob(resolve, crop.type, 0.85));
+            if (crops.get(container) !== crop || rect !== crop.rect) return;
             if (!blob) throw new Error('Não foi possível preparar essa imagem.');
             ratio *= 0.8;
         } while (blob.size > kib * 1024);
         const data = new Uint8Array(await blob.arrayBuffer());
-        if (editors.get(editor.container) !== editor || rect !== editor.rect) return;
+        if (crops.get(container) !== crop || rect !== crop.rect) return;
         let binary = '';
         for (const byte of data) binary += String.fromCharCode(byte);
-        upload.value = btoa(binary);
-        preview.hidden = false;
-        file.setCustomValidity('');
-        if (editor.form.elements.remove_signature_image) editor.form.elements.remove_signature_image.checked = false;
-        report(editor, `Prévia pronta · ${label(preview.width, preview.height, blob.size)}. Salve a assinatura para aplicar.`);
+        clearCrop(container);
+        insertSignatureImage(container, canvas, btoa(binary));
+        report(container, label(canvas.width, canvas.height, blob.size));
     } catch (error) {
-        if (editors.get(editor.container) !== editor) return;
-        invalidate(editor);
-        report(editor, error.message);
+        if (crops.get(container) === crop) report(container, error.message, true);
     } finally {
-        editor.prepare.disabled = false;
+        crop.prepare.disabled = false;
     }
 }
 
-function selectArea(editor, area) {
-    editor.rect = area;
-    invalidate(editor);
-    renderCrop(editor);
+function selectArea(crop, rect) {
+    crop.rect = rect;
+    renderCrop(crop);
 }
+
+function translated(rect, dx, dy, bitmap) {
+    return {...rect, x: clamp(rect.x + dx, 0, bitmap.width - rect.width), y: clamp(rect.y + dy, 0, bitmap.height - rect.height)};
+}
+
+function resized(rect, corner, dx, dy, bitmap) {
+    const right = rect.x + rect.width;
+    const bottom = rect.y + rect.height;
+    const x = corner.endsWith('w') ? clamp(rect.x + dx, 0, right - 1) : rect.x;
+    const y = corner.startsWith('n') ? clamp(rect.y + dy, 0, bottom - 1) : rect.y;
+    const endX = corner.endsWith('e') ? clamp(right + dx, x + 1, bitmap.width) : right;
+    const endY = corner.startsWith('s') ? clamp(bottom + dy, y + 1, bitmap.height) : bottom;
+    return {x, y, width: endX - x, height: endY - y};
+}
+
+function point(event, {source, bitmap}) {
+    const bounds = source.getBoundingClientRect();
+    const x = clamp(Math.round((event.clientX - bounds.left) * bitmap.width / bounds.width), 0, bitmap.width);
+    const y = clamp(Math.round((event.clientY - bounds.top) * bitmap.height / bounds.height), 0, bitmap.height);
+    return {x, y};
+}
+
+const activeCrop = target => crops.get(target.closest('[data-signature-editor]'));
 
 document.addEventListener('change', ({target}) => {
     const container = target.closest('[data-signature-editor]');
@@ -161,18 +175,15 @@ document.addEventListener('change', ({target}) => {
         void pickImage(container);
         return;
     }
-    const editor = editors.get(container);
-    if (!editor?.bitmap) return;
-    if (target.matches('[data-signature-limit]')) {
-        editor.rect = {...editor.rect};
-        invalidate(editor);
-    } else if (target.matches('[data-signature-edge]')) {
-        const {bitmap} = editor;
-        const [left, top, width, height] = editor.edges.map(input => Math.round(input.valueAsNumber) || 0);
-        const x = Math.max(0, Math.min(bitmap.width - 1, left));
-        const y = Math.max(0, Math.min(bitmap.height - 1, top));
-        selectArea(editor, {x, y, width: Math.max(1, Math.min(bitmap.width - x, width)), height: Math.max(1, Math.min(bitmap.height - y, height))});
-    }
+    const crop = crops.get(container);
+    if (!crop?.bitmap) return;
+    if (target.matches('[data-signature-limit]')) crop.rect = {...crop.rect};
+    if (!target.matches('[data-signature-edge]')) return;
+    const {bitmap} = crop;
+    const [left, top, width, height] = crop.edges.map(input => Math.round(input.valueAsNumber) || 0);
+    const x = clamp(left, 0, bitmap.width - 1);
+    const y = clamp(top, 0, bitmap.height - 1);
+    selectArea(crop, {x, y, width: clamp(width, 1, bitmap.width - x), height: clamp(height, 1, bitmap.height - y)});
 });
 
 document.addEventListener('click', ({target}) => {
@@ -180,48 +191,72 @@ document.addEventListener('click', ({target}) => {
     if (!button) return;
     const container = button.closest('[data-signature-editor]');
     if (button.hasAttribute('data-signature-clear')) {
-        resetImage(container);
-        container.querySelector('[data-signature-file]').focus();
+        clearCrop(container);
+        container.querySelector('[data-signature-choose]').focus();
         return;
     }
-    const editor = editors.get(container);
-    if (!editor?.bitmap) return;
-    if (button.hasAttribute('data-signature-full')) selectArea(editor, fullArea(editor.bitmap));
-    else void prepareImage(editor);
+    const crop = crops.get(container);
+    if (!crop?.bitmap) return;
+    if (button.hasAttribute('data-signature-full')) selectArea(crop, fullArea(crop.bitmap));
+    else void prepareImage(crop);
 });
 
-function point(event, editor) {
-    const bounds = editor.source.getBoundingClientRect();
-    const x = Math.max(0, Math.min(editor.bitmap.width, Math.round((event.clientX - bounds.left) * editor.bitmap.width / bounds.width)));
-    const y = Math.max(0, Math.min(editor.bitmap.height, Math.round((event.clientY - bounds.top) * editor.bitmap.height / bounds.height)));
-    return {x, y};
-}
-
 document.addEventListener('pointerdown', event => {
-    const editor = editors.get(event.target.closest('[data-signature-editor]'));
-    if (!editor?.bitmap || event.target !== editor.source || event.button !== 0) return;
-    editor.drag = point(event, editor);
-    editor.source.setPointerCapture(event.pointerId);
+    if (!event.target.closest('[data-signature-viewport]')) return;
+    const crop = activeCrop(event.target);
+    if (!crop?.bitmap || crop.drag || event.button !== 0) return;
+    const handle = event.target.closest('[data-signature-handle]');
+    const inside = crop.selection.contains(event.target);
+    const mode = handle ? 'resize' : inside && !isFull(crop) ? 'move' : 'draw';
+    crop.drag = {mode, corner: handle?.dataset.signatureHandle, start: point(event, crop), rect: crop.rect, pointer: event.pointerId};
+    crop.viewport.setPointerCapture(event.pointerId);
 });
 
 document.addEventListener('pointermove', event => {
-    const editor = editors.get(event.target.closest('[data-signature-editor]'));
-    if (!editor?.drag) return;
-    const start = editor.drag;
-    const end = point(event, editor);
-    const width = Math.abs(start.x - end.x);
-    const height = Math.abs(start.y - end.y);
-    if (width && height) selectArea(editor, {x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height});
+    const crop = activeCrop(event.target);
+    if (!crop?.drag || crop.drag.pointer !== event.pointerId) return;
+    const {mode, start, rect, corner} = crop.drag;
+    const end = point(event, crop);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    if (mode === 'move') selectArea(crop, translated(rect, dx, dy, crop.bitmap));
+    else if (mode === 'resize') selectArea(crop, resized(rect, corner, dx, dy, crop.bitmap));
+    else if (dx && dy) selectArea(crop, {x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width: Math.abs(dx), height: Math.abs(dy)});
 });
 
-for (const type of ['pointerup', 'pointercancel']) {
-    document.addEventListener(type, ({target}) => {
-        const editor = editors.get(target.closest('[data-signature-editor]'));
-        if (editor) editor.drag = null;
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    document.addEventListener(type, event => {
+        const crop = activeCrop(event.target);
+        if (crop?.drag?.pointer === event.pointerId) crop.drag = null;
     });
 }
 
+const arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+document.addEventListener('keydown', event => {
+    const delta = arrows[event.key];
+    if (!delta || !event.target.matches('[data-signature-selection], [data-signature-handle]')) return;
+    const crop = activeCrop(event.target);
+    if (!crop?.bitmap) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 10 : 1;
+    const [dx, dy] = delta.map(value => value * step);
+    const corner = event.target.dataset.signatureHandle;
+    selectArea(crop, corner ? resized(crop.rect, corner, dx, dy, crop.bitmap) : translated(crop.rect, dx, dy, crop.bitmap));
+});
+
+document.addEventListener('submit', event => {
+    const container = event.target.querySelector('[data-signature-editor]');
+    if (!container) return;
+    const crop = crops.get(container);
+    const error = crop ? 'Insira ou cancele a imagem selecionada antes de salvar.' : serializeSignature(container);
+    if (!error) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (crop) (crop.bitmap ? crop.prepare : crop.cancel).focus();
+    report(container, error, true);
+}, true);
+
 document.addEventListener('reset', ({target}) => {
     const container = target.querySelector('[data-signature-editor]');
-    if (container) queueMicrotask(() => resetImage(container));
+    if (container) queueMicrotask(() => clearCrop(container));
 });

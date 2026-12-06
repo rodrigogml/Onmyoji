@@ -38,9 +38,10 @@ def test_signature_save_resize_serve_and_remove(tmp_path):
     def save(**changes):
         return web.dispatch(config, "signature_save", {**fields, **changes, "revision": web.dispatch(config, "status", {})["revision"]})
 
-    save(signature_upload=b64encode(image_bytes()).decode())
+    save(signature_upload=b64encode(image_bytes()).decode(), image_offset="6")
     signature = config.email()["accounts"]["conta"]["signature"]
     assert signature["text"] == "Equipe\nContato"
+    assert signature["image_offset"] == 6
     assert (signature["image"]["width"], signature["image"]["height"], signature["image"]["type"]) == (400, 200, "png")
     path, = (tmp_path / "configs/mcp/email/signatures").iterdir()
     assert path.read_bytes() == read_image(tmp_path, signature["image"]).data
@@ -57,7 +58,7 @@ def test_signature_save_resize_serve_and_remove(tmp_path):
 def test_signature_is_applied_to_smtp_and_retries_keep_the_original_result(tmp_path, monkeypatch):
     config = McpConfiguration(tmp_path)
     document = config.email()
-    signature = {**signature_defaults(), "text": "Equipe <Akuma>",
+    signature = {**signature_defaults(), "text": "Equipe 🐱 <Akuma>", "image_offset": 8,
                  "image": store_image(tmp_path, normalize_image(image_bytes(), signature_defaults()))}
     document["accounts"]["conta"] = {
         "enabled": True, "description": "Suporte", "address": "conta@example.test", "display_name": "Conta",
@@ -75,9 +76,10 @@ def test_signature_is_applied_to_smtp_and_retries_keep_the_original_result(tmp_p
     original_result = service.invoke("conta", "send_message", args)
     raw = smtp.sendmail.call_args.args[2]
     message = BytesParser(policy=policy.default).parsebytes(raw)
-    assert "Equipe <Akuma>" in message.get_body(("plain",)).get_content()
+    assert "Equipe 🐱 <Akuma>" in message.get_body(("plain",)).get_content()
     html = message.get_body(("html",)).get_content()
-    assert "Equipe &lt;Akuma&gt;" in html and "Olá, &lt;equipe&gt;." in html
+    assert "Equipe 🐱<img" in html and "> &lt;Akuma&gt;</div>" in html
+    assert "Olá, &lt;equipe&gt;." in html
     inline, = [part for part in message.walk() if part.get_content_type() == "image/png"]
     assert f'cid:{inline["Content-ID"][1:-1]}' in html
     assert inline.get_content_disposition() == "inline"

@@ -34,11 +34,15 @@ def signature_defaults() -> dict:
 
 def validate_signature(value: dict) -> None:
     """Valida os limites e a referência interna sem aceitar caminhos fornecidos pela interface."""
-    require(isinstance(value, dict) and set(value) <= {"text", "image", *LIMITS},
+    require(isinstance(value, dict) and set(value) <= {"text", "image", "image_offset", *LIMITS},
             "invalid_signature", "Configuração de assinatura inválida.")
     content = value.get("text", "")
     require(isinstance(content, str) and len(content) <= 4000 and all(c in "\n\t" or 32 <= ord(c) != 127 for c in content),
             "invalid_signature", "Use até 4.000 caracteres de texto na assinatura.")
+    if "image_offset" in value:
+        offset = value["image_offset"]
+        require("image" in value and type(offset) is int and 0 <= offset <= len(content),
+                "invalid_signature", "A posição da imagem está fora do texto da assinatura.")
     for name, (default, maximum) in LIMITS.items():
         limit = value.get(name, default)
         minimum = 16 if name == "max_kib" else 32

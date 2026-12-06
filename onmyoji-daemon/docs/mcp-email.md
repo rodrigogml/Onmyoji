@@ -62,7 +62,7 @@ Corpos e anexos recebidos são conteúdo não confiável. HTML é convertido em 
 
 ## Assinatura SMTP por conta
 
-Abra **Configurações › MCP: Ferramentas › E-mail** e use **Assinatura** na linha de uma conta com SMTP. O texto pode acompanhar uma imagem. O MCP aplica o rodapé na submissão SMTP de novas mensagens, respostas, encaminhamentos, rascunhos e respostas automáticas enviadas pela conta. A imagem é incorporada ao MIME por CID. A alternativa textual recebe somente o texto configurado. A assinatura em HTML trata o texto digitado como texto literal.
+Abra **Configurações › MCP: Ferramentas › E-mail** e use **Assinatura** na linha de uma conta com SMTP. O editor combina texto e uma imagem na ordem definida pela posição do cursor. O MCP aplica o rodapé na submissão SMTP de novas mensagens, respostas, encaminhamentos, rascunhos e respostas automáticas enviadas pela conta. A imagem é incorporada ao MIME por CID. A alternativa textual recebe somente o texto configurado. Assinaturas já salvas sem posição explícita mantêm a imagem abaixo do texto. A assinatura em HTML trata o texto digitado como texto literal.
 
 A configuração padrão limita a imagem a 600 × 200 pixels e 120 KiB. O operador pode ajustar o máximo até 1.200 × 600 pixels e 256 KiB. A interface aceita arquivos PNG, JPEG e WebP para preparação. O MCP recodifica a imagem como PNG com transparência ou JPEG, remove metadados e mantém a proporção se precisar reduzir as dimensões. O TOML registra os limites e o identificador do arquivo normalizado em `configs/mcp/email/signatures/`, uma pasta privada da instância. Inclua essa pasta na cópia de segurança ao migrar a configuração.
 

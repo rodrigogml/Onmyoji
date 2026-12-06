@@ -129,6 +129,10 @@ def save_signature(config: McpConfiguration, document: dict, name: str, form: di
         signature[key] = int(value)
     validate_signature(signature)
     previous_image = account.get("signature", {}).get("image")
+    offset = form.get("image_offset", "")
+    if offset:
+        require(isinstance(offset, str) and offset.isascii() and offset.isdecimal() and len(offset) <= 4
+                and int(offset) <= len(signature["text"]), "invalid_signature", "Informe uma posição válida para a imagem.")
     if upload := form.get("signature_upload"):
         try:
             data = b64decode(upload, validate=True)
@@ -141,6 +145,8 @@ def save_signature(config: McpConfiguration, document: dict, name: str, form: di
             stored = read_image(config.root, previous_image)
             previous_image = store_image(config.root, normalize_image(stored.data, signature))
         signature["image"] = previous_image
+    if "image" in signature and offset:
+        signature["image_offset"] = int(offset)
     account["signature"] = signature
     config.save_email(document, expected_revision=revision)
     if image := signature.get("image"):

@@ -154,8 +154,15 @@ def apply_signature(root: Path, message: EmailMessage, signature: dict, limits: 
     footer = escape(text_footer).replace("\n", "<br>\n")
     if asset is not None:
         cid = make_msgid()
-        image = f'<img src="cid:{cid[1:-1]}" alt="Assinatura" width="{asset.width}" height="{asset.height}">'
-        footer = f"{footer}<br>\n{image}" if footer else image
+        image = (f'<img src="cid:{cid[1:-1]}" alt="Assinatura" width="{asset.width}" height="{asset.height}" '
+                 'style="vertical-align:middle;max-width:100%;height:auto">')
+        offset = signature.get("image_offset")
+        if offset is None:
+            footer = f"{footer}<br>\n{image}" if footer else image
+        else:
+            before = escape(text_footer[:offset]).replace("\n", "<br>\n")
+            after = escape(text_footer[offset:]).replace("\n", "<br>\n")
+            footer = before + image + after
     footer = f'\n<div class="onmyoji-signature">{footer}</div>\n'
     if html is None:
         plain.add_alternative(escape(original_plain).replace("\n", "<br>\n") + footer, subtype="html")

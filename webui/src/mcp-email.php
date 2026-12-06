@@ -47,7 +47,7 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
         'create', 'edit' => ['address', 'display_name', 'description', 'allowed_senders', 'readable_roots', 'writable_roots',
             'sent_copy', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
         'remove' => ['confirm'],
-        'signature_save' => ['signature_text', 'max_width', 'max_height', 'max_kib', 'remove_signature_image'],
+        'signature_save' => ['signature_text', 'image_offset', 'max_width', 'max_height', 'max_kib', 'remove_signature_image'],
         'test', 'enable', 'disable' => [],
         default => throw new RuntimeException('Operação de e-mail inválida.', 400),
     };
@@ -58,7 +58,7 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
             if (!is_string($value) || strlen($value) > $maximum || !preg_match('//u', $value) || str_contains($value, "\0")) {
                 throw new RuntimeException('Dados de e-mail inválidos.', 400);
             }
-            $values[$key] = trim($value);
+            $values[$key] = $key === 'signature_text' ? $value : trim($value);
         }
         return $values;
     };
