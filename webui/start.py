@@ -466,11 +466,20 @@ def _tls_context(certificate: Path, key: Path) -> ssl.SSLContext:
     return context
 
 
+def _launcher_message(message: str, *, error: bool = False) -> None:
+    """Escreve na codificação do terminal ou do arquivo de log redirecionado."""
+    stream = sys.stderr if error else sys.stdout
+    encoding = getattr(stream, "encoding", None)
+    if encoding:
+        message = message.encode(encoding, errors="replace").decode(encoding)
+    print(message, file=stream, flush=True)
+
+
 def _register_panel_origin(host: str, port: int, certificate: Path, hostname: str | None, loopback: str | None):
     try:
         return PanelOriginRegistration(ROOT, host, port, certificate, hostname, loopback)
     except (OSError, ValueError):
-        print("A origem HTTPS da Web UI não pôde ser registrada.", file=sys.stderr, flush=True)
+        _launcher_message("A origem HTTPS da Web UI não pôde ser registrada.", error=True)
         return None
 
 
@@ -482,7 +491,7 @@ def _migrate_panel_hosts() -> None:
     try:
         CloudflareManagementCatalog(ROOT).migrate_panel_hosts()
     except (InitialSetupError, TunnelError, OSError, ValueError):
-        print("Não foi possível migrar os hosts HTTPS para configs/web-ui/hosts.json.", file=sys.stderr, flush=True)
+        _launcher_message("Não foi possível migrar os hosts HTTPS para configs/web-ui/hosts.json.", error=True)
 
 
 def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int, context: ssl.SSLContext | None,
@@ -517,7 +526,7 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                             )
                         except OSError:
                             loopback = None
-                            print(f"A Web UI não pôde abrir a porta {port} em loopback.", file=sys.stderr, flush=True)
+                            _launcher_message(f"A Web UI não pôde abrir a porta {port} em loopback.", error=True)
                         else:
                             worker = threading.Thread(target=local_proxy.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
                             worker.start()
@@ -525,8 +534,8 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                             stack.callback(local_proxy.shutdown)
                     registration = _register_panel_origin(host, port, certificate, hostname, loopback)
                 scheme = "https" if context is not None else "http"
-                print(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/", flush=True)
-                print("Ctrl+C encerra o painel.", flush=True)
+                _launcher_message(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/")
+                _launcher_message("Ctrl+C encerra o painel.")
                 try:
                     while process.poll() is None:
                         if registration is not None:
@@ -592,7 +601,7 @@ def main() -> int:
         return 0
     except (PanelLaunchError, OSError) as error:
         message = str(error) if isinstance(error, PanelLaunchError) else "Não foi possível iniciar o painel Onmyōji."
-        print(message, file=sys.stderr)
+        _launcher_message(message, error=True)
         return 1
     return 0
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import ipaddress
 import json
 import shutil
@@ -253,15 +254,18 @@ def test_tls_proxy_uses_configured_hosts_independently_of_tunnel_state(panel_roo
             worker.join(timeout=5)
 
 
-def test_tls_launcher_publishes_loopback_on_the_same_port_as_the_lan(panel_root, monkeypatch):
+@pytest.mark.parametrize("bind_lan", [False, True], ids=["loopback", "lan"])
+def test_tls_launcher_publishes_loopback_with_legacy_stdout(panel_root, monkeypatch, bind_lan):
     php = shutil.which("php")
     if php is None:
         pytest.skip("PHP CLI indisponível.")
-    addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM)
-    candidates = [ipaddress.ip_address(address[4][0]) for address in addresses]
-    host = next((ip for ip in candidates if start._lan_ip(ip)), None)
-    if host is None:
-        pytest.skip("Este ambiente não tem interface IPv4 privada.")
+    host = ipaddress.ip_address("127.0.0.1")
+    if bind_lan:
+        addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM)
+        candidates = [ipaddress.ip_address(address[4][0]) for address in addresses]
+        host = next((ip for ip in candidates if start._lan_ip(ip)), None)
+        if host is None:
+            pytest.skip("Este ambiente não tem interface IPv4 privada.")
     with socket.socket() as listener:
         listener.bind((str(host), 0))
         port = listener.getsockname()[1]
@@ -285,7 +289,12 @@ def test_tls_launcher_publishes_loopback_on_the_same_port_as_the_lan(panel_root,
 
     monkeypatch.setattr(start, "_start_php", start_backend)
     monkeypatch.setattr(start, "_register_panel_origin", register_origin)
-    with ThreadPoolExecutor() as executor:
+    with (
+        io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as output,
+        monkeypatch.context() as terminal,
+        ThreadPoolExecutor() as executor,
+    ):
+        terminal.setattr(sys, "stdout", output)
         launched = executor.submit(start._serve, Path(php), host, port, server, "localhost", certificate)
         try:
             assert ready.wait(10)
@@ -299,6 +308,7 @@ def test_tls_launcher_publishes_loopback_on_the_same_port_as_the_lan(panel_root,
                 start.stop_server(process)
         with pytest.raises(start.PanelLaunchError, match="servidor PHP encerrou"):
             launched.result(timeout=5)
+        assert f"https://localhost:{port}/" in output.buffer.getvalue().decode("cp1252")
 
 
 def test_tls_panel_serves_only_registered_oauth_paths_without_portal_credentials(panel_root, monkeypatch):

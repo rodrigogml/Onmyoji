@@ -57,6 +57,8 @@ Selecione o executável e clique em **Entrar no Codex**. Abra o endereço oficia
 
 Na raiz da instância, execute `python -B webui/start.py` ou, no Windows, `.\webui\start.ps1`. O painel abre em `http://127.0.0.1:8080/`. Use a conta de administrador criada no assistente com **Entrar**.
 
+O lançador adapta as mensagens à codificação do terminal. O painel também pode ser iniciado em segundo plano com a saída redirecionada para logs.
+
 Para acessar da rede local, informe o IP privado da máquina e um certificado e chave em PEM. O certificado deve cobrir o endereço usado no navegador e ser confiável nos dispositivos. Por exemplo, para `192.168.1.10`, abra `https://192.168.1.10:8443/` após iniciar o painel com o comando abaixo.
 
 ```text
