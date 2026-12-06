@@ -23,7 +23,7 @@ foreach ($cloudflareState['binary_candidates'] ?? [] as $candidate) {
 $installDirectory = $cloudflareState['install_directory'] ?? '';
 $managedInstalled = ($cloudflareState['managed_installed'] ?? false) === true;
 $managedUninstallBlocked = ($cloudflareState['managed_uninstall_blocked'] ?? false) === true;
-$binaryAvailable = ($cloudflareState['active_binary_available'] ?? $cloudflareState['tunnel']['cloudflared_available'] ?? false) === true;
+$binaryAvailable = ($cloudflareState['active_binary_available'] ?? false) === true;
 $resolvedActive = $cloudflareState['active_binary'] ?? ($binaryAvailable ? ($cloudflareState['inspection_path'] ?? '') : '');
 $activeBinary = $resolvedActive ?: ($settings['cloudflared_executable'] ?? '');
 $activeBinaryRevision = $cloudflareState['active_binary_revision'] ?? '';
@@ -67,7 +67,6 @@ $runningConnectors = array_column(array_filter(
     $cloudflareState['management']['tunnels'] ?? [],
     static fn (array $tunnel): bool => ($tunnel['running'] ?? false) === true,
 ), 'name');
-$integratedConnectorRunning = ($cloudflareState['tunnel']['running'] ?? false) === true;
 $selectionOperation = $cloudflareResults['use_binary'] ?? [];
 $installationOperation = $cloudflareResults['install_binary'] ?? [];
 $uninstallationOperation = $cloudflareResults['uninstall_binary'] ?? [];
@@ -82,7 +81,7 @@ $wantBinaryFragment = static fn (string $name): bool => ($cloudflareFragments ??
 $renderBinaryConfirmation = static function (
     string $id, string $form, string $title, string $confirm, string $description, bool $includeCandidate = false,
     bool $destructive = false, string $targetPath = '',
-) use ($runningConnectors, $integratedConnectorRunning, $escape, $icon): void { ?>
+) use ($runningConnectors, $escape, $icon): void { ?>
     <dialog class="cloudflare-dialog" id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id) ?>-title">
         <header class="panel-header">
             <?= $icon('terminal') ?>
@@ -96,14 +95,9 @@ $renderBinaryConfirmation = static function (
                 <?php elseif ($targetPath !== '') : ?>
                     <p class="cloudflare-binary-path"><?= $escape($targetPath) ?></p>
                 <?php endif; ?>
-                <?php if (!$destructive && ($runningConnectors !== [] || $integratedConnectorRunning)) : ?>
+                <?php if (!$destructive && $runningConnectors !== []) : ?>
                     <div data-cloudflare-binary-impacts>
-                        <?php if ($integratedConnectorRunning) : ?>
-                            <p class="cloudflare-help">A troca do executável reinicia o conector da publicação integrada.</p>
-                        <?php endif; ?>
-                        <?php if ($runningConnectors !== []) : ?>
-                            <p class="cloudflare-help">Os conectores <?= $escape(implode(', ', $runningConnectors)) ?> adotam a nova versão ao reiniciar.</p>
-                        <?php endif; ?>
+                        <p class="cloudflare-help">Os conectores <?= $escape(implode(', ', $runningConnectors)) ?> adotam a nova versão ao reiniciar.</p>
                     </div>
                 <?php endif; ?>
             </div>

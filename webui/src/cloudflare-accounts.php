@@ -111,7 +111,7 @@ $renderZoneDialog = static function (array $record = []) use (
                     <p class="cloudflare-help" id="<?= $escape($entryId) ?>-help">Salve o API Token no campo Senha dessa entrada. O teste exige acesso de leitura à zona e ao DNS.</p>
                 </fieldset>
                 <?php if (!empty($record['gateway_only'])) : ?>
-                    <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
+                    <p class="cloudflare-help">Este cadastro requer uma credencial autorizada. Selecione a credencial e salve para usar a zona em túneis.</p>
                 <?php endif; ?>
             </form>
         </div>
@@ -225,7 +225,7 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                 </label>
                 <p class="cloudflare-help">Use a entrada do API Token com permissão de Cloudflare Tunnel para esta conta.</p>
                 <?php if (!empty($account['gateway_only'])) : ?>
-                    <p class="cloudflare-help">Cadastro importado para a publicação integrada. Selecione a credencial autorizada e salve para liberar o uso em rotas externas.</p>
+                    <p class="cloudflare-help">Este cadastro requer uma credencial autorizada. Selecione a credencial e salve para usar a conta em túneis.</p>
                 <?php endif; ?>
             </form>
         </div>

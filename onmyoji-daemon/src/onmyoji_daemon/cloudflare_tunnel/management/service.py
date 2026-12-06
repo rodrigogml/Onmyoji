@@ -211,7 +211,7 @@ class CloudflareManagementService:
         if local_alias := pending_names.get(name.casefold()):
             return local_alias, False, "Um cadastro pendente usa esse nome. Revise o cadastro na página Túneis do menu principal."
         if for_deletion and account.get("gateway_only"):
-            return "", False, "A conta está reservada para a publicação integrada. Configure credenciais próprias em Contas e Zonas."
+            return "", False, "A conta requer uma credencial autorizada. Configure-a em Contas e Zonas."
         return "", False, ""
 
     def _prepare_delete_remote_tunnel(self, account_alias, tunnel_id, progress):

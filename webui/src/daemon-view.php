@@ -61,7 +61,7 @@ $daemonServiceLabels = ['telegram' => 'Gateway Telegram', 'gateway' => 'Gateway 
 </div>
 <dialog id="daemon-confirm" data-portal-dialog aria-labelledby="daemon-confirm-title">
     <header class="panel-header"><?= $icon('server') ?><h2 id="daemon-confirm-title">Controlar daemon</h2></header>
-    <div class="portal-dialog-body"><p data-daemon-confirm-message></p><p>Conversas e serviços em execução podem ser interrompidos. O acesso ao painel pode cair se depender do gateway ou túnel do daemon. A operação continuará no servidor.</p><p data-daemon-confirm-error role="alert" hidden></p></div>
+    <div class="portal-dialog-body"><p data-daemon-confirm-message></p><p>Conversas e serviços em execução podem ser interrompidos. O acesso ao painel pode cair se depender de um conector Cloudflare. A operação continuará no servidor.</p><p data-daemon-confirm-error role="alert" hidden></p></div>
     <form method="dialog" class="form-footer">
         <button type="submit" class="primary-button secondary-button" value="cancel" autofocus>Cancelar</button>
         <button type="button" class="primary-button" data-daemon-confirm data-portal-busy-button="keep-label"><span data-portal-busy-label aria-hidden="true"></span>Confirmar</button>

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def executable_status(catalog: CloudflareManagementCatalog) -> dict[str, Any]:
-    """Reutiliza a seleção de executável validada na publicação integrada."""
+    """Consulta o executável disponível para os conectores do catálogo."""
     settings = catalog.executable_configuration.settings()
     executable = str(settings.get("cloudflared_executable") or "cloudflared")
     found = runtime_cloudflared_path(executable, root=catalog.root)

@@ -78,7 +78,7 @@ if action == 'status':
                   'zones': [*zones, *route_zones], 'tunnels': tunnels, 'cloudflared_available': binary_available}
     if accounts:
         management['tunnels'] = [{'alias': 'teste', 'name': 'Túnel de teste', 'account': accounts[0]['alias'],
-                                  'last_error': 'O conector perdeu a conexão de teste.'}, *tunnels]
+                                  'running': binary_available, 'last_error': 'O conector perdeu a conexão de teste.'}, *tunnels]
     result = {'settings': {'managed_version': active}, 'revision': 'a' * 64, 'vault_profiles': ['local', 'equipe'],
               'account_entry_path_template': account_entry_path, 'zone_entry_path_template': zone_entry_path,
               'install_directory': str(directory), 'active_binary': paths[active], 'active_binary_version': active,
@@ -501,7 +501,7 @@ PORTAL_CHECK = r"""
             remoteDeletions.push(['account', 'tunnel_id', 'delete_ticket', 'confirm'].map(name => fields.get(name)));
         }
     });
-    const binaryImpact = 'reinicia o conector da publicação integrada';
+    const binaryImpact = 'adotam a nova versão ao reiniciar';
     const confirmBinaryChange = async (triggerSelector, dialog, action) => {
         const trigger = JSON.stringify(triggerSelector);
         const impact = JSON.stringify(dialog + '[open] [data-cloudflare-binary-impacts]');

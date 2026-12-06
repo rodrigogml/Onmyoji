@@ -427,8 +427,8 @@ class CloudflareManagementCatalog:
     def delete_zone(self, key: str, revision: int) -> None:
         """Remove o cadastro local de uma zona sem dependências.
 
-        Levanta ``zone_in_use`` quando há vínculo a hostnames, rotas ou à
-        publicação integrada, inclusive legada. O cofre e o DNS são externos.
+        Levanta ``zone_in_use`` quando há vínculo a hostnames, rotas ou túneis.
+        O cofre e o DNS são externos.
         """
         with self.transaction(revision) as state:
             zone = self.require(state, "zones", key)
@@ -516,7 +516,7 @@ class CloudflareManagementCatalog:
             raise TunnelError("duplicate_zone_domain", "O domínio já está cadastrado no catálogo Cloudflare.")
         if previous and (previous_domain != domain or any(previous[name] != entry[name] for name in ("account", "zone_id"))):
             if any(item.get("zone") == key for group in ("hostnames", "routes", "tunnels") for item in state[group].values()):
-                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames, rotas, túneis ou à publicação integrada. Desvincule esses recursos antes de alterar o domínio, o Zone ID ou a conta.")
+                raise TunnelError("zone_in_use", "A zona está vinculada a hostnames, rotas ou túneis. Desvincule esses recursos antes de alterar o domínio, o Zone ID ou a conta.")
         return key, entry
 
     def _save_hostname(self, state, params):
