@@ -18,6 +18,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from aiohttp import web
 
 from ..gateway.component.proxy import route_prefix
+from ..state_layout import MINIAPPS_STATE
 from .data import AppDataTransfer
 from .http_policy import APP_CSP
 from .runtime import BackendRuntime, BackendRuntimeError
@@ -44,7 +45,7 @@ class MiniAppCatalog:
 
     def __init__(self, root: Path, data_dir: Path, workspace: Callable[[], Path],
                  publication: Callable[[], dict[str, Any]]):
-        self.runtime = BackendRuntime(root, data_dir)
+        self.runtime = BackendRuntime(root, root.resolve() / MINIAPPS_STATE)
         self.store = CatalogStore(root, data_dir, workspace, authorize_image=self.runtime.authorize)
         self.data = AppDataTransfer(root, workspace)
         self.publication = publication

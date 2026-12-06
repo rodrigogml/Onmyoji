@@ -36,7 +36,7 @@ def panel_with_miniapp(tmp_path, monkeypatch, *, secure=False):
     certificate, key = tls_certificate(tmp_path)
     origin_context = start._tls_context(certificate, key)
     client_context = ssl.create_default_context(cafile=certificate)
-    ca_file = tmp_path / "state/daemon/services/mini-apps/tls/ca.pem"
+    ca_file = tmp_path / "shikigami-miniapps/.state/tls/ca.pem"
     ca_file.parent.mkdir(parents=True)
     shutil.copyfile(certificate, ca_file)
     observed = {"calls": [], "requests": [], "external": False}

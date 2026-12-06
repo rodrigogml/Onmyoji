@@ -94,7 +94,7 @@ class DockerFixture:
 
 @pytest.fixture
 def isolated_backend(tmp_path, monkeypatch):
-    data_dir = tmp_path / "configs/daemon/services/mini-apps"
+    data_dir = tmp_path / "shikigami-miniapps/.state"
     data_dir.mkdir(parents=True)
     (data_dir / "backend-images.toml").write_text(f'[images]\npython = "{IMAGE_ID}"\n', encoding="utf-8")
     publication = (tmp_path / "release").resolve()

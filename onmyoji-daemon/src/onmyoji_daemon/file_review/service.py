@@ -17,7 +17,7 @@ import time
 from typing import Any
 import uuid
 
-from ..state_layout import skill_editor_reviews_path
+from ..state_layout import MINIAPPS_STATE, MINIAPPS_TMP, skill_editor_reviews_path
 from .exception import FileReviewError
 
 
@@ -161,7 +161,8 @@ class FileReviewService:
 
     def __init__(self, root: Path, workspace: Path, state_dir: Path, *, skill_lock_held: bool = False):
         self.root, self.workspace, self.state_dir = root.resolve(), workspace.resolve(), state_dir.resolve()
-        if self.state_dir != skill_editor_reviews_path(self.root) and not self.state_dir.is_relative_to(self.root / "configs"):
+        miniapps_reviews = self.root / MINIAPPS_STATE / "file-reviews"
+        if self.state_dir not in (skill_editor_reviews_path(self.root), miniapps_reviews) and not self.state_dir.is_relative_to(self.root / "configs"):
             raise FileReviewError("invalid_state_directory", "O índice de revisões deve permanecer em um diretório da instância.")
         if not self.workspace.is_dir() or self.workspace.is_relative_to(self.root):
             raise FileReviewError("invalid_workspace", "A revisão exige o workspace externo configurado.")
@@ -177,6 +178,8 @@ class FileReviewService:
 
     def _atomic_write(self, target: Path, content: bytes, mode: int | None = None) -> None:
         staging = self.root / "tmp" / "file-review" if target.is_relative_to(self.root) else self.reviews_dir / ".staging"
+        if target.is_relative_to(self.root / MINIAPPS_STATE):
+            staging = self.root / MINIAPPS_TMP / "file-review"
         _no_links(staging)
         staging.mkdir(parents=True, exist_ok=True)
         if staging.stat().st_dev != target.parent.stat().st_dev:

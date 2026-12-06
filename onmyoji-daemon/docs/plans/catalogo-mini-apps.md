@@ -20,10 +20,11 @@ Cada MiniApp instalado ocupa `shikigami-miniapps/<slug>/` no repositório do Shi
 | `app/` | Única árvore ativa de código, assets e migrações. Para estáticos, `source_path` seleciona a saída servida, normalmente `public/`. |
 | `data/` | Dados locais duráveis, como SQLite e uploads. |
 | `tmp/` | Área local de trabalho descartável do backend. |
+| `state/` | Cópias de segurança e recuperação administradas pelo gateway. |
 
-O agente edita uma cópia no workspace. A publicação valida os arquivos em `tmp/` da instância e atualiza o manifesto e a pasta `app/`, preservando `data/` e `tmp/` do aplicativo. O Git mantém o histórico de código. Para recuperar um commit anterior, materialize suas fontes no workspace e publique a cópia. Use a pasta instalada como destino gerenciado do MCP.
+O agente edita uma cópia no workspace. A publicação valida os arquivos em `shikigami-miniapps/.tmp/` e atualiza o manifesto e a pasta `app/`, preservando as áreas operacionais do app. O Git mantém o histórico de código. Para recuperar um commit anterior, materialize suas fontes no workspace e publique a cópia. Use a pasta instalada como destino gerenciado do MCP.
 
-O catálogo compartilhado da instância fica em `state/daemon/services/mini-apps/catalog.sqlite3`. MiniApps de um catálogo anterior preservam IDs, URLs e opções de acesso. O daemon reconhece a publicação anterior até que o app seja republicado na pasta canônica. Dados de um volume Docker legado são importados para `data/` no primeiro uso do backend ou na primeira operação de dados aplicável. O volume antigo é preservado durante a migração.
+O catálogo compartilhado da instância fica em `shikigami-miniapps/.state/catalog.sqlite3`. MiniApps de um catálogo anterior preservam IDs, URLs e opções de acesso. O daemon reconhece a publicação anterior até que o app seja republicado na pasta canônica. Dados de um volume Docker legado são importados para `data/` no primeiro uso do backend ou na primeira operação de dados aplicável. O volume antigo é preservado durante a migração. [Padrão de armazenamento](../../../docs/miniapp.md)
 
 ## Servir o conteúdo
 
@@ -36,7 +37,7 @@ O iframe e o cabeçalho de resposta aplicam sandbox ao conteúdo servido. Script
 
 ## Aplicações com código de servidor
 
-Use `kind: backend` quando o app tiver rotas HTTP, formulários, API ou dados persistentes. Instale e disponibilize ao daemon um Docker local com contêineres Linux. O operador prepara e aprova imagens locais em `configs/daemon/services/mini-apps/backend-images.toml`. Use o identificador imutável apontado por `docker image inspect --format '{{.Id}}' <imagem-local>`. Cada imagem inclui `python3` para a ponte HTTP e as dependências do app. Uma publicação vincula o identificador aprovado à versão. Se o Docker estiver em outro local, configure `docker_executable` com o caminho absoluto no início do arquivo, antes de `[images]`. Em Docker rootless, habilite a delegação de cgroups para aplicar os limites do runtime.
+Use `kind: backend` quando o app tiver rotas HTTP, formulários, API ou dados persistentes. Instale e disponibilize ao daemon um Docker local com contêineres Linux. O operador prepara e aprova imagens locais em `shikigami-miniapps/.state/backend-images.toml`. Use o identificador imutável apontado por `docker image inspect --format '{{.Id}}' <imagem-local>`. Cada imagem inclui `python3` para a ponte HTTP e as dependências do app. Uma publicação vincula o identificador aprovado à versão. Se o Docker estiver em outro local, configure `docker_executable` com o caminho absoluto no início do arquivo, antes de `[images]`. Em Docker rootless, habilite a delegação de cgroups para aplicar os limites do runtime.
 
 ```toml
 [images]
@@ -47,7 +48,7 @@ O registro do app usa o alias `image: "python"` e o comando em argv, como `comma
 
 O código é montado para leitura. O processo roda com limites de CPU, memória e processos e sem capacidades administrativas. A ponte chama somente o listener interno, sem publicar portas, com a rede do contêiner desabilitada. As pastas do app são montadas em `/data` e `/tmp`. Use `ONMYOJI_APP_DATA` para bancos e uploads persistentes e `TMPDIR` para temporários. Cabeçalhos de autenticação administrativa ficam no Onmyōji. [Isolamento de rede do Docker](https://docs.docker.com/engine/network/drivers/none/)
 
-O backend administra seu SQLite dentro de `data/` e carrega as migrações do Git. O MCP faz uma cópia somente após interromper gravações do backend. A restauração compara o conteúdo atual com a revisão obtida na cópia e guarda o estado anterior em `state/daemon/services/mini-apps/data-backups/` antes da troca. O próximo acesso ao app volta a iniciar o backend. [Operações de dados](../mcp-mini-apps.md#dados-do-app)
+O backend administra seu SQLite dentro de `data/` e carrega as migrações do Git. O MCP faz uma cópia somente após interromper gravações do backend. A restauração compara o conteúdo atual com a revisão obtida na cópia e guarda o estado anterior em `<slug>/state/backups/` antes da troca. O próximo acesso ao app volta a iniciar o backend. [Operações de dados](../mcp-mini-apps.md#dados-do-app)
 
 A interface aceita HTTP com respostas em buffer e limite de 8 MiB para o corpo. WebSocket e respostas contínuas ficam para uma evolução do runtime. O fluxo existente de revisão de arquivos segue o contrato de aplicação operacional confiável. [Revisão de arquivos](../file-review.md)
 

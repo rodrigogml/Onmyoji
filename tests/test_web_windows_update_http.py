@@ -382,7 +382,8 @@ def test_windows_update_allows_only_the_deletions_caused_by_moving_tracked_runti
     moves = {
         "archived_sessions/rollout.jsonl": "state/sessions/codex/archived_sessions/rollout.jsonl",
         "configs/daemon/services/gateway/tls/ca-key.pem": "state/daemon/services/gateway/tls/ca-key.pem",
-        "configs/daemon/services/mini-apps/tls/ca-key.pem": "state/daemon/services/mini-apps/tls/ca-key.pem",
+        "configs/daemon/services/mini-apps/tls/ca-key.pem": "shikigami-miniapps/.state/tls/ca-key.pem",
+        "configs/daemon/services/mini-apps/backend-images.toml": "shikigami-miniapps/.state/backend-images.toml",
         "configs/daemon/services/callbacks/tls/gateway-key.pem": "state/daemon/services/callbacks/tls/gateway-key.pem",
         "state_5.sqlite": "state/sessions/codex/state_5.sqlite",
     }

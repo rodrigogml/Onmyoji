@@ -31,7 +31,7 @@ from aiohttp import web
 from .rpc import RpcServer
 from .gateway.component.tls import ensure_material, install_trust, server_context
 from .miniapp_catalog.service import MiniAppCatalog
-from .state_layout import listener_tls_path
+from .state_layout import MINIAPPS_STATE, MINIAPPS_TMP, listener_tls_path
 
 
 STATES = {"CREATED", "PUBLISHED_UNCLAIMED", "ACTIVE", "UNPUBLISHED", "EXPIRED", "ERROR", "DELETED"}
@@ -135,11 +135,16 @@ class MiniAppsGateway:
     def __init__(self, root: Path, data_dir: Path, token: str, http_port: int):
         self.root, self.data_dir, self.token, self.http_port = root.resolve(), data_dir.resolve(), token, http_port
         self.tls_dir = listener_tls_path(self.root, "mini-apps")
-        state_root = self.root / "configs"
-        try: self.data_dir.relative_to(state_root)
-        except ValueError as error: raise ValueError("Estado do Gateway Mini Apps deve permanecer em configs/") from error
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.data_dir / "registry.sqlite3", check_same_thread=False)
+        self.state_dir = self.root / MINIAPPS_STATE
+        if self.data_dir != self.state_dir and not self.data_dir.is_relative_to(self.root / "configs"):
+            raise ValueError("A área de MiniApps deve pertencer à instância.")
+        if self.state_dir.resolve() != self.state_dir:
+            raise ValueError("O estado de MiniApps deve ficar na árvore da instância sem elos.")
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        registry = self.state_dir / "registry.sqlite3"
+        if registry.resolve() != registry:
+            raise ValueError("O registro de MiniApps deve ser um banco local da instância.")
+        self.db = sqlite3.connect(registry, check_same_thread=False)
         self.db.row_factory = sqlite3.Row; self.lock = threading.RLock()
         self.instances: dict[str, tuple[Any, float, int, asyncio.Lock]] = {}
         self.callback_hits: dict[tuple[str, str], list[float]] = {}
@@ -287,7 +292,7 @@ class MiniAppsGateway:
     def _file_reviews(self):
         from .file_review.service import FileReviewService
 
-        return FileReviewService(self.root, self._workspace(), self.data_dir / "file-reviews")
+        return FileReviewService(self.root, self._workspace(), self.state_dir / "file-reviews")
 
     def create_file_review(self, params: dict[str, Any]) -> dict[str, Any]:
         """Publica o modelo confiável de revisão usando o claim existente.
@@ -321,7 +326,7 @@ class MiniAppsGateway:
             "from onmyoji_daemon.file_review.app import FileReviewApp\n\n"
             "def create_app():\n"
             f"    return FileReviewApp(Path({str(self.root)!r}), Path({str(self._workspace())!r}), "
-            f"Path({str(self.data_dir / 'file-reviews')!r}), {review_id!r}, {origins!r})\n"
+            f"Path({str(self.state_dir / 'file-reviews')!r}), {review_id!r}, {origins!r})\n"
         )
         publication = None
         try:
@@ -561,7 +566,10 @@ class MiniAppsGateway:
         if request.content_length and request.content_length > MAX_BODY_BYTES: raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=request.content_length)
         temporary: Path | None = None
         if request.content_length and request.content_length > 1024 * 1024:
-            uploads = self.root / "tmp" / "mini-apps" / "uploads"; uploads.mkdir(parents=True, exist_ok=True)
+            uploads = self.root / MINIAPPS_TMP / "uploads"
+            if uploads.resolve() != uploads:
+                raise ValueError("A área de uploads de MiniApps deve ficar na árvore da instância sem elos.")
+            uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
             temporary = uploads / (uuid.uuid4().hex + ".body")
             with temporary.open("wb") as output:
                 while chunk := await request.content.readany(): output.write(chunk)

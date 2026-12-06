@@ -1,4 +1,4 @@
-"""Migra o estado operacional privado para a árvore ``state`` da instância.
+"""Migra o estado operacional privado para as áreas gerenciadas da instância.
 
 A configuração declarativa continua em ``configs``. Esta migração é deliberadamente
 conservadora: um destino existente nunca é sobrescrito e uma instância com o
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -16,8 +17,11 @@ from pathlib import Path
 from .codex_storage import move_codex_storage
 
 
-LAYOUT_VERSION = 7
-SETUP_VERSION = "2026.12.06.3"
+LAYOUT_VERSION = 8
+SETUP_VERSION = "2026.12.06.4"
+APPS_DIRECTORY = Path("shikigami-miniapps")
+MINIAPPS_STATE = APPS_DIRECTORY / ".state"
+MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
 LISTENER_TLS_SERVICES = ("mini-apps", "callbacks")
 
 
@@ -54,6 +58,8 @@ def legacy_codex_bin_path(root: Path) -> Path:
 
 def service_tls_path(root: Path, service: str) -> Path:
     """Localiza o material TLS privado de um serviço identificado pelo daemon."""
+    if service == "mini-apps":
+        return root.resolve() / MINIAPPS_STATE / "tls"
     return state_path(root, "daemon", "services", service, "tls")
 
 
@@ -69,6 +75,8 @@ def listener_tls_path(root: Path, service: str) -> Path:
     """Exige a migração do material legado antes que o listener possa emitir uma CA."""
     if os.path.lexists(_legacy_service_tls_path(root, service)):
         raise StateLayoutError(f"Conclua a migração do estado antes de iniciar {service}. O material TLS legado foi preservado.")
+    if service == "mini-apps" and os.path.lexists(state_path(root, "daemon", "services", "mini-apps", "tls")):
+        raise StateLayoutError("Conclua a migração do estado de MiniApps. O material TLS legado foi preservado.")
     return service_tls_path(root, service)
 
 
@@ -147,17 +155,21 @@ def _move(source: Path, destination: Path, *, atomic: bool = False) -> bool:
     return True
 
 
+def _check_private_directories(paths: tuple[Path, ...], resource: str) -> None:
+    for path in paths:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise StateLayoutError(f"A migração de {resource} exige um diretório regular: {path}.")
+
+
 def _move_private_directory(source: Path, destination: Path, resource: str, *, atomic: bool = False) -> bool:
     try:
         if not os.path.lexists(source):
             return False
-        for path in (source, destination, *source.parents, *destination.parents):
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise StateLayoutError(f"A migração de {resource} exige um diretório regular: {path}.")
+        _check_private_directories((source, destination, *source.parents, *destination.parents), resource)
         for path in source.rglob("*"):
             info = path.lstat()
             if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
@@ -166,6 +178,56 @@ def _move_private_directory(source: Path, destination: Path, resource: str, *, a
         return _move(source, destination, atomic=atomic)
     except OSError as error:
         raise StateLayoutError(f"Não foi possível verificar os diretórios legados de {resource}.") from error
+
+
+def _move_miniapps_state(root: Path) -> list[str]:
+    state = root / MINIAPPS_STATE
+    temporary = root / MINIAPPS_TMP
+    legacy_tls = _legacy_service_tls_path(root, "mini-apps")
+    legacy_configs = legacy_tls.parent
+    legacy_state = state_path(root, "daemon", "services", "mini-apps")
+    legacy_tmp = root / "tmp/daemon/mini-apps"
+    legacy_backups = legacy_state / "data-backups"
+    directories = [
+        (legacy_tls, state / "tls"), (legacy_state / "tls", state / "tls"),
+        (legacy_configs / "file-reviews", state / "file-reviews"),
+        (legacy_state / "legacy-data", state / "legacy-data"),
+        (legacy_tmp / "publish", temporary / "publish"),
+        (legacy_tmp / "legacy-data", temporary / "legacy-data"),
+        (legacy_tmp / "data-restores", temporary / "data-restores"),
+        (legacy_tmp / "docker-client", temporary / "docker-client"),
+        (root / "tmp/mini-apps/uploads", temporary / "uploads"),
+    ]
+    if os.path.lexists(legacy_backups):
+        _check_private_directories((legacy_backups, *legacy_backups.parents), "backups de MiniApps")
+        for old in sorted(legacy_backups.iterdir()):
+            if len(old.name) > 63 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", old.name):
+                raise StateLayoutError(f"Pasta de backup de MiniApp inválida: {old}.")
+            directories.append((old, root / APPS_DIRECTORY / old.name / "state" / "backups"))
+
+    if os.path.lexists(legacy_tls) and os.path.lexists(legacy_state / "tls"):
+        raise StateLayoutError("Há dois diretórios TLS legados para MiniApps. Confira qual conjunto está ativo.")
+    moved = [str(source.relative_to(root)) for source, destination in directories
+             if _move_private_directory(source, destination, "MiniApps", atomic=True)]
+
+    files = [(legacy_configs / "backend-images.toml", state / "backend-images.toml")]
+    # O catálogo de configs pode ser a cópia anterior ao catálogo ativo em state/.
+    for source, destination, name in ((legacy_state, state, "catalog.sqlite3"),
+                                      (legacy_configs, state, "registry.sqlite3"),
+                                      (legacy_configs, state / "legacy-catalog", "catalog.sqlite3")):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            files.append((source / (name + suffix), destination / (name + suffix)))
+    for source, destination in files:
+        if not os.path.lexists(source):
+            continue
+        _check_private_directories((*source.parents, *destination.parents), "MiniApps")
+        info = source.lstat()
+        if (not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or os.path.lexists(destination)):
+            raise StateLayoutError(f"Preserve o arquivo de MiniApps e confira os caminhos: {source} e {destination}.")
+        if _move(source, destination, atomic=True):
+            moved.append(str(source.relative_to(root)))
+    return moved
 
 
 def _legacy_skill_editor_reviews_path(root: Path) -> Path:
@@ -245,10 +307,11 @@ def migrate(root: Path) -> list[str]:
         except SkillEditorError as error:
             raise StateLayoutError(str(error)) from error
     if version < 7:
-        for service in LISTENER_TLS_SERVICES:
-            legacy_tls = _legacy_service_tls_path(root, service)
-            if _move_private_directory(legacy_tls, service_tls_path(root, service), f"material TLS de {service}", atomic=True):
-                moved.append(str(legacy_tls.relative_to(root)))
+        legacy_tls = _legacy_service_tls_path(root, "callbacks")
+        if _move_private_directory(legacy_tls, service_tls_path(root, "callbacks"), "material TLS de Callbacks", atomic=True):
+            moved.append(str(legacy_tls.relative_to(root)))
+    if version < 8:
+        moved.extend(_move_miniapps_state(root))
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -13,15 +13,20 @@ const WEBUI_UPDATE_LEGACY_CODEX = [
     'auth.json', 'config.toml', 'history.jsonl', 'history.jsonl.lock', 'installation_id', 'models_cache.json',
     'session_index.jsonl', 'session_index.jsonl.lock', 'version.json',
 ];
-const WEBUI_UPDATE_TLS_MOVES = [
+const WEBUI_UPDATE_DIRECTORY_MOVES = [
     'configs/daemon/services/gateway/tls' => 'state/daemon/services/gateway/tls',
-    'configs/daemon/services/mini-apps/tls' => 'state/daemon/services/mini-apps/tls',
+    'configs/daemon/services/mini-apps/tls' => 'shikigami-miniapps/.state/tls',
+    'state/daemon/services/mini-apps/tls' => 'shikigami-miniapps/.state/tls',
     'configs/daemon/services/callbacks/tls' => 'state/daemon/services/callbacks/tls',
+    'configs/daemon/services/mini-apps/file-reviews' => 'shikigami-miniapps/.state/file-reviews',
+    'state/daemon/services/mini-apps/legacy-data' => 'shikigami-miniapps/.state/legacy-data',
 ];
 const WEBUI_UPDATE_LEGACY_RUNTIME = [
     ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets',
     'configs/codex-cli', 'configs/web-runtime', 'configs/shikigami/linux-execution.json',
     'configs/web-ui/admin-auth.json', 'configs/web-ui/tls',
+    'shikigami-miniapps/.state', 'shikigami-miniapps/.tmp',
+    'configs/daemon/services/mini-apps/backend-images.toml',
 ];
 const WEBUI_UPDATE_PROTECTED_SETUP = [
     'setuponmyoji.py', 'setupinitial.py', 'bootstrapshikigami.py',
@@ -38,7 +43,7 @@ final class UpdateLocalRestoreConflict extends RuntimeException
 /** Exclui estado operacional, inclusive quando o stash retira a regra local do .gitignore. */
 function updateLocalRuntimeExclusions(string $root, array $location = []): array
 {
-    $runtime = [...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_TLS_MOVES), ...array_values(WEBUI_UPDATE_TLS_MOVES)];
+    $runtime = [...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_DIRECTORY_MOVES), ...array_values(WEBUI_UPDATE_DIRECTORY_MOVES)];
     $directory = $location[1] ?? $root;
     $entries = @scandir($directory, SCANDIR_SORT_NONE);
     if ($entries === false) {
@@ -121,10 +126,20 @@ function updateLocalMigratedDestination(string $source): ?string
         return 'state/sessions/codex/' . $source;
     }
     $lower = strtolower($source);
-    foreach (WEBUI_UPDATE_TLS_MOVES as $legacy => $destination) {
+    foreach (WEBUI_UPDATE_DIRECTORY_MOVES as $legacy => $destination) {
         if (str_starts_with($lower, $legacy . '/')) {
             return $destination . substr($source, strlen($legacy));
         }
+    }
+    if ($lower === 'configs/daemon/services/mini-apps/backend-images.toml') {
+        return 'shikigami-miniapps/.state/backend-images.toml';
+    }
+    if (preg_match('~\Astate/daemon/services/mini-apps/data-backups/([a-z0-9-]+)/(.*)\z~', $source, $backup)) {
+        return 'shikigami-miniapps/' . $backup[1] . '/state/backups/' . $backup[2];
+    }
+    if (preg_match('~\A(configs|state)/daemon/services/mini-apps/((?:registry|catalog)\.sqlite3(?:-wal|-shm|-journal)?)\z~', $lower, $db)) {
+        $archive = $db[1] === 'configs' && str_starts_with($db[2], 'catalog.');
+        return 'shikigami-miniapps/.state/' . ($archive ? 'legacy-catalog/' : '') . $db[2];
     }
     return null;
 }
@@ -852,13 +867,15 @@ function keepLocalUpdateBackup(string $root, string $revision): string
 function updateLocalPrivatePath(string $path): bool
 {
     $path = strtolower($path);
-    foreach ([...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_TLS_MOVES)] as $runtime) {
+    foreach ([...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_DIRECTORY_MOVES)] as $runtime) {
         if ($path === $runtime || str_starts_with($path, $runtime . '/')) {
             return true;
         }
     }
     return preg_match(
         '~\A(?:tmp|state|logs?|venv|skills|plugins|cache|thread-writer-locks|\.codex)(?:/|\z)'
+        . '|\Ashikigami-miniapps/[^/]+/(?:data|tmp|state)(?:/|\z)'
+        . '|\Aconfigs/daemon/services/mini-apps/(?:registry|catalog)\.sqlite3(?:-shm|-wal|-journal)?\z'
         . '|\A[^/]+\.(?:sqlite3?(?:-shm|-wal|-journal)?|config\.toml|bak(?:\.[^/]*)?)\z~',
         $path,
     ) === 1;

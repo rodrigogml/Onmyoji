@@ -34,7 +34,7 @@ def test_migrate_moves_legacy_operational_state_without_leaving_legacy_files(tmp
 
 
 @pytest.mark.parametrize("service", ["mini-apps", "callbacks"])
-def test_v7_migrates_existing_listener_tls_without_reissuing_material(tmp_path: Path, service: str):
+def test_migrates_existing_listener_tls_without_reissuing_material(tmp_path: Path, service: str):
     marker = state_layout.version_path(tmp_path)
     marker.parent.mkdir()
     marker.write_text('{"layout_version": 6}', encoding="utf-8")
@@ -49,19 +49,20 @@ def test_v7_migrates_existing_listener_tls_without_reissuing_material(tmp_path: 
 
     assert migrate(tmp_path) == [str(legacy.relative_to(tmp_path))]
     current = state_layout.listener_tls_path(tmp_path, service)
-    assert current == tmp_path / "state" / "daemon" / "services" / service / "tls"
+    expected = "shikigami-miniapps/.state/tls" if service == "mini-apps" else "state/daemon/services/callbacks/tls"
+    assert current == tmp_path / expected
     assert not legacy.exists()
     assert all((current / name).read_bytes() == f"fixture {name}".encode() for name in names)
     assert migrate(tmp_path) == []
 
 
-def test_v7_preserves_both_tls_directories_when_destination_exists(tmp_path: Path):
+def test_v8_preserves_both_tls_directories_when_destination_exists(tmp_path: Path):
     marker = state_layout.version_path(tmp_path)
     marker.parent.mkdir()
     marker.write_text('{"layout_version": 6}', encoding="utf-8")
     relative = Path("daemon/services/mini-apps/tls/ca.pem")
     legacy = tmp_path / "configs" / relative
-    current = tmp_path / "state" / relative
+    current = tmp_path / "shikigami-miniapps/.state/tls/ca.pem"
     for path, content in ((legacy, b"CA original"), (current, b"outra CA")):
         path.parent.mkdir(parents=True)
         path.write_bytes(content)
@@ -72,6 +73,38 @@ def test_v7_preserves_both_tls_directories_when_destination_exists(tmp_path: Pat
     assert legacy.read_bytes() == b"CA original"
     assert current.read_bytes() == b"outra CA"
     assert json.loads(marker.read_text(encoding="utf-8"))["layout_version"] == 6
+
+
+def test_v8_moves_miniapps_state_from_existing_installation(tmp_path: Path):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 7}', encoding="utf-8")
+    moves = {
+        "state/daemon/services/mini-apps/tls/ca.pem": "shikigami-miniapps/.state/tls/ca.pem",
+        "state/daemon/services/mini-apps/catalog.sqlite3": "shikigami-miniapps/.state/catalog.sqlite3",
+        "state/daemon/services/mini-apps/catalog.sqlite3-wal": "shikigami-miniapps/.state/catalog.sqlite3-wal",
+        "configs/daemon/services/mini-apps/registry.sqlite3": "shikigami-miniapps/.state/registry.sqlite3",
+        "configs/daemon/services/mini-apps/catalog.sqlite3": "shikigami-miniapps/.state/legacy-catalog/catalog.sqlite3",
+        "configs/daemon/services/mini-apps/backend-images.toml": "shikigami-miniapps/.state/backend-images.toml",
+        "configs/daemon/services/mini-apps/file-reviews/index.json": "shikigami-miniapps/.state/file-reviews/index.json",
+        "state/daemon/services/mini-apps/data-backups/painel/pending.json": "shikigami-miniapps/painel/state/backups/pending.json",
+        "tmp/daemon/mini-apps/publish/a/publication.json": "shikigami-miniapps/.tmp/publish/a/publication.json",
+    }
+    for source in moves:
+        path = tmp_path / source
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    data = tmp_path / "shikigami-miniapps/painel/data/dados.sqlite3"
+    data.parent.mkdir(parents=True)
+    data.write_bytes(b"dados ativos")
+
+    migrate(tmp_path)
+
+    for source, destination in moves.items():
+        assert not (tmp_path / source).exists()
+        assert (tmp_path / destination).read_text(encoding="utf-8") == source
+    assert data.read_bytes() == b"dados ativos"
+    assert migrate(tmp_path) == []
 
 
 def test_migrate_refuses_active_supervisor_and_conflicting_destination(tmp_path: Path):

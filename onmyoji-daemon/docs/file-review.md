@@ -131,9 +131,9 @@ sanitizados sem mensagens internas, credenciais ou conteúdo dos arquivos.
 | --- | --- |
 | Modelo confiável, adaptador e assets | Pacote `onmyoji_daemon.file_review`, na base versionada. |
 | Entrada Python, snapshots, rascunho e backup de cada revisão | `file-reviews/<review_id>/` dentro do workspace configurado. |
-| Índice operacional da revisão publicada como Mini App | `configs/daemon/services/mini-apps/file-reviews/`. |
+| Índice operacional da revisão publicada como Mini App | `shikigami-miniapps/.state/file-reviews/`. |
 | Índices operacionais do editor de Skills | `state/shikigami/skill-editor-reviews/`. |
-| Publicação, sessões e eventos | Registro existente de Mini Apps em `configs/daemon/services/mini-apps/`. |
+| Publicação, sessões e eventos | Registro de Mini Apps em `shikigami-miniapps/.state/`. |
 | Staging transitório para um original no repositório | `tmp/` da instância Onmyōji. |
 | Staging transitório para um original externo | `file-reviews/.staging/` no workspace. |
 

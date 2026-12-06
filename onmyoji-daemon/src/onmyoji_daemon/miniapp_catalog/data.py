@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 from uuid import uuid4
 
 from ..config_publication import publish_file
+from ..state_layout import APPS_DIRECTORY, MINIAPPS_TMP
 
 
 DATA_BYTES = 1024 * 1024 * 1024
@@ -23,8 +24,7 @@ READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW"
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*", re.ASCII)
 DIGEST = re.compile(r"[a-f0-9]{64}", re.ASCII)
 BACKUP_ID = re.compile(r"[a-f0-9]{32}", re.ASCII)
-BACKUPS_PATH = Path("state/daemon/services/mini-apps/data-backups")
-STAGING_PATH = Path("tmp/daemon/mini-apps/data-restores")
+STAGING_PATH = MINIAPPS_TMP / "data-restores"
 
 
 class DataTransferError(ValueError):
@@ -176,7 +176,7 @@ class AppDataTransfer:
     def _data_path(self, slug: str, data_path: Path) -> Path:
         if not isinstance(slug, str) or len(slug) > 63 or not SLUG.fullmatch(slug):
             raise DataTransferError("invalid_data_path", "Identificador de Mini App inválido.")
-        if data_path != self.root / "shikigami-miniapps" / slug / "data":
+        if data_path != self.root / APPS_DIRECTORY / slug / "data":
             raise DataTransferError("invalid_data_path", "A operação exige a área de dados gerenciada desta Mini App.")
         return _directory(self.root, data_path.parent.relative_to(self.root)) / "data"
 
@@ -226,7 +226,7 @@ class AppDataTransfer:
         if not isinstance(slug, str) or len(slug) > 63 or not SLUG.fullmatch(slug):
             raise DataTransferError("invalid_data_path", "Identificador de Mini App inválido.")
         try:
-            path = _directory(self.root, BACKUPS_PATH / slug) / "pending.json"
+            path = _directory(self.root, APPS_DIRECTORY / slug / "state" / "backups") / "pending.json"
             info = path.lstat()
         except FileNotFoundError:
             return None
@@ -301,7 +301,7 @@ class AppDataTransfer:
                     return {"slug": slug, "data_revision": current, "backup_id": None}
 
                 backup_id = uuid4().hex
-                parent = _directory(self.root, BACKUPS_PATH / slug, create=True)
+                parent = _directory(self.root, APPS_DIRECTORY / slug / "state" / "backups", create=True)
                 backup = parent / backup_id
                 backup.mkdir(mode=0o700)
                 marker = parent / "pending.json"

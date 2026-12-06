@@ -77,7 +77,7 @@ def test_restore_keeps_app_manifest_and_previous_data_in_backup(app):
     applied = transfer.restore("relatorio", data, str(target), base["data_revision"])
 
     assert applied["data_revision"] != base["data_revision"]
-    backup = root / "state/daemon/services/mini-apps/data-backups/relatorio" / applied["backup_id"] / "data"
+    backup = root / "shikigami-miniapps/relatorio/state/backups" / applied["backup_id"] / "data"
     assert _sqlite_records(data / "app.sqlite3") == [("publicado",), ("corrigido",)]
     assert _sqlite_records(backup / "app.sqlite3") == [("publicado",)]
     assert not (data / "uploads" / "manual.txt").exists()
@@ -103,7 +103,7 @@ def test_restore_rejects_live_changes_even_with_same_file_size_and_timestamp(app
 
     assert conflict.value.code == "data_changed"
     assert live.read_text(encoding="utf-8") == "Outro!!!"
-    assert not (root / "state/daemon/services/mini-apps/data-backups").exists()
+    assert not (root / "shikigami-miniapps/relatorio/state/backups").exists()
 
 
 def test_transfer_rejects_data_from_outside_workspace_and_hard_links(app):
@@ -131,7 +131,7 @@ def test_recovery_restores_original_when_interrupted_between_swaps(app, monkeypa
     rename = Path.rename
 
     def interrupt_install(path, target):
-        if path.is_relative_to(root / "tmp") and target == data:
+        if path.is_relative_to(root / "shikigami-miniapps/.tmp") and target == data:
             raise KeyboardInterrupt
         return rename(path, target)
 
@@ -168,7 +168,7 @@ def test_recovery_preserves_installed_data_when_interrupted_before_receipt(app, 
 
     assert recovery.recover("relatorio", data) is True
     assert (data / "uploads" / "manual.txt").read_text(encoding="utf-8") == "Destino"
-    backups = list((root / "state/daemon/services/mini-apps/data-backups/relatorio").glob("*/data"))
+    backups = list((root / "shikigami-miniapps/relatorio/state/backups").glob("*/data"))
     assert len(backups) == 1
     assert (backups[0] / "uploads" / "manual.txt").read_text(encoding="utf-8") == "Original"
     assert not recovery.needs_recovery("relatorio")

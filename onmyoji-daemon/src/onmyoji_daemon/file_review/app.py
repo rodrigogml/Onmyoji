@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..miniapps import HttpRequest, HttpResponse
+from ..state_layout import MINIAPPS_STATE
 from .exception import FileReviewError
 from .service import FileReviewService
 
@@ -46,6 +47,11 @@ class FileReviewApp:
     """
 
     def __init__(self, root: Path, workspace: Path, state_dir: Path, review_id: str, allowed_origins: list[str]):
+        # Páginas já publicadas registravam o caminho anterior no módulo gerado.
+        instance = root.resolve()
+        migrated = instance / MINIAPPS_STATE / "file-reviews"
+        if state_dir == instance / "configs/daemon/services/mini-apps/file-reviews" and migrated.is_dir():
+            state_dir = migrated
         self.service = FileReviewService(root, workspace, state_dir)
         self.review_id = review_id
         self.allowed_origins = {_origin(value) for value in allowed_origins} - {None}

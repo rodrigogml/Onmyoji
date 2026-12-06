@@ -260,7 +260,7 @@ def test_backend_approval_failure_keeps_the_app_private_draft(instance):
     assert store.release("dashboard", external=True) is None
 
 
-def test_copy_source_and_publish_preserve_data_and_tmp(instance):
+def test_copy_source_and_publish_preserve_operational_directories(instance):
     root, data_dir, workspace, source = instance
     store = CatalogStore(root, data_dir, lambda: workspace)
     params = {"slug": "dashboard", "title": "Dashboard", "root_path": str(source), "confirm": True}
@@ -271,12 +271,19 @@ def test_copy_source_and_publish_preserve_data_and_tmp(instance):
     workspace_tmp = source / "tmp"
     workspace_tmp.mkdir()
     (workspace_tmp / "preview.txt").write_text("preview", encoding="utf-8")
+    workspace_state = source / "state"
+    workspace_state.mkdir()
+    (workspace_state / "private.txt").write_text("privado", encoding="utf-8")
     store.rpc("publish", params)
     release = store.release("dashboard")
     assert release is not None
+    assert not (release.data_path.parent / "app/state").exists()
     assert list(release.data_path.iterdir()) == []
     (release.data_path / "production.sqlite3").write_bytes(b"production")
     (release.tmp_path / "active.txt").write_text("ativo", encoding="utf-8")
+    active_backup = release.data_path.parent / "state/backups/pending.json"
+    active_backup.parent.mkdir(parents=True)
+    active_backup.write_text("backup", encoding="utf-8")
 
     target = workspace / "edicao"
     copy = store.rpc("copy-source", {**params, "target_path": str(target)})
@@ -291,6 +298,7 @@ def test_copy_source_and_publish_preserve_data_and_tmp(instance):
     assert (release.path / "index.html").read_text(encoding="utf-8") == "edicao"
     assert (release.data_path / "production.sqlite3").read_bytes() == b"production"
     assert (release.tmp_path / "active.txt").read_text(encoding="utf-8") == "ativo"
+    assert active_backup.read_text(encoding="utf-8") == "backup"
 
     with pytest.raises(CatalogError) as existing:
         store.rpc("copy-source", {**params, "target_path": str(target)})
@@ -369,7 +377,7 @@ def test_legacy_catalog_keeps_ids_and_reads_active_until_republished(instance):
     finally:
         db.close()
     store = CatalogStore(root, data_dir, lambda: workspace)
-    assert store.db_path == root / "state" / "daemon" / "services" / "mini-apps" / "catalog.sqlite3"
+    assert store.db_path == root / "shikigami-miniapps/.state/catalog.sqlite3"
     assert store.release("dashboard").path == legacy_path
     assert store.release("dashboard").data_path is None
     store.rpc("publish", {"slug": "dashboard", "confirm": True})

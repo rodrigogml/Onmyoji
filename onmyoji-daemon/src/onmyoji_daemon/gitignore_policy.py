@@ -12,7 +12,7 @@ import tempfile
 
 from .codex_storage import NATIVE_PATHS
 from .config_publication import publish_file
-from .state_layout import LISTENER_TLS_SERVICES
+from .state_layout import APPS_DIRECTORY, LISTENER_TLS_SERVICES, MINIAPPS_STATE, MINIAPPS_TMP
 
 
 BEGIN = b"# BEGIN ONMYOJI MANAGED GITIGNORE"
@@ -29,11 +29,13 @@ _OPERATIONAL_DIRECTORIES = (
     *_NATIVE_DIRECTORIES, "state", "tmp", "venv", "configs/codex-cli",
     "configs/web-runtime", "configs/daemon/services/gateway/tls", "configs/mcp/secrets",
     *(f"configs/daemon/services/{service}/tls" for service in LISTENER_TLS_SERVICES),
+    MINIAPPS_STATE.as_posix(), MINIAPPS_TMP.as_posix(), "configs/daemon/services/mini-apps/file-reviews",
     "configs/web-ui/tls",
 )
 _OPERATIONAL_FILES = (
     *(path for path in NATIVE_PATHS if path not in _NATIVE_DIRECTORIES),
     "configs/web-ui/admin-auth.json", "configs/shikigami/linux-execution.json",
+    "configs/daemon/services/mini-apps/backend-images.toml",
 )
 OPERATIONAL_PATHS = (*_OPERATIONAL_DIRECTORIES, *_OPERATIONAL_FILES)
 DATABASE_PATTERNS = ("*.sqlite", "*.sqlite-*", "*.sqlite3", "*.sqlite3-*")
@@ -41,7 +43,7 @@ DATABASE_SUFFIXES = tuple(
     f".{extension}{companion}" for extension in ("sqlite", "sqlite3")
     for companion in ("", "-shm", "-wal", "-journal")
 )
-_MINI_APP_STATE = ("shikigami-miniapps/*/data", "shikigami-miniapps/*/tmp")
+_MINI_APP_STATE = tuple(f"{APPS_DIRECTORY.as_posix()}/*/{name}" for name in ("data", "tmp", "state"))
 _GIT_LOCATION_VARIABLES = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
     "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_ICASE_PATHSPECS",

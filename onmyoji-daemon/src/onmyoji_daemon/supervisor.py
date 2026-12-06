@@ -22,7 +22,7 @@ from .registry import SERVICES, ServiceSpec
 from .rpc import RpcError, RpcServer, call, disconnected
 from .supervision.component.process_group import ServiceProcessGroup
 from .supervision.publication import PublicationCoordinator
-from .state_layout import SETUP_VERSION, daemon_runtime_path
+from .state_layout import MINIAPPS_STATE, MINIAPPS_TMP, SETUP_VERSION, daemon_runtime_path
 
 
 def free_port() -> int:
@@ -215,15 +215,19 @@ class Supervisor:
         try:
             with self.publications.lock:
                 service.port, service.token = self._worker_rpc_port(), secrets.token_urlsafe(32)
-            data_dir = self.root / "services" / name; data_dir.mkdir(parents=True, exist_ok=True)
+            data_dir = self.onmyoji_root / MINIAPPS_STATE if name == "mini-apps" else self.root / "services" / name
+            temporary_root = self.onmyoji_root / MINIAPPS_TMP if name == "mini-apps" else self.onmyoji_root / "tmp" / "daemon" / name
+            if name == "mini-apps" and (data_dir.resolve() != data_dir or temporary_root.resolve() != temporary_root):
+                raise RuntimeError("As pastas operacionais de MiniApps devem ficar na instância sem elos.")
+            mode = 0o700 if name == "mini-apps" else 0o777
+            data_dir.mkdir(mode=mode, parents=True, exist_ok=True)
             command = service.spec.command(data_dir) + ["--host", self.host, "--port", str(service.port), "--token=" + service.token, "--onmyoji-root", str(self.onmyoji_root)]
             environment = dict(os.environ)
             source_root = str(Path(__file__).resolve().parents[1])
             environment["PYTHONPATH"] = source_root + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
             environment["PYTHONDONTWRITEBYTECODE"] = "1"
             environment["ONMYOJI_SUPERVISOR_PID"] = str(os.getpid())
-            temporary_root = self.onmyoji_root / "tmp" / "daemon" / name
-            temporary_root.mkdir(parents=True, exist_ok=True)
+            temporary_root.mkdir(mode=mode, parents=True, exist_ok=True)
             for variable in ("TMP", "TEMP", "TMPDIR"):
                 environment[variable] = str(temporary_root)
             service.log_path = self.log_root / f"{name}.log"

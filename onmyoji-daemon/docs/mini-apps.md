@@ -12,8 +12,7 @@ por referência recebe `root_path`, `entrypoint` e políticas de publicação.
 | Conteúdo | Localização |
 | --- | --- |
 | Código e assets publicados | Um subdiretório do workspace configurado do Shikigami (`codex.project_directory`) |
-| Registro de aplicações, sessões e eventos | `configs/daemon/services/mini-apps/` |
-| Material TLS do listener de Mini Apps | `state/daemon/services/mini-apps/tls/` |
+| Registro, catálogo, configuração local e TLS do listener de Mini Apps | `shikigami-miniapps/.state/` |
 | Registro compartilhado de listeners | `configs/daemon/services/gateway/` |
 | Material TLS do proxy público | `state/daemon/services/gateway/tls/` |
 | Configuração do Cloudflare Tunnel | `configs/daemon/services/cloudflare-tunnel/tunnel.toml` |
@@ -21,16 +20,15 @@ por referência recebe `root_path`, `entrypoint` e políticas de publicação.
 | Perfis de vault | `configs/mcp/credentials.toml` |
 
 O Gateway rejeita uma raiz fora do workspace, inclusive caminhos que escapem
-por link simbólico. O registro de aplicações fica sob `configs/`. Em cada
+por link simbólico. Em cada
 início, publicação, recarga e atendimento público, a raiz
 registrada é conferida novamente contra o workspace vigente. Uma publicação que
 deixe de ser válida é marcada com erro e não é servida.
 
-A atualização para o layout de estado v7 move os certificados e chaves existentes
-de Mini Apps e Callbacks com o daemon parado, preservando a confiança já configurada.
-O atualizador exclui as pastas TLS operacionais da preservação de alterações locais,
-inclusive enquanto o `.gitignore` da instância está guardado no stash. Após a migração,
-reinicie o lançador HTTPS da Web UI para que ele passe a ler as CAs em `state/`.
+O layout v8 consolida o estado operacional do gateway de Mini Apps na árvore
+`shikigami-miniapps/`. A migração move o material TLS com o daemon parado e
+preserva a CA existente. Reinicie o lançador HTTPS da Web UI após a migração para
+carregar o novo caminho. [Padrão de armazenamento](../../docs/miniapp.md)
 
 Alterações no diretório publicado são consumidas diretamente pelo Gateway; não
 há sincronização de arquivos. Para mover uma Mini App, atualize sua publicação
@@ -44,7 +42,7 @@ confirmada pelo usuário. Ele mantém o modelo de claim e sessões de Mini Apps.
 Os cookies de sessão são isolados por publicação, permitindo abrir várias
 revisões no mesmo navegador; sessões com o cookie legado continuam aceitas.
 Snapshots e rascunho ficam no workspace,
-e o índice operacional, em `configs/daemon/services/mini-apps/file-reviews/`.
+e o índice operacional, em `shikigami-miniapps/.state/file-reviews/`.
 Consulte [Revisão de arquivos por Mini App](file-review.md) para o fluxo,
 contratos e ferramentas MCP.
 

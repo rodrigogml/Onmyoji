@@ -17,8 +17,8 @@ import tempfile
 import threading
 import tomllib
 
-from ..state_layout import state_path
-from .store import APPS_DIRECTORY, SLUG_PATTERN
+from ..state_layout import APPS_DIRECTORY, MINIAPPS_STATE, MINIAPPS_TMP
+from .store import SLUG_PATTERN
 
 
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -237,8 +237,8 @@ class BackendRuntime:
     def __init__(self, root: Path, data_dir: Path):
         self.root = root.resolve()
         self.data_dir = data_dir.resolve()
-        if not self.data_dir.is_relative_to(self.root / "configs"):
-            raise BackendRuntimeError("A configuração do runtime deve ficar em configs/.")
+        if self.data_dir != self.root / MINIAPPS_STATE:
+            raise BackendRuntimeError("A configuração do runtime deve ficar em shikigami-miniapps/.state/.")
         self.lock = threading.RLock()
         self.requests = threading.BoundedSemaphore(16)
         self.running: dict[tuple[str, str], str] = {}
@@ -294,7 +294,7 @@ class BackendRuntime:
         else:
             rootless = Path(f"/run/user/{os.getuid()}/docker.sock")
             endpoint = "unix://" + (str(rootless) if rootless.is_socket() else "/var/run/docker.sock")
-        config = self.root / "tmp" / "daemon" / "mini-apps" / "docker-client"
+        config = self.root / MINIAPPS_TMP / "docker-client"
         return [str(self._docker_executable), "--config", str(config), "--host", endpoint, *args]
 
     def _docker(self, *args: str, payload: bytes | None = None, timeout: int = 15) -> tuple[int, bytes]:
@@ -460,8 +460,7 @@ class BackendRuntime:
 
     def _migration_dir(self, *, persistent: bool) -> Path:
         directory = (
-            state_path(self.root, "daemon", "services", "mini-apps", "legacy-data")
-            if persistent else self.root / "tmp" / "daemon" / "mini-apps" / "legacy-data"
+            self.root / (MINIAPPS_STATE if persistent else MINIAPPS_TMP) / "legacy-data"
         )
         if directory.resolve() != directory:
             raise BackendRuntimeError("O diretório de migração de dados precisa ser local.")

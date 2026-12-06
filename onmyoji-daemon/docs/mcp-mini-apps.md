@@ -4,7 +4,7 @@ O módulo `mini_apps` administra publicações do Gateway Mini Apps e sua infrae
 
 ## Configuração
 
-Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo fica em `state/daemon/services/mini-apps/`. A configuração de imagens aprovadas, o TLS e o registro legado por referência ficam em `configs/daemon/services/mini-apps/`. Use **Daemon > Publicação externa** para administrar o Gateway compartilhado e o Cloudflare Tunnel, com seus próprios serviços e diretórios. Consulte [Publicação externa](publicacao-externa.md).
+Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Use **Daemon > Publicação externa** para administrar o Gateway compartilhado e o Cloudflare Tunnel. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
 
 O módulo não tem perfis MCP independentes. Suas ferramentas administrativas são publicadas pelo servidor MCP; executar as operações depende da disponibilidade do daemon e da configuração do serviço. `mini_apps.status` e `mini_apps.diagnose` ajudam a verificar essa preparação.
 
@@ -43,7 +43,7 @@ Para abrir, envie ao usuário o caminho `/apps/<slug>`. Para disponibilizar uma 
 ## Dados do app
 
 - `catalog_copy_data` recebe `slug`, `target_path` e `confirm=true`. Informe uma pasta nova dentro do workspace. O serviço pausa o backend para copiar a árvore `data/` e devolve `data_revision`.
-- `catalog_restore_data` recebe `slug`, `source_path`, `expected_revision` e `confirm=true`. Use a `data_revision` da cópia para `expected_revision`. O serviço pausa o backend, confere a revisão atual e guarda o conjunto anterior sob `state/daemon/services/mini-apps/data-backups/` antes de substituir `data/`.
+- `catalog_restore_data` recebe `slug`, `source_path`, `expected_revision` e `confirm=true`. Use a `data_revision` da cópia para `expected_revision`. O serviço pausa o backend, confere a revisão atual e guarda o conjunto anterior sob `shikigami-miniapps/<slug>/state/backups/` antes de substituir `data/`.
 
 Uma revisão divergente exige obter outra cópia ou aplicar a alteração de dados pelo próprio aplicativo. Para os backends cuja publicação ainda está no formato anterior, a importação usa o volume legado após a pausa do contêiner. O app volta a iniciar quando recebe uma nova requisição.
 

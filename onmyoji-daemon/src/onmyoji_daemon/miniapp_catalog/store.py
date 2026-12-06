@@ -16,15 +16,14 @@ import tomllib
 from typing import Any
 from uuid import uuid4
 
-from ..state_layout import state_path
+from ..state_layout import APPS_DIRECTORY, MINIAPPS_STATE, MINIAPPS_TMP
 
 
 SLUG_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*", re.ASCII)
 IDENTIFIER_PATTERN = re.compile(r"[a-f0-9]{32}", re.ASCII)
 IMAGE_ID_PATTERN = re.compile(r"sha256:[a-f0-9]{64}", re.ASCII)
 MANAGED_PARTS = Path(".onmyoji") / "mini-apps" / "releases"
-APPS_DIRECTORY = Path("shikigami-miniapps")
-PUBLISH_TMP = Path("tmp") / "daemon" / "mini-apps" / "publish"
+PUBLISH_TMP = MINIAPPS_TMP / "publish"
 SQLITE_NAMES = re.compile(r"(?i)\.(?:sqlite\d*|db\d*|s3db)(?:-(?:wal|shm|journal))?$|-(?:wal|shm|journal)$")
 SQLITE_HEADER = b"SQLite format 3\x00"
 MANIFEST_NAME = "miniapp.toml"
@@ -153,7 +152,7 @@ def _copy_tree(source: Path, destination: Path, *, public_path: Path | None = No
         if depth > MAX_DEPTH or source_dir.resolve(strict=True) != source_dir or target_dir.resolve(strict=True) != target_dir:
             raise CatalogError("invalid_source", "A publicação excedeu a profundidade ou contém um elo inválido.")
         for child in source_dir.iterdir():
-            if depth == 0 and exclude_runtime and child.name in {"data", "tmp", MANIFEST_NAME}:
+            if depth == 0 and exclude_runtime and child.name in {"data", "tmp", "state", MANIFEST_NAME}:
                 continue
             entries += 1
             if entries > MAX_RELEASE_ENTRIES:
@@ -245,15 +244,15 @@ class CatalogStore:
     def __init__(self, root: Path, data_dir: Path, workspace: Callable[[], Path],
                  authorize_image: Callable[[str], str] | None = None):
         self.root, self.workspace, self.authorize_image = root.resolve(), workspace, authorize_image
-        configs = self.root / "configs"
         data_dir = data_dir.resolve()
-        if not data_dir.is_relative_to(configs):
-            raise CatalogError("invalid_configuration", "O registro de Mini Apps deve permanecer em configs.")
-        data_dir.mkdir(parents=True, exist_ok=True)
-        directory = state_path(self.root, "daemon", "services", "mini-apps")
-        _directory(self.root, directory.relative_to(self.root), create=True)
+        if data_dir != self.root / MINIAPPS_STATE and not data_dir.is_relative_to(self.root / "configs"):
+            raise CatalogError("invalid_configuration", "O registro de Mini Apps deve pertencer à instância.")
+        self.root.mkdir(parents=True, exist_ok=True)
+        directory = _directory(self.root, MINIAPPS_STATE, create=True)
         self.db_path = directory / "catalog.sqlite3"
-        self._migrate_catalog(data_dir / "catalog.sqlite3")
+        self._migrate_catalog(directory / "legacy-catalog" / "catalog.sqlite3")
+        if data_dir != directory:
+            self._migrate_catalog(data_dir / "catalog.sqlite3")
         with closing(self._connection()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS catalog (
@@ -335,7 +334,7 @@ class CatalogStore:
         try:
             (source / MANIFEST_NAME).lstat()
         except FileNotFoundError:
-            if any(child.name not in {"app", "data", "tmp"} for child in source.iterdir()):
+            if any(child.name not in {"app", "data", "tmp", "state"} for child in source.iterdir()):
                 return source
         return _directory(source, Path("app"))
 

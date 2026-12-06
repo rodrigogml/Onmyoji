@@ -159,11 +159,15 @@ def test_only_mini_app_sources_enter_git(repository):
     write(repository, f"{source}/app/public/index.html", b"<main>Painel</main>")
     write(repository, f"{source}/data/app.sqlite3", b"test")
     write(repository, f"{source}/tmp/preview.html", b"test")
-    git(repository, "add", "--", source)
-    tracked = git(repository, "ls-files", "--", source).decode().splitlines()
+    write(repository, f"{source}/state/backups/pending.json", b"test")
+    write(repository, "shikigami-miniapps/.state/tls/ca-key.pem", b"test")
+    write(repository, "shikigami-miniapps/.tmp/uploads/file.txt", b"test")
+    git(repository, "add", "--", "shikigami-miniapps")
+    tracked = git(repository, "ls-files", "--", "shikigami-miniapps").decode().splitlines()
     assert tracked == [f"{source}/app/public/index.html", f"{source}/miniapp.toml"]
     assert validate_gitignore(repository) == ()
 
-    git(repository, "add", "-f", f"{source}/data/app.sqlite3", f"{source}/tmp/preview.html")
+    git(repository, "add", "-f", f"{source}/data/app.sqlite3", f"{source}/state/backups/pending.json",
+        "shikigami-miniapps/.state/tls/ca-key.pem", "shikigami-miniapps/.tmp/uploads/file.txt")
     findings = validate_gitignore(repository)
-    assert len(findings) == 1 and "2 arquivo" in findings[0]
+    assert len(findings) == 1 and "4 arquivo" in findings[0]

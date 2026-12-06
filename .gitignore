@@ -27,6 +27,9 @@
 !/shikigami-miniapps/*/app/**
 /shikigami-miniapps/*/data/
 /shikigami-miniapps/*/tmp/
+/shikigami-miniapps/*/state/
+/shikigami-miniapps/.state/
+/shikigami-miniapps/.tmp/
 /shikigami-miniapps/*/app/**/*.sqlite
 /shikigami-miniapps/*/app/**/*.sqlite-*
 /shikigami-miniapps/*/app/**/*.sqlite3

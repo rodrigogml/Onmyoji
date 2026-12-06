@@ -41,7 +41,7 @@ def gateway(tmp_path):
 
 
 def request(gateway, method, path, *, headers=None, body=None):
-    context = ssl.create_default_context(cafile=gateway.data_dir / "tls/ca.pem")
+    context = ssl.create_default_context(cafile=gateway.tls_dir / "ca.pem")
     connection = http.client.HTTPSConnection("127.0.0.1", gateway.http_port, context=context, timeout=5)
     try:
         connection.request(method, path, body=body, headers=headers or {})

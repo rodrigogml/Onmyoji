@@ -50,6 +50,9 @@
 !/shikigami-miniapps/*/app/**
 /shikigami-miniapps/*/data/
 /shikigami-miniapps/*/tmp/
+/shikigami-miniapps/*/state/
+/shikigami-miniapps/.state/
+/shikigami-miniapps/.tmp/
 /shikigami-miniapps/*/app/**/*.sqlite
 /shikigami-miniapps/*/app/**/*.sqlite-*
 /shikigami-miniapps/*/app/**/*.sqlite3
@@ -106,6 +109,8 @@
 /configs/shikigami/linux-execution.json
 /configs/daemon/services/gateway/tls/
 /configs/daemon/services/mini-apps/tls/
+/configs/daemon/services/mini-apps/file-reviews/
+/configs/daemon/services/mini-apps/backend-images.toml
 /configs/daemon/services/callbacks/tls/
 /configs/daemon/services/mini-apps/*.sqlite3
 /configs/daemon/services/mini-apps/*.sqlite3-*
