@@ -1,5 +1,7 @@
+import { positionChatPopover } from './chat-menu.js';
+
 const number = new Intl.NumberFormat('pt-BR');
-const compactNumber = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
+const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
 const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const stepStatus = { pending: 'Pendente', inProgress: 'Em andamento', completed: 'Concluído' };
 const fileKind = { added: 'Adicionado', modified: 'Modificado', deleted: 'Excluído', renamed: 'Renomeado' };
@@ -24,9 +26,10 @@ function changedFiles(message) {
         typeof file?.id === 'string' && typeof file.path === 'string' && file.path.length > 0) : [];
 }
 
-export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges, closePanel }) {
+export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges, closePanel, refreshContext }) {
     const contextButton = chat.querySelector('[data-chat-context-open]');
-    const contextShort = chat.querySelector('[data-chat-context-short]');
+    const contextPopover = chat.querySelector('[data-chat-context-usage]');
+    const contextFill = chat.querySelector('[data-chat-context-fill]');
     const contextPercent = chat.querySelector('[data-chat-context-percent]');
     const contextEmpty = chat.querySelector('[data-chat-context-empty]');
     const contextValues = chat.querySelector('[data-chat-context-values]');
@@ -47,6 +50,27 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
     const diffText = chat.querySelector('[data-chat-diff-text]');
     let activeDiff;
     let visibleChanges;
+    let contextThread;
+
+    function positionContext() {
+        if (contextPopover.matches(':popover-open')) positionChatPopover(contextPopover, contextButton, 280);
+    }
+
+    contextPopover.addEventListener('toggle', (event) => {
+        if (event.newState !== 'open') return;
+        positionContext();
+        refreshContext(contextThread);
+    });
+    window.addEventListener('resize', positionContext);
+    window.visualViewport?.addEventListener('resize', positionContext);
+    window.visualViewport?.addEventListener('scroll', positionContext);
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+            || !contextPopover.matches(':popover-open')) return;
+        event.preventDefault();
+        contextPopover.hidePopover();
+        contextButton.focus({ preventScroll: true });
+    }, true);
 
     function renderPlan(entry, item, completed) {
         const plan = item.turn_details?.plan;
@@ -105,19 +129,21 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
         setLabel(entry.changes.querySelector('[data-chat-turn-changes-counts]'), changeCounts(added, removed));
     }
 
-    function renderContext(active, expanded) {
+    function renderContext(active) {
+        if (contextThread !== active || contextButton.closest('[inert]')) contextPopover.hidePopover();
+        contextThread = active;
         const context = active?.contextUsage;
         const hasUsage = validCount(context?.used_tokens);
         const hasWindow = validCount(context?.context_window) && context.context_window > 0;
         const percentage = hasUsage && hasWindow && typeof context.percent_used === 'number'
             && context.percent_used >= 0 && context.percent_used <= 100 ? context.percent_used : null;
-        const percentLabel = percentage === null ? '' : `${number.format(percentage)}%`;
-        const usage = (format) => hasWindow ? `${format.format(context.used_tokens)} de ${format.format(context.context_window)} tokens`
-            : `${format.format(context.used_tokens)} tokens`;
+        const percentLabel = percentage === null ? '' : percent.format(percentage / 100);
         contextButton.disabled = !active;
-        contextButton.setAttribute('aria-expanded', String(expanded));
-        contextButton.setAttribute('aria-label', hasUsage ? `Contexto da conversa, ${usage(number)} em uso` : 'Contexto da conversa');
-        setLabel(contextShort, hasUsage ? `· ${usage(compactNumber)}` : '');
+        const label = percentLabel ? `Contexto da conversa, ${percentLabel} em uso` : 'Contexto da conversa';
+        contextButton.setAttribute('aria-label', label);
+        contextButton.title = label;
+        contextFill.toggleAttribute('hidden', !(percentage > 0));
+        contextFill.setAttribute('stroke-dasharray', `${percentage ?? 0} 100`);
         setLabel(contextPercent, percentLabel);
         contextEmpty.hidden = hasUsage;
         contextValues.hidden = !hasUsage;
@@ -127,6 +153,7 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
         contextMeter.hidden = percentage === null;
         contextMeter.value = percentage ?? 0;
         if (percentage !== null) contextMeter.setAttribute('aria-valuetext', `${percentLabel} em uso`);
+        positionContext();
     }
 
     async function loadDiff(target) {
@@ -244,11 +271,11 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
     function renderDetails({ view, visible, active, messageId, showTabs }) {
         details.dataset.chatDetailsActive = view;
         for (const panel of views) panel.hidden = panel.dataset.chatDetailsView !== view;
-        tabs.hidden = !showTabs || !visible || view === 'context';
+        tabs.hidden = !showTabs || !visible;
         for (const button of tabs.querySelectorAll('[data-chat-details-tab]')) {
             button.setAttribute('aria-pressed', String(button.dataset.chatDetailsTab === view));
         }
-        renderContext(active, visible && view === 'context');
+        renderContext(active);
 
         const thread = visible && view === 'changes' ? active : undefined;
         let message = thread?.messages.get(messageId);

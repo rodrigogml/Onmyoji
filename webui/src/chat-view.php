@@ -210,9 +210,23 @@ if ($chatLive ?? false) :
             </div>
             <div class="chat-header-actions">
                 <button class="chat-icon-button chat-context-open" type="button" data-chat-context-open
-                        aria-controls="chat-context-details" aria-label="Contexto da conversa" disabled>
-                    <?= $icon('activity') ?><span>Contexto</span><span data-chat-context-short hidden></span><span data-chat-context-percent hidden></span>
+                        popovertarget="chat-context-details" aria-label="Contexto da conversa" title="Contexto da conversa" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false">
+                        <circle class="chat-context-track" cx="12" cy="12" r="9"/>
+                        <circle data-chat-context-fill cx="12" cy="12" r="9" pathLength="100" transform="rotate(-90 12 12)" hidden/>
+                    </svg>
+                    <span data-chat-context-percent hidden></span>
                 </button>
+                <section class="chat-composer-popup chat-context-popover" id="chat-context-details" data-chat-context-usage
+                         popover="auto" aria-labelledby="chat-context-title">
+                    <h2 id="chat-context-title">Contexto da conversa</h2>
+                    <p data-chat-context-empty>O Codex ainda não informou o uso de contexto desta conversa.</p>
+                    <dl class="chat-context-values" data-chat-context-values hidden>
+                        <div><dt>Contexto em uso</dt><dd data-chat-context-used></dd></div>
+                        <div><dt>Janela do modelo</dt><dd data-chat-context-window></dd></div>
+                    </dl>
+                    <meter min="0" max="100" value="0" data-chat-context-meter aria-label="Percentual do contexto utilizado" hidden></meter>
+                </section>
                 <?php $renderConversationMenu(true); ?>
             </div>
         </header>
@@ -347,14 +361,6 @@ if ($chatLive ?? false) :
             <div class="chat-details-scroll" id="chat-changed-files" data-chat-details-view="changes" hidden>
                 <p class="chat-empty" data-chat-changes-empty>Nenhuma alteração de arquivo registrada neste turno.</p>
                 <ul class="chat-files-list" data-chat-changes-list aria-label="Arquivos alterados"></ul>
-            </div>
-            <div class="chat-details-scroll" id="chat-context-details" data-chat-details-view="context" data-chat-context-usage hidden>
-                <p class="chat-empty" data-chat-context-empty>O Codex ainda não informou o uso de contexto desta conversa.</p>
-                <dl class="chat-context-values" data-chat-context-values hidden>
-                    <div><dt>Contexto em uso</dt><dd data-chat-context-used></dd></div>
-                    <div><dt>Janela do modelo</dt><dd data-chat-context-window></dd></div>
-                </dl>
-                <meter min="0" max="100" value="0" data-chat-context-meter aria-label="Percentual do contexto utilizado" hidden></meter>
             </div>
         </div>
     </section>

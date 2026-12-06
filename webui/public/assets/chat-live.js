@@ -224,6 +224,7 @@ export function initializeChat(chat) {
 
     const telemetry = bindChatTelemetry(chat, {
         clone, endpoint, request, closePanel: fileClose,
+        refreshContext: (thread) => { if (thread) void refreshHistory(thread, { retrying: true }); },
         openChanges: (thread, messageId, trigger) => setFilesOpen(true, thread, null, { view: 'changes', messageId, trigger }),
     });
     let extensionOptions;
@@ -523,10 +524,10 @@ export function initializeChat(chat) {
         goals.sync(composerThread(), !regions.get('messages').inert);
         skills.sync(composerThread());
         const view = telemetrySelection?.view ?? 'files';
-        const heading = view === 'changes' ? 'Alterações do turno' : view === 'context' ? 'Contexto da conversa'
+        const heading = view === 'changes' ? 'Alterações do turno'
             : filesFromList ? `Arquivos de ${filesFromList.thread.title}` : 'Arquivos';
         if (filesTitle.textContent !== heading) filesTitle.textContent = heading;
-        const closeLabel = view === 'changes' ? 'Fechar alterações' : view === 'context' ? 'Fechar contexto' : 'Fechar arquivos';
+        const closeLabel = view === 'changes' ? 'Fechar alterações' : 'Fechar arquivos';
         fileClose.setAttribute('aria-label', closeLabel);
         fileClose.title = closeLabel;
         attachments.showDirectory(visible && view === 'files' ? filesThread : undefined);
@@ -2068,14 +2069,6 @@ export function initializeChat(chat) {
         });
     }
     fileClose.addEventListener('click', () => setFilesOpen(false));
-    const contextOpen = chat.querySelector('[data-chat-context-open]');
-    contextOpen.addEventListener('click', () => {
-        if (contextOpen.getAttribute('aria-expanded') === 'true') setFilesOpen(false);
-        else {
-            setFilesOpen(true, active, null, { view: 'context', trigger: contextOpen });
-            void refreshHistory(active, { retrying: true });
-        }
-    });
     for (const button of chat.querySelectorAll('[data-chat-details-tab]')) {
         button.addEventListener('click', () => {
             if (!active || filesFromList) return;

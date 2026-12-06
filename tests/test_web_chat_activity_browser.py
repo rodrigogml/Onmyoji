@@ -222,6 +222,7 @@ TURN_DETAILS_CHECK = r"""
     const node = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
     const plan = node('[data-chat-turn-plan]');
     const context = node('[data-chat-context-open]');
+    const contextPopover = node('[data-chat-context-usage]');
     const changes = node('[data-chat-turn-changes]');
     const dialog = node('[data-chat-diff-dialog]');
     const file = node('[data-chat-changed-file]');
@@ -240,7 +241,7 @@ TURN_DETAILS_CHECK = r"""
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(`Boolean(${node(`[data-chat-thread="${conversationId}"]`)})`, 'A conversa de teste deve aparecer na lista.');
     await click(node(`[data-chat-thread="${conversationId}"]`));
-    await waitFor(`${plan}?.textContent.includes('Conferir a regra') && ${context}?.textContent.includes('48')`,
+    await waitFor(`${plan}?.textContent.includes('Conferir a regra') && ${context}?.textContent.includes('31%')`,
         'O plano e a medição inicial devem aparecer com os comentários desativados.');
     if (!await evaluate(`${plan}.closest('.chat-turn').querySelector('.chat-message-user').nextElementSibling === ${plan}
         && !document.querySelector('[data-chat-comment]')`)) throw Error('O plano deve ficar abaixo da solicitação.');
@@ -249,7 +250,7 @@ TURN_DETAILS_CHECK = r"""
     const trigger = '/api/conversations/' + conversationId + '/messages?after=9999';
     if (!await evaluate(`fetch(${JSON.stringify(trigger)}).then(response => response.ok)`)) throw Error('Falha ao atualizar o turno.');
     await evaluate("window.dispatchEvent(new Event('online'))");
-    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24') && ${changes}`,
+    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('10%') && ${changes}`,
         'A página deve acompanhar a alteração do plano, dos arquivos e do contexto.');
     if (!await evaluate(`${plan} === turnPlan && ${plan}.open`)) throw Error('A atualização recolheu ou substituiu o plano aberto.');
     if (!await changesFollowReply()) throw Error('O resumo deve ficar centralizado abaixo da resposta e de seus controles.');
@@ -281,20 +282,29 @@ TURN_DETAILS_CHECK = r"""
     await waitFor(`document.activeElement === ${changes}`, 'Voltar das alterações deve devolver o foco ao resumo.');
     if (!await changesFollowReply()) throw Error('O resumo deve continuar centralizado abaixo da resposta no celular.');
     await click(context);
-    await waitFor(`${node('[data-chat-context-used]')}?.textContent.includes('24.000')
+    await waitFor(`${contextPopover}.matches(':popover-open') && ${node('[data-chat-context-used]')}?.textContent.includes('24.000')
         && ${node('[data-chat-context-window]')}?.textContent.includes('128.000')
-        && ${node('[data-chat-context-meter]')}?.value === 10`, 'O painel deve mostrar os valores exatos do contexto.');
-    await click(closePanel);
-    await waitFor(`document.activeElement === ${context}`, 'Fechar o contexto deve devolver o foco ao cabeçalho.');
+        && ${node('[data-chat-context-meter]')}?.value === 10
+        && ${node('[data-chat-context-fill]')}?.getAttribute('stroke-dasharray') === '10 100'`,
+        'O popover e o indicador devem mostrar a mesma medição.');
+    if (!await evaluate(`(() => {
+        const box = ${contextPopover}.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+            && !${node('[data-chat-region="messages"]')}.inert && ${closePanel}.closest('[inert]');
+    })()`)) throw Error('O popover deve caber no celular e manter a conversa interativa.');
+    await command('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await command('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await waitFor(`!${contextPopover}.matches(':popover-open') && document.activeElement === ${context}`,
+        'Escape deve fechar o popover e devolver o foco ao cabeçalho.');
     await command('Page.reload');
-    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24') && ${changes}`,
+    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('10%') && ${changes}`,
         'Recarregar a conversa deve restaurar as medições e alterações.');
     await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
     await click(node(`[data-chat-thread="${otherConversationId}"]`));
     await waitFor(`document.querySelector('[data-chat-title]')?.textContent === 'Conversa sem medição' && !${plan}
-        && !${context}.textContent.includes('24')`, 'Trocar de conversa deve descartar a medição anterior.');
+        && ${node('[data-chat-context-percent]')}.hidden`, 'Trocar de conversa deve descartar a medição anterior.');
     await click(node(`[data-chat-thread="${conversationId}"]`));
-    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24')`,
+    await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('10%')`,
         'Voltar à conversa deve restaurar sua própria medição.');
 """
 

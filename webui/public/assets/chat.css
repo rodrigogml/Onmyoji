@@ -2277,14 +2277,44 @@ a.chat-file-card {
 
 .chat-context-open {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
     gap: 0.35rem;
     padding-inline: 0.55rem;
     font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
-.chat-context-open [data-chat-context-percent] {
-    display: none;
+.chat-context-open .chat-context-track {
+    stroke: var(--border-strong);
+}
+
+.chat-context-open [data-chat-context-fill] {
+    stroke: var(--gold);
+}
+
+.chat-context-open:has(+ .chat-context-popover:popover-open) {
+    border-color: var(--selection-border);
+    background: var(--surface-hover);
+}
+
+.chat-context-popover {
+    position: fixed;
+    inset: 0 auto auto 0;
+    margin: 0;
+    padding: 0.85rem 1rem;
+}
+
+.chat-context-popover h2 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.chat-context-popover p {
+    margin: 0.5rem 0 0;
+    color: var(--muted);
+    font-size: 0.875rem;
 }
 
 .chat-details-body {
@@ -2318,7 +2348,7 @@ a.chat-file-card {
 .chat-context-values {
     display: grid;
     gap: 0.65rem;
-    margin-block: 0 0.75rem;
+    margin-block: 0.65rem 0;
 }
 
 .chat-context-values > div {
@@ -2338,6 +2368,7 @@ a.chat-file-card {
 
 [data-chat-context-meter] {
     width: 100%;
+    margin-top: 0.5rem;
     accent-color: var(--gold);
 }
 
@@ -2505,15 +2536,6 @@ button.chat-changed-file:is(:hover, :focus-visible) {
     box-shadow: inset 2px 0 var(--danger-text);
 }
 
-@container chat-view (max-width: 1150px) {
-    .chat-context-open:has([data-chat-context-percent]:not([hidden])) [data-chat-context-short] {
-        display: none;
-    }
-
-    .chat-context-open [data-chat-context-percent] {
-        display: inline;
-    }
-}
 .chat-content-block + .chat-content-block { margin-block-start: .75rem; }
 .chat-message-body:has(> .chat-content-block:only-child > .chat-sticker) {
     padding: 0;
