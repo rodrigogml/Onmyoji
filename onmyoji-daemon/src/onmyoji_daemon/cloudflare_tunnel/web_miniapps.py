@@ -13,7 +13,11 @@ if TYPE_CHECKING:
 
 def miniapps_status(setup: CloudflareWebSetup) -> dict[str, Any]:
     """Exibe a associação e os hostnames elegíveis sem ler segredos do Vault."""
-    result = setup.status()
+    return setup.status()
+
+
+def publication_choices(setup: CloudflareWebSetup, result: dict[str, Any]) -> dict[str, Any]:
+    """Acrescenta os domínios e hostnames elegíveis à gestão de túneis."""
     settings = setup.configuration.settings() if not result.get("configuration_issue") else {}
     result["settings"]["catalog_zone_alias"] = settings.get("catalog_zone_alias", "")
     try:

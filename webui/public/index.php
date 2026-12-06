@@ -106,7 +106,7 @@ if (!is_string($section) || !isset($sections[$section])) {
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
 $chatStartsInList = $section === 'conversas' && !isset($_GET['section']);
-$isPublicationSettings = in_array($section, ['cloudflare', 'tuneis', 'mini-apps'], true);
+$isPublicationSettings = in_array($section, ['cloudflare', 'tuneis'], true);
 $publicationNamespace = $section === 'tuneis' ? 'cloudflare' : $section;
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
 $keepassScope = keepassScreenScope($section);
@@ -444,7 +444,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'keepass', 'daemon', 'git'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -509,10 +509,10 @@ switch ($section) {
         }
         break;
     case 'keepass-access':
+    case 'mini-apps':
         break;
     case 'cloudflare':
     case 'tuneis':
-    case 'mini-apps':
         $cloudflareState = [];
         try {
             if ($portalResponse === null || $portalResponse['fragments'] !== []) {
@@ -521,7 +521,7 @@ switch ($section) {
                     || array_intersect(['cloudflare-executable-current', 'cloudflare-executable-selection'], $portalResponse['fragments']) !== []
                 );
                 $cloudflareState = cloudflareCall(
-                    $root, $instance, $section === 'mini-apps' ? 'miniapps_status' : 'status',
+                    $root, $instance, 'status',
                     $inspectVersions ? ['inspect_versions' => true] : [],
                 );
                 if ($inspectVersions && cloudflareBinaryUpdateIsStale($cloudflareResults, $cloudflareState)) {

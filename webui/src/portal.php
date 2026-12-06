@@ -13,16 +13,13 @@ function portalJson(array $payload, int $status = 200): never
 /** Seleciona os blocos que refletem o resultado da ação, incluindo suas dependências. */
 function portalPublicationFragments(string $section, string $action): array
 {
-    if ($section === 'mini-apps') {
-        return match ($action) {
-            'diagnose' => ['miniapps-diagnostics'],
-            'check_publication', 'inspect_publication' => ['miniapps-operations', 'miniapps-publication'],
-            default => ['miniapps-status', 'miniapps-operations', 'miniapps-bind', 'miniapps-publication'],
-        };
-    }
-
     if ($section === 'tuneis') {
         $catalogFragments = ['cloudflare-tunnels', 'cloudflare-tunnel-editors'];
+        if (in_array($action, ['configure', 'miniapps_bind', 'diagnose', 'inspect_publication', 'adopt_publication',
+            'provision', 'rollback_publication', 'operation_status'], true)) {
+            return ['cloudflare-notice', ...$catalogFragments, 'integrated-tunnel-status', 'integrated-tunnel-bind',
+                'integrated-tunnel-publication', 'integrated-tunnel-operations', 'integrated-tunnel-diagnostics'];
+        }
         return ['cloudflare-notice', ...match ($action) {
             'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
             'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', ...$catalogFragments],

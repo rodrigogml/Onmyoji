@@ -52,7 +52,7 @@ if action in {'status', 'miniapps_status'}:
               'account_entry_path_template': 'Shikigami/Serviço/Cloudflare:Conta:{alias}',
               'zone_entry_path_template': 'Shikigami/Serviço/Cloudflare:Zona:{domain}',
               'management': {'revision': catalog_revision, 'accounts': accounts},
-              'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test'}],
+              'miniapps_zones': [{'alias': 'principal', 'domain': 'exemplo.test', 'account': 'principal'}],
               'tunnel': {'configured': True, 'cloudflared_available': True}, 'daemon_running': True}
     state_path = request_path.with_name('miniapps-status.json' if action == 'miniapps_status' else 'status.json')
     if state_path.exists():
@@ -213,6 +213,10 @@ else:
             result.update(keepass_deleted=False, keepass_error={'code': 'vault_busy', 'message': 'Outra integração está atualizando o cofre KeePass.'})
     elif action == 'inspect_publication':
         result = {'operation_id': 'b' * 32, 'operation': 'inspect-publication', 'state': 'running'}
+    elif action == 'miniapps_bind':
+        assert data == {'revision': 'a' * 64, 'zone_alias': 'principal',
+                        'hostname': 'akuma.exemplo.test', 'confirm': True}
+        result = {'saved': True}
     elif action == 'operation_status':
         result = {'operation_id': 'b' * 32, 'operation': 'inspect-publication', 'state': 'succeeded',
                   'result': {'status': 'new'}}
@@ -1055,30 +1059,64 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert request_path.read_bytes() == previous_request
             assert post_json(tunnel_url, deletion | {"confirm": "1"})["message"]["text"] == "Túnel excluído."
 
-            mini_apps = f"http://{address}/?section=mini-apps"
-            for action in ("inspect_publication", "operation_status"):
-                payload = {"action": "mini-apps:" + action, "revision": "a" * 64,
-                           "confirm": "1", "operation_id": "b" * 32}
-                result = post_json(mini_apps, payload)
-
-            assert 'value="mini-apps:provision"' in result["markup"]
-            assert 'name="preview_id" value="' + "b" * 32 + '"' in result["markup"]
-
-            mini_error = "O conector de teste está indisponível."
-            mini_catalog_error = "O catálogo de teste das Mini Apps está indisponível."
-            request_path.with_name("miniapps-status.json").write_text(json.dumps({
-                "configuration_issue": {"message": mini_error}, "tunnel": {"last_error": mini_error},
-                "catalog_issue": {"message": mini_catalog_error},
+            # The integrated tunnel uses the same inventory, but its own configuration flow.
+            request_path.with_name("status.json").write_text(json.dumps({
+                "settings": {"hostname": "akuma.exemplo.test"},
+                "management": {"revision": 9, "accounts": [], "zones": [], "tunnels": [],
+                               "gateway": {"hostname": "akuma.exemplo.test", "reserved": True}},
+                "tunnel": {"configured": True, "provisioned": True, "connected": True,
+                           "running": True, "cloudflared_available": True},
             }), encoding="utf-8")
+            with browser.open(tunnel_url, timeout=5) as response:
+                markup = response.read().decode("utf-8")
+            integrated_row = markup.split('id="cloudflare-tunnel-record-__integrated__"', 1)[1].split("</tr>", 1)[0]
+            assert "akuma.exemplo.test" in integrated_row and "Conectado" in integrated_row
+            assert "cloudflare-manage-integrated-tunnel" in integrated_row
+            assert "delete_registered_tunnel" not in integrated_row
+            assert 'id="cloudflare-integrated-tunnel-dialog"' in markup
+            assert 'value="cloudflare:miniapps_bind"' in markup
+            binding = {"action": "cloudflare:miniapps_bind", "revision": "a" * 64,
+                       "zone_alias": "principal", "hostname": "akuma.exemplo.test"}
+            previous_request = request_path.read_bytes()
+            assert not post_json(tunnel_url, binding, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            assert post_json(tunnel_url, binding | {"confirm": "1"})["ok"]
+            for action in ("inspect_publication", "operation_status"):
+                result = post_json(tunnel_url, {"action": "cloudflare:" + action, "revision": "a" * 64,
+                                               "confirm": "1", "operation_id": "b" * 32})
+                assert result["ok"]
+            assert 'value="cloudflare:provision"' in result["markup"]
+            assert 'name="preview_id" value="' + "b" * 32 + '"' in result["markup"]
+            assert "integrated-tunnel-publication" in result["fragments"]
+            assert "integrated-tunnel-operations" in result["fragments"]
+
+            # Mini Apps has neither forms nor permission to execute old or forged tunnel requests.
+            mini_apps = f"http://{address}/?section=mini-apps"
+            previous_request = request_path.read_bytes()
             with browser.open(mini_apps, timeout=5) as response:
                 markup = response.read().decode("utf-8").split("</main>", 1)[0]
-            assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "miniapps_status", "data": {}}
-            mini_notices = PortalMessages()
-            mini_notices.feed(markup)
-            assert mini_notices.notifications.count(("error", mini_error)) == 1
-            assert ("error", mini_catalog_error) in mini_notices.notifications
-            assert all(error not in "".join(mini_notices.content) for error in (mini_error, mini_catalog_error))
-            assert "Operações recentes" in markup and 'value="mini-apps:provision"' in markup
+            assert 'href="?section=tuneis"' in markup
+            assert 'value="mini-apps:' not in markup and 'value="cloudflare:provision"' not in markup
+            for namespace in ("mini-apps", "cloudflare"):
+                for action in ("configure", "miniapps_bind", "inspect_publication", "provision",
+                               "adopt_publication", "rollback_publication", "operation_status"):
+                    rejected = post_json(mini_apps, {"action": namespace + ":" + action,
+                                                    "revision": "a" * 64, "confirm": "1",
+                                                    "operation_id": "b" * 32}, expected_status=422)
+                    assert not rejected["ok"]
+                    assert request_path.read_bytes() == previous_request
+
+            integrated_error = "O conector integrado de teste está indisponível."
+            request_path.with_name("status.json").write_text(json.dumps({
+                "configuration_issue": {"message": integrated_error},
+                "tunnel": {"last_error": integrated_error},
+            }), encoding="utf-8")
+            with browser.open(tunnel_url, timeout=5) as response:
+                markup = response.read().decode("utf-8").split("</main>", 1)[0]
+            notices = PortalMessages()
+            notices.feed(markup)
+            assert ("error", integrated_error) in notices.notifications
+            assert "integrated-tunnel-diagnostics" in markup
 
             config_error = "Configuração de teste indisponível."
             catalog_error = "Catálogo de teste indisponível."
@@ -1110,5 +1148,57 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 assert config_error in fallback
                 assert (tunnel_error in fallback) == tunnel_visible
                 assert (catalog_error in fallback) == catalog_visible
+        finally:
+            server.terminate()
+
+
+def test_integrated_tunnel_dialog_configures_and_polls_on_tunnels_page(tmp_path: Path) -> None:
+    from tests.web_chromium import run_browser_check
+
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(ROOT / "webui", tmp_path / "webui")
+    module = tmp_path / "onmyoji-daemon/src/onmyoji_daemon/cloudflare_tunnel/web.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(PYTHON_BRIDGE, encoding="utf-8")
+    config = tmp_path / "configs/onmyoji-system.toml"
+    config.parent.mkdir()
+    config.write_text(f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n',
+                      encoding="utf-8")
+    create_admin(php, tmp_path)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{listener.getsockname()[1]}"
+    base = f"http://{address}"
+    browser, cookies = new_browser()
+    environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
+    with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+        try:
+            sign_in(browser, base, server=server)
+            run_browser_check(tmp_path, base, cookies, r"""
+    await command('Page.navigate', {url: base + '/?section=tuneis'});
+    await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-manage-integrated-tunnel')", 'Túnel integrado ausente da tabela.');
+    await evaluate("window.originalTunnelPage = document.querySelector('#portal-view'); document.querySelector('#cloudflare-manage-integrated-tunnel').click()");
+    const dialog = '#cloudflare-integrated-tunnel-dialog';
+    await waitFor("document.querySelector('" + dialog + "[open]')", 'A configuração integrada não abriu.');
+    await evaluate(`(() => {
+        const form = document.querySelector('${dialog} [name=action][value="cloudflare:inspect_publication"]').form;
+        form.elements.confirm.checked = true;
+        form.querySelector('button[type=submit]').click();
+    })()`);
+    await waitFor("document.querySelector('" + dialog + ' [name=action][value="cloudflare:provision"]' + "')",
+                  'A consulta não concluiu por polling nem apresentou o provisionamento no diálogo.');
+    if (!await evaluate("document.querySelector('" + dialog + "[open]') && window.originalTunnelPage === document.querySelector('#portal-view')")) {
+        throw new Error('A consulta fechou o diálogo ou recarregou a página.');
+    }
+    await evaluate("document.querySelector('" + dialog + " > footer [data-portal-close-dialog]').click()");
+    await command('Page.navigate', {url: base + '/?section=mini-apps'});
+    await waitFor("document.querySelector('#portal-view[data-portal-view=mini-apps]')", 'Mini Apps não abriu.');
+    if (await evaluate(`!!document.querySelector('#portal-view form [name=action][value^="mini-apps:"], #portal-view form [name=action][value^="cloudflare:"]')`)) {
+        throw new Error('Mini Apps ainda controla túneis.');
+    }
+""", timeout=45)
         finally:
             server.terminate()

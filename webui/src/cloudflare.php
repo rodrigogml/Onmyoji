@@ -57,12 +57,13 @@ function submitCloudflare(string $root, string $section, string $action, array $
         'rollback_publication'];
     $allowed = match ($section) {
         'cloudflare' => [...$binary, ...$catalog],
-        'tuneis' => $tunnels,
-        'mini-apps' => $integrated,
+        'tuneis' => [...$tunnels, ...$integrated],
+        'mini-apps' => [],
         default => [],
     };
     $managementActions = [...$catalog, ...$tunnels];
-    if ($action !== 'operation_status' && !in_array($action, $allowed, true)) {
+    if (($action === 'operation_status' && !in_array($section, ['cloudflare', 'tuneis'], true))
+        || ($action !== 'operation_status' && !in_array($action, $allowed, true))) {
         throw new RuntimeException('Operação indisponível nesta seção.');
     }
     $credentialReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];

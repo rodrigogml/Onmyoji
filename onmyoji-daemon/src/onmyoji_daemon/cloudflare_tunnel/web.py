@@ -38,7 +38,7 @@ from .management.catalog import (
 from .management.remote import ManagementCloudflareClient, zone_api_token
 from .recovery import publication_backup_files
 from .service import active_binary_revision, release_catalog_executable, require_active_binary_revision
-from .web_miniapps import miniapps_bind, miniapps_status
+from .web_miniapps import miniapps_bind, miniapps_status, publication_choices
 
 
 CONFIG_FIELDS = ("account_id", "zone_id", "hostname", "credential_profile", "credential_entry_path")
@@ -659,6 +659,7 @@ class CloudflareWebSetup:
                 item.get("running") is True and is_managed_cloudflared_path(self.root, str(item.get("executable") or ""))
                 for item in management.get("tunnels", [])
             )
+            publication_choices(self, result)
         return result
 
     def _diagnose_executable(self) -> dict[str, Any]:

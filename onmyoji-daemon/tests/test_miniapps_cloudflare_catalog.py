@@ -32,9 +32,10 @@ def publication(tmp_path, monkeypatch):
     return setup, checked
 
 
-def test_link_catalog_hostname_preserves_separate_vault_references(publication):
+@pytest.mark.parametrize("status_action", ["status", "miniapps_status"])
+def test_link_catalog_hostname_preserves_separate_vault_references(publication, status_action):
     setup, checked = publication
-    status = setup.perform("miniapps_status", {})
+    status = setup.perform(status_action, {})
     assert status["miniapps_zones"] == [{"alias": "portal", "account": "empresa", "domain": "example.com"}]
     assert status["miniapps_hostnames"][0] == {"hostname": "apps.example.com", "zone": "portal"}
 
