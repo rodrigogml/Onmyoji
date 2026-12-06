@@ -367,15 +367,6 @@
     flex: none;
 }
 
-.chat-thread-avatar:has([data-chat-thread-project-icon]:not([hidden])) {
-    color: var(--gold);
-}
-
-.chat-thread-avatar > :is([data-chat-thread-default-icon], [data-chat-thread-project-icon]) {
-    display: grid;
-    place-items: center;
-}
-
 [data-chat-no-project] .chat-project-group-icon {
     visibility: hidden;
 }

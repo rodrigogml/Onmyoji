@@ -65,7 +65,7 @@ $renderCatalogueCard = static function (?array $thread = null, string $id = '', 
     ?>
     <div class="chat-thread-card<?= $live ? ' chat-thread-swipe-content' : '' ?>">
         <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
-            <span class="chat-thread-avatar chat-tone-<?= $escape($thread['tone'] ?? 'blue') ?>">
+            <span class="chat-thread-avatar<?= isset($thread['tone']) ? ' chat-tone-' . $escape($thread['tone']) : '' ?>">
                 <?php if ($live) : ?><span data-chat-thread-default-icon><?= $chatIcon('chat') ?></span><span data-chat-thread-project-icon hidden></span>
                 <?php else : ?><?= $chatIcon($thread['icon'] ?? 'chat') ?><?php endif; ?>
             </span>
@@ -585,7 +585,7 @@ $portalCommand = "# Na raiz do Onmyōji\nphp -S 127.0.0.1:8080 -t webui/public";
 $threads = [
     'portal' => [
         'title' => 'Prévia do portal', 'preview' => 'Separei o roteiro de validação em três etapas.', 'time' => '14:32',
-        'tone' => 'gold', 'icon' => 'globe', 'pinned' => true,
+        'icon' => 'globe', 'pinned' => true,
         'prompt' => 'Pode preparar o roteiro para eu validar a prévia do portal? Quero abrir localmente e conferir a navegação e os anexos no celular.',
         'reply' => 'Separei o roteiro em três etapas. O comando abaixo abre a prévia local do portal.',
         'files' => [
@@ -617,7 +617,7 @@ $threads = [
     ],
     'ideias' => [
         'title' => 'Notas do projeto', 'preview' => 'Agrupei as ideias para a próxima revisão.', 'time' => '09:44', 'yesterday' => true,
-        'tone' => 'gold', 'icon' => 'file', 'pinned' => false,
+        'icon' => 'file', 'pinned' => false,
         'prompt' => 'Guarde as ideias para testar a navegação no próximo ciclo.',
         'reply' => 'Agrupei as ideias para a próxima revisão. Vamos começar pela busca de conversas, pelos atalhos de teclado e pelo fluxo de anexos em telas estreitas.',
         'files' => [],

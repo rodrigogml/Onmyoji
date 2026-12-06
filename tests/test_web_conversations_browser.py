@@ -792,6 +792,9 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
     create_admin(php, tmp_path)
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    (tmp_path / "configs/web-ui/appearance.toml").write_text(
+        'schema_version = 1\n[palette]\nprimary = "#ff5757"\n', encoding="utf-8"
+    )
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
     browser, cookies = new_browser()
@@ -889,6 +892,24 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor("document.querySelector('[data-chat-project-groups]')?.textContent.includes('Revisar fontes')", 'O catálogo não agrupou o projeto.');
                 await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Faltou a seção Sem projeto.');
                 const projectGroup = `[...document.querySelectorAll('.chat-project-group')].find(group => group.querySelector('[data-chat-project-group-name]').textContent === 'Pesquisa')`;
+                const checkCatalogueIcons = async () => {
+                    const iconsFit = await evaluate(`(() => {
+                        const withProject = (${projectGroup}).querySelector('.chat-thread-avatar [data-project-icon]');
+                        const withoutProject = document.querySelector('[data-chat-no-project] [data-chat-thread-default-icon] svg');
+                        return [withProject, withoutProject].every(svg => {
+                            const avatar = svg.closest('.chat-thread-avatar').getBoundingClientRect();
+                            const card = svg.closest('[data-chat-thread]');
+                            const title = card.querySelector('[data-chat-thread-title]').getBoundingClientRect();
+                            const preview = card.querySelector('[data-chat-thread-preview]').getBoundingClientRect();
+                            const drawingHeight = svg.getBBox().height * svg.getScreenCTM().d;
+                            return getComputedStyle(svg).stroke === 'rgb(255, 87, 87)'
+                                && avatar.top <= title.top + 1 && avatar.bottom >= preview.bottom - 1
+                                && avatar.right <= title.left && drawingHeight >= 32;
+                        });
+                    })()`);
+                    if (!iconsFit) throw Error('Os ícones da lista devem ocupar as duas linhas e usar a cor principal da skin.');
+                };
+                await checkCatalogueIcons();
                 if (!await evaluate(`(() => {
                     const grouped = ${projectGroup};
                     const general = document.querySelector('[data-chat-no-project] .chat-thread-avatar');
@@ -940,6 +961,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor("document.querySelector('[data-chat-has-conversation]') && document.querySelector('[data-chat-project-context]').textContent.includes('Pesquisa') && document.querySelector('[data-chat-title]').textContent === 'Rascunho Pesquisa'", 'O celular não abriu a conversa vinculada.');
                 await click('[data-chat-show=threads]');
                 await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'threads'", 'Voltar no celular não abriu a lista.');
+                await checkCatalogueIcons();
                 if (!await evaluate(`(() => {
                     const list = document.querySelector('[data-chat-live-catalogue]');
                     const filter = document.querySelector('[data-chat-project-filter]');

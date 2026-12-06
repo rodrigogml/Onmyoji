@@ -89,7 +89,7 @@ Em **Ícone do projeto**, escolha um dos 28 símbolos reservados aos projetos. A
 
 No compositor de nova conversa, use o botão à esquerda de **Meta da conversa** para abrir a escolha de projeto. Ele mostra o compasso em **Sem projeto** e assume o símbolo do projeto escolhido com fundo destacado. A ação **Nova conversa neste projeto**, na seção correspondente, já abre o compositor com o projeto escolhido. O vínculo é definido no primeiro envio ou na criação de uma meta e acompanha a conversa e suas ramificações. Use os filtros do catálogo para ver conversas fixadas, sem projeto ou de projetos arquivados. Os rascunhos de texto e anexos do novo compositor são separados por projeto.
 
-Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
+O ícone ocupa a altura das duas linhas à esquerda do cartão. O símbolo do projeto e o balão de conversas sem projeto usam a cor principal da skin. O título fica na primeira linha. A segunda reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
 
 No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.
 
