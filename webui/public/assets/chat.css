@@ -578,7 +578,7 @@
     display: grid;
     gap: 0.2rem;
     width: min(16rem, calc(100vw - 2rem));
-    max-height: 55dvh;
+    max-height: var(--chat-conversation-menu-max-height, calc(100dvh - 1rem));
     padding: 0.35rem;
     overflow-y: auto;
     border: 1px solid var(--border-strong);

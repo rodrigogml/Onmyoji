@@ -28,9 +28,18 @@ export function bindConversationMenu(chat, actions) {
     if (!toggle || !menu) return;
 
     const items = bindMenuKeyboard(menu, close);
+    let viewportListeners;
+
+    function fit() {
+        if (menu.hidden) return;
+        const viewport = window.visualViewport;
+        const bottom = viewport ? viewport.offsetTop + viewport.height : document.documentElement.clientHeight;
+        menu.style.setProperty('--chat-conversation-menu-max-height', `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`);
+    }
 
     function close(focus = false) {
         if (menu.hidden) return;
+        viewportListeners?.abort();
         menu.hidden = true;
         toggle.setAttribute('aria-expanded', 'false');
         if (focus && !toggle.disabled) toggle.focus({ preventScroll: true });
@@ -39,6 +48,14 @@ export function bindConversationMenu(chat, actions) {
     function open(last = false) {
         if (toggle.disabled) return;
         menu.hidden = false;
+        fit();
+        viewportListeners?.abort();
+        viewportListeners = new AbortController();
+        const options = { signal: viewportListeners.signal };
+        window.addEventListener('resize', fit, options);
+        window.visualViewport?.addEventListener('resize', fit, options);
+        window.visualViewport?.addEventListener('scroll', fit, options);
+        document.addEventListener('portal:section', () => close(), options);
         toggle.setAttribute('aria-expanded', 'true');
         items().at(last ? -1 : 0)?.focus({ preventScroll: true });
     }

@@ -73,6 +73,35 @@ PREFERENCES_CHECK = r"""
         const m = document.querySelector('[data-chat-menu]'), rect = m.getBoundingClientRect();
         return m.querySelector('button').hasAttribute('data-chat-rename') && rect.left >= 0 && rect.right <= innerWidth;
     })()`)) throw Error('A primeira ação ou a posição do menu móvel está incorreta.');
+    const deletionVisibility = await evaluate(`(() => {
+        const menu = document.querySelector('[data-chat-menu]');
+        const remove = menu.querySelector('[data-chat-delete]');
+        const archive = menu.querySelector('[data-chat-archive]');
+        const bounds = menu.getBoundingClientRect(), rect = remove.getBoundingClientRect();
+        const visible = [...menu.querySelectorAll('[role=menuitem]:not([hidden])')];
+        return { belowArchive: visible[visible.indexOf(archive) + 1] === remove,
+            visible: rect.top >= bounds.top && rect.bottom <= bounds.bottom && rect.bottom <= innerHeight,
+            menuHeight: bounds.height, deleteBottom: rect.bottom, menuBottom: bounds.bottom };
+    })()`);
+    if (!deletionVisibility.belowArchive || !deletionVisibility.visible) {
+        throw Error('Excluir deve aparecer abaixo de Arquivar sem ficar escondido: ' + JSON.stringify(deletionVisibility));
+    }
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 400, deviceScaleFactor: 1, mobile: false});
+    await waitFor("document.querySelector('[data-chat-menu]').getBoundingClientRect().bottom <= innerHeight - 7", 'O menu não acompanhou a redução da janela.');
+    await evaluate("document.querySelector('[data-chat-delete]').scrollIntoView({block: 'nearest'})");
+    const deletePoint = await evaluate(`(() => {
+        const button = document.querySelector('[data-chat-delete]'), rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        return { x, y, reachable: button.contains(document.elementFromPoint(x, y)) };
+    })()`);
+    if (!deletePoint.reachable) throw Error('Excluir não ficou acessível ao rolar o menu em janela baixa.');
+    for (const type of ['mousePressed', 'mouseReleased']) {
+        await command('Input.dispatchMouseEvent', {type, x: deletePoint.x, y: deletePoint.y, button: 'left', clickCount: 1});
+    }
+    await waitFor("document.querySelector('[data-chat-lifecycle-dialog][open]') && document.querySelector('[data-chat-lifecycle-title]').textContent === 'Excluir conversa?'", 'Excluir não abriu a confirmação.');
+    await click('[data-chat-lifecycle-cancel]');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile: false});
+    await click('[data-chat-conversation-menu]');
     await key('Escape', 'Escape');
     await waitFor("document.activeElement.matches('[data-chat-conversation-menu]') && document.querySelector('[data-chat-conversation-menu]').getAttribute('aria-expanded') === 'false'", 'Escape deve fechar o menu e devolver o foco.');
     await evaluate(`window.catalogRequests = [];
