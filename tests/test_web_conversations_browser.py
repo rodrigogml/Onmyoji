@@ -918,9 +918,9 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 if (!await evaluate(`(() => {
                     const collection = [...document.querySelectorAll('[data-projects-icon-options] svg')].map(icon => icon.innerHTML);
                     const system = [...document.querySelectorAll('svg:not([data-project-icon])')].map(icon => icon.innerHTML);
-                    return new Set(collection).size === 28 && collection.every(glyph => !system.includes(glyph));
-                })()`)) throw Error('A coleção deve oferecer 28 símbolos distintos dos controles do portal.');
-                await click('[name=icon][value="28"]');
+                    return new Set(collection).size === 29 && collection.every(glyph => !system.includes(glyph));
+                })()`)) throw Error('A coleção deve oferecer 29 símbolos distintos dos controles do portal.');
+                await click('[name=icon][value="29"]');
                 await select('[name=workspace_mode]', 'custom');
                 const workspaceControlsFit = (stacked) => evaluate(`(() => {
                     const input = document.querySelector('[name=workspace]').getBoundingClientRect();
@@ -946,7 +946,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await click('[data-projects-browser-confirm]');
                 await waitFor(`!document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[name=workspace]').value === ${JSON.stringify(selectedWorkspace)}`, 'O caminho escolhido não foi preenchido.');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="28"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
+                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="29"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
                 await click('[data-projects-delete]:not([hidden])');
                 await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
                 await click('[data-projects-delete-dialog] [value=cancel]');
@@ -1062,14 +1062,14 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await select('[name=workspace_mode]', 'custom');
                 if (!await workspaceControlsFit(true)) throw Error('Em 320 px, a verificação deve ficar abaixo do campo e à direita.');
                 await select('[name=workspace_mode]', 'inherit');
-                await evaluate("document.querySelector('[name=icon][value=\"28\"]').focus()");
+                await evaluate("document.querySelector('[name=icon][value=\"29\"]').focus()");
                 await waitFor("document.querySelector('[data-projects-icon-options]').scrollTop > 0", 'O último ícone deve ser alcançável pelo teclado.');
-                await click('[name=icon][value="28"]');
+                await click('[name=icon][value="29"]');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"28\"]')", 'O ícone atualizado não apareceu no cadastro.');
+                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"29\"]')", 'O ícone atualizado não apareceu no cadastro.');
                 await click(`[data-projects-list] a[href$="project=${projectId}&new=1"]`);
                 await waitFor(`${selected} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && !document.querySelector('[data-chat-has-conversation]')`, 'O atalho não abriu o rascunho de projeto na navegação do portal.');
-                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"28\"]') && document.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon=\"28\"]')", 'A lista de conversas e o botão retraído devem exibir o novo ícone.');
+                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"29\"]') && document.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon=\"29\"]')", 'A lista de conversas e o botão retraído devem exibir o novo ícone.');
             """)
         linked = gateway.store.web_catalog(owner, project=project["id"])["conversations"]
         assert {record["title"] for record in linked} == {"Rascunho Pesquisa", "Revisar fontes"}

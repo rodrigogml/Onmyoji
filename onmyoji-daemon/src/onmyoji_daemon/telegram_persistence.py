@@ -31,7 +31,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -218,13 +218,17 @@ class GatewayStore:
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (28,?)", (time.time(),))
 
             if version <= 28:
-                migrate_project_icon_collection(self.db)
+                migrate_project_icon_collection(self.db, max_icon=28)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (29,?)", (time.time(),))
 
             if version <= 29:
                 if "details" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_activity)")}:
                     self.db.execute("ALTER TABLE web_activity ADD COLUMN details TEXT")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (30,?)", (time.time(),))
+
+            if version <= 30:
+                migrate_project_icon_collection(self.db, max_icon=29)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (31,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

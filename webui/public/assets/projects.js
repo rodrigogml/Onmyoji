@@ -70,7 +70,7 @@ export function initializeProjectsPage(root) {
     for (let icon = 1; icon <= PROJECT_ICON_COUNT; icon += 1) {
         const option = document.createElement('label');
         option.className = 'projects-icon-option';
-        option.title = `Ícone ${icon}`;
+        option.title = icon === 29 ? '企 — Projeto' : `Ícone ${icon}`;
         const input = document.createElement('input');
         input.type = 'radio';
         input.name = 'icon';

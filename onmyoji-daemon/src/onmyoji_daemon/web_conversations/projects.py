@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 PROJECT_OPTIONS = ("model", "reasoning_effort", "service_tier")
 DEFAULT_PROJECT_ICON = 1
-PROJECT_ICON_COUNT = 28
+PROJECT_ICON_COUNT = 29
 _FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS, "instructions", "icon")
 _CHANGES = frozenset(_FIELDS) - {"id", "revision"}
 _SELECT = ",".join(f"p.{key}" for key in _FIELDS)
@@ -68,10 +68,10 @@ def migrate_project_icons(database: sqlite3.Connection) -> None:
                          f" CHECK(typeof(icon)='integer' AND icon BETWEEN {DEFAULT_PROJECT_ICON} AND 18)")
 
 
-def migrate_project_icon_collection(database: sqlite3.Connection) -> None:
+def migrate_project_icon_collection(database: sqlite3.Connection, *, max_icon: int) -> None:
     """Amplia a faixa de ícones sem reconstruir a tabela referenciada pelas conversas."""
     database.execute(f"ALTER TABLE web_projects ADD COLUMN icon_expanded INTEGER NOT NULL DEFAULT {DEFAULT_PROJECT_ICON}"
-                     f" CHECK(typeof(icon_expanded)='integer' AND icon_expanded BETWEEN {DEFAULT_PROJECT_ICON} AND {PROJECT_ICON_COUNT})")
+                     f" CHECK(typeof(icon_expanded)='integer' AND icon_expanded BETWEEN {DEFAULT_PROJECT_ICON} AND {max_icon})")
     database.execute("UPDATE web_projects SET icon_expanded=icon")
     database.execute("ALTER TABLE web_projects DROP COLUMN icon")
     database.execute("ALTER TABLE web_projects RENAME COLUMN icon_expanded TO icon")
