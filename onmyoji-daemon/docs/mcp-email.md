@@ -60,6 +60,14 @@ IMAP usa UIDVALIDITY/UID e busca sem marcar mensagens como lidas. POP3 exige UID
 
 Corpos e anexos recebidos são conteúdo não confiável. HTML é convertido em texto sem carregar recursos. Para enviar imagens no corpo, informe `inline_images` com `path` e `content_id`, e referencie cada uma no HTML como `cid:<content_id>`, por exemplo `<img src="cid:logo">`. As imagens são lidas somente em raízes autorizadas e enviadas como partes MIME relacionadas; imagens não referenciadas, CIDs repetidos e arquivos que não sejam imagens reconhecidas são recusados. Downloads e exportações criam arquivos novos em raízes autorizadas do workspace. A mensagem MIME é limitada a 50 MiB, anexos individuais a 25 MiB e texto retornado a 65.536 caracteres por padrão. Esses limites, paginação, orçamento de busca POP3 e timeout são ajustáveis no TOML. Nenhuma skill do Onmyōji é copiada para o workspace; o procedimento está em `workflows.read`, id `email-operations`.
 
+## Assinatura SMTP por conta
+
+Abra **Configurações › MCP: Ferramentas › E-mail** e use **Assinatura** na linha de uma conta com SMTP. O texto pode acompanhar uma imagem. O MCP aplica o rodapé na submissão SMTP de novas mensagens, respostas, encaminhamentos, rascunhos e respostas automáticas enviadas pela conta. A imagem é incorporada ao MIME por CID. A alternativa textual recebe somente o texto configurado. A assinatura em HTML trata o texto digitado como texto literal.
+
+A configuração padrão limita a imagem a 600 × 200 pixels e 120 KiB. O operador pode ajustar o máximo até 1.200 × 600 pixels e 256 KiB. A interface aceita arquivos PNG, JPEG e WebP para preparação. O MCP recodifica a imagem como PNG com transparência ou JPEG, remove metadados e mantém a proporção se precisar reduzir as dimensões. O TOML registra os limites e o identificador do arquivo normalizado em `configs/mcp/email/signatures/`, uma pasta privada da instância. Inclua essa pasta na cópia de segurança ao migrar a configuração.
+
+A assinatura é aplicada durante o envio e respeita os limites MIME da conta. Se a imagem configurada estiver indisponível, o MCP informa a pendência antes de iniciar a submissão SMTP. Uma tentativa já registrada conserva o resultado associado ao `request_id` quando a configuração da assinatura muda.
+
 ## Submissões SMTP
 
 Envios usam `request_id` para reconhecer repetição da mesma chamada. O registro `configs/mcp/email/submissions.sqlite3` contém identidade, hash e resultado, sem corpo ou anexos. Estados `accepted` e `partially_accepted` significam aceite pelo servidor SMTP, não entrega ao destinatário. `unknown` indica resultado incerto; a integração não repete automaticamente nem permite usar a mesma chave com conteúdo diferente.

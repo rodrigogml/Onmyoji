@@ -115,4 +115,5 @@
 /configs/daemon/services/mini-apps/*.sqlite3
 /configs/daemon/services/mini-apps/*.sqlite3-*
 /configs/mcp/secrets/
+/configs/mcp/email/signatures/
 # END ONMYOJI MANAGED GITIGNORE

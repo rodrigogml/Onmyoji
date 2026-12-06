@@ -82,6 +82,9 @@ require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
+if (($_GET['section'] ?? null) === 'mcp-email' && array_key_exists('signature_image', $_GET)) {
+    mcpEmailSignatureImage($root, $method, $_GET['signature_image']);
+}
 
 $sections = [
     'visao-geral' => ['label' => 'Visão geral', 'group' => 'Instância', 'icon' => 'overview'],

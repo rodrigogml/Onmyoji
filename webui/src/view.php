@@ -54,6 +54,7 @@ $icon = static function (string $name): string {
         'install' => '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
         'close' => '<path d="m6 6 12 12M18 6 6 18"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
+        'signature' => '<path d="M3 17c4.5-3 8.5-8.2 7-11-1.8-3.3-5.7 2-4.8 7.3.8 4.3 4.8 4 7-.7 1.5 4.4 4.2 2.9 6.8.8M4 21h16"/>',
         'test' => '<path d="M9 3h6m-5 0v7l-4.7 7.4A2.3 2.3 0 0 0 7.2 21h9.6a2.3 2.3 0 0 0 1.9-3.6L14 10V3M8 14h8m-5 4h.1"/>',
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
@@ -160,6 +161,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-email.css')) ?>">
     <script src="<?= $escape($versionedAsset('mcp-email.js')) ?>" defer></script>
+    <script src="<?= $escape($versionedAsset('mcp-email-signature.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('chat.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('panel-resize.css')) ?>">
     <script src="<?= $escape($versionedAsset('chat-viewport.js')) ?>" type="module"></script>

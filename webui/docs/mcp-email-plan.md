@@ -24,6 +24,10 @@ O catálogo é a entrada principal. Os detalhes da conta permanecem no diálogo 
 
 O teste executa no runtime MCP e mostra resultado independente para cada conexão configurada. Diferencie falhas de resolução, conexão, certificado e autenticação. Use uma verificação de leitura sem alterar mensagens para IMAP ou POP3 e um teste de sessão e autenticação para SMTP. Um envio de teste, se disponibilizado, é uma ação separada com destinatário explícito e confirmação. Informe o aceite do servidor SMTP como resultado da submissão.
 
+### Assinatura no painel
+
+A ação **Assinatura** da conta SMTP abre um diálogo separado para editar texto, imagem e limites. O recorte e a prévia usam o arquivo local no navegador até salvar. O runtime confirma os limites e publica a imagem normalizada na configuração privada. No envio, o MCP monta o rodapé e incorpora a imagem por CID. [Contrato da assinatura SMTP](../../onmyoji-daemon/docs/mcp-email.md#assinatura-smtp-por-conta)
+
 ### OAuth no painel
 
 Mostre **Autorizar** junto à conexão OAuth pendente. Configure primeiro o cliente e apresente o endereço de callback registrado no broker, com ação de copiar. Abra o consentimento em nova aba. Preserve a revisão do cadastro no portal e mostre estados de autorização pendente, concluída, recusada, expirada ou cancelada. Atualize o painel ao voltar do provedor. Se o callback HTTPS da instância estiver indisponível, indique o ajuste necessário em **Publicação de Mini Apps**. O callback loopback continua disponível no configurador para um navegador na máquina da instância. [Publicação externa do daemon](../../onmyoji-daemon/docs/publicacao-externa.md)

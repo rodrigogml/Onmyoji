@@ -186,6 +186,8 @@ class EmailService:
             sender = getaddresses(msg.get_all("From", []))[0][1]
             if operation == "forward_message":
                 if args.get("forward_format", "attachment") == "attachment": msg.add_attachment(original)
+        if signature := account.get("signature"):
+            messages.apply_signature(self.root, msg, signature, limits)
         international = any(not value.isascii() for value in [sender, *recipients])
         raw = msg.as_bytes(policy=policy.SMTPUTF8 if international else policy.SMTP)
         require(len(raw) <= limits["max_message_bytes"], "message_too_large", "Mensagem excede o limite configurado.")

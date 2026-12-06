@@ -45,6 +45,44 @@
     color: var(--muted);
 }
 
+.mcp-email-signature-limits {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+    gap: 0.75rem;
+}
+
+.mcp-email-signature :is(input[type="number"], input[type="file"]) {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.55rem;
+    background: var(--field);
+    color: var(--text);
+}
+
+.mcp-email-signature-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.mcp-email-signature-saved img,
+.mcp-email-signature-canvas {
+    max-width: 100%;
+    max-height: 17.5rem;
+    object-fit: contain;
+    background: var(--field);
+    border-radius: 0.45rem;
+}
+
+.mcp-email-signature-canvas[data-signature-source] {
+    touch-action: none;
+    cursor: crosshair;
+}
+
 .mcp-email-catalog .catalog-row-actions {
     white-space: nowrap;
 }

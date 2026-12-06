@@ -5,6 +5,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import formatdate, make_msgid, getaddresses, formataddr
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 import mimetypes
@@ -12,6 +13,7 @@ import os
 import re
 
 from .contracts import require, text
+from .signature import read_image
 
 
 class PlainHTML(HTMLParser):
@@ -110,6 +112,64 @@ def addresses(values, label: str) -> list[str]:
     parsed = getaddresses(values)
     require(len(parsed) == len(values) and all(address and "@" in address and not any(c.isspace() for c in address) for _, address in parsed), "invalid_address", f"{label} inválido.")
     return [address for _, address in parsed]
+
+
+def _body_text(part: EmailMessage) -> str:
+    data = part.get_payload(decode=True) or b""
+    try:
+        return data.decode(part.get_content_charset() or "utf-8", errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
+def _replace_body(part: EmailMessage, value: str, subtype: str) -> None:
+    headers = [(key, part[key]) for key in ("Content-ID", "Content-Location", "Content-Disposition", "Content-Language") if key in part]
+    part.set_content(value, subtype=subtype)
+    for key, header in headers:
+        part[key] = header
+
+
+def apply_signature(root: Path, message: EmailMessage, signature: dict, limits: dict) -> None:
+    """Acrescenta o rodapé no envio, preservando alternativas MIME e anexos do rascunho."""
+    text_footer = signature.get("text", "")
+    asset = read_image(root, signature["image"]) if "image" in signature else None
+    if not text_footer and asset is None:
+        return
+    require(asset is None or len(asset.data) <= limits["max_attachment_bytes"], "attachment_too_large",
+            "A imagem de assinatura excede o limite de anexos da conta. Reduza-a no painel.")
+    plain = message.get_body(preferencelist=("plain",))
+    html = message.get_body(preferencelist=("html",))
+    if plain is None and html is None:
+        plain = EmailMessage(policy=message.policy)
+        plain.set_content("")
+        if message.get_content_subtype() != "mixed":
+            message.make_mixed()
+        message.get_payload().insert(0, plain)
+    original_plain = _body_text(plain) if plain is not None else ""
+    if plain is not None and text_footer:
+        separator = "\n\n" if original_plain.strip() else ""
+        _replace_body(plain, original_plain.rstrip("\r\n") + separator + text_footer, "plain")
+    if html is None and asset is None:
+        return
+    footer = escape(text_footer).replace("\n", "<br>\n")
+    if asset is not None:
+        cid = make_msgid()
+        image = f'<img src="cid:{cid[1:-1]}" alt="Assinatura" width="{asset.width}" height="{asset.height}">'
+        footer = f"{footer}<br>\n{image}" if footer else image
+    footer = f'\n<div class="onmyoji-signature">{footer}</div>\n'
+    if html is None:
+        plain.add_alternative(escape(original_plain).replace("\n", "<br>\n") + footer, subtype="html")
+        html = plain.get_payload()[-1]
+    else:
+        original_html = _body_text(html)
+        closing = re.search(r"</(?:body|html)\s*>", original_html, re.IGNORECASE)
+        offset = closing.start() if closing else len(original_html)
+        _replace_body(html, original_html[:offset] + footer + original_html[offset:], "html")
+    if asset is not None:
+        related = next((part for part in message.walk()
+                        if part.get_content_type() == "multipart/related" and any(child is html for child in part.iter_parts())), html)
+        filename = "assinatura.jpg" if asset.subtype == "jpeg" else "assinatura.png"
+        related.add_related(asset.data, maintype="image", subtype=asset.subtype, cid=cid, filename=filename, disposition="inline")
 
 
 def inline_images(account: dict, args: dict, limits: dict, attachment_cache: dict[str, bytes] | None = None) -> list[tuple[Path, str, bytes, str, str]]:

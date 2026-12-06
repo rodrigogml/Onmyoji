@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .contracts import identifier, require, text
 from .scheduling import interval_seconds
+from .signature import validate_signature
 
 
 DEFAULTS = {"timeout_seconds": 30, "page_size": 50, "max_message_bytes": 52428800,
@@ -29,7 +30,7 @@ def validate_configuration(data: dict) -> None:
     for name, account in data["accounts"].items():
         identifier(name)
         require(isinstance(account, dict) and type(account.get("enabled")) is bool, "invalid_config", "Estado de conta inválido.")
-        require(set(account) <= {"enabled", "description", "address", "display_name", "allowed_senders", "readable_roots", "writable_roots", "sent_copy", "folders", "incoming", "smtp", "monitoring"}, "invalid_config", "Campos desconhecidos na conta de e-mail.")
+        require(set(account) <= {"enabled", "description", "address", "display_name", "allowed_senders", "readable_roots", "writable_roots", "sent_copy", "folders", "incoming", "smtp", "monitoring", "signature"}, "invalid_config", "Campos desconhecidos na conta de e-mail.")
         text(account.get("description"), "Descrição", 240)
         address = text(account.get("address"), "Endereço", 254)
         require(re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", address) is not None, "invalid_config", "Endereço de e-mail inválido.")
@@ -75,6 +76,8 @@ def validate_configuration(data: dict) -> None:
                 text(folder, "Pasta")
         if account.get("sent_copy") == "append":
             require(account.get("incoming", {}).get("protocol") == "imap" and bool(account["folders"].get("sent")), "invalid_config", "Cópia APPEND exige IMAP e pasta de enviados.")
+        if "signature" in account:
+            validate_signature(account["signature"])
         monitoring = account.get("monitoring")
         if monitoring is not None:
             require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
@@ -133,6 +136,13 @@ def render_configuration(data: dict) -> str:
             lines.extend(f"{key} = {quote(value)}" for key, value in account[kind].items() if key != "auth")
             lines.extend(("", f"[{prefix}.{kind}.auth]"))
             lines.extend(f"{key} = {quote(value)}" for key, value in account[kind]["auth"].items())
+        signature = account.get("signature")
+        if signature is not None:
+            lines.extend(("", f"[{prefix}.signature]"))
+            lines.extend(f"{key} = {quote(value)}" for key, value in signature.items() if key != "image")
+            if "image" in signature:
+                lines.extend(("", f"[{prefix}.signature.image]"))
+                lines.extend(f"{key} = {quote(value)}" for key, value in signature["image"].items())
         monitoring = account.get("monitoring")
         if monitoring is not None:
             lines.extend(("", f"[{prefix}.monitoring]"))

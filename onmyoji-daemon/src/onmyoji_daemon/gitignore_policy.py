@@ -27,7 +27,7 @@ _NATIVE_DIRECTORIES = (
 )
 _OPERATIONAL_DIRECTORIES = (
     *_NATIVE_DIRECTORIES, "state", "tmp", "venv", "configs/codex-cli",
-    "configs/web-runtime", "configs/daemon/services/gateway/tls", "configs/mcp/secrets",
+    "configs/web-runtime", "configs/daemon/services/gateway/tls", "configs/mcp/secrets", "configs/mcp/email/signatures",
     *(f"configs/daemon/services/{service}/tls" for service in LISTENER_TLS_SERVICES),
     MINIAPPS_STATE.as_posix(), MINIAPPS_TMP.as_posix(), "configs/daemon/services/mini-apps/file-reviews",
     "configs/web-ui/tls",

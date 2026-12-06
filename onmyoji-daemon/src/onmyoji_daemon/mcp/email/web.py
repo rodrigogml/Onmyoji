@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from base64 import b64decode, b64encode
+import binascii
 import imaplib
 import json
 from pathlib import Path
@@ -15,6 +17,7 @@ from ..credentials.keepass import CredentialError
 from .configuration import validate_configuration
 from .connections import Connections
 from .contracts import EmailError, digest, identifier, require
+from .signature import LIMITS, normalize_image, read_image, signature_defaults, store_image, validate_signature
 
 
 KINDS = ("incoming", "smtp")
@@ -30,6 +33,7 @@ def catalog(config: McpConfiguration, document: dict) -> dict:
         )}
         view.update(name=name, display_name=account.get("display_name", "Conta"), sent_copy=account.get("sent_copy", "server"),
                     monitoring=account.get("monitoring", {}).get("enabled", False))
+        view["signature"] = {**signature_defaults(), **account.get("signature", {})}
         for kind in KINDS:
             if endpoint := account.get(kind):
                 auth = endpoint["auth"]
@@ -114,12 +118,48 @@ def test_connections(root: Path, account: dict, limits: dict) -> tuple[bool, str
     return not failed, " · ".join(results) + "."
 
 
+def save_signature(config: McpConfiguration, document: dict, name: str, form: dict, revision: str) -> dict:
+    account = document["accounts"][name]
+    require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir uma assinatura.")
+    signature = {"text": form.get("signature_text", "").replace("\r\n", "\n").replace("\r", "\n")}
+    for key in LIMITS:
+        value = form.get(key, "")
+        require(isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 4,
+                "invalid_signature_limit", "Informe limites de imagem válidos.")
+        signature[key] = int(value)
+    validate_signature(signature)
+    previous_image = account.get("signature", {}).get("image")
+    if upload := form.get("signature_upload"):
+        try:
+            data = b64decode(upload, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise EmailError("invalid_signature_image", "A imagem enviada não pôde ser lida.") from error
+        signature["image"] = store_image(config.root, normalize_image(data, signature))
+    elif previous_image and form.get("remove_signature_image") != "1":
+        if (previous_image["width"] > signature["max_width"] or previous_image["height"] > signature["max_height"]
+                or previous_image["bytes"] > signature["max_kib"] * 1024):
+            stored = read_image(config.root, previous_image)
+            previous_image = store_image(config.root, normalize_image(stored.data, signature))
+        signature["image"] = previous_image
+    account["signature"] = signature
+    config.save_email(document, expected_revision=revision)
+    if image := signature.get("image"):
+        return {"message": f"Assinatura salva. Imagem: {image['width']} × {image['height']} px, {image['bytes']} bytes."}
+    return {"message": "Assinatura salva."}
+
+
 def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     """Aplica a revisão exibida no portal às operações de conta."""
     document = config.email()
     validate_configuration(document)
     if action == "status":
         return catalog(config, document)
+    if action == "signature_image":
+        account = document["accounts"].get(identifier(form.get("name")), {})
+        metadata = account.get("signature", {}).get("image")
+        require(bool(metadata), "signature_image_missing", "Esta conta não tem imagem de assinatura.")
+        image = read_image(config.root, metadata)
+        return {"content_type": f"image/{image.subtype}", "image": b64encode(image.data).decode("ascii")}
     revision = form.get("revision")
     require(revision == digest(document), "stale_revision", "As contas mudaram em outra sessão. Reabra E-mail e confira a edição antes de salvar.")
     name = identifier(form.get("name"))
@@ -127,6 +167,8 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     previous = accounts.get(name)
     creating = action == "create"
     require((previous is None) == creating, "account_conflict", "Esse nome já está em uso." if creating else "Conta indisponível.")
+    if action == "signature_save":
+        return save_signature(config, document, name, form, revision)
     if action == "test":
         connected, message = test_connections(config.root, previous, document["defaults"])
         return {"message": message, "connected": connected}
@@ -167,7 +209,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, required=True)
-    parser.add_argument("action", choices=("status", "create", "edit", "remove", "test", "enable", "disable"))
+    parser.add_argument("action", choices=("status", "create", "edit", "remove", "test", "enable", "disable", "signature_save", "signature_image"))
     args = parser.parse_args()
     try:
         result = dispatch(McpConfiguration(args.home), args.action, json.load(sys.stdin))

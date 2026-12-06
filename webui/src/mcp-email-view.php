@@ -147,8 +147,10 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
     <?php });
 };
 
+require __DIR__ . '/mcp-email-signature-view.php';
+
 $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static function () use (
-    $accounts, $vaults, $fields, $button, $dialog, $editor, $mcpEmailUrl, $mcpEmailError, $renderCatalogTable, $escape
+    $accounts, $vaults, $fields, $button, $dialog, $editor, $signatureEditor, $mcpEmailUrl, $mcpEmailError, $renderCatalogTable, $escape
 ): void {
     if ($mcpEmailError !== null) { ?>
         <div class="form-fields"><p role="alert"><?= $escape($mcpEmailError) ?></p></div>
@@ -173,6 +175,9 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
             <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form>
                 <?php $fields('test', $name); $button('test', 'Testar conexão', $name); ?>
             </form>
+            <?php if (isset($account['smtp'])) : ?>
+                <?php $button('signature', 'Assinatura', $name, ['dialog' => 'mcp-email-signature-' . $name]); ?>
+            <?php endif; ?>
             <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form>
                 <?php $fields($active ? 'disable' : 'enable', $name); ?>
                 <button class="primary-button secondary-button catalog-icon-button activation-switch"
@@ -207,6 +212,9 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
     foreach ($accounts as $account) {
         $name = $account['name'];
         $editor($account);
+        if (isset($account['smtp'])) {
+            $signatureEditor($account);
+        }
         $dialog('mcp-email-remove-' . $name, 'Remover conta', 'Confirmar remoção', static function () use ($fields, $name, $escape): void {
             $fields('remove', $name); ?>
             <input type="hidden" name="confirm" value="1">

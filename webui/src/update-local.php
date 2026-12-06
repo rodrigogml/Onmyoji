@@ -22,7 +22,7 @@ const WEBUI_UPDATE_DIRECTORY_MOVES = [
     'state/daemon/services/mini-apps/legacy-data' => 'shikigami-miniapps/.state/legacy-data',
 ];
 const WEBUI_UPDATE_LEGACY_RUNTIME = [
-    ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets',
+    ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets', 'configs/mcp/email/signatures',
     'configs/codex-cli', 'configs/web-runtime', 'configs/shikigami/linux-execution.json',
     'configs/web-ui/admin-auth.json', 'configs/web-ui/tls',
     'shikigami-miniapps/.state', 'shikigami-miniapps/.tmp',

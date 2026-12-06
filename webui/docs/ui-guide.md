@@ -98,6 +98,12 @@ O fundo do botão **Meta** fica ligado enquanto a meta estiver ativa, mesmo com 
 
 **Pausar**, **Retomar** e **Remover meta** também estão disponíveis como `/goal pause`, `/goal resume` e `/goal clear`. O comando `/goal edit` abre o editor. Remover uma meta ou substituir uma meta ainda em aberto pede confirmação. As respostas já registradas ficam no histórico da conversa.
 
+### Assinatura da conta de e-mail
+
+Na linha de uma conta com envio SMTP, abra **Assinatura**. Preencha o texto, adicione uma imagem ou combine os dois. O rodapé é incluído no envio SMTP dessa conta. Ao salvar os dois campos vazios, a conta deixa de acrescentar assinatura.
+
+O painel mostra as dimensões e o tamanho da imagem original e destaca arquivos acima de **600 × 200 px** ou **120 KiB**. Ajuste os limites no diálogo. Arraste na prévia ou edite as coordenadas para recortar. Use **Selecionar tudo** e **Confirmar redução** para manter a área inteira. A prévia mostra a dimensão e o tamanho preparados. Após salvar, o painel mostra os valores efetivamente armazenados.
+
 ## Componentes de tela
 
 Os componentes de `webui/src/view-components.php` estão disponíveis nas telas e nos fragmentos renderizados por `view.php`. Use os nomes do catálogo de ícones. A escala responsiva, a tipografia, o espaçamento, as bordas e o foco usam os estilos compartilhados do portal.
