@@ -1825,6 +1825,9 @@ export function initializeChat(chat) {
 
     function queueFailure(error) {
         if (error.status === 401 || error.status === 403) return connectionMessage(error);
+        if ((error.status === 404 && !error.code) || error.status === 405) {
+            return 'O serviço Web não reconhece as ações da fila. Reinicie o serviço Web do portal para carregar a atualização e recarregue esta página.';
+        }
         if (error.code === 'steer_unavailable') return 'O turno atual não aceita redirecionamento. A mensagem permanece na fila.';
         if (['revision_conflict', 'conversation_busy', 'not_found'].includes(error.code)) {
             return 'A mensagem mudou ou já saiu da fila. Confira o estado atual.';

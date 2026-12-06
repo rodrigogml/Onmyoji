@@ -46,7 +46,7 @@ QUEUE_CHECK = r"""
             },
             fail,
             rejectNextSubmit() { nextSubmitFails = true; },
-            rejectNextAction() { nextActionFails = true; },
+            rejectNextAction(status = 503) { nextActionFails = status; },
             finishQueued() {
                 update(active, {state: 'completed'});
                 history.push({...message('previous-reply', ++sequence, 'Resposta anterior concluída', 'completed'),
@@ -84,7 +84,9 @@ QUEUE_CHECK = r"""
             const [messageId, endpoint] = url.pathname.slice(messages.length + 1).split('/');
             if (endpoint === 'queue' && options?.method === 'POST') {
                 if (nextActionFails) {
+                    const status = nextActionFails;
                     nextActionFails = false;
+                    if (status === 404) return new Response('<h1>Not Found</h1>', {status, headers: {'Content-Type': 'text/html'}});
                     return Response.json({error: {code: 'service_unavailable'}}, {status: 503});
                 }
                 const payload = JSON.parse(options.body);
@@ -249,6 +251,18 @@ QUEUE_CHECK = r"""
         if (!await evaluate(`!${node('[data-chat-composer-feedback]')}.textContent && !${queue}.hidden
             && ${input}.value === 'Rascunho preservado durante a falha'`)) {
             throw Error(`A falha de ${name} não pode perder a fila, alterar o rascunho nem deixar um erro no layout.`);
+        }
+        await click(node('[data-portal-notification-close]'));
+    }
+    for (const name of ['edit', 'discard', 'steer']) {
+        await evaluate('window.queueFixture.rejectNextAction(404)');
+        await openQueue();
+        await click(action(name));
+        await waitFor(`document.querySelector('[data-portal-notification="error"]')?.textContent.includes('Reinicie o serviço Web do portal')
+            && !${menu}.disabled && !${input}.readOnly`, `A rota antiga deve orientar a reabertura do serviço Web em ${name}.`);
+        if (!await evaluate(`!${node('[data-chat-composer-feedback]')}.textContent && !${queue}.hidden
+            && ${input}.value === 'Rascunho preservado durante a falha'`)) {
+            throw Error('O erro de rota não pode alterar a fila nem o rascunho.');
         }
         await click(node('[data-portal-notification-close]'));
     }
