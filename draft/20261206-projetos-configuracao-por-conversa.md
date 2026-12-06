@@ -1,8 +1,10 @@
 # Projetos como camada de contexto e configuração
 
-**Status:** brainstorm / proposta em elaboração  
-**Data:** 2026-12-06  
-**Escopo:** definição funcional e diretrizes arquiteturais preliminares. As recomendações deste documento não representam decisões de implementação aprovadas.
+**Status:** plano em elaboração, com decisões de vínculo, diretório e escopo da primeira entrega registradas
+
+**Data:** 2026-12-06
+
+**Escopo:** definição funcional e diretrizes arquiteturais para a primeira entrega de Projetos na Web UI.
 
 A revisão descreve as seções do catálogo de conversas, a escolha do diretório de trabalho e os contratos de implementação da Web UI ao Gateway. [Plano de implementação](../docs/draft/projetos-e-workspaces-web.md)
 
@@ -43,7 +45,7 @@ Para cada propriedade, o nível mais específico que possuir um valor explícito
 
 ### 3.1. Herança dinâmica
 
-Recomendação: armazenar no Projeto apenas os valores que ele realmente define, deixando ausentes os campos que devem herdar o padrão global.
+Para modelo, raciocínio e velocidade, armazenar no Projeto apenas os valores que ele realmente define, deixando ausentes os campos que devem herdar o padrão global.
 
 Não copiar os valores globais para o Projeto no momento de sua criação. Isso evita transformar uma herança em uma cópia desatualizada.
 
@@ -54,7 +56,7 @@ Consequências esperadas:
 - Uma configuração explícita em nível de conversa prevalece sobre alterações nos níveis superiores.
 - A interface deve distinguir valores definidos localmente de valores herdados.
 
-Esse comportamento é uma recomendação a confirmar. É necessário decidir se determinadas configurações deverão ser congeladas por conversa ou se todas seguirão a herança dinâmica.
+O diretório efetivo de uma conversa vinculada é registrado na criação. A herança do diretório padrão da instância é resolvida nesse momento.
 
 ### 3.2. Configuração efetiva
 
@@ -104,7 +106,7 @@ As instruções do Projeto são uma contribuição adicional ao mecanismo de com
 
 ### 4.5. Diretório de trabalho
 
-Todo Projeto tem um diretório efetivo. A opção inicial **Usar pasta padrão da instância** herda o diretório configurado no Codex CLI. **Usar diretório próprio** exige indicar uma pasta existente no servidor e validá-la com as permissões do daemon. Quando a pasta própria se torna indisponível, a conversa continua acessível, e o envio informa como corrigir a pasta antes de executar novamente.
+Todo Projeto tem um diretório efetivo. A opção inicial **Usar pasta padrão da instância** herda o diretório configurado no Codex CLI. **Usar diretório próprio** aceita uma pasta local existente, acessível pela conta do daemon. O Gateway considera o acesso de leitura e escrita efetivo da instalação, inclusive no sandbox isolado. No modo de escrita, o diretório efetivo entra na política do Codex como raiz gravável conforme a política da instância. Se a pasta registrada se tornar indisponível, o histórico continua acessível para consulta e o envio indica o problema.
 
 O diretório efetivo orienta a descoberta de `AGENTS.md`, skills e configurações locais compatíveis com o runtime. O `README.md` fica disponível para leitura pelo agente e pode ser referenciado pelas instruções do repositório. A pasta é uma escolha do Projeto, exibida na conversa para consulta. [Contrato de diretório efetivo](../docs/draft/projetos-e-workspaces-web.md#o-que-o-diretório-próprio-deve-entregar)
 
@@ -133,25 +135,11 @@ O Composer atual já lê as instruções gerais e a identidade, incorpora instru
 
 ### 5.2. Canais e caminhos de execução
 
-A funcionalidade não deve ficar limitada à interface web. As configurações e instruções resolvidas precisam ser respeitadas por todos os caminhos que iniciam ou continuam conversas, incluindo, conforme aplicável:
-
-- Interface web.
-- Codex CLI.
-- Codex App Server.
-- Telegram.
-- Outros canais e integrações existentes.
-
-A Web UI e o Telegram compartilham o Gateway, com contratos de sessão distintos. O launcher interativo, o CLI direto e o ingresso de eventos também têm entradas próprias. O plano detalhado prevê uma resolução comum e um vínculo de Projeto explícito em cada canal que o oferecer.
+A primeira entrega cobre criação, seleção e administração de Projetos pela Web UI. O Gateway recebe o identificador opcional do Projeto ao criar a conversa e o leva ao fluxo do Codex App Server. O mesmo contrato pode ser reutilizado depois pelo CLI, pelo Telegram e por outras interfaces. Nessa entrega, esses pontos de entrada usam o contexto da instância.
 
 ## 6. Associação entre Projetos e conversas
 
-Recomendação inicial:
-
-- Uma conversa pertence a, no máximo, um Projeto.
-- Uma conversa também pode não pertencer a Projeto algum.
-- Uma nova conversa pode ser criada a partir de um Projeto.
-- Uma conversa existente pode ser associada a um Projeto ou transferida para outro.
-- A conversa mantém uma referência estável ao Projeto, independente de renomeações.
+O usuário seleciona um Projeto ou **Sem projeto** ao criar a conversa. Essa escolha é permanente e independe de renomeações. O histórico permanece no contexto em que foi criado, inclusive quando duas conversas usam a mesma pasta de trabalho.
 
 ### 6.1. Conversas sem Projeto
 
@@ -159,24 +147,20 @@ Deve continuar sendo possível criar conversas sem Projeto. Nesse caso, aplicam-
 
 A seleção de Projeto não deve ser obrigatória.
 
-### 6.2. Mudança de Projeto
+### 6.2. Novas conversas e ramificações
 
-Recomendação: permitir transferir uma conversa entre Projetos ou removê-la de um Projeto.
-
-Ao mudar a associação, as propriedades herdadas passam a ser resolvidas a partir do novo Projeto. Ao voltar para **Sem projeto**, recuperar os padrões registrados na criação. Overrides explícitos da conversa devem ser preservados, salvo ação explícita do usuário para removê-los.
-
-A interface deve mostrar alterações no diretório, nas instruções e nos padrões herdados. A transferência precisa respeitar o contexto das mensagens e metas já aceitas e confirmar que o runtime consegue aplicar o novo diretório com o histórico existente.
+Para trabalhar em outro Projeto, o usuário inicia uma conversa independente no contexto escolhido. Uma ramificação preserva o Projeto e o diretório da conversa de origem.
 
 ### 6.3. Efeito de alterações no Projeto sobre conversas existentes
 
 Há duas estratégias possíveis:
 
 - **Herança dinâmica:** conversas vinculadas recebem alterações futuras do Projeto nas propriedades que não sobrescreveram.
-- **Configuração congelada:** a conversa mantém a configuração efetiva que possuía quando foi criada ou vinculada.
+- **Configuração registrada na criação:** a conversa mantém o valor inicial da propriedade.
 
 Recomendação preliminar: adotar herança dinâmica para as propriedades não sobrescritas, mantendo overrides explícitos em nível de conversa. Mudanças em instruções do Projeto também passariam a valer nas próximas interações, e a revisão aplicada seria registrada para rastreabilidade.
 
-Essa escolha precisa ser confirmada, pois altera o comportamento de conversas em andamento e o histórico de execução.
+O diretório de trabalho registrado na criação acompanha a conversa vinculada. Alterações na pasta padrão do Projeto se aplicam a novas conversas.
 
 ## 7. Overrides em nível de conversa
 
@@ -207,17 +191,13 @@ Operações funcionais consideradas:
 
 ### 8.1. Arquivamento
 
-Recomendação: um Projeto arquivado deixa de aparecer como opção padrão para novas conversas, mas continua acessível para consulta e preserva suas conversas e histórico.
+Um Projeto arquivado fica acessível para consulta e preserva suas conversas e seu histórico. A reativação volta a disponibilizá-lo para novas conversas e ramificações.
 
 Deve ser possível reativá-lo.
 
 ### 8.2. Exclusão
 
-Recomendação: excluir um Projeto não deve excluir automaticamente as conversas associadas.
-
-Antes da exclusão, a interface deverá explicar o que acontecerá com essas conversas e exigir uma decisão explícita, por exemplo, mantê-las sem Projeto ou reassociá-las.
-
-A primeira versão pode exigir que o usuário resolva todos os vínculos antes de habilitar a exclusão. As conversas preservam o histórico e seus anexos após a desvinculação.
+A exclusão se aplica a Projetos sem conversas vinculadas, inclusive arquivadas. Para um Projeto com histórico, usar **Arquivar**.
 
 ## 9. Interface web
 
@@ -253,7 +233,7 @@ O catálogo terá seções recolhíveis por Projeto e uma seção **Sem projeto*
 
 Ao iniciar uma conversa, o usuário poderá selecionar um Projeto ou continuar sem Projeto. Ao partir de uma seção, o compositor já seleciona o Projeto correspondente. O registro é criado pelo primeiro envio ou pela ativação de uma meta.
 
-Na interface da conversa, o Projeto associado deverá permanecer visível e acessível para alteração, respeitando as regras de transferência.
+Na interface da conversa, o Projeto associado e o diretório efetivo ficam disponíveis para consulta.
 
 ### 9.4. Exibição da configuração efetiva
 
@@ -268,10 +248,10 @@ Estas diretrizes são hipóteses para orientar a investigação técnica, não d
 - Projetos devem ser persistidos como dados operacionais da instância, não como arquivos permanentes de configuração ou identidade do Shikigami.
 - A solução deve reutilizar o SQLite operacional do Gateway, onde a Web UI já guarda conversas, preferências, revisões e vínculos de execução.
 - Cada Projeto deve possuir identificador estável, independente do nome.
-- Conversas devem referenciar o Projeto por identificador, quando houver.
+- O Gateway recebe o identificador opcional do Projeto na criação da conversa. O vínculo fica registrado ao lado da identidade da conversa.
 - Um componente central deve resolver a configuração efetiva combinando Sistema, Projeto e Conversa.
 - O Instruction Composer existente deve continuar sendo o ponto central de composição.
-- A resolução deve ser reutilizada por todos os canais e caminhos de execução.
+- O Gateway fornece um contrato de criação e resolução reutilizável por interfaces futuras. A primeira integração é a Web UI.
 - Alterações de configuração e instruções devem permitir rastrear qual revisão foi aplicada a cada execução.
 
 Os contratos preliminares de persistência, endpoints e migração estão no plano de implementação para revisão. [Persistência e contratos HTTP](../docs/draft/projetos-e-workspaces-web.md#3-persistência-e-contratos-http)
@@ -283,42 +263,43 @@ Para manter a primeira versão concentrada, recomenda-se não incluir inicialmen
 - Compartilhamento de Projetos entre usuários.
 - Membros, papéis e permissões específicas por Projeto.
 - Controle de acesso granular.
+- Seleção e gerenciamento de Projetos no CLI, Telegram e demais interfaces.
+- Diretórios em compartilhamentos de rede e unidades mapeadas.
 - Novas identidades ou Shikigamis criados automaticamente por Projeto.
 - Um mecanismo alternativo de instruções separado do Composer existente.
 
 Esses temas poderão ser avaliados posteriormente, caso exista necessidade real.
 
-## 12. Decisões recomendadas para confirmação
+## 12. Decisões e recomendações
 
-A tabela consolida as recomendações discutidas. Nenhum item deve ser considerado aprovado apenas por estar registrado aqui.
+A tabela reúne as decisões de escopo e as recomendações de configuração para a primeira entrega.
 
-| Tema | Recomendação preliminar |
+| Tema | Comportamento |
 | --- | --- |
 | Relação entre Projeto e Shikigami | Projeto é contexto de trabalho; não altera a identidade do Shikigami. |
 | Hierarquia de configuração | Conversa > Projeto > Sistema. |
 | Valores não definidos | Herdar dinamicamente do nível superior. |
 | Conversas existentes | Receber alterações nas propriedades herdadas do Projeto. |
 | Conversas sem Projeto | Manter o comportamento vigente de padrões de execução registrados na criação e usar a pasta padrão da instância. |
-| Diretório de trabalho do Projeto | Herança da pasta da instância ou pasta própria validada pelo Gateway. Usar o diretório efetivo na abertura e na execução da sessão. |
+| Diretório de trabalho do Projeto | Pasta padrão da instância ou pasta local própria validada com as permissões do daemon e do sandbox. Registrar o caminho efetivo na criação de cada conversa vinculada. |
 | Overrides por conversa | Permitir sobrescritas individuais. |
 | Instruções da conversa | Complementar, nunca substituir, instruções superiores. |
-| Mudança de Projeto | Permitir; preservar overrides explícitos da conversa. |
+| Vínculo da conversa | Permanente desde a criação, inclusive para **Sem projeto**. |
 | Arquivamento | Retirar da seleção padrão de novas conversas, preservando histórico. |
-| Exclusão | Não excluir conversas automaticamente. |
-| Canais | Aplicar a resolução e composição em todos os canais. |
+| Exclusão | Disponível para Projetos sem conversas vinculadas. |
+| Canais | Web UI na primeira entrega. O vínculo opcional na criação é um contrato do Gateway para integrações futuras. |
 | Alterações globais | Afetar Projetos e conversas que continuem herdando o valor. |
 | Rastreabilidade | Registrar valores efetivos e origem/revisão das configurações e instruções aplicadas. |
 
 ## 13. Questões técnicas a investigar
 
-Antes de liberar a execução com pasta própria, validar em Windows e Linux a retomada e a ramificação em outro `cwd`, a atualização de instruções, a descoberta de perfis locais e os limites de escrita. Confirmar também o comportamento de metas nativas e da recuperação de trabalhos após reinício. O plano detalhado define os casos de aceite e as dependências por fluxo.
+Antes de liberar a execução com pasta própria, validar em Windows e Linux a retomada e a ramificação no diretório registrado, a descoberta de instruções e perfis locais e a leitura e a escrita sob a conta do daemon e o sandbox ativo. Confirmar também metas nativas e recuperação de trabalhos após reinício. O plano detalhado define os casos de aceite e as dependências por fluxo.
 
 ## 14. Etapas sugeridas
 
 1. Qualificar o App Server e o isolamento entre diretórios.
 2. Implementar persistência, resolução de configuração e execução Web.
 3. Entregar a navegação, a administração de Projetos e as seções do catálogo.
-4. Habilitar transferências com histórico após a certificação do runtime e validar o contexto compartilhado nos demais canais.
 
 [Sequência de implementação e critérios de aceite](../docs/draft/projetos-e-workspaces-web.md#5-sequência-de-implementação-e-critérios-de-aceite)
 
@@ -330,3 +311,4 @@ Antes de liberar a execução com pasta própria, validar em Windows e Linux a r
 | 2026-12-06 | Expansão do conceito: Projeto como camada de contexto entre Sistema e Conversa, com herança, overrides, associação, ciclo de vida, integração ao Composer e funcionamento multicanal. |
 | 2026-12-06 | Inclusão de recomendações preliminares, decisões a confirmar, questões técnicas e etapas sugeridas. |
 | 2026-12-06 | Revisão da navegação, das seções por Projeto, do diretório de trabalho efetivo e dos impactos de execução. |
+| 2026-12-06 | Definição do vínculo permanente, dos diretórios locais com validação de sandbox e da primeira entrega na Web UI com contrato de criação no Gateway. |
