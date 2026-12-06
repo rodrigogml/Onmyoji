@@ -151,11 +151,11 @@ export function initializeChat(chat) {
     function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
         const current = thread === composerThread();
         const visible = current && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
-        const inline = !visible || kind === 'pending' || source === 'queue' || source === 'draft-storage';
+        const inline = kind === 'pending';
         if (thread) thread.sendFeedback = text ? { text, source, kind, inline } : null;
         if (current) {
             showChatFeedback(composerFeedback, inline ? text : '', kind);
-            notifyChat(input, text && !inline ? { text, kind } : null, { key: 'chat-send-result' });
+            notifyChat(input, text && !inline && visible ? { text, kind } : null, { key: 'chat-send-result' });
         }
     }
 
@@ -724,6 +724,7 @@ export function initializeChat(chat) {
                 entry = { node, turn, recover, fork, forkStatus };
                 thread.messageNodes.set(item.id, entry);
             }
+            entry.turn.dataset.chatSequence = item.sequence;
             if (entry.previousTime !== previousTime || entry.item?.created_at !== item.created_at) {
                 entry.day = messageDaySeparator(item.created_at, previousTime);
                 entry.previousTime = previousTime;
@@ -871,7 +872,8 @@ export function initializeChat(chat) {
         }
         const attachmentsChanged = !sameAttachments(previous?.attachments, message.attachments);
         const commentsChanged = mergeCommentWindow(message, previous, visibleActivityKinds(thread.record).length > 0);
-        if (previous?.state === message.state && previous?.text === message.text
+        if (previous?.sequence === message.sequence && previous?.created_at === message.created_at
+            && previous?.state === message.state && previous?.text === message.text
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
             && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
@@ -1793,9 +1795,9 @@ export function initializeChat(chat) {
         try {
             ({ message: result } = await request(`${path}/queue`, { action, revision: message.queue_revision }));
         } catch (error) {
-            if (action !== 'edit' || (error.status && error.status < 500)) throw error;
+            if (action === 'steer' || (error.status && error.status < 500)) throw error;
             const { message: observed } = await request(path);
-            if (observed?.queue_removal !== 'edit') throw error;
+            if (observed?.queue_removal !== action) throw error;
             result = observed;
         }
         if (!validMessage(result)) throw new RequestError(0);

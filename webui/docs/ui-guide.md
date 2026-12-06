@@ -68,6 +68,8 @@ O estado da execução aparece à esquerda, acima do campo de mensagem. À direi
 
 Abra **Opções da mensagem na fila** para devolver o texto e os anexos ao compositor com **Editar**, remover a mensagem da fila com **Descartar** ou enviá-la ao turno atual do Codex com **Direcionar**. Ao editar, um rascunho que já estiver no compositor é preservado ao final. Se o turno não aceitar o redirecionamento, a mensagem permanece na fila.
 
+A mensagem enfileirada entra no histórico quando começa seu processamento, depois da resposta anterior. Ao direcionar uma mensagem ao turno em andamento, ela entra no ponto da intervenção e divide o Log do Trabalho entre os registros anteriores e posteriores. Falhas nas ações da fila usam as notificações do portal com opção de fechar, sem inserir mensagens de erro no layout do compositor.
+
 No menu da conversa, **Exportar conversa** baixa o histórico em Markdown. O arquivo reúne as falas com os respectivos remetentes, os comentários e resumos de raciocínio registrados, o Log do Trabalho, as falhas e as mudanças de configuração. Planos, nomes dos anexos e resumos das alterações de arquivos também entram na exportação quando disponíveis.
 
 Abra **Plano** abaixo da sua mensagem para acompanhar as etapas registradas pelo Codex. O histórico mantém o último estado registrado de cada etapa, inclusive quando a execução é interrompida. O plano aparece quando o Codex o envia, independentemente da opção de mostrar comentários.

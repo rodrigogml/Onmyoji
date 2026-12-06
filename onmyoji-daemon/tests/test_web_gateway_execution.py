@@ -468,11 +468,21 @@ def test_web_steers_explicit_input_past_the_ordinary_queue(web_steering, monkeyp
     correction = gateway.store.web_submit(owner, conversation, "3" * 16, "Aplicar esta correção")
     assert gateway.store.next_input("web:" + conversation, 0)["text"] == ordinary["text"]
     assert not any(method == "turn/steer" for method, _ in app.calls)
+    with gateway.store.lock, gateway.store.db:
+        gateway.store.db.execute("UPDATE web_conversations SET show_activity=1 WHERE id=?", (conversation,))
+    execution = gateway.store.db.execute("SELECT execution_id FROM inbox_items WHERE id=(SELECT inbox_id FROM web_messages WHERE id=?)", (first["id"],)).fetchone()[0]
+    assert gateway.store.web_record_activity(execution, "before-steer", kind="commentary", text="Antes da correção")
     gateway.store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"],
                                    steering_available=gateway.web_steering_available)
     gateway._wake_worker("web:" + conversation)
     state, inbox = steer_operation(gateway)
     assert state == "accepted"
+    assert gateway.store.web_record_activity(execution, "after-steer", kind="commentary", text="Depois da correção")
+    original = gateway.store.web.message(owner, conversation, first["id"], export_activity=True)
+    directed = gateway.store.web.message(owner, conversation, correction["id"], export_activity=True)
+    assert [item["text"] for item in original["activity"]] == ["Antes da correção"]
+    assert [item["text"] for item in directed["activity"]] == ["Depois da correção"]
+    assert directed["activity_start"] == original["activity"][-1]["id"]
     assert [params for method, params in app.calls if method == "turn/steer"] == [{
         "threadId": "thread-1", "expectedTurnId": "turn-1", "clientUserMessageId": inbox,
         "input": [{"type": "text", "text": correction["text"]}],
@@ -486,6 +496,11 @@ def test_web_steers_explicit_input_past_the_ordinary_queue(web_steering, monkeyp
     assert [(message["in_reply_to"], message["text"]) for message in replies] == [
         (first["id"], "Resultado do primeiro turno"), (ordinary["id"], "Resposta 2"),
     ]
+    gateway.store.purge(time.time() + 8 * 86400)
+    original = gateway.store.web.message(owner, conversation, first["id"], export_activity=True)
+    directed = gateway.store.web.message(owner, conversation, correction["id"], export_activity=True)
+    assert [item["text"] for item in original["activity"]] == ["Antes da correção"]
+    assert [item["text"] for item in directed["activity"]] == ["Depois da correção"]
 
 
 @pytest.mark.parametrize("transport", ["rejected", "not_sent", "uncertain"])

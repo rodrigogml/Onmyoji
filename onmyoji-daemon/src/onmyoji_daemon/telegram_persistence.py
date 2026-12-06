@@ -28,7 +28,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -186,6 +186,11 @@ class GatewayStore:
             if version <= 22:
                 migrate_web_queue_receipts(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (23,?)", (time.time(),))
+
+            if version <= 23:
+                if "activity_start" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
+                    self.db.execute("ALTER TABLE web_messages ADD COLUMN activity_start INTEGER NOT NULL DEFAULT 0")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (24,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -602,6 +607,7 @@ class GatewayStore:
             if binding is None:
                 return None
             self.db.execute("UPDATE inbox_items SET state='running' WHERE id=?", (item["id"],))
+            self.web.position_input(item["id"], steering_execution=execution)
             return self.operation(item["id"], execution, "turn/steer", turn)
 
     def block_reasons(self, conversation: str) -> dict[str, int]:
@@ -635,6 +641,7 @@ class GatewayStore:
             self.db.execute("INSERT INTO execution_turns(execution_id,conversation_id,generation,state,created_at,deadline) VALUES (?,?,?,'starting',?,?)", (identifier, conversation, generation, time.time(), time.time() + timeout))
             self.db.execute("""UPDATE inbox_items SET state='running',execution_id=?,
                 route=CASE WHEN origin='web' AND route='steer' THEN 'queue' ELSE route END WHERE id=? AND state='pending'""", (identifier, inbox))
+            self.web.position_input(inbox)
         return identifier
 
     def bind(self, execution: str, epoch: str, thread: str, turn: str | None = None) -> None:

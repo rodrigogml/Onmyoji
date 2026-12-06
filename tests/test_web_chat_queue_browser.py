@@ -30,6 +30,7 @@ QUEUE_CHECK = r"""
         let queued = null;
         let sequence = active.sequence;
         let nextSubmitFails = false;
+        let nextActionFails = false;
 
         const composerStatus = ({id, sequence, state, failure_code}) => ({id, sequence, state, failure_code});
         const update = (item, fields) => Object.assign(item, fields, {updated_at: timestamp()});
@@ -45,6 +46,16 @@ QUEUE_CHECK = r"""
             },
             fail,
             rejectNextSubmit() { nextSubmitFails = true; },
+            rejectNextAction() { nextActionFails = true; },
+            finishQueued() {
+                update(active, {state: 'completed'});
+                history.push({...message('previous-reply', ++sequence, 'Resposta anterior concluída', 'completed'),
+                    role: 'assistant', in_reply_to: active.id});
+                delete queued.queue_revision;
+                active = update(queued, {state: 'running', sequence: ++sequence, created_at: timestamp()});
+                history.push(active);
+                queued = null;
+            },
         };
 
         window.fetch = async (resource, options) => {
@@ -72,6 +83,10 @@ QUEUE_CHECK = r"""
             if (!url.pathname.startsWith(`${messages}/`)) return originalFetch(resource, options);
             const [messageId, endpoint] = url.pathname.slice(messages.length + 1).split('/');
             if (endpoint === 'queue' && options?.method === 'POST') {
+                if (nextActionFails) {
+                    nextActionFails = false;
+                    return Response.json({error: {code: 'service_unavailable'}}, {status: 503});
+                }
                 const payload = JSON.parse(options.body);
                 actions.push({path: url.pathname, payload, csrf: options.headers['X-CSRF-Token']});
                 if (queued?.id !== messageId || queued.queue_revision !== payload.revision) {
@@ -212,6 +227,29 @@ QUEUE_CHECK = r"""
     await waitFor(`${queue}.hidden && ${label}.textContent === 'Não enviada'
         && ${node('[data-chat-message-retry="failed-before-send"]')}?.hidden === false`,
         'Uma mensagem não entregue deve indicar o estado e permitir a recuperação do rascunho.');
+
+    await sendText('Descartar após falha', 'Descartar após falha');
+    await evaluate('window.queueFixture.rejectNextAction()');
+    await openQueue();
+    await click(action('discard'));
+    await waitFor(`document.querySelector('[data-portal-notification="error"]') && !${menu}.disabled`,
+        'A falha da fila deve usar a notificação do portal.');
+    if (!await evaluate(`!${node('[data-chat-composer-feedback]')}.textContent && !${queue}.hidden`)) {
+        throw Error('A falha não pode deixar texto persistente no compositor nem perder a fila.');
+    }
+    await click(node('[data-portal-notification-close]'));
+    await waitFor(`!document.querySelector('[data-portal-notification="error"]')`, 'A notificação deve poder ser fechada.');
+    await openQueue();
+    await click(action('discard'));
+    await waitFor(`${queue}.hidden && !${input}.readOnly`, 'Uma nova tentativa deve descartar a fila.');
+    await sendText('Processar depois da resposta', 'Processar depois da resposta');
+    await evaluate('window.queueFixture.finishQueued()');
+    await waitFor(`${queue}.hidden && ${historyText}.includes('Processar depois da resposta')
+        && ${historyText}.includes('Resposta anterior concluída')`, 'O processamento deve retirar a mensagem da fila.');
+    if (!await evaluate(`(() => {
+        const text = ${historyText};
+        return text.indexOf('Resposta anterior concluída') < text.indexOf('Processar depois da resposta');
+    })()`)) throw Error('A mensagem da fila precisa entrar depois da resposta anterior.');
 """
 
 

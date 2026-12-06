@@ -25,8 +25,8 @@ function joinCommentWindows(known, page) {
     return [...byId.values()].sort((left, right) => left.id - right.id);
 }
 
-function missingBefore(comments) {
-    let previous = 0;
+function missingBefore(comments, start = 0) {
+    let previous = start;
     for (const item of comments) {
         if (item.id > previous + 1) return item.id;
         previous = item.id;
@@ -39,7 +39,7 @@ export function mergeCommentWindow(message, previous, visible) {
     if (comments.length && message.activity_before === comments[0].id && older.length) {
         comments = joinCommentWindows(older, comments);
     }
-    message.activity_before = missingBefore(comments);
+    message.activity_before = missingBefore(comments, message.activity_start);
     const unchanged = comments.length === older.length
         && comments.every((item, index) => item.id === older[index].id && item.kind === older[index].kind && item.text === older[index].text)
         && previous?.activity_before === message.activity_before;
@@ -53,7 +53,7 @@ export function prependCommentPage(current, page, before) {
     const older = publicComments(page).filter((item) => item.id < before);
     const activity = joinCommentWindows(older, current.activity);
     if (activity.length === current.activity.length) throw new Error('invalid_activity_page');
-    return { ...current, activity, activity_before: missingBefore(activity) };
+    return { ...current, activity, activity_before: missingBefore(activity, current.activity_start) };
 }
 
 export function createCommentPanel(node, codeTemplate, placeChildren, loadPrevious, completed) {

@@ -946,10 +946,41 @@ class WebConversationRepository:
                         message["voice_note_ids"] = notes
         return message
 
+    def position_input(self, inbox: str, *, steering_execution: str | None = None) -> None:
+        """A posição pública segue o processamento, nunca a chegada à fila."""
+        row = self.db.execute("SELECT conversation_id,id,sequence FROM web_messages WHERE inbox_id=? AND role='user'", (inbox,)).fetchone()
+        if row is None:
+            return
+        conversation, identifier, sequence = row
+        latest = self._sequence(conversation) - 1
+        now = time.time()
+        self.db.execute("UPDATE web_messages SET sequence=?,created_at=?,updated_at=MAX(updated_at,?) WHERE id=?",
+                        (latest + 1 if sequence < latest else sequence, now, now, identifier))
+        if steering_execution:
+            source = self.db.execute("""SELECT m.inbox_id FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+                WHERE m.role='user' AND i.execution_id=?
+                ORDER BY m.sequence LIMIT 1""", (steering_execution,)).fetchone()[0]
+            boundary = self.db.execute("SELECT COALESCE(MAX(sequence),0) FROM web_activity WHERE inbox_id=?", (source,)).fetchone()[0]
+            self.db.execute("UPDATE web_messages SET activity_start=? WHERE id=?", (boundary, identifier))
+        else:
+            self.db.execute("UPDATE web_messages SET activity_start=0 WHERE id=?", (identifier,))
+
     def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None) -> None:
+        # Correções compartilham a execução, mas dividem o log no ponto de entrada.
+        peers = self.db.execute("""SELECT m.inbox_id,m.id,m.activity_start FROM web_messages m
+            JOIN inbox_items i ON i.id=m.inbox_id WHERE m.role='user' AND m.state!='removed'
+            AND i.execution_id=(SELECT execution_id FROM inbox_items WHERE id=?) ORDER BY m.sequence""", (inbox,)).fetchall()
+        start, end = 0, MAX_CURSOR
+        if len(peers) > 1:
+            index = next(index for index, peer in enumerate(peers) if peer[1] == message['id'])
+            inbox = peers[0][0]
+            start = peers[index][2] if index else 0
+            end = peers[index + 1][2] if index + 1 < len(peers) else end
+            if index:
+                message['activity_start'] = start
         rows = self.db.execute("""SELECT sequence,text,updated_at,kind FROM web_activity
-            WHERE inbox_id=? AND sequence<? ORDER BY sequence DESC LIMIT ?""",
-            (inbox, MAX_CURSOR if before is None else before, ACTIVITY_PAGE + 1))
+            WHERE inbox_id=? AND sequence<? AND sequence>? AND sequence<=? ORDER BY sequence DESC LIMIT ?""",
+            (inbox, MAX_CURSOR if before is None else before, start, end, ACTIVITY_PAGE + 1))
         comments = []
         remaining = ACTIVITY_PAGE_BYTES
         for sequence, text, at, kind in rows:

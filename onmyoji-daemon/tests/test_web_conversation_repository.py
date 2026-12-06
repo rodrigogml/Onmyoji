@@ -529,6 +529,36 @@ def test_queue_actions_fence_revision_and_restore_edit_attachments(store, web_at
     assert store.next_input("web:" + conversation, 0) is None
 
 
+def test_v24_migration_preserves_queued_messages(store):
+    conversation = store.web_create(OWNER)["id"]
+    queued = store.web_submit(OWNER, conversation, CLIENT_ID, "Na fila")
+    with store.db:
+        store.db.execute("ALTER TABLE web_messages DROP COLUMN activity_start")
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=24")
+    restored = GatewayStore(store.db, store.lock)
+    assert restored.web_history(OWNER, conversation)["queued_message"] == queued
+    assert store.db.execute("SELECT activity_start FROM web_messages WHERE id=?", (queued["id"],)).fetchone() == (0,)
+
+
+def test_queue_enters_history_after_previous_answer_when_reserved(store):
+    conversation = store.web_create(OWNER)["id"]
+    first = store.web_submit(OWNER, conversation, CLIENT_ID, "Primeira pergunta")
+    _, execution = reserve_message(store, conversation)
+    queued = store.web_submit(OWNER, conversation, "e" * 24, "Próxima pergunta")
+    store.save_terminal_output(execution, "completed", "Primeira resposta", "item", "text", False)
+    before = store.web_history(OWNER, conversation)
+    cursor = before["next_cursor"]
+    assert before["queued_message"]["id"] == queued["id"]
+    reserve_message(store, conversation)
+    messages = store.web_history(OWNER, conversation)["messages"]
+    assert [(m["role"], m["text"]) for m in messages] == [
+        ("user", first["text"]), ("assistant", "Primeira resposta"), ("user", queued["text"]),
+    ]
+    after = store.web_history(OWNER, conversation, after=cursor)["messages"]
+    assert [m["id"] for m in after] == [queued["id"]]
+    assert "queue_revision" not in after[0]
+
+
 def test_history_tracks_ledger_and_keeps_confirmed_answer_after_operational_expiry(store):
     identifier = store.web_create(OWNER)["id"]
     received = store.web_submit(OWNER, identifier, CLIENT_ID, "Envio")
