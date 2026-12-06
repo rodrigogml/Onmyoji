@@ -71,6 +71,7 @@ CONVERSATION_PATTERN = re.compile(
     rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
     rf"(?:/messages(?:/{CONVERSATION_ID}(?:/queue)?)?|/attachments(?:/{CONVERSATION_ID})?|/fork/{CONVERSATION_ID})?)?"
 )
+PROJECT_PATTERN = re.compile(rf"/api/projects(?:/workspace/validate|/{CONVERSATION_ID})?")
 OAUTH_RESULT_PATTERN = re.compile(r"/oauth/result/[a-f0-9]{32}")
 UPLOAD_PATTERN = re.compile(rf"/api/conversations/{CONVERSATION_ID}/attachments")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
@@ -210,7 +211,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
-        gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
+        gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path) or PROJECT_PATTERN.fullmatch(path)
         oauth_path = self.server.secure and (path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path))
         app_launch = APP_LAUNCH_PATTERN.fullmatch(path)
         app_content = APP_CONTENT_PATTERN.fullmatch(path)

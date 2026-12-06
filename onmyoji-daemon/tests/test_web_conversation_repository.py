@@ -125,8 +125,9 @@ def remove_v25_schema(db):
     db.execute("DROP TRIGGER web_conversation_project_fixed")
     db.execute("DROP INDEX web_conversations_project")
     db.execute("ALTER TABLE web_conversations DROP COLUMN project_id")
+    db.execute("ALTER TABLE web_conversations DROP COLUMN instructions")
     db.execute("DROP TABLE web_projects")
-    db.execute("DELETE FROM gateway_schema_migrations WHERE version=25")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version>=25")
 
 
 def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
@@ -219,7 +220,8 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     identifier = conversation["id"]
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
                                  "model", "reasoning_effort", "service_tier", "show_activity", "archived", "sync_pending",
-                                 "last_message_state", "last_reply_sequence", "reasoning_summary", "show_execution", "project_id"}
+                                 "last_message_state", "last_reply_sequence", "reasoning_summary", "show_execution", "project_id",
+                                 "instructions"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]

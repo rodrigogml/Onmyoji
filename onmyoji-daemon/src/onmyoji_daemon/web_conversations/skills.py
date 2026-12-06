@@ -152,22 +152,20 @@ class WebSkillCatalog:
     def __init__(self, gateway):
         self.gateway = gateway
         self.lock = threading.Lock()
-        self.loading = None
-        self.catalogue = None
-        self.key = None
-        self.expires = 0.0
+        self.loading = {}
+        self.catalogues = {}
         self.revision = 0
 
-    def _key(self):
+    def _key(self, workspace):
         settings = self.gateway.settings
         client = self.gateway.app_server
         epoch = client.process_epoch if client is not None and client.running() else None
-        return Path(settings.project).resolve(), settings.executable, epoch
+        return (workspace or Path(settings.project)).resolve(), settings.executable, epoch
 
     def invalidate(self) -> None:
         with self.lock:
             self.revision += 1
-            self.expires = 0.0
+            self.catalogues.clear()
 
     def _load(self, key, revision, ready):
         catalogue = None
@@ -180,39 +178,43 @@ class WebSkillCatalog:
             pass  # O portal nunca recebe um erro privado de descoberta.
         finally:
             with self.lock:
-                if revision == self.revision and current == self._key() and current[2] is not None:
-                    self.catalogue, self.key = catalogue, current
-                    self.expires = time.monotonic() + (_CACHE_TTL if catalogue is not None else _FAILURE_TTL)
-                self.loading = None
+                if revision == self.revision and current == self._key(key[0]) and current[2] is not None:
+                    self.catalogues.pop(current, None)
+                    self.catalogues[current] = catalogue, time.monotonic() + (_CACHE_TTL if catalogue is not None else _FAILURE_TTL)
+                    if len(self.catalogues) > 32:
+                        self.catalogues.pop(next(iter(self.catalogues)))
+                self.loading.pop(key, None)
                 ready.set()
 
-    def _get(self, refresh=False):
+    def _get(self, refresh=False, workspace=None):
         if not self.gateway.settings.app_server_enabled or self.gateway.stop_event.is_set():
             return None, False
         with self.lock:
-            key = self._key()
-            if not refresh and self.key == key and time.monotonic() < self.expires:
-                return self.catalogue, False
-            if self.loading is None:
-                self.expires = 0.0
-                self.loading = threading.Event()
-                threading.Thread(target=self._load, args=(key, self.revision, self.loading),
+            key = self._key(workspace)
+            cached = self.catalogues.get(key)
+            if not refresh and cached and time.monotonic() < cached[1]:
+                return cached[0], False
+            if key not in self.loading:
+                self.catalogues.pop(key, None)
+                self.loading[key] = threading.Event()
+                threading.Thread(target=self._load, args=(key, self.revision, self.loading[key]),
                                  daemon=True, name="web-codex-skills").start()
-            ready = self.loading
+            ready = self.loading[key]
         ready.wait(_CATALOG_WAIT)
         with self.lock:
-            if self.key == self._key() and time.monotonic() < self.expires:
-                return self.catalogue, False
-            return None, self.loading is not None
+            cached = self.catalogues.get(self._key(workspace))
+            if cached and time.monotonic() < cached[1]:
+                return cached[0], False
+            return None, key in self.loading
 
-    def public(self, *, refresh=False) -> dict[str, Any]:
-        catalogue, loading = self._get(refresh)
+    def public(self, *, refresh=False, workspace=None) -> dict[str, Any]:
+        catalogue, loading = self._get(refresh, workspace)
         result = {"available": catalogue is not None, "items": [skill.public() for skill in catalogue or ()]}
         if loading:
             result["loading"] = True
         return result
 
-    def prepare(self, text: str, skill_ids: list[str] | None):
+    def prepare(self, text: str, skill_ids: list[str] | None, *, workspace=None):
         """Resolve fora da transação, com erro aplicado apenas a um envio novo."""
         skill_ids = validate_skill_ids(skill_ids)
         mentions = _mentioned_names(text)[:MAX_SELECTED_SKILLS]
@@ -220,7 +222,7 @@ class WebSkillCatalog:
             return None
 
         def resolve():
-            catalogue, _ = self._get()
+            catalogue, _ = self._get(workspace=workspace)
             if catalogue is None:
                 if skill_ids:
                     raise WebConversationError("skills_unavailable", "O catálogo de skills do Codex está indisponível.")
@@ -263,7 +265,7 @@ def selected_skill_inputs(gateway, client, text: str, turn_context: dict | None)
     confirmed = [entry for entry in snapshot if "id" in entry]
     pending = [entry["name"] for entry in snapshot if "id" not in entry]
     try:
-        workspace = Path(gateway.settings.project).resolve()
+        workspace = Path((turn_context or {}).get("web_project", {}).get("workspace") or gateway.settings.project).resolve()
         catalogue = _catalogue(client, workspace)
     except (OSError, RuntimeError, ValueError) as error:
         if not confirmed:

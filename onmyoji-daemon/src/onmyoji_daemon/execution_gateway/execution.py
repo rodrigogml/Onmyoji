@@ -410,7 +410,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if not isinstance(context, dict):
                 raise GatewayPersistenceError("O contexto Web persistido é inválido.")
             voice = {"web_voice_reply": True} if context.get("web_voice_reply") is True else {}
-            web = {key: context[key] for key in ("web_goal", "web_skills") if key in context}
+            web = {key: context[key] for key in ("web_goal", "web_skills", "web_project", "web_instructions") if key in context}
             attachments = self.store.web_turn_attachments(conversation, generation, item["id"], wanted) if wanted else []
             notes = context.get("voice_note_ids", [])
             if (not isinstance(notes, list) or notes != [entry["id"] for entry in attachments
@@ -557,6 +557,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
                 if (preferences != getattr(active, "execution_preferences", None)
                         or (options.get("service_tier") or "default") != getattr(active, "web_service_tier", "default")
+                        or any(context.get(key) != getattr(active, "web_context", {}).get(key)
+                               for key in ("web_project", "web_instructions"))
                         or any(key in context for key in ("web_goal", "web_voice_reply", "web_skills"))
                         or json.loads(item.get("structured_content") or "{}") != {}):
                     self.store.requeue_web_steer(item, conversation, generation)
@@ -871,9 +873,14 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         notification = None if web else (turn_context or {}).get("notification")
         self._execution_local.failure_stage = "thread"
         options = (turn_context or {}).get("web_execution", {}) if web else {}
+        web_context = {key: turn_context[key] for key in ("web_project", "web_instructions") if web and key in (turn_context or {})}
+        project = web_context.get("web_project")
+        workspace = self._web_run_workspace(project) if project is not None else self.settings.project
         if web:
             preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
-            thread = self._app_web_thread(conversation, client, generation, preferences[0])
+            context_args = {"project": project, "instructions": web_context.get("web_instructions"),
+                            "execution_id": slot.identifier} if web_context else {}
+            thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
         else:
             thread = self._app_thread(chat_id, client, turn_context)
             preferences = self._execution_preferences(chat_id)
@@ -888,6 +895,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             generation=generation, process_epoch=str(getattr(client, "process_epoch", "legacy")),
             origin="web" if web else "event" if notification else "telegram",
             channel_type="web" if web else "email" if email else "telegram",
+            workspace=workspace, web_context=web_context,
         )
         active.execution_preferences = preferences
         if slot:
@@ -928,7 +936,10 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if external:
                 inputs[0]["text"] = external + "\n\n" + inputs[0]["text"]
             model, effort = active.execution_preferences
-            params = {"threadId": thread, "input": inputs, "cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandboxPolicy": self._app_sandbox_policy()}
+            policy = (self._app_sandbox_policy(workspace, execution_id=active.execution_id) if project is not None
+                      else self._app_sandbox_policy())
+            params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": self.settings.approval,
+                      "sandboxPolicy": policy}
             if effort:
                 params["effort"] = effort
             if web:
@@ -1266,7 +1277,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 or active.turn_id != turn or active.process_epoch != event.get("process_epoch")):
             return
 
-        workspace, instance = self.settings.project, self.settings.root
+        workspace, instance = getattr(active, "workspace", None) or self.settings.project, self.settings.root
         if method == "turn/plan/updated":
             payload = normalize_plan(params)
         elif method == "thread/tokenUsage/updated":

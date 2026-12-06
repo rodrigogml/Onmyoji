@@ -271,7 +271,11 @@ def _prepare(gateway, active, files, owner, conversation, block, maximum):
             raise _error("invalid_source", "Informe apenas o nome do arquivo do outbox.")
         path = _outbox(gateway, active) / name
     else:
-        path = authorized_file(block["file_path"], transfer_roots(gateway.settings.root), maximum)
+        roots = transfer_roots(gateway.settings.root)
+        project_workspace = getattr(active, "workspace", None)
+        if project_workspace is not None:
+            roots.append(str(project_workspace))
+        path = authorized_file(block["file_path"], roots, maximum)
         workspace = gateway.settings.project.resolve()
         if path.is_relative_to(gateway.settings.root.resolve()) or any(
             path.is_relative_to(workspace / ".onmyoji" / channel) for channel in ("web", "telegram")

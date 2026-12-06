@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/queue|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/validate|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/queue|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -137,12 +137,14 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $queueAction = $message && str_ends_with($path, '/queue');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $upload = $files && $method === 'POST';
-    $collection = $path === '/api/conversations' || str_ends_with($path, '/messages') || $files;
+    $collection = $path === '/api/conversations' || $path === '/api/projects' || str_ends_with($path, '/messages') || $files;
+    $project = preg_match('~\A/api/projects/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $methods = match (true) {
         $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
-        $fork || $queueAction => ['POST'],
+        $fork || $queueAction || $path === '/api/projects/workspace/validate' => ['POST'],
         $path === '/api/conversations/options', $message => ['GET'],
+        $project => ['GET', 'PATCH', 'DELETE'],
         default => ['PATCH', 'DELETE'],
     };
     if (!in_array($method, $methods, true)) {
@@ -161,7 +163,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $itemQuery = $method === 'GET' && (
         ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio', 'view=sticker'], true))
         || ($message && preg_match('/\A(?:(?:export=1&)?activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
-        || ($path === '/api/conversations/options' && in_array($query, ['refresh=1', 'extensions=1', 'extensions=1&refresh=1', 'attachments=1'], true))
+        || ($path === '/api/conversations/options' && (in_array($query, ['refresh=1', 'attachments=1'], true)
+            || preg_match('/\Aextensions=1(?:&refresh=1)?(?:&project=[A-Za-z0-9_-]{16,64})?\z/D', $query) === 1))
         || ($usage && $query === 'details=1')
         || ($codexSettings && $query === 'diagnostics=1')
     );

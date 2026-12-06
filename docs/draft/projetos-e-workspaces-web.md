@@ -1,6 +1,6 @@
 # Projetos, conversas e diretórios de trabalho
 
-**Status** Implementação iniciada pelo armazenamento no Gateway. A migração 25 cria os projetos e o vínculo permanente das conversas. A API de Projetos, a resolução do contexto na execução e a interface de seleção fazem parte das próximas etapas. [Draft de Projetos](../../draft/20261206-projetos-configuracao-por-conversa.md)
+**Status** O Gateway já persiste o vínculo permanente e os padrões e instruções dos projetos nas migrações 25 e 26. A API autenticada permite administrar projetos e criar conversas vinculadas. O contexto é registrado na admissão e aplicado à thread e aos turnos do Codex. A interface de administração e seleção está em desenvolvimento. [Draft de Projetos](../../draft/20261206-projetos-configuracao-por-conversa.md)
 
 ## 1. Requisitos e decisões propostas
 

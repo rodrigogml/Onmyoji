@@ -266,6 +266,8 @@ class AppServerTurn:
     progress_failed: bool = False
     origin: str = "telegram"
     channel_type: str = "telegram"
+    workspace: Path | None = None
+    web_context: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.conversation_id:
@@ -564,6 +566,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self.database.commit()
         self._init_channel_tables(); self._init_external_table()
         self.store = GatewayStore(self.database, self.database_lock)
+        self.store.project_settings = lambda: self.settings
         # Phase 1: registry is read/write-ready, but no inbound/outbound path uses it yet.
         self.users = TelegramUserRegistry(self.database, self.database_lock, self.contacts.owners,
                                           user_roles_enabled=settings.user_roles_enabled)
@@ -1235,16 +1238,37 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         detail = str(error).casefold()
         return any(fragment in detail for fragment in ("thread not found", "unknown thread", "no such thread", "thread does not exist", "invalid thread id"))
 
+    def _web_run_workspace(self, project: dict | None) -> Path:
+        if project is None:
+            return self.settings.project
+        from .web_conversations.projects import validate_project_workspace
+        from .web_conversations.repository import WebConversationError
+
+        recorded = Path(project["workspace"] or self.settings.project)
+        try:
+            workspace = validate_project_workspace(self.settings, str(recorded), inherited=project["inherited_workspace"])
+        except WebConversationError as error:
+            raise CodexProtocolError(str(error), kind="not_sent") from error
+        if workspace != recorded:
+            raise CodexProtocolError("O destino do diretório admitido para este trabalho mudou.", kind="not_sent")
+        return workspace
+
     def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str,
-                        *, goal_options: dict | None = None) -> str:
+                        *, goal_options: dict | None = None, project: dict | None = None,
+                        instructions: str | None = None, execution_id: str | None = None) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
-        bundle = self.instructions.compose(identity=self.identity, telegram=False)
+        contextual = project is not None or instructions is not None
+        extra = {"project_instructions": (project or {}).get("instructions"),
+                 "conversation_instructions": instructions} if contextual else {}
+        bundle = self.instructions.compose(identity=self.identity, telegram=False, **extra)
         from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
 
-        contract = f"{bundle.baseline_hash}:web-input-v5"
+        workspace = self._web_run_workspace(project)
+        context_hash = hashlib.sha256(str(workspace).encode("utf-8")).hexdigest() if contextual else ""
+        contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}:web-input-v5"
         self._execution_local.thread_contract = contract
         params = {
-            "cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
+            "cwd": str(workspace), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
             "developerInstructions": (
                 bundle.text + "\n\n[WEB — CONVERSA]\nUse web_gateway.send para entregar texto, tabelas e mídias "
                 "na conversa ativa durante o trabalho. Envie blocos na ordem desejada e confirme o recibo antes de "
@@ -1264,6 +1288,10 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             ),
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
+        if project is not None:
+            policy = self._app_sandbox_policy(workspace, execution_id=execution_id)
+            if policy["type"] == "workspaceWrite":
+                params["config"]["sandbox_workspace_write"] = {"writable_roots": policy["writableRoots"], "network_access": False}
         if goal_options is not None:
             if goal_options.get("reasoning_effort"):
                 params["config"]["model_reasoning_effort"] = goal_options["reasoning_effort"]
@@ -1279,18 +1307,25 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if row is None:
             raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
         previous, previous_contract = row
-        migrate_tools = bool(previous and not (previous_contract or "").endswith(":web-input-v5") and goal_options is None)
+        previous_contextual = bool(previous_contract and previous_contract.count(":") == 2)
+        verify_context = contextual or previous_contextual
+        migrate_tools = bool(previous and not (previous_contract or "").endswith(":web-input-v5")
+                             and goal_options is None and project is None)
         if previous and not migrate_tools:
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
+                if verify_context and previous_contract != contract:
+                    self._unload_web_thread(client, previous)
                 self._prepare_web_goal_mode(client, conversation, generation, previous, goal_options is not None)
-                client.request("thread/resume", {"threadId": previous, **params})
+                resumed = client.request("thread/resume", {"threadId": previous, **params})
+                if verify_context:
+                    self._check_web_thread_workspace(resumed, workspace)
             except CodexProtocolError as error:
                 if not self._thread_is_missing(error):
                     raise
                 self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
             else:
-                self._bind_web_thread(conversation, generation, previous, contract if (
+                self._bind_web_thread(conversation, generation, previous, contract if verify_context or (
                     previous_contract or "").endswith(":web-input-v5") else previous_contract)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
                 return previous
@@ -1299,6 +1334,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._pause_saved_web_goal(client, conversation, generation, previous)
         started = client.request("thread/start", {**params, "serviceName": "onmyoji_web",
                                                  "dynamicTools": web_outbound_tools()})
+        if verify_context:
+            self._check_web_thread_workspace(started, workspace)
         thread = started.get("thread", started)
         identifier = thread.get("id") if isinstance(thread, dict) else None
         if not isinstance(identifier, str) or not identifier:
@@ -1311,6 +1348,13 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                               predecessor=previous if migrate_tools else None)
         self._remember_web_goal_mode(client, identifier, goal_options is not None)
         return identifier
+
+    @staticmethod
+    def _check_web_thread_workspace(result: dict, workspace: Path) -> None:
+        record = result.get("thread")
+        cwd = result.get("cwd") or (record.get("cwd") if isinstance(record, dict) else None)
+        if not isinstance(cwd, str) or Path(cwd) != workspace:
+            raise CodexProtocolError("O App Server não confirmou o diretório efetivo do projeto.", kind="not_sent")
 
     def _bind_web_thread(self, conversation: str, generation: int, identifier: str, contract: str | None,
                          *, predecessor: str | None = None) -> None:
@@ -1387,10 +1431,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 self.database.execute("UPDATE conversations SET codex_thread_id=?, instruction_baseline_hash=?, updated_at=? WHERE chat_id=? AND generation=?", (thread_id, tool_contract, time.time(), str(chat_id), generation)); self.database.commit()
         return thread_id
 
-    def _app_sandbox_policy(self) -> dict[str, Any]:
+    def _app_sandbox_policy(self, workspace: Path | None = None, *, execution_id: str | None = None) -> dict[str, Any]:
         if self.settings.sandbox == "danger-full-access": return {"type": "dangerFullAccess"}
         if self.settings.sandbox == "read-only": return {"type": "readOnly", "networkAccess": False}
-        roots = [str(self.settings.project)]
+        roots = [str(workspace or self.settings.project)]
+        if workspace is not None and execution_id is not None:
+            from .execution_gateway.web_attachments import web_execution_staging
+
+            roots.append(str(web_execution_staging(self.settings.project, execution_id)))
         try:
             system = tomllib.loads((self.settings.root / "configs" / "onmyoji-system.toml").read_text(encoding="utf-8")); extra = system.get("codex", {}).get("additional_writable_directories", [])
             roots.extend(str((self.settings.project / Path(value).expanduser()).resolve()) for value in extra if isinstance(value, str))

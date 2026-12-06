@@ -86,7 +86,9 @@ class InstructionComposer:
     @staticmethod
     def _hash(text: str) -> str: return sha256(text.encode("utf-8")).hexdigest()
 
-    def compose(self, *, identity: str, telegram: bool, reply_mode: str = "text", outbound_media: bool = False, telegram_context: TelegramTurnContext | dict[str, object] | None = None) -> InstructionBundle:
+    def compose(self, *, identity: str, telegram: bool, reply_mode: str = "text", outbound_media: bool = False,
+                telegram_context: TelegramTurnContext | dict[str, object] | None = None,
+                project_instructions: str | None = None, conversation_instructions: str | None = None) -> InstructionBundle:
         onmyoji = self._read(self.resources / "onmyoji.md", MAX_SHIKIGAMI_BYTES)
         shikigami, shikigami_path = self._shikigami()
         parts = ["[ONMYŌJI — INSTRUÇÕES GERAIS]\n" + onmyoji, "[SHIKIGAMI — IDENTIDADE]\nSeu nome é " + identity + ". Ao ser perguntado, identifique-se assim, não como Codex."]
@@ -96,6 +98,10 @@ class InstructionComposer:
         for contribution in mcp_instructions:
             parts.append(contribution.content)
             sources.append(contribution.source)
+        for source, instructions in (("PROJETO", project_instructions), ("CONVERSA", conversation_instructions)):
+            if instructions:
+                parts.append(f"[{source} — INSTRUÇÕES ADICIONAIS]\n{instructions}")
+                sources.append(source.lower())
         if telegram:
             parts.append("[TELEGRAM — CONTRATO DE CANAL]\n" + self._read(self.resources / "telegram.md", MAX_SHIKIGAMI_BYTES))
             parts.append("[TELEGRAM — CAPACIDADES DO CANAL]\nMídia de saída: " + ("permitida." if outbound_media else "não disponível."))

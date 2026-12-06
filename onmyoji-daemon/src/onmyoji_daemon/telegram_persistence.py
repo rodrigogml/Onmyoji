@@ -21,7 +21,7 @@ from .config_publication import write_instance_bytes, write_instance_text
 from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
-from .web_conversations.projects import WebProjectRepository, migrate_web_projects
+from .web_conversations.projects import WebProjectRepository, migrate_project_options, migrate_web_projects
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
@@ -29,7 +29,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -74,6 +74,7 @@ class GatewayStore:
         self._lease: Any = None
         self.migrate()
         self.projects = WebProjectRepository(self)
+        self.project_settings = None
         self.web = WebConversationRepository(self)
 
     @staticmethod
@@ -197,6 +198,10 @@ class GatewayStore:
             if version <= 24:
                 migrate_web_projects(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (25,?)", (time.time(),))
+
+            if version <= 25:
+                migrate_project_options(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (26,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -502,19 +507,23 @@ class GatewayStore:
         return self.web_catalog(owner, limit=limit)["conversations"]
 
     def web_catalog(self, owner: str, *, q: str = "", cursor: str | None = None, limit: int = 50,
-                    archived: bool = False) -> dict[str, Any]:
-        return self.web.catalog(owner, q=q, cursor=cursor, limit=limit, archived=archived)
+                    archived: bool = False, project: str | None = None, pinned: bool = False,
+                    project_archived: bool = False) -> dict[str, Any]:
+        return self.web.catalog(owner, q=q, cursor=cursor, limit=limit, archived=archived, project=project,
+                                pinned=pinned, project_archived=project_archived)
 
     def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
                                title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
                                reasoning_effort: object = OMITTED, show_activity: object = OMITTED,
                                archived: object = OMITTED, service_tier: object = OMITTED,
                                reasoning_summary: object = OMITTED, show_execution: object = OMITTED,
+                               instructions: object = OMITTED,
                                resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
         return self.web.update_preferences(owner, conversation, revision=revision, title=title, pinned=pinned, model=model,
                                            reasoning_effort=reasoning_effort, show_activity=show_activity, archived=archived,
                                            service_tier=service_tier, resolve_options=resolve_options,
-                                           reasoning_summary=reasoning_summary, show_execution=show_execution)
+                                           reasoning_summary=reasoning_summary, show_execution=show_execution,
+                                           instructions=instructions)
 
     def web_delete(self, owner: str, conversation: str, *, revision: int) -> None:
         self.web.delete(owner, conversation, revision=revision)

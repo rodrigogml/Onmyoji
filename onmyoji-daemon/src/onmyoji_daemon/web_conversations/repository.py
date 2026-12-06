@@ -243,13 +243,13 @@ _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
 
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
-                   "service_tier", "project_id")
+                   "service_tier", "project_id", "instructions")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
-    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id"""
+    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions"""
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
@@ -486,8 +486,36 @@ class WebConversationRepository:
                 result["execution_defaults"] = dict(zip(("model", "reasoning_effort", "service_tier"), defaults))
         return result
 
+    def _project_snapshot(self, owner, conversation):
+        identifier = conversation["project_id"]
+        if identifier is None:
+            return None
+        if self.store.project_settings is None:
+            project = self.store.projects.get(owner, identifier)
+            return {**project, "inherited_workspace": project["workspace"] is None}
+        return self.store.projects.context(owner, identifier, self.store.project_settings())
+
+    def conversation_project(self, owner: str, conversation: str) -> dict | None:
+        """Resolve o contexto vigente de uma conversa autorizada."""
+        with self.store.lock:
+            return self._project_snapshot(owner, dict(zip(_CATALOG_FIELDS, self._owned(owner, conversation))))
+
     @staticmethod
-    def _resolve_with_defaults(resolve, conversation):
+    def _execution_context(project, conversation):
+        context = {}
+        if project is not None:
+            context["web_project"] = {key: project[key] for key in ("id", "revision", "workspace", "inherited_workspace", "instructions")}
+        if conversation["instructions"] is not None:
+            context["web_instructions"] = conversation["instructions"]
+        return context
+
+    @staticmethod
+    def _resolve_with_defaults(resolve, conversation, project=None):
+        if project is not None and hasattr(resolve, "for_defaults"):
+            keys = ("model", "reasoning_effort", "service_tier")
+            defaults = tuple(project[key] if project[key] is not None else value for key, value in zip(keys, resolve.defaults))
+            factory = getattr(resolve, "for_project", resolve.for_defaults) if any(project[key] is not None for key in keys) else resolve.for_defaults
+            return factory(*defaults)
         defaults = conversation.get("execution_defaults")
         if defaults and hasattr(resolve, "for_defaults"):
             if hasattr(resolve, "with_speed"):
@@ -666,6 +694,8 @@ class WebConversationRepository:
                 return current
             if project_id is not None:
                 self.store.projects.require_active(owner, project_id)
+                if self.store.project_settings is not None:
+                    self.store.projects.context(owner, project_id, self.store.project_settings())
             model, effort, speed = (*defaults, "")[:3] if defaults is not None else (None, None, None)
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort,initial_service_tier)
                 VALUES (?,0,?,?,?,?)""", (gateway_id, now, model, effort, speed))
@@ -745,8 +775,8 @@ class WebConversationRepository:
                 SELECT ?,0,?,?,initial_model,initial_effort,initial_service_tier FROM conversations WHERE chat_id=?""",
                 (gateway_id, now, thread, source_gateway))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
-                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived,service_tier,reasoning_summary,show_execution,project_id)
-                SELECT ?,?,?,?,?,?,?,0,1,0,model,reasoning_effort,show_activity,0,service_tier,reasoning_summary,show_execution,project_id
+                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived,service_tier,reasoning_summary,show_execution,project_id,instructions)
+                SELECT ?,?,?,?,?,?,?,0,1,0,model,reasoning_effort,show_activity,0,service_tier,reasoning_summary,show_execution,project_id,instructions
                 FROM web_conversations WHERE id=?""",
                 (new_id, owner, gateway_id, title, _search_key(title), now, now, source))
             rows = self.db.execute(f"""SELECT m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
@@ -793,7 +823,8 @@ class WebConversationRepository:
             self.db.executemany("INSERT INTO web_turn_files VALUES (?,?,?,?,?,?,?,?,?)",
                                 [(_turn_file_id(target, None, file[0]), target, *file) for file in files])
 
-    def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool) -> dict[str, Any]:
+    def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool,
+                project: str | None = None, pinned: bool = False, project_archived: bool = False) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)
         if not isinstance(q, str) or len(q) > MAX_SEARCH or type(archived) is not bool:
@@ -803,8 +834,20 @@ class WebConversationRepository:
             _validate_text(q, MAX_SEARCH, "Busca")
         search = _search_key(trimmed)
         cursor_scope = "\0" + search if archived else search
+        if project is not None or pinned or project_archived:
+            cursor_scope += f"\0{project or ''}\0{int(pinned)}\0{int(project_archived)}"
         query_key = hashlib.sha256(cursor_scope.encode("utf-8")).hexdigest()[:16]
         clauses, values = ["w.owner=?", "w.archived=?"], [owner, archived]
+        if project == "none":
+            clauses.append("w.project_id IS NULL")
+        elif project is not None:
+            self.store.projects.get(owner, project)
+            clauses.append("w.project_id=?")
+            values.append(project)
+        if pinned:
+            clauses.append("w.pinned=1")
+        if project_archived:
+            clauses.append("EXISTS (SELECT 1 FROM web_projects p WHERE p.id=w.project_id AND p.owner=w.owner AND p.archived=1)")
         if cursor is not None:
             clauses.append("(w.pinned,w.updated_at,w.id)<(?,?,?)")
             values.extend(_catalog_boundary(cursor, query_key))
@@ -821,13 +864,16 @@ class WebConversationRepository:
     def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,
                            model: object, reasoning_effort: object, show_activity: object, archived: object,
                            resolve_options: ExecutionOptions | None, service_tier: object = OMITTED,
-                           reasoning_summary: object = OMITTED, show_execution: object = OMITTED) -> dict[str, Any]:
+                           reasoning_summary: object = OMITTED, show_execution: object = OMITTED,
+                           instructions: object = OMITTED) -> dict[str, Any]:
+        from .projects import project_instructions
+
         if (type(revision) is not int or not 1 <= revision <= MAX_CURSOR
                 or (pinned is not None and type(pinned) is not bool)
                 or any(value is not OMITTED and type(value) is not bool for value in (show_activity, show_execution, archived))
                 or (reasoning_summary is not OMITTED and reasoning_summary not in WEB_REASONING_SUMMARIES)
                 or (title is None and pinned is None and all(value is OMITTED for value in
-                    (model, reasoning_effort, service_tier, show_activity, reasoning_summary, show_execution, archived)))):
+                    (model, reasoning_effort, service_tier, show_activity, reasoning_summary, show_execution, archived, instructions)))):
             raise WebConversationError("invalid_request", "Preferências ou revisão inválidas.")
         _validate_option(model, "Modelo")
         _validate_option(reasoning_effort, "Esforço de raciocínio")
@@ -841,7 +887,8 @@ class WebConversationRepository:
             if revision != current["revision"]:
                 raise WebConversationError("revision_conflict", "As preferências da conversa mudaram.", current=current)
             previous_auto_title = bool(owned[-3])
-            resolve_options = self._resolve_with_defaults(resolve_options, current)
+            project = self.store.projects.get(owner, current["project_id"]) if current["project_id"] is not None else None
+            resolve_options = self._resolve_with_defaults(resolve_options, current, project)
             values = {
                 "title": current["title"] if title is None else title,
                 "pinned": current["pinned"] if pinned is None else pinned,
@@ -852,6 +899,7 @@ class WebConversationRepository:
                 "reasoning_summary": current["reasoning_summary"] if reasoning_summary is OMITTED else reasoning_summary,
                 "show_execution": current["show_execution"] if show_execution is OMITTED else show_execution,
                 "archived": current["archived"] if archived is OMITTED else archived,
+                "instructions": current["instructions"] if instructions is OMITTED else project_instructions(instructions),
             }
             model_changed = (values["model"], values["reasoning_effort"]) != (current["model"], current["reasoning_effort"])
             speed_changed = values["service_tier"] != current["service_tier"]
@@ -891,7 +939,7 @@ class WebConversationRepository:
                 self.db.execute("""UPDATE web_conversations SET title=:title,title_search=:title_search,pinned=:pinned,
                     auto_title=:auto_title,model=:model,reasoning_effort=:reasoning_effort,service_tier=:service_tier,
                     show_activity=:show_activity,reasoning_summary=:reasoning_summary,show_execution=:show_execution,
-                    archived=:archived,
+                    archived=:archived,instructions=:instructions,
                     revision=revision+1 WHERE id=:id""", {**values, "title_search": _search_key(values["title"]),
                     "auto_title": auto_title, "id": conversation})
                 if values["archived"] != current["archived"]:
@@ -1136,7 +1184,7 @@ class WebConversationRepository:
             return None
         message, updated, inbox, old_text, old_attachments, raw_context, _ = queued
         context = json.loads(raw_context)
-        if context.get("web_execution") != submitted.get("web_execution"):
+        if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions")):
             return None
         combined = "\n\n".join(part for part in (old_text, text) if part.strip())
         files = list(dict.fromkeys([*json.loads(old_attachments), *identifiers]))
@@ -1269,9 +1317,13 @@ class WebConversationRepository:
                 raise WebConversationError("skills_unavailable", "O catálogo de skills do Codex está indisponível.")
             if selection_error is not None:
                 raise selection_error
-            resolve_options = self._resolve_with_defaults(resolve_options, preferences)
+            project = self._project_snapshot(owner, preferences)
+            if resolve_skills is not None and getattr(resolve_skills, "project", project) != project:
+                raise WebConversationError("project_context_changed", "O projeto foi alterado. Confira a seleção de skills e reenvie.")
+            resolve_options = self._resolve_with_defaults(resolve_options, preferences, project)
             model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
-            context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text)}
+            context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text),
+                                       **self._execution_context(project, preferences)}
             if selected_skills:
                 context["web_skills"] = selected_skills
             if notes:
@@ -1375,8 +1427,10 @@ class WebConversationRepository:
             self._check_writable(preferences)
             if self.goal_pending(conversation):
                 raise WebConversationError("goal_busy", "Já há uma alteração de meta aguardando execução.")
-            context = {"source_trust": "AUTHORIZED_USER", "web_goal": {**request, "owner": owner}}
-            resolve = self._resolve_with_defaults(resolve_options, preferences)
+            project = self._project_snapshot(owner, preferences)
+            context = {"source_trust": "AUTHORIZED_USER", "web_goal": {**request, "owner": owner},
+                       **self._execution_context(project, preferences)}
+            resolve = self._resolve_with_defaults(resolve_options, preferences, project)
             if resolve is not None:
                 model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
                 if hasattr(resolve, "with_speed"):

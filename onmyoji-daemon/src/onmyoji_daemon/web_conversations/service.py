@@ -25,6 +25,7 @@ from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebA
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
+from .projects import PROJECT_OPTIONS, validate_project_workspace
 from .repository import WebConversationError
 from .skills import web_skill_catalog
 from .titles import WebConversationTitles
@@ -41,6 +42,8 @@ MAX_CATALOG_PAGE = 100
 MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
+PROJECTS_PATH = "/api/projects"
+PROJECT_WORKSPACE_PATH = "/api/projects/workspace/validate"
 USAGE_PATH = "/api/codex/usage"
 CODEX_LOGIN_PATH = "/api/codex/login"
 CODEX_SETTINGS_PATH = "/api/codex/settings"
@@ -49,6 +52,7 @@ _OPTIONS_TTL = 30
 _OPTIONS_FAILURE_TTL = 4
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
+PROJECT_PATH = re.compile(rf"/api/projects/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
 QUEUE_ACTION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/queue")
 FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
@@ -72,6 +76,8 @@ COMPOSER_ERROR_STATUS = {
     "invalid_skills": 400, "skills_unavailable": 503,
     "goal_confirmation_required": 409, "goal_conflict": 409, "goal_busy": 409, "goal_missing": 409,
     "goal_unavailable": 503, "goal_failed": 503, "goal_uncertain": 503,
+    "project_archived": 409, "project_has_conversations": 409, "project_context_changed": 409,
+    "invalid_project_workspace": 400, "project_workspace_unavailable": 409,
 }
 
 
@@ -188,7 +194,7 @@ class _ExecutionOptions:
             result["loading"] = True
         return result
 
-    def _resolver(self, catalogue, *, may_fetch, defaults=None):
+    def _resolver(self, catalogue, *, may_fetch, defaults=None, validate_defaults=False):
         if defaults is None:
             settings = self.gateway.settings
             defaults = (settings.model, settings.effort, settings.service_tier)
@@ -196,7 +202,7 @@ class _ExecutionOptions:
 
         def with_speed(model, reasoning_effort, service_tier, *, strict_speed=False):
             speed = default_speed if service_tier is None else service_tier
-            if model is None and reasoning_effort is None and speed in ("", "default"):
+            if model is None and reasoning_effort is None and speed in ("", "default") and not validate_defaults:
                 return default_model, default_effort, speed
             with self.lock:
                 current = catalogue is not None and catalogue is self.catalogue and self._current()
@@ -205,6 +211,9 @@ class _ExecutionOptions:
                     raise _CatalogueRequired
                 raise WebConversationError("execution_options_unavailable", "O catálogo de execução está indisponível.")
             selected = model if model is not None else default_model
+            if model is None and validate_defaults and selected not in catalogue:
+                system_model = self.gateway.settings.model
+                selected = system_model if system_model in catalogue else next(iter(catalogue), "")
             if selected not in catalogue:
                 raise WebConversationError("invalid_execution_preferences", "O modelo selecionado não está disponível.")
             efforts, default, tiers = catalogue[selected]
@@ -227,6 +236,8 @@ class _ExecutionOptions:
         resolve.tier_labels = {tier["id"]: tier["label"] for _, _, tiers in (catalogue or {}).values() for tier in tiers}
         resolve.with_speed = with_speed
         resolve.for_defaults = lambda model, effort, speed: self._resolver(catalogue, may_fetch=may_fetch, defaults=(model, effort, speed))
+        resolve.for_project = lambda model, effort, speed: self._resolver(
+            catalogue, may_fetch=may_fetch, defaults=(model, effort, speed), validate_defaults=True)
         return resolve
 
     def resolve_for(self, operation):
@@ -448,7 +459,59 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             return
 
+    def _projects(self, owner, path, query):
+        if query:
+            raise ValueError
+        gateway = self.server.gateway
+        store = gateway.store
+        resource = PROJECT_PATH.fullmatch(path)
+        if self.command == "GET":
+            if resource:
+                return 200, {"project": store.projects.get(owner, resource[1])}
+            return 200, {"projects": store.projects.list(owner)}
+        fields = self._json()
+        if path == PROJECT_WORKSPACE_PATH:
+            if fields.keys() != {"workspace"}:
+                raise ValueError
+            settings = gateway.settings
+            inherited = fields["workspace"] is None
+            workspace = validate_project_workspace(settings, str(settings.project) if inherited else fields["workspace"], inherited=inherited)
+            return 200, {"workspace": str(workspace), "mode": settings.sandbox}
+        if self.command == "DELETE":
+            if fields.keys() != {"revision"}:
+                raise ValueError
+            store.projects.delete(owner, resource[1], revision=fields["revision"])
+            return 200, {"deleted": True}
+        revision = fields.pop("revision", None) if resource else None
+        allowed = {"name", "description", "workspace", "instructions", *PROJECT_OPTIONS}
+        if resource:
+            allowed.add("archived")
+        if fields.keys() - allowed or (not resource and "name" not in fields):
+            raise ValueError
+        if fields.get("workspace") is not None:
+            fields["workspace"] = str(validate_project_workspace(gateway.settings, fields["workspace"]))
+
+        def save(resolve):
+            with store.lock:
+                if resource:
+                    saved = store.projects.get(owner, resource[1])
+                    selection = saved | fields
+                else:
+                    selection = fields
+                if any(key in fields for key in PROJECT_OPTIONS):
+                    options = [selection.get(key) for key in PROJECT_OPTIONS]
+                    if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in options):
+                        raise ValueError
+                    resolve.with_speed(*options, strict_speed=True)
+                if resource:
+                    return 200, {"project": store.projects.update(owner, resource[1], revision=revision, changes=fields)}
+                return 201, {"project": store.projects.create(owner, **fields)}
+
+        return self.server.options.resolve_for(save)
+
     def _dispatch(self, owner, path, query):
+        if path in (PROJECTS_PATH, PROJECT_WORKSPACE_PATH) or PROJECT_PATH.fullmatch(path):
+            return self._projects(owner, path, query)
         if path == CODEX_LOGIN_PATH:
             if query:
                 raise ValueError
@@ -502,8 +565,10 @@ class _Handler(BaseHTTPRequestHandler):
         if path == OPTIONS_PATH:
             if query == {"attachments": "1"}:
                 return 200, self._attachment_options()
-            if query in ({"extensions": "1"}, {"extensions": "1", "refresh": "1"}):
-                return 200, {"skills": self.server.skills.public(refresh="refresh" in query),
+            if query.get("extensions") == "1" and not query.keys() - {"extensions", "refresh", "project"}:
+                project = (store.projects.context(owner, query["project"], gateway.settings) if "project" in query else None)
+                workspace = Path(project["workspace"]) if project else None
+                return 200, {"skills": self.server.skills.public(refresh=query.get("refresh") == "1", workspace=workspace),
                              "goals": {"available": self.server.goals.available()}}
             if query and query != {"refresh": "1"}:
                 raise ValueError
@@ -511,15 +576,20 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/conversations":
             if self.command == "GET":
                 archived = query.get("archived", "false")
-                if query.keys() - {"q", "cursor", "limit", "archived"} or archived not in {"true", "false"}:
+                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived"} or any(
+                    query.get(flag, "false") not in {"true", "false"} for flag in ("archived", "pinned", "project_archived")
+                ):
                     raise ValueError
                 limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
                 return 200, store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
-                                              archived=archived == "true")
+                                              archived=archived == "true", project=query.get("project"),
+                                              pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true")
             if query:
                 raise ValueError
             fields = self._json()
-            if fields.keys() - {"title", "client_creation_id"} or any(not isinstance(value, str) for value in fields.values()):
+            if fields.keys() - {"title", "client_creation_id", "project_id"} or any(
+                not isinstance(value, str) and not (key == "project_id" and value is None) for key, value in fields.items()
+            ):
                 raise ValueError
             with store.lock:
                 settings = gateway.settings
@@ -540,9 +610,13 @@ class _Handler(BaseHTTPRequestHandler):
             # Serialize admission with submissions so a new turn cannot race the fork boundary.
             with store.lock:
                 _gateway_id, source_thread, last_turn = repository.fork_source(owner, fork[1], fork[2])
-                response = gateway._app_client().request("thread/fork", {
-                    "threadId": source_thread, "lastTurnId": last_turn, "excludeTurns": True,
-                })
+                project = repository.conversation_project(owner, fork[1])
+                params = {"threadId": source_thread, "lastTurnId": last_turn, "excludeTurns": True}
+                if project is not None:
+                    params.update(cwd=project["workspace"], approvalPolicy=gateway.settings.approval, sandbox=gateway.settings.sandbox)
+                response = gateway._app_client().request("thread/fork", params)
+                if project is not None:
+                    gateway._check_web_thread_workspace(response, Path(project["workspace"]))
                 forked = response.get("thread", response)
                 thread_id = forked.get("id") if isinstance(forked, dict) else None
                 if not isinstance(thread_id, str) or not thread_id or thread_id == source_thread:
@@ -565,7 +639,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.lifecycle.wake.set()
                 return 200, {"deleted": True}
             if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "service_tier",
-                                                "show_activity", "reasoning_summary", "show_execution", "archived"}
+                                                "show_activity", "reasoning_summary", "show_execution", "archived", "instructions"}
                     or "title" in fields and not isinstance(fields["title"], str)
                     or any(field in fields and type(fields[field]) is not bool
                            for field in ("pinned", "show_activity", "show_execution", "archived"))
@@ -639,6 +713,11 @@ class _Handler(BaseHTTPRequestHandler):
         text = fields.get("text", "")
         skill_ids = fields.get("skill_ids")
         resolve_skills = self.server.skills.prepare(text, skill_ids)
+        if resolve_skills is not None:
+            project = store.web.conversation_project(owner, conversation)
+            if project is not None:
+                resolve_skills = self.server.skills.prepare(text, skill_ids, workspace=Path(project["workspace"]))
+            resolve_skills.project = project
         receipt = self.server.options.resolve_for(
             lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], text,
                                              limit=gateway.settings.max_pending_items, resolve_options=resolve,
@@ -675,20 +754,22 @@ class _Handler(BaseHTTPRequestHandler):
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
-            elif FORK_PATH.fullmatch(target.path) or QUEUE_ACTION_PATH.fullmatch(target.path):
+            elif target.path == PROJECT_WORKSPACE_PATH or FORK_PATH.fullmatch(target.path) or QUEUE_ACTION_PATH.fullmatch(target.path):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"
             elif CONVERSATION_PATH.fullmatch(target.path):
                 allowed = "PATCH, DELETE"
+            elif PROJECT_PATH.fullmatch(target.path):
+                allowed = "GET, PATCH, DELETE"
             elif HISTORY_PATH.fullmatch(target.path):
                 allowed = "GET"
             if allowed is not None and self.command not in allowed.split(", "):
                 self._reply(405, {"error": {"code": "method_not_allowed"}}, allow=allowed)
                 return
-            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4, errors="strict")
+            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=6, errors="strict")
             if any(len(values) != 1 for values in params.values()):
                 raise ValueError
             query = {field: values[0] for field, values in params.items()}
@@ -716,7 +797,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 status, result = ERROR_STATUS.get(error.code, 503), {"error": {"code": error.code}}
                 if error.code == "revision_conflict":
-                    result["conversation"] = error.current
+                    result["project" if PROJECT_PATH.fullmatch(target.path) else "conversation"] = error.current
         except OverflowError:
             status, result = 413, {"error": {"code": "request_too_large"}}
         except (ValueError, RecursionError):

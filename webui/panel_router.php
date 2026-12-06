@@ -25,7 +25,8 @@ if (($proxy !== false && $proxy !== '')
 
 $codexApi = preg_match('~\A/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*\z~D', $path) === 1;
 $appLaunch = preg_match('~\A/apps/(?=[^/]{1,63}/?\z)[a-z0-9]+(?:-[a-z0-9]+)*/?\z~D', $path) === 1;
-if (in_array($path, ['/', '/index.php'], true) || $appLaunch || $codexApi || str_starts_with($path, '/api/conversations')) {
+if (in_array($path, ['/', '/index.php'], true) || $appLaunch || $codexApi || str_starts_with($path, '/api/conversations')
+    || str_starts_with($path, '/api/projects')) {
     require __DIR__ . '/public/index.php';
     return true;
 }

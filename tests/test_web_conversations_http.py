@@ -89,6 +89,65 @@ def install_model_catalog(gateway, monkeypatch):
     monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=model_list))
 
 
+def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    install_model_catalog(gateway, monkeypatch)
+    old = tmp_path / "primeiro"
+    new = tmp_path / "segundo"
+    old.mkdir()
+    new.mkdir()
+    certificate, key = tls_certificate(tmp_path)
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(certificate))))
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(
+        php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)
+    ) as (url, process):
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        assert request(browser, url, "/api/projects", {"name": "Pesquisa"})[0] == 403
+        assert request(browser, url, "/api/projects/workspace/validate", {"workspace": str(tmp_path / "configs")}, csrf=csrf)[0] == 400
+        status, response = request(browser, url, "/api/projects", {
+            "name": "Pesquisa", "workspace": str(old), "model": "rapido", "reasoning_effort": "low", "service_tier": "fast",
+            "instructions": "Use as referências do projeto.",
+        }, csrf=csrf)
+        assert status == 201, response
+        project = response["project"]
+        endpoint = "/api/projects/" + project["id"]
+        creation = {"project_id": project["id"], "client_creation_id": str(uuid4())}
+        status, response = request(browser, url, "/api/conversations", creation, csrf=csrf)
+        assert status == 201, response
+        first = response["conversation"]["id"]
+        second = request(browser, url, "/api/conversations", {"project_id": project["id"]}, csrf=csrf)[1]["conversation"]["id"]
+        assert request(browser, url, "/api/conversations?project=" + project["id"])[1]["conversations"][0]["project_id"] == project["id"]
+        assert request(browser, url, "/api/conversations?project=none")[1]["conversations"] == []
+        path = f"/api/conversations/{first}"
+        assert request(browser, url, path, {"revision": 1, "project_id": None}, method="PATCH", csrf=csrf)[0] == 400
+        assert request(browser, url, path, {"revision": 1, "instructions": "Registre as fontes."}, method="PATCH", csrf=csrf)[0] == 200
+        send = {"client_message_id": str(uuid4()), "text": "Pedido anterior"}
+        assert request(browser, url, f"{path}/messages", send, csrf=csrf)[0] == 202
+        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new)}, method="PATCH", csrf=csrf)
+        assert status == 200 and response["project"]["revision"] == 2
+        status, response = request(browser, url, endpoint, {"revision": 1, "name": "Aba antiga"}, method="PATCH", csrf=csrf)
+        assert status == 409 and response["project"]["workspace"] == str(new.resolve())
+        for identifier in (first, second):
+            send = {"client_message_id": str(uuid4()), "text": "Pedido no novo diretório"}
+            assert request(browser, url, f"/api/conversations/{identifier}/messages", send, csrf=csrf)[0] == 202
+        rows = gateway.store.db.execute("SELECT text,turn_context FROM inbox_items WHERE origin='web' ORDER BY global_sequence").fetchall()
+        assert [json.loads(ctx)["web_project"]["workspace"] for _, ctx in rows] == [str(old.resolve()), str(new.resolve()), str(new.resolve())]
+        admitted = json.loads(rows[0][1])
+        assert admitted["web_execution"]["model"] == "rapido" and admitted["web_execution"]["service_tier"] == "fast"
+        assert admitted["web_instructions"] == "Registre as fontes."
+        assert request(browser, url, endpoint, {"revision": 2, "archived": True}, method="PATCH", csrf=csrf)[0] == 200
+        assert request(browser, url, "/api/conversations", creation, csrf=csrf)[0] == 201
+        assert request(browser, url, "/api/conversations", {"project_id": project["id"]}, csrf=csrf)[0] == 409
+        assert request(browser, url, endpoint, {"revision": 3}, method="DELETE", csrf=csrf)[0] == 409
+
+
 @pytest.mark.parametrize("action", ["edit", "discard", "steer"])
 def test_queue_actions_cross_https_proxy_php_and_durable_gateway(tmp_path, monkeypatch, action):
     php = shutil.which("php")

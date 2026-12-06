@@ -186,11 +186,16 @@ class WebGoalExecution:
         if previous == enabled or (previous is None and not enabled and not self.store.web.has_native_goal_history(conversation, generation)):
             return
         try:
-            result = client.request("thread/unsubscribe", {"threadId": thread}, timeout=5, process_epoch=epoch)
+            self._unload_web_thread(client, thread)
         except CodexProtocolError as error:
             if not enabled and error.rpc_code == -32601:
                 return
             raise
+
+    def _unload_web_thread(self, client, thread: str) -> None:
+        """Aguarda a descarga para que a retomada aplique um novo contexto."""
+        epoch = getattr(client, "process_epoch", None)
+        result = client.request("thread/unsubscribe", {"threadId": thread}, timeout=5, process_epoch=epoch)
         status = result.get("status")
         if status == "notLoaded":
             return
@@ -218,7 +223,7 @@ class WebGoalExecution:
                     raise CodexProtocolError("O Codex informou uma página inválida de threads carregadas.", kind="not_sent")
                 seen.add(cursor)
             self.stop_event.wait(0.1)
-        raise CodexProtocolError("Aguarde o Codex liberar a thread antes de mudar o modo de meta.", kind="not_sent")
+        raise CodexProtocolError("O Codex ainda não liberou a thread para mudar o contexto.", kind="not_sent")
 
     def _remember_web_goal_mode(self, client, thread: str, enabled: bool) -> None:
         epoch = getattr(client, "process_epoch", None)
@@ -232,10 +237,13 @@ class WebGoalExecution:
     def _goal_active_turn(self, run: _GoalRun, inbox: str, execution: str):
         from ..telegram import AppServerTurn
 
+        previous = run.active
         return AppServerTurn(0, run.thread, threading.Event(), conversation_id=run.slot.conversation_id,
                              generation=run.slot.generation, process_epoch=run.epoch, origin="web",
                              channel_type="web", source_trust="WEB_OPERATOR",
-                             execution_id=execution, inbox_id=inbox)
+                             execution_id=execution, inbox_id=inbox,
+                             workspace=previous.workspace if previous else None,
+                             web_context=previous.web_context if previous else {})
 
     def _goal_by_thread(self, thread: str, epoch: str) -> _GoalRun | None:
         with self.app_server_lock:
@@ -309,12 +317,18 @@ class WebGoalExecution:
             old_goal = _read_goal(client, epoch, previous) if previous else None
             fields = _mutation_fields(request["action"], request["objective"], old_goal, request["expected"], request["confirm"])
             options = context.get("web_execution", {})
+            web_context = {key: context[key] for key in ("web_project", "web_instructions") if key in context}
+            project = web_context.get("web_project")
+            context_args = {"project": project, "instructions": web_context.get("web_instructions"),
+                            "execution_id": slot.identifier} if web_context else {}
             thread = self._app_web_thread(gateway_id, client, slot.generation, options.get("model", self.settings.model),
-                                          goal_options=options)
+                                          goal_options=options, **context_args)
             if previous and previous != thread:
                 raise WebConversationError("goal_conflict", "A thread da meta mudou. Atualize a conversa e tente de novo.")
             run = _GoalRun(request["owner"], conversation, slot, client, epoch, thread, None)
             active = run.active = slot.active = self._goal_active_turn(run, slot.inbox["id"], slot.identifier)
+            active.workspace = self._web_run_workspace(project) if project else None
+            active.web_context = web_context
             self._execution_local.active = active
             self.store.bind(active.execution_id, epoch, thread)
             active.operation_id = self.store.operation(active.inbox_id, active.execution_id, "thread/goal/set", None)

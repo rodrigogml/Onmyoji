@@ -2,20 +2,25 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
-from .repository import MAX_CURSOR, MAX_TITLE, WebConversationError, _validate_id, _validate_owner, _validate_text
+from ..state_layout import codex_home
+from .repository import MAX_CURSOR, MAX_TITLE, WebConversationError, _validate_id, _validate_option, _validate_owner, _validate_text
 
 if TYPE_CHECKING:
     from ..telegram_persistence import GatewayStore
 
 
-_FIELDS = ("id", "name", "description", "workspace", "archived", "revision")
-_CHANGES = frozenset({"name", "description", "workspace", "archived"})
+PROJECT_OPTIONS = ("model", "reasoning_effort", "service_tier")
+_FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS, "instructions")
+_CHANGES = frozenset(_FIELDS) - {"id", "revision"}
+_SELECT = ",".join(f"p.{key}" for key in _FIELDS)
 
 
 def migrate_web_projects(database: sqlite3.Connection) -> None:
@@ -43,6 +48,72 @@ def migrate_web_projects(database: sqlite3.Connection) -> None:
     database.execute("""CREATE TRIGGER IF NOT EXISTS web_project_owner_fixed
         BEFORE UPDATE OF owner ON web_projects WHEN NEW.owner!=OLD.owner
         BEGIN SELECT RAISE(ABORT,'project owner is fixed'); END""")
+
+
+def migrate_project_options(database: sqlite3.Connection) -> None:
+    """Adiciona padrões facultativos e instruções aos projetos existentes."""
+    for table, fields in (("web_projects", (*PROJECT_OPTIONS, "instructions")), ("web_conversations", ("instructions",))):
+        columns = {row[1] for row in database.execute(f"PRAGMA table_info({table})")}
+        for field in fields:
+            if field not in columns:
+                database.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT")
+
+
+def _network_mount(path: Path) -> bool:
+    if os.name == "nt":
+        from ctypes import windll
+
+        return path.drive.startswith("\\\\") or windll.kernel32.GetDriveTypeW(str(path.anchor)) == 4
+    try:
+        entries = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    mounts = []
+    for entry in entries:
+        fields, _, metadata = entry.partition(" - ")
+        if metadata:
+            mount = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields.split()[4]))
+            if path.is_relative_to(mount):
+                mounts.append((len(mount.parts), metadata.split()[0]))
+    kind = max(mounts, default=(0, ""))[1]
+    return kind in {"9p", "afs", "ceph", "cifs", "davfs", "glusterfs", "nfs", "nfs4", "smb3"} or kind.startswith(
+        ("fuse.sshfs", "fuse.rclone", "fuse.glusterfs", "fuse.davfs"))
+
+
+def validate_project_workspace(settings, value: object, *, inherited: bool = False) -> Path:
+    """Resolve um diretório local sob a identidade do Gateway e sua política de acesso."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 4096 or "\0" in value:
+        raise WebConversationError("invalid_project_workspace", "Informe um diretório local absoluto no servidor.")
+    path = Path(value)
+    if not path.is_absolute() or path.drive.startswith("\\\\"):
+        raise WebConversationError("invalid_project_workspace", "Informe um diretório local absoluto no servidor.")
+    try:
+        if _network_mount(path):
+            raise WebConversationError("invalid_project_workspace", "O diretório deve usar armazenamento local.")
+        path = path.resolve(strict=True)
+        if _network_mount(path) or not path.is_dir():
+            raise WebConversationError("invalid_project_workspace", "O diretório deve usar armazenamento local.")
+        root = Path(settings.root).resolve()
+        protected = [codex_home(root).resolve(), *((root / sub).resolve() for sub in ("configs", "state", "log", "sessions"))]
+        if not inherited and any(path.is_relative_to(item) or item.is_relative_to(path) for item in protected):
+            raise WebConversationError("invalid_project_workspace", "O diretório coincide com dados internos da instância.")
+        access = os.R_OK | os.X_OK | (0 if settings.sandbox == "read-only" else os.W_OK)
+        if not os.access(path, access):
+            raise WebConversationError("project_workspace_unavailable", "O daemon não tem acesso ao diretório no modo atual.")
+    except (OSError, RuntimeError, ValueError) as error:
+        if isinstance(error, WebConversationError):
+            raise
+        raise WebConversationError("project_workspace_unavailable", "O diretório do projeto está indisponível.") from error
+    return path
+
+
+def project_instructions(value: object) -> str | None:
+    """Valida o texto opcional enviado ao compositor de instruções."""
+    if value is None or value == "":
+        return None
+    if len(_validate_text(value, 12000, "Instruções")) > 12000:
+        raise WebConversationError("invalid_request", "As instruções podem ter até 12.000 bytes em UTF-8.")
+    return value.strip()
 
 
 def _values(name: str, description: str, workspace: str | None, archived: bool) -> tuple[str, str, str | None, bool]:
@@ -86,8 +157,8 @@ class WebProjectRepository:
         _validate_owner(owner)
         _validate_id(identifier)
         with self.store.lock:
-            row = self.db.execute("""SELECT id,name,description,workspace,archived,revision
-                FROM web_projects WHERE owner=? AND id=?""", (owner, identifier)).fetchone()
+            row = self.db.execute(f"SELECT {_SELECT} FROM web_projects p WHERE p.owner=? AND p.id=?",
+                                  (owner, identifier)).fetchone()
         if row is None:
             raise WebConversationError("not_found", "Projeto não encontrado.")
         return self._project(row)
@@ -96,18 +167,25 @@ class WebProjectRepository:
         """Lista os projetos da conta em ordem de situação e nome."""
         _validate_owner(owner)
         with self.store.lock:
-            rows = self.db.execute("""SELECT id,name,description,workspace,archived,revision
-                FROM web_projects WHERE owner=? ORDER BY archived,name,id""", (owner,)).fetchall()
-        return [self._project(row) for row in rows]
+            rows = self.db.execute(f"""SELECT {_SELECT}, COUNT(w.id) FILTER(WHERE w.archived=0), COUNT(w.id)
+                FROM web_projects p LEFT JOIN web_conversations w ON w.project_id=p.id AND w.owner=p.owner
+                WHERE p.owner=? GROUP BY p.id ORDER BY p.archived,p.name,p.id""", (owner,)).fetchall()
+        return [{**self._project(row), "conversation_count": row[-2], "total_conversation_count": row[-1]} for row in rows]
 
-    def create(self, owner: str, name: str, *, description: str = "", workspace: str | None = None) -> dict[str, Any]:
+    def create(self, owner: str, name: str, *, description: str = "", workspace: str | None = None,
+               model: str | None = None, reasoning_effort: str | None = None, service_tier: str | None = None,
+               instructions: str | None = None) -> dict[str, Any]:
         """Cria um projeto ativo. A ausência de caminho herda a pasta da instância."""
         _validate_owner(owner)
         values = _values(name, description, workspace, False)
+        options = (model, reasoning_effort, service_tier)
+        for key, value in zip(PROJECT_OPTIONS, options):
+            _validate_option(value, key)
         identifier, now = secrets.token_urlsafe(18), time.time()
         with self._write():
-            self.db.execute("""INSERT INTO web_projects(id,owner,name,description,workspace,archived,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?)""", (identifier, owner, *values, now, now))
+            self.db.execute("""INSERT INTO web_projects(id,owner,name,description,workspace,archived,created_at,updated_at,
+                model,reasoning_effort,service_tier,instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (identifier, owner, *values, now, now, *options, project_instructions(instructions)))
             return self.get(owner, identifier)
 
     def _current(self, owner: str, identifier: str, revision: int) -> dict[str, Any]:
@@ -126,8 +204,12 @@ class WebProjectRepository:
             current = self._current(owner, identifier, revision)
             updated = current | changes
             values = _values(updated["name"], updated["description"], updated["workspace"], updated["archived"])
+            for key in PROJECT_OPTIONS:
+                _validate_option(updated[key], key)
             self.db.execute("""UPDATE web_projects SET name=?,description=?,workspace=?,archived=?,
-                revision=revision+1,updated_at=? WHERE owner=? AND id=?""", (*values, time.time(), owner, identifier))
+                revision=revision+1,updated_at=?,model=?,reasoning_effort=?,service_tier=?,instructions=? WHERE owner=? AND id=?""",
+                (*values, time.time(), *(updated[key] for key in PROJECT_OPTIONS), project_instructions(updated["instructions"]),
+                 owner, identifier))
             return self.get(owner, identifier)
 
     def delete(self, owner: str, identifier: str, *, revision: int) -> None:
@@ -142,3 +224,10 @@ class WebProjectRepository:
         """Valida a criação de um vínculo novo para a conta autenticada."""
         if self.get(owner, identifier)["archived"]:
             raise WebConversationError("project_archived", "Reative o projeto para criar uma conversa.")
+
+    def context(self, owner: str, identifier: str, settings) -> dict[str, Any]:
+        """Captura a revisão e o diretório efetivo para a admissão do trabalho."""
+        project = self.get(owner, identifier)
+        configured = project["workspace"]
+        workspace = validate_project_workspace(settings, configured or str(settings.project), inherited=configured is None)
+        return {**project, "workspace": str(workspace), "inherited_workspace": configured is None}
