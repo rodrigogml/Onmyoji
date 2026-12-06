@@ -30,6 +30,13 @@ function webUiUsesHttps(): bool
 function requireWebAdministrator(string $root, bool $secure, string $method, bool $json = false, ?string $miniAppPath = null): void
 {
     $loginDestination = $miniAppPath ?? '/';
+    $loginAction = $loginDestination . '?auth=entrar';
+    $shareToken = $_GET['share'] ?? null;
+    if (!$json && $miniAppPath === null && is_string($shareToken)
+        && preg_match('/\A(?:[a-f0-9-]{36}|empty|limit|unavailable)\z/D', $shareToken) === 1) {
+        $loginAction .= '&share=' . $shareToken;
+        $loginDestination .= '?share=' . $shareToken;
+    }
     $action = $json ? null : ($_GET['auth'] ?? null);
     if ($action !== null && !in_array($action, ['entrar', 'sair'], true)) {
         http_response_code(404);

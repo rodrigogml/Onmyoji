@@ -277,6 +277,50 @@
     padding: 0.85rem 0.7rem 1.25rem;
 }
 
+.chat-share {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.85rem;
+    margin-bottom: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--background);
+    overflow-wrap: anywhere;
+}
+
+.chat-share :is(h3, p, ul) {
+    margin: 0;
+    font-size: 0.875rem;
+}
+
+.chat-share [data-chat-share-text] {
+    max-height: 5rem;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
+.chat-share ul {
+    padding-inline-start: 1.2rem;
+}
+
+.chat-share [data-chat-share-project-control] {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+}
+
+.chat-share-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.chat-share-actions .chat-icon-button {
+    width: auto;
+    padding-inline: 0.65rem;
+}
+
 .chat-thread-group + .chat-thread-group {
     margin-top: 1.3rem;
 }

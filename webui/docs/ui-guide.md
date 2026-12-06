@@ -74,6 +74,16 @@ Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda l
 
 No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.
 
+## Compartilhar arquivos e links com uma conversa
+
+No Android com o aplicativo instalado pelo Chrome e no Windows com o aplicativo instalado pelo Edge, abra **Compartilhar** no aplicativo de origem e selecione o nome do Shikigami. Se o destino ainda não aparecer após a atualização, abra o aplicativo instalado para o navegador atualizar o registro. Se precisar reinstalar, mantenha os dados do site para preservar os rascunhos. No iPhone e iPad, use **Anexar arquivos** no compositor ou cole o link.
+
+O painel mostra o conteúdo recebido na lista de **Conversas**. Selecione uma conversa ativa ou escolha **Nova conversa**. Para uma conversa nova, indique o projeto ou use **Sem projeto**. Se já houver um rascunho nesse destino, escolha **Adicionar ao rascunho de nova conversa**. Repita o compartilhamento para juntar arquivos enviados separadamente. O texto novo é acrescentado ao final, e os arquivos entram na ordem em que foram recebidos. Na lista normal, **Retomar rascunho** reabre o rascunho do projeto selecionado no filtro.
+
+O aplicativo aceita qualquer tipo de arquivo que o sistema entregar, inclusive PDF, documentos de escritório, imagens, ZIP e arquivos sem extensão. Valem os limites normais de quantidade e tamanho de anexos por mensagem. Localizações chegam no formato entregue pelo aplicativo de origem, como texto ou link.
+
+Você pode recarregar a tela de um compartilhamento pendente nesse navegador por até 24 horas. Depois de acrescentado, ele segue a mesma persistência local dos demais rascunhos da conta. Use **Enviar mensagem** para enviar os arquivos juntos e, se for uma conversa nova, criá-la nesse momento.
+
 ## Acompanhar uma resposta em Conversas
 
 Falhas e avisos de execução aparecem no centro da linha do tempo, junto ao turno que os gerou.

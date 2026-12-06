@@ -1,3 +1,5 @@
+import { receiveShare } from './assets/chat-shared-content.js';
+
 const offlineCachePrefix = 'onmyoji-pwa-offline-';
 const offlineCache = `${offlineCachePrefix}v3-${offlineRevision}`;
 const offlinePage = '/offline.html';
@@ -26,10 +28,15 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
     const { request } = event;
-    if (request.mode !== 'navigate' || request.destination !== 'document' || request.method !== 'GET') return;
+    if (request.mode !== 'navigate' || request.destination !== 'document') return;
 
     const url = new URL(request.url);
-    if (url.origin !== self.location.origin || !['/', '/index.php'].includes(url.pathname)
+    if (url.origin !== self.location.origin) return;
+    if (request.method === 'POST' && url.pathname === '/share-target') {
+        event.respondWith(receiveShare(request, url.origin));
+        return;
+    }
+    if (request.method !== 'GET' || !['/', '/index.php'].includes(url.pathname)
         || url.searchParams.has('asset') || url.searchParams.has('api')) return;
 
     event.respondWith(fetch(request).catch(async () => {

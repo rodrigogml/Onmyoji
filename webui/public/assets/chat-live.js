@@ -6,6 +6,7 @@ import { bindChatProjects } from './chat-projects.js';
 import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
+import { bindChatSharePicker } from './chat-share-picker.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage, visibleActivityKinds } from './chat-activity.js';
 import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
 import { bindConversationExport, readConversationForExport, turnFailure } from './chat-export.js';
@@ -27,6 +28,7 @@ export function initializeChat(chat) {
     const more = chat.querySelector('[data-chat-live-more]');
     const search = chat.querySelector('[data-chat-search]');
     const create = chat.querySelector('[data-chat-new]');
+    const createLabel = create.querySelector('[data-chat-new-label]');
     const title = chat.querySelector('[data-chat-title]');
     const timeline = chat.querySelector('[data-chat-timeline]');
     const history = chat.querySelector('[data-chat-live-history]');
@@ -439,6 +441,11 @@ export function initializeChat(chat) {
         resizeComposer();
         create.hidden = archivedCatalogue;
         create.disabled = Boolean(newDraft.sending);
+        const destination = draftFor(projects.defaultProject());
+        const hasDraft = Boolean(destination.draft.trim() || destination.attachmentDraft.length);
+        const draftLabel = hasDraft ? 'Retomar rascunho' : 'Nova conversa';
+        if (createLabel.textContent !== draftLabel) createLabel.textContent = draftLabel;
+        sharing.sync();
         more.disabled = loadingList;
         showChatFeedback(listFeedback, catalogueFailure, 'error');
         listRetry.hidden = !catalogueFailure;
@@ -1335,6 +1342,8 @@ export function initializeChat(chat) {
             } while (preserve && !append && cursor && choices.length < wanted);
             await projectList;
             if (requestNumber !== catalogueRequest) return;
+            const defaultProject = projects.defaultProject();
+            if (defaultProject) void attachments.restoreDraft(draftFor(defaultProject))?.then(syncControls);
             if (!append) catalogueIds = new Set();
             for (const record of choices) register(record);
             for (const record of choices) catalogueIds.add(record.id);
@@ -1384,6 +1393,37 @@ export function initializeChat(chat) {
         selectDraft(project);
         showPanel('messages', false);
         input.focus({ preventScroll: true });
+    }
+
+    async function addShareToDraft(thread, token, hasFiles) {
+        await attachments.restoreDraft(thread);
+        if (thread.record.archived || thread.deleted) return { warning: 'Escolha uma conversa ativa.' };
+        const project = thread.record.project_id;
+        if (!thread.id && project && !projects.activeProject(project)) return { warning: 'Escolha um projeto ativo.' };
+        if (thread.sending || thread.recoveringDraft || thread.queueAction || attachments.recorder.active(thread)
+            || (!thread.id && (newDraft.sending || attachments.recorder.active(newDraft)))) {
+            return { warning: 'Conclua a operação em andamento no rascunho e tente novamente.' };
+        }
+        thread.recoveringDraft = true;
+        syncControls();
+        try {
+            if (hasFiles) {
+                try {
+                    await attachments.primeCapabilities(thread);
+                } catch (error) {
+                    return { warning: connectionMessage(error) };
+                }
+            }
+            if (thread.record.archived || thread.deleted) return { warning: 'Escolha uma conversa ativa.' };
+            const result = await attachments.addSharedContent(thread, token);
+            if (result.draft) sharedDrafts?.postMessage({ conversation: thread.id, project });
+            return result;
+        } catch {
+            return { warning: 'O navegador não conseguiu salvar o compartilhamento no rascunho. Tente novamente.' };
+        } finally {
+            thread.recoveringDraft = false;
+            syncControls();
+        }
     }
 
     async function createConversation(draft, { navigate = true, adopt } = {}) {
@@ -2078,7 +2118,10 @@ export function initializeChat(chat) {
         const pin = event.target.closest('[data-chat-live-pin]');
         if (pin) { void togglePin(conversations.get(pin.dataset.chatLivePin)); return; }
         const control = event.target.closest('[data-chat-thread]');
-        if (control) rememberThread(conversations.get(control.dataset.chatThread), true);
+        if (!control) return;
+        const thread = conversations.get(control.dataset.chatThread);
+        if (sharing.isSelecting()) void sharing.choose(thread);
+        else rememberThread(thread, true);
     });
     const openCustomize = bindConversationPreferences(chat, { save: updateConversation, connectionMessage });
     const openModel = bindModelPreferences(chat, {
@@ -2119,6 +2162,36 @@ export function initializeChat(chat) {
                 setSendFeedback(thread, message, 'draft-storage', 'warning');
             }
         },
+    });
+    const sharedDrafts = typeof BroadcastChannel === 'function'
+        ? new BroadcastChannel(`onmyoji.chat.share.${chat.dataset.chatDraftScope}`) : null;
+    sharedDrafts?.addEventListener('message', ({ data: { conversation, project } }) => {
+        const thread = conversation ? conversations.get(conversation) : drafts.get(project || '');
+        if (!chat.isConnected || !thread || thread.sending || thread.recoveringDraft || thread.queueAction
+            || attachments.recorder.active(thread)) return;
+        void attachments.restoreDraft(thread, true)?.then(sharing.sync);
+        syncControls();
+    });
+    const sharing = bindChatSharePicker(chat, {
+        draftFor,
+        draftReady: attachments.restoreDraft,
+        async projectChoices() {
+            await projects.load();
+            return { options: [...projects.selector.options], selected: projects.defaultProject() };
+        },
+        showList() {
+            changeCatalogue(false, false);
+            showPanel('threads', false);
+            catalogue.scrollTop = 0;
+        },
+        openDraft(thread) {
+            if (thread.id) {
+                rememberThread(thread, true);
+                input.focus({ preventScroll: true });
+            } else openDraft(thread.record.project_id || '');
+            status.textContent = 'Compartilhamento adicionado ao rascunho.';
+        },
+        addShare: addShareToDraft,
     });
     const openLifecycle = bindConversationLifecycle(chat, { apply: applyLifecycle, completed: finishLifecycle, failure: lifecycleFailure });
     function chooseLifecycle(action, thread = active) {
@@ -2244,4 +2317,5 @@ export function initializeChat(chat) {
     syncControls();
     showPanel(chat.dataset.chatPanel, false);
     void loadConversations();
+    void sharing.show();
 }

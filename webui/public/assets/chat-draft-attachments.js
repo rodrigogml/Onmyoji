@@ -1,8 +1,7 @@
-const databaseName = 'onmyoji.chat.attachment-drafts';
-const storeName = 'drafts';
+import { draftStore, shareStore, transact } from './chat-draft-storage.js';
+import { messageTextLimit } from './chat-shared-content.js';
+
 const tabKey = 'onmyoji.chat.attachment-drafts.tab';
-let connection;
-let pending = Promise.resolve();
 
 function legacyTabIdentifier() {
     try {
@@ -11,69 +10,6 @@ function legacyTabIdentifier() {
     } catch {
         return null;
     }
-}
-
-function openDatabase() {
-    if (connection) return connection;
-    const opening = new Promise((resolve, reject) => {
-        const request = indexedDB.open(databaseName, 1);
-        let blocked = false;
-        request.onupgradeneeded = () => request.result.createObjectStore(storeName);
-        request.onerror = () => reject(request.error);
-        request.onblocked = () => {
-            blocked = true;
-            reject(new Error('O armazenamento do rascunho está ocupado.'));
-        };
-        request.onsuccess = () => {
-            const database = request.result;
-            if (blocked) {
-                database.close();
-                return;
-            }
-            database.onclose = forget;
-            database.onversionchange = () => {
-                forget();
-                database.close();
-            };
-            resolve(database);
-        };
-    });
-    const forget = () => {
-        if (connection === opening) connection = undefined;
-    };
-    connection = opening;
-    opening.catch(forget);
-    return opening;
-}
-
-function transact(mode, action) {
-    const operation = pending.then(async () => {
-        const database = await openDatabase();
-        return new Promise((resolve, reject) => {
-            const options = mode === 'readwrite' ? { durability: 'strict' } : undefined;
-            const transaction = database.transaction(storeName, mode, options);
-            const store = transaction.objectStore(storeName);
-            let result;
-            let failure;
-            transaction.oncomplete = () => resolve(result);
-            transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('A gravação do rascunho foi interrompida.'));
-            const step = (operation) => {
-                try {
-                    operation();
-                } catch (error) {
-                    failure = error;
-                    transaction.abort();
-                }
-            };
-            const read = (id, next) => {
-                const request = store.get(id);
-                request.onsuccess = () => step(() => next(request.result));
-            };
-            step(() => action(store, read, (value) => { result = value; }));
-        });
-    });
-    pending = operation.catch(() => {});
-    return operation;
 }
 
 function snapshot(entries) {
@@ -90,6 +26,12 @@ function snapshot(entries) {
 
 function emptyDraft() {
     return { text: '', entries: [], attempt: null };
+}
+
+function restoreFiles(entries) {
+    return entries.map(({ blob, name, type, lastModified, voiceNote, uploadId, stored }) => ({
+        file: new File([blob], name, { type, lastModified }), voiceNote, uploadId, stored,
+    }));
 }
 
 function matches(draft, expected) {
@@ -152,10 +94,46 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
                 if (older) read(older, migrate);
                 else migrate();
             }));
-            const entries = draft.entries.map(({ blob, name, type, lastModified, voiceNote, uploadId, stored }) => ({
-                file: new File([blob], name, { type, lastModified }), voiceNote, uploadId, stored,
-            }));
-            return { text: draft.text, entries, attempt: draft.attempt, migrated: draft.migrated };
+            return { ...draft, entries: restoreFiles(draft.entries) };
+        },
+        async addShare(draftId, token, newId, limits, fileSize) {
+            const id = key(draftId);
+            const result = await transact('readwrite', (store, read, complete, transaction) => {
+                const shares = transaction.objectStore(shareStore);
+                read(token, (share) => {
+                    if (!share || share.expiresAt <= Date.now()) {
+                        if (share) shares.delete(token);
+                        complete({ unavailable: true });
+                        return;
+                    }
+                    read(id, (saved) => {
+                        const draft = saved ?? emptyDraft();
+                        const text = [draft.text, share.text].filter(Boolean).join('\n\n');
+                        const tooLarge = share.files.find((file) => file.size > limits.max_file_bytes);
+                        const total = draft.entries.reduce((sum, entry) => sum + entry.blob.size, 0)
+                            + share.files.reduce((sum, file) => sum + file.size, 0);
+                        let warning;
+                        if ([...text].length > messageTextLimit) warning = 'O texto compartilhado excederia o limite da mensagem.';
+                        else if (tooLarge) warning = `“${tooLarge.name}” excede o limite de ${fileSize(limits.max_file_bytes)} por arquivo.`;
+                        else if (share.files.length && draft.entries.length + share.files.length > limits.max_files) {
+                            warning = `O rascunho pode ter até ${limits.max_files} anexos.`;
+                        } else if (share.files.length && total > limits.max_batch_bytes) {
+                            warning = `Os anexos do rascunho podem somar até ${fileSize(limits.max_batch_bytes)}.`;
+                        }
+                        if (warning) {
+                            complete({ warning });
+                            return;
+                        }
+                        const incoming = snapshot(share.files.map((file) => ({ file, voiceNote: false, uploadId: newId() })));
+                        const merged = { text, entries: [...draft.entries, ...incoming], attempt: null };
+                        store.put(merged, id);
+                        shares.delete(token);
+                        complete({ draft: merged });
+                    });
+                }, shares);
+            }, [draftStore, shareStore]);
+            if (result.draft) result.draft.entries = restoreFiles(result.draft.entries);
+            return result;
         },
         async saveText(draftId, text) {
             const id = key(draftId);
@@ -165,13 +143,17 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
                 write({ ...draft, text, attempt });
             });
         },
-        async save(draftId, entries) {
+        async save(draftId, entries, previousIds) {
             const id = key(draftId);
             const saved = snapshot(entries);
             const uploadIds = saved.map(({ uploadId }) => uploadId);
             await update(id, (draft, write) => {
-                const attempt = sameUploads(draft.entries, uploadIds) ? draft.attempt : null;
-                write({ ...draft, entries: saved, attempt });
+                const retained = draft.entries.filter(({ uploadId }) => !previousIds.includes(uploadId));
+                const local = saved.filter(({ uploadId }) => !previousIds.includes(uploadId)
+                    || draft.entries.some((entry) => entry.uploadId === uploadId));
+                const merged = [...local, ...retained.filter(({ uploadId }) => !uploadIds.includes(uploadId))];
+                const attempt = sameUploads(draft.entries, merged.map(({ uploadId }) => uploadId)) ? draft.attempt : null;
+                write({ ...draft, entries: merged, attempt });
             });
         },
         async saveStaged(draftId, entries) {

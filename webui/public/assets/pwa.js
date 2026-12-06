@@ -30,7 +30,7 @@
 
     if ('serviceWorker' in navigator) {
         const controlled = Boolean(navigator.serviceWorker.controller);
-        navigator.serviceWorker.register('/service-worker.js')
+        navigator.serviceWorker.register('/service-worker.js', { type: 'module' })
             .then((registration) => controlled ? registration.update() : undefined)
             .catch((error) => {
                 console.warn('Falha ao atualizar o modo offline do Onmyōji.', error);

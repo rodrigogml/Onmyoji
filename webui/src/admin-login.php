@@ -34,13 +34,13 @@ $skin = skinLoad($root);
         <h1 id="admin-login-title">Acesso administrativo</h1>
         <?php if ($unavailable) : ?>
             <?php renderPortalMessage('error', 'A autenticação administrativa está indisponível. Verifique a configuração local da instância.', 'admin:login'); ?>
-            <a class="primary-button" href="<?= $escape(($loginDestination ?? '/') . '?auth=entrar') ?>">Verificar novamente</a>
+            <a class="primary-button" href="<?= $escape($loginAction) ?>">Verificar novamente</a>
         <?php elseif (!$configured) : ?>
             <p>Crie a conta de administrador no assistente web, na máquina do Shikigami.</p>
             <p>Na raiz da instância, execute <code>python -B webui/start_setup.py</code>.</p>
         <?php else : ?>
             <?php renderPortalMessage('error', $loginError, 'admin:login'); ?>
-            <form method="post" action="<?= $escape(($loginDestination ?? '/') . '?auth=entrar') ?>">
+            <form method="post" action="<?= $escape($loginAction) ?>">
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <label for="admin-username">Usuário</label>
                 <input type="text" name="username" id="admin-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>

@@ -145,7 +145,7 @@ if ($chatLive ?? false) :
             <div class="chat-thread-heading">
                 <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
             </div>
-            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
+            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span data-chat-new-label>Nova conversa</span></button>
         </div>
         <?php $renderCatalogueTools(); ?>
         <div class="chat-project-controls">
@@ -153,6 +153,21 @@ if ($chatLive ?? false) :
             <a class="chat-icon-button" href="?section=projetos">Gerenciar projetos</a>
         </div>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
+            <section class="chat-share" data-chat-share aria-labelledby="chat-share-title" hidden>
+                <h3 id="chat-share-title">Compartilhar na conversa</h3>
+                <p data-chat-share-text hidden></p>
+                <ul data-chat-share-files hidden></ul>
+                <p data-chat-share-prompt hidden>Escolha uma conversa da lista ou use o compositor de nova conversa.</p>
+                <p class="chat-feedback" data-chat-share-feedback role="status"></p>
+                <label class="chat-project-controls" data-chat-share-project-control hidden>
+                    Projeto da nova conversa
+                    <select data-chat-share-project></select>
+                </label>
+                <div class="chat-share-actions">
+                    <button type="button" class="chat-new-button" data-chat-share-new hidden>Nova conversa</button>
+                    <button type="button" class="chat-icon-button" data-chat-share-dismiss>Fechar</button>
+                </div>
+            </section>
             <p class="chat-feedback" id="chat-catalogue-feedback" data-chat-list-feedback role="status"></p>
             <div class="chat-thread-group" data-chat-live-group="pinned" hidden><p class="chat-group-label">Fixadas</p><ul data-chat-live-list="pinned"></ul></div>
             <div class="chat-thread-group" data-chat-live-group="recent" hidden><p class="chat-group-label" data-chat-live-recent-title>Recentes</p><ul data-chat-live-list="recent"></ul></div>
@@ -562,6 +577,9 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
         </div>
         <?php $renderCatalogueTools(); ?>
         <nav class="chat-thread-scroll" aria-label="Lista de conversas">
+            <?php if (isset($_GET['share'])) : ?>
+                <p class="chat-feedback" role="status" data-kind="warning">Ative as conversas Web nesta instância para escolher o destino do compartilhamento.</p>
+            <?php endif; ?>
             <?php foreach (['pinned' => 'Fixadas', 'recent' => 'Recentes', 'archived' => 'Arquivadas'] as $group => $label) : ?>
                 <div class="chat-thread-group" data-chat-group="<?= $escape($group) ?>">
                     <p class="chat-group-label"<?= $group === 'archived' ? ' hidden' : '' ?>><?= $escape($label) ?></p>

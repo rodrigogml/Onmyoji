@@ -83,8 +83,10 @@ export function bindChatAttachments(chat, {
         else chips.removeAttribute('aria-busy');
     }
 
-    function restoreDraft(thread) {
-        if (thread.attachmentDraftRestore !== undefined) return thread.attachmentDraftRestore;
+    function restoreDraft(thread, refresh = false) {
+        if (thread.attachmentDraftRestore || (!refresh && thread.attachmentDraftRestore !== undefined)) {
+            return thread.attachmentDraftRestore;
+        }
         const initialText = thread.draft;
         let restored;
         const pending = draftStorage.load(storageId(thread), legacyDraftText(thread))
@@ -92,7 +94,7 @@ export function bindChatAttachments(chat, {
                 if (thread.attachmentDraftRestore !== pending || thread.deleted) return;
                 thread.attachmentDraft = draft.entries;
                 if (thread.draft === initialText) thread.draft = draft.text;
-                if (!thread.attempt && draft.attempt?.text === thread.draft.trim()) thread.attempt = draft.attempt;
+                if (refresh || (!thread.attempt && draft.attempt?.text === thread.draft.trim())) thread.attempt = draft.attempt;
                 restored = draft;
             })
             .catch(() => {
@@ -114,7 +116,7 @@ export function bindChatAttachments(chat, {
         return pending;
     }
 
-    function persistDraft(thread, operation = draftStorage.save(storageId(thread), thread.attachmentDraft)) {
+    function persistDraft(thread, operation) {
         const pending = operation.then(
             (result) => {
                 storageFeedback(thread, '');
@@ -136,6 +138,20 @@ export function bindChatAttachments(chat, {
 
     function draftCheckpoint(thread) {
         return { text: thread.draft, uploadIds: thread.attachmentDraft.map((entry) => entry.uploadId) };
+    }
+
+    function persistFiles(thread, previousIds) {
+        return persistDraft(thread, draftStorage.save(storageId(thread), thread.attachmentDraft, previousIds));
+    }
+
+    async function addSharedContent(thread, token) {
+        const result = await draftStorage.addShare(storageId(thread), token, newId, directory(thread).limits, formatSize);
+        if (result.draft) {
+            thread.draft = result.draft.text;
+            thread.attachmentDraft = result.draft.entries;
+            draftChanged(thread);
+        }
+        return result;
     }
 
     function persistDraftText(thread) {
@@ -238,6 +254,7 @@ export function bindChatAttachments(chat, {
 
     function addFiles(thread, files, voiceNotes = [], { staged = [] } = {}) {
         if (!files.length) return;
+        const { uploadIds } = draftCheckpoint(thread);
         const limits = directory(thread).limits;
         const limit = limits?.max_files ?? 10;
         let bytes = thread.attachmentDraft.reduce((total, { file }) => total + file.size, 0);
@@ -264,7 +281,7 @@ export function bindChatAttachments(chat, {
             added++;
         }
         if (added) {
-            void persistDraft(thread);
+            void persistFiles(thread, uploadIds);
             if (thread === getThread()) renderDraft(thread);
             draftChanged(thread);
             if (thread === getThread()) status.textContent = added === 1 ? 'Arquivo anexado ao rascunho.' : `${added} arquivos anexados ao rascunho.`;
@@ -281,9 +298,10 @@ export function bindChatAttachments(chat, {
         if (!canAttach(thread)) return;
         const index = thread.attachmentDraft.findIndex((file) => file.uploadId === button.dataset.chatRemoveFile);
         if (index < 0) return;
+        const { uploadIds } = draftCheckpoint(thread);
         const [removed] = thread.attachmentDraft.splice(index, 1);
         discardUpload(thread, removed);
-        void persistDraft(thread);
+        void persistFiles(thread, uploadIds);
         renderDraft(thread);
         draftChanged(thread);
         status.textContent = 'Anexo removido.';
@@ -300,12 +318,13 @@ export function bindChatAttachments(chat, {
     }
 
     function resetUploads(thread) {
+        const { uploadIds } = draftCheckpoint(thread);
         for (const entry of thread.attachmentDraft) {
             discardUpload(thread, entry);
             entry.stored = null;
             entry.uploadId = newId();
         }
-        void persistDraft(thread);
+        void persistFiles(thread, uploadIds);
         if (thread === getThread()) renderDraft(thread);
     }
 
@@ -600,6 +619,6 @@ export function bindChatAttachments(chat, {
     panelMore.addEventListener('click', () => { void loadDirectory(viewedThread, true); });
     panelRetry.addEventListener('click', () => { void loadDirectory(viewedThread); });
 
-    return { addFiles, clearDraft, moveDraft, persistDraftAttempt, persistDraftText, primeCapabilities, recorder, recoverFiles,
+    return { addFiles, addSharedContent, clearDraft, moveDraft, persistDraftAttempt, persistDraftText, primeCapabilities, recorder, recoverFiles,
         refreshDirectory, renderDraft, renderFile, renderMessageFiles, resetUploads, restoreDraft, showDirectory, stage, syncDraftControls };
 }
