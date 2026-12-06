@@ -781,6 +781,9 @@ class MiniAppsGateway:
         app.router.add_route("*", "/internal/v1/apps/{app_id}", self.admin_request)
         app.router.add_route("POST", "/internal/v1/apps/{app_id}/{action:publish|unpublish|reload}", self.admin_request)
         app.router.add_route("GET", "/internal/v1/status", self.admin_status)
+        from .public_hosts.proof_http import register_proof
+
+        register_proof(app, self.root, "mini-apps")
         self.catalog.register_routes(app.router)
         app.router.add_route("*", "/a/{app_id}/{tail:.*}", self.public_request)
         app.router.add_route("*", "/a/{app_id}", self.public_request)

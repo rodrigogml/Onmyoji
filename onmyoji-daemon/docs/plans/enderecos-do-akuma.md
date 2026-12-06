@@ -89,9 +89,14 @@ Para importar, execute `public-hosts preview-import`, confira os candidatos e ap
 
 ## Fase 2 Validação de endereços e rotas
 
-1. Implementar a validação compartilhada da origem configurada, com resultado distinto para DNS quando aplicável, conexão, TLS, identidade do Akuma e rota exigida. Reutilizar a sondagem HTTP existente e adaptar o teste efêmero de publicação do Gateway à autoridade cadastrada. Uma resposta HTTP qualquer confirma alcance, enquanto a prova de identidade confirma que a rota chega à instância esperada. [Sondagem HTTP](../../src/onmyoji_daemon/cloudflare_tunnel/management/health.py) · [Teste de publicação do Gateway](../../src/onmyoji_daemon/gateway/component/publication_test.py)
-2. Registrar observação, escopo de alcance e prazo de validade em `state/`, vinculados à revisão do host e à rota. Para uso pela Internet, confirmar também de fora da rede da instância. A prova testa somente destinos cadastrados, com limites de tempo, bloqueio de redirecionamento para outra origem e TLS válido. Quando o endereço for um IP, verificar o IP no certificado.
-3. Usar o mesmo serviço de validação para acesso direto e via túnel. O estado do conector e os testes de ingress continuam disponíveis na operação do túnel. Expor o cadastro e a validação de hosts na área de configurações do Akuma. Usar, para acesso direto, uma borda HTTPS autorizada que preserve o Host validado e encaminhe apenas os caminhos escolhidos.
+**Configurações → Hosts do Akuma** cadastra origens diretas, vincula rotas de túnel, salva padrões por serviço e apresenta a prévia de importação da Web UI. As preferências ficam preparadas para a migração dos consumidores.
+
+- **Testar do servidor** verifica DNS, conexão, TLS e a chegada ao listener selecionado. O resultado distingue endereço local e endereço público observado pelo servidor. A verificação usa o certificado válido para a autoridade cadastrada, inclusive para IP, e encerra a tentativa em caso de redirecionamento.
+- **Gerar link externo** abre uma tentativa de dois minutos. Abra o link em um navegador fora da rede do servidor e confirme a observação na mesma tela. A confirmação exige que o listener da rota tenha recebido o desafio. O uso de uma rede externa é informado pelo operador.
+- **Rotas disponíveis para prova** incluem Web UI, Mini Apps sob `/a/` e OAuth sob `/oauth/`. Cada prova verifica o encaminhamento até o listener correspondente. As políticas de acesso dos endpoints de cada integração continuam sob responsabilidade desse serviço. A validação de webhooks fica disponível quando o listener de webhooks for implementado.
+- **Validade da observação** é de 24 horas. O daemon guarda em `state/public-hosts/` a rota, a definição verificada e o ponto de observação. Um teste pelo servidor e uma confirmação por navegador têm registros independentes. A mudança da definição ou da revisão observada do túnel invalida a evidência anterior.
+
+O mesmo serviço de validação atende endereços diretos e por túnel. O estado do conector e os testes de ingress ficam em **Túneis**. [Validador](../../src/onmyoji_daemon/public_hosts/validation.py) · [Prova efêmera](../../src/onmyoji_daemon/public_hosts/proof.py)
 
 O listener precisa aceitar a autoridade cadastrada para responder à prova. Durante a transição, usar endereços já aceitos ou uma borda de homologação. Após o corte, a autorização de entrada vem do vínculo, e a divulgação de links exige evidência de alcance para a rota correspondente.
 

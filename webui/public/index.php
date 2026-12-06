@@ -78,6 +78,7 @@ if ($daemonApi) {
 }
 require __DIR__ . '/../src/update-guide.php';
 require __DIR__ . '/../src/cloudflare.php';
+require __DIR__ . '/../src/public-hosts.php';
 require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
@@ -100,6 +101,7 @@ $sections = [
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
+    'hosts' => ['label' => 'Hosts do Akuma', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
     'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
@@ -292,6 +294,11 @@ if ($method === 'POST' && $requestError === null) {
             $emailResult = submitMcpEmail($root, readInstance($root), $operation, $_POST);
             $success = $emailResult['text'];
             $submittedKind = $emailResult['kind'];
+        } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
+            $operation = substr($action, strlen('hosts:'));
+            $hostResult = submitPublicHosts($root, readInstance($root), $operation, $_POST, $_SESSION['public_hosts_results']);
+            $success = $hostResult['text'];
+            $submittedKind = $hostResult['kind'];
         } elseif ($section === 'apps' && $action === 'apps:set-external') {
             $success = webMiniAppsToggleExternal($root, $_POST);
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
@@ -336,6 +343,10 @@ if ($method === 'POST' && $requestError === null) {
         if ($section === 'mcp-email' && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
             $revisionConflict = $errorCode === 'stale_revision';
+        }
+        if ($section === 'hosts' && $error instanceof WebPythonOperationException) {
+            $errorCode = $error->reason;
+            $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_preview', 'stale_probe'], true);
         }
         if ($error instanceof KeePassWebException) {
             $errorCode = $error->reason;
@@ -385,6 +396,9 @@ if ($method === 'POST' && $requestError === null) {
             // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
             $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
         }
+        if ($section === 'hosts') {
+            $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict ? ['portal-view'] : [];
+        }
         if ($section === 'apps' && $action === 'apps:set-external'
             && ($portalResponse['ok'] || ($portalStatus ?? null) === 409)) {
             $portalResponse['fragments'] = ['portal-view'];
@@ -405,6 +419,7 @@ if (!$backgroundUpdate && !$isPortalRequest) {
     unset($_SESSION['message'], $_SESSION['update_result']);
 }
 $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];
+$publicHostsResults = $section === 'hosts' ? ($_SESSION['public_hosts_results'] ?? []) : [];
 $instance = readInstance($root);
 $keepassAccessError = null;
 $keepassSettingsMode = 'locked';
@@ -470,7 +485,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'hosts'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -548,6 +563,17 @@ switch ($section) {
             }
         } catch (RuntimeException $error) {
             $mcpEmailError = $error->getMessage();
+        }
+        break;
+    case 'hosts':
+        $publicHostsState = [];
+        $publicHostsError = null;
+        if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+            try {
+                $publicHostsState = publicHostsCall($root, $instance, 'list');
+            } catch (RuntimeException $error) {
+                $publicHostsError = $error->getMessage();
+            }
         }
         break;
     case 'keepass-access':

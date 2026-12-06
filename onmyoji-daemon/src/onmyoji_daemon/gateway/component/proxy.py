@@ -10,6 +10,7 @@ from aiohttp import ClientConnectionError, ClientError, ClientSession, ClientTim
 from multidict import CIMultiDict
 from yarl import URL
 
+from ...public_hosts.proof import is_proof_target
 from ..exception import GatewayError
 from ..repository import ListenerRegistry, validate_prefix
 
@@ -123,6 +124,11 @@ class HttpProxy:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=request.content_length)
         origin = self.origin_reader()
         host = URL(origin).raw_authority if origin else self.local_authority_reader()
+        if any(is_proof_target(service, request.raw_path) for service in ("mini-apps", "callbacks")):
+            authorities = request.headers.getall("Host", [])
+            if len(authorities) != 1:
+                raise web.HTTPBadRequest(text="Invalid host")
+            host = authorities[0]
         if not host or any(char in host for char in "\r\n/@\\"):
             raise web.HTTPBadRequest(text="Invalid host")
         headers = forwarded_headers(request.headers, request=True, host=host)

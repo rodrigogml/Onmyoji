@@ -34,6 +34,7 @@ if DAEMON_SOURCE not in sys.path:
 
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
 from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP
+from onmyoji_daemon.public_hosts import proof
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
 from onmyoji_daemon.state_layout import service_tls_path
 from onmyoji_daemon.web_panel_hosts import https_origin, read_panel_hosts
@@ -212,10 +213,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
         gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path) or PROJECT_PATTERN.fullmatch(path)
-        oauth_path = self.server.secure and (path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path))
+        panel_proof = self.server.secure and proof.is_proof_target("web-ui", self.path)
+        oauth_path = self.server.secure and (path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path)
+                                            or proof.is_proof_target("callbacks", self.path))
         app_launch = APP_LAUNCH_PATTERN.fullmatch(path)
         app_content = APP_CONTENT_PATTERN.fullmatch(path)
-        if not (panel_path or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
+        if not (panel_path or panel_proof or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
             self.send_error(404)
             return
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
@@ -239,6 +242,19 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         except OSError:
+            return
+        if panel_proof:
+            response = proof.receive(ROOT, "web-ui", self.path, self.command, headers["Host"])
+            if response is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            for name, value in {**proof.RESPONSE_HEADERS, proof.HEADER: response}.items():
+                self.send_header(name, value)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(proof.RESPONSE)))
+            self.end_headers()
+            self.wfile.write(proof.RESPONSE)
             return
         if self.command in {"PUT", "OPTIONS"} and not app_content:
             self.send_error(501)

@@ -12,6 +12,7 @@ from typing import Any
 from aiohttp import web
 
 from ..gateway.component.tls import ensure_material, server_context
+from ..public_hosts.proof_http import register_proof
 from ..mcp.oauth_broker import BTG_INTEGRATION, OAUTH_ADAPTERS, OAUTH_CALLBACKS, McpOAuthBroker, OAuthError, oauth_callback_urls
 from ..state_layout import listener_tls_path
 
@@ -156,6 +157,7 @@ class CallbacksService:
     async def _http_main(self, started: threading.Event) -> None:
         stop = self.http_stop = asyncio.Event()
         app = web.Application()
+        register_proof(app, self.root, "callbacks")
         for callback_path in OAUTH_CALLBACKS:
             app.router.add_route("GET", callback_path, self.mcp_oauth_callback)
         app.router.add_route("GET", "/oauth/result/{session_id}", self.mcp_oauth_result)
