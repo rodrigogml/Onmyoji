@@ -19,6 +19,7 @@ from tests.web_chromium import run_browser_check
 
 AUDIO_CHECK = r"""
     const devices = function () {
+        window.initialSessionLength = sessionStorage.length;
         window.micCalls = 0;
         window.micMode = 'denied';
         window.testStreams = [];
@@ -63,10 +64,35 @@ AUDIO_CHECK = r"""
             return destination.stream;
         };
     };
-    await command('Page.enable');
-    await command('Page.addScriptToEvaluateOnNewDocument', {source:'(' + devices + ')()'});
-    await command('Emulation.setDeviceMetricsOverride', {width:320, height:640, deviceScaleFactor:1, mobile:false});
-    await command('Page.navigate', {url:base + '/?section=conversas'});
+    let activeTarget, sessionId;
+    const sendCDP = socket.send.bind(socket);
+    // O canal de controle fica na aba do fixture enquanto os alvos de teste são substituídos.
+    socket.send = raw => {
+        const message = JSON.parse(raw);
+        if (sessionId && !message.method.startsWith('Target.') && message.method !== 'Browser.close') message.sessionId = sessionId;
+        sendCDP(JSON.stringify(message));
+    };
+    const openPage = async () => {
+        const previousTarget = activeTarget;
+        const {targetId} = await command('Target.createTarget', {url: 'about:blank'});
+        ({sessionId} = await command('Target.attachToTarget', {targetId, flatten: true}));
+        activeTarget = targetId;
+        if (previousTarget && !(await command('Target.closeTarget', {targetId: previousTarget})).success) {
+            throw Error('Não foi possível fechar a aba anterior.');
+        }
+        await command('Page.enable');
+        await command('Runtime.enable');
+        await command('Page.addScriptToEvaluateOnNewDocument', {source:'(' + devices + ')()'});
+        await command('Emulation.setDeviceMetricsOverride', {width:320, height:640, deviceScaleFactor:1, mobile:false});
+        await command('Page.navigate', {url:base + '/?section=conversas'});
+        await waitFor("document.querySelector('[data-chat-thread]') && typeof initialSessionLength === 'number'",
+            'A aba nova não carregou as conversas da sessão autenticada.');
+        if (await evaluate('initialSessionLength') !== 0) throw Error('A aba nova herdou o sessionStorage da aba anterior.');
+        if ((await command('Target.getTargets')).targetInfos.some(page => page.targetId === previousTarget)) {
+            throw Error('A aba anterior ainda está ativa.');
+        }
+    };
+    await openPage();
     const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
     const click = async selector => {
         const result = await command('Runtime.evaluate', {expression:q(selector) + '.click()', userGesture:true});
@@ -81,6 +107,9 @@ AUDIO_CHECK = r"""
     };
     const mic = '[data-chat-record]', finish = '[data-chat-recording-finish]', discard = '[data-chat-recording-discard]';
     const send = '[data-chat-send]', preview = '[data-chat-draft-files] audio';
+    const input = q('[data-chat-input]');
+    const draftText = '  Anotações da reunião.\nRetomar amanhã.  ';
+    const hasDraft = `${input}?.value === ${JSON.stringify(draftText)}`;
     const chips = "Array.from(document.querySelectorAll('[data-chat-draft-name]'), node => node.textContent)";
     const draftReady = q('[data-chat-draft-files]:not([aria-busy=true])');
     const emptyComposer = `!${q('[data-chat]')}?.hasAttribute('data-chat-has-conversation')`;
@@ -90,7 +119,8 @@ AUDIO_CHECK = r"""
         const originalDocument = await evaluate('performance.timeOrigin');
         const loaded = new Promise(resolve => {
             const onMessage = ({data}) => {
-                if (JSON.parse(data).method !== 'Page.loadEventFired') return;
+                const event = JSON.parse(data);
+                if (event.sessionId !== sessionId || event.method !== 'Page.loadEventFired') return;
                 socket.removeEventListener('message', onMessage);
                 resolve();
             };
@@ -161,10 +191,13 @@ AUDIO_CHECK = r"""
         + "document.querySelector('[data-chat-timeline]').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));})()");
     await waitFor(`${chips}.length === 4 && document.querySelectorAll('[data-chat-draft-files] audio').length === 2 && ${draftReady}`,
         'O áudio importado e os arquivos não entraram como anexos.');
+    await evaluate(`${input}.focus()`);
+    await command('Input.insertText', {text: draftText});
+    await waitFor(`${hasDraft} && ${draftReady}`, 'O texto não foi gravado no rascunho.');
     await assertLocalDraft();
     await hardReload();
     await waitFor(`${q('[data-chat-title]')}?.textContent === 'Voz principal' && ${chips}.length === 4
-        && ${chips}.includes('pauta.txt') && ${chips}.includes('remover.txt') && ${q(preview)}?.src.startsWith('blob:')`,
+        && ${chips}.includes('pauta.txt') && ${chips}.includes('remover.txt') && ${q(preview)}?.src.startsWith('blob:') && ${hasDraft}`,
         'A recarga não recuperou a gravação e os arquivos da conversa que estava aberta.');
     await assertLocalDraft();
     if (!await evaluate('micCalls === 0') || JSON.stringify(await previewData()) !== JSON.stringify(originalRecording)) {
@@ -174,6 +207,20 @@ AUDIO_CHECK = r"""
     await click('[data-chat-remove-file][aria-label="Remover remover.txt"]');
     await waitFor(`${chips}.length === 3 && ${draftReady} && ${historyReady}`, 'A remoção do arquivo ou a abertura do histórico não terminou.');
     await assertLocalDraft();
+    await openPage();
+    await select('Voz principal');
+    await waitFor(`${hasDraft} && ${chips}.length === 3 && ${chips}.includes('pauta.txt') && !${chips}.includes('remover.txt')
+        && ${q(preview)}?.src.startsWith('blob:') && ${draftReady} && ${historyReady}`,
+        'A nova aba não recuperou o rascunho da conversa ou trouxe um anexo removido.');
+    await assertLocalDraft();
+    if (!await evaluate('micCalls === 0') || JSON.stringify(await previewData()) !== JSON.stringify(originalRecording)) {
+        throw Error('A nova aba pediu acesso ao microfone ou alterou o MIME e os bytes da prévia.');
+    }
+    await listen(preview);
+    await click('[data-chat-conversation-menu]');
+    await waitFor('!' + q(replies) + '.hidden', 'A aba nova não carregou a opção de resposta falada.');
+    if (!await evaluate(q(replies) + ".getAttribute('aria-checked') === 'true'")) await click(replies);
+    else await click('[data-chat-conversation-menu]');
     await click(send);
     await waitFor("sentPayloads.length === 1 && document.querySelector('#portal-notifications [data-portal-notification=error]')?.textContent.includes('indisponível') && !document.querySelector('[data-chat-input]').readOnly", 'O rascunho não ficou disponível após falha de transporte.');
     const {failedPayload, preparedUploads} = await evaluate('({failedPayload: sentPayloads[0], preparedUploads: uploads})');
@@ -194,7 +241,7 @@ AUDIO_CHECK = r"""
         voiceLabel: ${q('.chat-message-user [data-chat-audio-name]')}?.textContent
     })`);
     if (retry.messageCount !== 1 || retry.uploadCount !== 0 || JSON.stringify(retry.payload) !== JSON.stringify(failedPayload)
-        || retry.payload.reply_mode !== 'audio' || retry.payload.attachment_ids.length !== 3
+        || retry.payload.text !== draftText.trim() || retry.payload.reply_mode !== 'audio' || retry.payload.attachment_ids.length !== 3
         || retry.payload.voice_note_ids.length !== 1 || retry.payload.voice_note_ids[0] !== retry.payload.attachment_ids[0]
         || retry.voiceLabel !== 'Mensagem de voz') {
         throw Error('A nova tentativa refez uploads ou alterou a gravação, os anexos ou a identidade da mensagem.');
@@ -212,6 +259,11 @@ AUDIO_CHECK = r"""
         'Recarregar perdeu um áudio enviado ou recuperou anexos de um rascunho já enviado.');
     await assertLocalDraft();
     if (!await evaluate(q(replies) + ".getAttribute('aria-checked') === 'true' && micCalls === 0")) throw Error('A preferência ou permissão não foi preservada corretamente.');
+    await openPage();
+    await select('Voz principal');
+    await waitFor(`${q(assistant)} && ${q(operator)} && ${draftReady} && ${chips}.length === 0 && ${input}?.value === ''`,
+        'A aba nova deve exibir o histórico sem recuperar o rascunho enviado.');
+    await assertLocalDraft();
     for (const type of ['keyDown', 'keyUp']) {
         await command('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
     }

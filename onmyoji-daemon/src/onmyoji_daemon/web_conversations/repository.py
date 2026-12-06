@@ -963,15 +963,17 @@ class WebConversationRepository:
             boundary = self.db.execute("SELECT COALESCE(MAX(sequence),0) FROM web_activity WHERE inbox_id=?", (source,)).fetchone()[0]
             self.db.execute("UPDATE web_messages SET activity_start=? WHERE id=?", (boundary, identifier))
         else:
-            self.db.execute("UPDATE web_messages SET activity_start=0 WHERE id=?", (identifier,))
+            self.db.execute("UPDATE web_messages SET activity_start=NULL WHERE id=?", (identifier,))
 
     def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None) -> None:
         # Correções compartilham a execução, mas dividem o log no ponto de entrada.
         peers = self.db.execute("""SELECT m.inbox_id,m.id,m.activity_start FROM web_messages m
             JOIN inbox_items i ON i.id=m.inbox_id WHERE m.role='user' AND m.state!='removed'
             AND i.execution_id=(SELECT execution_id FROM inbox_items WHERE id=?) ORDER BY m.sequence""", (inbox,)).fetchall()
+        # Históricos anteriores à marcação mantêm a projeção legada.
+        peers = peers[:1] + [peer for peer in peers[1:] if peer[2] is not None]
         start, end = 0, MAX_CURSOR
-        if len(peers) > 1:
+        if len(peers) > 1 and any(peer[1] == message['id'] for peer in peers):
             index = next(index for index, peer in enumerate(peers) if peer[1] == message['id'])
             inbox = peers[0][0]
             start = peers[index][2] if index else 0

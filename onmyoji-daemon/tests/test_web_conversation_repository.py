@@ -537,7 +537,7 @@ def test_v24_migration_preserves_queued_messages(store):
         store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=24")
     restored = GatewayStore(store.db, store.lock)
     assert restored.web_history(OWNER, conversation)["queued_message"] == queued
-    assert store.db.execute("SELECT activity_start FROM web_messages WHERE id=?", (queued["id"],)).fetchone() == (0,)
+    assert store.db.execute("SELECT activity_start FROM web_messages WHERE id=?", (queued["id"],)).fetchone() == (None,)
 
 
 def test_queue_enters_history_after_previous_answer_when_reserved(store):

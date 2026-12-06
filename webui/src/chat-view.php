@@ -131,9 +131,13 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
     </template>
 <?php };
 
-if ($chatLive ?? false) : ?>
+if ($chatLive ?? false) :
+    $draftAccount = $_SESSION['webAuth']['account'] ?? null;
+    $draftScope = is_string($draftAccount) && $draftAccount !== '' ? hash_hmac('sha256', 'onmyoji/chat-drafts/v2', $draftAccount) : '';
+    ?>
 <div class="chat-app" data-chat data-chat-live data-chat-agent="<?= $escape($brandName) ?>" data-chat-csrf="<?= $escape($csrf) ?>"
-     data-chat-draft-scope="<?= hash('sha256', $csrf) ?>" data-chat-panel="<?= $chatStartsInList ? 'threads' : 'messages' ?>"<?= $chatStartsInList ? ' data-chat-landing' : '' ?>>
+     data-chat-draft-scope="<?= $draftScope ?>" data-chat-legacy-draft-scope="<?= hash('sha256', $csrf) ?>"
+     data-chat-panel="<?= $chatStartsInList ? 'threads' : 'messages' ?>"<?= $chatStartsInList ? ' data-chat-landing' : '' ?>>
     <section class="chat-threads" aria-labelledby="chat-threads-title" data-chat-region="threads" tabindex="-1">
         <div class="chat-pane-header chat-section-heading">
             <div class="chat-thread-heading">

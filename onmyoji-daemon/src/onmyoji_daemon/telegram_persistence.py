@@ -189,7 +189,7 @@ class GatewayStore:
 
             if version <= 23:
                 if "activity_start" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
-                    self.db.execute("ALTER TABLE web_messages ADD COLUMN activity_start INTEGER NOT NULL DEFAULT 0")
+                    self.db.execute("ALTER TABLE web_messages ADD COLUMN activity_start INTEGER")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (24,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:

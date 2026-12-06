@@ -58,7 +58,7 @@ Em **Permissões de execução**, selecione o sandbox e a política de aprovaç�
 
 Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
 
-No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa na mesma aba e sessão, o compositor recupera o texto, os arquivos anexados e as gravações concluídas do rascunho, mesmo após recarregar a página. Os arquivos ficam no navegador até o envio.
+No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.
 
 ## Acompanhar uma resposta em Conversas
 
