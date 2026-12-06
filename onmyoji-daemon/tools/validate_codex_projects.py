@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -18,6 +20,8 @@ from onmyoji_daemon.agent_notification.configuration import NotificationConfigur
 from onmyoji_daemon.codex_app_server import CodexAppServer
 from onmyoji_daemon.shikigami_skills import ShikigamiSkillMaterializer
 from onmyoji_daemon.telegram import Gateway, Settings
+from onmyoji_daemon.web_conversations.projects import validate_project_workspace
+from onmyoji_daemon.web_conversations.repository import WebConversationError
 from onmyoji_daemon.web_conversations.skills import web_skill_catalog
 
 
@@ -249,9 +253,38 @@ trust_level = "trusted"
             history = gateway.store.web_history(owner, conversation)["messages"]
             assert any(row["role"] == "assistant" for row in history), "Turno paralelo sem resposta no histórico"
 
+    def _verify_directory_access(self):
+        folder = self.output / "pasta-somente-leitura"
+        folder.mkdir()
+        settings = self.gateway.settings
+        if os.name == "nt":
+            identity = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+            sid = re.search(rb'"(S-1-[0-9-]+)"', identity)
+            assert sid is not None, "O probe não identificou a conta do daemon."
+            principal = "*" + sid[1].decode("ascii")
+            subprocess.run(["icacls", str(folder), "/deny", principal + ":(WD,AD)"], check=True, capture_output=True)
+        else:
+            assert os.geteuid() != 0, "Execute o probe em Linux com uma conta sem privilégios."
+            folder.chmod(0o555)
+        try:
+            assert validate_project_workspace(replace(settings, sandbox="read-only"), str(folder)) == folder
+            try:
+                validate_project_workspace(settings, str(folder))
+            except WebConversationError as error:
+                assert error.code == "project_workspace_unavailable"
+            else:
+                raise AssertionError("A validação aceitou escrita em uma pasta protegida.")
+        finally:
+            if os.name == "nt":
+                subprocess.run(["icacls", str(folder), "/remove:d", principal], check=True, capture_output=True)
+            else:
+                folder.chmod(0o755)
+        assert validate_project_workspace(settings, str(folder)) == folder
+
     def run(self) -> None:
         try:
             self._start()
+            self._verify_directory_access()
             configuration = self.client.request("config/read", {"cwd": str(self.new)})["config"]
             assert configuration["model_reasoning_effort"] == "low", "Configuração local confiável ausente"
             catalogue = self.client.request("skills/list", {"cwds": [str(self.new)], "forceReload": True})["data"]

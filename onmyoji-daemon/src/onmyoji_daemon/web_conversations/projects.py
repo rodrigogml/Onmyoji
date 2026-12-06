@@ -80,6 +80,31 @@ def _network_mount(path: Path) -> bool:
         ("fuse.sshfs", "fuse.rclone", "fuse.glusterfs", "fuse.davfs"))
 
 
+def _directory_access(path: Path, *, writable: bool) -> bool:
+    if os.name != "nt":
+        return os.access(path, os.R_OK | os.X_OK | (os.W_OK if writable else 0))
+
+    from ctypes import WinDLL, c_void_p, wintypes
+
+    kernel = WinDLL("kernel32")
+    open_directory = kernel.CreateFileW
+    open_directory.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, c_void_p,
+                               wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    open_directory.restype = wintypes.HANDLE
+    close_handle = kernel.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+    access = 0x01 | 0x20  # FILE_LIST_DIRECTORY | FILE_TRAVERSE
+    if writable:
+        access |= 0x02 | 0x04  # FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
+    share_all, open_existing, open_directory_flag = 0x07, 3, 0x02000000
+    handle = open_directory("\\\\?\\" + str(path), access, share_all, None, open_existing, open_directory_flag, None)
+    if handle == c_void_p(-1).value:
+        return False
+    close_handle(handle)
+    return True
+
+
 def validate_project_workspace(settings, value: object, *, inherited: bool = False) -> Path:
     """Resolve um diretório local sob a identidade do Gateway e sua política de acesso."""
     if not isinstance(value, str) or not value.strip() or len(value) > 4096 or "\0" in value:
@@ -97,8 +122,7 @@ def validate_project_workspace(settings, value: object, *, inherited: bool = Fal
         protected = [codex_home(root).resolve(), *((root / sub).resolve() for sub in ("configs", "state", "log", "sessions"))]
         if not inherited and any(path.is_relative_to(item) or item.is_relative_to(path) for item in protected):
             raise WebConversationError("invalid_project_workspace", "O diretório coincide com dados internos da instância.")
-        access = os.R_OK | os.X_OK | (0 if settings.sandbox == "read-only" else os.W_OK)
-        if not os.access(path, access):
+        if not _directory_access(path, writable=settings.sandbox != "read-only"):
             raise WebConversationError("project_workspace_unavailable", "O daemon não tem acesso ao diretório no modo atual.")
     except (OSError, RuntimeError, ValueError) as error:
         if isinstance(error, WebConversationError):
