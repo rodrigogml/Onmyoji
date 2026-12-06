@@ -504,7 +504,11 @@ svg {
 }
 
 .pwa-install-login {
-    margin-top: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    margin: 1rem auto 0;
 }
 
 [data-pwa-install][hidden] {
@@ -1416,8 +1420,19 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
     place-items: center;
 }
 
-.admin-login-panel {
+.admin-login-layout {
     width: min(100%, 27rem);
+    min-width: 0;
+}
+
+.admin-login-logo {
+    display: block;
+    width: 80%;
+    height: auto;
+    margin: 0 auto 1rem;
+}
+
+.admin-login-panel {
     padding: clamp(1.25rem, 5vw, 2rem);
 }
 

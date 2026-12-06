@@ -21,6 +21,10 @@ $previewLogo = $previewUploads['logo']['url'] ?? skinAssetUrl(
 $previewMenuLogo = $previewUploads['menuLogo']['url'] ?? (
     $skinPreview['menuLogoPath'] === null ? $previewLogo : skinMenuLogoUrl($skin)
 );
+$previewLoginLogo = $previewUploads['loginLogo']['url'] ?? (
+    $hasSkinPreview && $skinPreview['loginLogoPath'] === null
+        ? skinAssetUrl($skin, 'skin-default-logo') : skinLoginLogoUrl($skin)
+);
 $previewIcon = $previewUploads['splash']['url'] ?? $previewUploads['icon']['url'] ?? match (true) {
     $skinPreview['splashPath'] !== null => skinAssetUrl($skin, 'skin-splash'),
     !$hasSkinPreview, $skinPreview['iconPath'] !== null => skinPwaAssetUrl($skin, 'pwa-icon-192.png'),
@@ -75,7 +79,8 @@ $renderSkinImage = static function (string $asset) use (
 };
 
 $renderContentPanel('skin-settings', 'palette', 'Identidade visual', static function () use (
-    $skin, $skinForm, $skinEditor, $skinErrors, $skinPreview, $previewMenuLogo, $previewIcon, $previewName, $inheritedColors,
+    $skin, $skinForm, $skinEditor, $skinErrors, $skinPreview, $previewMenuLogo, $previewLoginLogo, $previewIcon,
+    $previewName, $inheritedColors,
     $renderSkinError, $describeSkinError, $renderSkinColor, $renderSkinImage, $escape, $csrf, $icon,
 ): void { ?>
     <form class="skin-form" method="post" action="/?section=skin&amp;menu=settings" enctype="multipart/form-data">
@@ -104,6 +109,8 @@ $renderContentPanel('skin-settings', 'palette', 'Identidade visual', static func
                         <?php $renderSkinImage('logo'); ?>
                         <?php $renderSkinImage('menuLogo'); ?>
                         <p class="skin-help">O botão do menu herda o logotipo do portal. Use um PNG transparente para mostrar a cor do cabeçalho.</p>
+                        <?php $renderSkinImage('loginLogo'); ?>
+                        <p class="skin-help">A tela de login usa o logotipo padrão do Onmyōji quando este campo está vazio.</p>
                         <p class="skin-help">Imagens PNG, JPEG ou WebP de até 1 MiB e 2.048 pixels por lado.</p>
                         <?php if (!extension_loaded('gd')) : ?>
                             <p class="skin-help">O envio de imagens exige a extensão GD do PHP.</p>
@@ -155,6 +162,9 @@ $renderContentPanel('skin-settings', 'palette', 'Identidade visual', static func
                             <span data-status="error"><?= $icon('error') ?> Erro</span>
                         </div>
                     </section>
+                    <div class="skin-preview-login">
+                        <img src="<?= $escape($previewLoginLogo) ?>" alt="Logotipo da tela de login">
+                    </div>
                     <div class="skin-preview-pwa" aria-label="Amostra da abertura do aplicativo">
                         <div class="skin-preview-app-bar"></div>
                         <img class="skin-preview-app-icon" src="<?= $escape($previewIcon) ?>" alt="" width="56" height="56">

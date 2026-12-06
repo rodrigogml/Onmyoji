@@ -40,6 +40,7 @@ const WEB_SKIN_IMAGES = [
     'icon' => ['pwa', 'icon', 'Ícone do aplicativo', 768],
     'splash' => ['pwa', 'splash', 'Arte da tela de abertura no iOS', 1600],
     'menuLogo' => ['brand', 'menu_logo', 'Logotipo do botão do menu', 768],
+    'loginLogo' => ['brand', 'login_logo', 'Logotipo da tela de login', 768],
 ];
 
 function skinEmptyConfig(): array
@@ -52,7 +53,7 @@ function skinParse(string $contents): array
 {
     $config = skinEmptyConfig();
     $allowed = [
-        'brand' => ['display_name', 'logo', 'menu_logo'], 'palette' => array_keys(WEB_SKIN_PALETTE),
+        'brand' => ['display_name', 'logo', 'menu_logo', 'login_logo'], 'palette' => array_keys(WEB_SKIN_PALETTE),
         'background' => ['pattern', 'image'], 'pwa' => [...array_keys(WEB_SKIN_PWA), 'icon', 'splash'],
     ];
     $section = '';
@@ -254,11 +255,12 @@ function skinLoad(string $root): array
     $themeConfig = $config;
     $themeContents = $contents ?? '';
     $menuLogoRevision = substr((string) $versions['menuLogo'], 0, 20);
-    unset($versions['menuLogo']);
-    if (isset($themeConfig['brand']['menu_logo'])) {
-        unset($themeConfig['brand']['menu_logo']);
-        // O PNG do botão tem revisão própria e não participa do cache do tema ou do PWA.
-        $themeContents = preg_replace('/^[ \t]*menu_logo[ \t]*=[^\n]*(?:\n|$)/m', '', $themeContents) ?? $themeContents;
+    $loginLogoRevision = substr((string) $versions['loginLogo'], 0, 20);
+    unset($versions['menuLogo'], $versions['loginLogo']);
+    if (isset($themeConfig['brand']['menu_logo']) || isset($themeConfig['brand']['login_logo'])) {
+        unset($themeConfig['brand']['menu_logo'], $themeConfig['brand']['login_logo']);
+        // Os logotipos específicos têm revisão própria, independente do cache do tema e do PWA.
+        $themeContents = preg_replace('/^[ \t]*(?:menu_logo|login_logo)[ \t]*=[^\n]*(?:\n|$)/m', '', $themeContents) ?? $themeContents;
         if ($themeConfig['brand'] === []) {
             $themeContents = preg_replace('/(?:\r?\n)?^[ \t]*\[brand\][^\n]*(?:\n|$)/m', '', $themeContents) ?? $themeContents;
             if ($themeConfig === skinEmptyConfig()) {
@@ -273,6 +275,7 @@ function skinLoad(string $root): array
         'custom' => $themeConfig !== skinEmptyConfig(), 'notices' => $notices,
         'revision' => substr(hash('sha256', $themeContents . implode('', $versions)), 0, 20),
         'menuLogoRevision' => $menuLogoRevision,
+        'loginLogoRevision' => $loginLogoRevision,
         'fileRevision' => hash('sha256', $contents === null ? 'absent' : 'file:' . $contents),
     ];
 }
@@ -287,6 +290,11 @@ function skinMenuLogoUrl(array $skin): string
     return isset($skin['menuLogoPath'])
         ? '/?asset=menu-logo&v=' . $skin['menuLogoRevision']
         : skinAssetUrl($skin, 'logo');
+}
+
+function skinLoginLogoUrl(array $skin): string
+{
+    return '/?asset=login-logo&v=' . $skin['loginLogoRevision'];
 }
 
 function skinCss(array $skin, string $selector = ':root', ?string $backgroundUrl = null): string
@@ -340,6 +348,7 @@ function skinPublicAsset(string $root, array $skin, mixed $asset, string $method
     $file = match ($asset) {
         'logo' => $skin['logoPath'] ?? $root . '/etc/ID Visual/logo_small.png',
         'menu-logo' => $skin['menuLogoPath'] ?? $skin['logoPath'] ?? $root . '/etc/ID Visual/logo_small.png',
+        'login-logo' => $skin['loginLogoPath'] ?? $root . '/etc/ID Visual/logo_small.png',
         'skin-default-logo' => $root . '/etc/ID Visual/logo_small.png',
         'skin-background' => $skin['backgroundPath'],
         'skin-splash' => $skin['splashPath'],

@@ -171,6 +171,14 @@ input[type='file'].skin-file {
     overflow-wrap: anywhere;
 }
 
+.skin-preview-login img {
+    display: block;
+    width: 80%;
+    max-height: 8rem;
+    object-fit: contain;
+    margin: 0 auto;
+}
+
 .skin-preview-logo {
     display: block;
     flex: 0 0 auto;

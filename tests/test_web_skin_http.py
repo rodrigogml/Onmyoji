@@ -220,13 +220,11 @@ def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path,
         splash = next(href for href in hrefs if "/pwa-startup.png" in href)
         _, manifest = resource("/manifest.webmanifest")
         icons.extend(icon["src"] for icon in json.loads(manifest)["icons"])
-        login_logo = logo_src(login, r'<div class="brand">')
-        assert login_logo.startswith(LOGO + "&")
         offline_headers, offline = resource("/offline.html")
         assert offline_headers["X-Onmyoji-Offline-Revision"]
         return (
             head_links, manifest, [resource(path)[1] for path in dict.fromkeys([*icons, splash])],
-            login_logo, offline_headers["X-Onmyoji-Offline-Revision"], offline, resource("/service-worker.js")[1],
+            offline_headers["X-Onmyoji-Offline-Revision"], offline, resource("/service-worker.js")[1],
         )
 
     topbar = r'<button class="brand settings-toggle"[^>]*>'
@@ -276,6 +274,38 @@ def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path,
         assert resource(MENU_LOGO)[1] == ordinary_logo
         assert "menu_logo =" not in config.read_text(encoding="utf-8")
         assert pwa_resources() == ordinary_pwa
+
+        def login_logo_src():
+            status, _, login = open_panel(guest, url)
+            assert status == 401
+            body = login.split("<body>", 1)[1]
+            assert "Minha marca" not in body
+            assert body.index('class="admin-login-logo"') < body.index('class="panel admin-login-panel"')
+            return logo_src(body, r'<div class="admin-login-layout">')
+
+        default_login = login_logo_src()
+        assert default_login.startswith("/?asset=login-logo&")
+        assert resource(default_login)[1] == default_logo
+        fields = base | {"revision": skin_field(removed, "revision")}
+        status, preview = submit_skin(
+            browser, url, fields | {"action": "skin:preview"}, {"loginLogo": menu_upload.getvalue()},
+        )
+        assert status == 200 and login_logo_src() == default_login
+        preview_id = skin_field(preview, "preview_id")
+        assert f'src="/?skin-preview={preview_id}&amp;image=loginLogo"' in preview
+
+        status, _, saved = open_panel(browser, url, SKIN, fields | {"action": "skin:save", "preview_id": preview_id})
+        assert status == 200 and "login_logo =" in config.read_text(encoding="utf-8")
+        custom_login = login_logo_src()
+        assert custom_login != default_login
+        assert resource(custom_login)[1] == menu_png
+        assert pwa_resources() == ordinary_pwa
+
+        status, _, _ = open_panel(browser, url, SKIN, base | {
+            "revision": skin_field(saved, "revision"), "action": "skin:save", "remove[loginLogo]": "1",
+        })
+        assert status == 200 and login_logo_src() == default_login
+        assert resource(default_login)[1] == default_logo
 
 
 def test_skin_stays_accessible_from_settings_on_desktop_and_mobile(skin_panel, tmp_path, monkeypatch):
