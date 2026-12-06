@@ -13,9 +13,20 @@ Ao marcar **Manter conectado neste dispositivo**, o navegador pode retomar a aut
 
 No Chrome para Android, o fundo azul-escuro (`#0b101c`) vem do manifesto. O navegador gera a tela de abertura com o ícone adaptável, cujo fundo usa a mesma cor. Os ícones comuns têm transparência ao redor do selo. [Tela de abertura no Chrome para Android](https://web.dev/articles/add-manifest#splash_screens_on_mobile)
 
-O Chrome atualiza os dados de aplicativos instalados em segundo plano. Ao alterar os ícones, atualize a versão nas URLs dos PNGs do manifesto e do favicon para que o navegador busque a nova arte. [Atualização de aplicativos no Chrome para Android](https://web.dev/articles/manifest-updates#updates-on-chrome-for-android)
+Ao substituir os arquivos de ícone padrão, ajuste a revisão nas URLs dos PNGs em `skinPwaAssetUrl()` para que o navegador busque a nova arte. As imagens da Skin já recebem revisão própria.
 
-O lançador HTTPS lê a lista de rotas ao iniciar. Após uma atualização que altere `webui/start.py`, reinicie o processo do painel e confira se `/manifest.webmanifest` e `/service-worker.js` respondem com HTTP 200 no endereço usado para instalar. Ao alterar `webui/src/offline-view.php`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
+O lançador HTTPS lê a lista de rotas ao iniciar. Após uma atualização que altere `webui/start.py`, reinicie o processo do painel e confira se `/manifest.webmanifest` e `/service-worker.js` respondem com HTTP 200 no endereço usado para instalar. A revisão da página offline é calculada a partir do template, do renderizador e da Skin.
+
+### Atualizar o aplicativo instalado no Android
+
+O Chrome atualiza a interface Web e o pacote instalado no Android em ciclos diferentes. O pacote se chama WebAPK e registra o aplicativo no menu **Compartilhar**. O Chrome verifica periodicamente o conteúdo do manifesto. Uma mudança em `share_target` já aciona a atualização do pacote, usando o mesmo endereço do manifesto e o mesmo `id`. A versão do Onmyōji e a atualização do service worker seguem seus próprios ciclos. [Atualizações de manifesto no Chrome](https://web.dev/articles/manifest-updates#updates-on-chrome-for-android)
+
+1. Conecte o aparelho ao Wi-Fi e ao carregador. Feche o Shikigami nos aplicativos recentes e use **Configurações do Android → Apps → Shikigami → Forçar parada**, usando o nome de exibição da sua instância.
+2. No Chrome que instalou o aplicativo, digite `chrome://webapks` e encontre a instância. Confira **Manifest URL**. Ao abrir esse endereço em outra aba, o manifesto atual deve mostrar `"share_target"` com `"action": "/share-target"`. Se o campo estiver ausente, confira se esse mesmo endereço serve a versão atual do painel e se algum cache na frente do painel entrega uma resposta antiga.
+3. Volte a `chrome://webapks` e toque em **Update** na entrada. Abra o Shikigami pelo ícone instalado, espere o painel carregar, feche-o nos aplicativos recentes e force a parada novamente. Aguarde alguns minutos e recarregue `chrome://webapks` para conferir **Update Status** e a hora da última atualização.
+4. Abra um PDF ou uma imagem no app **Arquivos** e teste **Compartilhar**. Se a instância estiver ausente de `chrome://webapks` no Chrome que a instalou, abra o endereço habitual e escolha **Instalar aplicativo** para obter uma instalação que o Android possa registrar. Se precisar reinstalar, preserve os dados do site para manter seus rascunhos.
+
+[Tela de diagnóstico do Chromium](https://chromium.googlesource.com/chromium/src/%2B/a66f1e5a6da2bcf5d55b6e902602fe769ab231bc/chrome/browser/resources/webapks/about_webapks.ts)
 
 ## Skin da instância
 
@@ -76,7 +87,7 @@ No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conver
 
 ## Compartilhar arquivos e links com uma conversa
 
-No Android com o aplicativo instalado pelo Chrome e no Windows com o aplicativo instalado pelo Edge, abra **Compartilhar** no aplicativo de origem e selecione o nome do Shikigami. Se o destino ainda não aparecer após a atualização, abra o aplicativo instalado para o navegador atualizar o registro. Se precisar reinstalar, mantenha os dados do site para preservar os rascunhos. No iPhone e iPad, use **Anexar arquivos** no compositor ou cole o link.
+No Android com o aplicativo instalado pelo Chrome e no Windows com o aplicativo instalado pelo Edge, abra **Compartilhar** no aplicativo de origem e selecione o nome do Shikigami. Se o destino ainda não aparecer no Android, [atualize o aplicativo instalado](#atualizar-o-aplicativo-instalado-no-android). No iPhone e iPad, use **Anexar arquivos** no compositor ou cole o link.
 
 O painel mostra o conteúdo recebido na lista de **Conversas**. Selecione uma conversa ativa ou escolha **Nova conversa**. Para uma conversa nova, indique o projeto ou use **Sem projeto**. Se já houver um rascunho nesse destino, escolha **Adicionar ao rascunho de nova conversa**. Repita o compartilhamento para juntar arquivos enviados separadamente. O texto novo é acrescentado ao final, e os arquivos entram na ordem em que foram recebidos. Na lista normal, **Retomar rascunho** reabre o rascunho do projeto selecionado no filtro.
 
