@@ -2367,7 +2367,7 @@ a.chat-file-card {
 
 .chat-turn-changes {
     display: inline-flex;
-    align-self: flex-start;
+    align-self: center;
     gap: 0.4rem;
     max-width: 100%;
     padding-inline: 0.65rem;
@@ -2376,10 +2376,6 @@ a.chat-file-card {
 
 .chat-turn-changes svg {
     flex: none;
-}
-
-.chat-message-content > .chat-turn-changes {
-    margin: 0.25rem 0 0.55rem;
 }
 
 [data-chat-turn-changes-counts] {

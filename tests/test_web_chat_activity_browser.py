@@ -212,8 +212,20 @@ TURN_DETAILS_CHECK = r"""
     const dialog = node('[data-chat-diff-dialog]');
     const file = node('[data-chat-changed-file]');
     const click = target => evaluate(target + '.click()');
+    const changesFollowReply = () => evaluate(`(() => {
+        const summary = ${changes};
+        const reply = summary.previousElementSibling;
+        const actions = reply?.querySelector('.chat-message-actions');
+        if (!reply?.matches('.chat-message-assistant') || !actions) return false;
+        const box = summary.getBoundingClientRect();
+        const history = summary.parentElement.getBoundingClientRect();
+        return actions.getBoundingClientRect().bottom <= box.top
+            && Math.abs(box.left + box.width / 2 - history.left - history.width / 2) < 1;
+    })()`);
     await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(`Boolean(${node(`[data-chat-thread="${conversationId}"]`)})`, 'A conversa de teste deve aparecer na lista.');
+    await click(node(`[data-chat-thread="${conversationId}"]`));
     await waitFor(`${plan}?.textContent.includes('Conferir a regra') && ${context}?.textContent.includes('48')`,
         'O plano e a medição inicial devem aparecer com os comentários desativados.');
     if (!await evaluate(`${plan}.closest('.chat-turn').querySelector('.chat-message-user').nextElementSibling === ${plan}
@@ -226,6 +238,7 @@ TURN_DETAILS_CHECK = r"""
     await waitFor(`${plan}?.textContent.includes('Validar a alteração') && ${context}?.textContent.includes('24') && ${changes}`,
         'A página deve acompanhar a alteração do plano, dos arquivos e do contexto.');
     if (!await evaluate(`${plan} === turnPlan && ${plan}.open`)) throw Error('A atualização recolheu ou substituiu o plano aberto.');
+    if (!await changesFollowReply()) throw Error('O resumo deve ficar centralizado abaixo da resposta e de seus controles.');
     const changeRequests = () => evaluate("performance.getEntriesByType('resource').filter(entry => entry.name.includes('?change=')).length");
     await click(changes);
     await waitFor(`${file}?.textContent.includes('juros.py') && ${file}.getClientRects().length > 0`,
@@ -252,6 +265,7 @@ TURN_DETAILS_CHECK = r"""
     const closePanel = node('[data-chat-close-files]');
     await click(closePanel);
     await waitFor(`document.activeElement === ${changes}`, 'Voltar das alterações deve devolver o foco ao resumo.');
+    if (!await changesFollowReply()) throw Error('O resumo deve continuar centralizado abaixo da resposta no celular.');
     await click(context);
     await waitFor(`${node('[data-chat-context-used]')}?.textContent.includes('24.000')
         && ${node('[data-chat-context-window]')}?.textContent.includes('128.000')

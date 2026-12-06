@@ -802,7 +802,7 @@ export function initializeChat(chat) {
             if (role === 'user') telemetry.renderPlan(entry, item, completed);
             const changeMessage = role === 'user' ? (hasFinalReply ? null : item)
                 : finalReplies.get(item.in_reply_to) === item.id ? thread.messages.get(item.in_reply_to) : null;
-            telemetry.renderSummary(entry, thread, changeMessage, role === 'assistant');
+            telemetry.renderSummary(entry, thread, changeMessage);
             if (visibleKinds.length && item.activity?.length) {
                 if (!entry.comments) {
                     entry.comments = createCommentPanel(clone('[data-chat-activity-template]'), codeTemplate, placeChildren,
@@ -817,6 +817,7 @@ export function initializeChat(chat) {
             if (role === 'user') renderTurnError(entry, item, failure);
             if (entry.day) rendered.push(entry.day);
             rendered.push(entry.turn);
+            if (entry.changes) rendered.push(entry.changes);
             previousTime = item.created_at;
         }
         if (!rendered.length) {

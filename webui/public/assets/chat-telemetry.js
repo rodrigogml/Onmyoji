@@ -62,7 +62,7 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
         if (!entry.plan) {
             entry.plan = clone('[data-chat-turn-plan-template]');
             entry.plan.open = !completed;
-            entry.turn.insertBefore(entry.plan, entry.comments?.node ?? entry.changes ?? null);
+            entry.turn.insertBefore(entry.plan, entry.comments?.node ?? null);
         }
         const finished = steps.filter((step) => step.status === 'completed').length;
         entry.plan.querySelector('[data-chat-turn-plan-progress]').textContent = `${finished} de ${steps.length}`;
@@ -81,7 +81,7 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
         }));
     }
 
-    function renderSummary(entry, thread, message, completedReply) {
+    function renderSummary(entry, thread, message) {
         const files = changedFiles(message);
         if (!files.length) {
             entry.changes?.remove();
@@ -91,12 +91,6 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
         if (!entry.changes) {
             const button = clone('[data-chat-turn-changes-template]');
             button.addEventListener('click', () => openChanges(thread, button.dataset.chatTurnChangesFor, button));
-            if (completedReply) {
-                const actions = entry.node.querySelector('.chat-message-actions');
-                actions.before(button);
-            } else {
-                entry.turn.insertBefore(button, entry.comments?.node ?? null);
-            }
             entry.changes = button;
         }
         entry.changes.dataset.chatTurnChangesFor = message.id;
