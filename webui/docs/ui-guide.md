@@ -66,6 +66,10 @@ Em **Permissões de execução**, selecione o sandbox e a política de aprovaç�
 
 ## Lista de conversas
 
+Abra **Projetos** no menu principal ou use **Gerenciar projetos** na lista de conversas. Cada projeto pode herdar a pasta da instância ou usar uma pasta local acessível ao daemon. **Verificar diretório** mostra o caminho e o modo de acesso do Codex. Alterar a pasta vale para os próximos trabalhos das conversas vinculadas. O histórico continua no mesmo projeto.
+
+Escolha o projeto no compositor ou use **Nova conversa neste projeto** na seção correspondente. O vínculo é definido no primeiro envio ou na criação de uma meta e acompanha a conversa e suas ramificações. Use os filtros do catálogo para ver conversas fixadas, sem projeto ou de projetos arquivados. Os rascunhos de texto e anexos do novo compositor são separados por projeto.
+
 Cada cartão tem o ícone à esquerda e o título na primeira linha. A segunda linha reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
 
 No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.

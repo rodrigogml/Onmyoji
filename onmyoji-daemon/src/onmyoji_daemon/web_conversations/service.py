@@ -468,7 +468,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "GET":
             if resource:
                 return 200, {"project": store.projects.get(owner, resource[1])}
-            return 200, {"projects": store.projects.list(owner)}
+            return 200, {"projects": store.projects.list(owner), "default_workspace": str(gateway.settings.project)}
         fields = self._json()
         if path == PROJECT_WORKSPACE_PATH:
             if fields.keys() != {"workspace"}:

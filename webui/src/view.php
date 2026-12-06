@@ -91,7 +91,7 @@ $isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
 $navigationGroups = ['main' => [], 'settings' => []];
 foreach ($sections as $id => $item) {
-    if ($id !== 'conversas') {
+    if (!in_array($id, ['conversas', 'projetos'], true)) {
         $navigationGroups[$item['menu'] ?? 'main'][$item['group']][] = [$id, $item];
     }
 }
@@ -165,6 +165,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('mcp-email.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-email-signature.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('chat.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('projects.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('panel-resize.css')) ?>">
     <script src="<?= $escape($versionedAsset('chat-viewport.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="assets/chat-format.css">
@@ -222,6 +223,9 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
                 <a class="section-link conversations-link" href="<?= $escape($sectionUrl('conversas')) ?>"<?= $isChat ? ' aria-current="page"' : '' ?>>
                     <?= $icon('chat') ?>
                     <span>Conversas</span>
+                </a>
+                <a class="section-link" href="<?= $escape($sectionUrl('projetos')) ?>"<?= $section === 'projetos' ? ' aria-current="page"' : '' ?>>
+                    <?= $icon('overview') ?><span>Projetos</span>
                 </a>
                 <?php $renderNavigation($navigationGroups['main']); ?>
             </nav>

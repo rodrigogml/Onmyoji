@@ -148,10 +148,15 @@ if ($chatLive ?? false) :
             <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
         </div>
         <?php $renderCatalogueTools(); ?>
+        <div class="chat-project-controls">
+            <select data-chat-project-filter aria-label="Filtrar por projeto"><option value="all">Todas</option><option value="pinned">Fixadas</option><option value="none">Sem projeto</option><option value="archived-projects">Projetos arquivados</option></select>
+            <a class="chat-icon-button" href="?section=projetos">Gerenciar projetos</a>
+        </div>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
             <p class="chat-feedback" id="chat-catalogue-feedback" data-chat-list-feedback role="status"></p>
             <div class="chat-thread-group" data-chat-live-group="pinned" hidden><p class="chat-group-label">Fixadas</p><ul data-chat-live-list="pinned"></ul></div>
             <div class="chat-thread-group" data-chat-live-group="recent" hidden><p class="chat-group-label" data-chat-live-recent-title>Recentes</p><ul data-chat-live-list="recent"></ul></div>
+            <div data-chat-project-groups hidden></div>
             <p class="chat-empty" data-chat-live-list-empty>Carregando conversas…</p>
             <button class="chat-icon-button chat-live-more" type="button" data-chat-live-more hidden>Carregar mais conversas</button>
             <button class="chat-icon-button chat-live-retry" type="button" data-chat-live-retry="list"
@@ -164,6 +169,7 @@ if ($chatLive ?? false) :
             <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
+                <p class="chat-project-context" data-chat-project-context hidden></p>
             </div>
             <div class="chat-header-actions">
                 <button class="chat-icon-button chat-context-open" type="button" data-chat-context-open
@@ -183,6 +189,9 @@ if ($chatLive ?? false) :
             </div>
         </div>
         <div class="chat-composer-area">
+            <div class="chat-project-controls" data-chat-project-picker hidden>
+                <label>Projeto <select data-chat-draft-project><option value="">Sem projeto</option></select></label>
+            </div>
             <div class="chat-composer-notices">
             <p class="chat-feedback chat-history-feedback" id="chat-history-feedback" data-chat-history-feedback role="status"></p>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>
@@ -370,6 +379,8 @@ if ($chatLive ?? false) :
                 <option value="false">Desativada</option>
                 <option value="true">Ativada</option>
             </select>
+            <label for="chat-conversation-instructions">Instruções adicionais</label>
+            <textarea id="chat-conversation-instructions" data-chat-conversation-instructions rows="4" maxlength="12000"></textarea>
             <div class="chat-rename-actions">
                 <button type="button" class="chat-icon-button" data-chat-customize-cancel autofocus>Cancelar</button>
                 <button type="submit" class="chat-new-button" data-chat-customize-save>Salvar</button>

@@ -317,6 +317,19 @@ import { initializeDaemon } from './daemon-controls.js';
         }
     }
 
+    async function initializeProjects(view) {
+        const workspace = view?.querySelector('[data-projects-workspace]');
+        if (!workspace || workspace.dataset.started) return;
+        workspace.dataset.started = 'true';
+        try {
+            const { initializeProjectsPage } = await import(workspace.dataset.module);
+            if (workspace.isConnected) initializeProjectsPage(workspace);
+        } catch {
+            delete workspace.dataset.started;
+            if (workspace.isConnected) notify({ kind: 'error', text: 'Falha ao carregar Projetos.' });
+        }
+    }
+
     function finishNavigation(controller) {
         if (navigation !== controller) return;
         navigation = null;
@@ -390,6 +403,12 @@ import { initializeDaemon } from './daemon-controls.js';
                 chat.toggleAttribute('data-chat-landing', landing);
                 if (landing) chat.dispatchEvent(new Event('portal:chat-landing'));
                 openChatList(chat, { mobileOnly: !landing });
+                const project = url.searchParams.get('project');
+                if (project && /^[A-Za-z0-9_-]{16,64}$/.test(project)) {
+                    chat.dispatchEvent(new CustomEvent('portal:chat-project', {
+                        detail: { project, start: url.searchParams.get('new') === '1' },
+                    }));
+                }
             }
             document.title = reply.title;
             shell.classList.toggle('chat-shell', Boolean(reply.chat));
@@ -411,6 +430,7 @@ import { initializeDaemon } from './daemon-controls.js';
             syncTabs();
             updateProgress.sync();
             initializeChat(next);
+            void initializeProjects(next);
             initializeDaemon(next);
             void initializeSkills(next);
             main.focus({ preventScroll: true });
@@ -919,6 +939,7 @@ import { initializeDaemon } from './daemon-controls.js';
     const initialView = document.getElementById('portal-view');
     keepass.observe(initialView);
     initializeChat(initialView);
+    void initializeProjects(initialView);
     initializeDaemon(initialView);
     void initializeSkills(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(() =>

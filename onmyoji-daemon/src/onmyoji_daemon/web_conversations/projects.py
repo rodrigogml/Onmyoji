@@ -167,10 +167,11 @@ class WebProjectRepository:
         """Lista os projetos da conta em ordem de situação e nome."""
         _validate_owner(owner)
         with self.store.lock:
-            rows = self.db.execute(f"""SELECT {_SELECT}, COUNT(w.id) FILTER(WHERE w.archived=0), COUNT(w.id)
+            rows = self.db.execute(f"""SELECT {_SELECT}, COUNT(w.id) FILTER(WHERE w.archived=0), COUNT(w.id), MAX(w.updated_at)
                 FROM web_projects p LEFT JOIN web_conversations w ON w.project_id=p.id AND w.owner=p.owner
                 WHERE p.owner=? GROUP BY p.id ORDER BY p.archived,p.name,p.id""", (owner,)).fetchall()
-        return [{**self._project(row), "conversation_count": row[-2], "total_conversation_count": row[-1]} for row in rows]
+        return [{**self._project(row), "conversation_count": row[-3], "total_conversation_count": row[-2],
+                 "last_activity": row[-1]} for row in rows]
 
     def create(self, owner: str, name: str, *, description: str = "", workspace: str | None = None,
                model: str | None = None, reasoning_effort: str | None = None, service_tier: str | None = None,

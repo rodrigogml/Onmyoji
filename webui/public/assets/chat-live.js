@@ -2,6 +2,7 @@ import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-for
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
 import { bindChatSkills } from './chat-skills.js';
+import { bindChatProjects } from './chat-projects.js';
 import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
@@ -93,7 +94,10 @@ export function initializeChat(chat) {
     let searchTimer;
     let renameTarget;
     let active;
-    let newDraft = { draft: readStorage(legacyDraftKey()) ?? '', attachmentDraft: [], record: {} };
+    const drafts = new Map();
+    let newDraft = draftFor('');
+    let openFromProject = new URL(location.href).searchParams.get('new') === '1';
+    const projects = bindChatProjects(chat, { request, changeFilter: changeProjectFilter, selectDraft, openDraft, placeChildren });
     const composerThread = () => active ?? newDraft;
     const closedSelection = 'closed';
     let loadingList = false;
@@ -109,11 +113,12 @@ export function initializeChat(chat) {
     let shownQueue;
 
     class RequestError extends Error {
-        constructor(status, code = '', conversation = null) {
+        constructor(status, code = '', conversation = null, detail = '') {
             super(code || 'request_failed');
             this.status = status;
             this.code = code;
             this.conversation = conversation;
+            this.detail = detail;
         }
     }
 
@@ -133,7 +138,7 @@ export function initializeChat(chat) {
             const response = await fetch(path, options);
             if (response.ok && binaryResponse) return await response.blob();
             const payload = await response.json().catch(() => null);
-            if (!response.ok || !payload) throw new RequestError(response.status, payload?.error?.code, payload?.conversation);
+            if (!response.ok || !payload) throw new RequestError(response.status, payload?.error?.code, payload?.conversation, payload?.error?.message);
             return payload;
         } catch (error) {
             if (error instanceof RequestError) throw error;
@@ -144,6 +149,7 @@ export function initializeChat(chat) {
     }
 
     function connectionMessage(error) {
+        if (error.detail && /^(?:invalid_project|project_)/.test(error.code)) return error.detail;
         if (error.status === 401) return 'Sessão expirada. Entre novamente no painel.';
         if (error.status === 403) return 'Acesso recusado. Reabra a página para renovar a sessão.';
         return 'Gateway Web indisponível.';
@@ -171,22 +177,30 @@ export function initializeChat(chat) {
         } catch { /* A conversa ainda funciona quando o navegador bloqueia armazenamento. */ }
     }
 
-    function legacyDraftKey(id) {
-        return id ? `onmyoji.chat.draft.${id}` : `onmyoji.chat.draft.new.${chat.dataset.chatLegacyDraftScope}`;
+    function legacyDraftKey(id, project = '') {
+        return id ? `onmyoji.chat.draft.${id}` : `onmyoji.chat.draft.new.${chat.dataset.chatLegacyDraftScope}${project ? `.${project}` : ''}`;
+    }
+
+    function draftFor(project) {
+        if (!drafts.has(project)) {
+            drafts.set(project, { draft: readStorage(legacyDraftKey(undefined, project)) ?? '', attachmentDraft: [],
+                record: { project_id: project || null } });
+        }
+        return drafts.get(project);
     }
 
     function setDraft(thread, text) {
         thread.draft = text;
         void attachments.persistDraftText(thread).then((result) => {
             if (result === null && !thread.deleted && thread.draft === text) {
-                writeStorage(legacyDraftKey(thread.id), text || null);
+                writeStorage(legacyDraftKey(thread.id, thread.record.project_id), text || null);
             }
         });
     }
 
     function forgetDraftText(thread) {
         thread.draft = '';
-        writeStorage(legacyDraftKey(thread.id), null);
+        writeStorage(legacyDraftKey(thread.id, thread.record.project_id), null);
     }
 
     function conversationEndpoint(id) {
@@ -210,28 +224,35 @@ export function initializeChat(chat) {
         openChanges: (thread, messageId, trigger) => setFilesOpen(true, thread, null, { view: 'changes', messageId, trigger }),
     });
     let extensionOptions;
-    let extensionsLoading;
+    let extensionsKey;
+    const extensionsLoading = new Map();
     let extensionsExpiry = 0;
     const skills = bindChatSkills(chat, {
         input, activeThread: composerThread,
         async loadCatalogue() {
-            if (Date.now() < extensionsExpiry) return extensionOptions;
-            if (!extensionsLoading) {
-                extensionsLoading = (async () => {
+            const project = composerThread().record.project_id || '';
+            const key = `${project}:${projects.revision(project)}`;
+            if (key === extensionsKey && Date.now() < extensionsExpiry) return extensionOptions;
+            if (!extensionsLoading.has(key)) {
+                const loading = (async () => {
                     const deadline = Date.now() + 20000;
                     while (true) {
-                        const options = await request('/api/conversations/options?extensions=1', undefined, 'GET', { timeoutMs: 12000 });
+                        const params = new URLSearchParams({ extensions: '1' });
+                        if (project) params.set('project', project);
+                        const options = await request(`/api/conversations/options?${params}`, undefined, 'GET', { timeoutMs: 12000 });
                         if (options.skills?.loading !== true) {
                             extensionOptions = options;
+                            extensionsKey = key;
                             extensionsExpiry = Date.now() + (options.skills?.available ? 30000 : 3000);
                             return options;
                         }
                         if (Date.now() >= deadline) throw new Error('skills_loading_timeout');
                         await new Promise((resolve) => setTimeout(resolve, 450));
                     }
-                })().finally(() => { extensionsLoading = undefined; });
+                })().finally(() => extensionsLoading.delete(key));
+                extensionsLoading.set(key, loading);
             }
-            return extensionsLoading;
+            return extensionsLoading.get(key);
         },
     });
     const goals = bindChatGoals(chat, {
@@ -390,9 +411,10 @@ export function initializeChat(chat) {
         const pinned = archivedCatalogue ? [] : ordered.filter((thread) => thread.record.pinned);
         const recent = archivedCatalogue ? ordered : ordered.filter((thread) => !thread.record.pinned);
         recentTitle.hidden = archivedCatalogue;
+        const grouped = projects.render(ordered, { archived: archivedCatalogue, searching: Boolean(catalogueQuery) });
         for (const [kind, items] of Object.entries({ pinned, recent })) {
-            placeChildren(lists[kind], items.map((thread) => thread.row));
-            lists[kind].parentElement.hidden = items.length === 0;
+            if (!grouped) placeChildren(lists[kind], items.map((thread) => thread.row));
+            lists[kind].parentElement.hidden = grouped || items.length === 0;
         }
         if (loadedList) {
             listEmpty.hidden = ordered.length > 0;
@@ -408,6 +430,7 @@ export function initializeChat(chat) {
         const draft = composerThread();
         const isArchived = active?.record.archived === true;
         const waitingSync = active?.record.sync_pending === true;
+        projects.sync(draft, Boolean(active), Boolean(draft.sending || attachments.recorder.active(draft)));
         chat.toggleAttribute('data-chat-has-conversation', Boolean(active));
         form.hidden = isArchived;
         restoreArchived.hidden = !isArchived;
@@ -1272,6 +1295,17 @@ export function initializeChat(chat) {
         void loadConversations();
     }
 
+    function changeProjectFilter() {
+        clearTimeout(searchTimer);
+        catalogueIds = new Set();
+        catalogueCursor = null;
+        catalogueFailure = '';
+        loadedList = false;
+        listEmpty.hidden = false;
+        listEmpty.textContent = 'Carregando conversas…';
+        void loadConversations();
+    }
+
     async function loadConversations({ append = false, preserve = false } = {}) {
         if (append && (loadingList || !catalogueCursor)) return;
         const requestNumber = ++catalogueRequest;
@@ -1279,6 +1313,8 @@ export function initializeChat(chat) {
         const wanted = preserve ? Math.max(cataloguePageSize, catalogueIds.size) : cataloguePageSize;
         let cursor = append ? catalogueCursor : null;
         const choices = [];
+        const projectList = projects.load();
+        const filter = projects.filter.value;
         loadingList = true;
         catalogue.setAttribute('aria-busy', 'true');
         syncControls();
@@ -1288,12 +1324,17 @@ export function initializeChat(chat) {
                 if (archivedCatalogue) params.set('archived', 'true');
                 if (query) params.set('q', query);
                 if (cursor) params.set('cursor', cursor);
+                if (filter === 'pinned') params.set('pinned', 'true');
+                else if (filter === 'archived-projects') params.set('project_archived', 'true');
+                else if (filter !== 'all') params.set('project', filter);
                 const page = await request(`/api/conversations?${params}`);
                 if (requestNumber !== catalogueRequest) return;
                 choices.push(...page.conversations);
                 if (page.next_cursor === cursor) break;
                 cursor = page.next_cursor;
             } while (preserve && !append && cursor && choices.length < wanted);
+            await projectList;
+            if (requestNumber !== catalogueRequest) return;
             if (!append) catalogueIds = new Set();
             for (const record of choices) register(record);
             for (const record of choices) catalogueIds.add(record.id);
@@ -1306,7 +1347,12 @@ export function initializeChat(chat) {
             loadedList = true;
             catalogueFailure = '';
             renderCatalogue();
-            if (!active) await restoreThread(requestNumber);
+            if (openFromProject) {
+                openFromProject = false;
+                const project = projects.defaultProject();
+                if (project) openDraft(project);
+                else if (!active) await restoreThread(requestNumber);
+            } else if (!active) await restoreThread(requestNumber);
         } catch (error) {
             if (requestNumber !== catalogueRequest) return;
             connected = false;
@@ -1326,10 +1372,16 @@ export function initializeChat(chat) {
         }
     }
 
-    function openDraft() {
+    function selectDraft(project) {
+        if (newDraft.sending || attachments.recorder.active(newDraft)) return;
+        newDraft = draftFor(projects.activeProject(project));
+        clearSelection();
+    }
+
+    function openDraft(project = projects.defaultProject()) {
         closeConversationMenu();
         writeStorage(selectionKey(), closedSelection);
-        clearSelection();
+        selectDraft(project);
         showPanel('messages', false);
         input.focus({ preventScroll: true });
     }
@@ -1337,7 +1389,9 @@ export function initializeChat(chat) {
     async function createConversation(draft, { navigate = true, adopt } = {}) {
         await attachments.restoreDraft(draft);
         draft.creationId ??= newMessageId();
-        const { conversation } = await request('/api/conversations', { client_creation_id: draft.creationId });
+        const project = draft.record.project_id;
+        const body = { client_creation_id: draft.creationId, ...(project ? { project_id: project } : {}) };
+        const { conversation } = await request('/api/conversations', body);
         const thread = register(conversation);
         thread.draft = draft.draft;
         thread.skillDraft = draft.skillDraft;
@@ -1346,12 +1400,13 @@ export function initializeChat(chat) {
         const shouldOpen = composerThread() === draft || active === thread;
         if (shouldOpen && archivedCatalogue) changeCatalogue(false, false);
         forgetDraftText(draft);
-        newDraft = { draft: '', attachmentDraft: [], record: {} };
+        drafts.delete(project || '');
+        if (newDraft === draft) newDraft = draftFor(project || '');
         adopt?.(thread);
         if (!archivedCatalogue) {
             if (catalogueQuery) catalogueIds = new Set();
             search.value = '';
-            catalogueIds.add(thread.id);
+            if (['all', project || 'none'].includes(projects.filter.value)) catalogueIds.add(thread.id);
             renderCatalogue();
         }
         if (shouldOpen) {
@@ -1668,6 +1723,11 @@ export function initializeChat(chat) {
     }
 
     function sendFailure(thread, error) {
+        if (/^(?:invalid_project|project_)/.test(error.code || '')) {
+            if (error.code === 'project_context_changed') skills.reset(thread);
+            setSendFeedback(thread, connectionMessage(error), 'project', 'warning');
+            return;
+        }
         if (error.code === 'upload_cancelled' || error.name === 'AbortError') {
             setSendFeedback(thread, 'Envio cancelado. Os arquivos continuam no rascunho.');
             return;
@@ -1923,7 +1983,7 @@ export function initializeChat(chat) {
         more.hidden = true;
         searchTimer = setTimeout(() => { void loadConversations(); }, 260);
     });
-    create.addEventListener('click', openDraft);
+    create.addEventListener('click', () => openDraft());
     chat.querySelector('[data-chat-goal-open]').addEventListener('click', () => {
         if (!active) writeStorage(selectionKey(), closedSelection);
     });
@@ -2001,11 +2061,18 @@ export function initializeChat(chat) {
             || !chat.isConnected || !chat.getClientRects().length || document.querySelector('dialog:modal, #settings-drawer[role="dialog"]')) return;
         event.preventDefault();
         if ((desktopFilesOpen && chat.clientWidth <= 1060) || chat.dataset.chatPanel === 'files') setFilesOpen(false);
-        else openDraft();
+        else openDraft(newDraft.record.project_id || '');
     });
     chat.addEventListener('portal:chat-landing', () => {
         closeConversationMenu();
         clearSelection();
+    });
+    chat.addEventListener('portal:chat-project', ({ detail }) => {
+        projects.chooseFilter(detail.project);
+        openFromProject = detail.start;
+        writeStorage(selectionKey(), closedSelection);
+        clearSelection();
+        changeProjectFilter();
     });
     catalogue.addEventListener('click', (event) => {
         const pin = event.target.closest('[data-chat-live-pin]');
@@ -2018,6 +2085,7 @@ export function initializeChat(chat) {
         load: ({ refresh = false } = {}) => request(refresh ? '/api/conversations/options?refresh=1' : '/api/conversations/options'),
         save: updateConversation,
         connectionMessage,
+        projectDefaults: projects.defaults,
     });
     modelShortcut.addEventListener('click', () => {
         if (!modelShortcut.disabled && active) openModel(active);
@@ -2028,10 +2096,10 @@ export function initializeChat(chat) {
         controlsChanged: syncControls,
         request,
         newId: newMessageId,
-        legacyDraftText: (thread) => readStorage(legacyDraftKey(thread.id)),
+        legacyDraftText: (thread) => readStorage(legacyDraftKey(thread.id, thread.record.project_id)),
         draftRestored(thread, restored) {
             if (restored) {
-                writeStorage(legacyDraftKey(thread.id), null);
+                writeStorage(legacyDraftKey(thread.id, thread.record.project_id), null);
                 if (thread.id && !restored.migrated) writeStorage(attemptKey(thread), null);
             }
             if (thread === composerThread() && chat.isConnected) input.value = thread.draft;

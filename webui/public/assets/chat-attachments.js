@@ -65,6 +65,7 @@ export function bindChatAttachments(chat, {
     let imageTrigger;
     let dragDepth = 0;
     let viewedThread;
+    const storageId = (thread) => thread.id ?? (thread.record.project_id ? `new.${thread.record.project_id}` : 'new');
 
     function directory(thread) {
         if (!directories.has(thread)) directories.set(thread, { files: null, cursor: null, stale: true });
@@ -86,7 +87,7 @@ export function bindChatAttachments(chat, {
         if (thread.attachmentDraftRestore !== undefined) return thread.attachmentDraftRestore;
         const initialText = thread.draft;
         let restored;
-        const pending = draftStorage.load(thread.id ?? 'new', legacyDraftText(thread))
+        const pending = draftStorage.load(storageId(thread), legacyDraftText(thread))
             .then((draft) => {
                 if (thread.attachmentDraftRestore !== pending || thread.deleted) return;
                 thread.attachmentDraft = draft.entries;
@@ -113,7 +114,7 @@ export function bindChatAttachments(chat, {
         return pending;
     }
 
-    function persistDraft(thread, operation = draftStorage.save(thread.id ?? 'new', thread.attachmentDraft)) {
+    function persistDraft(thread, operation = draftStorage.save(storageId(thread), thread.attachmentDraft)) {
         const pending = operation.then(
             (result) => {
                 storageFeedback(thread, '');
@@ -138,7 +139,7 @@ export function bindChatAttachments(chat, {
     }
 
     function persistDraftText(thread) {
-        return persistDraft(thread, draftStorage.saveText(thread.id ?? 'new', thread.draft));
+        return persistDraft(thread, draftStorage.saveText(storageId(thread), thread.draft));
     }
 
     function persistDraftAttempt(thread) {
@@ -148,7 +149,7 @@ export function bindChatAttachments(chat, {
     function moveDraft(source, destination) {
         destination.attachmentDraft = source.attachmentDraft;
         destination.attachmentDraftRestore = null;
-        return persistDraft(destination, draftStorage.move(source.id ?? 'new', destination.id, source.draft, destination.attachmentDraft));
+        return persistDraft(destination, draftStorage.move(storageId(source), destination.id, source.draft, destination.attachmentDraft));
     }
 
     function applyCapabilities(thread, page) {
@@ -295,7 +296,7 @@ export function bindChatAttachments(chat, {
         thread.attachmentDraftRestore = null;
         thread.attachmentDraft = [];
         if (thread === getThread()) renderDraft(thread);
-        return persistDraft(thread, draftStorage.clear(thread.id ?? 'new', expected));
+        return persistDraft(thread, draftStorage.clear(storageId(thread), expected));
     }
 
     function resetUploads(thread) {

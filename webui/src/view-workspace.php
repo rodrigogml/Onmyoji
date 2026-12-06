@@ -23,6 +23,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
 ?>
 <?php if ($isChat) : ?>
     <?php require __DIR__ . '/chat-view.php'; ?>
+<?php elseif ($section === 'projetos') : ?>
+    <?php require __DIR__ . '/view-projects.php'; ?>
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>

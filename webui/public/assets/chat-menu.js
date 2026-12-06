@@ -264,7 +264,7 @@ export function bindConversationLifecycle(chat, { apply, completed, failure }) {
     };
 }
 
-export function bindModelPreferences(chat, { load, save, connectionMessage }) {
+export function bindModelPreferences(chat, { load, save, connectionMessage, projectDefaults }) {
     const dialog = chat.querySelector('[data-chat-model-dialog]');
     const form = dialog.querySelector('[data-chat-model-form]');
     const modelSelect = dialog.querySelector('[data-chat-model-select]');
@@ -296,7 +296,8 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         select.value = value;
     }
 
-    function inherited(value) {
+    function inherited(value, source) {
+        if (source) return value ? `Herdar do ${source} (${value})` : `Herdar do ${source}`;
         return value ? `Herdar padrão (${value})` : 'Herdar padrão';
     }
 
@@ -310,18 +311,20 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         if (!target) return;
         const { catalog, model, loading, saving } = target;
         const models = catalog?.available ? catalog.models : [];
-        const defaults = target.thread.record.execution_defaults ?? catalog?.defaults;
+        const project = projectDefaults?.(target.thread);
+        const defaults = project ? { ...catalog?.defaults, ...project.values } : target.thread.record.execution_defaults ?? catalog?.defaults;
+        const source = (key) => project && (Object.hasOwn(project.values, key) ? 'projeto' : 'sistema');
         const selectedModel = models.find(({ id }) => id === (model || defaults?.model));
         const efforts = selectedModel?.reasoning_efforts ?? [];
         const speeds = selectedModel?.service_tiers ?? [];
         if (resetEffort && !efforts.includes(target.effort)) target.effort = '';
         if (resetEffort && target.speed !== 'default' && !speeds.some(({ id }) => id === target.speed)) target.speed = '';
-        setChoices(modelSelect, [['', inherited(defaults?.model)], ...models.map(({ id }) => [id, id])], model);
+        setChoices(modelSelect, [['', inherited(defaults?.model, source('model'))], ...models.map(({ id }) => [id, id])], model);
         const instanceEffort = defaults?.reasoning_effort;
         const defaultEffort = selectedModel && !efforts.includes(instanceEffort) ? selectedModel.default_reasoning_effort : instanceEffort;
-        setChoices(effortSelect, [['', inherited(effortLabel(defaultEffort))], ...efforts.map((id) => [id, effortLabel(id)])], target.effort);
+        setChoices(effortSelect, [['', inherited(effortLabel(defaultEffort), source('reasoning_effort'))], ...efforts.map((id) => [id, effortLabel(id)])], target.effort);
         const defaultSpeed = speeds.find(({ id }) => id === defaults?.service_tier);
-        setChoices(speedSelect, [['', inherited(defaultSpeed?.label || 'Padrão')], ['default', 'Padrão'],
+        setChoices(speedSelect, [['', inherited(defaultSpeed?.label || 'Padrão', source('service_tier'))], ['default', 'Padrão'],
             ...speeds.map(({ id, label }) => [id, label || id])], target.speed);
         const editable = catalog?.editable === true;
         const canReset = Boolean(target.thread.record.model || target.thread.record.reasoning_effort || target.thread.record.service_tier);
@@ -447,9 +450,10 @@ export function bindConversationPreferences(chat, { save, connectionMessage }) {
     const comments = dialog.querySelector('[data-chat-comments-select]');
     const summary = dialog.querySelector('[data-chat-summary-select]');
     const execution = dialog.querySelector('[data-chat-execution-select]');
+    const instructions = dialog.querySelector('[data-chat-conversation-instructions]');
     const cancel = dialog.querySelector('[data-chat-customize-cancel]');
     const submit = dialog.querySelector('[data-chat-customize-save]');
-    const controls = [comments, summary, execution, cancel, submit];
+    const controls = [comments, summary, execution, instructions, cancel, submit];
     let target;
 
     function notice(text = '', kind = 'error') {
@@ -471,6 +475,7 @@ export function bindConversationPreferences(chat, { save, connectionMessage }) {
         if ((comments.value === 'true') !== (request.original.show_activity === true)) fields.show_activity = comments.value === 'true';
         if (summary.value !== (request.original.reasoning_summary ?? 'none')) fields.reasoning_summary = summary.value;
         if ((execution.value === 'true') !== (request.original.show_execution === true)) fields.show_execution = execution.value === 'true';
+        if (instructions.value.trim() !== (request.original.instructions ?? '')) fields.instructions = instructions.value.trim() || null;
         if (!Object.keys(fields).length) {
             dialog.close();
             return;
@@ -501,6 +506,7 @@ export function bindConversationPreferences(chat, { save, connectionMessage }) {
         comments.value = String(thread.record.show_activity === true);
         summary.value = thread.record.reasoning_summary ?? 'none';
         execution.value = String(thread.record.show_execution === true);
+        instructions.value = thread.record.instructions || '';
         notice();
         dialog.showModal();
     };

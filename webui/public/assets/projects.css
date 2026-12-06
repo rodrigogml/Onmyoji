@@ -1,0 +1,34 @@
+.projects-workspace [hidden], .chat-project-context[hidden], .chat-project-controls[hidden], [data-chat-project-groups][hidden] { display: none; }
+.projects-workspace { max-inline-size: 68rem; }
+.projects-toolbar, .projects-row, .projects-actions { display: flex; align-items: center; gap: .75rem; }
+.projects-toolbar, .projects-row { justify-content: space-between; }
+.projects-toolbar label { display: flex; align-items: center; gap: .5rem; }
+.projects-list { list-style: none; margin: 1rem 0; padding: 0; border-block-start: 1px solid var(--line, #77839050); }
+.projects-row { flex-wrap: wrap; padding: 1rem 0; border-block-end: 1px solid var(--line, #77839050); }
+.projects-copy { flex: 1 1 18rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.projects-copy h2, .projects-copy p { margin: 0; }
+.projects-copy h2 { font-size: 1rem; }
+.projects-copy p + p, .projects-copy h2 + p { margin-block-start: .25rem; }
+.projects-actions { flex-wrap: wrap; }
+.projects-status { font-size: .875rem; overflow-wrap: anywhere; }
+.projects-status:empty { display: none; }
+.projects-dialog { width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; }
+.projects-dialog form, .projects-dialog fieldset, .projects-dialog label { display: grid; gap: .45rem; }
+.projects-dialog form { gap: .8rem; }
+.projects-dialog fieldset { min-inline-size: 0; margin: 0; padding: .65rem; border: 1px solid var(--line, #77839050); border-radius: .5rem; }
+.projects-dialog input, .projects-dialog textarea, .projects-dialog select { width: 100%; }
+.projects-dialog textarea { resize: vertical; }
+.projects-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.chat-project-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .3rem .65rem .5rem; }
+.chat-project-controls select { max-inline-size: 100%; }
+.chat-project-context { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; }
+.chat-project-header { display: flex; align-items: center; justify-content: space-between; gap: .25rem; }
+.chat-project-header summary { cursor: pointer; min-inline-size: 0; overflow-wrap: anywhere; }
+.chat-project-group { padding: .3rem .35rem; }
+.chat-project-group ul { list-style: none; margin: 0; padding: 0; }
+.chat-project-group .chat-project-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin: .25rem 0; }
+@media (max-width: 540px) {
+    .projects-options { grid-template-columns: 1fr; }
+    .projects-toolbar { flex-wrap: wrap; }
+    .projects-toolbar label { flex-wrap: wrap; }
+}

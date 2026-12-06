@@ -103,6 +103,7 @@ $sections = [
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
+    'projetos' => ['label' => 'Projetos', 'group' => '', 'icon' => 'overview'],
 ];
 $section = $_GET['section'] ?? 'conversas';
 if ($section === 'publicacao' && $method !== 'POST') {
@@ -114,7 +115,7 @@ if (!is_string($section) || !isset($sections[$section])) {
     exit('Seção não encontrada.');
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
-$chatStartsInList = $section === 'conversas' && !isset($_GET['section']);
+$chatStartsInList = $section === 'conversas' && (!isset($_GET['section']) || isset($_GET['project']));
 $isPublicationSettings = in_array($section, ['cloudflare', 'tuneis'], true);
 $publicationNamespace = $section === 'tuneis' ? 'cloudflare' : $section;
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';

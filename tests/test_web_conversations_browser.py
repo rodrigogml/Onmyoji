@@ -772,6 +772,70 @@ def test_drawer_opens_mobile_catalogue_and_preserves_desktop_selection(tmp_path:
             run_browser_check(tmp_path, url, cookies, f"const threadId = {json.dumps(chosen['id'])};\n" + DRAWER_CHECK)
 
 
+def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Path, monkeypatch) -> None:
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        project = gateway.store.projects.create(owner, "Pesquisa")
+        gateway.store.web_create(owner, "Revisar fontes", project_id=project["id"])
+        gateway.store.web_create(owner, "Assunto geral")
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, "const projectId = " + json.dumps(project["id"]) + ";\n" + r"""
+                const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+                const input = (selector, value) => evaluate(`(() => {
+                    const field = document.querySelector(${JSON.stringify(selector)});
+                    field.value = ${JSON.stringify(value)};
+                    field.dispatchEvent(new Event('input', {bubbles: true}));
+                })()`);
+                const select = (selector, value) => evaluate(`(() => {
+                    const field = document.querySelector(${JSON.stringify(selector)});
+                    field.value = ${JSON.stringify(value)};
+                    field.dispatchEvent(new Event('change', {bubbles: true}));
+                })()`);
+                await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+                await command('Page.navigate', {url: base + '/?section=projetos'});
+                await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Gerenciador não carregou.');
+                await click('[data-projects-create]');
+                await input('[data-projects-form] [name=name]', 'Administração');
+                await click('[data-projects-form] [type=submit]');
+                await waitFor("document.querySelector('[data-projects-list]').textContent.includes('Administração')", 'Projeto novo não apareceu.');
+                await command('Page.navigate', {url: base + '/'});
+                await waitFor("document.querySelector('[data-chat-project-groups]')?.textContent.includes('Revisar fontes')", 'O catálogo não agrupou o projeto.');
+                await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Faltou a seção Sem projeto.');
+                await evaluate("[...document.querySelectorAll('.chat-project-group')].find(group => group.querySelector('summary').textContent.startsWith('Pesquisa')).querySelector('button').click()");
+                const selected = `document.querySelector('[data-chat-draft-project]').value === ${JSON.stringify(projectId)}`;
+                await waitFor(selected, 'A ação da seção não selecionou o projeto.');
+                await waitFor("!document.querySelector('[data-chat-input]').readOnly", 'Rascunho do projeto não abriu.');
+                await input('[data-chat-input]', 'Rascunho Pesquisa');
+                await select('[data-chat-draft-project]', '');
+                await waitFor("!document.querySelector('[data-chat-input]').readOnly && !document.querySelector('[data-chat-input]').value", 'Rascunho vazou para Sem projeto.');
+                await select('[data-chat-draft-project]', projectId);
+                await waitFor(`${selected} && document.querySelector('[data-chat-input]').value === 'Rascunho Pesquisa'`, 'Rascunho do projeto não voltou.');
+                await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 740, deviceScaleFactor: 1, mobile: false});
+                await click('[data-chat-send]');
+                await waitFor("document.querySelector('[data-chat-has-conversation]') && document.querySelector('[data-chat-project-context]').textContent.includes('Pesquisa') && document.querySelector('[data-chat-title]').textContent === 'Rascunho Pesquisa'", 'O celular não abriu a conversa vinculada.');
+                await click('[data-chat-show=threads]');
+                await waitFor("document.querySelector('[data-chat]').dataset.chatPanel === 'threads'", 'Voltar no celular não abriu a lista.');
+                await select('[data-chat-project-filter]', projectId);
+                await waitFor("document.querySelector('[data-chat-project-groups]').textContent.includes('Rascunho Pesquisa') && !document.querySelector('[data-chat-project-groups]').textContent.includes('Assunto geral')", 'Filtro do projeto mostrou conversas de outro escopo.');
+                await click('.chat-project-controls a[href="?section=projetos"]');
+                await waitFor("document.querySelector('[data-projects-list]')?.textContent.includes('Pesquisa')", 'Atalho Gerenciar projetos não abriu.');
+                await click(`[data-projects-list] a[href$="project=${projectId}&new=1"]`);
+                await waitFor(`${selected} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && !document.querySelector('[data-chat-has-conversation]')`, 'O atalho não abriu o rascunho de projeto na navegação do portal.');
+            """)
+        linked = gateway.store.web_catalog(owner, project=project["id"])["conversations"]
+        assert {record["title"] for record in linked} == {"Rascunho Pesquisa", "Revisar fontes"}
+
+
 def test_submit_explains_failures_and_preserves_draft_until_gateway_confirms(tmp_path: Path, monkeypatch) -> None:
     php = shutil.which("php")
     if not php:
