@@ -2204,9 +2204,15 @@ UPDATE_GUIDE_CHECK = r"""
                         };
                     });
                 }
-                if (!window.failedDaemonPoll && document.querySelector('[data-update-phase=daemon][data-state=running]')) {
-                    window.failedDaemonPoll = true;
-                    return Promise.reject(new TypeError('O painel do teste está reiniciando.'));
+                if (!window.failedDaemonPoll && document.querySelector('[data-update-phase=pull][data-state=running]')) {
+                    return fetchPortal(resource, options).then(async (response) => {
+                        const {markup} = await response.clone().json();
+                        if (markup?.includes('data-job-phase="daemon"')) {
+                            window.failedDaemonPoll = true;
+                            throw new TypeError('O painel do teste está reiniciando.');
+                        }
+                        return response;
+                    });
                 }
             }
             return fetchPortal(resource, options);
@@ -2515,10 +2521,15 @@ UPDATE_GUIDE_CHECK = r"""
         return text.getClientRects().length === 1 && getComputedStyle(label, '::before').borderTopStyle === 'solid';
     })()`, 'O botão deve usar o rótulo curto sem quebra enquanto a etapa do upstream roda.');
     await waitForGuide(`(() => {
-        const countdown = (${phaseMatches('daemon', 'running')})?.querySelector('[data-update-countdown]');
-        return window.failedDaemonPoll && countdown?.textContent.trim() && ${phaseMatches('pull', 'done')}
+        const daemon = ${phaseMatches('daemon', 'running')};
+        const countdown = daemon?.querySelector('[data-update-countdown]');
+        const marker = daemon?.querySelector('.update-progress-marker');
+        return window.failedDaemonPoll && daemon?.getAttribute('aria-current') === 'step'
+            && daemon.querySelector('[data-update-detail]').textContent.includes('Aguardando a retomada do daemon')
+            && marker && getComputedStyle(marker, '::before').borderTopStyle === 'solid'
+            && countdown?.textContent.trim() && ${phaseMatches('pull', 'done')}
             && ${phaseMatches('reload', 'waiting')} && !document.querySelector('#portal-notifications [data-portal-notification=error]');
-    })()`, 'A perda temporária de comunicação durante a retomada precisa manter a espera sem notificar falha.');
+    })()`, 'A perda de comunicação antes de receber a fase do daemon deve mostrar a espera no passo de reinício.');
     await waitForGuide(`performance.timeOrigin > ${originalDocument}
         && document.querySelector('link[href*="assets/app.css"]').href !== ${JSON.stringify(originalStylesheet)}
         && sessionStorage.getItem('fixtureReloadStep') === '1' && !document.querySelector('${progress}:not([hidden])')

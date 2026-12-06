@@ -85,7 +85,7 @@ export function createUpdateProgress(main, reportTimeout) {
         if (!countdown.hidden) countdown.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
         if (remaining || !attempt.disconnected || attempt.timedOut) return;
 
-        const phase = attempt.phase;
+        const phase = reconnectPhase();
         const message = phase === 'daemon'
             ? 'O portal não voltou a responder no prazo de 2 minutos. A retomada do daemon não pôde ser confirmada.'
             : 'O portal deixou de responder durante a atualização. Não foi possível confirmar o andamento desta etapa.';
@@ -160,6 +160,11 @@ export function createUpdateProgress(main, reportTimeout) {
         return Boolean(attempt && !attempt.finished && (attempt.jobId || attempt.awaitingJob));
     }
 
+    function reconnectPhase() {
+        // O portal pode cair antes de o navegador receber a fase de reinício do job já confirmado.
+        return attempt.jobId ? 'daemon' : attempt.phase;
+    }
+
     function transportFailure(request) {
         if (request && attempt?.request === request) {
             if (request.phase === 'preserve') return false;
@@ -169,9 +174,12 @@ export function createUpdateProgress(main, reportTimeout) {
         if (!hasPendingJob()) return false;
         if (!attempt.deadline) setDeadline(Date.now() + reconnectTimeout);
         attempt.disconnected = true;
-        if (!attempt.timedOut) mark(attempt.phase, 'running', attempt.phase === 'daemon'
-            ? 'Aguardando a retomada do daemon e a resposta do portal…'
-            : 'Aguardando o portal voltar a responder…');
+        if (!attempt.timedOut) {
+            const phase = reconnectPhase();
+            advance(phase, phase === 'daemon'
+                ? 'Aguardando a retomada do daemon e a resposta do portal…'
+                : 'Aguardando o portal voltar a responder…');
+        }
         draw();
         return true;
     }
@@ -216,6 +224,7 @@ export function createUpdateProgress(main, reportTimeout) {
             attempt.jobId = job.jobId;
             attempt.awaitingJob = false;
             attempt.phase = job.jobPhase === 'daemon' ? 'daemon' : 'pull';
+            if (attempt.disconnected && attempt.phase === 'pull') mark('daemon', 'waiting');
             attempt.disconnected = false;
             if (busy) {
                 attempt.timedOut = false;

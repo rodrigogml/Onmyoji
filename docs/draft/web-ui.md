@@ -54,7 +54,7 @@ A consulta ao upstream continua disponível quando um arquivo local impede a apl
 
 Com a cópia local pronta, confirme a integração de `upstream/main` à branch atual. O painel sugere a mensagem **Merge de atualização do Onmyōji**. Uma mensagem personalizada é gravada em um commit de merge, inclusive quando seria possível avançar a branch diretamente.
 
-O botão **Atualizar Shikigami** acompanha as etapas reais da operação. A mesma execução integra o upstream e cuida do serviço e da migração quando necessários. O resultado chega como notificação. Em caso de interrupção, o registro de recuperação permite retomar a etapa pendente pela mesma tela.
+O botão **Atualizar Shikigami** acompanha as etapas da operação. A mesma execução integra o upstream e cuida do serviço e da migração quando necessários. Se o portal ficar temporariamente indisponível durante uma atualização em andamento, a espera pela reconexão aparece em **Reiniciar daemon**. Quando o portal volta a responder, o painel exibe a etapa confirmada pelo servidor. O resultado chega como notificação. Em caso de interrupção, o registro de recuperação permite retomar a etapa pendente pela mesma tela.
 
 A cópia em stash fica disponível para reaplicação e, se houver conflito, a recuperação oferece reaplicar ou manter a cópia no Git. O Windows usa as permissões de partida e parada delegadas à conta do painel. O Linux usa as permissões de controle concedidas à conta que hospeda o painel. [Configuração do painel](../setup.md#painel-administrativo)
 
