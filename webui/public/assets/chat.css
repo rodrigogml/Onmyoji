@@ -842,6 +842,8 @@
     color: var(--muted);
 }
 
+.chat-message-user .chat-message-actions { margin-inline: auto 1.1rem; }
+
 .chat-message-action {
     display: inline-grid;
     width: 1.45rem;

@@ -100,6 +100,17 @@ export function renderMessageText(container, text, codeTemplate) {
     }
 }
 
+export async function copyMessageText(button, text) {
+    let message;
+    try {
+        await navigator.clipboard.writeText(text);
+        message = { kind: 'success', text: 'Mensagem copiada.' };
+    } catch {
+        message = { kind: 'warning', text: 'Não foi possível copiar a mensagem.' };
+    }
+    notifyChat(button, message, { key: 'chat-message-copy' });
+}
+
 export function bindCodeCopy(chat) {
     chat.addEventListener('click', async (event) => {
         const button = event.target.closest('[data-chat-copy]');

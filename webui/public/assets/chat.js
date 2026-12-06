@@ -1,4 +1,4 @@
-import { bindCodeCopy, renderMessageText } from './chat-format.js';
+import { bindCodeCopy, copyMessageText, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindConversationExport, readDemoConversationForExport } from './chat-export.js';
@@ -364,6 +364,10 @@ export function initializeChat(chat) {
         const now = new Date();
         renderMessageText(textNode, text, codeTemplate);
         textNode.hidden = text.trim() === '';
+        const userActions = message.querySelector('[data-chat-user-message-actions]');
+        userActions.hidden = textNode.hidden;
+        const copy = userActions.querySelector('[data-chat-message-action="copy"]');
+        copy.addEventListener('click', () => { void copyMessageText(copy, text); });
         for (const file of draft.files) {
             const pill = document.createElement('span');
             pill.className = 'chat-message-file';

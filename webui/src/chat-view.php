@@ -145,6 +145,12 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
     </template>
 <?php };
 
+$renderUserMessageActions = static function () use ($chatIcon): void { ?>
+    <div class="chat-message-actions" data-chat-user-message-actions role="group" aria-label="Ações da mensagem" hidden>
+        <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar mensagem" title="Copiar mensagem"><?= $chatIcon('copy') ?></button>
+    </div>
+<?php };
+
 if ($chatLive ?? false) :
     $draftAccount = $_SESSION['webAuth']['account'] ?? null;
     $draftScope = is_string($draftAccount) && $draftAccount !== '' ? hash_hmac('sha256', 'onmyoji/chat-drafts/v2', $draftAccount) : '';
@@ -494,6 +500,8 @@ if ($chatLive ?? false) :
                             <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $icon('fork') ?></button>
                         </div>
                         <p class="chat-feedback chat-fork-feedback" data-chat-fork-status role="status"></p>
+                    <?php else : ?>
+                        <?php $renderUserMessageActions(); ?>
                     <?php endif; ?>
                 </div>
             </article>
@@ -785,6 +793,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
             <div class="chat-message-content">
                 <div class="chat-message-meta"><strong>Você</strong><time data-chat-message-time></time></div>
                 <div class="chat-message-body"><div data-chat-message-text></div><div class="chat-message-files" data-chat-message-files hidden></div></div>
+                <?php $renderUserMessageActions(); ?>
             </div>
         </article>
     </template>

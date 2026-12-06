@@ -49,6 +49,17 @@ CHAT_CHECK = r"""
     await click('[data-chat-live-history] [data-chat-copy]');
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success] p')?.textContent === 'Código copiado.'", 'O bloco de código não confirmou a cópia.');
     if (!await evaluate("window.fixtureClipboard === '<b>texto</b>\\n'")) throw Error('O conteúdo copiado difere do bloco.');
+    await resize(320, 568);
+    const userCopy = '.chat-message-user:has(h2) [data-chat-message-action="copy"]';
+    await waitFor(`document.querySelector(${JSON.stringify(userCopy)})?.getBoundingClientRect().width > 0`,
+        'A ação de cópia da mensagem não apareceu no celular.');
+    await click(userCopy);
+    await waitFor(`[...document.querySelectorAll('#portal-notifications [data-portal-notification=success] p')]
+        .some(node => node.textContent === 'Mensagem copiada.')`, 'A cópia da mensagem não foi confirmada.');
+    if (!await evaluate(`window.fixtureClipboard === ${JSON.stringify('## Etapa inicial 14.\n\n  - Café\n  - Chá')}`)) {
+        throw Error('A cópia da mensagem deve preservar a sintaxe Markdown, a indentação e as quebras de linha.');
+    }
+    await resize(3840, 2160);
     await evaluate(`window.prompt = (_question, suggestedTitle) => suggestedTitle;
         window.fixtureFetch = window.fetch;
         window.fetch = (path, options) => {
@@ -1018,7 +1029,8 @@ def test_operator_manages_and_reads_conversations_across_screen_sizes(tmp_path: 
                 store.web_create(owner, f"Conversa {index}")
         current = store.web_create(owner, "Sessão longa")["id"]
         for number in range(1, 61 if windowed else 15):
-            store.web_submit(owner, current, uuid4().hex, f"Etapa inicial {number}.")
+            prompt = "## Etapa inicial 14.\n\n  - Café\n  - Chá" if number == 14 and not windowed else f"Etapa inicial {number}."
+            store.web_submit(owner, current, uuid4().hex, prompt)
             inbox = store.next_input("web:" + current, 0)["id"]
             execution = store.reserve("web:" + current, 0, inbox, 30)
             store.bind(execution, "fixture", "thread-fixture", f"turn-{number}")

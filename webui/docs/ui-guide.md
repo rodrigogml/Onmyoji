@@ -107,6 +107,8 @@ Você pode recarregar a tela de um compartilhamento pendente nesse navegador por
 
 Falhas e avisos de execução aparecem no centro da linha do tempo, junto ao turno que os gerou.
 
+Use **Copiar mensagem** abaixo do seu balão para copiar o texto original, incluindo as quebras de linha e a sintaxe Markdown.
+
 O estado da execução aparece à esquerda, acima do campo de mensagem. À direita, a cápsula mostra a primeira linha da mensagem que aguarda envio. Novos envios com as mesmas preferências de execução acrescentam texto separado por uma linha em branco e reúnem os anexos na mesma mensagem da fila. Mudanças de modelo, esforço ou velocidade preservam a ordem dos envios.
 
 Abra **Opções da mensagem na fila** para devolver o texto e os anexos ao compositor com **Editar**, remover a mensagem da fila com **Descartar** ou enviá-la ao turno atual do Codex com **Direcionar**. Ao editar, um rascunho que já estiver no compositor é preservado ao final. Se o turno não aceitar o redirecionamento, a mensagem permanece na fila.

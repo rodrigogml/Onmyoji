@@ -1,4 +1,4 @@
-import { renderMessageText, messageDaySeparator, bindCodeCopy } from './chat-format.js';
+import { renderMessageText, messageDaySeparator, bindCodeCopy, copyMessageText } from './chat-format.js';
 import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
@@ -757,7 +757,8 @@ export function initializeChat(chat) {
                 if (recover) recover.dataset.chatMessageRetry = item.id;
                 const fork = node.querySelector('[data-chat-message-action="fork"]');
                 const forkStatus = node.querySelector('[data-chat-fork-status]');
-                entry = { node, turn, recover, fork, forkStatus };
+                const userActions = node.querySelector('[data-chat-user-message-actions]');
+                entry = { node, turn, recover, fork, forkStatus, userActions };
                 thread.messageNodes.set(item.id, entry);
             }
             entry.turn.dataset.chatSequence = item.sequence;
@@ -787,6 +788,7 @@ export function initializeChat(chat) {
                 if (!item.blocks && !sameAttachments(entry.item?.attachments, item.attachments)) {
                     attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments, item.voice_note_ids);
                 }
+                if (entry.userActions) entry.userActions.hidden = !item.text?.trim();
                 const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
                 if (failure && liveStates.has(entry.item?.state) && entry.failure !== failure) {
                     status.textContent = failure.join('. ');
@@ -2026,6 +2028,12 @@ export function initializeChat(chat) {
     }, { passive: true });
     window.addEventListener('pagehide', saveAnchor);
     history.addEventListener('click', (event) => {
+        const copy = event.target.closest('[data-chat-user-message-actions] [data-chat-message-action="copy"]');
+        if (copy) {
+            const message = active?.messages.get(copy.closest('[data-chat-message]')?.dataset.chatMessage);
+            if (message?.role === 'user' && message.text?.trim()) void copyMessageText(copy, message.text);
+            return;
+        }
         const fork = event.target.closest('[data-chat-message-action="fork"]');
         if (fork) {
             void forkMessage(fork);
