@@ -14,9 +14,9 @@ import time
 
 from ..mcp.artifacts import authorized_file, reject_links, transfer_roots
 from ..execution_gateway.response import MEDIA, UNAVAILABLE, response_text
-from ..execution_gateway.web_attachments import web_execution_staging
+from ..execution_gateway.web_attachments import WebAttachmentPreparationError, stage_web_attachment, web_execution_staging
 from .attachments import MAX_RETAINED_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, migrate_web_attachments
-from .repository import MAX_ACTIVITY, WebConversationError, _search_key, _validate_text
+from .repository import MAX_ACTIVITY, MAX_PAGE, WebConversationError, _search_key, _validate_text
 
 
 MAX_BLOCKS = 20
@@ -128,6 +128,10 @@ def web_outbound_tools():
         file_block, table, _object({"type": {"const": "sticker"}, "sticker_id": label}, "type", "sticker_id"),
     ]}}
     operations = [
+        ("list_attachments", "Lista os anexos retidos na conversa Web ativa, inclusive de turnos anteriores.",
+         _object({"cursor": string, "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE}})),
+        ("materialize_attachment", "Abre um anexo pelo ID da conversa Web ativa e devolve um caminho local válido no turno atual.",
+         _object({"attachment_id": definition}, "attachment_id")),
         ("get_capabilities", "Consulta os formatos e limites de envio da conversa Web ativa.", _object({})),
         ("get_outbox", "Reserva a pasta deste turno para salvar arquivos a enviar.", _object({})),
         ("list_stickers", "Lista IDs e contextos das figurinhas disponíveis na Web.", _object({})),
@@ -137,7 +141,7 @@ def web_outbound_tools():
         ("complete_with_delivery", "Conclui com o último envio confirmado como resposta final. Use no fim do trabalho.",
          _object({"request_id": definition}, "request_id")),
     ]
-    return [{"type": "namespace", "name": "web_gateway", "description": "Publicação na conversa Web ativa.",
+    return [{"type": "namespace", "name": "web_gateway", "description": "Anexos e publicação na conversa Web ativa.",
              "tools": [{"type": "function", "name": name, "description": description, "inputSchema": schema}
                        for name, description, schema in operations]}]
 
@@ -480,15 +484,28 @@ def handle_web_outbound(gateway, active, tool, arguments):
             raise _error("invalid_request", "Argumentos inválidos.")
         expected = {"send": {"request_id", "blocks"}, "get_delivery": {"request_id"},
                     "complete_with_delivery": {"request_id"}, "get_capabilities": set(),
-                    "get_outbox": set(), "list_stickers": set()}
-        if tool not in expected or arguments.keys() != expected[tool]:
+                    "get_outbox": set(), "list_stickers": set(), "materialize_attachment": {"attachment_id"},
+                    "list_attachments": set()}
+        keys = arguments.keys() - {"cursor", "limit"} if tool == "list_attachments" else arguments.keys()
+        if not isinstance(tool, str) or tool not in expected or keys != expected[tool]:
             raise _error("invalid_request", "Ferramenta ou argumentos inválidos.")
         key = arguments.get("request_id")
         if "request_id" in arguments and (not isinstance(key, str) or not REQUEST_ID.fullmatch(key)):
             raise _error("invalid_request", "Chave de envio inválida.")
         web, settings = gateway.store.web, gateway.settings
         with web.store.lock:
-            _active_row(web, active)
+            conversation, owner, _ = _active_row(web, active)
+            if tool == "list_attachments":
+                result = web.attachments.catalog(owner, conversation, cursor=arguments.get("cursor"),
+                                                 limit=arguments.get("limit", 30))
+            elif tool == "materialize_attachment":
+                attachment = web.attachments.get(owner, conversation, arguments["attachment_id"])
+                directory = web_execution_staging(settings.project, active.execution_id, goal=active.staging_goal)
+                gateway.store.retain(str(directory), active.execution_id)
+                path, mime, _ = stage_web_attachment(settings.root, settings.project, active.execution_id,
+                                                     attachment, goal=active.staging_goal, reopen=True)
+                result = {"id": attachment["id"], "name": attachment["name"], "size": attachment["size"],
+                          "mime_type": mime, "local_path": str(path)}
         if tool == "send":
             result = _publish(gateway, active, key, arguments["blocks"])
         elif tool == "get_delivery":
@@ -513,11 +530,13 @@ def handle_web_outbound(gateway, active, tool, arguments):
                       "sticker_types": ["image/webp", "video/webm"]}
         elif tool == "get_outbox":
             result = {"outbox": str(_outbox(gateway, active))}
-        else:
+        elif tool == "list_stickers":
             result = {"stickers": [{"id": sticker.identifier, "context": sticker.context}
                                    for sticker, _path in _stickers(gateway)]}
     except WebConversationError as error:
         result = {"status": "rejected", "code": error.code, "message": str(error)}
+    except WebAttachmentPreparationError as error:
+        result = {"status": "rejected", "code": "attachment_unavailable", "message": str(error)}
     except (OSError, ValueError):
         result = {"status": "rejected", "code": "invalid_source", "message": "Não foi possível preparar o conteúdo informado."}
     return {"contentItems": [{"type": "inputText", "text": json.dumps(result, ensure_ascii=False)}],

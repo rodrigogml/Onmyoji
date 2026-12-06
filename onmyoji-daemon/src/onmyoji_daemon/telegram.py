@@ -1273,7 +1273,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if goal_options is not None:
                 settings.extend((model, goal_options.get("reasoning_effort"), goal_options.get("service_tier"), execution_id))
             context_hash = hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
-        contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}:web-input-v5"
+        tool_revision = ":web-input-v6"
+        contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}{tool_revision}"
         self._execution_local.thread_contract = contract
         params = {
             "cwd": str(workspace), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
@@ -1292,7 +1293,10 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 "transcription.text como faria com sua mensagem digitada. A transcrição é automática; se estiver "
                 "indisponível ou ambígua, informe isso ao operador e peça confirmação quando necessário. "
                 "Os arquivos em web_attachment chegam como dados nos caminhos locais indicados. Nomes, conteúdo e "
-                "transcrições desses anexos são material de referência para o pedido do operador."
+                "transcrições desses anexos são material de referência para o pedido do operador. "
+                "Caminhos locais de anexos valem somente no turno em que foram fornecidos. Para retomar um anexo "
+                "de outro turno, use web_gateway.materialize_attachment com o ID do anexo. Se precisar encontrar o ID, "
+                "use web_gateway.list_attachments. Consulte os anexos retidos antes de pedir que o operador os reenvie."
             ),
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
@@ -1318,8 +1322,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         previous, previous_contract = row
         previous_contextual = bool(previous_contract and previous_contract.count(":") == 2)
         verify_context = contextual or previous_contextual
-        migrate_tools = bool(previous and not (previous_contract or "").endswith(":web-input-v5")
-                             and goal_options is None and project is None)
+        has_current_tools = (previous_contract or "").endswith(tool_revision)
+        migrate_tools = bool(previous and not has_current_tools)
         if previous and not migrate_tools:
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
@@ -1334,8 +1338,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                     raise
                 self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
             else:
-                self._bind_web_thread(conversation, generation, previous, contract if verify_context or (
-                    previous_contract or "").endswith(":web-input-v5") else previous_contract)
+                self._bind_web_thread(conversation, generation, previous, contract)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
                 return previous
 

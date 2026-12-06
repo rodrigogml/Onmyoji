@@ -1,10 +1,12 @@
 """Materialização confinada de anexos Web para um turno do App Server."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
 from pathlib import Path
 import re
 import shutil
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from ..mcp.document_processing.paths import reject_links
@@ -35,7 +37,8 @@ def _attachment_suffix(name: str, mime: str) -> str:
     return _IMAGE_SUFFIX.get(mime) or AUDIO_SUFFIXES.get(mime) or (suffix if re.fullmatch(r"\.[a-z0-9]{1,12}", suffix) else "")
 
 
-def stage_web_attachment(instance: Path, workspace: Path, execution: str, attachment: dict[str, Any]) -> tuple[Path, str, bool]:
+def stage_web_attachment(instance: Path, workspace: Path, execution: str, attachment: dict[str, Any], *,
+                         goal: str | None = None, reopen: bool = False) -> tuple[Path, str, bool]:
     """Copia bytes exatos do blob admitido, sem seguir links nem interpretar o arquivo."""
     from ..web_conversations.attachments import WebAttachmentFiles, attachment_media_type
 
@@ -45,7 +48,8 @@ def stage_web_attachment(instance: Path, workspace: Path, execution: str, attach
             or type(size) is not int or size < 0
             or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
         raise WebAttachmentPreparationError("Os metadados do anexo Web são inválidos.")
-    directory = web_execution_staging(workspace, execution) / identifier
+    directory = web_execution_staging(workspace, execution, goal=goal)
+    directory = (directory / "reopened" if reopen else directory) / identifier
     try:
         with WebAttachmentFiles(instance, workspace).open(attachment, verify_hash=False) as raw:
             mime = attachment_media_type(raw, size)
@@ -54,21 +58,26 @@ def stage_web_attachment(instance: Path, workspace: Path, execution: str, attach
                 raise WebAttachmentPreparationError("O formato armazenado não confere com o arquivo admitido.")
             reject_links(directory)
             directory.parent.mkdir(parents=True, exist_ok=True)
-            directory.mkdir(mode=0o700)
+            directory.mkdir(mode=0o700, exist_ok=reopen)
             destination = directory / ("input" + _attachment_suffix(attachment["name"], mime))
-            raw.seek(0)
-            digestor, remaining = hashlib.sha256(), size
-            with destination.open("xb") as staged:
-                while remaining:
-                    chunk = raw.read(min(remaining, 1024 * 1024))
-                    if not chunk:
-                        break
-                    staged.write(chunk)
-                    digestor.update(chunk)
-                    remaining -= len(chunk)
-                if remaining or raw.read(1) or digestor.hexdigest() != digest:
-                    raise WebAttachmentPreparationError("O conteúdo do anexo mudou depois do aceite.")
-            reject_links(destination)
+            location = TemporaryDirectory(dir=directory) if reopen else nullcontext(directory)
+            with location as target:
+                copy = Path(target) / destination.name
+                raw.seek(0)
+                digestor, remaining = hashlib.sha256(), size
+                with copy.open("xb") as staged:
+                    while remaining:
+                        chunk = raw.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            break
+                        staged.write(chunk)
+                        digestor.update(chunk)
+                        remaining -= len(chunk)
+                    if remaining or raw.read(1) or digestor.hexdigest() != digest:
+                        raise WebAttachmentPreparationError("O conteúdo do anexo mudou depois do aceite.")
+                reject_links(destination)
+                if reopen:
+                    copy.replace(destination)
     except (OSError, TypeError, ValueError, KeyError) as error:
         raise WebAttachmentPreparationError("Não foi possível materializar um anexo Web admitido.") from error
     return destination, mime, mime in _IMAGE_SUFFIX

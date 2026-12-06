@@ -1578,6 +1578,65 @@ def test_web_staging_survives_uncertain_execution_until_terminal_recovery(web_ga
     assert sum(method == "turn/start" for method, _ in app.calls) == 1
 
 
+def test_web_reopens_retained_attachments_after_the_original_turn(web_gateway):
+    gateway, app = web_gateway
+    owner = "7" * 64
+    conversation = gateway.store.web_create(owner, "Anexos retidos")["id"]
+    other_conversation = gateway.store.web_create(owner, "Outra conversa")["id"]
+    first, first_blob = stage_upload(gateway, owner, conversation, "nota.pdf", b"%PDF-1.7\nnota")
+    second, second_blob = stage_upload(gateway, owner, conversation, "boleto.pdf", b"%PDF-1.7\nboleto")
+    other, _ = stage_upload(gateway, owner, other_conversation, "outro.pdf", b"%PDF-1.7\noutro")
+    pending, _ = stage_upload(gateway, owner, conversation, "rascunho.pdf", b"%PDF-1.7\nrascunho")
+    gateway.store.web_submit(owner, other_conversation, "3" * 16, "Outro", attachment_ids=[other])
+    gateway._wake_worker("web:" + other_conversation)
+    wait_idle(gateway)
+    gateway.store.web_submit(owner, conversation, "1" * 16, "Veja os arquivos", attachment_ids=[first, second])
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    turn = next(params for method, params in reversed(app.calls) if method == "turn/start")
+    original_staging = Path(json.loads(turn["input"][1]["text"])["web_attachment"]["local_path"])
+    assert not original_staging.exists()
+    with gateway.database:
+        gateway.database.execute("UPDATE conversations SET instruction_baseline_hash='prior:web-input-v5' WHERE chat_id=?",
+                                 ("web:" + conversation,))
+
+    reopened = []
+
+    def during_turn(context, event):
+        def call(tool, **arguments):
+            response = gateway._app_request_event("item/tool/call", {
+                **context, "namespace": "web_gateway", "tool": tool, "arguments": arguments,
+            }, event)
+            return json.loads(response["contentItems"][0]["text"])
+
+        page = call("list_attachments", limit=1)
+        assert [item["id"] for item in page["attachments"]] == [first]
+        next_page = call("list_attachments", cursor=page["next_cursor"], limit=1)
+        assert [item["id"] for item in next_page["attachments"]] == [second]
+        assert next_page["next_cursor"] is None
+        for identifier in (other, pending):
+            assert call("materialize_attachment", attachment_id=identifier)["code"] == "not_found"
+        for identifier, blob in ((first, first_blob), (second, second_blob)):
+            result = call("materialize_attachment", attachment_id=identifier)
+            path = Path(result["local_path"])
+            assert path != original_staging and path.read_bytes() == blob.read_bytes()
+            assert call("materialize_attachment", attachment_id=identifier) == result
+            reopened.append(path)
+
+    app.before_completion = during_turn
+    receipt = gateway.store.web_submit(owner, conversation, "2" * 16, "Continue com os mesmos arquivos")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    starts = [params for method, params in app.calls if method == "thread/start"]
+    assert len(starts) == 3
+    assert {"list_attachments", "materialize_attachment"} <= {tool["name"] for tool in starts[-1]["dynamicTools"][0]["tools"]}
+    assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"
+    assert len(reopened) == 2 and not any(path.exists() for path in reopened)
+    assert first_blob.is_file() and second_blob.is_file()
+
+
 def test_web_attachment_blob_replaced_by_hardlink_is_refused(web_gateway):
     gateway, app = web_gateway
     owner = "6" * 64
