@@ -1,5 +1,5 @@
 import { button, dialog, element, parentPath } from './skills-editor-dom.js';
-import { editorIcon } from './skills-editor-tools.js';
+import { editorIcon, withEditorIcon } from './skills-editor-tools.js';
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const kinds = {
@@ -46,13 +46,10 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
     tree.setAttribute('role', 'tree');
     tree.setAttribute('aria-label', `Arquivos de ${label}`);
     const toolbar = element('div', 'skills-tree-tools');
-    const addFile = button('Novo arquivo', () => createEntry('file'));
-    const addDirectory = button('Nova pasta', () => createEntry('directory'));
-    const upload = button('Importar arquivo', chooseImport);
-    const refreshButton = button('Atualizar árvore', () => refresh());
-    for (const [control, icon] of [[addFile, 'plus'], [addDirectory, 'folder'], [upload, 'upload'], [refreshButton, 'refresh']]) {
-        control.prepend(editorIcon(icon));
-    }
+    const addFile = withEditorIcon(button('', () => createEntry('file')), 'file-plus', 'Novo arquivo');
+    const addDirectory = withEditorIcon(button('', () => createEntry('directory')), 'folder-plus', 'Nova pasta');
+    const upload = withEditorIcon(button('', chooseImport), 'upload', 'Importar arquivo');
+    const refreshButton = withEditorIcon(button('', () => refresh()), 'refresh', 'Atualizar árvore');
     toolbar.append(addFile, addDirectory, upload, refreshButton);
     const menu = element('div', 'skills-tree-menu');
     menu.id = `${root.id}-menu`;
@@ -68,8 +65,10 @@ export function mountFileTree(root, { label, request, onOpen, onMutation, hasDir
 
     function updateControls() {
         const directory = selected.kind === 'directory' ? selected.path : parentPath(selected.path);
-        for (const node of [addFile, addDirectory, upload]) node.disabled = operationPending;
-        addFile.title = addDirectory.title = upload.title = directory || label;
+        for (const node of [addFile, addDirectory, upload]) {
+            node.disabled = operationPending;
+            node.title = `${node.getAttribute('aria-label')} · ${directory || label}`;
+        }
     }
 
     function closeMenu(restoreFocus = false) {

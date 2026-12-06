@@ -829,6 +829,24 @@ SKILLS_MOBILE_EDITOR_CHECK = r"""
     await waitFor(treeOnly, 'A navegação móvel não iniciou só com a árvore.');
     if (!await evaluate('document.documentElement.scrollWidth <= 321')) throw new Error('A árvore de 320 px tem rolagem horizontal.');
 
+    const explorerActions = ['Novo arquivo', 'Nova pasta', 'Importar arquivo', 'Atualizar árvore'];
+    if (!await evaluate(`(() => {
+        const buttons = [...document.querySelectorAll('.skills-tree-tools > button')];
+        const names = ${JSON.stringify(explorerActions)};
+        return buttons.length === names.length && buttons.every((button, index) => {
+            const label = button.querySelector('.skills-editor-action-label');
+            const bounds = button.getBoundingClientRect();
+            return button.getAttribute('aria-label') === names[index] && button.querySelector('svg path')
+                && getComputedStyle(label).clipPath === 'inset(50%)' && bounds.width >= 44 && bounds.height >= 44;
+        });
+    })()`)) throw new Error('A barra móvel deve mostrar só os ícones, com nomes acessíveis e alvos de toque.');
+    for (const name of explorerActions.slice(0, 2)) {
+        const selector = JSON.stringify('.skills-tree-tools [aria-label="' + name + '"]');
+        await evaluate('document.querySelector(' + selector + ').click()');
+        await waitFor("document.querySelector('dialog[open] h3')?.textContent === " + JSON.stringify(name), 'O ícone não abriu o diálogo de ' + name + '.');
+        await clickButton('Cancelar');
+    }
+
     await evaluate("document.querySelector('[data-tree-path=references] > .skills-tree-line').click()");
     const row = "document.querySelector('[data-tree-path=\"references/guia.md\"] > .skills-tree-line')";
     await waitFor(row, 'A árvore móvel não abriu a pasta de referências.');
