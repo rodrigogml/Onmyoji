@@ -239,6 +239,19 @@ QUEUE_CHECK = r"""
     }
     await click(node('[data-portal-notification-close]'));
     await waitFor(`!document.querySelector('[data-portal-notification="error"]')`, 'A notificação deve poder ser fechada.');
+    await setText('Rascunho preservado durante a falha');
+    for (const name of ['edit', 'steer']) {
+        await evaluate('window.queueFixture.rejectNextAction()');
+        await openQueue();
+        await click(action(name));
+        await waitFor(`document.querySelector('[data-portal-notification="error"]') && !${menu}.disabled && !${input}.readOnly`,
+            `A falha de ${name} deve notificar e liberar os controles.`);
+        if (!await evaluate(`!${node('[data-chat-composer-feedback]')}.textContent && !${queue}.hidden
+            && ${input}.value === 'Rascunho preservado durante a falha'`)) {
+            throw Error(`A falha de ${name} não pode perder a fila, alterar o rascunho nem deixar um erro no layout.`);
+        }
+        await click(node('[data-portal-notification-close]'));
+    }
     await openQueue();
     await click(action('discard'));
     await waitFor(`${queue}.hidden && !${input}.readOnly`, 'Uma nova tentativa deve descartar a fila.');

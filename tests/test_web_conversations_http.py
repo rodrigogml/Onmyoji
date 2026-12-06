@@ -1,6 +1,6 @@
 """Exercita a fronteira navegador, PHP e Gateway sem iniciar o Codex."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import http.client
 import json
 from pathlib import Path
@@ -87,6 +87,53 @@ def install_model_catalog(gateway, monkeypatch):
         ]}
 
     monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=model_list))
+
+
+@pytest.mark.parametrize("action", ["edit", "discard", "steer"])
+def test_queue_actions_cross_https_proxy_php_and_durable_gateway(tmp_path, monkeypatch, action):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    # A capacidade é controlada; transporte, sessão, revisão e escrita são reais.
+    monkeypatch.setattr(gateway, "web_steering_available", lambda _conversation: True)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    conversation = gateway.store.web_create(owner)["id"]
+    address = "web:" + conversation
+    gateway.store.web_submit(owner, conversation, uuid4().hex, "Turno em andamento")
+    inbox = gateway.store.next_input(address, 0)["id"]
+    execution = gateway.store.reserve(address, 0, inbox, 30)
+    gateway.store.bind(execution, "epoch", "thread", "turn")
+    gateway.store.operation_result(gateway.store.operation(inbox, execution, "turn/start", None), "accepted")
+    certificate, key = tls_certificate(tmp_path)
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(certificate))))
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(
+        php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)
+    ) as (url, process):
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        path = f"/api/conversations/{conversation}/messages"
+        status, response = request(browser, url, path, {"client_message_id": uuid4().hex, "text": "Mensagem pendente"}, csrf=csrf)
+        assert status == 202
+        queued = response["message"]
+        route = f"{path}/{queued['id']}/queue"
+        payload = {"action": action, "revision": queued["queue_revision"]}
+        assert request(browser, url, route, payload)[0] == 403
+        assert request(browser, url, route, method="GET")[0] == 405
+        assert request(browser, url, route, dict(payload, revision=0), csrf=csrf)[0] == 400
+        status, response = request(browser, url, route, payload, csrf=csrf)
+        assert status == 200
+        observed = request(browser, url, f"{path}/{queued['id']}")[1]["message"]
+        assert observed == response["message"]
+        if action == "steer":
+            assert observed["queue_routing"] is True
+            assert gateway.store.next_web_steer_input(address, 0)["text"] == queued["text"]
+        else:
+            assert observed["queue_removed"] and observed["queue_removal"] == action
+            assert gateway.store.next_input(address, 0) is None
 
 
 def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeypatch):
