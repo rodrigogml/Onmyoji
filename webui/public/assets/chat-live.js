@@ -55,6 +55,7 @@ export function initializeChat(chat) {
     const listRetry = chat.querySelector('[data-chat-live-retry="list"]');
     const historyRetry = chat.querySelector('[data-chat-live-retry="history"]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
+    const modelShortcut = chat.querySelector('[data-chat-model-open]');
     const archiveAction = chat.querySelector('[data-chat-archive]');
     const restoreAction = chat.querySelector('[data-chat-restore]');
     const restoreArchived = chat.querySelector('[data-chat-restore-archived]');
@@ -420,6 +421,7 @@ export function initializeChat(chat) {
         listRetry.hidden = !catalogueFailure;
         listRetry.disabled = loadingList;
         conversationMenu.disabled = !active || Boolean(active.mutating || active.sending || active.recoveringDraft);
+        modelShortcut.disabled = conversationMenu.disabled || isArchived;
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
         activityToggle.setAttribute('aria-checked', String(active?.record.show_activity === true));
@@ -2016,6 +2018,9 @@ export function initializeChat(chat) {
         load: ({ refresh = false } = {}) => request(refresh ? '/api/conversations/options?refresh=1' : '/api/conversations/options'),
         save: updateConversation,
         connectionMessage,
+    });
+    modelShortcut.addEventListener('click', () => {
+        if (!modelShortcut.disabled && active) openModel(active);
     });
     const syncCatalogueMode = bindCatalogueMode(chat, changeCatalogue);
     const attachments = bindChatAttachments(chat, {

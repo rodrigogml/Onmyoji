@@ -36,6 +36,21 @@ PREFERENCES_CHECK = r"""
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile:false});
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor("document.querySelector('[data-chat-title]')?.textContent === 'Primeira' && !document.querySelector('[data-chat-input]').disabled", 'O chat não abriu.');
+    for (const width of [320, 1440]) {
+        await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
+        if (!await evaluate(`(() => {
+            const rect = selector => document.querySelector(selector).getBoundingClientRect();
+            const goal = rect('[data-chat-goal-open]'), model = rect('[data-chat-model-open]');
+            const attach = rect('[data-chat-attach]'), mic = rect('[data-chat-record]'), send = rect('[data-chat-send]');
+            const row = rect('.chat-compose-row');
+            return goal.right <= model.left && model.right <= attach.left && attach.right <= mic.left
+                && mic.right <= send.left && Math.abs(send.right - row.right) < 2
+                && [model, attach, mic, send].every(item => Math.abs(item.top + item.height / 2 - goal.top - goal.height / 2) < 2)
+                && document.documentElement.scrollWidth <= innerWidth
+                && document.querySelector('[data-chat-model-open] svg').innerHTML === document.querySelector('[data-chat-model-settings] svg').innerHTML;
+        })()`)) throw Error('Os atalhos devem caber na linha: meta e modelo à esquerda; anexos, microfone e enviar à direita.');
+    }
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 568, deviceScaleFactor: 1, mobile: false});
     await evaluate(`window.draft = document.querySelector('[data-chat-input]');
         window.single = draft.clientHeight;
         window.typeDraft = value => { draft.value = value; draft.dispatchEvent(new Event('input', {bubbles:true})); };
@@ -137,6 +152,11 @@ PREFERENCES_CHECK = r"""
     await click('[data-chat-model-settings]');
     await waitFor("window.catalogRequests.at(-1) === '1' && document.querySelector('[data-chat-model-save]:enabled')", 'Reabrir o diálogo deve consultar o catálogo novamente.');
     await click('[data-chat-model-cancel]');
+    await evaluate("document.querySelector('[data-chat-model-open]').focus()");
+    await click('[data-chat-model-open]');
+    await waitFor("document.querySelector('[data-chat-model-dialog]').open && document.querySelector('[data-chat-model-save]:enabled')", 'O atalho deve abrir as mesmas preferências de modelo.');
+    await click('[data-chat-model-cancel]');
+    await waitFor("document.activeElement.matches('[data-chat-model-open]')", 'Fechar o diálogo deve devolver o foco ao atalho.');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
     await waitFor("document.querySelector('[data-chat-activity-toggle]').getAttribute('aria-checked') === 'true'", 'O acompanhamento de atividade não foi habilitado.');

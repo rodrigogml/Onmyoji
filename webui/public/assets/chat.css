@@ -1476,6 +1476,11 @@ a.chat-file-card {
     flex-wrap: nowrap;
 }
 
+.chat-compose-tools-end {
+    grid-column: 2;
+    justify-content: flex-end;
+}
+
 .chat-compose-tools .chat-icon-button {
     min-width: 2.35rem;
     min-height: 2.35rem;
