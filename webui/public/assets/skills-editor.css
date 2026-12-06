@@ -129,7 +129,7 @@
 .skills-editor-notice { padding: .6rem .9rem; background: var(--field); }
 .skills-editor-notice[data-kind='error'] { color: var(--danger-text); }
 .skills-editor-notice[data-kind='success'] { color: var(--mint); }
-.skills-editor-notice[data-kind='warning'] { color: var(--gold); }
+.skills-editor-notice[data-kind='warning'] { color: var(--warning); }
 .skills-file-navigation {
     padding: .45rem .9rem;
     border-block-end: 1px solid var(--border);
@@ -194,6 +194,8 @@
 .skills-code-surface .cm-activeLine { background: var(--surface-hover); }
 .skills-code-surface .cm-editor .cm-cursor { border-inline-start-color: var(--text); }
 .skills-code-surface .cm-editor .cm-selectionBackground { background: color-mix(in srgb, var(--info) 30%, var(--surface-hover)); }
+.skills-code-surface .cm-editor.cm-focused .cm-matchingBracket { background: color-mix(in srgb, var(--success) 20%, var(--surface)); }
+.skills-code-surface .cm-editor.cm-focused .cm-nonmatchingBracket { background: color-mix(in srgb, var(--error) 20%, var(--surface)); }
 .skills-code-surface .cm-panels { border-color: var(--border); background: var(--surface); color: var(--text); }
 .skills-code-surface .cm-textfield { background: var(--field); color: var(--text); border-color: var(--border-strong); }
 .skills-code-surface .cm-button { background: var(--field); color: var(--text); border-color: var(--border-strong); }
@@ -211,8 +213,8 @@
 .skills-code-surface .skills-md-line-blockquote { border-inline-start: 2px solid var(--gold); color: var(--muted); }
 .skills-code-surface .skills-md-line-alert { border-inline-start-color: var(--skills-alert-color, var(--info)); background: color-mix(in srgb, var(--skills-alert-color, var(--info)) 9%, var(--background)); }
 .skills-md-line-alert-tip { --skills-alert-color: var(--mint); }
-.skills-md-line-alert-important { --skills-alert-color: #d5baff; }
-.skills-md-line-alert-warning { --skills-alert-color: var(--gold); }
+.skills-md-line-alert-important { --skills-alert-color: var(--important); }
+.skills-md-line-alert-warning { --skills-alert-color: var(--warning); }
 .skills-md-line-alert-caution { --skills-alert-color: var(--danger-text); }
 .skills-md-alert-label { color: var(--skills-alert-color, var(--info)); }
 .skills-code-surface .skills-md-line-fencedcode,

@@ -46,6 +46,7 @@ READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_SKILL_BODY_BYTES = 8 * 1024 * 1024
 MAX_APP_BODY_BYTES = 8 * 1024 * 1024
+MAX_SKIN_BODY_BYTES = 5 * 1024 * 1024
 CLIENT_HEADERS = ("Host", "Content-Type", "Cookie", "Origin", "Referer", "User-Agent", "Accept",
                   "Accept-Language", "If-None-Match", "If-Modified-Since", "Range", "X-CSRF-Token")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -64,7 +65,7 @@ APP_RESPONSE_HEADERS = {"content-type", "content-length", "content-encoding", "c
 PWA_PATHS = {
     "/manifest.webmanifest", "/service-worker.js", "/offline.html",
     "/assets/pwa-icon-180.png", "/assets/pwa-icon-192.png", "/assets/pwa-icon-512.png",
-    "/assets/pwa-icon-maskable-512.png",
+    "/assets/pwa-icon-maskable-512.png", "/assets/pwa-startup.png",
 }
 CODEX_API_PATTERN = re.compile(r"/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
@@ -173,7 +174,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 headers[name] = values[0]
         return headers
 
-    def _request_body_length(self, upload: bool, skills_api: bool = False, app_content: bool = False) -> int | None:
+    def _request_body_length(
+        self, upload: bool, skills_api: bool = False, app_content: bool = False, skin_form: bool = False,
+    ) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or len(lengths) > 1:
             raise ValueError("Enquadramento HTTP inválido.")
@@ -181,6 +184,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             raise ValueError("Tamanho HTTP inválido.")
         length = int(lengths[0]) if lengths else 0
         limit = MAX_APP_BODY_BYTES if app_content else MAX_SKILL_BODY_BYTES if skills_api else MAX_BODY_BYTES
+        if skin_form:
+            limit = MAX_SKIN_BODY_BYTES
         if upload:
             limit = _gateway_file_limit()
         if length > limit:
@@ -226,7 +231,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             headers = self._request_headers()
             params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}
             skills_api = params.get("section") == ["skills"] and len(params.get("api", [])) == 1
-            length = self._request_body_length(upload, skills_api, app_content is not None)
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            skin_form = params.get("section") == ["skin"] and "api" not in params and content_type == "multipart/form-data"
+            length = self._request_body_length(upload, skills_api, app_content is not None, skin_form)
             if app_content:
                 headers = self._app_headers()
         except PanelLaunchError:
@@ -428,11 +435,14 @@ def _start_php(php: Path, host: str, port: int, ready: str, proxy_token: str = "
         environment["ONMYOJI_WEBUI_PROXY_SCHEME"] = "https" if secure_proxy else "http"
     environment["ONMYOJI_WEBUI_READY_TOKEN"] = ready
     php_tmp = ROOT / "tmp/web-ui/php"
-    if php_tmp.resolve() != php_tmp:
-        raise PanelLaunchError("Diretório temporário do PHP inválido.")
-    php_tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
+    upload_tmp = ROOT / "tmp/web-ui/uploads"
+    for directory in (php_tmp, upload_tmp):
+        if directory.resolve() != directory:
+            raise PanelLaunchError("Diretório temporário do PHP inválido.")
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     return subprocess.Popen(
-        [str(php), "-d", "display_errors=0", "-d", f"sys_temp_dir={php_tmp}", "-S", _authority(host, port), "-t",
+        [str(php), "-d", "display_errors=0", "-d", f"sys_temp_dir={php_tmp}", "-d", f"upload_tmp_dir={upload_tmp}",
+         "-d", "post_max_size=8M", "-S", _authority(host, port), "-t",
          str(ROOT / "webui" / "public"), str(ROOT / "webui" / "panel_router.php")],
         cwd=ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

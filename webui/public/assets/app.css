@@ -1,5 +1,4 @@
 :root {
-    color-scheme: dark;
     font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
     font-size: 100%;
     line-height: 1.5;
@@ -9,34 +8,93 @@
     --surface: #121b2a;
     --surface-hover: #1b2638;
     --field: #0d1523;
-    --table-row-odd: var(--surface);
-    --table-row-even: var(--surface-hover);
     --border: #263246;
     --border-strong: #39465d;
     --text: #f1f4fc;
     --muted: #a7b2c9;
-    --gold: #f5cf74;
-    --gold-deep: color-mix(in srgb, var(--gold) 14%, var(--background));
-    --red: #ff6976;
-    --info: #a8caff;
-    --mint: #80d6b5;
+    --primary: #f5cf74;
+    --accent: #ff6976;
     --primary-ink: #17130c;
-    --primary-hover: color-mix(in srgb, var(--gold) 68%, white);
     --primary-weight: 700;
     --button-radius: 0.55rem;
-    --selection-border: color-mix(in srgb, var(--gold) 32%, var(--surface));
-    --selection-background: linear-gradient(100deg, var(--gold-deep), var(--surface));
-    --focus-ring: 2px solid var(--gold);
-    --dialog-backdrop: rgb(0 0 0 / 70%);
-    --danger-text: color-mix(in srgb, var(--red) 70%, var(--text));
-    --danger-subtle: color-mix(in srgb, var(--red) 13%, var(--surface));
-    --danger-border: color-mix(in srgb, var(--red) 65%, var(--surface));
-    --danger-background: color-mix(in srgb, var(--red) 38%, var(--background));
-    --danger-hover: color-mix(in srgb, var(--red) 46%, var(--background));
     --header-height: 4.25rem;
     --sidebar-width: clamp(13.875rem, 17vw, 17.25rem);
     --content-padding: clamp(1.125rem, 2.75vw, 4.75rem);
     --content-icon-size: clamp(2.75rem, 4vw, 3.5rem);
+
+    --dialog-backdrop: rgb(0 0 0 / 70%);
+    --drawer-backdrop: #03060cb3;
+    --drawer-shadow: #03060c;
+    --menu-shadow: #03070eb3;
+    --popover-shadow: #060b15b3;
+    --popover-shadow-soft: rgb(0 0 0 / 35%);
+    --tree-menu-shadow: #0006;
+    --chat-files-backdrop: #050a139e;
+    --chat-files-shadow: #03070ec2;
+}
+
+/* Recompute palette derivatives from the saved theme or the isolated preview. */
+:root,
+.skin-preview {
+    color-scheme: var(--skin-color-scheme, dark);
+    --warning: #f5cf74;
+    --error: #ff6976;
+    --info: #a8caff;
+    --success: #80d6b5;
+    --brand: var(--primary);
+    --gold: var(--primary);
+    --red: var(--error);
+    --mint: var(--success);
+    --table-row-odd: var(--surface);
+    --table-row-even: var(--surface-hover);
+    --gold-deep: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%),
+        color-mix(in srgb, var(--primary) 14%, var(--background)));
+    --primary-hover: color-mix(in srgb, var(--primary) 68%, var(--primary-hover-tint, white));
+    --selection-border: color-mix(in srgb, var(--primary) 32%, var(--surface));
+    --selection-end: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%), var(--surface));
+    --selection-background: linear-gradient(100deg, var(--gold-deep), var(--selection-end));
+    --selection-mark: color-mix(in srgb, var(--accent) var(--skin-color-strength, 0%), var(--primary));
+    --focus-ring: 2px solid var(--primary);
+    --warning-border: color-mix(in srgb, var(--warning) 32%, var(--surface));
+    --warning-subtle: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%),
+        color-mix(in srgb, var(--warning) 14%, var(--background)));
+    --danger-text: color-mix(in srgb, var(--error) 70%, var(--text));
+    --danger-subtle: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%),
+        color-mix(in srgb, var(--error) 13%, var(--surface)));
+    --danger-border: color-mix(in srgb, var(--error) 65%, var(--surface));
+    --danger-background: color-mix(in srgb, var(--surface) var(--skin-color-strength, 0%),
+        color-mix(in srgb, var(--error) 38%, var(--background)));
+    --danger-hover: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%),
+        color-mix(in srgb, var(--error) 46%, var(--background)));
+
+    --workspace-glow: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%), #152139);
+    --workspace-background-image: radial-gradient(ellipse at 75% 0, var(--workspace-glow), transparent 62%);
+    --chat-glow: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%), #17243b);
+    --chat-background-image: radial-gradient(ellipse at 50% 0, var(--chat-glow), transparent 62%);
+    --chat-scroll-thumb: color-mix(in srgb, var(--muted) var(--skin-color-strength, 0%), #5d6e88);
+    --chat-delete-background: color-mix(in srgb, var(--background) var(--skin-color-strength, 0%), #bd252d);
+    --chat-delete-text: color-mix(in srgb, var(--error) var(--skin-color-strength, 0%), white);
+    --chat-archive-background: color-mix(in srgb, var(--background) var(--skin-color-strength, 0%), #f2bf38);
+    --chat-archive-text: color-mix(in srgb, var(--warning) var(--skin-color-strength, 0%), #281e05);
+    --chat-header-background: color-mix(in srgb, var(--header) var(--skin-color-strength, 0%), #101827);
+    --chat-message-own-border: color-mix(in srgb, var(--border-strong) var(--skin-color-strength, 0%), #344464);
+    --chat-message-own-background: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%), #1a263c);
+    --chat-composer-background: color-mix(in srgb, var(--surface) var(--skin-color-strength, 0%), #121b2b);
+    --chat-drop-background: color-mix(in srgb, var(--surface-hover) var(--skin-color-strength, 0%), #191b2aef);
+    --code-background: color-mix(in srgb, var(--field) var(--skin-color-strength, 0%), #0b1220);
+    --code-text: color-mix(in srgb, var(--text) var(--skin-color-strength, 0%), #d4e0ff);
+    --code-command: color-mix(in srgb, var(--primary) var(--skin-color-strength, 0%), #cab5fd);
+    --important: color-mix(in srgb, var(--primary) var(--skin-color-strength, 0%), #d5baff);
+}
+
+@supports (color: light-dark(white, black)) {
+    :root,
+    .skin-preview {
+        --warning: light-dark(#86550c, #f5cf74);
+        --error: light-dark(#ad203e, #ff6976);
+        --info: light-dark(#16488f, #a8caff);
+        --success: light-dark(#12634f, #80d6b5);
+    }
 }
 
 /* Shared by portal, dialogs, Markdown previews and dynamically inserted tables. */
@@ -97,7 +155,7 @@ svg {
     padding: 0.7rem 1rem;
     border-radius: 0.5rem;
     background: var(--gold);
-    color: var(--background);
+    color: color-mix(in srgb, var(--primary-ink) var(--skin-color-strength, 0%), var(--background));
     transform: translateY(-200%);
 }
 
@@ -217,9 +275,9 @@ svg {
 }
 
 .updates-link--available {
-    border-color: var(--selection-border);
-    background: var(--gold-deep);
-    color: var(--gold);
+    border-color: var(--warning-border);
+    background: var(--warning-subtle);
+    color: var(--warning);
 }
 
 .updates-link--error {
@@ -434,6 +492,7 @@ svg {
     background: var(--selection-background);
     color: var(--gold);
     font-weight: 690;
+    box-shadow: inset 2px 0 color-mix(in srgb, var(--selection-mark) var(--skin-color-strength, 0%), transparent);
 }
 
 .pwa-install-menu {
@@ -455,8 +514,15 @@ svg {
 .content {
     min-width: 0;
     padding: clamp(1.625rem, 4vw, 4rem) var(--content-padding) 3rem;
-    background: radial-gradient(ellipse at 75% 0%, #152139 0%, transparent 62%) no-repeat top center / 100% 27rem;
     scroll-margin-top: var(--header-height);
+}
+
+:is(.content, .chat-conversation, .skin-preview) {
+    background-color: var(--background);
+    background-image: var(--skin-background-image, var(--workspace-background-image));
+    background-position: top center;
+    background-size: var(--skin-background-size, 100% 27rem);
+    background-repeat: var(--skin-background-repeat, no-repeat);
 }
 
 .content:focus {
@@ -628,7 +694,7 @@ svg {
 
 .app-shell:has([data-update-indicator][data-update-state="available"]) [data-system-update="available"] {
     display: inline-grid;
-    color: var(--gold);
+    color: var(--warning);
 }
 
 a.kpi-system-status:hover {
@@ -957,7 +1023,7 @@ a.kpi-system-status:hover {
 }
 
 [data-codex-diagnostics-state="ok"] { color: var(--mint); }
-[data-codex-diagnostics-state="warning"] { color: var(--gold); }
+[data-codex-diagnostics-state="warning"] { color: var(--warning); }
 [data-codex-diagnostics-state="error"] { color: var(--red); }
 
 .codex-diagnostics-error {
@@ -1236,7 +1302,7 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
         border-right: 1px solid var(--border);
         border-bottom: 0;
         visibility: hidden;
-        box-shadow: 0 0 2rem #03060c;
+        box-shadow: 0 0 2rem var(--drawer-shadow);
         transform: translateX(-100%);
         transition: transform 0.22s ease, visibility 0s linear 0.22s;
     }
@@ -1250,7 +1316,7 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
         height: 100%;
         padding: 0;
         border: 0;
-        background: #03060cb3;
+        background: var(--drawer-backdrop);
         opacity: 0;
         visibility: hidden;
         transition: opacity 0.22s ease, visibility 0s linear 0.22s;

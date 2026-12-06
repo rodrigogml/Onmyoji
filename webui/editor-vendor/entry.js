@@ -4,7 +4,8 @@ export { bracketMatching, indentOnInput, syntaxTree } from '@codemirror/language
 export { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 export { search, searchKeymap, openSearchPanel } from '@codemirror/search';
 export { lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
-export { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+export { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 export { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 export { json } from '@codemirror/lang-json';
 export { GFM } from '@lezer/markdown';
+export { tags } from '@lezer/highlight';

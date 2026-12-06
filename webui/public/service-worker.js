@@ -1,11 +1,15 @@
 const offlineCachePrefix = 'onmyoji-pwa-offline-';
-const offlineCache = `${offlineCachePrefix}v2`;
+const offlineCache = `${offlineCachePrefix}v3-${offlineRevision}`;
 const offlinePage = '/offline.html';
 
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
+        const response = await fetch(offlinePage, { cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        if (!response.ok || response.headers.get('X-Onmyoji-Offline-Revision') !== offlineRevision) {
+            throw new Error('A página offline mudou durante a atualização.');
+        }
         const cache = await caches.open(offlineCache);
-        await cache.add(new Request(offlinePage, { cache: 'no-store', credentials: 'omit', redirect: 'error' }));
+        await cache.put(offlinePage, response);
         await self.skipWaiting();
     })());
 });

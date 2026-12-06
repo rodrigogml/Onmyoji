@@ -4,27 +4,32 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/instance.php';
+require_once __DIR__ . '/skin.php';
 
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $instanceName = readInstance($root)['name'];
+$skin = skinLoad($root);
 ?>
 <!doctype html>
 <html lang="pt-BR">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $escape($instanceName) ?></title>
+    <title><?= $escape($skin['displayName'] ?? $instanceName) ?></title>
     <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="/assets/app.css">
     <link rel="stylesheet" href="/assets/portal-notifications.css">
+    <?php if ($skin['custom']) : ?>
+        <link rel="stylesheet" href="<?= $escape(skinAssetUrl($skin, 'skin-css')) ?>">
+    <?php endif; ?>
     <script type="module" src="/assets/portal-notifications.js"></script>
 </head>
 <body>
 <main id="main-content" class="admin-login" tabindex="-1">
     <section class="panel admin-login-panel" aria-labelledby="admin-login-title">
         <div class="brand">
-            <img src="/?asset=logo" alt="" width="48" height="48">
-            <span>Onmyōji</span>
+            <img src="<?= $escape(skinAssetUrl($skin, 'logo')) ?>" alt="" width="48" height="48">
+            <span><?= $escape($skin['displayName'] ?? 'Onmyōji') ?></span>
         </div>
         <h1 id="admin-login-title">Acesso administrativo</h1>
         <?php if ($unavailable) : ?>

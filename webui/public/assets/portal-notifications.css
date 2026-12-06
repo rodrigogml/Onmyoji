@@ -45,7 +45,7 @@ dialog [data-portal-notifications],
 }
 
 [data-portal-notification="error"] { --notification-color: var(--red); }
-[data-portal-notification="warning"] { --notification-color: var(--gold); }
+[data-portal-notification="warning"] { --notification-color: var(--warning); }
 [data-portal-notification="success"] { --notification-color: var(--mint); }
 
 .portal-notification strong, .portal-notification-fallback strong { color: var(--notification-color); }

@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 import shutil
 import ssl
-from struct import unpack
+from struct import pack, unpack
+import subprocess
 import urllib.request
+import zlib
 
 import pytest
 
@@ -20,6 +22,24 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "/manifest.webmanifest"
 WORKER = "/service-worker.js"
 SHIKIGAMI = "Shikigami & Companhia"
+SKIN_NAME = "Marca & Companhia"
+SKIN = f"""schema_version = 1
+
+[brand]
+display_name = {json.dumps(SKIN_NAME)}
+logo = "logos/logo.png"
+
+[palette]
+background = "#101920"
+primary = "#85D7FF"
+
+[pwa]
+theme_color = "#253647"
+background_color = "#203040"
+icon_background = "#345678"
+icon = "logos/icon.png"
+splash = "logos/splash.png"
+"""
 ICONS = {
     "/assets/pwa-icon-180.png": 180,
     "/assets/pwa-icon-192.png?v=3": 192,
@@ -40,6 +60,24 @@ def pwa_panel(tmp_path):
         encoding="utf-8",
     )
     return php
+
+
+def skin_assets(root, php):
+    check = subprocess.run([php, "-r", "exit(function_exists('imagecreatefrompng') ? 0 : 1);"], check=False)
+    if check.returncode:
+        pytest.skip("GD não disponível no PHP CLI.")
+
+    def chunk(name, body):
+        return pack(">I", len(body)) + name + body + pack(">I", zlib.crc32(name + body))
+
+    logos = root / "configs/web-ui/logos"
+    logos.mkdir()
+    for name, color in {"logo": (205, 49, 35), "icon": (37, 151, 53), "splash": (46, 110, 191)}.items():
+        rows = (b"\x00" + bytes(color) * 16) * 16
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0))
+        png += chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        (logos / f"{name}.png").write_bytes(png)
+    return logos.parent / "appearance.toml"
 
 
 @pytest.mark.parametrize("https", [False, True], ids=["loopback", "https"])
@@ -103,6 +141,56 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
             assert 'data-pwa-install' in document
 
 
+def test_skin_revises_public_pwa_resources_without_changing_installation(pwa_panel, tmp_path, monkeypatch):
+    appearance = skin_assets(tmp_path, pwa_panel)
+    certificate, key = tls_certificate(tmp_path)
+    context = start._tls_context(certificate, key)
+    client = ssl.create_default_context(cafile=str(certificate))
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=client))
+    with panel(pwa_panel, tmp_path, monkeypatch, tls_context=context) as (url, _):
+        original = json.loads(open_panel(browser, url, MANIFEST)[2])
+        _, default_headers, _ = open_panel(browser, url, "/offline.html")
+
+        appearance.write_text(SKIN, encoding="utf-8")
+        status, headers, body = open_panel(browser, url, MANIFEST)
+        assert status == 200 and headers.get("Set-Cookie") is None
+        manifest = json.loads(body)
+        assert manifest["name"] == manifest["short_name"] == SKIN_NAME
+        assert manifest["theme_color"] == "#253647"
+        assert manifest["background_color"] == "#203040"
+        assert all(manifest[field] == original[field] for field in ("id", "start_url", "scope", "display"))
+        assert {icon["purpose"] for icon in manifest["icons"]} == {"any", "maskable"}
+        for icon in manifest["icons"]:
+            size = int(icon["sizes"].split("x")[0])
+            assert "?v=skin-1-" in icon["src"]
+            with browser.open(url + icon["src"], timeout=5) as response:
+                assert response.headers.get_content_type() == "image/png"
+                assert unpack(">II", response.read(24)[16:24]) == (size, size)
+
+        status, _, login = open_panel(browser, url)
+        assert status == 401
+        assert 'name="theme-color" content="#253647"' in login
+        assert '/assets/pwa-icon-192.png?v=skin-1-' in login
+        assert '/assets/pwa-icon-180.png?v=skin-1-' in login
+        assert 'rel="apple-touch-startup-image"' in login
+        with browser.open(url + "/assets/pwa-startup.png?device=0&orientation=portrait", timeout=5) as response:
+            assert response.headers.get_content_type() == "image/png"
+            assert unpack(">II", response.read(24)[16:24]) == (750, 1334)
+        assert open_panel(browser, url, "/assets/pwa-startup.png?device[]=0&orientation=portrait")[0] == 404
+
+        status, headers, offline = open_panel(browser, url, "/offline.html")
+        assert status == 200 and headers.get("Set-Cookie") is None
+        revision = headers["X-Onmyoji-Offline-Revision"]
+        assert revision != default_headers["X-Onmyoji-Offline-Revision"]
+        assert f"<title>{escape(SKIN_NAME)}</title>" in offline
+        assert 'src="data:image/png;base64,' in offline
+        assert "background: #101920;" in offline
+        assert revision in open_panel(browser, url, WORKER)[2]
+
+        appearance.unlink()
+        assert json.loads(open_panel(browser, url, MANIFEST)[2]) == original
+
+
 PWA_CHECK = r"""
     await command('Page.enable');
     await command('Network.enable');
@@ -163,6 +251,37 @@ PWA_CHECK = r"""
     })()`);
     if (JSON.stringify(cached) !== '["/offline.html"]') throw Error('Cache inesperado: ' + JSON.stringify(cached));
 
+    let expectedOfflineName = shikigami;
+    if (__SKIN_FILE__) {
+        const fs = await import('node:fs/promises');
+        await fs.writeFile(__SKIN_FILE__, __SKIN_TOML__, 'utf8');
+        expectedOfflineName = __SKIN_NAME__;
+        await command('Page.navigate', {url: base + '/'});
+        await waitFor(`(async () => {
+            const keys = await caches.keys();
+            const page = await caches.match('/offline.html');
+            return keys.length === 1 && (await page?.text())?.includes('background: #101920;');
+        })()`, 'O worker manteve a revisão antiga da página offline.');
+        await evaluate(`(async () => {
+            const readImage = async (path) => {
+                const bitmap = await createImageBitmap(await fetch(path).then(response => response.blob()));
+                const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+                context.drawImage(bitmap, 0, 0);
+                return [
+                    context.getImageData(0, 0, 1, 1).data.join(),
+                    context.getImageData(bitmap.width >> 1, bitmap.height >> 1, 1, 1).data.join(),
+                ];
+            };
+            const {icons} = await fetch('/manifest.webmanifest').then(response => response.json());
+            const any = await readImage(icons.find(icon => icon.purpose === 'any').src);
+            const mask = await readImage(icons.find(icon => icon.purpose === 'maskable').src);
+            const startup = await readImage('/assets/pwa-startup.png?device=0&orientation=portrait');
+            if (any.join('|') !== '0,0,0,0|37,151,53,255') throw Error('Ícone comum não respeitou arte e transparência.');
+            if (mask.join('|') !== '52,86,120,255|37,151,53,255') throw Error('Ícone adaptável não respeitou arte e fundo.');
+            if (startup.join('|') !== '32,48,64,255|46,110,191,255') throw Error('Abertura não usou arte e fundo próprios.');
+        })()`);
+    }
+
     const offlineUrl = base + '/?section=visao-geral';
     let offlineResponse;
     socket.addEventListener('message', ({data}) => {
@@ -177,7 +296,7 @@ PWA_CHECK = r"""
                   'O servidor PHP de teste continuou acessível.');
     await command('Page.navigate', {url: offlineUrl});
     await waitFor(`document.querySelector('h1')?.textContent.trim() === 'Painel indisponível'
-        && document.title === ${JSON.stringify(shikigami)}`,
+        && document.title === ${JSON.stringify(expectedOfflineName)}`,
                   'A abertura sem conexão não apresentou a página de indisponibilidade.');
     if (offlineResponse?.status !== 503 || !offlineResponse.fromServiceWorker) {
         throw Error('A página de indisponibilidade não recebeu HTTP 503 do service worker.');
@@ -190,9 +309,17 @@ PWA_CHECK = r"""
 """
 
 
-def test_pwa_is_installable_and_only_caches_the_offline_page(pwa_panel, tmp_path, monkeypatch):
+@pytest.mark.parametrize("customize", [False, True], ids=["default", "skin-updated"])
+def test_pwa_is_installable_and_only_caches_the_offline_page(pwa_panel, tmp_path, monkeypatch, customize):
+    appearance = str(skin_assets(tmp_path, pwa_panel)) if customize else None
     browser, cookies = new_browser()
     with panel(pwa_panel, tmp_path, monkeypatch) as (url, server):
         sign_in(browser, url, server=server)
-        script = PWA_CHECK.replace("__PHP_SERVER_PID__", str(server.pid)).replace("__SHIKIGAMI_NAME__", json.dumps(SHIKIGAMI))
+        substitutions = {
+            "__PHP_SERVER_PID__": str(server.pid), "__SHIKIGAMI_NAME__": json.dumps(SHIKIGAMI),
+            "__SKIN_FILE__": json.dumps(appearance), "__SKIN_TOML__": json.dumps(SKIN), "__SKIN_NAME__": json.dumps(SKIN_NAME),
+        }
+        script = PWA_CHECK
+        for marker, value in substitutions.items():
+            script = script.replace(marker, value)
         run_browser_check(tmp_path, url, cookies, script)

@@ -132,7 +132,7 @@
 }
 
 .cloudflare-tunnel-health[data-tunnel-health="degraded"] {
-    color: var(--gold);
+    color: var(--warning);
 }
 
 .cloudflare-tunnel-health[data-tunnel-health="error"] {
@@ -294,7 +294,7 @@
 }
 
 .cloudflare-diagnostic-state[data-check-state="warning"] {
-    color: var(--gold);
+    color: var(--warning);
 }
 
 .cloudflare-diagnostic-state:is([data-check-state="failed"], [data-check-state="error"]) {

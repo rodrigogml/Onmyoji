@@ -36,7 +36,7 @@
     border-radius: .55rem;
     color: var(--text);
     background: var(--surface);
-    box-shadow: var(--panel-shadow, 0 .45rem 1.4rem #0006);
+    box-shadow: var(--panel-shadow, 0 .45rem 1.4rem var(--tree-menu-shadow));
 }
 
 .skills-tree-menu:not([hidden]) {

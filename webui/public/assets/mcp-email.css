@@ -133,7 +133,7 @@
 }
 
 [data-signature-warning] {
-    color: var(--gold);
+    color: var(--warning);
 }
 
 .mcp-email-signature-details > summary {

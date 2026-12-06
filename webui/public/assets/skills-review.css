@@ -132,8 +132,8 @@
 }
 
 .skills-review-warning {
-    color: var(--gold);
-    background: var(--gold-deep);
+    color: var(--warning);
+    background: var(--warning-subtle);
 }
 
 .skills-review-main {

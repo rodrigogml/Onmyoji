@@ -36,7 +36,7 @@ $pwaType = match ($path) {
     '/service-worker.js' => 'text/javascript; charset=UTF-8',
     '/offline.html' => 'text/html; charset=UTF-8',
     '/assets/pwa-icon-180.png', '/assets/pwa-icon-192.png',
-    '/assets/pwa-icon-512.png', '/assets/pwa-icon-maskable-512.png' => 'image/png',
+    '/assets/pwa-icon-512.png', '/assets/pwa-icon-maskable-512.png', '/assets/pwa-startup.png' => 'image/png',
     default => null,
 };
 if ($pwaType !== null) {
@@ -46,34 +46,69 @@ if ($pwaType !== null) {
         http_response_code(405);
         return true;
     }
+    $startup = $path === '/assets/pwa-startup.png';
     $file = $path === '/offline.html'
         ? __DIR__ . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'offline-view.php'
         : __DIR__ . DIRECTORY_SEPARATOR . 'public' . str_replace('/', DIRECTORY_SEPARATOR, $path);
-    if (realpath($file) !== $file || !is_file($file)) {
+    if (!$startup && (realpath($file) !== $file || !is_file($file))) {
         http_response_code(404);
         return true;
+    }
+    require_once __DIR__ . '/src/skin.php';
+    require_once __DIR__ . '/src/skin-pwa.php';
+    $root = dirname(__DIR__);
+    $skin = skinLoad($root);
+    if ($startup) {
+        $size = skinPwaStartupDimensions($_GET['device'] ?? null, $_GET['orientation'] ?? null);
+        if ($size === null || !skinPwaGdAvailable()
+            || ($method === 'GET' && ($png = skinPwaRenderStartup($skin, ...$size)) === null)) {
+            http_response_code(404);
+            return true;
+        }
     }
     header('Content-Type: ' . $pwaType);
     header('Cache-Control: no-cache');
     header('X-Content-Type-Options: nosniff');
-    if ($path === '/offline.html') {
-        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
-    }
-    if ($path === '/manifest.webmanifest' || $path === '/offline.html') {
+    if ($startup) {
         if ($method === 'GET') {
-            require_once __DIR__ . '/src/instance.php';
-            $instanceName = readInstance(dirname(__DIR__))['name'];
+            header('Content-Length: ' . strlen($png));
+            echo $png;
+        }
+        return true;
+    }
+    if (in_array($path, ['/manifest.webmanifest', '/offline.html', '/service-worker.js'], true)) {
+        require_once __DIR__ . '/src/instance.php';
+        $instanceName = readInstance($root)['name'];
+        if ($path === '/offline.html' || $path === '/service-worker.js') {
+            $offlineRevision = skinPwaOfflineRevision($skin, $instanceName);
+        }
+        if ($path === '/offline.html') {
+            header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+            header('X-Onmyoji-Offline-Revision: ' . $offlineRevision);
+        }
+        if ($method === 'GET') {
             if ($path === '/manifest.webmanifest') {
                 $manifest = json_decode(file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
-                $manifest['name'] = $manifest['short_name'] = $instanceName;
-                echo json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+                echo json_encode(skinPwaManifest($manifest, $skin, $instanceName),
+                    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            } elseif ($path === '/service-worker.js') {
+                echo 'const offlineRevision = "' . $offlineRevision . '";' . "\n";
+                readfile($file);
             } else {
                 require $file;
             }
         }
         return true;
     }
-    header('Content-Length: ' . filesize($file));
+    $png = $method === 'GET' ? skinPwaRenderIcon($skin, basename($path)) : null;
+    if ($png !== null) {
+        header('Content-Length: ' . strlen($png));
+        echo $png;
+        return true;
+    }
+    if ($method === 'GET' || !skinPwaCustomIcon($skin, basename($path))) {
+        header('Content-Length: ' . filesize($file));
+    }
     if ($method === 'GET') {
         readfile($file);
     }

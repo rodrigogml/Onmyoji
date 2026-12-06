@@ -1,9 +1,9 @@
 import {
     Compartment, Decoration, EditorState, EditorView, StateField, WidgetType,
-    bracketMatching, defaultHighlightStyle, defaultKeymap, drawSelection, GFM,
+    bracketMatching, defaultKeymap, drawSelection, GFM, HighlightStyle,
     highlightActiveLine, highlightActiveLineGutter, history, historyKeymap, indentOnInput,
     json, keymap, lineNumbers, markdown, markdownLanguage, openSearchPanel,
-    search, searchKeymap, syntaxHighlighting, syntaxTree,
+    search, searchKeymap, syntaxHighlighting, syntaxTree, tags,
 } from './skills-code-editor.js';
 import { Marked } from './marked.js';
 import { normalizeLink } from './skills-editor-dom.js';
@@ -17,6 +17,20 @@ const visualStyles = new Map([
     ['InlineCode', 'code'], ['Link', 'link'], ['Autolink', 'link'], ['Image', 'image'],
 ]);
 const markers = new Set(['EmphasisMark', 'StrikethroughMark', 'CodeMark', 'HeaderMark', 'QuoteMark', 'LinkMark']);
+const sourceHighlighting = syntaxHighlighting(HighlightStyle.define([
+    { tag: [tags.meta, tags.comment], color: 'var(--muted)' },
+    { tag: tags.link, textDecoration: 'underline' },
+    { tag: tags.heading, textDecoration: 'underline', fontWeight: 'bold' },
+    { tag: tags.emphasis, fontStyle: 'italic' },
+    { tag: tags.strong, fontWeight: 'bold' },
+    { tag: tags.strikethrough, textDecoration: 'line-through' },
+    { tag: [tags.keyword, tags.definition(tags.variableName), tags.propertyName], color: 'var(--primary)' },
+    { tag: [tags.atom, tags.bool, tags.url, tags.contentSeparator, tags.labelName], color: 'var(--info)' },
+    { tag: [tags.literal, tags.inserted, tags.string], color: 'var(--success)' },
+    { tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: 'var(--warning)' },
+    { tag: [tags.typeName, tags.namespace, tags.className, tags.local(tags.variableName), tags.special(tags.variableName), tags.macroName], color: 'var(--info)' },
+    { tag: [tags.invalid, tags.deleted], color: 'var(--error)' },
+]));
 
 class TablePreview extends WidgetType {
     constructor(source) {
@@ -229,7 +243,7 @@ function modeFor(mode, file) {
         });
         return [EditorView.editorAttributes.of({ class: 'skills-md-editor' }), file.visualMarkdown];
     }
-    return [lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), syntaxHighlighting(defaultHighlightStyle)];
+    return [lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), sourceHighlighting];
 }
 
 function languageFor(file) {

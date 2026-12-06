@@ -1,39 +1,16 @@
-# Aparência da Web UI por Shikigami
+# Skin da Web UI por Shikigami
 
-Cada instância do Shikigami poderá definir a paleta e a marca usadas em toda a Web UI. A identidade do Onmyōji será o padrão de instalações novas e existentes sem personalização. A resolução do tema usa a raiz da instância já adotada pela aplicação e funciona sem daemon ativo.
+A instância pode aplicar sua marca ao portal e ao aplicativo instalado. A paleta e os recursos do Onmyōji são a base comum. A resolução fica no PHP do painel e funciona sem o daemon.
 
-## Configurações › Aparência
+## Configurações › Skin
 
-| Área | Controles |
-| --- | --- |
-| Identidade visual | Imagem atual, **Trocar logotipo**, **Usar logotipo padrão** e nome de exibição opcional. Mostrar o mesmo logotipo no cabeçalho e como ícone da aba. O nome de exibição é visual. A identidade operacional continua vindo do cadastro da instância. |
-| Paleta | Uma amostra, um seletor e um campo hexadecimal por cor. Agrupar fundos, textos e destaques. Indicar campos que herdam o padrão e oferecer restauração por campo. |
-| Prévia | Amostra do cabeçalho, navegação selecionada, painel, campo, botão e mensagens. **Pré-visualizar** aplica o rascunho à amostra na sessão atual. As páginas da instância usam o tema salvo. Mostrar erros de contraste junto às cores que formam o par. |
-| Ações | **Salvar**, **Cancelar** e **Restaurar padrão do Onmyōji**. Cancelar descarta a prévia. Restaurar prepara os valores padrão para revisão e só persiste após Salvar. |
+A tela oferece nome de exibição, logotipo, cores de fundo, painéis, campos, bordas, textos, ações e estados. O fundo aceita o padrão do Onmyōji, fundo liso, grade, linhas diagonais ou imagem. A seção do aplicativo instalado inclui cores, ícone e uma arte de abertura para iOS. O nome de exibição é usado no portal e no PWA. A identidade operacional vem do cadastro da instância.
 
-Adicionar **Aparência** ao grupo **Instância**. Usar duas colunas em telas amplas, com os controles à esquerda e a prévia à direita. Em celular e tablet estreito, empilhar controles, prévia e ações na ordem de leitura. Usar os componentes e pontos de quebra da Web UI, com rótulos visíveis, navegação por teclado e logotipo em caixa proporcional. [Layout atual](../../webui/public/assets/app.css)
+**Pré-visualizar** aplica os valores à amostra do formulário. **Cancelar** descarta a amostra e os arquivos enviados para ela. **Restaurar padrão** prepara a amostra original. **Salvar** publica a configuração. Um formulário aberto antes de outra gravação precisa ser reaberto.
 
-## Paleta por função
+## Arquivo local e herança
 
-Os campos do arquivo representam papéis visuais. Componentes usam propriedades CSS com esses mesmos papéis para que botões, foco e seleção acompanhem a paleta da instância.
-
-| Token configurável | Papel visual | Padrão inicial |
-| --- | --- | --- |
-| `background` | Fundo da área de trabalho | `#0B101C` |
-| `chrome` | Base visual do cabeçalho e da navegação | `#0A0E17` |
-| `surface` | Fundo de painéis e base dos controles | `#121B2A` |
-| `text` | Texto principal | `#F1F4FC` |
-| `text_muted` | Rótulos e informações secundárias | `#A7B2C9` |
-| `primary` | Botões principais, seleção e foco | `#F5CF74` |
-| `accent` | Marcador secundário de navegação | `#FF6976` |
-
-O PHP resolve as cores usadas nos estados de interação, incluindo texto sobre a cor primária, hover, fundo de seleção, campos e foco. A definição padrão inclui os valores exatos das variações atuais para preservar a identidade visual do Onmyōji. Substituir literais dourados, vermelhos e azuis que ainda estão nos componentes por tokens de ação, seleção, foco e fundos. Manter papéis de sucesso e erro com cores e indicadores próprios, validando-os contra os fundos efetivos. O esquema nativo dos controles acompanha a luminosidade do tema aplicado.
-
-Validar na prévia e na gravação os pares efetivamente usados, inclusive texto secundário, botão, foco e seleção. Aplicar WCAG 2.2 AA, com pelo menos 4,5:1 para texto comum, 3:1 para texto grande e 3:1 para indicadores visuais essenciais de controles e estados. Usar texto, ícone ou contorno para comunicar estados junto à cor. Exibir o par que precisa de ajuste e manter o último tema salvo quando o candidato ficar abaixo dos limiares. [Contraste de texto](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Contraste de controles](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
-
-## Arquivo da instância
-
-O arquivo proposto é `configs/webui/appearance.toml`, em UTF-8 sem BOM.
+O PHP lê `configs/web-ui/appearance.toml` em UTF-8 sem BOM. O arquivo usa tabelas simples com valores em uma linha. Uma instância pode sobrescrever somente os valores que deseja.
 
 ```toml
 schema_version = 1
@@ -45,25 +22,30 @@ logo = "logos/meu-shikigami.png"
 [palette]
 primary = "#7DD3FC"
 accent = "#C084FC"
+
+[background]
+pattern = "grid"
+
+[pwa]
+theme_color = "#121B2A"
+background_color = "#0B101C"
 ```
 
-- O arquivo aceita uma paleta parcial. Cada token omitido herda o padrão do Onmyōji. Salvar uma restauração remove as sobrescritas correspondentes para que voltem a acompanhar o padrão. Após combinar os valores, validar a paleta completa e os estados derivados. Aceitar somente as chaves da versão declarada e cores no formato `#RRGGBB`.
-- Em `[brand]`, a omissão do nome mantém a apresentação atual. A omissão do logotipo usa `etc/ID Visual/logo_small.png`. O caminho configurado é relativo a `configs/webui/` e aponta para um PNG dentro de `logos/`. Uma imagem ausente ou inválida usa o logotipo padrão e gera um aviso em **Aparência**.
-- Alterações feitas pela tela e pelo arquivo alimentam o mesmo leitor e as mesmas validações. Uma edição válida fica visível na próxima requisição. Se a paleta for inválida ou a versão do arquivo for desconhecida, iniciar com a paleta padrão, sinalizar o motivo em **Aparência** e preservar o arquivo para correção.
-- Configuração e imagens pertencem à instância e ficam fora do Git da base e do diretório público. Ao implementar, ajustar as regras de exclusão do template Shikigami e documentar a regra equivalente para instâncias já criadas.
+As imagens referenciadas diretamente pelo arquivo devem ser PNGs locais dentro de `configs/web-ui/logos/`. O painel recodifica os uploads com GD, aceita PNG, JPEG e WebP e limita cada entrada a 1 MiB e 2.048 pixels por lado. As configurações e imagens locais ficam fora do Git do Onmyōji. Um valor inválido restaura a paleta padrão na leitura e gera um aviso em **Skin**. Para imagem ausente ou inválida, o recurso correspondente usa o padrão.
 
-## Aplicação e gravação em PHP
+O PHP gera uma folha da mesma origem com as propriedades da paleta e a carrega depois das folhas do portal. Textos e estados são validados contra os fundos efetivos da paleta ao salvar. As cores de estado têm valores próprios e podem ser personalizadas. A CSS recalcula os derivados na página e na amostra. A amostra recebe o tema candidato por uma folha restrita ao seu contêiner.
 
-1. **Resolver o tema.** Carregar a revisão válida da aparência da raiz local. Gerar uma folha CSS da mesma origem com propriedades de nome fixo e somente valores validados. Carregá-la após o CSS de base. Atualizar a versão das URLs de estilo e logotipo após salvar e usar a cor resolvida na barra do navegador. Manter a política CSP atual.
-2. **Receber o logotipo.** Aceitar PNG, JPEG e WebP na tela, com limite inicial de 2 MiB e 2.048 pixels por lado. Conferir tipo e dimensões pelo conteúdo e recodificar a imagem em PNG. Configurar `upload_tmp_dir` sob `tmp/web-ui/uploads/` antes de iniciar o PHP, tanto no lançador quanto na instrução de execução manual com upload. Servir o resultado por uma rota fixa da aplicação. Resolver caminhos dentro de `logos/` e recusar caminho absoluto, fuga por link simbólico, URL externa e formatos ativos como SVG.
-3. **Pré-visualizar.** Vincular o tema candidato à sessão que enviou o formulário e aplicar suas propriedades somente à amostra. Guardar qualquer arquivo transitório em `tmp/`. Descartar a prévia ao cancelar, salvar ou expirar a sessão.
-4. **Publicar.** Usar POST e a proteção CSRF existente. Comparar a revisão apresentada pelo formulário com a atual antes de escrever. Publicar primeiro a imagem validada com nome imutável e depois substituir o TOML, que aponta para ela. Preparar a publicação em `tmp/` e verificar que a substituição pode ser atômica e preservar permissões. Uma falha antes da troca do TOML mantém a referência anterior. Detectar edição concorrente e pedir nova leitura antes de sobrescrever.
+A publicação usa a sessão administrativa e CSRF. Os uploads da prévia ficam sob `tmp/web-ui/`. A gravação serializada publica primeiro as imagens por hash de conteúdo e depois substitui o TOML. O lançador direciona o upload temporário para `tmp/web-ui/uploads/`, com limite de 5 MiB para o formulário completo.
 
-## Entrega e aceite
+## Aplicativo instalado
 
-| Etapa | Evidência de aceite |
-| --- | --- |
-| Tokenização | Uma instalação sem `appearance.toml` conserva o logotipo e a paleta atuais. Botões, foco, navegação e estados consomem tokens sem alterar o layout. |
-| Arquivo e marca | Duas instâncias carregam cores e logotipos distintos. Alteração manual válida é reconhecida na próxima requisição. Arquivo ausente, tema parcial, sintaxe inválida e logo ausente têm os fallbacks documentados. |
-| Tela | Prévia, cancelamento, restauração e gravação se comportam conforme o fluxo. Cores e logotipo persistem após reiniciar o PHP. Um formulário antigo não substitui uma edição mais recente. |
-| Validação | Testar 320 px, tablet e 4K, teclado e contraste de estados. Exercitar dois temas com brilho diferente, arquivo de imagem inválido ou grande demais, caminho fora da instância, rejeição de POST sem CSRF e falha de gravação em Windows e Linux. |
+O manifesto conserva o endereço e o identificador da instalação. A Skin fornece as cores e as variantes de ícone, incluindo a versão adaptável. O ícone herda o logotipo. No Android, o sistema compõe a abertura com os dados do manifesto. Para iOS, o PHP compõe os PNGs para as dimensões publicadas no HTML. O service worker mantém apenas a página offline pública em cache, com uma revisão que acompanha a Skin.
+
+## Registro de validação
+
+- Verificação de prévia, salvamento, restauração, gravação concorrente, autenticação e regras de upload na Web UI.
+- Testes de manifesto, variantes PNG, acesso HTTPS e atualização do service worker no Chromium.
+- Verificação visual no Chromium da amostra clara e do tema padrão, do isolamento da prévia, das larguras de 320 e 1.440 px e da sintaxe no editor de Skills.
+- Prova com o retrato do Akuma e uma paleta preto, grafite e vermelho em uma configuração local de teste. O logotipo gerou as variantes do aplicativo sem exigir arte separada.
+
+A apresentação da abertura no iOS ainda precisa ser conferida em aparelho. O HTML e os PNGs gerados fazem parte dos testes locais. O assistente inicial usa a apresentação da distribuição durante o bootstrap.

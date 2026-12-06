@@ -105,12 +105,12 @@
 }
 
 .keepass-warning {
-    color: var(--gold);
+    color: var(--warning);
 }
 
 .keepass-fields > .keepass-warning {
     padding: 0.75rem 0.9rem;
-    border-inline-start: 2px solid var(--gold);
+    border-inline-start: 2px solid var(--warning);
     background: var(--field);
     font-size: 0.9rem;
 }

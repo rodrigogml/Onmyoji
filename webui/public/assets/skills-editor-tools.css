@@ -85,7 +85,7 @@
     border-radius: .55rem;
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 .45rem 1.5rem rgb(0 0 0 / 35%);
+    box-shadow: 0 .45rem 1.5rem var(--popover-shadow-soft);
 }
 
 .skills-block-style-popover .skills-block-style-option {

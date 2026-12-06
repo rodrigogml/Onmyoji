@@ -774,9 +774,19 @@ SKILLS_SAVE_DIFF_CHECK = r"""
     await evaluate(keepFirst + '.click()');
     await waitFor(keepFirst + ".getAttribute('aria-pressed') === 'true' && " + modal + ".querySelector('[data-hunk=\"1\"] [data-choice=accepted]').getAttribute('aria-pressed') === 'true'",
         'Escolher a versão gravada em um bloco alterou outro bloco.');
+    await evaluate(`(async () => {
+        const {EditorView} = await import('/assets/skills-code-editor.js');
+        window.readSkillDocument = () => {
+            const editor = document.querySelector('.cm-editor');
+            return editor && EditorView.findFromDOM(editor)?.state.doc.toString();
+        };
+    })()`);
     await press('Confirmar e salvar');
-    await waitFor('!(' + modal + ') && !document.querySelector("[data-skills-document][data-dirty]") && ' + editor + '.textContent.includes("Relatório v12")',
-        'O editor não exibiu o resultado da gravação parcial.');
+    await waitFor(`(() => {
+        if (${modal} || document.querySelector('[data-skills-document][data-dirty]')) return false;
+        const content = window.readSkillDocument();
+        return content?.includes('Relatório v12') && !content.includes('Remover esta linha.');
+    })()`, 'O editor não incorporou o resultado da gravação parcial.');
 """
 
 

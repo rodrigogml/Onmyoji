@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/skin.php';
+
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$skin = skinLoad($root);
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -12,6 +15,9 @@ $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOT
     <title><?= $escape($title) ?></title>
     <link rel="stylesheet" href="/assets/app.css">
     <link rel="stylesheet" href="/assets/miniapps-catalog.css">
+    <?php if ($skin['custom']) : ?>
+        <link rel="stylesheet" href="<?= $escape(skinAssetUrl($skin, 'skin-css')) ?>">
+    <?php endif; ?>
 </head>
 <body class="miniapps-launch">
 <main class="miniapps-launch-main">

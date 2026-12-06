@@ -57,6 +57,7 @@ $icon = static function (string $name): string {
         'signature' => '<path d="M3 17c4.5-3 8.5-8.2 7-11-1.8-3.3-5.7 2-4.8 7.3.8 4.3 4.8 4 7-.7 1.5 4.4 4.2 2.9 6.8.8M4 21h16"/>',
         'image' => '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9" r="1.35"/><path d="m4 17 4.8-4.8 3.2 3.2 4.1-4.1 4.4 4.4"/>',
         'test' => '<path d="M9 3h6m-5 0v7l-4.7 7.4A2.3 2.3 0 0 0 7.2 21h9.6a2.3 2.3 0 0 0 1.9-3.6L14 10V3M8 14h8m-5 4h.1"/>',
+        'palette' => '<path d="M12 3a9 9 0 0 0 0 18h1.2a2 2 0 0 0 1.6-3.2 2 2 0 0 1 1.6-3.3H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r=".7"/><circle cx="10" cy="7.5" r=".7"/><circle cx="14.5" cy="7.5" r=".7"/><circle cx="17" cy="10.5" r=".7"/>',
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',
         'settings' => '<path d="M10.2 1.75h3.6l.55 2.1 1.75.72 1.88-1.1 2.55 2.55-1.1 1.88.72 1.75 2.1.55v3.6l-2.1.55-.72 1.75 1.1 1.88-2.55 2.55-1.88-1.1-1.75.72-.55 2.1h-3.6l-.55-2.1-1.75-.72-1.88 1.1-2.55-2.55 1.1-1.88-.72-1.75-2.1-.55v-3.6l2.1-.55.72-1.75-1.1-1.88 2.55-2.55 1.88 1.1 1.75-.72z"/><circle cx="12" cy="12" r="3"/>',
@@ -135,12 +136,12 @@ if ($portalResponse !== null) {
     }
     if ($portalResponse['navigation'] ?? false) {
         $portalResponse['section'] = $section;
-        $portalResponse['title'] = $instance['name'];
+        $portalResponse['title'] = $skin['displayName'] ?? $instance['name'];
         $portalResponse['chat'] = $isChat ? (($chatLive ?? false) ? 'live' : 'preview') : null;
     }
     portalJson($portalResponse, $portalStatus ?? ($portalResponse['ok'] ? 200 : (!empty($portalResponse['conflict']) ? 409 : 422)));
 }
-$showSettingsMenu = ($_GET['menu'] ?? null) === 'settings';
+$showSettingsMenu = ($_GET['menu'] ?? ($section === 'skin' ? 'settings' : null)) === 'settings';
 $menuUrl = static fn (string $menu): string => '?menu=' . $menu . '&' . substr($returnToSection, 1);
 $settingsTitle = 'Configurações';
 $moduleImports = [];
@@ -154,7 +155,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $escape($instance['name']) ?></title>
+    <title><?= $escape($skin['displayName'] ?? $instance['name']) ?></title>
     <?php require __DIR__ . '/pwa-head.php'; ?>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
     <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-diff.css')) ?>" data-skills-diff-style>
@@ -174,8 +175,16 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('daemon-controls.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('skin.css')) ?>">
+    <?php if ($skin['custom']) : ?>
+        <link rel="stylesheet" href="<?= $escape(skinAssetUrl($skin, 'skin-css')) ?>">
+    <?php endif; ?>
+    <?php if (($skinEditor['preview'] ?? null) !== null) : ?>
+        <style nonce="<?= $escape($scriptNonce) ?>"><?= skinCss($skinEditor['preview'], '.skin-preview', $skinEditor['images']['background']['url'] ?? null) ?></style>
+    <?php endif; ?>
     <script type="importmap" nonce="<?= $escape($scriptNonce) ?>"><?= json_encode(['imports' => (object) $moduleImports], JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('skin.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('keepass-vault.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('panel-resize.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('codex-usage.js')) ?>" type="module"></script>
@@ -186,9 +195,9 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
 <div class="app-shell<?= $isChat ? ' chat-shell' : '' ?>" data-settings-shell>
     <header class="topbar">
-        <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($brandName . ' · Menu principal') ?>" title="Menu principal" disabled>
-            <img src="?asset=logo" alt="" width="56" height="56">
-            <span class="brand-name"><?= $escape($brandName) ?></span>
+        <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($interfaceName . ' · Menu principal') ?>" title="Menu principal" disabled>
+            <img src="<?= $escape(skinAssetUrl($skin, 'logo')) ?>" alt="" width="56" height="56">
+            <span class="brand-name"><?= $escape($interfaceName) ?></span>
         </button>
         <div class="header-tools">
             <?php require __DIR__ . '/view-topbar-codex-usage.php'; ?>
@@ -202,8 +211,8 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
                 <div class="sidebar-heading">
                     <a class="sidebar-back" href="<?= $escape($menuUrl('main')) ?>" data-settings-back data-drawer-view="settings"
                        aria-label="Voltar ao menu principal" title="Voltar ao menu principal"<?= $showSettingsMenu ? '' : ' hidden' ?>><?= $icon('arrow-left') ?></a>
-                    <h2 class="sidebar-title" id="settings-drawer-title" data-settings-title data-settings-main-title="<?= $escape($brandName) ?>"
-                        data-settings-secondary-title="<?= $escape($settingsTitle) ?>"><?= $escape($showSettingsMenu ? $settingsTitle : $brandName) ?></h2>
+                    <h2 class="sidebar-title" id="settings-drawer-title" data-settings-title data-settings-main-title="<?= $escape($interfaceName) ?>"
+                        data-settings-secondary-title="<?= $escape($settingsTitle) ?>"><?= $escape($showSettingsMenu ? $settingsTitle : $interfaceName) ?></h2>
                 </div>
                 <button class="sidebar-close" type="button" data-settings-close aria-label="Recolher menu" title="Recolher menu" hidden>
                     <?= $icon('close') ?>

@@ -37,17 +37,8 @@ if (!$conversationApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
 }
 
 if (!$conversationApi && !$skillsApi && !$opensMiniApp && isset($_GET['asset'])) {
-    $logo = $root . '/etc/ID Visual/logo_small.png';
-    if ($_GET['asset'] !== 'logo' || $method === 'POST' || !is_file($logo)) {
-        http_response_code(404);
-        exit;
-    }
-    header('Content-Type: image/png');
-    header('Cache-Control: private, max-age=3600');
-    if ($method === 'GET') {
-        readfile($logo);
-    }
-    exit;
+    require_once __DIR__ . '/../src/skin.php';
+    skinPublicAsset($root, skinLoad($root), $_GET['asset'], $method);
 }
 
 require __DIR__ . '/../src/auth.php';
@@ -55,6 +46,11 @@ requireWebAdministrator(
     $root, $secure, $method, $conversationApi || $skillsApi || $daemonApi,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
+
+if (!$conversationApi && !$opensMiniApp && isset($_GET['skin-preview'])) {
+    require_once __DIR__ . '/../src/skin-editor.php';
+    skinPreviewAsset($root, $_GET['skin-preview'], $_GET['image'] ?? null, $method);
+}
 
 require_once __DIR__ . '/../src/instance.php';
 require __DIR__ . '/../src/daemon.php';
@@ -98,6 +94,7 @@ $sections = [
     'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe'],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
+    'skin' => ['label' => 'Skin', 'group' => 'Geral', 'icon' => 'palette', 'menu' => 'settings'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
@@ -153,6 +150,7 @@ if ($isPortalRequest && $method === 'GET') {
 
 $csrf = $_SESSION['csrf'];
 $requestError = null;
+$skinEditor = null;
 if ($method === 'POST') {
     $submittedCsrf = $_POST['csrf'] ?? null;
     $action = $_POST['action'] ?? null;
@@ -168,7 +166,14 @@ if ($method === 'POST') {
         portalJson(['ok' => false, 'message' => $requestError], http_response_code());
     }
 }
-if ($method === 'POST' && $requestError === null) {
+if ($method === 'POST' && $requestError === null && $section === 'skin') {
+    if ($isPortalRequest) {
+        portalJson(['ok' => false, 'message' => ['kind' => 'error', 'text' => 'Abra a página Skin para salvar ou visualizar.']], 406);
+    }
+    require_once __DIR__ . '/../src/skin-editor.php';
+    $skin = skinLoad($root);
+    $skinEditor = skinEdit($root, $skin, $action, $revision, $_POST, $_FILES);
+} elseif ($method === 'POST' && $requestError === null) {
     if (str_starts_with($action, 'keepass-vault:') && $section !== 'keepass-access') {
         keepassVaultError('Abra a ferramenta Cofre & 2FA para continuar.', 403);
     }
@@ -450,6 +455,9 @@ session_write_close();
 
 $workspaceTitle = $instance['name'];
 $brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
+require_once __DIR__ . '/../src/skin.php';
+$skin ??= skinLoad($root);
+$interfaceName = $skin['displayName'] ?? $brandName;
 $version = $instance['version'];
 $updateChecked = $backgroundUpdate || $updateResult !== null;
 $activeUpdateJob = $section === 'git' ? updateReadJob($root) : null;
@@ -485,7 +493,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'hosts'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'hosts'], true);
 
 switch ($section) {
     case 'visao-geral':

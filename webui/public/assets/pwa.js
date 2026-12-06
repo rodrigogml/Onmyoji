@@ -29,8 +29,11 @@
     });
 
     if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/service-worker.js').catch((error) => {
-            console.warn('Falha ao registrar o modo offline do Onmyōji.', error);
-        });
+        const controlled = Boolean(navigator.serviceWorker.controller);
+        navigator.serviceWorker.register('/service-worker.js')
+            .then((registration) => controlled ? registration.update() : undefined)
+            .catch((error) => {
+                console.warn('Falha ao atualizar o modo offline do Onmyōji.', error);
+            });
     }
 })();

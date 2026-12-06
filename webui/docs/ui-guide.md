@@ -17,6 +17,16 @@ O Chrome atualiza os dados de aplicativos instalados em segundo plano. Ao altera
 
 O lançador HTTPS lê a lista de rotas ao iniciar. Após uma atualização que altere `webui/start.py`, reinicie o processo do painel e confira se `/manifest.webmanifest` e `/service-worker.js` respondem com HTTP 200 no endereço usado para instalar. Ao alterar `webui/src/offline-view.php`, incremente a versão do cache em `webui/public/service-worker.js` para que o navegador substitua a página já instalada.
 
+## Skin da instância
+
+Abra **Configurações › Skin** para definir o nome de exibição, o logotipo, a paleta, as bordas e o fundo do portal. Os campos de cor vazios herdam os valores do Onmyōji. **Pré-visualizar** aplica os valores apenas à amostra da tela. **Restaurar padrão** prepara a paleta e os recursos originais na amostra. Use **Salvar** para publicar ou **Cancelar** para descartar a prévia.
+
+Em **Aplicativo instalado**, é possível definir a cor da barra, a cor da tela de abertura, o fundo do ícone adaptável e uma arte de abertura para Safari em iPhone e iPad. O ícone herda o logotipo quando fica vazio. O navegador atualiza os dados do aplicativo instalado segundo seu próprio ciclo. No Android, o sistema compõe a tela de abertura com o manifesto. No iOS, a arte é publicada nas dimensões suportadas pela Web UI.
+
+As definições pertencem a `configs/web-ui/appearance.toml` e as imagens ficam em `configs/web-ui/logos/`, fora do diretório público. O PHP resolve o tema na próxima requisição e aplica uma folha da mesma origem após os estilos de base. A tela usa a extensão PHP GD para recodificar imagens PNG, JPEG e WebP. Ao iniciar o PHP manualmente, defina `upload_tmp_dir` para um diretório criado sob `tmp/web-ui/`, como o lançador faz.
+
+Em novos componentes, use as propriedades de `app.css` conforme o papel visual. `--primary` e `--accent` representam a identidade da instância. `--warning`, `--error`, `--success` e `--info` servem a avisos e estados. As bordas, textos e superfícies usam seus próprios tokens. Modais, tabelas, chat e o editor de Skills devem herdar a paleta, inclusive em temas claros.
+
 ## Codex CLI
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.
