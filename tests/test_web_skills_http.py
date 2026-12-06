@@ -831,15 +831,18 @@ SKILLS_MOBILE_EDITOR_CHECK = r"""
 
     const explorerActions = ['Novo arquivo', 'Nova pasta', 'Importar arquivo', 'Atualizar árvore'];
     if (!await evaluate(`(() => {
-        const buttons = [...document.querySelectorAll('.skills-tree-tools > button')];
+        const toolbar = document.querySelector('.skills-tree-tools');
+        const buttons = [...toolbar.children];
         const names = ${JSON.stringify(explorerActions)};
-        return buttons.length === names.length && buttons.every((button, index) => {
+        return buttons.length === names.length
+            && Math.abs(buttons.at(-1).getBoundingClientRect().right - toolbar.getBoundingClientRect().right) < 1
+            && buttons.every((button, index) => {
             const label = button.querySelector('.skills-editor-action-label');
             const bounds = button.getBoundingClientRect();
             return button.getAttribute('aria-label') === names[index] && button.querySelector('svg path')
                 && getComputedStyle(label).clipPath === 'inset(50%)' && bounds.width >= 44 && bounds.height >= 44;
         });
-    })()`)) throw new Error('A barra móvel deve mostrar só os ícones, com nomes acessíveis e alvos de toque.');
+    })()`)) throw new Error('A barra móvel deve alinhar à direita os ícones, com nomes acessíveis e alvos de toque.');
     for (const name of explorerActions.slice(0, 2)) {
         const selector = JSON.stringify('.skills-tree-tools [aria-label="' + name + '"]');
         await evaluate('document.querySelector(' + selector + ').click()');

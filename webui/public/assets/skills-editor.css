@@ -111,6 +111,8 @@
     min-inline-size: 0;
 }
 
+.skills-tree-tools { justify-content: flex-end; }
+
 .skills-tree-status,
 .skills-tree-loading,
 .skills-document-meta,
