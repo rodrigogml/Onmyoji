@@ -93,6 +93,7 @@ $sections = [
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
     'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
+    'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'conversas';
@@ -444,7 +445,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -510,6 +511,7 @@ switch ($section) {
         break;
     case 'keepass-access':
     case 'mini-apps':
+    case 'mcp-email':
         break;
     case 'cloudflare':
     case 'tuneis':

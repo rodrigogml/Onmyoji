@@ -26,7 +26,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'codex', 'apps', 'cloudflare', 'keepass', 'keepass-access', 'tuneis', 'git'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'codex', 'apps', 'cloudflare', 'keepass', 'keepass-access', 'tuneis', 'mcp-email', 'git'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -86,6 +86,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <div class="workspace-panels<?= $section === 'codex' ? ' codex-settings-panels' : '' ?>">
     <?php if ($section === 'cloudflare') : ?>
         <?php require __DIR__ . '/cloudflare-view.php'; ?>
+    <?php elseif ($section === 'mcp-email') : ?>
+        <?php require __DIR__ . '/mcp-email-view.php'; ?>
     <?php elseif ($section === 'tuneis') : ?>
         <?php require __DIR__ . '/tuneis-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>

@@ -22,7 +22,7 @@ MAIN_SECTIONS = (
     "conversas", "visao-geral", "apps", "keepass-access", "tuneis", "mcp", "daemon", "telegram",
     "mini-apps", "agendamentos", "python",
 )
-SETTINGS_SECTIONS = ("keepass", "codex", "cloudflare", "skills", "git")
+SETTINGS_SECTIONS = ("keepass", "codex", "cloudflare", "skills", "git", "mcp-email")
 SECTIONS = MAIN_SECTIONS + SETTINGS_SECTIONS
 
 
@@ -38,11 +38,11 @@ class Navigation(HTMLParser):
         self.menu_links: dict[str, dict[str, str]] = {}
         self.footer_hidden: bool | None = None
         self.footer_actions: list[str] = []
-        self.general_heading = ""
+        self.settings_groups: list[str] = []
         self.has_legacy_menu = False
         self.in_drawer = False
         self.navigation: str | None = None
-        self.reading_general_heading = False
+        self.reading_settings_group = False
         self.feed(html)
 
     def handle_starttag(self, tag: str, attributes: list[tuple[str, str | None]]) -> None:
@@ -63,7 +63,8 @@ class Navigation(HTMLParser):
             if section and not href.netloc and not href.scheme:
                 self.links[self.navigation].append((section, attrs.get("aria-current")))
         elif tag == "p" and self.navigation == "settings":
-            self.reading_general_heading = True
+            self.reading_settings_group = True
+            self.settings_groups.append("")
 
         if self.in_drawer and "sidebar-footer" in classes:
             self.footer_hidden = "hidden" in attrs
@@ -88,11 +89,11 @@ class Navigation(HTMLParser):
         elif tag == "aside":
             self.in_drawer = False
         elif tag == "p":
-            self.reading_general_heading = False
+            self.reading_settings_group = False
 
     def handle_data(self, data: str) -> None:
-        if self.reading_general_heading:
-            self.general_heading += data
+        if self.reading_settings_group:
+            self.settings_groups[-1] += data
 
     def active_routes(self) -> list[tuple[str, str | None]]:
         return [(route, current) for links in self.links.values() for route, current in links if current not in (None, "false")]
@@ -149,7 +150,7 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
                 assert navigation.toggles == [("button", True, "settings-drawer")], section
                 assert not navigation.has_legacy_menu, section
                 assert navigation.labels == {"main": "Navegação principal", "settings": "Configurações"}, section
-                assert navigation.general_heading.strip() == "Geral", section
+                assert [group.strip() for group in navigation.settings_groups] == ["Geral", "MCP: Ferramentas"], section
                 assert [route for route, _ in navigation.links["main"]] == list(MAIN_SECTIONS), section
                 assert [route for route, _ in navigation.links["settings"]] == list(SETTINGS_SECTIONS), section
                 assert navigation.active_routes() == [(section, "page")], section
@@ -162,6 +163,16 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
             assert "<h1>Cofre &amp; 2FA</h1>" in result["markup"]
             assert "Configure as senhas de acesso antes de abrir um cofre." in result["markup"]
             assert 'name="password"' not in result["markup"]
+            request = Request(f"http://{address}/?section=mcp-email", headers={"Accept": "application/json"})
+            with browser.open(request, timeout=5) as response:
+                result = json.load(response)
+            assert result["navigation"] is True and result["section"] == "mcp-email"
+            assert result["fragments"] == ["portal-view"]
+            assert "<h1>E-mail</h1>" in result["markup"]
+            assert 'id="mcp-email-accounts"' in result["markup"]
+            assert 'id="mcp-email-protocols"' in result["markup"]
+            assert "IMAP ou POP3" in result["markup"]
+            assert "SMTP" in result["markup"]
             assert read_section("publicacao").active_routes() == [("mini-apps", "page")]
         finally:
             server.terminate()
