@@ -1,10 +1,44 @@
 import {insertSignatureImage, serializeSignature} from './mcp-email-signature-editor.js';
 
 const crops = new WeakMap();
+const signatureDialogs = 'dialog:is(:has([data-signature-editor]), [data-signature-crop])[open]';
 const label = (width, height, bytes) => `${width} × ${height} px · ${bytes.toLocaleString('pt-BR')} bytes`;
 const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
 const fullArea = ({width, height}) => ({x: 0, y: 0, width, height});
 const isFull = ({rect, bitmap}) => rect.x === 0 && rect.y === 0 && rect.width === bitmap.width && rect.height === bitmap.height;
+
+const viewport = window.visualViewport;
+let viewportFrame;
+
+function fitSignatureDialogs() {
+    if (!viewport || viewportFrame) return;
+    viewportFrame = requestAnimationFrame(() => {
+        viewportFrame = null;
+        if (Math.abs(viewport.scale - 1) > 0.01) return;
+        for (const dialog of document.querySelectorAll(signatureDialogs)) {
+            dialog.style.setProperty('--signature-viewport-center', `${viewport.offsetTop + viewport.height / 2}px`);
+            dialog.style.setProperty('--signature-viewport-height', `${viewport.height}px`);
+            const writing = dialog.querySelector('[data-signature-writing]:focus');
+            const selection = writing && document.getSelection();
+            if (!selection?.rangeCount || !writing.contains(selection.focusNode)) continue;
+            const cursor = selection.getRangeAt(0).cloneRange();
+            cursor.setStart(selection.focusNode, selection.focusOffset);
+            cursor.collapse(true);
+            const caret = cursor.getBoundingClientRect();
+            if (!caret.height) continue;
+            const body = writing.closest('.portal-dialog-body');
+            const {top, bottom} = body.getBoundingClientRect();
+            if (caret.bottom > bottom - 8) body.scrollTop += caret.bottom - bottom + 8;
+            else if (caret.top < top + 8) body.scrollTop += caret.top - top - 8;
+        }
+    });
+}
+
+viewport?.addEventListener('resize', fitSignatureDialogs);
+viewport?.addEventListener('scroll', fitSignatureDialogs);
+document.addEventListener('focusin', ({target}) => {
+    if (target.closest(signatureDialogs)) fitSignatureDialogs();
+});
 
 function cropFields(container) {
     const panel = document.getElementById(container.dataset.signatureCropId);

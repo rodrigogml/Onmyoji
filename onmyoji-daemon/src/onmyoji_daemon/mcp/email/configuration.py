@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
 
-from .contracts import identifier, require, text
+from .contracts import EmailError, identifier, require, text
 from .scheduling import interval_seconds
 from .signature import validate_signature
 
@@ -21,6 +23,20 @@ def empty_configuration() -> dict:
     return {"schema_version": 1, "defaults": dict(DEFAULTS), "accounts": {}}
 
 
+def validate_smtp_copy(value: str) -> None:
+    """Aceita um único endereço para a cópia automática ou vazio para desativá-la."""
+    if value == "":
+        return
+    message = "Informe um único endereço de e-mail para a cópia obrigatória, como arquivo@exemplo.com."
+    require(isinstance(value, str) and 0 < len(value) <= 254 and value.isascii()
+            and all(33 <= ord(character) < 127 for character in value), "invalid_smtp_copy", message)
+    try:
+        address = Address(addr_spec=value)
+    except (HeaderParseError, ValueError, IndexError) as error:
+        raise EmailError("invalid_smtp_copy", message) from error
+    require(bool(address.domain) and address.addr_spec == value, "invalid_smtp_copy", message)
+
+
 def validate_configuration(data: dict) -> None:
     require(data.get("schema_version") == 1 and isinstance(data.get("accounts"), dict), "invalid_config", "Configuração de e-mail inválida.")
     limits = data.get("defaults", {})
@@ -30,7 +46,7 @@ def validate_configuration(data: dict) -> None:
     for name, account in data["accounts"].items():
         identifier(name)
         require(isinstance(account, dict) and type(account.get("enabled")) is bool, "invalid_config", "Estado de conta inválido.")
-        require(set(account) <= {"enabled", "description", "address", "display_name", "allowed_senders", "readable_roots", "writable_roots", "sent_copy", "folders", "incoming", "smtp", "monitoring", "signature"}, "invalid_config", "Campos desconhecidos na conta de e-mail.")
+        require(set(account) <= {"enabled", "description", "address", "display_name", "allowed_senders", "readable_roots", "writable_roots", "sent_copy", "smtp_copy_to", "folders", "incoming", "smtp", "monitoring", "signature"}, "invalid_config", "Campos desconhecidos na conta de e-mail.")
         text(account.get("description"), "Descrição", 240)
         address = text(account.get("address"), "Endereço", 254)
         require(re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", address) is not None, "invalid_config", "Endereço de e-mail inválido.")
@@ -40,6 +56,7 @@ def validate_configuration(data: dict) -> None:
         for sender in account["allowed_senders"]:
             require(re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", sender) is not None, "invalid_config", "Alias de remetente inválido.")
         require(bool(account.get("incoming") or account.get("smtp")), "invalid_config", "Configure recebimento ou SMTP.")
+        validate_smtp_copy(account.get("smtp_copy_to", ""))
         for kind in ("incoming", "smtp"):
             endpoint = account.get(kind)
             if not endpoint:
@@ -127,6 +144,8 @@ def render_configuration(data: dict) -> str:
         lines.extend(("", f"[{prefix}]"))
         for key in ("enabled", "description", "address", "display_name", "allowed_senders", "readable_roots", "writable_roots", "sent_copy"):
             lines.append(f"{key} = {quote(account[key])}")
+        if "smtp_copy_to" in account:
+            lines.append(f"smtp_copy_to = {quote(account['smtp_copy_to'])}")
         lines.extend(("", f"[{prefix}.folders]"))
         lines.extend(f"{key} = {quote(value)}" for key, value in account["folders"].items())
         for kind in ("incoming", "smtp"):

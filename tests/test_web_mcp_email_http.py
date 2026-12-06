@@ -96,6 +96,21 @@ def test_email_catalog_persists_changes_from_admin_forms(tmp_path: Path) -> None
             status, result = submit("edit", saved_revision, **profile)
             assert status == 200 and "IMAP" in result["markup"]
             assert tomllib.loads(configuration.read_text(encoding="utf-8"))["accounts"]["suporte"]["incoming"]["port"] == 143
+            profile.update({
+                "smtp[protocol]": "smtp", "smtp[host]": "mail.example.test", "smtp[security]": "tls",
+                "smtp[credential_profile]": "operacional", "smtp[credential_entry_path]": "Email/Suporte",
+            })
+            smtp_revision = revision_from(result["markup"])
+            for invalid_address in ("arquivo@", "a@example.test, b@example.test"):
+                status, result = submit("edit", smtp_revision, **profile, smtp_copy_to=invalid_address)
+                assert status == 422 and result["errorCode"] == "invalid_smtp_copy"
+            status, result = submit("edit", smtp_revision, **profile, smtp_copy_to="arquivo@example.test")
+            assert status == 200 and 'name="smtp_copy_to"' in result["markup"]
+            assert 'value="arquivo@example.test"' in result["markup"]
+            assert tomllib.loads(configuration.read_text(encoding="utf-8"))["accounts"]["suporte"]["smtp_copy_to"] == "arquivo@example.test"
+            status, result = submit("edit", revision_from(result["markup"]), **profile, smtp_copy_to="")
+            assert status == 200
+            assert "smtp_copy_to" not in tomllib.loads(configuration.read_text(encoding="utf-8"))["accounts"]["suporte"]
             status, result = submit("remove", revision_from(result["markup"]), confirm="1")
             assert status == 200 and '<tr id="mcp-email-account-suporte">' not in result["markup"]
             assert not tomllib.loads(configuration.read_text(encoding="utf-8")).get("accounts")

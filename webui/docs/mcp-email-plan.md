@@ -28,6 +28,12 @@ O teste executa no runtime MCP e mostra resultado independente para cada conexã
 
 A ação **Assinatura** da conta SMTP abre o editor de texto e imagens. O botão de foto abre um diálogo sobreposto que mostra os limites e a resolução prevista para o recorte. As alças redimensionam a seleção e o centro permite movê-la. Ao confirmar cada recorte, o painel envia o original e as coordenadas ao runtime. O runtime devolve uma prévia autenticada com os pixels definitivos. O editor insere a imagem na posição do cursor e a conta recebe as referências ordenadas ao salvar. No envio, o MCP incorpora as imagens por CID. [Contrato da assinatura SMTP](../../onmyoji-daemon/docs/mcp-email.md#assinatura-smtp-por-conta)
 
+Os diálogos de assinatura e recorte acompanham a área visível quando o teclado virtual abre. O cabeçalho e as ações continuam acessíveis enquanto o corpo do diálogo rola.
+
+### Cópia obrigatória
+
+Nos campos SMTP de cada conta, mostre **Cópia obrigatória (Cco)** como um endereço único e opcional. Quando preenchido, o runtime exige o aceite do destinatário antes de transmitir a mensagem. [Contrato das submissões SMTP](../../onmyoji-daemon/docs/mcp-email.md#submissões-smtp)
+
 ### OAuth no painel
 
 Mostre **Autorizar** junto à conexão OAuth pendente. Configure primeiro o cliente e apresente o endereço de callback registrado no broker, com ação de copiar. Abra o consentimento em nova aba. Preserve a revisão do cadastro no portal e mostre estados de autorização pendente, concluída, recusada, expirada ou cancelada. Atualize o painel ao voltar do provedor. Se o callback HTTPS da instância estiver indisponível, indique o ajuste necessário em **Publicação de Mini Apps**. O callback loopback continua disponível no configurador para um navegador na máquina da instância. [Publicação externa do daemon](../../onmyoji-daemon/docs/publicacao-externa.md)

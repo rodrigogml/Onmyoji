@@ -124,9 +124,13 @@ O fundo do botão **Meta** fica ligado enquanto a meta estiver ativa, mesmo com 
 
 ### Assinatura da conta de e-mail
 
-Na linha de uma conta com envio SMTP, abra **Assinatura**. Use o editor para escrever o texto e o botão com ícone de foto para inserir imagens na posição do cursor. Você pode usar texto, imagens ou combinar os dois. O controle sobre cada imagem permite removê-la. Ao salvar o editor vazio, a conta deixa de acrescentar assinatura.
+Na linha de uma conta com envio SMTP, abra **Assinatura**. Use o editor para escrever o texto e o botão com ícone de foto para inserir imagens na posição do cursor. No celular ou tablet, o diálogo se ajusta à área visível quando o teclado abre. Você pode usar texto, imagens ou combinar os dois. O controle sobre cada imagem permite removê-la. Ao salvar o editor vazio, a conta deixa de acrescentar assinatura.
 
 Ao selecionar uma imagem, o diálogo **Recortar imagem** abre sobre a assinatura e mostra as dimensões e o tamanho do arquivo original, a resolução prevista para a seleção e o limite de saída de **600 × 200 px e 120 KiB**. Arraste uma das quatro alças para redimensionar a seleção ou arraste pelo centro para movê-la. Use as setas quando uma alça ou a seleção estiver em foco, ou abra **Coordenadas exatas do recorte** para informar os pixels. Use **Selecionar tudo** e **Inserir imagem reduzida** para manter a área inteira. A largura e a altura de saída acompanham a proporção do recorte. O painel reduz a imagem quando um limite é ultrapassado e preserva o tamanho do recorte quando ele já cabe. Ao confirmar, o servidor processa o original, devolve a imagem pronta e o painel a insere no editor com as dimensões e o tamanho reais. Se o processamento falhar, o diálogo indica a causa e como corrigir, mantendo o recorte. Repita o fluxo para cada imagem e use **Salvar assinatura** para aplicar o conteúdo à conta.
+
+### Cópia obrigatória de e-mails enviados
+
+Em **Configurações › MCP: Ferramentas › E-mail**, edite a conta e preencha **Envio › Cópia obrigatória (Cco)** com o endereço que acompanhará os envios. O MCP inclui esse destinatário em cada envio da conta e só transmite a mensagem se o servidor aceitar a cópia. Limpe o campo e salve para desativar.
 
 ## Componentes de tela
 

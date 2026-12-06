@@ -33,6 +33,50 @@ class SecurePOP(BoundedPOP, poplib.POP3_SSL): pass
 class StartTLSPOP(BoundedPOP, poplib.POP3): pass
 
 
+class RequiredCopyRefused(smtplib.SMTPException):
+    """O servidor recusou o destinatário obrigatório antes de receber o corpo."""
+
+
+def submit_with_required_copy(
+    client: smtplib.SMTP, sender: str, recipients: list[str], copy_to: str, raw: bytes, options: list[str],
+) -> dict[str, tuple[int, bytes]]:
+    """Exige aceite do Cco no envelope antes de transmitir DATA na conexão da chamada."""
+    client.ehlo_or_helo_if_needed()
+    mail_options = [f"size={len(raw)}", *options] if client.has_extn("size") else options
+    code, response = client.mail(sender, mail_options)
+    if code != 250:
+        raise smtplib.SMTPSenderRefused(code, response, sender)
+
+    recipients = list(dict.fromkeys(recipients))
+    local, domain = copy_to.rsplit("@", 1)
+    # O domínio é indiferente a maiúsculas. A caixa local pode distingui-las.
+    copy_in_recipients = None
+    for recipient in recipients:
+        recipient_local, recipient_domain = recipient.rsplit("@", 1)
+        if recipient_local == local and recipient_domain.lower() == domain.lower():
+            copy_in_recipients = recipient
+            break
+    code, _ = client.rcpt(copy_in_recipients or copy_to)
+    if code not in (250, 251):
+        raise RequiredCopyRefused
+
+    refused = {}
+    for recipient in recipients:
+        if recipient == copy_in_recipients:
+            continue
+        code, response = client.rcpt(recipient)
+        if code == 421:
+            raise smtplib.SMTPResponseException(code, response)
+        if code not in (250, 251):
+            refused[recipient] = (code, response)
+    if len(refused) == len(recipients):
+        raise smtplib.SMTPRecipientsRefused(refused)
+    code, response = client.data(raw)
+    if code != 250:
+        raise smtplib.SMTPDataError(code, response)
+    return refused
+
+
 class Connections:
     def __init__(self, root, account, limits):
         self.root, self.account, self.limits = root, account, limits

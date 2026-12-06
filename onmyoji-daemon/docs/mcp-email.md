@@ -70,6 +70,8 @@ A assinatura é aplicada durante o envio e respeita os limites MIME da conta. Se
 
 ## Submissões SMTP
 
+Em **Editar conta › Envio**, configure **Cópia obrigatória (Cco)** para acompanhar os envios da conta. O endereço fica em `accounts.<conta>.smtp_copy_to`. O MCP inclui o destinatário no envelope SMTP de mensagens novas, respostas, encaminhamentos, rascunhos enviados e respostas automáticas. O endereço acrescentado pelo MCP fica fora dos cabeçalhos da mensagem. Se o servidor recusar o destinatário obrigatório, o MCP encerra a transação antes de transmitir o corpo e registra `required_copy_rejected`. O aceite da cópia indica que o servidor SMTP recebeu a submissão para aquele endereço.
+
 Envios usam `request_id` para reconhecer repetição da mesma chamada. O registro `configs/mcp/email/submissions.sqlite3` contém identidade, hash e resultado, sem corpo ou anexos. Estados `accepted` e `partially_accepted` significam aceite pelo servidor SMTP, não entrega ao destinatário. `unknown` indica resultado incerto; a integração não repete automaticamente nem permite usar a mesma chave com conteúdo diferente.
 
 Falhas de cópia de enviados e remoção do rascunho são informadas independentemente do aceite SMTP. O registro de submissões não é fila de envio nem rastreamento de entrega. Testes usam servidores controlados; a homologação real requer clientes OAuth e contas provisionadas pelo operador.

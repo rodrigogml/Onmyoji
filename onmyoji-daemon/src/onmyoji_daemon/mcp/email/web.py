@@ -15,7 +15,7 @@ import sys
 
 from ..configuration import McpConfiguration, McpConfigurationError
 from ..credentials.keepass import CredentialError
-from .configuration import validate_configuration
+from .configuration import validate_configuration, validate_smtp_copy
 from .connections import Connections
 from .contracts import EmailError, digest, identifier, require
 from .signature import (
@@ -36,7 +36,7 @@ def catalog(config: McpConfiguration, document: dict) -> dict:
             "address", "description", "enabled", "allowed_senders", "readable_roots", "writable_roots", "folders"
         )}
         view.update(name=name, display_name=account.get("display_name", "Conta"), sent_copy=account.get("sent_copy", "server"),
-                    monitoring=account.get("monitoring", {}).get("enabled", False))
+                    smtp_copy_to=account.get("smtp_copy_to", ""), monitoring=account.get("monitoring", {}).get("enabled", False))
         view["signature"] = {**signature_defaults(), **account.get("signature", {})}
         for kind in KINDS:
             if endpoint := account.get(kind):
@@ -86,6 +86,14 @@ def account_from_form(form: dict, previous: dict, vaults: list[str]) -> dict:
         account.pop(kind, None)
         if endpoint := endpoint_from_form(kind, form.get(kind, {}), previous.get(kind, {}), address, vaults):
             account[kind] = endpoint
+    if "smtp_copy_to" in form:
+        copy_to = form["smtp_copy_to"]
+        validate_smtp_copy(copy_to)
+        if copy_to:
+            require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir a cópia obrigatória.")
+            account["smtp_copy_to"] = copy_to
+        else:
+            account.pop("smtp_copy_to", None)
     if "incoming" not in account:
         require(not account.get("monitoring", {}).get("enabled"), "monitoring_enabled",
                 "Desabilite a checagem automática da conta no configurador antes de remover o recebimento.")

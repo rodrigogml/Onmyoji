@@ -53,6 +53,15 @@
     background: var(--field);
 }
 
+dialog[data-portal-dialog]:is(:has([data-signature-editor]), [data-signature-crop])[open] {
+    position: fixed;
+    inset-block: var(--signature-viewport-center, 50%) auto;
+    inset-inline: 0;
+    margin-block: 0;
+    translate: 0 -50%;
+    max-height: min(48rem, calc(var(--signature-viewport-height, 100dvh) - 2rem));
+}
+
 .mcp-email-signature-composer:has(.mcp-email-signature-writing:focus) {
     border-color: var(--gold);
 }

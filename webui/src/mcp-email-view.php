@@ -22,7 +22,7 @@ $input = static function (string $name, string $label, mixed $value, int $max, b
     </label>
 <?php };
 
-$connection = static function (string $kind, array $endpoint, bool $isNew) use ($escape, $input, $vaults): void {
+$connection = static function (string $kind, array $endpoint, bool $isNew, string $copyTo = '') use ($escape, $input, $vaults): void {
     $incoming = $kind === 'incoming';
     $choices = $incoming ? ['' => 'Sem recebimento', 'imap' => 'IMAP', 'pop3' => 'POP3'] : ['' => 'Sem envio', 'smtp' => 'SMTP'];
     $protocol = $endpoint['protocol'] ?? ($incoming && $isNew ? 'imap' : '');
@@ -72,6 +72,14 @@ $connection = static function (string $kind, array $endpoint, bool $isNew) use (
                 <?php $input($kind . '[credential_entry_path]', 'Entrada KeePass da senha', $auth['credential_entry_path'] ?? '', 1000, true,
                     'Grupo/Entrada'); ?>
             <?php endif; ?>
+            <?php if (!$incoming) : ?>
+                <label class="form-field">
+                    <span>Cópia obrigatória (Cco)</span>
+                    <input type="email" name="smtp_copy_to" maxlength="254" value="<?= $escape($copyTo) ?>"
+                           placeholder="arquivo@exemplo.com" autocapitalize="none" spellcheck="false">
+                    <small class="mcp-email-note">O endereço recebe uma cópia de cada envio da conta. Se o servidor recusar a cópia, a mensagem não será enviada.</small>
+                </label>
+            <?php endif; ?>
         </fieldset>
     </section>
 <?php };
@@ -120,7 +128,7 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
         $input('display_name', 'Nome exibido no remetente', $account['display_name'] ?? '', 200, true);
         $input('description', 'Quando usar esta conta', $account['description'] ?? '', 240, true);
         $connection('incoming', $account['incoming'] ?? [], $creating);
-        $connection('smtp', $account['smtp'] ?? [], $creating);
+        $connection('smtp', $account['smtp'] ?? [], $creating, $account['smtp_copy_to'] ?? '');
         ?>
         <details class="mcp-email-advanced">
             <summary>Opções avançadas</summary>

@@ -213,6 +213,69 @@ def test_smtp_deduplicates_and_records_partial_or_unknown_outcomes(tmp_path, mon
     assert "private-secret" not in str(result)
 
 
+@pytest.mark.parametrize("operation", ["send_message", "reply_message", "forward_message", "send_draft"])
+def test_required_copy_is_an_smtp_recipient_without_a_message_header(tmp_path, monkeypatch, operation):
+    copy_to = "arquivo@example.test"
+    recipient = "destino@example.test"
+    value = {**account(), "smtp_copy_to": copy_to}
+    config = configure(tmp_path, {"default": value})
+    assert config.email()["accounts"]["default"]["smtp_copy_to"] == copy_to
+    client = Mock(spec=smtplib.SMTP)
+    client.mail.return_value = client.rcpt.return_value = client.data.return_value = (250, b"OK")
+    imap = FakeImap()
+    draft = EmailMessage()
+    draft["From"], draft["To"] = value["address"], recipient
+    draft.set_content("Corpo")
+    reference = Mailbox("default", value, empty_configuration()["defaults"], FakeConnections(imap)).reference(
+        "Drafts" if operation == "send_draft" else "INBOX", 42, 1,
+    )
+    if operation == "send_draft":
+        imap.raw = draft.as_bytes()
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.service.Connections", lambda *_args: FakeConnections(imap, client))
+    args = {"confirm": True, "request_id": "obrigatoria"}
+    if operation != "send_message":
+        args["reference"] = reference
+    if operation != "send_draft":
+        args.update(to=[recipient], text="Corpo")
+    service = EmailService(tmp_path)
+    result = service.invoke("default", operation, args)
+    assert result["status"] == "accepted" and result["automatic_copy_accepted"] is True
+    assert result["accepted_recipients"] == [recipient]
+    assert [call.args[0] for call in client.rcpt.call_args_list] == [copy_to, recipient]
+    raw = client.data.call_args.args[0]
+    assert copy_to.encode() not in raw and b"Bcc:" not in raw
+    assert service.invoke("default", operation, args) == result
+    client.data.assert_called_once()
+
+
+@pytest.mark.parametrize(("copy_status", "recipient_status", "listed", "expected"), [
+    (550, 250, False, "rejected"),
+    (250, 550, False, "rejected"),
+    (250, 250, True, "accepted"),
+])
+def test_required_copy_blocks_data_on_refusal_and_avoids_duplicate_recipients(
+    tmp_path, monkeypatch, copy_status, recipient_status, listed, expected,
+):
+    copy_to = "arquivo@example.test"
+    configure(tmp_path, {"default": {**account(), "smtp_copy_to": copy_to}})
+    client = Mock(spec=smtplib.SMTP)
+    client.mail.return_value = client.data.return_value = (250, b"OK")
+    client.rcpt.side_effect = [(copy_status, b"private-copy"), (recipient_status, b"private-recipient")]
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.service.Connections", lambda *_args: FakeConnections(smtp=client))
+    targets = ["arquivo@EXAMPLE.TEST"] if listed else ["destino@example.test"]
+    result = EmailService(tmp_path).invoke("default", "send_message", {
+        "confirm": True, "request_id": "copia", "to": targets, "text": "Corpo",
+    })
+    assert result["status"] == expected
+    assert "private" not in str(result)
+    if expected == "accepted":
+        client.rcpt.assert_called_once_with(targets[0])
+        client.data.assert_called_once()
+    else:
+        client.data.assert_not_called()
+        assert result.get("reason") == ("required_copy_rejected" if copy_status != 250 else None)
+
+
 def test_confirmation_sender_injection_and_extra_arguments_are_rejected(tmp_path):
     config = configure(tmp_path); tools = EmailToolRegistry(config)
     with pytest.raises(EmailError): tools.call("email.send_message", {"to": ["x@example.test"], "request_id": "a"})

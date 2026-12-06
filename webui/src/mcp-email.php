@@ -125,7 +125,7 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
 {
     $fields = match ($action) {
         'create', 'edit' => ['address', 'display_name', 'description', 'allowed_senders', 'readable_roots', 'writable_roots',
-            'sent_copy', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
+            'sent_copy', 'smtp_copy_to', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
         'remove' => ['confirm'],
         'signature_save' => ['signature_text', 'signature_items', 'image_offset', 'remove_signature_image'],
         'test', 'enable', 'disable' => [],
