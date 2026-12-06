@@ -1415,6 +1415,7 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
 
 .admin-login {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 100dvh;
     padding: 1.25rem;
     place-items: center;
@@ -1428,7 +1429,9 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
 .admin-login-logo {
     display: block;
     width: 80%;
-    height: auto;
+    aspect-ratio: 1;
+    object-fit: contain;
+    object-position: center bottom;
     margin: 0 auto 1rem;
 }
 

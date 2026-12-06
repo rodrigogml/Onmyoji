@@ -308,6 +308,30 @@ def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path,
         assert resource(default_login)[1] == default_logo
 
 
+def test_login_logo_fits_a_square_relative_to_the_card(skin_panel, tmp_path, monkeypatch):
+    php, _, _ = skin_panel
+    Image.new("RGB", (600, 1200)).save(tmp_path / "etc/ID Visual/logo_small.png")
+    _, cookies = new_browser()
+    with panel(php, tmp_path, monkeypatch) as (url, _):
+        run_browser_check(tmp_path, url, cookies, r"""
+    await command('Page.navigate', {url: base + '/?auth=entrar'});
+    for (const width of [320, 1440]) {
+        await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width === 320});
+        await waitFor(`(() => {
+            const logo = document.querySelector('.admin-login-logo');
+            const card = document.querySelector('.admin-login-panel')?.getBoundingClientRect();
+            if (innerWidth !== ${width} || logo?.naturalHeight !== 1200 || !card) return false;
+            const box = logo.getBoundingClientRect();
+            return Math.abs(box.width - card.width * 0.8) < 1
+                && Math.abs(box.height - box.width) < 1
+                && Math.abs(box.left + box.width / 2 - card.left - card.width / 2) < 1
+                && card.left >= 0 && card.right <= innerWidth
+                && getComputedStyle(logo).objectFit === 'contain';
+        })()`, 'O logo deve caber em um quadrado de 80% centralizado sobre o cartão.');
+    }
+""")
+
+
 def test_skin_stays_accessible_from_settings_on_desktop_and_mobile(skin_panel, tmp_path, monkeypatch):
     php, _, _ = skin_panel
     browser, cookies = new_browser()
