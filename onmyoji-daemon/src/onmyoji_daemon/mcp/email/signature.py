@@ -28,8 +28,13 @@ class SignatureImage:
                 "width": self.width, "height": self.height, "bytes": len(self.data)}
 
 
+def signature_image_limits() -> dict[str, int]:
+    """Fornece os limites do sistema para preparar e gravar imagens novas."""
+    return {name: limits[0] for name, limits in LIMITS.items()}
+
+
 def signature_defaults() -> dict:
-    return {"text": "", **{name: limits[0] for name, limits in LIMITS.items()}}
+    return {"text": "", **signature_image_limits()}
 
 
 def validate_signature(value: dict) -> None:

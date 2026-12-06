@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
-$signatureEditor = static function (array $account) use ($dialog, $fields, $escape, $icon, $mcpEmailUrl): void {
+$signatureEditor = static function (array $account) use ($dialog, $fields, $escape, $icon, $mcpEmailUrl, $mcpEmailState): void {
     $name = $account['name'];
     $signature = $account['signature'];
     $existing = $signature['image'] ?? null;
+    $limits = $mcpEmailState['signature_limits'];
     $text = $signature['text'];
     $before = $text;
     $after = '';
@@ -28,16 +29,16 @@ $signatureEditor = static function (array $account) use ($dialog, $fields, $esca
                 aria-label="Remover imagem"><?= $icon('close') ?></button>
     </span><?php };
     $dialog('mcp-email-signature-' . $name, 'Assinatura · ' . $name, 'Salvar assinatura', static function () use (
-        $fields, $escape, $icon, $name, $signature, $existing, $before, $after, $renderImage
+        $fields, $escape, $icon, $name, $signature, $existing, $before, $after, $renderImage, $limits
     ): void { ?>
         <?php $fields('signature_save', $name); ?>
         <div class="mcp-email-signature mcp-email-fields" data-signature-editor>
             <div class="mcp-email-signature-composer">
                 <div class="mcp-email-signature-toolbar">
                     <span id="<?= $escape('signature-content-' . $name) ?>">Conteúdo da assinatura</span>
-                    <button type="button" class="primary-button secondary-button" data-signature-choose>
-                        <?= $icon('signature') ?><span data-signature-choose-label><?= $existing === null ? 'Inserir imagem' : 'Substituir imagem' ?></span>
-                    </button>
+                    <?php $imageAction = $existing === null ? 'Inserir imagem' : 'Substituir imagem'; ?>
+                    <button type="button" class="primary-button secondary-button catalog-icon-button" data-signature-choose
+                            aria-label="<?= $escape($imageAction) ?>" title="<?= $escape($imageAction) ?>"><?= $icon('image') ?></button>
                     <input type="file" accept="image/png,image/jpeg,image/webp" data-signature-file hidden>
                 </div>
                 <div class="mcp-email-signature-writing" contenteditable="true" role="textbox" aria-multiline="true"
@@ -54,7 +55,9 @@ $signatureEditor = static function (array $account) use ($dialog, $fields, $esca
                 <p class="mcp-email-note" data-signature-saved<?= $existing === null ? ' hidden' : '' ?>><?= $existing === null ? '' : $escape($existing['width'] . ' × ' . $existing['height'] . ' px · ' . $existing['bytes'] . ' bytes') ?></p>
                 <p class="mcp-email-note" data-signature-status role="status" hidden></p>
             </div>
-            <section class="mcp-email-signature-crop mcp-email-fields" data-signature-crop hidden aria-label="Ajustar imagem">
+            <section class="mcp-email-signature-crop mcp-email-fields" data-signature-crop hidden aria-label="Ajustar imagem"
+                     data-max-width="<?= $escape($limits['max_width']) ?>" data-max-height="<?= $escape($limits['max_height']) ?>"
+                     data-max-kib="<?= $escape($limits['max_kib']) ?>">
                 <p class="mcp-email-note">Use as alças para redimensionar. Arraste pelo centro para mover o recorte.</p>
                 <div class="mcp-email-crop-stage">
                     <div class="mcp-email-crop-viewport" data-signature-viewport>
@@ -68,6 +71,10 @@ $signatureEditor = static function (array $account) use ($dialog, $fields, $esca
                             <?php endforeach; ?>
                         </div>
                     </div>
+                </div>
+                <div class="mcp-email-signature-size">
+                    <p class="mcp-email-note" data-signature-output-size></p>
+                    <p class="mcp-email-note">Máximo de <?= $escape($limits['max_width'] . ' × ' . $limits['max_height'] . ' px e ' . $limits['max_kib'] . ' KiB') ?></p>
                 </div>
                 <details class="mcp-email-signature-details">
                     <summary>Coordenadas exatas do recorte</summary>
@@ -86,19 +93,6 @@ $signatureEditor = static function (array $account) use ($dialog, $fields, $esca
                 </div>
             </section>
             <button type="button" class="mcp-email-signature-cancel primary-button secondary-button" data-signature-clear hidden>Cancelar seleção da imagem</button>
-            <details class="mcp-email-signature-details">
-                <summary>Limites da imagem</summary>
-                <div class="mcp-email-signature-limits">
-                    <?php foreach (['max_width' => ['Largura (px)', 32, 1200], 'max_height' => ['Altura (px)', 32, 600],
-                        'max_kib' => ['Tamanho (KiB)', 16, 256]] as $key => [$label, $min, $max]) : ?>
-                        <label class="form-field">
-                            <span><?= $escape($label) ?></span>
-                            <input type="number" name="<?= $key ?>" value="<?= $escape($signature[$key]) ?>"
-                                   min="<?= $min ?>" max="<?= $max ?>" required data-signature-limit>
-                        </label>
-                    <?php endforeach; ?>
-                </div>
-            </details>
             <input type="hidden" name="signature_text" value="<?= $escape($signature['text']) ?>">
             <input type="hidden" name="image_offset" value="<?= $escape($signature['image_offset'] ?? '') ?>">
             <input type="hidden" name="remove_signature_image" value="">

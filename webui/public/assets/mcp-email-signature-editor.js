@@ -63,7 +63,10 @@ export function insertSignatureImage(container, canvas, upload) {
 
 function refreshToolbar(container) {
     const image = editor(container).writing.querySelector('[data-signature-image]');
-    container.querySelector('[data-signature-choose-label]').textContent = image ? 'Substituir imagem' : 'Inserir imagem';
+    const button = container.querySelector('[data-signature-choose]');
+    const label = image ? 'Substituir imagem' : 'Inserir imagem';
+    button.setAttribute('aria-label', label);
+    button.title = label;
     container.querySelector('[data-signature-saved]').hidden = !image || image.hasAttribute('data-signature-prepared');
 }
 

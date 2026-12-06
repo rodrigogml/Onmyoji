@@ -17,7 +17,7 @@ from ..credentials.keepass import CredentialError
 from .configuration import validate_configuration
 from .connections import Connections
 from .contracts import EmailError, digest, identifier, require
-from .signature import LIMITS, normalize_image, read_image, signature_defaults, store_image, validate_signature
+from .signature import normalize_image, read_image, signature_defaults, signature_image_limits, store_image, validate_signature
 
 
 KINDS = ("incoming", "smtp")
@@ -41,7 +41,7 @@ def catalog(config: McpConfiguration, document: dict) -> dict:
                 view[kind]["auth"] = {key: auth[key] for key in ("mode", "credential_profile", "credential_entry_path")}
                 view[kind]["vault_missing"] = auth["credential_profile"] not in vaults
         accounts.append(view)
-    return {"revision": digest(document), "accounts": accounts, "vaults": vaults}
+    return {"revision": digest(document), "accounts": accounts, "vaults": vaults, "signature_limits": signature_image_limits()}
 
 
 def endpoint_from_form(kind: str, form: dict, previous: dict, address: str, vaults: list[str]) -> dict:
@@ -121,12 +121,8 @@ def test_connections(root: Path, account: dict, limits: dict) -> tuple[bool, str
 def save_signature(config: McpConfiguration, document: dict, name: str, form: dict, revision: str) -> dict:
     account = document["accounts"][name]
     require(bool(account.get("smtp")), "smtp_required", "Configure o envio SMTP para definir uma assinatura.")
-    signature = {"text": form.get("signature_text", "").replace("\r\n", "\n").replace("\r", "\n")}
-    for key in LIMITS:
-        value = form.get(key, "")
-        require(isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 4,
-                "invalid_signature_limit", "Informe limites de imagem válidos.")
-        signature[key] = int(value)
+    signature = signature_defaults()
+    signature["text"] = form.get("signature_text", "").replace("\r\n", "\n").replace("\r", "\n")
     validate_signature(signature)
     previous_image = account.get("signature", {}).get("image")
     offset = form.get("image_offset", "")

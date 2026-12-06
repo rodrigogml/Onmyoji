@@ -100,9 +100,9 @@ O fundo do botão **Meta** fica ligado enquanto a meta estiver ativa, mesmo com 
 
 ### Assinatura da conta de e-mail
 
-Na linha de uma conta com envio SMTP, abra **Assinatura**. Use o editor para escrever o texto e colocar a imagem na posição do cursor. Você pode usar só texto, só imagem ou os dois no mesmo campo. A imagem aparece no próprio editor ao confirmar o recorte. Use **Substituir imagem** para trocar o arquivo na mesma posição ou o controle sobre a imagem para removê-la. Ao salvar o editor vazio, a conta deixa de acrescentar assinatura.
+Na linha de uma conta com envio SMTP, abra **Assinatura**. Use o editor para escrever o texto e colocar a imagem na posição do cursor. Você pode usar só texto, só imagem ou os dois no mesmo campo. A imagem aparece no próprio editor ao confirmar o recorte. Use o botão com ícone de foto para inserir uma imagem ou substituí-la na mesma posição. O controle sobre a imagem permite removê-la. Ao salvar o editor vazio, a conta deixa de acrescentar assinatura.
 
-O painel mostra as dimensões e o tamanho da imagem original e destaca arquivos acima de **600 × 200 px** ou **120 KiB**. Arraste uma das quatro alças para redimensionar a seleção ou arraste pelo centro para movê-la. Use as setas quando uma alça ou a seleção estiver em foco, ou abra **Coordenadas exatas do recorte** para informar os pixels. Use **Selecionar tudo** e **Inserir imagem reduzida** para manter a área inteira. Os limites são ajustáveis em **Limites da imagem**. Ao salvar, o painel mostra a dimensão e o tamanho efetivamente armazenados.
+Na etapa de recorte, o painel mostra as dimensões e o tamanho do arquivo original, a resolução prevista para a seleção e o limite de saída de **600 × 200 px e 120 KiB**. Arraste uma das quatro alças para redimensionar a seleção ou arraste pelo centro para movê-la. Use as setas quando uma alça ou a seleção estiver em foco, ou abra **Coordenadas exatas do recorte** para informar os pixels. Use **Selecionar tudo** e **Inserir imagem reduzida** para manter a área inteira. A largura e a altura de saída acompanham a proporção do recorte. O painel reduz a imagem quando um limite é ultrapassado e preserva o tamanho do recorte quando ele já cabe. Ao salvar, a tela mostra as dimensões e o tamanho efetivamente armazenados.
 
 ## Componentes de tela
 

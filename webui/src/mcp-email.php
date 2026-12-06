@@ -47,7 +47,7 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
         'create', 'edit' => ['address', 'display_name', 'description', 'allowed_senders', 'readable_roots', 'writable_roots',
             'sent_copy', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
         'remove' => ['confirm'],
-        'signature_save' => ['signature_text', 'image_offset', 'max_width', 'max_height', 'max_kib', 'remove_signature_image'],
+        'signature_save' => ['signature_text', 'image_offset', 'remove_signature_image'],
         'test', 'enable', 'disable' => [],
         default => throw new RuntimeException('Operação de e-mail inválida.', 400),
     };

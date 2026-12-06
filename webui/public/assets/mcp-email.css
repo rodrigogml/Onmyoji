@@ -70,13 +70,9 @@
 }
 
 .mcp-email-signature-toolbar button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
     margin-inline-start: auto;
 }
 
-.mcp-email-signature-toolbar svg,
 .mcp-email-signature-image svg {
     width: 1rem;
     height: 1rem;
@@ -170,6 +166,12 @@
     padding: 0.75rem;
     border: 1px solid var(--border);
     border-radius: 0.7rem;
+}
+
+.mcp-email-signature-size {
+    display: grid;
+    gap: 0.15rem;
+    font-size: 0.875rem;
 }
 
 .mcp-email-crop-stage {

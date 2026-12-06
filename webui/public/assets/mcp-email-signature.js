@@ -7,19 +7,22 @@ const fullArea = ({width, height}) => ({x: 0, y: 0, width, height});
 const isFull = ({rect, bitmap}) => rect.x === 0 && rect.y === 0 && rect.width === bitmap.width && rect.height === bitmap.height;
 
 function cropFields(container) {
+    const panel = container.querySelector('[data-signature-crop]');
     return {
         container,
         file: container.querySelector('[data-signature-file]'),
         source: container.querySelector('[data-signature-source]'),
         viewport: container.querySelector('[data-signature-viewport]'),
         selection: container.querySelector('[data-signature-selection]'),
-        status: container.querySelector('[data-signature-status]'),
-        panel: container.querySelector('[data-signature-crop]'),
+        outputSize: panel.querySelector('[data-signature-output-size]'),
+        panel,
         cancel: container.querySelector('[data-signature-clear]'),
         prepare: container.querySelector('[data-signature-prepare]'),
         save: container.closest('dialog').querySelector('button[type="submit"]'),
         edges: [...container.querySelectorAll('[data-signature-edge]')],
-        limits: [...container.querySelectorAll('[data-signature-limit]')],
+        maxWidth: Number(panel.dataset.maxWidth),
+        maxHeight: Number(panel.dataset.maxHeight),
+        maxBytes: Number(panel.dataset.maxKib) * 1024,
     };
 }
 
@@ -28,6 +31,14 @@ function report(container, message = '', warning = false) {
     status.hidden = !message;
     status.textContent = message;
     status.toggleAttribute('data-signature-warning', warning);
+}
+
+function outputScale({rect, maxWidth, maxHeight}) {
+    return Math.min(1, maxWidth / rect.width, maxHeight / rect.height);
+}
+
+function scaledSize(rect, scale) {
+    return [Math.max(1, Math.round(rect.width * scale)), Math.max(1, Math.round(rect.height * scale))];
 }
 
 function renderCrop(crop) {
@@ -50,6 +61,8 @@ function renderCrop(crop) {
     selection.style.height = `${100 * rect.height / bitmap.height}%`;
     selection.toggleAttribute('data-signature-full-area', isFull(crop));
     for (const field of crop.edges) field.value = rect[field.dataset.signatureEdge];
+    const [outputWidth, outputHeight] = scaledSize(rect, outputScale(crop));
+    crop.outputSize.textContent = `Saída prevista ${outputWidth} × ${outputHeight} px`;
     crop.prepare.textContent = isFull(crop) ? 'Inserir imagem reduzida' : 'Inserir recorte';
 }
 
@@ -89,8 +102,8 @@ async function pickImage(container) {
         crop.panel.hidden = false;
         renderCrop(crop);
         const info = label(bitmap.width, bitmap.height, file.size);
-        const above = bitmap.width > 600 || bitmap.height > 200 || file.size > 120 * 1024;
-        report(container, above ? `${info}. Acima da recomendação de 600 × 200 px ou 122.880 bytes.` : info, above);
+        const above = bitmap.width > crop.maxWidth || bitmap.height > crop.maxHeight || file.size > crop.maxBytes;
+        report(container, above ? `Original ${info}. Acima do limite de saída.` : `Original ${info}`, above);
         crop.panel.scrollIntoView({block: 'nearest'});
     } catch (error) {
         if (crops.get(container) !== crop) return;
@@ -102,22 +115,14 @@ async function pickImage(container) {
 }
 
 async function prepareImage(crop) {
-    const invalid = crop.limits.find(input => !input.checkValidity());
-    if (invalid) {
-        invalid.closest('details').open = true;
-        invalid.reportValidity();
-        return;
-    }
-    const [width, height, kib] = crop.limits.map(input => input.valueAsNumber);
     const {rect, bitmap, container} = crop;
     const canvas = document.createElement('canvas');
-    let ratio = Math.min(1, width / rect.width, height / rect.height);
+    let ratio = outputScale(crop);
     crop.prepare.disabled = true;
     try {
         let blob;
         do {
-            canvas.width = Math.max(1, Math.floor(rect.width * ratio));
-            canvas.height = Math.max(1, Math.floor(rect.height * ratio));
+            [canvas.width, canvas.height] = scaledSize(rect, ratio);
             const context = canvas.getContext('2d');
             context.imageSmoothingQuality = 'high';
             context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
@@ -125,7 +130,7 @@ async function prepareImage(crop) {
             if (crops.get(container) !== crop || rect !== crop.rect) return;
             if (!blob) throw new Error('Não foi possível preparar essa imagem.');
             ratio *= 0.8;
-        } while (blob.size > kib * 1024);
+        } while (blob.size > crop.maxBytes);
         const data = new Uint8Array(await blob.arrayBuffer());
         if (crops.get(container) !== crop || rect !== crop.rect) return;
         let binary = '';
@@ -176,9 +181,7 @@ document.addEventListener('change', ({target}) => {
         return;
     }
     const crop = crops.get(container);
-    if (!crop?.bitmap) return;
-    if (target.matches('[data-signature-limit]')) crop.rect = {...crop.rect};
-    if (!target.matches('[data-signature-edge]')) return;
+    if (!crop?.bitmap || !target.matches('[data-signature-edge]')) return;
     const {bitmap} = crop;
     const [left, top, width, height] = crop.edges.map(input => Math.round(input.valueAsNumber) || 0);
     const x = clamp(left, 0, bitmap.width - 1);

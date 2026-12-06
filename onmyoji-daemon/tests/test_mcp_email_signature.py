@@ -33,12 +33,12 @@ def test_signature_save_resize_serve_and_remove(tmp_path):
         "smtp": {"host": "mail.example.test", "security": "tls", "credential_profile": "local",
                  "credential_entry_path": "e-mail/conta", "protocol": "smtp"},
     })
-    fields = {"name": "conta", "signature_text": "Equipe\r\nContato", "max_width": "600", "max_height": "200", "max_kib": "120"}
+    fields = {"name": "conta", "signature_text": "Equipe\r\nContato"}
 
     def save(**changes):
         return web.dispatch(config, "signature_save", {**fields, **changes, "revision": web.dispatch(config, "status", {})["revision"]})
 
-    save(signature_upload=b64encode(image_bytes()).decode(), image_offset="6")
+    save(signature_upload=b64encode(image_bytes()).decode(), image_offset="6", max_height="50")
     signature = config.email()["accounts"]["conta"]["signature"]
     assert signature["text"] == "Equipe\nContato"
     assert signature["image_offset"] == 6
@@ -47,8 +47,16 @@ def test_signature_save_resize_serve_and_remove(tmp_path):
     assert path.read_bytes() == read_image(tmp_path, signature["image"]).data
     assert web.dispatch(config, "signature_image", {"name": "conta"})["content_type"] == "image/png"
 
-    save(max_height="50")
-    assert config.email()["accounts"]["conta"]["signature"]["image"]["width"] == 100
+    legacy = config.email()
+    old_limits = {**signature_defaults(), "max_width": 1000, "max_height": 500}
+    old_image = store_image(tmp_path, normalize_image(image_bytes(), old_limits))
+    assert (old_image["width"], old_image["height"]) == (800, 400)
+    legacy["accounts"]["conta"]["signature"].update(max_width=1000, max_height=500, image=old_image)
+    config.save_email(legacy)
+    save(image_offset="6")
+    updated = config.email()["accounts"]["conta"]["signature"]
+    assert updated["image"] == signature["image"]
+    assert (updated["max_width"], updated["max_height"], updated["max_kib"]) == (600, 200, 120)
     save(remove_signature_image="1", signature_text="")
     assert "image" not in config.email()["accounts"]["conta"]["signature"]
     with pytest.raises(EmailError, match="não tem imagem"):
