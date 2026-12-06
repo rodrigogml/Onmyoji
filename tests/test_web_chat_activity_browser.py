@@ -105,7 +105,7 @@ ACTIVITY_CHECK = r"""
     await click('.chat-activity > summary');
     if (await evaluate("document.querySelector('.chat-activity').open")) throw Error('A seção não recolheu.');
     await click('[data-chat-conversation-menu]');
-    await click('[data-chat-model-settings]');
+    await click('[data-chat-customize-settings]');
     if (!await evaluate(`(() => {
         const summary = document.querySelector('[data-chat-summary-select]');
         return summary.value === 'detailed'
@@ -114,16 +114,16 @@ ACTIVITY_CHECK = r"""
             && document.querySelector('[data-chat-execution-select]').value === 'true';
     })()`)) throw Error('A personalização não mostrou os três controles e as opções de resumo.');
     await choose('[data-chat-summary-select]', 'none');
-    await click('[data-chat-model-save]');
-    await waitFor(`!document.querySelector('[data-chat-model-dialog]').open
+    await click('[data-chat-customize-save]');
+    await waitFor(`!document.querySelector('[data-chat-customize-dialog]').open
         && document.querySelector('[data-chat-activity-entry="reasoning_summary"]').hidden
         && !document.querySelector('[data-chat-activity-entry="execution"]').hidden`,
         'Desativar o resumo deve ocultar apenas a linha de raciocínio.');
     await click('[data-chat-conversation-menu]');
-    await click('[data-chat-model-settings]');
+    await click('[data-chat-customize-settings]');
     await choose('[data-chat-execution-select]', 'false');
-    await click('[data-chat-model-save]');
-    await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'A preferência de execução não foi salva.');
+    await click('[data-chat-customize-save]');
+    await waitFor("!document.querySelector('[data-chat-customize-dialog]').open", 'A preferência de execução não foi salva.');
     await click('[data-chat-conversation-menu]');
     await click('[data-chat-activity-toggle]');
     await waitFor("!document.querySelector('.chat-activity')", 'A preferência não ocultou os comentários.');

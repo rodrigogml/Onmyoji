@@ -9,7 +9,7 @@ import { createCommentPanel, mergeCommentWindow, prependCommentPage, visibleActi
 import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
 import { bindConversationExport, readConversationForExport, turnFailure } from './chat-export.js';
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
-import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
+import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bindConversationPreferences, bindModelPreferences, bindThreadContextMenu } from './chat-menu.js';
 
 export function initializeChat(chat) {
     if (!chat) return;
@@ -2011,6 +2011,7 @@ export function initializeChat(chat) {
         const control = event.target.closest('[data-chat-thread]');
         if (control) rememberThread(conversations.get(control.dataset.chatThread), true);
     });
+    const openCustomize = bindConversationPreferences(chat, { save: updateConversation, connectionMessage });
     const openModel = bindModelPreferences(chat, {
         load: ({ refresh = false } = {}) => request(refresh ? '/api/conversations/options?refresh=1' : '/api/conversations/options'),
         save: updateConversation,
@@ -2057,6 +2058,7 @@ export function initializeChat(chat) {
         rename: openRename,
         files: () => setFilesOpen(true),
         model: () => { if (active && !active.mutating) openModel(active); },
+        customize: () => { if (active && !active.mutating) openCustomize(active); },
         activity: toggleActivity,
         voice: () => {
             if (!active?.voiceAvailable || active.sending || active.record.archived) return;

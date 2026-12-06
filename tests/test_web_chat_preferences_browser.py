@@ -73,9 +73,34 @@ PREFERENCES_CHECK = r"""
             return fetchPanel(url, options);
         };`);
     await click('[data-chat-conversation-menu]');
+    if (!await evaluate("document.querySelector('[data-chat-model-settings]').textContent.trim() === 'Modelo' && document.querySelector('[data-chat-customize-settings]').textContent.trim() === 'Personalizar conversa'")) {
+        throw Error('Modelo e personalização devem ter entradas separadas.');
+    }
+    await click('[data-chat-customize-settings]');
+    if (!await evaluate(`(() => {
+        const dialog = document.querySelector('[data-chat-customize-dialog]');
+        return dialog.open && dialog.querySelectorAll('select').length === 3
+            && !dialog.querySelector('[data-chat-model-select]')
+            && catalogRequests.length === 0;
+    })()`)) throw Error('Personalizar deve abrir apenas os controles de atividade sem consultar modelos.');
+    await choose('[data-chat-summary-select]', 'concise');
+    await click('[data-chat-customize-save]');
+    await waitFor("!document.querySelector('[data-chat-customize-dialog]').open", 'A personalização não foi salva.');
+    if (!await evaluate(`preferenceWrites.length === 1 && preferenceWrites[0].reasoning_summary === 'concise'
+        && !['model', 'reasoning_effort', 'service_tier'].some(key => key in preferenceWrites[0])`)) {
+        throw Error('Personalizar deve salvar apenas as preferências de atividade.');
+    }
+    await evaluate('preferenceWrites.length = 0');
+    await click('[data-chat-conversation-menu]');
     await click('[data-chat-model-settings]');
     await waitFor("document.querySelector('[data-chat-model-loading]:not([hidden])') && document.querySelector('[data-chat-model-select]').disabled", 'A consulta precisa aparecer dentro do diálogo.');
     await waitFor("document.querySelector('[data-chat-model-dialog]').open && [...document.querySelector('[data-chat-model-select]').options].some(o => o.value === 'rapido')", 'O diálogo não carregou o catálogo.');
+    if (!await evaluate(`(() => {
+        const dialog = document.querySelector('[data-chat-model-dialog]');
+        return dialog.querySelector('h2').textContent === 'Modelo'
+            && dialog.querySelectorAll('select').length === 3
+            && !dialog.querySelector('[data-chat-comments-select]');
+    })()`)) throw Error('Modelo deve conter apenas modelo, esforço e velocidade.');
     if (!await evaluate(`window.catalogRequests.length >= 2 && catalogRequests[0] === '1'
         && catalogRequests.slice(1).every(value => value === null)
         && JSON.stringify([...document.querySelector('[data-chat-model-select]').options].map(option => option.value))
@@ -100,7 +125,7 @@ PREFERENCES_CHECK = r"""
     await choose('[data-chat-effort-select]', 'low');
     await click('[data-chat-model-save]');
     await waitFor("!document.querySelector('[data-chat-model-dialog]').open", 'As escolhas não foram salvas.');
-    if (!await evaluate("preferenceWrites.length === 1 && preferenceWrites[0].service_tier === null")) {
+    if (!await evaluate("preferenceWrites.length === 1 && preferenceWrites[0].service_tier === null && !['show_activity', 'reasoning_summary', 'show_execution'].some(key => key in preferenceWrites[0])")) {
         throw Error('O ajuste incompatível deve voltar à herança no pedido de gravação.');
     }
     await waitFor(`(() => {

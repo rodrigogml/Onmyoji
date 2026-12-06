@@ -253,9 +253,6 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
     const modelSelect = dialog.querySelector('[data-chat-model-select]');
     const effortSelect = dialog.querySelector('[data-chat-effort-select]');
     const speedSelect = dialog.querySelector('[data-chat-speed-select]');
-    const commentsSelect = dialog.querySelector('[data-chat-comments-select]');
-    const summarySelect = dialog.querySelector('[data-chat-summary-select]');
-    const executionSelect = dialog.querySelector('[data-chat-execution-select]');
     const loadingStatus = dialog.querySelector('[data-chat-model-loading]');
     const retry = dialog.querySelector('[data-chat-model-retry]');
     const cancel = dialog.querySelector('[data-chat-model-cancel]');
@@ -292,17 +289,6 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
             || target.speed !== (record.service_tier ?? '');
     }
 
-    function changedActivityFields() {
-        const { show_activity, reasoning_summary, show_execution } = target.original;
-        const comments = commentsSelect.value === 'true';
-        const execution = executionSelect.value === 'true';
-        const fields = {};
-        if (comments !== (show_activity === true)) fields.show_activity = comments;
-        if (summarySelect.value !== (reasoning_summary ?? 'none')) fields.reasoning_summary = summarySelect.value;
-        if (execution !== (show_execution === true)) fields.show_execution = execution;
-        return fields;
-    }
-
     function render({ resetEffort = false } = {}) {
         if (!target) return;
         const { catalog, model, loading, saving } = target;
@@ -328,9 +314,8 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
             : editable && (!model || selectedModel) && (!target.effort || efforts.includes(target.effort)) && validSpeed;
         modelSelect.disabled = effortSelect.disabled = loading || saving || (!editable && !canReset);
         speedSelect.disabled = modelSelect.disabled || (!speeds.length && !target.speed);
-        commentsSelect.disabled = summarySelect.disabled = executionSelect.disabled = saving;
         const canSaveExecution = !loading && valid;
-        submit.disabled = saving || (!canSaveExecution && (executionChanged() || !Object.keys(changedActivityFields()).length));
+        submit.disabled = saving || !canSaveExecution;
         cancel.disabled = saving;
         retry.hidden = loading || saving || !target.retry;
         loadingStatus.hidden = !loading;
@@ -381,7 +366,6 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         target.speed = speedSelect.value;
         render();
     });
-    for (const field of [commentsSelect, summarySelect, executionSelect]) field.addEventListener('change', () => render());
     cancel.addEventListener('click', () => dialog.close());
     retry.addEventListener('click', loadCatalog);
     dialog.addEventListener('close', () => {
@@ -394,7 +378,7 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         event.preventDefault();
         const request = target;
         if (!request || submit.disabled) return;
-        const fields = changedActivityFields();
+        const fields = {};
         if (executionChanged()) Object.assign(fields, {
             model: request.model || null, reasoning_effort: request.effort || null, service_tier: request.speed || null,
         });
@@ -434,11 +418,73 @@ export function bindModelPreferences(chat, { load, save, connectionMessage }) {
         const { revision, model, reasoning_effort: effort, service_tier: speed } = thread.record;
         target = { thread, revision, original: thread.record, model: model ?? '', effort: effort ?? '', speed: speed ?? '',
             loading: false, saving: false };
-        commentsSelect.value = String(thread.record.show_activity === true);
-        summarySelect.value = thread.record.reasoning_summary ?? 'none';
-        executionSelect.value = String(thread.record.show_execution === true);
         render();
         dialog.showModal();
         void loadCatalog();
+    };
+}
+
+export function bindConversationPreferences(chat, { save, connectionMessage }) {
+    const dialog = chat.querySelector('[data-chat-customize-dialog]');
+    const form = dialog.querySelector('[data-chat-customize-form]');
+    const comments = dialog.querySelector('[data-chat-comments-select]');
+    const summary = dialog.querySelector('[data-chat-summary-select]');
+    const execution = dialog.querySelector('[data-chat-execution-select]');
+    const cancel = dialog.querySelector('[data-chat-customize-cancel]');
+    const submit = dialog.querySelector('[data-chat-customize-save]');
+    const controls = [comments, summary, execution, cancel, submit];
+    let target;
+
+    function notice(text = '', kind = 'error') {
+        notifyChat(comments, { kind, text }, { key: 'chat-customize', dialog });
+    }
+
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+        if (!dialog.open) target = undefined;
+    });
+    dialog.addEventListener('cancel', (event) => {
+        if (target?.saving) event.preventDefault();
+    });
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const request = target;
+        if (!request || request.saving) return;
+        const fields = {};
+        if ((comments.value === 'true') !== (request.original.show_activity === true)) fields.show_activity = comments.value === 'true';
+        if (summary.value !== (request.original.reasoning_summary ?? 'none')) fields.reasoning_summary = summary.value;
+        if ((execution.value === 'true') !== (request.original.show_execution === true)) fields.show_execution = execution.value === 'true';
+        if (!Object.keys(fields).length) {
+            dialog.close();
+            return;
+        }
+        request.saving = true;
+        controls.forEach(control => { control.disabled = true; });
+        notice();
+        try {
+            await save(request.thread, fields, request.revision);
+            if (target === request) {
+                dialog.close();
+                notifyChat(chat.querySelector('[data-chat-conversation-menu]'), { kind: 'success', text: 'Preferências da conversa salvas.' }, { key: 'chat-customize' });
+            }
+        } catch (error) {
+            if (target !== request) return;
+            if (error.code === 'revision_conflict' && error.conversation?.id === request.thread.id) {
+                request.revision = error.conversation.revision;
+                request.original = error.conversation;
+                notice('A conversa foi alterada. Confira as preferências antes de salvar outra vez.', 'warning');
+            } else notice(connectionMessage(error));
+        } finally {
+            request.saving = false;
+            controls.forEach(control => { control.disabled = false; });
+        }
+    });
+    return (thread) => {
+        target = { thread, revision: thread.record.revision, original: thread.record, saving: false };
+        comments.value = String(thread.record.show_activity === true);
+        summary.value = thread.record.reasoning_summary ?? 'none';
+        execution.value = String(thread.record.show_execution === true);
+        notice();
+        dialog.showModal();
     };
 }

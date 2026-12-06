@@ -38,7 +38,8 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
             <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="files" aria-controls="chat-details"><?= $chatIcon('files') ?><span>Arquivos da conversa</span></button>
             <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="export" data-chat-export><?= $chatIcon('download') ?><span>Exportar conversa em Markdown</span></button>
             <?php if ($live) : ?>
-                <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Personalizar conversa</span></button>
+                <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Modelo</span></button>
+                <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="customize" data-chat-customize-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Personalizar conversa</span></button>
                 <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="activity" data-chat-activity-toggle><?= $chatIcon('chat') ?><span>Mostrar comentários do agente</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
                 <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="voice" data-chat-voice-replies hidden><?= $chatIcon('microphone') ?><span>Receber respostas em áudio</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
             <?php endif; ?>
@@ -328,13 +329,25 @@ if ($chatLive ?? false) :
     </dialog>
     <dialog class="chat-rename-dialog chat-model-dialog" data-chat-model-dialog aria-labelledby="chat-model-title">
         <form data-chat-model-form>
-            <h2 id="chat-model-title">Personalizar conversa</h2>
+            <h2 id="chat-model-title">Modelo</h2>
             <label for="chat-model-select">Modelo</label>
             <select id="chat-model-select" data-chat-model-select disabled><option value="">Herdar padrão</option></select>
             <label for="chat-effort-select">Esforço de raciocínio</label>
             <select id="chat-effort-select" data-chat-effort-select disabled><option value="">Herdar padrão</option></select>
             <label for="chat-speed-select">Velocidade</label>
             <select id="chat-speed-select" data-chat-speed-select disabled><option value="">Herdar padrão</option></select>
+            <p class="chat-model-status" data-chat-model-loading role="status" hidden>Consultando modelos…</p>
+            <div class="chat-rename-actions">
+                <button type="button" class="chat-icon-button" data-chat-model-retry hidden>Tentar novamente</button>
+                <button type="button" class="chat-icon-button" data-chat-model-cancel autofocus>Cancelar</button>
+                <button type="submit" class="chat-new-button" data-chat-model-save disabled>Salvar</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog class="chat-rename-dialog chat-model-dialog" data-chat-customize-dialog aria-labelledby="chat-customize-title">
+        <form data-chat-customize-form>
+            <h2 id="chat-customize-title">Personalizar conversa</h2>
             <label for="chat-comments-select">Comentários</label>
             <select id="chat-comments-select" data-chat-comments-select>
                 <option value="false">Desativados</option>
@@ -352,11 +365,9 @@ if ($chatLive ?? false) :
                 <option value="false">Desativada</option>
                 <option value="true">Ativada</option>
             </select>
-            <p class="chat-model-status" data-chat-model-loading role="status" hidden>Consultando modelos…</p>
             <div class="chat-rename-actions">
-                <button type="button" class="chat-icon-button" data-chat-model-retry hidden>Tentar novamente</button>
-                <button type="button" class="chat-icon-button" data-chat-model-cancel autofocus>Cancelar</button>
-                <button type="submit" class="chat-new-button" data-chat-model-save disabled>Salvar</button>
+                <button type="button" class="chat-icon-button" data-chat-customize-cancel autofocus>Cancelar</button>
+                <button type="submit" class="chat-new-button" data-chat-customize-save>Salvar</button>
             </div>
         </form>
     </dialog>
