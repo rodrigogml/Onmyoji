@@ -219,8 +219,9 @@ def set_enabled(root: Path, service: str, enabled: bool) -> tuple[bool, str]:
 def _pid_alive(pid: int) -> bool:
     if pid <= 0: return False
     if os.name == "nt":
-        result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], text=True, capture_output=True, check=False)
-        return str(pid) in result.stdout and "No tasks" not in result.stdout
+        from .windows_update_service import _pid_alive as windows_pid_alive
+
+        return windows_pid_alive(pid)
     try: os.kill(pid, 0)
     except PermissionError: return True
     except OSError: return False
@@ -783,7 +784,7 @@ def service_is_active(root: Path) -> bool:
     if not name: return False
     command = ["sc.exe", "query", name] if os.name == "nt" else _systemctl(str(info.get("scope") or "system"), "show", "--property=ActiveState", "--value", name)
     try:
-        value = subprocess.run(command, text=True, capture_output=True, check=False, timeout=10)
+        value = subprocess.run(command, text=True, encoding="oem" if os.name == "nt" else "utf-8", errors="replace", capture_output=True, check=False, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False
     if value.returncode != 0: return False
@@ -796,7 +797,7 @@ def service_status(root: Path) -> tuple[bool, str]:
     info = service_info(root)
     if not info: return False, "Serviço do sistema operacional não está instalado para esta instância."
     if os.name == "nt":
-        value = subprocess.run(["sc.exe", "query", str(info["name"])], text=True, capture_output=True, check=False)
+        value = subprocess.run(["sc.exe", "query", str(info["name"])], text=True, encoding="oem", errors="replace", capture_output=True, check=False)
         return value.returncode == 0, (value.stdout or value.stderr).strip()
     scope, name = str(info.get("scope") or "system"), str(info["name"])
     value = subprocess.run(_systemctl(scope, "status", name, "--no-pager"), text=True, capture_output=True, check=False)
@@ -874,18 +875,18 @@ def _run_service_action(root: Path, action: str, use_sudo: bool = False) -> tupl
     if not command: return False, "Ação de serviço inválida."
     name = str(info["name"])
     if action == "force":
-        stopped = subprocess.run(["sc.exe", "stop", name], text=True, capture_output=True, check=False)
+        stopped = subprocess.run(["sc.exe", "stop", name], text=True, encoding="oem", errors="replace", capture_output=True, check=False)
         if stopped.returncode not in {0, 1062}: return False, (stopped.stderr or stopped.stdout).strip()
         confirmed, status = _wait_for_windows_service_state(root, "STOPPED")
         if not confirmed: return False, status
         return True, "Solicitação de parada forçada concluída."
     if action == "restart":
-        stopped = subprocess.run(["sc.exe", "stop", name], text=True, capture_output=True, check=False)
+        stopped = subprocess.run(["sc.exe", "stop", name], text=True, encoding="oem", errors="replace", capture_output=True, check=False)
         if stopped.returncode not in {0, 1062}: return False, (stopped.stderr or stopped.stdout).strip()
         confirmed, status = _wait_for_windows_service_state(root, "STOPPED")
         if not confirmed: return False, status
         command = "start"
-    value = subprocess.run(["sc.exe", command, name], text=True, capture_output=True, check=False)
+    value = subprocess.run(["sc.exe", command, name], text=True, encoding="oem", errors="replace", capture_output=True, check=False)
     accepted = {0, 1056} if command == "start" else {0, 1062}
     if value.returncode not in accepted: return False, (value.stderr or value.stdout).strip()
     expected = "RUNNING" if command == "start" else "STOPPED"

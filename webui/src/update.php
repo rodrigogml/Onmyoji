@@ -7,6 +7,7 @@ require_once __DIR__ . '/windows-update.php';
 require_once __DIR__ . '/update-local.php';
 require_once __DIR__ . '/update-origin.php';
 require_once __DIR__ . '/update-job.php';
+require_once __DIR__ . '/daemon-control.php';
 
 const WEBUI_UPDATE_UPSTREAM = 'refs/remotes/upstream/main';
 const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';

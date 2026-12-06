@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { exit(2); }
+$root = dirname(__DIR__);
+require __DIR__ . '/src/update.php';
+require_once __DIR__ . '/src/daemon-control.php';
+$id = $argv[1] ?? '';
+$job = daemonReadJob($root);
+if (!is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/', $id) || ($job['id'] ?? null) !== $id || $job['status'] !== 'queued') {
+    exit(2);
+}
+try {
+    updateWithLock($root, static function () use ($root, $id, &$job): void {
+        $job = daemonReadJob($root);
+        if (($job['id'] ?? null) !== $id || $job['status'] !== 'queued') {
+            throw new RuntimeException('A operação pendente mudou. Atualize o estado.');
+        }
+        $job['status'] = 'running';
+        $job['message'] = match ($job['action']) {
+            'start' => 'Iniciando e verificando o daemon…',
+            'stop' => 'Parando e verificando o daemon…',
+            'restart' => 'Reiniciando e verificando a nova execução…',
+        };
+        daemonWriteJob($root, $job);
+        $result = daemonControlCall($root, ['--action', $job['action']], 180);
+        $job['status'] = ($result['ok'] ?? false) === true ? 'success' : 'error';
+        $job['message'] = $result['message'] ?? 'O controle não confirmou a operação. Consulte o estado atual.';
+        $job['finished'] = time();
+        daemonWriteJob($root, $job);
+    });
+} catch (Throwable $error) {
+    if (($job['id'] ?? null) === $id) {
+        $job['status'] = 'error';
+        $job['message'] = $error instanceof RuntimeException ? $error->getMessage() : 'O controle falhou. Consulte o estado atual e os logs locais.';
+        $job['finished'] = time();
+        daemonWriteJob($root, $job);
+    }
+}

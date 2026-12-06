@@ -2,6 +2,7 @@ import { clearPortalNotifications, showPortalNotification as notify, showRendere
 import { openChatList, portalSection } from './chat-navigation.js';
 import { createUpdateProgress } from './update-progress.js';
 import { createKeepassLifecycle } from './keepass-lifecycle.js';
+import { initializeDaemon } from './daemon-controls.js';
 
 (() => {
     if (typeof fetch !== 'function') return;
@@ -410,6 +411,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
             syncTabs();
             updateProgress.sync();
             initializeChat(next);
+            initializeDaemon(next);
             void initializeSkills(next);
             main.focus({ preventScroll: true });
             window.scrollTo(0, 0);
@@ -917,6 +919,7 @@ import { createKeepassLifecycle } from './keepass-lifecycle.js';
     const initialView = document.getElementById('portal-view');
     keepass.observe(initialView);
     initializeChat(initialView);
+    initializeDaemon(initialView);
     void initializeSkills(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(() =>
         checkForUpdates(currentSection() === 'git' ? 'screen' : 'header')));

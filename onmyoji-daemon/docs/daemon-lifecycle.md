@@ -34,3 +34,13 @@ Cada inicialização gera um UUID, publicado no lock, em `process.json` e no RPC
 > Uma resposta do daemon antigo, uma versão desatualizada ou um RPC cujo PID difere do serviço produz erro. O controle não finaliza automaticamente um processo fora do serviço para ocultar o conflito. Consulte o status e os logs da instância, identifique e encerre o processo conflitante pelo sistema operacional antes de iniciar novamente o serviço.
 
 Essa confirmação cobre o supervisor. A prontidão de módulos, como o Telegram, continua sendo verificada separadamente pelos respectivos roteiros. Reiniciar um módulo interno, como `restart gateway`, não reinicia o supervisor.
+
+## Controle pela Web UI
+
+A página **Daemon** usa os componentes compartilhados do portal e apresenta estado do supervisor, modo serviço/processo, tempo ativo, versões instalada e carregada, configuração pendente, vínculo com o gestor e serviços internos habilitados ou desabilitados. PID e início da execução ficam em detalhes expansíveis. O estado é atualizado com a página visível; o painel não confunde um serviço ativo com um supervisor cuja identidade foi confirmada.
+
+**Iniciar**, **Parar** e **Reiniciar** exigem sessão administrativa, CSRF e confirmação em diálogo. O servidor revalida o estado antes de enfileirar a operação. O worker independente chama `management.daemon_action`, sem elevar privilégios nem trocar um serviço por processo local. A conta do painel precisa ter as permissões já configuradas para controlar o serviço. Falhas de permissão orientam o uso do setup; a Web não altera ACLs ou a conta do serviço.
+
+O worker registra o resultado em `tmp/web-ui/update/daemon-job.json` e usa o mesmo lock das atualizações do sistema. Uma operação pendente impede controles duplicados e a atualização concorrente. Uma recuperação de atualização pendente bloqueia os controles até ser concluída na tela de atualização. A última operação continua visível ao navegar ou recarregar a página. Uma operação que exceda quatro minutos é apresentada como falha de confirmação; o lock continua protegendo o trabalho que ainda estiver ativo.
+
+O acesso remoto pode cair durante o reinício. O navegador consulta novamente o resultado quando a conexão volta, sem reenviar o comando automaticamente. Parar o daemon também pode parar o túnel usado para acessar o painel; nesse caso, a retomada exige o endereço local do painel ou o setup. O worker confirma o resultado pelo contrato de ciclo de vida, independentemente da conexão com o navegador. Logs detalhados, diagnósticos de prontidão e reinício individual de módulos não fazem parte desta página.

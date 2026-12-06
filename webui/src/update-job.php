@@ -53,7 +53,8 @@ function updateWriteJob(string $root, array $job): void
 
 function updateJobInProgress(string $root): bool
 {
-    return in_array(updateReadJob($root)['status'] ?? null, ['queued', 'running'], true);
+    return in_array(updateReadJob($root)['status'] ?? null, ['queued', 'running'], true)
+        || (function_exists('daemonReadJob') && in_array(daemonReadJob($root)['status'] ?? null, ['queued', 'running'], true));
 }
 
 /** Mantém a fase do daemon mesmo quando o worker volta a restaurar alterações ou verificar o resultado. */

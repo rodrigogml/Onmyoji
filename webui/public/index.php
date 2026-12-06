@@ -23,6 +23,7 @@ preg_match('~\A/apps/(' . WEB_MINI_APP_SLUG . ')/?\z~D', $path, $miniAppLaunch);
 $opensMiniApp = webMiniAppSlug($miniAppLaunch[1] ?? null);
 $conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1;
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
+$daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
 if (!$conversationApi && !$opensMiniApp && !in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
@@ -51,7 +52,7 @@ if (!$conversationApi && !$skillsApi && !$opensMiniApp && isset($_GET['asset']))
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi,
+    $root, $secure, $method, $conversationApi || $skillsApi || $daemonApi,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
@@ -71,6 +72,10 @@ if ($skillsApi) {
     handleSkillsApi($root, $method, $secure, $_GET['api']);
 }
 require __DIR__ . '/../src/update.php';
+require_once __DIR__ . '/../src/daemon-control.php';
+if ($daemonApi) {
+    handleDaemonApi($root, $method, $secure);
+}
 require __DIR__ . '/../src/update-guide.php';
 require __DIR__ . '/../src/cloudflare.php';
 require __DIR__ . '/../src/keepass.php';
@@ -512,9 +517,14 @@ switch ($section) {
         }
         break;
     case 'daemon':
-        $daemon = readDaemon($root);
-        $summary = [['label' => 'Supervisor', 'value' => $daemon['status'], 'icon' => 'activity']];
-        $details = $daemon['services'];
+        $daemon = null;
+        $daemonError = null;
+        try {
+            $daemon = daemonControlCall($root, ['--control-status']);
+        } catch (RuntimeException $error) {
+            $daemonError = $error->getMessage();
+        }
+        $daemonJob = daemonReadJob($root);
         break;
     case 'keepass':
         $keepassState = [];
