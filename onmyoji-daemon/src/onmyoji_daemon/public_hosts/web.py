@@ -16,6 +16,8 @@ FIELDS = {
     "list": (),
     "save": ("alias", "revision", "origin"),
     "link_tunnel": ("tunnel", "route", "revision"),
+    "rename": ("alias", "new_alias", "revision"),
+    "delete": ("alias", "revision"),
 }
 
 
@@ -34,7 +36,11 @@ def perform(root: Path, action: str, payload: dict) -> dict:
                 "tunnel_routes": routes, "tunnel_issue": issue}
     if action == "save":
         return catalog.save(**payload, create_only=True)
-    return catalog.save(payload["tunnel"], **payload, create_only=True)
+    if action == "link_tunnel":
+        return catalog.save(payload["tunnel"], **payload, create_only=True)
+    if action == "rename":
+        return catalog.rename(**payload)
+    return catalog.delete(**payload)
 
 
 def main() -> int:

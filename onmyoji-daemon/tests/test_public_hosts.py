@@ -121,6 +121,69 @@ def test_tunnel_route_change_preserves_the_approved_origin(tmp_path):
     assert catalog.inspect("painel")["reason_code"] == "tunnel_catalog_unavailable"
 
 
+def test_renaming_host_keeps_tunnel_route_and_every_service_reference(tmp_path):
+    tunnels = _panel_tunnel(tmp_path)
+    catalog = PublicHostCatalog(tmp_path)
+    host = catalog.save("antigo", 0, tunnel="akuma")
+    catalog.save("reservado", 1, origin="https://outro.example.com")
+    with catalog.transaction(2) as state:
+        state["bindings"] = {
+            "web-ui": {"hosts": ["reservado", "antigo"]},
+            "mini-apps": {"preferred_host": "antigo", "overrides": {"agenda": "reservado", "financeiro": "antigo"}},
+        }
+    before = catalog.read()
+    for current, new, revision, code in (
+        ("antigo", None, 3, "invalid_alias"),
+        ("antigo", "a" * 65, 3, "invalid_alias_length"),
+        ("antigo", "reservado", 3, "duplicate_alias"),
+        ("antigo", "novo", 2, "stale_revision"),
+        ("ausente", "novo", 3, "host_not_found"),
+    ):
+        with pytest.raises(PublicHostError) as error:
+            catalog.rename(current, new, revision)
+        assert error.value.code == code
+    assert catalog.read() == before
+    assert catalog.rename("antigo", "antigo", 3)["revision"] == 3
+
+    tunnel_before = tunnels.read()
+    assert catalog.rename("antigo", "novo", 3) == {**host, "alias": "novo", "revision": 4}
+    assert catalog.resolve("mini-apps")["alias"] == "novo"
+    assert catalog.resolve("mini-apps", "financeiro")["alias"] == "novo"
+    assert catalog.resolve("mini-apps", "agenda")["alias"] == "reservado"
+    assert catalog.read()["bindings"]["web-ui"]["hosts"] == ["reservado", "novo"]
+    assert set(catalog.read()["hosts"]) == {"novo", "reservado"}
+    assert tunnels.read() == tunnel_before
+
+
+def test_deleting_host_checks_service_references_and_keeps_tunnel(tmp_path):
+    tunnels = _panel_tunnel(tmp_path)
+    catalog = PublicHostCatalog(tmp_path)
+    catalog.save("painel", 0, tunnel="akuma")
+    with catalog.transaction(1) as state:
+        state["bindings"] = {
+            "web-ui": {"hosts": ["painel"]}, "callbacks": {"preferred_host": "painel"},
+            "mini-apps": {"overrides": {"agenda": "painel"}},
+        }
+    with pytest.raises(PublicHostError, match="Callbacks, Mini Apps, Interface web") as in_use:
+        catalog.delete("painel", 2)
+    assert in_use.value.code == "host_in_use"
+    assert catalog.read()["revision"] == 2
+    with catalog.transaction(2) as state:
+        state["bindings"].clear()
+    with pytest.raises(PublicHostError) as stale:
+        catalog.delete("painel", 2)
+    assert stale.value.code == "stale_revision"
+
+    tunnel_before = tunnels.read()
+    assert catalog.delete("painel", 3) == {"alias": "painel", "revision": 4}
+    with pytest.raises(PublicHostError) as missing:
+        catalog.delete("painel", 4)
+    assert missing.value.code == "host_not_found"
+    assert catalog.read()["hosts"] == {}
+    assert tunnels.read() == tunnel_before
+    assert catalog.accepts_origin("https://akuma.example.com")
+
+
 def test_legacy_tunnel_with_multiple_routes_requires_a_hostname(tmp_path):
     tunnels = CloudflareManagementCatalog(tmp_path)
     with tunnels.transaction() as state:

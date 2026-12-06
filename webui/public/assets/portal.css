@@ -310,6 +310,27 @@ dialog[data-portal-dialog][open] {
     flex-direction: column;
 }
 
+dialog[data-portal-dialog][data-portal-fit-viewport][open] {
+    position: fixed;
+    inset-block: var(--portal-viewport-center, 50%) auto;
+    inset-inline: 0;
+    margin-block: 0;
+    translate: 0 -50%;
+    max-height: min(48rem, calc(var(--portal-viewport-height, 100dvh) - 1rem));
+}
+
+[data-portal-fit-viewport] .form-field > input {
+    font-size: max(1rem, 16px);
+}
+
+[data-portal-fit-viewport] .form-footer > .primary-button {
+    padding-inline: clamp(0.65rem, 3vw, 1.2rem);
+}
+
+[data-portal-fit-viewport] .portal-dialog-body {
+    overflow-anchor: none;
+}
+
 .portal-dialog-form {
     display: flex;
     flex-direction: column;

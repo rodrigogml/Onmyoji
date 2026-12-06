@@ -77,8 +77,11 @@ def test_panel_proof_validates_tls_and_records_independent_external_receipt(tmp_
         assert {item["scope"] for item in check.evidence(catalog.inspect("painel")) if item["service"] == "web-ui"} == {
             "server_local_address", "external_browser",
         }
+        confirmed = check.evidence(catalog.inspect("painel"))
+        catalog.rename("painel", "novo-painel", 1)
+        assert check.evidence(catalog.inspect("novo-painel")) == confirmed
         monkeypatch.setattr(validation.time, "time", lambda: external["expires_at"] + 1)
-        assert check.evidence(catalog.inspect("painel")) == []
+        assert check.evidence(catalog.inspect("novo-painel")) == []
 
 
 @pytest.mark.parametrize(("status", "expected"), [(200, "wrong_instance"), (301, "redirected"), (404, "route_unavailable")])

@@ -81,6 +81,8 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
     assert "outro.example.com · painel-alternativo" in page
     assert "externo.example.com" not in page
     assert page.count('name="alias"') == 1
+    assert '<h2 id="hosts-direct-title">Cadastrar host</h2>' in page
+    assert 'Cadastrar host direto' not in page
     assert 'data-portal-pattern-max-length="64"' in page
     assert "Um exemplo válido é akuma-web." in page
     assert all(f'id="hosts-{panel}"' not in page for panel in ("defaults", "validation", "import"))
@@ -122,6 +124,20 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
     assert hosts["painel-alternativo"]["access"] == {
         "type": "tunnel", "tunnel_alias": "painel-alternativo", "route": "outro.example.com",
     }
+    invalid_rename = post("rename", "2", expected=422, alias="painel-alternativo", new_alias="Akuma")
+    assert invalid_rename["errorCode"] == "invalid_alias"
+    duplicate = post("rename", "2", expected=422, alias="painel-alternativo", new_alias="akuma")
+    assert duplicate["errorCode"] == "duplicate_alias"
+    renamed = post("rename", "2", alias="painel-alternativo", new_alias="meu-painel")
+    assert renamed["ok"] and 'id="host-meu-painel"' in renamed["markup"]
+    assert catalog.read()["hosts"]["meu-painel"] == hosts["painel-alternativo"]
+    catalog.bind("mini-apps", 3, host="meu-painel")
+    refused = post("delete", "4", expected=422, alias="meu-painel")
+    assert refused["errorCode"] == "host_in_use" and "Mini Apps" in refused["message"]["text"]
+    catalog.bind("mini-apps", 4, host=None)
+    deleted = post("delete", "5", alias="meu-painel")
+    assert deleted["ok"] and 'id="host-meu-painel"' not in deleted["markup"]
+    assert set(catalog.read()["hosts"]) == {"akuma"}
 
 
 def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_path, hosts_panel):
@@ -174,4 +190,81 @@ def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_pat
         await submit(tunnel);
         await waitFor("!document.querySelector('#hosts-tunnel-dialog').open && document.querySelector('#host-painel-alternativo')",
             'O vínculo não atualizou a tabela com o alias do túnel.');
+
+        const edit = '#hosts-edit-painel-alternativo';
+        await click('#hosts-open-edit-painel-alternativo');
+        await waitFor(element(edit + ' input[name=new_alias]') + "?.value === 'painel-alternativo'", 'O alias não veio preenchido.');
+        await write(edit + ' input[name=new_alias]', 'painel');
+        await submit(edit);
+        await waitFor(element('#host-painel') + "?.textContent.includes('Túnel · painel-alternativo')",
+            'O alias novo não preservou a identificação do túnel.');
+
+        const remove = '#hosts-delete-painel';
+        await click('#hosts-open-delete-painel');
+        await waitFor('document.activeElement === ' + element(remove + ' [data-portal-close-dialog]'), 'O foco deve começar em Cancelar.');
+        await click(remove + ' [data-portal-close-dialog]');
+        await waitFor('document.activeElement === ' + element('#hosts-open-delete-painel'), 'Cancelar não devolveu o foco.');
+        await click('#hosts-open-delete-painel');
+        await submit(remove);
+        await waitFor('!' + element('#host-painel') + ' && document.activeElement === ' + element('#hosts-open-direct'),
+            'A exclusão não atualizou a tabela ou não devolveu o foco ao catálogo.');
+    ''')
+
+
+def test_host_form_fits_visible_viewport_when_mobile_keyboard_opens(tmp_path, hosts_panel):
+    _, cookies, base_url = hosts_panel
+    run_browser_check(tmp_path, base_url, cookies, r'''
+        await command('Emulation.setDeviceMetricsOverride', {width:320, height:720, deviceScaleFactor:1, mobile:true});
+        await command('Page.enable');
+        await command('Page.addScriptToEvaluateOnNewDocument', {source: `
+            const viewport = Object.assign(new EventTarget(), {width: 320, height: 720, offsetLeft: 0, offsetTop: 0, scale: 1});
+            Object.defineProperty(window, 'visualViewport', {value: viewport});
+        `});
+        const visible = (height, offsetTop, event) => evaluate(`Object.assign(visualViewport, {height: ${height}, offsetTop: ${offsetTop}});
+            visualViewport.dispatchEvent(new Event('${event}'))`);
+        const check = (selector) => `(() => {
+            const dialog = document.querySelector('#hosts-direct-dialog');
+            const input = dialog.querySelector('${selector}');
+            const body = dialog.querySelector('.portal-dialog-body').getBoundingClientRect();
+            const bounds = dialog.getBoundingClientRect();
+            const control = input.getBoundingClientRect();
+            const footer = dialog.querySelector('.form-footer').getBoundingClientRect();
+            return bounds.top >= visualViewport.offsetTop && bounds.left >= 0 && bounds.right <= innerWidth
+                && bounds.bottom <= visualViewport.offsetTop + visualViewport.height
+                && control.top >= body.top - 1 && control.bottom <= body.bottom + 1 && footer.bottom <= bounds.bottom;
+        })()`;
+        const assertFits = async (selector, message) => {
+            try { await waitFor(check(selector), message); }
+            catch (error) {
+                const layout = await evaluate(`JSON.stringify([...document.querySelectorAll(
+                    '#hosts-direct-dialog, #hosts-direct-dialog .portal-dialog-body, #hosts-direct-dialog .form-footer, ${selector}'
+                )].map(element => [element.className, element.getBoundingClientRect().toJSON(), element.style.cssText,
+                    element.scrollTop, element.scrollHeight, document.activeElement.id]))`);
+                throw Error(error.message + '\n' + layout);
+            }
+        };
+
+        await command('Page.navigate', {url: base + '/?section=hosts'});
+        await waitFor("document.readyState === 'complete' && document.querySelector('#hosts-open-direct')", 'O catálogo não abriu.');
+        await evaluate("document.querySelector('#hosts-open-direct').click()");
+        await evaluate("document.querySelector('#hosts-direct-alias').focus({preventScroll: true})");
+        await visible(220, 0, 'resize');
+        await assertFits('#hosts-direct-alias', 'O teclado cobriu o alias, o diálogo ou o rodapé no celular.');
+
+        await evaluate("document.querySelector('#hosts-direct-origin').focus({preventScroll: true})");
+        await visible(225, 95, 'scroll');
+        await assertFits('#hosts-direct-origin', 'O diálogo não acompanhou o teclado nem trouxe a URL para a área rolável.');
+        const styled = await evaluate(`(() => {
+            const alias = getComputedStyle(document.querySelector('#hosts-direct-alias'));
+            const url = getComputedStyle(document.querySelector('#hosts-direct-origin'));
+            return alias.backgroundColor === url.backgroundColor && alias.borderRadius === url.borderRadius
+                && parseFloat(url.borderRadius) > 0 && parseFloat(url.fontSize) >= 16;
+        })()`);
+        if (!styled) throw Error('Os campos do modal não compartilham o estilo do portal.');
+
+        await command('Emulation.setDeviceMetricsOverride', {width:820, height:720, deviceScaleFactor:1, mobile:true});
+        await visible(320, 0, 'resize');
+        await assertFits('#hosts-direct-origin', 'O diálogo ficou atrás do teclado no tablet.');
+        await visible(720, 0, 'resize');
+        await assertFits('#hosts-direct-origin', 'Fechar o teclado não restaurou a área do diálogo.');
     ''')

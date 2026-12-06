@@ -169,9 +169,7 @@ class HostValidation:
         return self._record(host, service, attempt["fingerprint"], "external", "external_browser",
                             "verified", 200, observed_at)
 
-    def evidence(self, host: dict) -> list[dict]:
-        """Retorna somente observações vigentes da definição consultada."""
-        observations = []
+    def _current_evidence(self, host: dict):
         fingerprint = _fingerprint(host)
         for service in proof.PREFIXES:
             for source in ("server", "external"):
@@ -181,7 +179,17 @@ class HostValidation:
                     if (data.get("fingerprint") == fingerprint and time.time() < data["expires_at"]
                             and data.get("code") in MESSAGES and data["service"] == service):
                         data.pop("fingerprint")
-                        observations.append(data)
+                        yield source, data
                 except (OSError, ValueError, TypeError, AttributeError, KeyError):
                     continue
-        return observations
+
+    def evidence(self, host: dict) -> list[dict]:
+        """Retorna somente observações vigentes da definição consultada."""
+        return [data for _, data in self._current_evidence(host)]
+
+    def copy_evidence(self, host: dict, previous_alias: str) -> None:
+        """Preserva observações concluídas para a mesma rota antes de publicar o novo alias."""
+        fingerprint = _fingerprint(host)
+        for source, data in self._current_evidence({**host, "alias": previous_alias}):
+            write_instance_text(self.root, self._path(host["alias"], data["service"], source),
+                                json.dumps({**data, "fingerprint": fingerprint}, indent=2))

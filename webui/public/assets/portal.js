@@ -17,6 +17,35 @@ import { initializeDaemon } from './daemon-controls.js';
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
+    const fittedDialogSelector = 'dialog[data-portal-fit-viewport][open]';
+    const visualViewport = window.visualViewport;
+    let dialogFitFrame;
+
+    function fitOpenDialog() {
+        if (!visualViewport || dialogFitFrame || !main.querySelector(fittedDialogSelector)) return;
+        dialogFitFrame = requestAnimationFrame(() => {
+            dialogFitFrame = null;
+            const dialog = main.querySelector(fittedDialogSelector);
+            if (!dialog || Math.abs(visualViewport.scale - 1) > 0.01) return;
+            const { height, offsetTop } = visualViewport;
+            dialog.style.setProperty('--portal-viewport-center', `${offsetTop + height / 2}px`);
+            dialog.style.setProperty('--portal-viewport-height', `${height}px`);
+            const field = document.activeElement;
+            const body = field instanceof HTMLInputElement && dialog.contains(field) ? field.closest('.portal-dialog-body') : null;
+            if (!body) return;
+            const visible = body.getBoundingClientRect();
+            const control = field.getBoundingClientRect();
+            if (control.top < visible.top + 4) body.scrollBy({ top: control.top - visible.top - 4, behavior: 'instant' });
+            else if (control.bottom > visible.bottom - 4) body.scrollBy({ top: control.bottom - visible.bottom + 4, behavior: 'instant' });
+        });
+    }
+
+    visualViewport?.addEventListener('resize', fitOpenDialog);
+    visualViewport?.addEventListener('scroll', fitOpenDialog);
+    document.addEventListener('focusin', (event) => {
+        if (event.target.closest(fittedDialogSelector)) fitOpenDialog();
+    });
+
     const updateProgress = createUpdateProgress(main, (message) =>
         notify({ kind: 'error', text: message }, { key: 'update:status', passive: true }));
     const sectionLoading = document.createElement('div');
@@ -740,6 +769,12 @@ import { initializeDaemon } from './daemon-controls.js';
                 const fallback = tunnelDialogForm ? 'cloudflare-include-tunnel'
                     : zoneDialogForm ? 'cloudflare-include-zone' : 'cloudflare-include-account';
                 const focus = document.getElementById(openerId) ?? document.getElementById(fallback);
+                focus?.focus({ preventScroll: true });
+                if (focus) feedback.toFocus = focus;
+            }
+            if (closeSettingsDialog && staysInSection && dialog.dataset.portalFallbackFocus) {
+                const trigger = dialogTriggers.get(dialog);
+                const focus = document.getElementById(trigger?.id) ?? document.getElementById(dialog.dataset.portalFallbackFocus);
                 focus?.focus({ preventScroll: true });
                 if (focus) feedback.toFocus = focus;
             }

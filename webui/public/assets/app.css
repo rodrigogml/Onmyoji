@@ -1114,7 +1114,7 @@ a.kpi-system-status:hover {
     font-weight: 620;
 }
 
-.form-field > :is(input[type="text"], select, textarea) {
+.form-field > :is(input[type="text"], input[type="url"], select, textarea) {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.45rem 0.7rem;
@@ -1126,9 +1126,15 @@ a.kpi-system-status:hover {
     text-overflow: ellipsis;
 }
 
-.form-field > :is(input[type="text"], select, textarea):disabled {
+.form-field > :is(input[type="text"], input[type="url"], select, textarea):disabled {
     color: var(--muted);
     cursor: default;
+}
+
+.form-field-hint {
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
 }
 
 .switch-field span {

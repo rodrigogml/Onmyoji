@@ -5,10 +5,16 @@
 destinos de encaminhamento usam a origem registrada no próprio túnel.
 
 **Configurações → Hosts da aplicação** lista os endereços HTTPS da Web UI em
-**Endereços cadastrados**. Use **Cadastrar host direto** para informar um alias e
+**Endereços cadastrados**. Use **Cadastrar host** para informar um alias e
 uma URL HTTPS que já abre o painel. Em **Vincular túnel**, escolha uma rota do
 catálogo de **Túneis** com destino **Interface web**. O endereço e o alias vêm da
 rota e do túnel selecionados. Cada alias pode identificar um único host.
+
+Na linha do host, **Editar host** troca o alias do catálogo. O endereço HTTPS, a
+rota, as validações vigentes e as referências de serviço acompanham o cadastro.
+**Excluir host** pede confirmação e remove o cadastro. O túnel continua gerenciado
+em **Túneis**. Se o host estiver vinculado a algum serviço, altere o vínculo antes da
+exclusão.
 
 Mini Apps e Callbacks consultam o padrão do serviço no catálogo. Use
 `public-hosts set-default` para definir essa escolha pela CLI. Callbacks mantém

@@ -13,13 +13,30 @@ from .exception import PublicHostError
 from .origin import https_origin
 
 
-SERVICES = ("web-ui", "mini-apps", "callbacks", "webhooks")
+SERVICE_LABELS = {"web-ui": "Interface web", "mini-apps": "Mini Apps", "callbacks": "Callbacks", "webhooks": "Webhooks"}
+SERVICES = tuple(SERVICE_LABELS)
 ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_BYTES = 1024 * 1024
 
 
 def _valid_alias(alias: object) -> bool:
     return isinstance(alias, str) and ALIAS.fullmatch(alias) is not None
+
+
+def _check_alias(alias: object) -> None:
+    if isinstance(alias, str) and not 1 <= len(alias) <= 64:
+        raise PublicHostError("invalid_alias_length", f"Use de 1 a 64 caracteres no alias. Você digitou {len(alias)}.")
+    if not _valid_alias(alias):
+        raise PublicHostError(
+            "invalid_alias",
+            "Comece o alias com uma letra minúscula (a–z) ou um número (0–9). "
+            "Use apenas esses caracteres, hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.",
+        )
+
+
+def _uses_host(binding: dict, alias: str) -> bool:
+    return (binding.get("preferred_host") == alias or alias in binding.get("hosts", [])
+            or alias in binding.get("overrides", {}).values())
 
 
 def _valid_item(item: object) -> bool:
@@ -132,14 +149,7 @@ class PublicHostCatalog:
         Na inclusão pelo portal, ``duplicate_alias`` protege um cadastro existente e
         ``invalid_tunnel_destination`` recusa rotas com destino diferente da Web UI.
         """
-        if isinstance(alias, str) and not 1 <= len(alias) <= 64:
-            raise PublicHostError("invalid_alias_length", f"Use de 1 a 64 caracteres no alias. Você digitou {len(alias)}.")
-        if not _valid_alias(alias):
-            raise PublicHostError(
-                "invalid_alias",
-                "Comece o alias com uma letra minúscula (a–z) ou um número (0–9). "
-                "Use apenas esses caracteres, hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.",
-            )
+        _check_alias(alias)
         if (origin is None) == (tunnel is None) or (route is not None and tunnel is None):
             raise PublicHostError("invalid_access", "Informe uma origem direta ou um túnel com sua rota.")
         with self.transaction(revision) as state:
@@ -166,6 +176,39 @@ class PublicHostCatalog:
                 raise PublicHostError("duplicate_origin", "O endereço HTTPS já está cadastrado em outro alias.")
             hosts[alias] = {"origin": origin, "access": access}
         return {"alias": alias, **hosts[alias], "revision": state["revision"]}
+
+    def rename(self, alias: str, new_alias: str, revision: int) -> dict:
+        """Troca o identificador e suas referências sem alterar a origem ou a rota publicada."""
+        from .validation import HostValidation
+
+        _check_alias(new_alias)
+        with self.transaction(revision) as state:
+            host = self._require_host(state, alias)
+            if new_alias != alias:
+                hosts = state["hosts"]
+                if new_alias in hosts:
+                    raise PublicHostError("duplicate_alias", f"Já existe um host cadastrado com o alias {new_alias}. Use outro alias.")
+                hosts[new_alias] = hosts.pop(alias)
+                for binding in state["bindings"].values():
+                    if binding.get("preferred_host") == alias:
+                        binding["preferred_host"] = new_alias
+                    if alias in binding.get("hosts", []):
+                        binding["hosts"] = [new_alias if item == alias else item for item in binding["hosts"]]
+                    for item, selected in binding.get("overrides", {}).items():
+                        if selected == alias:
+                            binding["overrides"][item] = new_alias
+                HostValidation(self).copy_evidence(self._inspect(state, new_alias), alias)
+        return {"alias": new_alias, **host, "revision": state["revision"]}
+
+    def delete(self, alias: str, revision: int) -> dict:
+        """Remove apenas o cadastro. ``host_in_use`` protege os vínculos de serviço."""
+        with self.transaction(revision) as state:
+            self._require_host(state, alias)
+            users = [SERVICE_LABELS[service] for service, binding in state["bindings"].items() if _uses_host(binding, alias)]
+            if users:
+                raise PublicHostError("host_in_use", f"Este host está em uso por {', '.join(users)}. Mude ou remova esses vínculos antes de excluir o host.")
+            del state["hosts"][alias]
+        return {"alias": alias, "revision": state["revision"]}
 
     def bind(self, service: str, revision: int, *, host: str | None, item: str | None = None) -> dict:
         """Define ou limpa o padrão do serviço ou a exceção de um item."""
