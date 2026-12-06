@@ -1,6 +1,6 @@
 # Projetos, conversas e diretórios de trabalho
 
-**Status** Plano de implementação revisado em 2026-12-06 com as decisões de escopo, vínculo e diretório da primeira entrega. [Draft de Projetos](../../draft/20261206-projetos-configuracao-por-conversa.md)
+**Status** Implementação iniciada pelo armazenamento no Gateway. A migração 25 cria os projetos e o vínculo permanente das conversas. A API de Projetos, a resolução do contexto na execução e a interface de seleção fazem parte das próximas etapas. [Draft de Projetos](../../draft/20261206-projetos-configuracao-por-conversa.md)
 
 ## 1. Requisitos e decisões propostas
 
@@ -102,4 +102,4 @@ As superfícies de entrada são o menu e o roteamento em `webui/public/index.php
 Usar as suítes existentes `test_web_conversation_repository.py`, `test_web_conversations_http.py`, `test_web_conversations_browser.py`, `test_web_codex_speed_browser.py`, `test_codex_app_server.py`, `test_codex_execution.py` e `test_instructions.py`. Acrescentar os casos específicos da migração, do contexto e dos componentes de Projetos. Executar com `python -B -m pytest`, com artefatos em `tmp/`. Antes de disponibilizar, testar upgrade de uma base populada e documentar recuperação com backup consistente do SQLite e dos metadados de arquivos. Atualizar o guia da Web UI, o contrato do Gateway e a documentação de instruções junto de cada entrega.
 
 > [!NOTE]
-> Na revisão, um App Server local `codex-cli 0.173.0`, iniciado numa pasta separada das duas pastas de teste, retornou o `cwd` e o `AGENTS.md` correspondentes para duas chamadas de `thread/start`. `skills/list` retornou a skill de cada pasta. O teste usou threads sem mensagens. A retomada com histórico após mudar a pasta do projeto, a confiança em configuração local, as regras efetivas de leitura e escrita, as metas e o suporte Linux seguem como critérios da etapa 1.
+> No Windows, o `codex-cli 0.173.0` abriu threads com os `AGENTS.md` e as skills das pastas informadas. Em um segundo teste com o provider local determinístico, a primeira tentativa de `thread/resume` manteve o diretório antigo enquanto a thread estava carregada. Depois de `thread/unsubscribe` e da confirmação em `thread/loaded/list`, a retomada usou a pasta nova e seu `AGENTS.md`. O turno seguinte conservou a mensagem anterior e a ramificação usou o novo diretório. Seguem pendentes a validação de leitura e escrita em instalação isolada, a configuração local, a retomada de metas e o Linux.

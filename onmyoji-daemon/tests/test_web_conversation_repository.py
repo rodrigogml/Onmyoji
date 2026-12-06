@@ -113,10 +113,20 @@ def remove_v17_schema(db):
 
 
 def remove_v18_schema(db):
+    remove_v25_schema(db)
     db.execute("DROP TABLE web_context_usage")
     db.execute("DROP TABLE web_turn_files")
     db.execute("DROP TABLE web_turn_details")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version>=18")
+
+
+def remove_v25_schema(db):
+    db.execute("DROP TRIGGER web_conversation_project_owner")
+    db.execute("DROP TRIGGER web_conversation_project_fixed")
+    db.execute("DROP INDEX web_conversations_project")
+    db.execute("ALTER TABLE web_conversations DROP COLUMN project_id")
+    db.execute("DROP TABLE web_projects")
+    db.execute("DELETE FROM gateway_schema_migrations WHERE version=25")
 
 
 def test_v19_migration_preserves_existing_attachment_relationships(monkeypatch):
@@ -209,7 +219,7 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     identifier = conversation["id"]
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
                                  "model", "reasoning_effort", "service_tier", "show_activity", "archived", "sync_pending",
-                                 "last_message_state", "last_reply_sequence", "reasoning_summary", "show_execution"}
+                                 "last_message_state", "last_reply_sequence", "reasoning_summary", "show_execution", "project_id"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
@@ -533,11 +543,86 @@ def test_v24_migration_preserves_queued_messages(store):
     conversation = store.web_create(OWNER)["id"]
     queued = store.web_submit(OWNER, conversation, CLIENT_ID, "Na fila")
     with store.db:
+        remove_v25_schema(store.db)
         store.db.execute("ALTER TABLE web_messages DROP COLUMN activity_start")
         store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=24")
     restored = GatewayStore(store.db, store.lock)
     assert restored.web_history(OWNER, conversation)["queued_message"] == queued
     assert store.db.execute("SELECT activity_start FROM web_messages WHERE id=?", (queued["id"],)).fetchone() == (None,)
+
+
+def test_v25_migration_preserves_an_existing_conversation_and_its_queue(store):
+    conversation = store.web_create(OWNER, "Histórico legado")
+    queued = store.web_submit(OWNER, conversation["id"], CLIENT_ID, "Pedido aceito")
+    with store.db:
+        remove_v25_schema(store.db)
+
+    restored = GatewayStore(store.db, store.lock)
+    history = restored.web_history(OWNER, conversation["id"])
+    assert history["conversation"]["title"] == "Histórico legado"
+    assert history["conversation"]["project_id"] is None
+    assert history["queued_message"] == queued
+    assert restored.projects.list(OWNER) == []
+    assert store.db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_web_projects_are_owned_revisioned_and_keep_the_workspace_on_the_project(store, tmp_path):
+    original = store.projects.create(OWNER, " Projeto ", description="Código local", workspace=str(tmp_path / "antigo"))
+    first = store.web_create(OWNER, "Primeira conversa", project_id=original["id"])
+    second = store.web_create(OWNER, "Segunda conversa", project_id=original["id"])
+    assert original["name"] == "Projeto"
+    assert original["revision"] == 1
+    assert store.projects.list(OTHER) == []
+    with pytest.raises(WebConversationError) as denied:
+        store.projects.get(OTHER, original["id"])
+    assert denied.value.code == "not_found"
+
+    replacement = str(tmp_path / "novo")
+    latest = store.projects.update(OWNER, original["id"], revision=1, changes={"workspace": replacement})
+    assert latest["revision"] == 2
+    assert latest["workspace"] == replacement
+    for conversation in (first, second):
+        stored = store.web_history(OWNER, conversation["id"])["conversation"]
+        assert stored["project_id"] == original["id"]
+        assert "workspace" not in stored
+        assert store.projects.get(OWNER, stored["project_id"])["workspace"] == replacement
+    with pytest.raises(WebConversationError) as stale:
+        store.projects.update(OWNER, original["id"], revision=1, changes={"name": "Nome concorrente"})
+    assert stale.value.code == "revision_conflict"
+    assert stale.value.current == latest
+
+
+def test_conversation_creation_has_permanent_project_and_idempotent_project_selection(store):
+    project = store.projects.create(OWNER, "Pesquisa")
+    another = store.projects.create(OWNER, "Código")
+    creation = "12345678-abcd-4abc-8abc-01234567890a"
+    with pytest.raises(WebConversationError) as foreign:
+        store.web_create(OTHER, project_id=project["id"], client_creation_id=creation)
+    assert foreign.value.code == "not_found"
+    assert store.web_list(OTHER) == []
+
+    first = store.web_create(OWNER, project_id=project["id"], client_creation_id=creation)
+    with pytest.raises(WebConversationError) as conflict:
+        store.web_create(OWNER, project_id=another["id"], client_creation_id=creation)
+    assert conflict.value.code == "idempotency_conflict"
+    assert conflict.value.current == first
+    with pytest.raises(WebConversationError, match="outro projeto"):
+        store.web_create(OWNER, client_creation_id=creation)
+    with pytest.raises(sqlite3.IntegrityError, match="project is fixed"), store.db:
+        store.db.execute("UPDATE web_conversations SET project_id=NULL WHERE id=?", (first["id"],))
+    with pytest.raises(sqlite3.IntegrityError, match="project is fixed"), store.db:
+        store.db.execute("UPDATE web_conversations SET project_id=? WHERE id=?", (another["id"], first["id"]))
+
+    store.projects.update(OWNER, project["id"], revision=1, changes={"archived": True})
+    assert store.web_create(OWNER, project_id=project["id"], client_creation_id=creation) == first
+    with pytest.raises(WebConversationError) as archived:
+        store.web_create(OWNER, project_id=project["id"])
+    assert archived.value.code == "project_archived"
+    with pytest.raises(WebConversationError) as occupied:
+        store.projects.delete(OWNER, project["id"], revision=2)
+    assert occupied.value.code == "project_has_conversations"
+    store.projects.delete(OWNER, another["id"], revision=1)
+    assert [record["id"] for record in store.projects.list(OWNER)] == [project["id"]]
 
 
 def test_queue_enters_history_after_previous_answer_when_reserved(store):
@@ -609,8 +694,10 @@ def test_catalog_tracks_execution_without_opening_history_and_retains_last_reply
     assert failed["last_reply_sequence"] == answered["last_reply_sequence"]
 
 
-def test_fork_copies_web_projection_through_completed_assistant_turn(store):
-    parent = store.web_create(OWNER, "Projeto", defaults=("fixture", "medium", "fast"))
+@pytest.mark.parametrize("with_project", [False, True])
+def test_fork_copies_web_projection_through_completed_assistant_turn(store, with_project):
+    project_id = store.projects.create(OWNER, "Projeto")["id"] if with_project else None
+    parent = store.web_create(OWNER, "Projeto", defaults=("fixture", "medium", "fast"), project_id=project_id)
     identifier = parent["id"]
     submitted = store.web_submit(OWNER, identifier, CLIENT_ID, "Pergunta")
     inbox, execution = reserve_message(store, identifier)
@@ -630,6 +717,7 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store):
     assert store.web.fork_source(OWNER, identifier, assistant["id"]) == ("web:" + identifier, "parent-thread", "parent-turn")
     child = store.web.create_fork(OWNER, identifier, assistant["id"], "forked-thread")
     assert child["title"] == "Fork: Projeto"
+    assert child["project_id"] == project_id
     assert child["service_tier"] is None
     assert child["execution_defaults"] == {"model": "fixture", "reasoning_effort": "medium", "service_tier": "fast"}
     assert store.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", ("web:" + child["id"],)).fetchone() == ("forked-thread",)
@@ -646,6 +734,11 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store):
     with pytest.raises(WebConversationError) as error:
         store.web.fork_source(OWNER, child["id"], history[-1]["id"])
     assert error.value.code == "fork_unavailable"
+    if with_project:
+        store.projects.update(OWNER, project_id, revision=1, changes={"archived": True})
+        with pytest.raises(WebConversationError) as archived:
+            store.web.fork_source(OWNER, identifier, assistant["id"])
+        assert archived.value.code == "project_archived"
 
 
 def test_fork_boundary_migration_repairs_legacy_web_history_origin(store):

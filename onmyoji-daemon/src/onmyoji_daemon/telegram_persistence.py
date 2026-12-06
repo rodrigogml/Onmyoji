@@ -21,6 +21,7 @@ from .config_publication import write_instance_bytes, write_instance_text
 from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
+from .web_conversations.projects import WebProjectRepository, migrate_web_projects
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
@@ -28,7 +29,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -72,6 +73,7 @@ class GatewayStore:
         self.db, self.lock = database, lock
         self._lease: Any = None
         self.migrate()
+        self.projects = WebProjectRepository(self)
         self.web = WebConversationRepository(self)
 
     @staticmethod
@@ -191,6 +193,10 @@ class GatewayStore:
                 if "activity_start" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
                     self.db.execute("ALTER TABLE web_messages ADD COLUMN activity_start INTEGER")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (24,?)", (time.time(),))
+
+            if version <= 24:
+                migrate_web_projects(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (25,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -487,10 +493,10 @@ class GatewayStore:
     def web_create(self, owner: str, title: str | None = None,
                    *, defaults: tuple[str, str] | tuple[str, str, str] | None = None,
                    show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False,
-                   client_creation_id: str | None = None) -> dict[str, Any]:
+                   client_creation_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
         return self.web.create(owner, title, defaults=defaults, show_activity=show_activity,
                                reasoning_summary=reasoning_summary, show_execution=show_execution,
-                               client_creation_id=client_creation_id)
+                               client_creation_id=client_creation_id, project_id=project_id)
 
     def web_list(self, owner: str, *, limit: int = 50) -> list[dict[str, Any]]:
         return self.web_catalog(owner, limit=limit)["conversations"]

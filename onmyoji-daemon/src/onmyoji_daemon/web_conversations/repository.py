@@ -243,13 +243,13 @@ _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
 
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
-                   "service_tier")
+                   "service_tier", "project_id")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
-    w.reasoning_summary,w.show_execution,w.service_tier"""
+    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id"""
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
@@ -635,8 +635,11 @@ class WebConversationRepository:
     def create(self, owner: str, title: str | None, *,
                defaults: tuple[str, str] | tuple[str, str, str] | None = None,
                show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False,
-               client_creation_id: str | None = None) -> dict[str, Any]:
+               client_creation_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
+        """Cria o vínculo uma vez, com conflito se um reenvio trocar o projeto."""
         _validate_owner(owner)
+        if project_id is not None:
+            _validate_id(project_id)
         auto_title = title is None
         if title is None:
             title = DEFAULT_TITLE
@@ -657,14 +660,19 @@ class WebConversationRepository:
                 "SELECT 1 FROM conversations WHERE chat_id=?", (gateway_id,)
             ).fetchone():
                 # A linha do Gateway continua identificando uma conversa excluída.
-                return self._conversation(self._owned(owner, identifier))
+                current = self._conversation(self._owned(owner, identifier))
+                if current["project_id"] != project_id:
+                    raise WebConversationError("idempotency_conflict", "A conversa já foi criada com outro projeto.", current=current)
+                return current
+            if project_id is not None:
+                self.store.projects.require_active(owner, project_id)
             model, effort, speed = (*defaults, "")[:3] if defaults is not None else (None, None, None)
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,initial_model,initial_effort,initial_service_tier)
                 VALUES (?,0,?,?,?,?)""", (gateway_id, now, model, effort, speed))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
-                auto_title,show_activity,reasoning_summary,show_execution) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                auto_title,show_activity,reasoning_summary,show_execution,project_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title, show_activity,
-                 reasoning_summary, show_execution))
+                 reasoning_summary, show_execution, project_id))
             return self._conversation(self._owned(owner, identifier))
 
     def fork_source(self, owner: str, conversation: str, message: str) -> tuple[str, str, str]:
@@ -672,7 +680,10 @@ class WebConversationRepository:
         _validate_id(message)
         with self.store.lock:
             owned = self._owned(owner, conversation)
-            self._check_writable(self._conversation(owned))
+            record = self._conversation(owned)
+            self._check_writable(record)
+            if record["project_id"] is not None:
+                self.store.projects.require_active(owner, record["project_id"])
             gateway_id = owned[-2]
             if self._busy(gateway_id):
                 raise WebConversationError("conversation_busy", "Aguarde a conclusão da resposta antes de ramificar.")
@@ -712,6 +723,9 @@ class WebConversationRepository:
 
         with self._write():
             owned = self._owned(owner, source)
+            project_id = dict(zip(_CATALOG_FIELDS, owned))["project_id"]
+            if project_id is not None:
+                self.store.projects.require_active(owner, project_id)
             source_gateway = owned[-2]
             if self._busy(source_gateway):
                 raise WebConversationError("conversation_busy", "A conversa recebeu atividade; tente ramificar novamente.")
@@ -731,8 +745,8 @@ class WebConversationRepository:
                 SELECT ?,0,?,?,initial_model,initial_effort,initial_service_tier FROM conversations WHERE chat_id=?""",
                 (gateway_id, now, thread, source_gateway))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
-                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived,service_tier,reasoning_summary,show_execution)
-                SELECT ?,?,?,?,?,?,?,0,1,0,model,reasoning_effort,show_activity,0,service_tier,reasoning_summary,show_execution
+                pinned,revision,auto_title,model,reasoning_effort,show_activity,archived,service_tier,reasoning_summary,show_execution,project_id)
+                SELECT ?,?,?,?,?,?,?,0,1,0,model,reasoning_effort,show_activity,0,service_tier,reasoning_summary,show_execution,project_id
                 FROM web_conversations WHERE id=?""",
                 (new_id, owner, gateway_id, title, _search_key(title), now, now, source))
             rows = self.db.execute(f"""SELECT m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
