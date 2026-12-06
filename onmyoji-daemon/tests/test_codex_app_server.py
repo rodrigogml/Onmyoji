@@ -499,6 +499,31 @@ def test_notification_overflow_is_explicit_process_loss(monkeypatch, tmp_path):
         client.stop()
 
 
+def test_default_accepts_a_large_item_completion_without_restarting(connected):
+    client, process = connected
+    epoch = client.process_epoch
+    received = threading.Event()
+    results = []
+    image_result = "x" * 4_387_764
+
+    def event(method, params, _context):
+        if method == "item/completed":
+            results.append(params["item"]["result"])
+            received.set()
+
+    client.event_handler = event
+    process.stdout.emit({"method": "item/completed", "params": {
+        "threadId": "thread", "item": {"type": "extension", "result": image_result},
+    }})
+    wait(received)
+    assert results == [image_result]
+    with pytest.raises(CodexProtocolError) as failure:
+        client.request("turn/start", {"input": image_result})
+    assert failure.value.kind == "not_sent"
+    assert client.request("ping") == {"ok": True}
+    assert client.process_epoch == epoch
+
+
 @pytest.mark.parametrize("raw,reason", [("not json\n", "invalid_json"), ("[]\n", "invalid_envelope"), ("x" * 600, "frame_too_large")])
 def test_invalid_inbound_frames_fail_closed(monkeypatch, tmp_path, raw, reason):
     process = Process()

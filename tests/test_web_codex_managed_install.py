@@ -57,7 +57,13 @@ def test_managed_install_preserves_external_and_accepts_missing_binary(tmp_path,
     monkeypatch.setattr(codex_updates, 'managed_codex_executables', lambda root: [])
     monkeypatch.setattr(codex_updates, 'external_codex_updater', lambda *args: None)
     monkeypatch.setattr(codex_updates.external_packages, 'external_codex_package', lambda *args: None)
-    monkeypatch.setattr(codex_updates, 'latest_codex_release', lambda cancelled: release)
+    release_queries = []
+
+    def latest_release(cancelled):
+        release_queries.append(release)
+        return release
+
+    monkeypatch.setattr(codex_updates, 'latest_codex_release', latest_release)
     monkeypatch.setattr(codex_updates, 'managed_codex_release_executable', lambda *args: target)
     monkeypatch.setattr(codex_updates, 'install_codex', install)
     api = start_web_conversations(gateway)
@@ -72,8 +78,18 @@ def test_managed_install_preserves_external_and_accepts_missing_binary(tmp_path,
             return request(browser, url, CODEX_SETTINGS_PATH, {'action': action, 'revision': revision, **fields}, csrf=csrf)
 
         assert request(browser, url, CODEX_SETTINGS_PATH, {'action': 'snapshot'})[0] == 403
-        action = 'update_plan' if source == 'unsupported' else 'install_plan'
-        status, result = act(action)
+        if source == 'unsupported':
+            status, result = act('update_plan')
+            assert status == 200, result
+            plan = result['plan']
+            assert not plan['can_update'] and plan['current_path'] == configured
+            assert 'método de atualização' in plan['message']
+            assert not {'id', 'target_path', 'target_version'} & plan.keys()
+            assert calls == release_queries == []
+            assert act('update_start', plan='unconfirmed')[0] == 409
+            assert request(browser, url, CODEX_SETTINGS_PATH)[1]['settings']['executable'] == configured
+
+        status, result = act('install_plan')
         assert status == 200, result
         plan = result['plan']
         assert plan['managed_install'] and plan['target_path'] == str(target)

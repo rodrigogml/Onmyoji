@@ -88,14 +88,15 @@ class WebCodexUpdates:
         path = Path(binary["path"]) if binary else None
         managed = path in managed_codex_executables(root)
         updater = package = None
-        result = {"current_path": str(path) if path else active, "current_version": binary["version"] if binary else "",
+        result = {"current_path": active, "current_version": binary["version"] if binary else "",
                   "can_update": False}
         if not managed and not managed_install:
             updater = external_codex_updater(active, path, "latest")
             if updater is None:
                 package = external_packages.external_codex_package(path, binary["version"])
                 if package is None:
-                    managed_install = True
+                    return {**result, "message": "A instalação configurada não oferece um método de atualização pelo painel. "
+                                                "Use o instalador original para atualizá-la."}
         try:
             release = (external_packages.latest_external_codex_release(package, self._cancelled) if package is not None
                        else latest_codex_release(self._cancelled))
@@ -105,8 +106,8 @@ class WebCodexUpdates:
             updater = external_codex_updater(active, path, release.version)
             if updater is None:
                 raise CodexCliConfigurationError("update_plan_expired", "A instalação do Codex mudou. Consulte a atualização novamente.")
-        target = str(managed_codex_release_executable(root, release)) if managed or managed_install else str(path)
-        if updater is not None and updater.executable != active:
+        target = str(managed_codex_release_executable(root, release)) if managed or managed_install else active
+        if updater is not None:
             target = updater.executable
         result.update(target_version=release.version, target_path=target)
         if not managed_install and _version_order(release.version) <= _version_order(binary["version"]):

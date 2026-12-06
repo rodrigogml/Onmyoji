@@ -23,6 +23,10 @@ from .codex_execution import CodexExecutionError, CodexLaunch
 from .shikigami_skills import ShikigamiSkillMaterializationError, ShikigamiSkillMaterializer
 
 
+_MAX_INBOUND_FRAME_BYTES = 16 * 1024 * 1024
+_MAX_OUTBOUND_FRAME_BYTES = 4 * 1024 * 1024
+
+
 def _safe_detail(value: object) -> str:
     text = str(value).replace("\n", " ")
     text = re.sub(r"https?://\S+", "[endpoint]", text)
@@ -111,15 +115,16 @@ class CodexAppServer:
     admissão daquele epoch; nenhuma falha de ACK causa retry automático.
     ``notification_methods`` limita notificações remotas antes das filas; ``None``
     mantém todas. Respostas, requisições e eventos locais de recuperação não
-    passam por esse filtro.
+    passam por esse filtro. ``max_frame_bytes`` ajusta o limite dos dois sentidos.
     """
 
     def __init__(self, settings: Any, *, event_limit: int = 1024, request_limit: int = 64,
                  event_workers: int = 4, request_workers: int | None = None,
-                 max_frame_bytes: int = 4 * 1024 * 1024, event_drain_timeout: float = 1,
+                 max_frame_bytes: int | None = None, event_drain_timeout: float = 1,
                  notification_methods: frozenset[str] | None = None,
                  launch: Callable[[], tuple[list[str], Path, dict[str, str]]] | None = None):
-        limits = (event_limit, request_limit, event_workers, max_frame_bytes) + (() if request_workers is None else (request_workers,))
+        outbound_limit = _MAX_OUTBOUND_FRAME_BYTES if max_frame_bytes is None else max_frame_bytes
+        limits = (event_limit, request_limit, event_workers, outbound_limit) + (() if request_workers is None else (request_workers,))
         if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in limits):
             raise ValueError("App Server transport limits must be positive")
         if isinstance(event_drain_timeout, bool) or not isinstance(event_drain_timeout, (int, float)) or not math.isfinite(event_drain_timeout) or event_drain_timeout < 0:
@@ -148,7 +153,9 @@ class CodexAppServer:
         self._start_error: CodexProtocolError | None = None
         self.event_limit, self.request_limit = event_limit, request_limit
         self.event_workers = min(event_workers, event_limit)
-        self.request_workers, self.max_frame_bytes = min(request_workers or request_limit, request_limit), max_frame_bytes
+        self.request_workers = min(request_workers or request_limit, request_limit)
+        self.max_frame_bytes = outbound_limit
+        self.max_inbound_frame_bytes = _MAX_INBOUND_FRAME_BYTES if max_frame_bytes is None else max_frame_bytes
         self.event_drain_timeout = event_drain_timeout
 
     @property
@@ -455,7 +462,7 @@ class CodexAppServer:
             return
         try:
             while True:
-                raw = runtime.process.stdout.readline(self.max_frame_bytes + 1)
+                raw = runtime.process.stdout.readline(self.max_inbound_frame_bytes + 1)
                 if not raw:
                     break
                 with runtime.event_condition:
@@ -476,7 +483,7 @@ class CodexAppServer:
             self._lose(runtime, "eof")
 
     def _consume_frame(self, runtime: _Runtime, raw: str) -> bool:
-        if len(raw.encode("utf-8")) > self.max_frame_bytes:
+        if len(raw.encode("utf-8")) > self.max_inbound_frame_bytes:
             self._lose(runtime, "frame_too_large")
             return False
         try:

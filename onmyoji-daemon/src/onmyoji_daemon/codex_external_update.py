@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -116,6 +117,23 @@ def _npm_command() -> tuple[str, ...] | None:
     return None
 
 
+def _standalone_launcher(path: Path, current: Path, active: Path) -> bool:
+    """Confirma que o instalador pode renovar o launcher visível da seleção atual."""
+    if (not path.is_absolute() or os.path.normcase(path.name) != os.path.normcase(current.name)
+            or path.is_relative_to(current.parents[1])):
+        return False
+    link, expected = (path.parent, current.parent) if os.name == "nt" else (path, current)
+    try:
+        if os.name == "nt" and link.lstat().st_reparse_tag != stat.IO_REPARSE_TAG_MOUNT_POINT:
+            return False
+        destination = link.readlink()
+        if os.name == "nt":
+            destination = Path(str(destination).removeprefix("\\\\?\\"))
+        return Path(os.path.abspath(link.parent / destination)) == expected and path.resolve(strict=True) == active
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def _standalone_update(configured: str, active: Path, version: str) -> ExternalCodexUpdater | None:
     package = active.parent.parent
     releases = package.parent
@@ -128,16 +146,25 @@ def _standalone_update(configured: str, active: Path, version: str) -> ExternalC
     current = standalone / "current" / "bin" / active.name
     if current.resolve() != active:
         return None
-    launchers = [Path(configured), home.parent / ".local" / "bin" / active.name]
+    selected = Path(configured)
+    if not selected.is_absolute() and selected.name == configured:
+        selected = Path(shutil.which(configured) or "")
+    launchers = [selected, home / "bin" / active.name, home.parent / ".local" / "bin" / active.name]
     if local := os.environ.get("LOCALAPPDATA"):
         launchers.append(Path(local) / "Programs" / "OpenAI" / "Codex" / "bin" / active.name)
-    launcher = next((path for path in launchers if path.is_absolute() and path.resolve() == active
-                     and not path.is_relative_to(standalone)), None)
+    launcher = next((path for path in launchers if _standalone_launcher(path, current, active)), None)
     if launcher is None:
+        return None
+    if selected == current or selected == launcher:
+        executable = configured
+    elif selected == active:
+        # Um caminho de release não acompanha a seleção atual do mesmo instalador.
+        executable = str(current)
+    else:
         return None
     environment = (("CODEX_HOME", str(home)), ("CODEX_INSTALL_DIR", str(launcher.parent)), ("CODEX_RELEASE", version),
                    ("CODEX_INSTALL_DAEMON_ONLY", "0"), ("CODEX_INSTALL_DEFER_SELECTION", "0"))
-    return ExternalCodexUpdater(str(current), (str(active), "update"), environment)
+    return ExternalCodexUpdater(executable, (str(active), "update"), environment)
 
 
 def external_codex_updater(configured: str, active: Path, version: str) -> ExternalCodexUpdater | None:

@@ -90,6 +90,12 @@ encerra o turno, `turn/completed` não encerra necessariamente o processo, e
 handshake, retomada da thread e `turn/start`. `/new` abre nova geração, mas seu
 primeiro despacho aguarda a execução antiga deixar de estar não terminal.
 
+O transporte do App Server aceita mensagens recebidas de até 16 MiB para
+comportar notificações de ferramentas e respostas de histórico com artefatos
+gerados. Mensagens enviadas pelo Gateway têm limite de 4 MiB. Se uma mensagem
+recebida ultrapassar o limite, o Gateway encerra o transporte e reconcilia os
+turnos cuja conclusão não foi confirmada.
+
 Antes da geração, o Gateway salva uma identidade nativa do processo em estado
 privado. Após crash, confere PID, criação, executável e instância antes de
 encerrar um órfão conhecido ou abrir outro App Server. PID reutilizado é
