@@ -16,7 +16,7 @@ $daemonServiceLabels = ['telegram' => 'Gateway Telegram', 'gateway' => 'Gateway 
     <?php $renderKpiCard('clock', 'Tempo ativo', isset($daemon['uptime']) ? (string) intdiv($daemon['uptime'], 60) . ' min' : 'Indisponível', id: 'daemon-uptime-kpi'); ?>
 </dl>
 <div class="workspace-panels">
-<?php $renderContentPanel('daemon-runtime', 'server', 'Estado atual', static function () use ($daemon, $daemonError, $daemonJob, $escape, $icon): void { ?>
+<?php $renderContentPanel('daemon-runtime', 'daemon', 'Estado atual', static function () use ($daemon, $daemonError, $daemonJob, $escape, $icon): void { ?>
     <dl class="detail-list detail-list-plain">
         <div class="detail-row"><dt>Versão em execução</dt><dd data-daemon-field="version"><?= $escape($daemon['version'] ?? 'Indisponível') ?></dd></div>
         <div class="detail-row"><dt>Versão instalada</dt><dd data-daemon-field="installed_version"><?= $escape($daemon['installed_version'] ?? 'Indisponível') ?></dd></div>
@@ -60,7 +60,7 @@ $daemonServiceLabels = ['telegram' => 'Gateway Telegram', 'gateway' => 'Gateway 
 <?php }); ?>
 </div>
 <dialog id="daemon-confirm" data-portal-dialog aria-labelledby="daemon-confirm-title">
-    <header class="panel-header"><?= $icon('server') ?><h2 id="daemon-confirm-title">Controlar daemon</h2></header>
+    <header class="panel-header"><?= $icon('daemon') ?><h2 id="daemon-confirm-title">Controlar daemon</h2></header>
     <div class="portal-dialog-body"><p data-daemon-confirm-message></p><p>Conversas e serviços em execução podem ser interrompidos. O acesso ao painel pode cair se depender de um conector Cloudflare. A operação continuará no servidor.</p><p data-daemon-confirm-error role="alert" hidden></p></div>
     <form method="dialog" class="form-footer">
         <button type="submit" class="primary-button secondary-button" value="cancel" autofocus>Cancelar</button>

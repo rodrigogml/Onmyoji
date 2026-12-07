@@ -28,6 +28,9 @@ $icon = static function (string $name): string {
         'agent' => '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 4v3M2 11v5m20-5v5m-12 1h4"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/>',
         'terminal' => '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
         'server' => '<rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.2h.1m0 9.6H7m4-9.6h6m-6 9.6h6"/>',
+        'daemon' => '<path d="M5.2 10C3.4 8 3.2 5.6 4 3c1.1 2.3 2.7 3.6 4.8 4.1a9 9 0 0 1 6.4 0C17.3 6.6 18.9 5.3 20 3c.8 2.6.6 5-1.2 7a7.5 7.5 0 1 1-13.6 0Z"/>'
+            . '<circle cx="9" cy="12.5" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="12.5" r="1" fill="currentColor" stroke="none"/>'
+            . '<path d="M9.5 16q2.5 2.5 5 0"/>',
         'plug' => '<path d="M9 3.5v5m6-5v5M7 8.5h10V11a5 5 0 0 1-5 5h0a5 5 0 0 1-5-5Zm5 7.5v4.5M5 8.5h14"/>',
         'skills' => '<path d="m12 2.8 2.1 6.1 6.1 2.1-6.1 2.1-2.1 6.1-2.1-6.1L3.8 11l6.1-2.1Zm6 14.2h4m-2-2v4M3 4h4M5 2v4"/>',
         'git' => '<path fill="currentColor" stroke="none" transform="scale(0.307692308) translate(10 10) rotate(-45 29 29)"'
@@ -99,7 +102,7 @@ $isGit = $section === 'git';
 $current = $sections[$section] ?? ['label' => 'Conversas', 'icon' => 'chat'];
 $navigationGroups = ['main' => [], 'settings' => []];
 foreach ($sections as $id => $item) {
-    if ($id !== 'conversas') {
+    if ($id !== 'conversas' && !($item['hidden'] ?? false)) {
         $navigationGroups[$item['menu'] ?? 'main'][$item['group']][] = [$id, $item];
     }
 }
