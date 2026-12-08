@@ -297,6 +297,30 @@ def test_update_stops_the_active_daemon_with_its_registered_lifecycle(
     ]
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_supervised_update_hands_off_migration_before_stopping(setup_module, repos, monkeypatch, capsys, accepted):
+    _, local = repos
+    requests = []
+    monkeypatch.setattr(setup_module, "ROOT", local)
+    monkeypatch.setattr(setup_module, "_updated_setup_python", lambda _root: Path(sys.executable))
+    management = setup_module.daemon_management
+    monkeypatch.setattr(management, "daemon_status", lambda _root: {"mode": "service", "active": True})
+    monkeypatch.setattr(management, "supervised_caller", lambda _root: True)
+    monkeypatch.setattr(management, "daemon_action", lambda *_args, **_kwargs: pytest.fail("Parada dentro do chamador supervisionado"))
+    monkeypatch.setattr(setup_module, "_restart_updated_setup", lambda *_args, **_kwargs: pytest.fail("Setup filho dentro do chamador supervisionado"))
+
+    def request(root, *, migrate):
+        requests.append((root, migrate))
+        return accepted, "Pedido aceito" if accepted else "Pedido recusado"
+
+    monkeypatch.setattr(management, "request_daemon_restart", request)
+    setup_module.update_upstream(local)
+
+    assert (local / "new.txt").exists()
+    assert requests == [(local, True)]
+    assert ("Pedido aceito" if accepted else "Pedido recusado") in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("service", [{}, {"name": "onmyoji-test", "scope": "user"}])
 def test_update_does_not_start_a_previously_stopped_daemon(setup_module, repos, monkeypatch, service):
     _, local = repos

@@ -19,10 +19,19 @@ Para scripts, o CLI oferece as ações abaixo com `--onmyoji-root <instância>`.
 python -B -m onmyoji_daemon.cli --onmyoji-root <instância> daemon-status
 python -B -m onmyoji_daemon.cli --onmyoji-root <instância> daemon-start
 python -B -m onmyoji_daemon.cli --onmyoji-root <instância> daemon-restart
+python -B -m onmyoji_daemon.cli --onmyoji-root <instância> daemon-restart --background
 python -B -m onmyoji_daemon.cli --onmyoji-root <instância> daemon-stop
 ```
 
 `daemon-status` retorna JSON com modo, atividade, disponibilidade RPC e registro do processo. Atividade do gerenciador e disponibilidade do supervisor são condições distintas: um serviço pode estar iniciando sem que seu RPC já responda. Os comandos legados `service-*` também verificam o resultado efetivo; `process-*` permanecem restritos à execução local.
+
+## Reinício solicitado pelo próprio daemon
+
+Use `daemon-restart --background` de uma tarefa ou sessão que o daemon executa. O comando chama o RPC autenticado `daemon.restart` e retorna após o aceite. `daemon-restart` e `service-restart` também usam esse caminho quando o chamador herda a identidade do supervisor. Acompanhe com `daemon-status` até o serviço responder com um novo `process.instance` e a versão esperada em `process.setup_version`.
+
+No Windows e no modo de processo local, o supervisor abre um executor independente antes da parada. O executor confirma a saída da execução anterior, inicia o daemon e registra o resultado em `state/daemon/runtime/logs/supervisor-restart.log`. O serviço Windows exige que sua conta já possa parar e iniciar o próprio serviço. No Linux com systemd, o gerenciador recebe o reinício sem esperar pela saída do chamador. Consulte o journal da unidade para diagnosticar falhas nesse modo.
+
+Se o setup incorporar uma atualização a partir de um processo supervisionado, ele entrega ao executor também a verificação e migração do layout antes da nova partida. Para serviços systemd, inicie a atualização pelo painel ou por um terminal independente, de modo que o processo de migração permaneça disponível durante a parada. Caso a versão em execução ainda não ofereça a entrega independente, o setup informa a limitação e mantém o daemon em execução.
 
 ## Confirmação da operação
 

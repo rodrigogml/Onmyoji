@@ -848,6 +848,12 @@ def update_upstream(root: Path) -> None:
                 status = daemon_management.daemon_status(root)
                 service = status.get("mode") == "service"
                 if status.get("active") or status.get("reachable"):
+                    if daemon_management.supervised_caller(root):
+                        ok, message = daemon_management.request_daemon_restart(root, migrate=True)
+                        if not ok:
+                            raise GitSetupError("A atualização foi baixada. " + message)
+                        note(message + " O executor verificará o layout antes de iniciar o daemon atualizado.")
+                        return
                     if service:
                         authorized = _authorize_update_service(root)
                         if authorized is None:

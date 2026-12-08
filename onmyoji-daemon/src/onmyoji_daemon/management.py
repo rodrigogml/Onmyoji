@@ -21,7 +21,7 @@ import shutil
 from collections.abc import Callable
 
 
-from .rpc import call
+from .rpc import RpcError, call
 from .registry import SERVICES
 from .instance import identity
 from .supervisor import endpoint
@@ -367,6 +367,30 @@ def daemon_status(root: Path) -> dict:
     return {"mode": "service" if service else "process", "active": bool(service_active or process or reachable), "service_active": service_active, "reachable": reachable, "process": process}
 
 
+def supervised_caller(root: Path) -> bool:
+    """Identifica o próprio supervisor e os processos que herdaram sua identidade."""
+    current = _daemon_identity(root)
+    if not current:
+        return False
+    pid = str(current["pid"])
+    return pid in {str(os.getpid()), os.environ.get("ONMYOJI_SUPERVISOR_PID")} and _pid_alive(int(pid))
+
+
+def request_daemon_restart(root: Path, *, migrate: bool = False) -> tuple[bool, str]:
+    """Solicita o reinício por RPC e confirma somente que a operação foi aceita."""
+    try:
+        reply = call(*endpoint(root), "daemon.restart", {"migrate": migrate}, timeout=10)
+    except RpcError as error:
+        if error.code == "rpc_method_not_found":
+            return False, "O supervisor atual ainda não oferece reinício independente. Use o painel ou um terminal independente."
+        return False, str(error)
+    except (OSError, ValueError, KeyError):
+        return False, "O daemon está indisponível para receber o pedido de reinício."
+    if not isinstance(reply, dict) or reply.get("state") != "accepted":
+        return False, "O daemon não confirmou a entrega do pedido de reinício."
+    return True, "Reinício aceito. Consulte daemon-status para confirmar a nova execução."
+
+
 def daemon_action(root: Path, action: str, use_sudo: bool = False) -> tuple[bool, str]:
     """Centraliza o ciclo de vida; um serviço registrado nunca usa o motor local."""
     if action not in {"start", "stop", "restart", "force"}: return False, "Ação do daemon inválida."
@@ -375,6 +399,7 @@ def daemon_action(root: Path, action: str, use_sudo: bool = False) -> tuple[bool
             return service_action(root, action, use_sudo=use_sudo)
         if action == "start": return start_background(root)
         if action in {"stop", "force"}: return stop_background(root, force=action == "force")
+        if supervised_caller(root): return request_daemon_restart(root)
         previous = _daemon_identity(root)
         stopped, message = stop_background(root)
         if not stopped: return False, message
@@ -412,7 +437,7 @@ def _rpc(root: Path, method: str) -> tuple[bool, str]:
     except Exception as error: return False, f"Daemon indisponível: {error}"
 
 
-def stop_background(root: Path, force: bool = False) -> tuple[bool, str]:
+def stop_background(root: Path, force: bool = False, *, timeout: float = 8) -> tuple[bool, str]:
     if service_path(root).exists(): return False, "O serviço do sistema operacional está instalado; gerencie-o no submenu Serviço."
     info = running_process(root)
     if not info:
@@ -422,12 +447,12 @@ def stop_background(root: Path, force: bool = False) -> tuple[bool, str]:
     if not force:
         ok, message = _rpc(root, "shutdown")
         if ok:
-            return _wait_for_daemon_stopped(root, info, timeout=8)
+            return _wait_for_daemon_stopped(root, info, timeout=timeout)
         return False, message
     if os.name == "nt": result = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], text=True, capture_output=True, check=False)
     else: result = subprocess.run(["kill", "-KILL", str(pid)], text=True, capture_output=True, check=False)
     if result.returncode: return False, (result.stderr or result.stdout).strip()
-    return _wait_for_daemon_stopped(root, info, timeout=8)
+    return _wait_for_daemon_stopped(root, info, timeout=timeout)
 
 
 def service_info(root: Path) -> dict: return _read_json(service_path(root))
@@ -839,6 +864,7 @@ def service_action(root: Path, action: str, use_sudo: bool = False) -> tuple[boo
     if not info or not info.get("name"): return False, "Serviço do sistema operacional não está instalado para esta instância."
     if str(info.get("root")) != str(root.resolve()): return False, "Registro de serviço não pertence a esta instância."
     try:
+        if action == "restart" and supervised_caller(root): return request_daemon_restart(root)
         previous = dict(_daemon_identity(root) or {})
         previous["service_pid"] = _service_main_pid(root) or 0
         ok, message = _run_service_action(root, action, use_sudo)

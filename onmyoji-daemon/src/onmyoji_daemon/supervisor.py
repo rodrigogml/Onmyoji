@@ -57,6 +57,8 @@ class Supervisor:
         self.process_file = self.runtime / "process.json"
         self.lock_file = self.runtime / "supervisor.lock"
         self.process_identity: dict[str, Any] = {}
+        self.restart_pending = False
+        self.restart_worker: subprocess.Popen | None = None
         self.state_file = self.root / "services.json"
         self.log_root = self.runtime / "logs"; self.log_root.mkdir(parents=True, exist_ok=True)
         self.host, self.token, self.stop_event = "127.0.0.1", secrets.token_urlsafe(32), threading.Event()
@@ -428,8 +430,31 @@ class Supervisor:
                 else:
                     timeout = 5
                 return self._call_service(name, method, params, timeout=timeout)
+        if method == "daemon.restart":
+            return self.request_restart(params)
         if method == "shutdown": self.stop_event.set(); return {"state": "stopping"}
         raise RpcError("O Daemon não reconhece o método RPC solicitado.", "rpc_method_not_found")
+
+    def request_restart(self, params: dict[str, Any]) -> dict[str, str]:
+        """Aceita um único reinício por vez no RPC autenticado do supervisor."""
+        from .supervisor_restart import handoff
+        from .windows_update_service import WindowsUpdateServiceError
+
+        if params.keys() - {"migrate"} or not isinstance(params.get("migrate", False), bool):
+            raise RpcError("Argumentos inválidos para o reinício do daemon.", "invalid_arguments")
+        if self.stop_event.is_set():
+            raise RpcError("O daemon já está encerrando.", "daemon_stopping")
+        if self.restart_pending and (self.restart_worker is None or self.restart_worker.poll() is None):
+            raise RpcError("Já existe um reinício em andamento.", "restart_in_progress")
+        instance = self.process_identity["instance"]
+        try:
+            self.restart_worker = handoff(self.onmyoji_root, instance, migrate=params.get("migrate", False))
+        except WindowsUpdateServiceError as error:
+            raise RpcError(str(error), error.code) from error
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise RpcError("Não foi possível entregar o reinício ao executor independente.", "restart_handoff_failed") from error
+        self.restart_pending = True
+        return {"state": "accepted", "instance": instance}
 
     def _notification_transport_rejected(self, code):
         service = self.services.get("telegram")
