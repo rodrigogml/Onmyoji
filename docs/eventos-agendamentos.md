@@ -45,6 +45,8 @@ Sem retry automático de execução ou entrega. Pendentes comprovadamente não e
 
 A conta SMTP e o assunto pertencem ao próprio evento; o remetente vem da conta selecionada. A chave idempotente é `gateway:<inbox-id>:delivery` e o transporte existente aplica SMTPUTF8 quando necessário. Incidente global opcional usa o mesmo modelo de destino, com resumo, referência ao log e uma tentativa sem agente nem recursão.
 
+O monitor de e-mail oferece um ingresso interno autenticado no RPC do daemon. Ele informa conta, UUID e dados da mensagem. O Gateway lê as instruções, destino e preferências de execução da configuração da conta, persiste o aceite pela conta e UUID e devolve o mesmo recibo em reenvios. Na Web, uma resposta publicada aparece no histórico do destinatário autorizado. Para o destino **Novo chat de notificação**, a criação do chat, a primeira mensagem e a confirmação da entrega compartilham a mesma transação. Testes de amostra usam o mesmo agendador com entrega suprimida. [Configuração do MCP de e-mail](../onmyoji-daemon/docs/mcp-email.md#checagem-automática-de-novas-mensagens)
+
 Timestamp UTC RFC3339 com milissegundos. JSONL diário em `configs/daemon/runtime/logs/agent-gateway`, com retenção de 20 dias e limpeza inicial/diária somente dos logs reconhecidos. Pendências de escrita ficam registradas transacionalmente no banco comum; nunca em outra fila de execução.
 
 ## Agendamentos

@@ -17,6 +17,42 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
 
+def test_web_notification_appears_unread_with_a_normal_composer(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
+    with closing(gateway.database):
+        destination = "email-event:browser"
+        gateway._ensure_conversation(destination)
+        inbox = gateway.store.enqueue(destination, 0, "Conteúdo interno do e-mail", [], {}, origin="event")
+        event = {"response_channel": {"type": "web_new", "value": owner}, "thread_policy": "reuse",
+                 "execution": {"model": "", "reasoning_effort": "", "service_tier": ""}}
+        with gateway.database_lock, gateway.database:
+            assert gateway.store.web.publish_event(inbox, event, "O fornecedor precisa de aprovação.", None) == "confirmed"
+        target = gateway.store.web_list(owner)[0]["id"]
+        browser, cookies = new_browser()
+        script = f"const target = {json.dumps(target)};\n" + r"""
+            const thread = `[data-chat-thread="${target}"]`;
+            const preview = thread + ' [data-chat-thread-preview]';
+            await command('Page.navigate', {url: base + '/?section=conversas'});
+            await waitFor(`document.querySelector(${JSON.stringify(preview)})?.textContent.includes('Notificação · O fornecedor')
+                && document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Notificação nova deve estar não lida.');
+            await evaluate(`document.querySelector(${JSON.stringify(thread)}).click()`);
+            await waitFor(`document.querySelector('[data-chat-message-text]')?.textContent.includes('O fornecedor precisa de aprovação.')
+                && document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-input]').disabled`, 'O chat deve ter histórico e permitir resposta.');
+            await waitFor(`!document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Abrir a notificação deve marcar a leitura.');
+        """
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, script)
+
+
 def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:

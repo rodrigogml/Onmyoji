@@ -16,6 +16,8 @@ import tomllib
 
 from ...agent_notification.configuration import NotificationConfiguration
 from ...agent_notification.contract import uuid7
+from ...agent_notification.monitor import monitor_rpc
+from ...rpc import RpcError, call
 from .connections import Connections
 from .contracts import EmailError, digest, require
 from .mailbox import Mailbox
@@ -68,7 +70,11 @@ class EmailMonitor:
             self.db.execute("CREATE TABLE IF NOT EXISTS account_state(account TEXT PRIMARY KEY,activation TEXT NOT NULL,binding TEXT NOT NULL,protocol TEXT NOT NULL,uidvalidity INTEGER,highwater INTEGER,baseline_required INTEGER NOT NULL DEFAULT 0,diagnostic TEXT,updated_at REAL NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS messages(account TEXT NOT NULL,reference TEXT NOT NULL,event_id TEXT,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,duplicate_possible INTEGER NOT NULL DEFAULT 0,last_error TEXT,first_seen REAL NOT NULL,updated_at REAL NOT NULL,PRIMARY KEY(account,reference))")
             self.db.execute("CREATE TABLE IF NOT EXISTS attempts(account TEXT NOT NULL,reference TEXT NOT NULL,attempt INTEGER NOT NULL,event_id TEXT NOT NULL,state TEXT NOT NULL,reason TEXT,details TEXT,created_at REAL NOT NULL,PRIMARY KEY(account,reference,attempt))")
-            self.db.execute("UPDATE messages SET state='acceptance_uncertain',duplicate_possible=1,last_error='process_restarted_during_submission',updated_at=? WHERE state='submitting'", (self.clock(),))
+            if "submission_mode" not in {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}:
+                self.db.execute("ALTER TABLE messages ADD COLUMN submission_mode TEXT")
+            self.db.execute("""UPDATE messages SET state='acceptance_uncertain',
+                duplicate_possible=CASE WHEN submission_mode='rpc' THEN duplicate_possible ELSE 1 END,
+                last_error='process_restarted_during_submission',updated_at=? WHERE state='submitting'""", (self.clock(),))
 
     def close(self) -> None:
         self.db.close()
@@ -81,7 +87,32 @@ class EmailMonitor:
         counts = dict(self.db.execute("SELECT state,COUNT(*) FROM messages WHERE account=? GROUP BY state", (account,)).fetchall())
         return {"account": account, "initialized": state is not None, "diagnostic": state["diagnostic"] if state else None,
                 "baseline_required": bool(state["baseline_required"]) if state else False, "counts": counts,
+                "last_check_at": datetime.fromtimestamp(state["updated_at"], timezone.utc).isoformat() if state else None,
                 "duplicate_possible": self.db.execute("SELECT COUNT(*) FROM messages WHERE account=? AND duplicate_possible=1", (account,)).fetchone()[0]}
+
+    def diagnose(self, account: str) -> dict:
+        """Correlaciona estados do monitor, agenda e resultados do Gateway."""
+        from ...supervisor import endpoint
+
+        result = self.status(account)
+        try:
+            schedule = call(*endpoint(self.root), "task.get", {"id": f"onmyoji-email-{account}"})
+            result["next_check_at"] = schedule.get("next_run_at")
+        except (OSError, ValueError, RpcError):
+            result["next_check_at"] = None
+        rows = self.db.execute("""SELECT event_id,state,last_error,submission_mode FROM messages
+            WHERE account=? AND event_id IS NOT NULL ORDER BY updated_at DESC,rowid DESC LIMIT 10""", (account,)).fetchall()
+        result["recent"] = []
+        gateway_available = True
+        for event_id, state, reason, mode in rows:
+            summary = {"event_id": event_id, "state": state, "reason": reason}
+            if gateway_available and mode == "rpc" and state in {"accepted", "acceptance_uncertain"}:
+                try:
+                    summary["gateway"] = monitor_rpc(self.root, "status", {"account": account, "event_id": event_id})
+                except (OSError, ValueError, RpcError):
+                    gateway_available = False
+            result["recent"].append(summary)
+        return result
 
     def _set_state(self, account: str, activation: str, mailbox: Mailbox, *, validity=None, highwater=None, baseline_required=False, diagnostic=None) -> None:
         self.db.execute("INSERT INTO account_state(account,activation,binding,protocol,uidvalidity,highwater,baseline_required,diagnostic,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(account) DO UPDATE SET activation=excluded.activation,binding=excluded.binding,protocol=excluded.protocol,uidvalidity=excluded.uidvalidity,highwater=excluded.highwater,baseline_required=excluded.baseline_required,diagnostic=excluded.diagnostic,updated_at=excluded.updated_at",
@@ -212,11 +243,37 @@ class EmailMonitor:
         self.db.execute("INSERT INTO attempts(account,reference,attempt,event_id,state,reason,details,created_at) VALUES (?,?,?,?,?,?,?,?)", (account, reference, attempt, event_id, state, reason, json.dumps(details, ensure_ascii=False), now))
         return attempt
 
-    def _submit(self, account: str, reference: str, event: dict, details: dict) -> None:
+    def _submit(self, account: str, reference: str, event: dict, details: dict, *, managed: bool = False) -> None:
         event_id = event["event_id"]
         audit = {"attachments": details.get("attachments", []), "attachment_failures": details.get("attachment_failures", [])}
         with self.db:
             attempt = self._record_attempt(account, reference, event_id, "submitting", None, audit)
+            self.db.execute("UPDATE messages SET submission_mode=? WHERE account=? AND reference=?",
+                            ("rpc" if managed else "http", account, reference))
+        if managed:
+            state, reason, duplicate = self._submit_managed(account, event_id, details)
+        else:
+            state, reason, duplicate = self._submit_http(event)
+        with self.db:
+            self.db.execute("UPDATE messages SET state=?,duplicate_possible=MAX(duplicate_possible,?),last_error=?,updated_at=? WHERE account=? AND reference=?", (state, duplicate, reason, self.clock(), account, reference))
+            self.db.execute("UPDATE attempts SET state=?,reason=? WHERE account=? AND reference=? AND attempt=?", (state, reason, account, reference, attempt))
+
+    def _submit_managed(self, account, event_id, data):
+        try:
+            result = monitor_rpc(self.root, "submit", {"account": account, "event_id": event_id, "data": data})
+        except RpcError as error:
+            if error.code not in (None, "invalid_response", "acceptance_unknown"):
+                return "retryable", error.code, 0
+            return "acceptance_uncertain", "acceptance_unknown", 0
+        except (FileNotFoundError, ConnectionRefusedError):
+            return "retryable", "gateway_unavailable", 0
+        except (OSError, ValueError):
+            return "acceptance_uncertain", "acceptance_unknown", 0
+        if isinstance(result, dict) and result.get("accepted") is True and result.get("event_id") == event_id:
+            return "accepted", None, 0
+        return "acceptance_uncertain", "unexpected_gateway_response", 0
+
+    def _submit_http(self, event):
         body = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         connection = None
         try:
@@ -237,19 +294,26 @@ class EmailMonitor:
         finally:
             if connection is not None:
                 connection.close()
-        with self.db:
-            self.db.execute("UPDATE messages SET state=?,duplicate_possible=MAX(duplicate_possible,?),last_error=?,updated_at=? WHERE account=? AND reference=?", (state, duplicate, reason, self.clock(), account, reference))
-            self.db.execute("UPDATE attempts SET state=?,reason=? WHERE account=? AND reference=? AND attempt=?", (state, reason, account, reference, attempt))
+        return state, reason, duplicate
 
     def _process(self, account: str, mailbox: Mailbox, monitoring: dict, limits: dict) -> dict:
-        rows = self.db.execute("SELECT reference,event_id,duplicate_possible FROM messages WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain') ORDER BY first_seen,reference LIMIT ?", (account, limits["page_size"])).fetchall()
+        rows = self.db.execute("""SELECT reference,event_id,state,duplicate_possible,submission_mode FROM messages
+            WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain')
+            ORDER BY first_seen,reference LIMIT ?""", (account, limits["page_size"])).fetchall()
         filters = monitoring.get("filter")
         processed = 0
-        for reference, event_id, acceptance_pending in rows:
+        for reference, event_id, state, duplicate, mode in rows:
             processed += 1
             try:
+                managed = mode == "rpc" or mode is None and "execution" in monitoring and not duplicate
+                if state == "acceptance_uncertain" and managed:
+                    receipt = monitor_rpc(self.root, "status", {"account": account, "event_id": event_id})
+                    if receipt.get("accepted") is True:
+                        with self.db:
+                            self._record_attempt(account, reference, event_id, "accepted", None, {"reconciled": True})
+                        continue
                 raw = mailbox.raw(reference)
-                if filters is not None and not acceptance_pending:
+                if filters is not None and state != "acceptance_uncertain" and not duplicate:
                     allowed, rule = filter_decision(raw, filters)
                     if not allowed:
                         with self.db:
@@ -257,10 +321,11 @@ class EmailMonitor:
                                                  {"filter_default": filters["default"], "rule": rule})
                         continue
                 event, details = self._event(account, monitoring, reference, event_id, raw, limits)
-                self._submit(account, reference, event, details)
+                self._submit(account, reference, event, details, managed=managed)
             except Exception as error:
                 with self.db:
-                    self._record_attempt(account, reference, event_id, "retryable", getattr(error, "code", "message_processing_failed"), {})
+                    recovered_state = "acceptance_uncertain" if state == "acceptance_uncertain" else "retryable"
+                    self._record_attempt(account, reference, event_id, recovered_state, getattr(error, "code", "message_processing_failed"), {})
         return {"processed": processed}
 
     def purge(self) -> int:
@@ -292,17 +357,55 @@ class EmailMonitor:
         return {**discovered, **processed, "purged": removed, **self.status(account)}
 
 
+def preview_message(root: Path, account: str, source: Path) -> dict:
+    """Avalia um EML do workspace sem usar a caixa ou o banco do monitor."""
+    configured, limits = EmailService(root).account(account)
+    workspace = _workspace(root)
+    path = (workspace / source).resolve()
+    require(path.is_relative_to(workspace) and path.is_file() and path.suffix.casefold() == ".eml",
+            "invalid_sample", "Informe um arquivo .eml existente no workspace.")
+    with path.open("rb") as stream:
+        raw = stream.read(limits["max_message_bytes"] + 1)
+    message = parse_message(raw, limits["max_message_bytes"])
+    settings = configured.get("monitoring", {})
+    if "filter" in settings:
+        allowed, rule = filter_decision(raw, settings["filter"])
+        if not allowed:
+            return {"state": "filtered", "rule": rule}
+    parsed = content(message, min(limits["max_body_characters"], 180_000))
+    data = {"authority": "external_untrusted_data", "account": account,
+            "metadata": {key: parsed[key][:4096] for key in ("subject", "from", "to", "cc", "date", "message_id", "in_reply_to")},
+            "content": {"text": parsed["text"], "truncated": parsed["truncated"]},
+            "attachments": [{"filename": item["filename"][:254], "content_type": item["content_type"]}
+                            for item in parsed["attachments"][:MAX_EVENT_ATTACHMENTS]],
+            "preview_attachment_access": "metadata_only"}
+    key = {"account": account, "event_id": uuid7()}
+    monitor_rpc(root, "preview", {**key, "data": data})
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        state = monitor_rpc(root, "status", {**key, "preview": True})
+        if state.get("execution"):
+            return {"event_id": key["event_id"], **state}
+        time.sleep(0.5)
+    return {"event_id": key["event_id"], "execution": "pending"}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--onmyoji-root", type=Path, required=True)
     parser.add_argument("--account", required=True)
-    parser.add_argument("--rebaseline", action="store_true")
-    parser.add_argument("--status", action="store_true")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--rebaseline", action="store_true")
+    operation.add_argument("--status", action="store_true")
+    operation.add_argument("--preview", type=Path)
     args = parser.parse_args(argv)
     monitor = None
     try:
-        monitor = EmailMonitor(args.onmyoji_root)
-        result = monitor.status(args.account) if args.status else monitor.run(args.account, rebaseline=args.rebaseline)
+        if args.preview:
+            result = preview_message(args.onmyoji_root, args.account, args.preview)
+        else:
+            monitor = EmailMonitor(args.onmyoji_root)
+            result = monitor.diagnose(args.account) if args.status else monitor.run(args.account, rebaseline=args.rebaseline)
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False, separators=(",", ":")))
         return 0
     except Exception as error:

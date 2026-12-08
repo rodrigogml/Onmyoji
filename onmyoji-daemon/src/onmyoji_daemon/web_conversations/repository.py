@@ -16,6 +16,7 @@ import time
 from typing import TYPE_CHECKING, Any
 import unicodedata
 
+from ..agent_notification.monitor import WEB_NOTIFICATION_THREAD
 from ..setup_initial import WEB_REASONING_SUMMARIES
 
 if TYPE_CHECKING:
@@ -243,13 +244,13 @@ _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
 
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
-                   "service_tier", "project_id", "instructions")
+                   "service_tier", "project_id", "instructions", "notification")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
-    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions"""
+    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions,w.notification"""
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
@@ -472,6 +473,8 @@ class WebConversationRepository:
         result = dict(zip(_CATALOG_FIELDS, row))
         for flag in ("pinned", "show_activity", "show_execution", "archived", "sync_pending"):
             result[flag] = bool(result[flag])
+        if result.pop("notification"):
+            result["notification"] = True
         with self.store.lock:
             latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS} {_MESSAGE_FROM}
                 WHERE m.conversation_id=? AND m.role='user' AND m.state!='removed' ORDER BY m.sequence DESC LIMIT 1""",
@@ -544,6 +547,42 @@ class WebConversationRepository:
         return self.db.execute("""SELECT COALESCE(MAX(sequence),0)+1 FROM (
             SELECT sequence FROM web_messages WHERE conversation_id=? UNION ALL
             SELECT sequence FROM web_model_changes WHERE conversation_id=?)""", (conversation, conversation)).fetchone()[0]
+
+    def event_destination(self, owner: str, conversation: str) -> bool:
+        """Confirma que a conversa de destino continua ativa para o destinatário."""
+        with self.store.lock:
+            return self.db.execute("""SELECT 1 FROM web_conversations WHERE owner=? AND id=? AND archived=0
+                AND NOT EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=web_conversations.gateway_id)""",
+                (owner, conversation)).fetchone() is not None
+
+    def publish_event(self, inbox: str, event: dict, text: str, thread: str | None) -> str:
+        """Grava a mensagem de evento na transação que confirma a entrega."""
+        if self.db.execute("SELECT 1 FROM web_messages WHERE inbox_id=? AND role='assistant'", (inbox,)).fetchone():
+            return "confirmed"
+        channel = event["response_channel"]
+        now = time.time()
+        if channel["type"] == "web_existing":
+            conversation = channel["conversation"]
+            if not self.event_destination(channel["value"], conversation):
+                return "failed"
+        else:
+            conversation = secrets.token_urlsafe(18)
+            gateway_id = "web:" + conversation
+            title = _short_text(" ".join(text.split()) or "Notificação de e-mail", MAX_TITLE)
+            linked = thread if event["thread_policy"] == "new" else None
+            options = event["execution"]
+            self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,instruction_baseline_hash,
+                initial_model,initial_effort,initial_service_tier) VALUES (?,0,?,?,?,?,?,?)""",
+                (gateway_id, now, linked, WEB_NOTIFICATION_THREAD if linked else None,
+                 options["model"], options["reasoning_effort"], options["service_tier"]))
+            self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,notification)
+                VALUES (?,?,?,?,?,?,?,1)""", (conversation, channel["value"], gateway_id, title, _search_key(title), now, now))
+        public_text = _short_text(text, MAX_REPLY)
+        self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at)
+            VALUES (?,?,?,?,'assistant',?,?,'completed',?,?)""",
+            (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text, _search_key(public_text), now, now))
+        self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+        return "confirmed"
 
     def _thread(self, gateway_id: str) -> str | None:
         row = self.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=?", (gateway_id,)).fetchone()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from email.message import EmailMessage
+from email.utils import make_msgid
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ from .test_mcp_email import account, configure
 
 def raw_message(subject="Nova", body="Conteúdo externo", attachments=()):
     message = EmailMessage(); message["From"] = "external@example.test"; message["To"] = "test@example.test"
-    message["Subject"] = subject; message["Message-ID"] = f"<{subject}@example.test>"; message.set_content(body)
+    message["Subject"] = subject; message["Message-ID"] = make_msgid(domain="example.test"); message.set_content(body)
     for name, data in attachments:
         message.add_attachment(data, maintype="application", subtype="octet-stream", filename=name)
     return message.as_bytes()

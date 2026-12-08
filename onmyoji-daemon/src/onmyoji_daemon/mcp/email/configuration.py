@@ -10,6 +10,7 @@ from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
 
+from ...agent_notification.monitor import EXECUTION_FIELDS, WEB_CHANNELS
 from .contracts import EmailError, identifier, require, smtp_mailbox_key, text
 from .monitor_filter import validate_filter
 from .scheduling import interval_seconds
@@ -114,26 +115,50 @@ def validate_configuration(data: dict) -> None:
             validate_signature(account["signature"])
         monitoring = account.get("monitoring")
         if monitoring is not None:
-            require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at", "filter"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
+            require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at", "filter", "execution"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
             if "filter" in monitoring:
                 validate_filter(monitoring["filter"])
+            if "execution" in monitoring:
+                execution = monitoring["execution"]
+                require(isinstance(execution, dict) and execution.keys() <= set(EXECUTION_FIELDS), "invalid_config", "Opções de execução da checagem inválidas.")
+                for field, value in execution.items():
+                    text(value, field, 128)
             if monitoring["enabled"]:
                 require(bool(account.get("incoming")), "incoming_required", "Checagem automática exige recebimento IMAP ou POP3.")
                 interval_seconds(monitoring.get("interval"))
-                instructions = text(monitoring.get("instructions"), "Instruções da checagem", 10000)
+                instructions = monitoring.get("instructions")
+                require(isinstance(instructions, str) and 0 < len(instructions.strip()) <= 10000
+                        and len(instructions) <= 10000 and all(ord(c) >= 32 and ord(c) != 127 or c in "\t\n\r" for c in instructions),
+                        "invalid_config", "Instruções da checagem inválidas.")
                 require(monitoring.get("thread_policy") in {"new", "reuse"}, "invalid_config", "Política de thread inválida.")
-                from ...agent_notification.contract import uuid7, validate_event
-                from ...rpc import RpcError
-                try:
-                    validate_event({"schema_version": 1, "event_id": uuid7(), "prompt": instructions,
-                                    "response_channel": monitoring.get("response_channel"), "thread_policy": monitoring["thread_policy"]})
-                except RpcError:
-                    require(False, "invalid_config", "Canal de resposta da checagem inválido.")
+                _validate_monitor_channel(monitoring, instructions)
                 try:
                     activated = datetime.fromisoformat(str(monitoring.get("activated_at", "")).replace("Z", "+00:00"))
                     require(activated.tzinfo is not None, "invalid_config", "Ativação da checagem inválida.")
                 except ValueError:
                     require(False, "invalid_config", "Ativação da checagem inválida.")
+
+
+def _validate_monitor_channel(monitoring, instructions):
+    channel = monitoring.get("response_channel")
+    kind = channel.get("type") if isinstance(channel, dict) else None
+    if isinstance(kind, str) and kind in WEB_CHANNELS:
+        fields = {"type", "value"} | ({"conversation"} if kind == "web_existing" else set())
+        require("execution" in monitoring and channel.keys() == fields and isinstance(channel["value"], str)
+                and re.fullmatch(r"[a-f0-9]{64}", channel["value"]) is not None,
+                "invalid_config", "Destinatário Web da checagem inválido.")
+        if kind == "web_existing":
+            require(isinstance(channel["conversation"], str) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", channel["conversation"]) is not None,
+                    "invalid_config", "Conversa Web da checagem inválida.")
+        return
+    from ...agent_notification.contract import uuid7, validate_event
+    from ...rpc import RpcError
+
+    try:
+        validate_event({"schema_version": 1, "event_id": uuid7(), "prompt": instructions,
+                        "response_channel": channel, "thread_policy": monitoring["thread_policy"]})
+    except RpcError as error:
+        raise EmailError("invalid_config", "Canal de resposta da checagem inválido.") from error
 
 
 def validate_roots(root: Path, document: dict) -> None:
@@ -194,6 +219,9 @@ def render_configuration(data: dict) -> str:
             if monitoring.get("response_channel"):
                 lines.extend(("", f"[{prefix}.monitoring.response_channel]"))
                 lines.extend(f"{key} = {quote(value)}" for key, value in monitoring["response_channel"].items())
+            if "execution" in monitoring:
+                lines.extend(("", f"[{prefix}.monitoring.execution]"))
+                lines.extend(f"{key} = {quote(value)}" for key, value in monitoring["execution"].items())
             if "filter" in monitoring:
                 filters = monitoring["filter"]
                 lines.extend(("", f"[{prefix}.monitoring.filter]", f"default = {quote(filters['default'])}"))

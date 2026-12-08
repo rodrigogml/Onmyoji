@@ -31,7 +31,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -233,6 +233,11 @@ class GatewayStore:
             if version <= 31:
                 migrate_project_icon_collection(self.db, max_icon=30)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (32,?)", (time.time(),))
+
+            if version <= 32:
+                if "notification" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_conversations)")}:
+                    self.db.execute("ALTER TABLE web_conversations ADD COLUMN notification INTEGER NOT NULL DEFAULT 0")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (33,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -513,7 +518,11 @@ class GatewayStore:
         self.db.execute("UPDATE inbox_items SET origin=?,priority=?,global_sequence=? WHERE id=?", (origin, priority, global_sequence, identifier))
         if receipt:
             self.db.execute("INSERT INTO notification_receipts(inbox_id,event_id,received_at,envelope) VALUES (?,?,?,?)", (identifier, receipt["event_id"], receipt["received_at"], json.dumps(receipt["envelope"], ensure_ascii=False)))
-            self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **receipt}, ensure_ascii=False)))
+            logged = receipt
+            if receipt["envelope"].get("monitor_account"):
+                logged = {key: value for key, value in receipt.items() if key != "envelope"}
+                logged["account"] = receipt["envelope"]["monitor_account"]
+            self.db.execute("INSERT INTO notification_log_journal(at,payload) VALUES (?,?)", (receipt["received_at"], json.dumps({"stage": "received", **logged}, ensure_ascii=False)))
         return identifier
 
     def capture_conversation_defaults(self, model: str, effort: str, service_tier: str = "") -> None:

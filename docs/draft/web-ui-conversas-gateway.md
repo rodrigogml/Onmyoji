@@ -51,7 +51,7 @@ O Gateway mantém uma projeção persistente das conversas Web com mensagens pú
 
 O MVP usa consulta curta por cursor, com redução de frequência quando ocioso. Liberar o bloqueio da sessão PHP antes de consultar o Gateway. O servidor de desenvolvimento do PHP atende uma requisição por vez na configuração padrão. SSE com retomada pode reaproveitar o cursor quando a implantação atender conexões concorrentes e o Gateway publicar parciais verificadas. Conteúdo final passa pelo renderizador da Web UI, com escape de HTML e blocos de código. A projeção inclui apenas dados visíveis ao operador. Pensamento interno, mensagens de controle, ferramentas brutas e credenciais ficam fora do contrato. [Servidor de desenvolvimento do PHP](https://www.php.net/manual/en/features.commandline.webserver.php)
 
-Eventos do processo podem ser apresentados como mudanças de estado do turno. Eventos do agente, como os emitidos pelo agendador, chegam por seu contrato próprio. Em fase posterior, acrescentar um destino `web` autorizado com a conversa-alvo e publicar sua saída na mesma projeção. Manter o contrato v1 para Telegram e e-mail. Validar os efeitos de `new`, `reuse` e conclusão silenciosa nesse destino antes de expô-lo. [Contrato dos eventos](../eventos-agendamentos.md)
+Eventos do processo podem ser apresentados como mudanças de estado do turno. O monitor de e-mail pode publicar numa conversa Web existente ou criar um chat de notificação com a primeira resposta do agente. O painel rotula o novo chat como **Notificação** e aplica o indicador de resposta não lida. Ao responder, o usuário retoma a thread vinculada ou inicia uma thread com o contexto visível, conforme a configuração da checagem. [Contrato dos eventos](../eventos-agendamentos.md)
 
 ## Anexos e voz
 

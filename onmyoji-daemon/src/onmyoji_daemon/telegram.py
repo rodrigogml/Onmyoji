@@ -1265,6 +1265,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                  "conversation_instructions": instructions} if contextual else {}
         bundle = self.instructions.compose(identity=self.identity, telegram=False, **extra)
         from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
+        from .agent_notification.monitor import WEB_NOTIFICATION_THREAD
 
         workspace = self._web_run_workspace(project)
         context_hash = ""
@@ -1321,13 +1322,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
         previous, previous_contract = row
         previous_contextual = bool(previous_contract and previous_contract.count(":") == 2)
+        notification_thread = previous_contract == WEB_NOTIFICATION_THREAD
         verify_context = contextual or previous_contextual
         has_current_tools = (previous_contract or "").endswith(tool_revision)
         migrate_tools = bool(previous and not has_current_tools)
         if previous and not migrate_tools:
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
-                if verify_context and previous_contract != contract:
+                if notification_thread or verify_context and previous_contract != contract:
                     self._unload_web_thread(client, previous)
                 self._prepare_web_goal_mode(client, conversation, generation, previous, goal_options is not None)
                 resumed = client.request("thread/resume", {"threadId": previous, **params})
@@ -1352,7 +1354,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         identifier = thread.get("id") if isinstance(thread, dict) else None
         if not isinstance(identifier, str) or not identifier:
             raise CodexProtocolError("Codex App Server não retornou uma thread Web.")
-        if migrate_tools:
+        with self.database_lock:
+            seed = self.database.execute("SELECT notification FROM web_conversations WHERE gateway_id=?", (conversation,)).fetchone()
+        if migrate_tools or seed and seed[0]:
             items = recent_conversation_items(self.store.web, conversation)
             if items:
                 client.request("thread/inject_items", {"threadId": identifier, "items": items})
@@ -1383,7 +1387,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
 
     def _app_thread(self, chat_id: int, client: CodexAppServer, turn_context: dict[str, Any] | None = None) -> str:
         notification = (turn_context or {}).get("notification")
-        if notification and notification["response_channel"]["type"] == "email":
+        if notification and (notification.get("monitor_account") or notification["response_channel"]["type"] == "email"):
             return self._notification_thread(str(chat_id), client, notification)
         state = self._channel_state(chat_id); bundle = self.instructions.compose(identity=self.identity, telegram=True, reply_mode=str(state["reply_mode"]), outbound_media=self.settings.agent_outbound_media, telegram_context=TelegramTurnContext.from_value(turn_context))
         tool_contract = f"{bundle.baseline_hash}:telegram-tools-v4:{self.settings.busy_input_policy}:{int(self.capabilities.supports('steering'))}:{int(self.capabilities.supports('subagents'))}"

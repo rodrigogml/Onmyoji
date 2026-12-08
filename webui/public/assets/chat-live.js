@@ -357,7 +357,8 @@ export function initializeChat(chat) {
         const preview = thread.row.querySelector('[data-chat-thread-preview]');
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
         const state = thread.record.last_message_state;
-        snippet.textContent = thread.record.preview ?? '';
+        const text = thread.record.preview ?? '';
+        snippet.textContent = thread.record.notification ? `Notificação · ${text}` : text;
         preview.replaceChildren(snippet);
         if (Object.hasOwn(states, state)) {
             const badge = document.createElement('span');

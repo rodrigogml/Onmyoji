@@ -412,7 +412,9 @@ class Supervisor:
                     with service.lifecycle_lock:
                         address = (self.host, service.port, service.token)
                     return call(*address, method, params, timeout=None, abandon=disconnected)
-                if method.startswith("callbacks.oauth."):
+                if method.startswith("notification.monitor-"):
+                    timeout = 30
+                elif method.startswith("callbacks.oauth."):
                     timeout = 200
                 elif method in {"mini-apps.catalog.publish", "mini-apps.catalog.unpublish",
                                 "mini-apps.catalog.copy-source", "mini-apps.catalog.copy-data", "mini-apps.catalog.restore-data"}:

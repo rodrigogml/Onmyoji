@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tomllib
 
+from ...agent_notification.monitor import monitor_rpc
+from ...rpc import RpcError
 from .contracts import EmailError, digest
 from .monitor_filter import FILTER_FIELDS, FILTER_POLICIES, validate_filter
 from .scheduling import interval_seconds
@@ -27,12 +29,17 @@ def run_admin(config, ui, name, action, connection="incoming"):
     ui.result(completed.returncode == 0, "Operação de e-mail concluída." if completed.returncode == 0 else "Operação de e-mail não concluída.")
 
 
-def run_monitor_admin(config, ui, name, *, rebaseline=False):
-    """Consulta ou redefine o baseline pelo runtime MCP, fora do processo de setup."""
+def run_monitor_admin(config, ui, name, *, rebaseline=False, preview=None):
+    """Executa a manutenção da checagem pelo runtime MCP."""
     ui.note(ui.ensure_mcp_runtime(config.root))
     source = str(Path(__file__).resolve().parents[3])
     environment = {**os.environ, "PYTHONPATH": source, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
-    command = [str(mcp_runtime_python(config.root)), "-B", "-m", "onmyoji_daemon.mcp.email.monitor", "--onmyoji-root", str(config.root), "--account", name, "--rebaseline" if rebaseline else "--status"]
+    command = [str(mcp_runtime_python(config.root)), "-B", "-m", "onmyoji_daemon.mcp.email.monitor", "--onmyoji-root", str(config.root), "--account", name]
+    if preview is not None:
+        command.extend(("--preview", preview))
+        ui.note("A amostra é avaliada sem entrega. Ela disponibiliza somente os metadados dos anexos.")
+    else:
+        command.append("--rebaseline" if rebaseline else "--status")
     completed = subprocess.run(command, env=environment, check=False)
     ui.result(completed.returncode == 0, "Estado da checagem consultado." if completed.returncode == 0 else "Não foi possível consultar a checagem.")
 
@@ -179,6 +186,31 @@ def edit_monitor_filter(ui, current):
             rules[:] = updated
 
 
+def edit_monitor_execution(ui, options, current):
+    """Usa as opções que a conta autenticada do Codex anuncia ao Gateway."""
+    models = {entry["id"]: entry for entry in options.get("models", [])}
+    if not models:
+        ui.note("Catálogo do Codex indisponível. Serão mantidas as opções de execução atuais.")
+        return current
+    inherit = "Herdar da instância"
+    selected = ui.flow_choice("Modelo de avaliação", [inherit, *models], current.get("model") if current.get("model") in models else inherit)
+    if selected is None:
+        return None
+    effective = options["defaults"]["model"] if selected == inherit else selected
+    model = models.get(effective, {})
+    efforts = [inherit, *model.get("reasoning_efforts", [])]
+    effort = ui.flow_choice("Esforço de raciocínio", efforts, current.get("reasoning_effort") if current.get("reasoning_effort") in efforts else inherit)
+    if effort is None:
+        return None
+    speeds = {inherit: None, "Padrão do Codex": "default"}
+    speeds.update((item["label"], item["id"]) for item in model.get("service_tiers", []) if item["id"] != "default")
+    speed = ui.flow_choice("Velocidade", list(speeds), next((label for label, id in speeds.items() if id == current.get("service_tier")), inherit))
+    if speed is None:
+        return None
+    return {field: value for field, value in (("model", selected), ("reasoning_effort", effort),
+                                               ("service_tier", speeds[speed])) if value not in (None, inherit)}
+
+
 def edit_monitoring(config, ui, name, account):
     """Coleta a checagem automática sem misturar dados externos às instruções."""
     current = copy.deepcopy(account.get("monitoring") or {"enabled": False})
@@ -200,19 +232,29 @@ def edit_monitoring(config, ui, name, account):
     if filters is None:
         return None
     ui.note("As instruções são confiáveis; conteúdo e metadados das mensagens serão entregues separadamente como dados externos não confiáveis.")
-    instructions = ui.ask("Instruções para cada mensagem nova", current.get("instructions", ""), True)
+    instructions = ui.ask(r"Instruções para cada mensagem nova (\n = quebra de linha)", current.get("instructions", "").replace("\n", r"\n"), True)
     if instructions is None:
         return None
-    channel_kind = ui.flow_choice("Canal de resposta", ["Telegram", "E-mail"], "E-mail" if current.get("response_channel", {}).get("type") == "email" else "Telegram")
+    try:
+        options = monitor_rpc(config.root, "options", {})
+    except (OSError, ValueError, RpcError):
+        options = {}
+    execution = edit_monitor_execution(ui, options, current.get("execution", {}))
+    if execution is None:
+        return None
+    channel_kinds = {"Telegram": "telegram", "E-mail": "email"}
+    if "web_recipient" in options or current.get("response_channel", {}).get("type") in {"web_new", "web_existing"}:
+        channel_kinds.update({"Novo chat de notificação": "web_new", "Conversa Web existente": "web_existing"})
+    previous = current.get("response_channel", {})
+    channel_kind = ui.flow_choice("Canal de resposta", list(channel_kinds), next((label for label, value in channel_kinds.items() if value == previous.get("type")), "Telegram"))
     if channel_kind is None:
         return None
-    previous = current.get("response_channel", {})
     if channel_kind == "Telegram":
         destination = ui.ask("Canal/tópico Telegram", previous.get("value", ""), True)
         if destination is None:
             return None
         channel = {"type": "telegram", "value": destination}
-    else:
+    elif channel_kind == "E-mail":
         destination = ui.ask("Destinatário de resposta", previous.get("value", ""), True)
         if destination is None:
             return None
@@ -226,12 +268,34 @@ def edit_monitoring(config, ui, name, account):
         if subject is None:
             return None
         channel = {"type": "email", "value": destination, "account": selected, "subject": subject}
-    policy_label = ui.flow_choice("Política de thread", ["Reutilizar thread", "Nova thread"], "Nova thread" if current.get("thread_policy") == "new" else "Reutilizar thread")
+    else:
+        kind = channel_kinds[channel_kind]
+        recipient = options.get("web_recipient")
+        if recipient is None and previous.get("type") == kind:
+            channel = previous
+            ui.note("O painel está indisponível. Será mantido o destino Web salvo.")
+        elif recipient is None:
+            ui.result(False, "Habilite as conversas Web e configure a conta administrativa.")
+            return None
+        else:
+            ui.note(f"Destinatário Web · {recipient['username']}")
+            channel = {"type": kind, "value": recipient["id"]}
+            if kind == "web_existing":
+                choices = {f"{item['title']} ({item['id']})": item["id"] for item in options.get("web_conversations", [])}
+                if not choices:
+                    ui.result(False, "Crie uma conversa ativa no painel antes de selecioná-la.")
+                    return None
+                selected = ui.flow_choice("Conversa de destino", list(choices), next((label for label, id in choices.items() if id == previous.get("conversation")), next(iter(choices))))
+                if selected is None:
+                    return None
+                channel["conversation"] = choices[selected]
+    policies = {"Nova thread por evento": "new", "Reutilizar thread de avaliação da conta": "reuse"}
+    policy_label = ui.flow_choice("Política de thread", list(policies), next((label for label, value in policies.items() if value == current.get("thread_policy")), next(iter(policies))))
     if policy_label is None:
         return None
-    return {"enabled": True, "interval": interval, "instructions": instructions,
-            "response_channel": channel, "thread_policy": "new" if policy_label == "Nova thread" else "reuse",
-            "filter": filters}
+    return {"enabled": True, "interval": interval, "instructions": instructions.replace(r"\n", "\n"),
+            "response_channel": channel, "thread_policy": policies[policy_label], "filter": filters,
+            "execution": execution}
 
 
 def manage(config, ui, name):
@@ -309,9 +373,14 @@ def manage(config, ui, name):
                 if monitoring is None: continue
                 account["monitoring"] = monitoring
             elif choice == "12":
-                action = ui.flow_choice("Manutenção da checagem", ["Consultar diagnóstico", "Registrar caixa atual como novo baseline"], "Consultar diagnóstico")
+                action = ui.flow_choice("Manutenção da checagem", ["Consultar diagnóstico", "Testar com um e-mail de exemplo", "Registrar caixa atual como novo baseline"], "Consultar diagnóstico")
                 if action is None: continue
-                run_monitor_admin(config, ui, name, rebaseline=action == "Registrar caixa atual como novo baseline"); continue
+                sample = None
+                if action == "Testar com um e-mail de exemplo":
+                    sample = ui.ask("Caminho do arquivo .eml no workspace", "", True)
+                    if sample is None:
+                        continue
+                run_monitor_admin(config, ui, name, rebaseline=action == "Registrar caixa atual como novo baseline", preview=sample); continue
             else: ui.result(False, "Opção inválida."); continue
             config.save_email(data, expected_revision=revision); ui.result(True, "Conta atualizada.")
         except (ValueError, OSError): ui.result(False, "Não foi possível concluir a operação. Confira configuração, cofre e conexão.")

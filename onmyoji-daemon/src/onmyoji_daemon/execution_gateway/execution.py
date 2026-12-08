@@ -923,9 +923,13 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         else:
             thread = self._app_thread(chat_id, client, turn_context)
             preferences = self._execution_preferences(chat_id)
-        email = notification and notification["response_channel"]["type"] == "email"
+        managed = notification and notification.get("monitor_account")
+        if managed:
+            options = notification["execution"]
+            preferences = (options["model"], options["reasoning_effort"])
+        email = notification and (managed or notification["response_channel"]["type"] == "email")
         address, topic = (0, {}) if web or email else self._telegram_address(conversation)
-        reply_mode = "text" if web else self._channel_state(chat_id)["reply_mode"]
+        reply_mode = "text" if web or email else self._channel_state(chat_id)["reply_mode"]
         active = AppServerTurn(
             address, thread, threading.Event(),
             reply_mode="text" if email else reply_mode,
@@ -980,7 +984,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             model, effort = active.execution_preferences
             policy = (self._app_sandbox_policy(workspace, execution_id=active.execution_id) if project is not None
                       else self._app_sandbox_policy())
-            params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": self.settings.approval,
+            if managed:
+                policy = {"type": "readOnly", "networkAccess": False}
+            params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": "never" if managed else self.settings.approval,
                       "sandboxPolicy": policy}
             if active.response_schema:
                 media = web or self.settings.agent_outbound_media and active.source_trust in {"OWNER", "AUTHORIZED_USER"}
@@ -989,7 +995,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 params["effort"] = effort
             if web:
                 params["summary"] = options.get("reasoning_summary", "none")
-            service_tier = options.get("service_tier") if web else self._conversation_service_tier(conversation)
+            service_tier = options.get("service_tier") if web or managed else self._conversation_service_tier(conversation)
             params["serviceTierForTurn"] = service_tier or "default"
             if web:
                 active.web_service_tier = params["serviceTierForTurn"]
@@ -1031,7 +1037,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 client.request("turn/interrupt", {"threadId": thread, "turnId": identifier}, timeout=self.settings.interrupt_grace_seconds)
                 if not active.completed.wait(max(0.0, deadline - time.monotonic())):
                     raise CodexProtocolError("Interrupção sem terminalidade confirmada.", kind="uncertain")
-            if active.status == "completed" and not web:
+            if active.status == "completed" and not web and not managed:
                 self._mark_external(conversation, external_ids)
                 self._schedule_context_compaction(conversation, thread, client)
             if slot:
@@ -1160,6 +1166,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             epoch = (event or {}).get("process_epoch")
             web = getattr(self, "_web_conversations", None)
             invalidate = getattr(web, "invalidate_options", None)
+            if epoch is None or epoch == getattr(self.app_server, "process_epoch", None):
+                self._monitor_options.invalidate()
             if callable(invalidate) and (epoch is None or epoch == getattr(self.app_server, "process_epoch", None)):
                 invalidate()
             if method == "account/updated":
@@ -1542,7 +1550,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         slot = getattr(self._execution_local, "slot", None)
         web = bool(slot and slot.inbox.get("origin") == "web")
         notification = None if web else (turn_context or {}).get("notification")
-        email = notification and notification["response_channel"]["type"] == "email"
+        email = notification and (notification.get("monitor_account") or notification["response_channel"]["type"] == "email")
         address, topic = (0, {}) if email or web else self._telegram_address(conversation)
         if slot and getattr(slot, "budget_reserved", False):
             slot.budget_reserved = False

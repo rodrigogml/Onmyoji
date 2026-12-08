@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import threading
+import time
 
 import pytest
 
@@ -11,6 +12,8 @@ from onmyoji_daemon.agent_notification.contract import uuid7
 from onmyoji_daemon.agent_notification.logging import timestamp
 from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
+from .test_mcp_email import account, configure
+from .test_mcp_email_monitor import Imap, HttpFactory, monitor, raw_message
 
 
 def event(policy="new", destination="9"):
@@ -47,6 +50,126 @@ def test_notification_reuses_gateway_and_reprocesses_same_uuid(lab):
     assert len(lab.gateway.database.execute("SELECT * FROM notification_receipts").fetchall()) == 2
     assert all(params["dynamicTools"][0]["name"] == "telegram_gateway" for name, params in lab.client.calls if name == "thread/start")
     assert lab.gateway.database.execute("SELECT codex_thread_id FROM conversations WHERE chat_id='9'").fetchone() == (second_thread,)
+
+
+@pytest.mark.parametrize("policy", ["new", "reuse"])
+@pytest.mark.parametrize("channel", ["web_new", "web_existing"])
+def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkeypatch, policy, channel):
+    enable(lab)
+    gateway, client = lab.gateway, lab.client
+    owner = "a" * 64
+    web = gateway.settings.root / "configs" / "web-ui"
+    web.mkdir()
+    (web / "conversations.toml").write_text("enabled=true", encoding="utf-8")
+    (web / "admin-auth.json").write_text(json.dumps({"version": 1, "id": owner, "username": "Admin"}), encoding="utf-8")
+    destination = {"type": channel, "value": owner}
+    if channel == "web_existing":
+        destination["conversation"] = gateway.store.web_create(owner, "Acompanhamento")["id"]
+    value = account(smtp=False)
+    value["monitoring"] = {"enabled": True, "interval": "15M", "instructions": "Avalie.\nAvise apenas quando relevante.",
+                           "response_channel": destination, "thread_policy": policy,
+                           "filter": {"default": "allow", "rules": [{"name": "Boletins", "enabled": True, "subject_contains": "Boletim"}]},
+                           "execution": {"model": "selected", "reasoning_effort": "high", "service_tier": "fast"}}
+    configure(gateway.settings.root, {"default": value})
+    monkeypatch.setattr(gateway, "_execution_model_catalog", lambda **_: {"selected": (("high",), "high", [{"id": "fast", "label": "Rápido"}])})
+    monkeypatch.setattr(gateway, "_unload_web_thread", lambda *_: None)
+    received = []
+
+    def request(root, method, data):
+        assert root == gateway.settings.root
+        response = gateway.handle(f"notification.monitor-{method}", data)
+        if method == "submit":
+            received.append((data, response))
+            if len(received) == 2:
+                raise TimeoutError("Consulta perdeu a confirmação depois do aceite")
+        return response
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc", request)
+    mailbox = Imap()
+    worker = monitor(gateway.settings.root, mailbox, HttpFactory(), time.time)
+    try:
+        assert worker.run("default")["baseline"] == 1
+        mailbox.messages[2] = raw_message("Boletim")
+        assert worker.run("default")["counts"]["filtered"] == 1
+        assert received == []
+
+        mailbox.messages[3] = raw_message("Rotina")
+        assert worker.run("default")["counts"]["accepted"] == 1
+        first = client.wait_calls("turn/start")[0]
+        thread = first["threadId"]
+        assert (first["model"], first["effort"], first["serviceTierForTurn"]) == ("selected", "high", "fast")
+        assert first["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+        assert "Avalie.\nAvise" in first["input"][0]["text"]
+        reply = client.request_event_handler("item/tool/call", {"threadId": thread, "turnId": client.turns[thread],
+                                             "namespace": "onmyoji_gateway", "tool": "complete_silently", "arguments": {}},
+                                             {"process_epoch": client.process_epoch})
+        assert reply["success"]
+        client.complete(thread)
+        gateway._notification_sync()
+        assert all(item["last_reply_sequence"] == 0 for item in gateway.store.web_list(owner))
+
+        mailbox.messages[4] = raw_message("Aprovação")
+        assert worker.run("default")["counts"]["acceptance_uncertain"] == 1
+        worker.close()
+        del mailbox.messages[4]
+        worker = monitor(gateway.settings.root, mailbox, HttpFactory(), time.time)
+        assert worker.run("default")["counts"]["accepted"] == 2
+        assert worker.status("default")["duplicate_possible"] == 0
+        announced = client.wait_calls("turn/start", 2)[1]["threadId"]
+        assert (announced == thread) == (policy == "reuse")
+        client.item(announced, "Aprove a compra até sexta.")
+        client.complete(announced)
+        deadline = time.monotonic() + 4
+        while not any(item["last_reply_sequence"] for item in gateway.store.web_list(owner)):
+            assert time.monotonic() < deadline
+            gateway._notification_sync()
+            threading.Event().wait(0.01)
+        duplicate, accepted = received[1]
+        assert request(gateway.settings.root, "submit", duplicate) == accepted
+        gateway._notification_sync()
+        chats = gateway.store.web_list(owner)
+        assert len(chats) == 1 and chats[0].get("notification", False) == (channel == "web_new")
+        assert gateway.store.web_list("b" * 64) == []
+        chat = chats[0]["id"]
+        history = gateway.store.web_history(owner, chat)["messages"]
+        assert [(entry["role"], entry["text"]) for entry in history] == [("assistant", "Aprove a compra até sexta.")]
+        gateway.store.web_submit(owner, chat, "a" * 16, "Qual é o valor?")
+        gateway._wake_worker("web:" + chat)
+        followup = client.wait_calls("turn/start", 3)[2]["threadId"]
+        assert (followup == announced) == (channel == "web_new" and policy == "new")
+        if channel == "web_new" and policy == "reuse":
+            seed = next(params for method, params in client.calls if method == "thread/inject_items")
+            assert seed["items"][0]["content"][0]["text"] == "Aprove a compra até sexta."
+        client.item(followup, "Vou verificar o valor.")
+        client.complete(followup)
+    finally:
+        worker.close()
+
+
+def test_mail_sample_reports_output_without_opening_chat_or_touching_mailbox(lab, monkeypatch):
+    from onmyoji_daemon.mcp.email.monitor import preview_message
+
+    enable(lab)
+    gateway, client = lab.gateway, lab.client
+    value = account(smtp=False)
+    value["monitoring"] = {"enabled": True, "interval": "15M", "instructions": "Classifique a amostra.",
+                           "response_channel": {"type": "telegram", "value": "9"}, "thread_policy": "reuse",
+                           "execution": {}}
+    configure(gateway.settings.root, {"default": value})
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc",
+                        lambda _root, method, data: gateway.handle(f"notification.monitor-{method}", data))
+    sample = gateway.settings.project / "amostra.eml"
+    sample.write_bytes(raw_message("Amostra"))
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(preview_message, gateway.settings.root, "default", sample)
+        thread = client.wait_calls("turn/start")[0]["threadId"]
+        client.item(thread, "Mensagem que seria publicada.")
+        client.complete(thread)
+        result = pending.result(timeout=5)
+    assert result["execution"] == "completed" and result["delivery"] == "suppressed"
+    assert result["answer"] == "Mensagem que seria publicada."
+    assert not (gateway.settings.root / "state" / "mcp" / "email-monitor.sqlite3").exists()
+    assert not lab.api.sent
 
 
 def test_failed_new_keeps_old_association_and_delivery_failure_keeps_new(lab):
