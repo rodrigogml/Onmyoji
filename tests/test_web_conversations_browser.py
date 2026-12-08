@@ -918,9 +918,9 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 if (!await evaluate(`(() => {
                     const collection = [...document.querySelectorAll('[data-projects-icon-options] svg')].map(icon => icon.innerHTML);
                     const system = [...document.querySelectorAll('svg:not([data-project-icon])')].map(icon => icon.innerHTML);
-                    return new Set(collection).size === 29 && collection.every(glyph => !system.includes(glyph));
-                })()`)) throw Error('A coleção deve oferecer 29 símbolos distintos dos controles do portal.');
-                await click('[name=icon][value="29"]');
+                    return collection.length === 30 && new Set(collection).size === 30 && collection.every(glyph => !system.includes(glyph));
+                })()`)) throw Error('A coleção deve oferecer 30 símbolos distintos dos controles do portal.');
+                await click('[name=icon][aria-label="Bighead"][value="30"]');
                 await select('[name=workspace_mode]', 'custom');
                 const workspaceControlsFit = (stacked) => evaluate(`(() => {
                     const input = document.querySelector('[name=workspace]').getBoundingClientRect();
@@ -946,7 +946,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await click('[data-projects-browser-confirm]');
                 await waitFor(`!document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[name=workspace]').value === ${JSON.stringify(selectedWorkspace)}`, 'O caminho escolhido não foi preenchido.');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="29"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
+                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="30"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
                 await click('[data-projects-delete]:not([hidden])');
                 await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
                 await click('[data-projects-delete-dialog] [value=cancel]');
