@@ -117,6 +117,42 @@ def test_imap_first_scan_is_baseline_then_new_messages_are_paged_without_seen_si
     finally: worker.close()
 
 
+@pytest.mark.parametrize(("policy", "published", "filtered"), [
+    ("allow", {"Alerta", "Prazo diferente"}, 1),
+    ("block", {"Prazo PRÓXIMO"}, 2),
+])
+def test_monitor_filters_before_staging_and_keeps_terminal_decisions(tmp_path, policy, published, filtered):
+    root, workspace = roots(tmp_path)
+    document = configured(root, workspace)
+    settings = document["accounts"]["default"]["monitoring"]
+    settings["filter"] = {"default": policy, "rules": [
+        {"name": "Prazo", "enabled": True, "sender_domain": "EXAMPLE.TEST",
+         "sender": "external@example.test", "recipient": "test@example.test", "subject_contains": "prazo próximo"},
+        {"name": "Alerta", "enabled": False, "subject_contains": "Alerta"},
+        {"name": "Outro domínio", "enabled": True, "sender_domain": "other.example"},
+    ]}
+    config = McpConfiguration(root)
+    config.save_email(document)
+    assert config.email()["accounts"]["default"]["monitoring"]["filter"] == settings["filter"]
+    client, http = Imap(), HttpFactory()
+    worker = monitor(root, client, http, time.time)
+    try:
+        assert worker.run("default")["baseline"] == 1
+        for uid, subject in enumerate(("Alerta", "Prazo PRÓXIMO", "Prazo diferente"), 2):
+            client.messages[uid] = raw_message(subject, attachments=(("teste.txt", b"ok"),))
+        summary = worker.run("default")
+        subjects = {json.loads(event["prompt"].split("\n", 3)[-1])["metadata"]["subject"] for event in http.events}
+        assert subjects == published
+        assert summary["counts"]["filtered"] == filtered
+        assert len(list((workspace / ".onmyoji" / "email-monitor" / "default").glob("*/*.txt"))) == len(published)
+        settings["filter"] = {"default": "allow", "rules": []}
+        config.save_email(document)
+        assert worker.run("default")["processed"] == 0
+        assert set(row[0] for row in worker.db.execute("SELECT state FROM attempts")) == {"filtered", "accepted"}
+    finally:
+        worker.close()
+
+
 def test_uidvalidity_change_requires_explicit_rebaseline_without_replaying_mailbox(tmp_path):
     root, workspace = roots(tmp_path); configured(root, workspace)
     client = Imap(); http = HttpFactory(); worker = monitor(root, client, http)

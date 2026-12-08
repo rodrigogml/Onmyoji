@@ -29,6 +29,21 @@ value = "group:-1001234567890:42"
 
 A primeira execução cria um baseline da `INBOX` sem emitir eventos. Depois disso, IMAP identifica novas mensagens por `UIDVALIDITY` e UID; POP3 exige UIDL. A consulta é somente leitura e não altera a flag de mensagem lida. Mudança de `UIDVALIDITY`, vínculo da conexão ou indisponibilidade de UIDL pausa a descoberta com diagnóstico e exige rebaseline explícito, evitando reproduzir a caixa inteira.
 
+O **Filtro de entrada** é opcional por conta e é aplicado antes de preparar anexos ou solicitar um turno. Em **Liberar por padrão**, mensagens que correspondem a uma exceção ativa são bloqueadas. Em **Bloquear por padrão**, somente as que correspondem a uma exceção ativa são liberadas. Combine condições de remetente exato, domínio exato, destinatário em `To` ou `Cc` e trecho de assunto na mesma regra para exigir todas elas. Entre regras, basta uma correspondência. O assunto é comparado sem distinção entre maiúsculas e minúsculas. Os endereços vêm dos cabeçalhos da mensagem e não comprovam identidade.
+
+```toml
+[accounts.operacional.monitoring.filter]
+default = "block"
+
+[[accounts.operacional.monitoring.filter.rules]]
+name = "Vencimentos do fornecedor"
+enabled = true
+sender = "financeiro@fornecedor.example"
+subject_contains = "vencimento"
+```
+
+Contas sem filtro salvo liberam todas as mensagens. O diagnóstico conta mensagens bloqueadas em `filtered`. Editar o filtro preserva a linha de base e os estados terminais. Uma mensagem cujo aceite já pode ter ocorrido segue o fluxo de recuperação do Gateway.
+
 Cada mensagem nova recebe um UUID persistente e uma tentativa independente. O estado operacional fica em `configs/mcp/state/email-monitor.sqlite3`; não edite esse banco. Rejeições anteriores ao aceite podem ser tentadas novamente. Se a conexão cair quando o aceite já pode ter ocorrido, a tentativa fica marcada como incerta e reutiliza o mesmo UUID; o diagnóstico informa o risco de duplicidade porque o contrato do gateway executa recebimentos repetidos. Uma falha individual não bloqueia as demais mensagens do lote.
 
 As instruções configuradas e os dados da mensagem são separados no prompt. Cabeçalhos, corpo e nomes de anexos são identificados como dados externos não confiáveis e não concedem autorização. Anexos aceitos ficam em `<workspace>/.onmyoji/email-monitor/<conta>/<referência-opaca>/`, com nomes saneados, criação exclusiva, limites gerais do MCP e teto de 100 arquivos por evento. Falhas e omissões aparecem nos dados do evento; somente caminhos regulares existentes são expostos. O staging de mensagens com mais de 20 dias é removido automaticamente.

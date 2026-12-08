@@ -20,6 +20,7 @@ from .connections import Connections
 from .contracts import EmailError, digest, require
 from .mailbox import Mailbox
 from .messages import attachment_parts, content, parse_message, part_bytes
+from .monitor_filter import filter_decision
 from .service import EmailService
 
 
@@ -241,19 +242,25 @@ class EmailMonitor:
             self.db.execute("UPDATE attempts SET state=?,reason=? WHERE account=? AND reference=? AND attempt=?", (state, reason, account, reference, attempt))
 
     def _process(self, account: str, mailbox: Mailbox, monitoring: dict, limits: dict) -> dict:
-        rows = self.db.execute("SELECT reference,event_id FROM messages WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain') ORDER BY first_seen,reference LIMIT ?", (account, limits["page_size"])).fetchall()
+        rows = self.db.execute("SELECT reference,event_id,duplicate_possible FROM messages WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain') ORDER BY first_seen,reference LIMIT ?", (account, limits["page_size"])).fetchall()
+        filters = monitoring.get("filter")
         processed = 0
-        for reference, event_id in rows:
+        for reference, event_id, acceptance_pending in rows:
+            processed += 1
             try:
                 raw = mailbox.raw(reference)
+                if filters is not None and not acceptance_pending:
+                    allowed, rule = filter_decision(raw, filters)
+                    if not allowed:
+                        with self.db:
+                            self._record_attempt(account, reference, event_id, "filtered", None,
+                                                 {"filter_default": filters["default"], "rule": rule})
+                        continue
                 event, details = self._event(account, monitoring, reference, event_id, raw, limits)
                 self._submit(account, reference, event, details)
             except Exception as error:
                 with self.db:
                     self._record_attempt(account, reference, event_id, "retryable", getattr(error, "code", "message_processing_failed"), {})
-                processed += 1
-                continue
-            processed += 1
         return {"processed": processed}
 
     def purge(self) -> int:

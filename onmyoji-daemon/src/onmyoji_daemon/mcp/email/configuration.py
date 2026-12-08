@@ -11,6 +11,7 @@ import tomllib
 from urllib.parse import urlsplit
 
 from .contracts import EmailError, identifier, require, smtp_mailbox_key, text
+from .monitor_filter import validate_filter
 from .scheduling import interval_seconds
 from .signature import validate_signature
 
@@ -113,7 +114,9 @@ def validate_configuration(data: dict) -> None:
             validate_signature(account["signature"])
         monitoring = account.get("monitoring")
         if monitoring is not None:
-            require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
+            require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at", "filter"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
+            if "filter" in monitoring:
+                validate_filter(monitoring["filter"])
             if monitoring["enabled"]:
                 require(bool(account.get("incoming")), "incoming_required", "Checagem automática exige recebimento IMAP ou POP3.")
                 interval_seconds(monitoring.get("interval"))
@@ -191,4 +194,12 @@ def render_configuration(data: dict) -> str:
             if monitoring.get("response_channel"):
                 lines.extend(("", f"[{prefix}.monitoring.response_channel]"))
                 lines.extend(f"{key} = {quote(value)}" for key, value in monitoring["response_channel"].items())
+            if "filter" in monitoring:
+                filters = monitoring["filter"]
+                lines.extend(("", f"[{prefix}.monitoring.filter]", f"default = {quote(filters['default'])}"))
+                if not filters["rules"]:
+                    lines.append("rules = []")
+                for rule in filters["rules"]:
+                    lines.extend(("", f"[[{prefix}.monitoring.filter.rules]]"))
+                    lines.extend(f"{key} = {quote(value)}" for key, value in rule.items())
     return "\n".join(lines) + "\n"

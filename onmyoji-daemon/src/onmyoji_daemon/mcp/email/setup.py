@@ -9,6 +9,7 @@ import subprocess
 import tomllib
 
 from .contracts import EmailError, digest
+from .monitor_filter import FILTER_FIELDS, FILTER_POLICIES, validate_filter
 from .scheduling import interval_seconds
 from .oauth import EmailOAuth
 from ..callback_client import invoke_oauth
@@ -122,6 +123,62 @@ def edit_roots(config, ui, account):
     return True
 
 
+def edit_monitor_filter(ui, current):
+    """Edita a política e as exceções no fluxo da checagem."""
+    current = copy.deepcopy(current or {"default": "allow", "rules": []})
+    default = next(label for label, value in FILTER_POLICIES.items() if value == current["default"])
+    policy = ui.flow_choice("Política do filtro de entrada", list(FILTER_POLICIES), default)
+    if policy is None:
+        return None
+    current["default"] = FILTER_POLICIES[policy]
+    rules = current["rules"]
+    while True:
+        if not any(rule["enabled"] for rule in rules):
+            ui.note("Sem exceções ativas, todas as mensagens serão "
+                    + ("liberadas." if current["default"] == "allow" else "bloqueadas."))
+        actions = ["Concluir filtro", "Adicionar exceção"]
+        if rules:
+            actions += ["Editar exceção", "Remover exceção"]
+        action = ui.flow_choice("Regras de exceção", actions, actions[0])
+        if action is None:
+            return None
+        if action == actions[0]:
+            return current
+        index = len(rules)
+        existing = {"enabled": True}
+        if action != "Adicionar exceção":
+            labels = [f"{rule['name']} ({'ativa' if rule['enabled'] else 'inativa'})" for rule in rules]
+            selected = ui.flow_choice("Exceção", labels, labels[0])
+            if selected is None:
+                return None
+            index = labels.index(selected)
+            existing = rules[index]
+        if action == "Remover exceção":
+            del rules[index]
+            continue
+        name = ui.ask("Nome da exceção", existing.get("name", ""), True)
+        if name is None:
+            return None
+        enabled = ui.flow_choice("Estado da exceção", ["Ativa", "Inativa"], "Ativa" if existing["enabled"] else "Inativa")
+        if enabled is None:
+            return None
+        rule = {"name": name, "enabled": enabled == "Ativa"}
+        for field, label in FILTER_FIELDS.items():
+            value = ui.ask(f"{label} (- = sem condição)", existing.get(field, "-"))
+            if value is None:
+                return None
+            if value != "-":
+                rule[field] = value
+        updated = list(rules)
+        updated[index:index + 1] = [rule]
+        try:
+            validate_filter({**current, "rules": updated})
+        except EmailError as error:
+            ui.result(False, str(error))
+        else:
+            rules[:] = updated
+
+
 def edit_monitoring(config, ui, name, account):
     """Coleta a checagem automática sem misturar dados externos às instruções."""
     current = copy.deepcopy(account.get("monitoring") or {"enabled": False})
@@ -139,6 +196,9 @@ def edit_monitoring(config, ui, name, account):
         return None
     interval = interval.strip().upper()
     interval_seconds(interval)
+    filters = edit_monitor_filter(ui, current.get("filter"))
+    if filters is None:
+        return None
     ui.note("As instruções são confiáveis; conteúdo e metadados das mensagens serão entregues separadamente como dados externos não confiáveis.")
     instructions = ui.ask("Instruções para cada mensagem nova", current.get("instructions", ""), True)
     if instructions is None:
@@ -170,7 +230,8 @@ def edit_monitoring(config, ui, name, account):
     if policy_label is None:
         return None
     return {"enabled": True, "interval": interval, "instructions": instructions,
-            "response_channel": channel, "thread_policy": "new" if policy_label == "Nova thread" else "reuse"}
+            "response_channel": channel, "thread_policy": "new" if policy_label == "Nova thread" else "reuse",
+            "filter": filters}
 
 
 def manage(config, ui, name):
