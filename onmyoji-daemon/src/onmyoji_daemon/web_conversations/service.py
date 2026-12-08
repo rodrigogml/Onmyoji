@@ -586,14 +586,15 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/conversations":
             if self.command == "GET":
                 archived = query.get("archived", "false")
-                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived"} or any(
+                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived", "event_type"} or any(
                     query.get(flag, "false") not in {"true", "false"} for flag in ("archived", "pinned", "project_archived")
                 ):
                     raise ValueError
                 limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
                 return 200, store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
                                               archived=archived == "true", project=query.get("project"),
-                                              pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true")
+                                              pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true",
+                                              event_type=query.get("event_type"))
             if query:
                 raise ValueError
             fields = self._json()

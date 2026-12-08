@@ -12,6 +12,7 @@ from .configuration import NotificationConfiguration
 from .contract import is_uuid7, validate_event
 from .logging import NotificationLog, timestamp
 from .monitor import EXECUTION_FIELDS, WEB_CHANNELS, web_recipient
+from .origin import EMAIL_MONITOR, EMAIL_RECEIVED
 from ..codex_execution import CodexLaunch
 from ..codex_app_server import CodexProtocolError
 from ..rpc import RpcError, disconnected
@@ -142,6 +143,8 @@ class NotificationIngress:
         event = {"schema_version": 2, "event_id": params["event_id"],
                  "response_channel": channel, "thread_policy": "new" if preview else monitoring["thread_policy"],
                  "monitor_account": account, "execution": dict(zip(EXECUTION_FIELDS, resolved))}
+        if not preview:
+            event.update(event_type=EMAIL_RECEIVED, event_source=EMAIL_MONITOR)
         self._notification_destination(event)
         destination = self._monitor_destination_key(event)
         received = timestamp()

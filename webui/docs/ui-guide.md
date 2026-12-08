@@ -89,6 +89,8 @@ Em **Ícone do projeto**, escolha um dos 28 símbolos reservados aos projetos. A
 
 No compositor de nova conversa, use o botão à esquerda de **Meta da conversa** para abrir a escolha de projeto. Ele mostra o compasso em **Sem projeto** e assume o símbolo do projeto escolhido com fundo destacado. A ação **Nova conversa neste projeto**, na seção correspondente, já abre o compositor com o projeto escolhido. O vínculo é definido no primeiro envio ou na criação de uma meta e acompanha a conversa e suas ramificações. Use os filtros do catálogo para ver conversas fixadas, sem projeto ou de projetos arquivados. Os rascunhos de texto e anexos do novo compositor são separados por projeto.
 
+No filtro do catálogo, o grupo **Eventos** oferece **Todos os eventos** e **E-mail**. A busca por texto opera dentro do filtro selecionado, nas conversas ativas ou arquivadas. O cartão de um chat aberto pelo monitor exibe o envelope do menu **MCP → E-mail**. Os mesmos controles de leitura, fixação e resposta se aplicam a esses chats.
+
 O ícone fica centralizado à esquerda das duas linhas do cartão. O símbolo do projeto e o balão de conversas sem projeto usam a cor principal da skin. O título fica na primeira linha. A segunda reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
 
 No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.

@@ -47,6 +47,8 @@ A conta SMTP e o assunto pertencem ao próprio evento; o remetente vem da conta 
 
 O monitor de e-mail oferece um ingresso interno autenticado no RPC do daemon. Ele informa conta, UUID e dados da mensagem. O Gateway lê as instruções, destino e preferências de execução da configuração da conta, persiste o aceite pela conta e UUID e devolve o mesmo recibo em reenvios. Na Web, uma resposta publicada aparece no histórico do destinatário autorizado. Para o destino **Novo chat de notificação**, a criação do chat, a primeira mensagem e a confirmação da entrega compartilham a mesma transação. Testes de amostra usam o mesmo agendador com entrega suprimida. [Configuração do MCP de e-mail](../onmyoji-daemon/docs/mcp-email.md#checagem-automática-de-novas-mensagens)
 
+Cada novo chat de evento guarda o tipo e o produtor registrados pelo ingresso autenticado. O monitor usa `email.received` e `mcp.email`, inclusive quando a checagem é executada pelo agendador. A migração reconhece os chats antigos pelo recibo confirmado da primeira mensagem. Chats de evento sem evidência da origem ficam disponíveis em **Todos os eventos** com o rótulo **Evento**.
+
 Timestamp UTC RFC3339 com milissegundos. JSONL diário em `configs/daemon/runtime/logs/agent-gateway`, com retenção de 20 dias e limpeza inicial/diária somente dos logs reconhecidos. Pendências de escrita ficam registradas transacionalmente no banco comum; nunca em outra fila de execução.
 
 ## Agendamentos

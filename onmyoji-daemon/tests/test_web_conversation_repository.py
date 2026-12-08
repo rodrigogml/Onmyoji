@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from onmyoji_daemon.agent_notification.contract import uuid7
 from onmyoji_daemon.telegram_persistence import GatewayStore, SCHEMA_VERSION
 from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.state_layout import codex_home
@@ -81,6 +82,7 @@ def remove_v10_schema(db):
     db.execute("DROP TABLE telegram_thread_lifecycle")
     db.execute("DROP INDEX execution_turns_conversation_history")
     db.execute("DROP INDEX web_conversations_catalog")
+    db.execute("DROP INDEX IF EXISTS web_conversations_event_catalog")
     db.execute("ALTER TABLE web_conversations DROP COLUMN archived")
     db.execute("CREATE INDEX web_conversations_catalog ON web_conversations(owner,pinned DESC,updated_at DESC,id DESC)")
     db.execute("DELETE FROM gateway_schema_migrations WHERE version=10")
@@ -1023,6 +1025,47 @@ def test_catalog_pages_pinned_then_activity_with_stable_tiebreak_and_previews(st
     preview = first["conversations"][1]["preview"]
     assert preview.startswith("Linha 1 Linha 2 ") and preview.endswith("…")
     assert len(preview) == MAX_PREVIEW
+
+
+def test_event_catalog_migrates_proven_email_chats_and_scopes_search_and_pagination(store):
+    def publish(owner, answer, *, from_email):
+        event = {"event_id": uuid7(), "response_channel": {"type": "web_new", "value": owner},
+                 "thread_policy": "reuse", "execution": {"model": "", "reasoning_effort": "", "service_tier": ""}}
+        source = f"email-monitor:default:{event['event_id']}" if from_email else None
+        inbox = store.enqueue("9", 0, "Mensagem interna", [], {}, origin="event", source=source,
+                              receipt={"event_id": event["event_id"], "received_at": "2026-12-08T00:00:00Z", "envelope": event})
+        with store.db:
+            store.web.publish_event(inbox, event, answer, None)
+            store.db.execute("UPDATE notification_receipts SET delivery_state='confirmed' WHERE inbox_id=?", (inbox,))
+        return store.db.execute("SELECT conversation_id FROM web_messages WHERE inbox_id=?", (inbox,)).fetchone()[0]
+
+    regular = store.web_create(OWNER, "Fornecedor em um chat comum")["id"]
+    old_email = publish(OWNER, "Fornecedor antigo", from_email=True)
+    generic = publish(OWNER, "Fornecedor em evento antigo", from_email=False)
+    archived = publish(OWNER, "Fornecedor arquivado", from_email=True)
+    pinned = publish(OWNER, "Fornecedor fixado", from_email=True)
+    publish(OTHER, "Fornecedor privado", from_email=True)
+    store.web_update_preferences(OWNER, pinned, revision=1, pinned=True)
+    store.web_update_preferences(OWNER, archived, revision=1, archived=True)
+    with store.db:
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=34")
+        store.db.execute("DROP INDEX web_conversations_event_catalog")
+        store.db.execute("ALTER TABLE web_conversations DROP COLUMN event_type")
+        store.db.execute("ALTER TABLE web_conversations DROP COLUMN event_source")
+    store = GatewayStore(store.db, store.lock)
+
+    first = store.web_catalog(OWNER, q="FORNECEDOR", event_type="email.received", limit=1)
+    second = store.web_catalog(OWNER, q="fornecedor", event_type="email.received", limit=1, cursor=first["next_cursor"])
+    assert [row["id"] for row in first["conversations"] + second["conversations"]] == [pinned, old_email]
+    assert first["conversations"][0]["event_source"] == "mcp.email"
+    assert second["next_cursor"] is None
+    with pytest.raises(WebConversationError, match="Cursor"):
+        store.web_catalog(OWNER, q="fornecedor", event_type="all", cursor=first["next_cursor"])
+    active = {row["id"]: row for row in store.web_catalog(OWNER, event_type="all")["conversations"]}
+    assert set(active) == {pinned, old_email, generic}
+    assert active[generic]["event_type"] == "unknown" and "event_source" not in active[generic]
+    assert "event_type" not in store.web_history(OWNER, regular)["conversation"]
+    assert [row["id"] for row in store.web_catalog(OWNER, event_type="email.received", archived=True)["conversations"]] == [archived]
 
 
 def test_catalog_searches_normalized_public_content_from_any_page(store, monkeypatch):

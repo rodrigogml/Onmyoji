@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 import unicodedata
 
 from ..agent_notification.monitor import WEB_NOTIFICATION_THREAD
+from ..agent_notification.origin import EMAIL_MONITOR, EMAIL_RECEIVED, UNKNOWN_EVENT
 from ..setup_initial import WEB_REASONING_SUMMARIES
 
 if TYPE_CHECKING:
@@ -242,15 +243,33 @@ _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
              WHEN {_QUEUED_WEB_INPUT} AND i.route='queue' AND {_MUTABLE_WEB_INPUT} THEN 'queue' END END"""
 
 
+def migrate_web_event_origins(database: sqlite3.Connection) -> None:
+    """Recupera pelo primeiro recibo as origens registradas antes do catálogo de eventos."""
+    columns = {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}
+    for column in ("event_type", "event_source"):
+        if column not in columns:
+            database.execute(f"ALTER TABLE web_conversations ADD COLUMN {column} TEXT")
+    database.execute("""UPDATE web_conversations AS w SET event_type=?,event_source=?
+        WHERE w.notification=1 AND w.event_type IS NULL AND EXISTS (
+            SELECT 1 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
+            JOIN notification_receipts n ON n.inbox_id=i.id
+            WHERE m.conversation_id=w.id AND m.sequence=1 AND m.role='assistant'
+              AND i.origin='event' AND i.source_key GLOB 'email-monitor:*'
+              AND n.delivery_state='confirmed')""", (EMAIL_RECEIVED, EMAIL_MONITOR))
+    database.execute("UPDATE web_conversations SET event_type=? WHERE notification=1 AND event_type IS NULL", (UNKNOWN_EVENT,))
+    database.execute("""CREATE INDEX IF NOT EXISTS web_conversations_event_catalog
+        ON web_conversations(owner,archived,event_type,pinned DESC,updated_at DESC,id DESC) WHERE event_type IS NOT NULL""")
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
-                   "service_tier", "project_id", "instructions", "notification")
+                   "service_tier", "project_id", "instructions", "notification", "event_type", "event_source")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
-    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions,w.notification"""
+    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions,w.notification,w.event_type,w.event_source"""
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
@@ -475,6 +494,9 @@ class WebConversationRepository:
             result[flag] = bool(result[flag])
         if result.pop("notification"):
             result["notification"] = True
+        for field in ("event_type", "event_source"):
+            if result[field] is None:
+                del result[field]
         with self.store.lock:
             latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS} {_MESSAGE_FROM}
                 WHERE m.conversation_id=? AND m.role='user' AND m.state!='removed' ORDER BY m.sequence DESC LIMIT 1""",
@@ -568,15 +590,20 @@ class WebConversationRepository:
         else:
             conversation = secrets.token_urlsafe(18)
             gateway_id = "web:" + conversation
-            title = _short_text(" ".join(text.split()) or "Notificação de e-mail", MAX_TITLE)
+            title = _short_text(" ".join(text.split()) or "Evento", MAX_TITLE)
             linked = thread if event["thread_policy"] == "new" else None
             options = event["execution"]
+            email_monitor = bool(event.get("monitor_account"))
+            event_type = event.get("event_type", EMAIL_RECEIVED if email_monitor else UNKNOWN_EVENT)
+            event_source = event.get("event_source", EMAIL_MONITOR if email_monitor else None)
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,instruction_baseline_hash,
                 initial_model,initial_effort,initial_service_tier) VALUES (?,0,?,?,?,?,?,?)""",
                 (gateway_id, now, linked, WEB_NOTIFICATION_THREAD if linked else None,
                  options["model"], options["reasoning_effort"], options["service_tier"]))
-            self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,notification)
-                VALUES (?,?,?,?,?,?,?,1)""", (conversation, channel["value"], gateway_id, title, _search_key(title), now, now))
+            self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
+                notification,event_type,event_source) VALUES (?,?,?,?,?,?,?,1,?,?)""",
+                (conversation, channel["value"], gateway_id, title, _search_key(title), now, now,
+                 event_type, event_source))
         public_text = _short_text(text, MAX_REPLY)
         self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at)
             VALUES (?,?,?,?,'assistant',?,?,'completed',?,?)""",
@@ -881,11 +908,14 @@ class WebConversationRepository:
                                 [(_turn_file_id(target, None, file[0]), target, *file) for file in files])
 
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool,
-                project: str | None = None, pinned: bool = False, project_archived: bool = False) -> dict[str, Any]:
+                project: str | None = None, pinned: bool = False, project_archived: bool = False,
+                event_type: str | None = None) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)
         if not isinstance(q, str) or len(q) > MAX_SEARCH or type(archived) is not bool:
             raise WebConversationError("invalid_request", "Busca do catálogo inválida.")
+        if event_type not in (None, "all", EMAIL_RECEIVED):
+            raise WebConversationError("invalid_request", "Tipo de evento inválido.")
         trimmed = q.strip()
         if trimmed:
             _validate_text(q, MAX_SEARCH, "Busca")
@@ -893,6 +923,8 @@ class WebConversationRepository:
         cursor_scope = "\0" + search if archived else search
         if project is not None or pinned or project_archived:
             cursor_scope += f"\0{project or ''}\0{int(pinned)}\0{int(project_archived)}"
+        if event_type is not None:
+            cursor_scope += f"\0event_type\0{event_type}"
         query_key = hashlib.sha256(cursor_scope.encode("utf-8")).hexdigest()[:16]
         clauses, values = ["w.owner=?", "w.archived=?"], [owner, archived]
         if project == "none":
@@ -905,6 +937,11 @@ class WebConversationRepository:
             clauses.append("w.pinned=1")
         if project_archived:
             clauses.append("EXISTS (SELECT 1 FROM web_projects p WHERE p.id=w.project_id AND p.owner=w.owner AND p.archived=1)")
+        if event_type == "all":
+            clauses.append("w.event_type IS NOT NULL")
+        elif event_type is not None:
+            clauses.append("w.event_type=?")
+            values.append(event_type)
         if cursor is not None:
             clauses.append("(w.pinned,w.updated_at,w.id)<(?,?,?)")
             values.extend(_catalog_boundary(cursor, query_key))

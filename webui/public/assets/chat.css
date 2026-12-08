@@ -500,7 +500,7 @@
     color: var(--gold);
 }
 
-.chat-thread-avatar > :is([data-chat-thread-default-icon], [data-chat-thread-project-icon]):not([hidden]) {
+.chat-thread-avatar > :is([data-chat-thread-default-icon], [data-chat-thread-project-icon], [data-chat-thread-email-icon]):not([hidden]) {
     display: contents;
 }
 
@@ -607,6 +607,15 @@
 
 .chat-thread-avatar [data-chat-thread-default-icon] svg {
     scale: 1.1;
+}
+
+.chat-catalogue-event-filters {
+    display: grid;
+    gap: .125rem;
+}
+
+.chat-catalogue-event-filters > .chat-group-label {
+    margin: .375rem .625rem .125rem;
 }
 
 .chat-send svg {

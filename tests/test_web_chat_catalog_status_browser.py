@@ -17,7 +17,7 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
 
-def test_web_notification_appears_unread_with_a_normal_composer(tmp_path, monkeypatch):
+def test_web_email_event_reuses_mcp_icon_and_filters_with_search(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -32,18 +32,54 @@ def test_web_notification_appears_unread_with_a_normal_composer(tmp_path, monkey
         gateway._ensure_conversation(destination)
         inbox = gateway.store.enqueue(destination, 0, "Conteúdo interno do e-mail", [], {}, origin="event")
         event = {"response_channel": {"type": "web_new", "value": owner}, "thread_policy": "reuse",
+                 "event_type": "email.received", "event_source": "mcp.email",
                  "execution": {"model": "", "reasoning_effort": "", "service_tier": ""}}
         with gateway.database_lock, gateway.database:
             assert gateway.store.web.publish_event(inbox, event, "O fornecedor precisa de aprovação.", None) == "confirmed"
         target = gateway.store.web_list(owner)[0]["id"]
+        regular = gateway.store.web_create(owner, "Conversa comum sobre o fornecedor")["id"]
+        other_inbox = gateway.store.enqueue(destination, 0, "Alerta interno", [], {}, origin="event")
+        with gateway.database_lock, gateway.database:
+            generic_event = {key: value for key, value in event.items() if key not in {"event_type", "event_source"}}
+            assert gateway.store.web.publish_event(other_inbox, generic_event, "Alerta de fornecedor.", None) == "confirmed"
+        generic = gateway.database.execute("SELECT conversation_id FROM web_messages WHERE inbox_id=?", (other_inbox,)).fetchone()[0]
         browser, cookies = new_browser()
-        script = f"const target = {json.dumps(target)};\n" + r"""
+        script = f"const {{target, regular, generic}} = {json.dumps(dict(target=target, regular=regular, generic=generic))};\n" + r"""
             const thread = `[data-chat-thread="${target}"]`;
             const preview = thread + ' [data-chat-thread-preview]';
+            const regularThread = `[data-chat-thread="${regular}"]`;
+            const genericThread = `[data-chat-thread="${generic}"]`;
+            const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+            const chooseFilter = async value => {
+                const option = `[data-chat-project-filter]:popover-open button[value="${value}"]`;
+                await click('[data-chat-filter-open]');
+                await waitFor(`document.querySelector(${JSON.stringify(option)})`, `O menu deve oferecer ${value}.`);
+                await click(option);
+            };
+            const searchFor = value => evaluate(`(() => {
+                const input = document.querySelector('[data-chat-search]');
+                input.value = ${JSON.stringify(value)};
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+            })()`);
+            await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
             await command('Page.navigate', {url: base + '/?section=conversas'});
-            await waitFor(`document.querySelector(${JSON.stringify(preview)})?.textContent.includes('Notificação · O fornecedor')
-                && document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Notificação nova deve estar não lida.');
-            await evaluate(`document.querySelector(${JSON.stringify(thread)}).click()`);
+            await waitFor(`document.querySelector(${JSON.stringify(preview)})?.textContent.includes('E-mail · O fornecedor')
+                && document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})
+                && document.querySelector(${JSON.stringify(thread + ' [data-chat-thread-email-icon]:not([hidden]) svg')})
+                && document.querySelector(${JSON.stringify(regularThread)})`, 'O evento de e-mail deve usar o envelope e aparecer como não lido.');
+            await chooseFilter('events');
+            await waitFor(`!document.querySelector(${JSON.stringify(regularThread)}) && document.querySelector(${JSON.stringify(genericThread)})`,
+                'Todos os eventos deve incluir o evento genérico.');
+            await chooseFilter('email-events');
+            await waitFor(`document.querySelector(${JSON.stringify(thread)}) && !document.querySelector(${JSON.stringify(genericThread)})`,
+                'O filtro de e-mail deve excluir eventos genéricos.');
+            await click('[data-chat-search-open]');
+            await searchFor('sem correspondência');
+            await waitFor(`!document.querySelector(${JSON.stringify(thread)})`, 'A busca deve excluir o chat quando não houver correspondência.');
+            await searchFor('fornecedor');
+            await waitFor(`document.querySelector(${JSON.stringify(thread)}) && !document.querySelector(${JSON.stringify(regularThread)})`,
+                'A busca deve operar dentro do filtro de e-mail.');
+            await click(thread);
             await waitFor(`document.querySelector('[data-chat-message-text]')?.textContent.includes('O fornecedor precisa de aprovação.')
                 && document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-input]').disabled`, 'O chat deve ter histórico e permitir resposta.');
             await waitFor(`!document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Abrir a notificação deve marcar a leitura.');

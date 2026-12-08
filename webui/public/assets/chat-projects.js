@@ -11,6 +11,12 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
         ['none', 'Sem projeto'],
         ['archived-projects', 'Projetos arquivados'],
     ];
+    const eventFilters = [
+        ['events', 'Todos os eventos', 'all'],
+        ['email-events', 'E-mail', 'email.received'],
+    ];
+    const catalogueFilters = [...fixedFilters, ...eventFilters];
+    const eventType = (value) => eventFilters.find(([id]) => id === value)?.[2];
     const button = chat.querySelector('[data-chat-project-open]');
     const buttonDefault = button.querySelector('[data-chat-project-button-default]');
     const buttonIcon = button.querySelector('[data-chat-project-button-icon]');
@@ -27,7 +33,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     let selectedFilter;
     function setFilter(value) {
         selectedFilter = value;
-        const label = fixedFilters.find(([id]) => id === value)?.[1] ?? projects.get(value)?.name ?? 'Projeto';
+        const label = catalogueFilters.find(([id]) => id === value)?.[1] ?? projects.get(value)?.name ?? 'Projeto';
         filterButton.title = 'Filtrar conversas: ' + label;
         filterButton.setAttribute('aria-label', filterButton.title);
         filterButton.toggleAttribute('data-chat-filter-active', value !== 'all');
@@ -64,8 +70,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
 
     function renderFilters(focusSelected = false) {
         const focused = filterOptions.contains(document.activeElement) ? document.activeElement.value : undefined;
-        const entries = [...fixedFilters, ...[...projects.values()].map(({ id, name }) => [id, name])];
-        const items = entries.map(([value, label]) => {
+        const makeItem = ([value, label]) => {
             const item = document.createElement('button');
             item.type = 'button';
             item.value = value;
@@ -79,10 +84,22 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
                 changeFilter();
             });
             return item;
-        });
-        filterOptions.replaceChildren(...items);
+        };
+        const fixedItems = fixedFilters.map(makeItem);
+        const eventItems = eventFilters.map(makeItem);
+        const projectItems = [...projects.values()].map(({ id, name }) => makeItem([id, name]));
+        const eventGroup = document.createElement('div');
+        eventGroup.className = 'chat-catalogue-event-filters';
+        eventGroup.setAttribute('role', 'group');
+        eventGroup.setAttribute('aria-label', 'Eventos');
+        const heading = document.createElement('p');
+        heading.className = 'chat-group-label';
+        heading.textContent = 'Eventos';
+        eventGroup.append(heading, ...eventItems);
+        filterOptions.replaceChildren(...fixedItems, eventGroup, ...projectItems);
         position();
         if (focusSelected || focused !== undefined) {
+            const items = [...fixedItems, ...eventItems, ...projectItems];
             const next = items.find(item => item.value === (focused ?? selectedFilter)) ?? items[0];
             next.focus();
         }
@@ -122,7 +139,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
                 projects.clear();
                 for (const project of result.projects) projects.set(project.id, project);
                 defaultWorkspace = result.default_workspace;
-                const stillAvailable = fixedFilters.some(([id]) => id === selectedFilter) || projects.has(selectedFilter);
+                const stillAvailable = catalogueFilters.some(([id]) => id === selectedFilter) || projects.has(selectedFilter);
                 setFilter(stillAvailable ? selectedFilter : 'all');
                 if (filterPopup.matches(':popover-open')) renderFilters();
                 if (popup.matches(':popover-open')) renderOptions();
@@ -159,11 +176,13 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
         for (const thread of ordered) {
             const id = recordId(thread);
             const icon = thread.control.querySelector('[data-chat-thread-project-icon]');
-            thread.control.querySelector('[data-chat-thread-default-icon]').hidden = Boolean(id);
-            icon.hidden = !id;
-            if (id) paintProjectIcon(icon, lookup(id)?.icon);
+            const email = thread.record.event_type === 'email.received';
+            thread.control.querySelector('[data-chat-thread-email-icon]').hidden = !email;
+            thread.control.querySelector('[data-chat-thread-default-icon]').hidden = Boolean(id) || email;
+            icon.hidden = !id || email;
+            if (!icon.hidden) paintProjectIcon(icon, lookup(id)?.icon);
         }
-        const grouped = projects.size > 0;
+        const grouped = projects.size > 0 && !eventType(filterValue);
         container.hidden = !grouped;
         if (!grouped) return false;
         const byProject = new Map();
@@ -241,6 +260,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     });
     return {
         get filterValue() { return selectedFilter; },
+        get eventTypeFilter() { return eventType(selectedFilter); },
         choices, close, chooseFilter, load, render, defaultProject, activeProject,
         revision: (id) => lookup(id)?.revision ?? 0,
         defaults(thread) {

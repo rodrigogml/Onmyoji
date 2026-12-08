@@ -358,7 +358,8 @@ export function initializeChat(chat) {
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
         const state = thread.record.last_message_state;
         const text = thread.record.preview ?? '';
-        snippet.textContent = thread.record.notification ? `Notificação · ${text}` : text;
+        const eventLabel = thread.record.event_type === 'email.received' ? 'E-mail' : thread.record.notification ? 'Evento' : '';
+        snippet.textContent = eventLabel ? [eventLabel, text].filter(Boolean).join(' · ') : text;
         preview.replaceChildren(snippet);
         if (Object.hasOwn(states, state)) {
             const badge = document.createElement('span');
@@ -424,7 +425,8 @@ export function initializeChat(chat) {
         if (loadedList) {
             listEmpty.hidden = ordered.length > 0;
             listEmpty.textContent = catalogueQuery ? 'Nenhuma conversa encontrada.'
-                : archivedCatalogue ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.';
+                : projects.eventTypeFilter ? 'Nenhum chat de evento nesta lista.'
+                    : archivedCatalogue ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.';
         }
         more.hidden = !catalogueCursor;
         if (focus?.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
@@ -1331,6 +1333,7 @@ export function initializeChat(chat) {
         const choices = [];
         const projectList = projects.load();
         const filter = projects.filterValue;
+        const eventType = projects.eventTypeFilter;
         loadingList = true;
         catalogue.setAttribute('aria-busy', 'true');
         syncControls();
@@ -1340,7 +1343,8 @@ export function initializeChat(chat) {
                 if (archivedCatalogue) params.set('archived', 'true');
                 if (query) params.set('q', query);
                 if (cursor) params.set('cursor', cursor);
-                if (filter === 'pinned') params.set('pinned', 'true');
+                if (eventType) params.set('event_type', eventType);
+                else if (filter === 'pinned') params.set('pinned', 'true');
                 else if (filter === 'archived-projects') params.set('project_archived', 'true');
                 else if (filter !== 'all') params.set('project', filter);
                 const page = await request(`/api/conversations?${params}`);

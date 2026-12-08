@@ -129,6 +129,11 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         gateway._notification_sync()
         chats = gateway.store.web_list(owner)
         assert len(chats) == 1 and chats[0].get("notification", False) == (channel == "web_new")
+        if channel == "web_new":
+            assert chats[0]["event_type"] == "email.received"
+            assert chats[0]["event_source"] == "mcp.email"
+        else:
+            assert "event_type" not in chats[0]
         assert gateway.store.web_list("b" * 64) == []
         chat = chats[0]["id"]
         history = gateway.store.web_history(owner, chat)["messages"]

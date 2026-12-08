@@ -68,6 +68,7 @@ $renderCatalogueCard = static function (?array $thread = null, string $id = '', 
         <button class="chat-thread-button" type="button" data-chat-thread="<?= $escape($id) ?>"<?= $active ? ' aria-current="true"' : '' ?>>
             <span class="chat-thread-avatar<?= isset($thread['tone']) ? ' chat-tone-' . $escape($thread['tone']) : '' ?>">
                 <?php if ($live) : ?><span data-chat-thread-default-icon><?= $chatIcon('chat') ?></span><span data-chat-thread-project-icon hidden></span>
+                    <span data-chat-thread-email-icon hidden><?= $chatIcon('mail') ?></span>
                 <?php else : ?><?= $chatIcon($thread['icon'] ?? 'chat') ?><?php endif; ?>
             </span>
             <span class="chat-thread-title" data-chat-thread-title><?= $escape($title) ?></span>
