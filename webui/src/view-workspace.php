@@ -8,7 +8,7 @@ declare(strict_types=1);
          data-portal-skill="<?= $escape($selectedSkillId) ?>"
      <?php endif; ?>
      <?php if ($section === 'agendamentos') : ?>
-         data-schedules-location="<?= $escape($schedules['page'] . ':' . ($schedules['id'] ?? '')) ?>"
+         data-schedules-location="<?= $escape($schedulerTab ? 'service' : $schedules['page'] . ':' . ($schedules['id'] ?? '')) ?>"
      <?php endif; ?>
      <?php if ($keepassGrant !== null) : ?>
          data-keepass-scope="<?= $escape($keepassScope) ?>" data-keepass-grant="<?= $escape($keepassGrant['grant']) ?>"
@@ -100,7 +100,11 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php elseif ($section === 'mcp-email') : ?>
         <?php require __DIR__ . '/mcp-email-view.php'; ?>
     <?php elseif ($section === 'agendamentos') : ?>
-        <?php require __DIR__ . '/schedules-view.php'; ?>
+        <nav class="scheduler-tabs" aria-label="Eventos e agendamentos">
+            <a href="<?= $escape($sectionUrl('agendamentos')) ?>"<?= !$schedulerTab ? ' aria-current="page"' : '' ?>>Agendamentos</a>
+            <a href="<?= $escape($sectionUrl('agendamentos') . '&schedules_tab=service') ?>"<?= $schedulerTab ? ' aria-current="page"' : '' ?>>Agendador</a>
+        </nav>
+        <?php require __DIR__ . ($schedulerTab ? '/scheduler-service-view.php' : '/schedules-view.php'); ?>
     <?php elseif ($section === 'tuneis') : ?>
         <?php require __DIR__ . '/tuneis-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>

@@ -73,7 +73,7 @@ class Supervisor:
             rpc.close()
         else:
             raise OSError("Não foi possível reservar uma porta RPC fora das portas HTTP da instância.")
-        self.services = {name: ManagedService(spec) for name, spec in SERVICES.items()}
+        self.services = {name: ManagedService(spec, enabled=spec.enabled_by_default) for name, spec in SERVICES.items()}
         self.publications = PublicationCoordinator(self.onmyoji_root, self.services, self._call_service, {self.rpc.port})
         self.recovery_delay_seconds = 15.0
         self.next_recovery_at: dict[str, float] = {}
@@ -150,7 +150,7 @@ class Supervisor:
         except (OSError, ValueError): return
         for name, service in self.services.items():
             saved = values.get(name, values.get("mini-apps", {}) if name == "callbacks" else {})
-            service.enabled = bool(saved.get("enabled", False))
+            service.enabled = bool(saved.get("enabled", service.spec.enabled_by_default))
 
     def _save_state(self) -> None:
         self.state_file.write_text(json.dumps({name: {"enabled": item.enabled} for name, item in self.services.items()}, indent=2), encoding="utf-8")

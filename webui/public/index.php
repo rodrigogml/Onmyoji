@@ -81,6 +81,7 @@ require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
+require __DIR__ . '/../src/schedules.php';
 if ($emailMonitorEditor) {
     mcpEmailMonitorEditor($root, $method, $_GET['monitor_editor']);
 }
@@ -139,6 +140,10 @@ if ($section !== 'keepass' || !is_string($keepassProfile) || preg_match('/\A[A-Z
     $keepassProfile = '';
 }
 $returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab=' . $cloudflareTab : '');
+$schedulerTab = $section === 'agendamentos' && ($_GET['schedules_tab'] ?? '') === 'service';
+if ($schedulerTab) {
+    $returnToSection .= '&schedules_tab=service';
+}
 $selectedSkillId = $section === 'skills' ? ($_GET['skill'] ?? null) : null;
 if (is_string($selectedSkillId) && $selectedSkillId !== '') {
     $returnToSection .= '&skill=' . rawurlencode($selectedSkillId);
@@ -307,6 +312,8 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $emailResult = submitMcpEmail($root, readInstance($root), $operation, $_POST);
             $success = $emailResult['text'];
             $submittedKind = $emailResult['kind'];
+        } elseif ($schedulerTab && str_starts_with($action, 'scheduler:')) {
+            $success = submitSchedulerControl($root, substr($action, strlen('scheduler:')));
         } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
             $operation = substr($action, strlen('hosts:'));
             $success = submitPublicHosts($root, readInstance($root), $operation, $_POST);
@@ -409,6 +416,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         }
         if ($section === 'hosts') {
             $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict ? ['portal-view'] : [];
+        }
+        if ($schedulerTab && str_starts_with($action, 'scheduler:')) {
+            $portalResponse['fragments'] = ['portal-view'];
         }
         if ($section === 'apps' && $action === 'apps:set-external'
             && ($portalResponse['ok'] || ($portalStatus ?? null) === 409)) {
@@ -579,8 +589,11 @@ switch ($section) {
         }
         break;
     case 'agendamentos':
-        require __DIR__ . '/../src/schedules.php';
-        $schedules = readSchedules($root, $instance, $_GET);
+        if ($schedulerTab) {
+            $scheduler = readSchedulerService($root);
+        } else {
+            $schedules = readSchedules($root, $instance, $_GET);
+        }
         break;
     case 'hosts':
         $publicHostsState = [];

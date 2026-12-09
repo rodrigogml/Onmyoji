@@ -105,14 +105,65 @@
 
 .schedule-toolbar p { margin: 0; }
 .schedule-table-frame { overflow-x: auto; }
-.schedule-table-frame table { inline-size: 100%; }
+.schedule-table-frame table { inline-size: 100%; min-inline-size: 40rem; }
 .schedule-table-frame th:first-child { min-inline-size: 10rem; }
 .schedule-table-frame tbody tr > :is(th, td) { text-align: start; }
 .schedule-table-frame td { vertical-align: top; }
+.schedule-cell-label { display: none; }
 .schedule-origin { display: inline-flex; align-items: center; gap: 0.4rem; }
 .schedule-origin svg { inline-size: 1rem; block-size: 1rem; flex: none; }
 .schedule-subheading { margin-block: 1.25rem 0.5rem; }
 #schedule-history-title { scroll-margin-block-start: calc(var(--header-height) + 1rem); }
+
+.scheduler-tabs {
+    display: flex;
+    gap: 0.25rem;
+    border-block-end: 1px solid var(--border);
+}
+
+.scheduler-tabs a {
+    padding: 0.5rem 0.75rem;
+    color: var(--muted);
+    text-decoration: none;
+    border-block-end: 2px solid transparent;
+}
+
+.scheduler-tabs a[aria-current="page"] { color: var(--text); border-block-end-color: var(--primary); }
+.scheduler-controls { flex-wrap: wrap; }
+.scheduler-note { margin-block: 0.75rem; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+    .schedule-table-frame { position: relative; padding-inline: 0; overflow: visible; }
+    .schedule-table-frame table,
+    .schedule-table-frame tbody { display: block; min-inline-size: 0; }
+    .schedule-table-frame thead {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+    }
+    .schedule-table-frame tbody { display: grid; gap: 0.8rem; }
+    .schedule-table-frame tbody tr[role="row"] {
+        display: block;
+        padding: 0.3rem 0.8rem;
+        border: 1px solid var(--border);
+        border-radius: var(--button-radius);
+        background: var(--field);
+        overflow-wrap: anywhere;
+    }
+    .schedule-table-frame tbody tr[role="row"] > :is(th, td) { background: none; }
+    .schedule-table-frame tbody th:first-child { display: block; min-inline-size: 0; padding: 0.55rem 0; }
+    .schedule-table-frame tbody td {
+        display: grid;
+        grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+        align-items: start;
+        gap: 0.75rem;
+        padding: 0.45rem 0;
+        border-block-start: 1px solid var(--border);
+    }
+    .schedule-cell-label { display: block; color: var(--muted); font-size: 0.85rem; font-weight: 500; }
+}
 
 .data-table thead th {
     background: var(--field);

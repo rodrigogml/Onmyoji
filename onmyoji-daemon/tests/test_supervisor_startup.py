@@ -20,9 +20,11 @@ def test_supervisor_serves_rpc_while_an_enabled_service_is_starting(tmp_path, mo
     failures = []
 
     def start(name):
-        assert name == "telegram"
-        initializing.set()
-        assert release.wait(5)
+        if name == "telegram":
+            initializing.set()
+            assert release.wait(5)
+        else:
+            assert name == "task-scheduler"
         supervisor.services[name].state = "running"
         return supervisor.status(name)
 
@@ -47,6 +49,8 @@ def test_supervisor_serves_rpc_while_an_enabled_service_is_starting(tmp_path, mo
         assert telegram["enabled"] is True
         assert telegram["state"] == "starting"
         assert telegram["pid"] is None
+        scheduler = next(service for service in services if service["name"] == "task-scheduler")
+        assert scheduler["enabled"] and scheduler["state"] == "starting"
         release.set()
         assert call(*address, "shutdown", timeout=1) == {"state": "stopping"}
     finally:
@@ -90,7 +94,9 @@ def test_shutdown_during_initialization_does_not_start_later_services(tmp_path, 
         assert initializing.wait(2)
         address = endpoint(tmp_path)
         services = call(*address, "list-services", timeout=1)
-        assert {service["name"]: service["state"] for service in services if service["enabled"]} == {"telegram": "starting", "mini-apps": "starting"}
+        assert {service["name"]: service["state"] for service in services if service["enabled"]} == {
+            "telegram": "starting", "mini-apps": "starting", "task-scheduler": "starting",
+        }
         assert call(*address, "shutdown", timeout=1) == {"state": "stopping"}
         assert supervisor.stop_event.is_set()
         assert started == ["telegram"]

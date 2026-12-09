@@ -21,7 +21,7 @@ from onmyoji_daemon.state_layout import daemon_runtime_path
 from onmyoji_daemon.task_scheduler.repository import TaskRepository
 from onmyoji_daemon.task_scheduler.web import inspect_schedules
 from tests.test_web_conversations_http import panel
-from tests.web_admin_http import create_admin, new_browser, open_panel, sign_in
+from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
 from tests.web_chromium import run_browser_check
 
 
@@ -99,20 +99,32 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
         db.execute("CREATE TABLE messages(account,event_id,state,last_error,submission_mode,updated_at)")
         db.execute("INSERT INTO messages VALUES ('suporte',?,'accepted',NULL,'rpc',1)", (event,))
 
-    running = True
+    state, enabled, failure = "running", True, None
     calls = []
 
     def handle(method, params):
+        nonlocal state, enabled
         calls.append(method)
         if method == "status":
             assert params == {"service": "task-scheduler"}
-            return {"state": "running" if running else "stopped"}
+            return {"state": state, "enabled": enabled, "last_error": failure}
+        if method in {"start", "stop", "restart", "enable", "disable"}:
+            assert params == {"service": "task-scheduler"}
+            if method in {"start", "restart"}:
+                state = "running"
+            if method in {"stop", "disable"}:
+                state = "stopped"
+            if method in {"enable", "disable"}:
+                enabled = method == "enable"
+            return {"state": state, "enabled": enabled}
+        if method == "task.status":
+            return {"active": 1, "max_parallel_actions": 4, "last_error": None}
         if method == "notification.status":
-            return {"enabled": running}
+            return {"enabled": False}
         if method == "notification.monitor-status":
             assert params == {"account": "suporte", "event_id": event}
             return {"accepted": True, "execution": "completed", "delivery": "suppressed", "answer": "resultado privado de teste"}
-        assert running
+        assert state == "running"
         if method == "task.list":
             return repository.list(**params)
         if method == "task.get":
@@ -131,23 +143,67 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
     try:
         browser, cookies = new_browser()
         with panel(php, root, monkeypatch) as (url, process):
-            sign_in(browser, url, server=process)
+            account_page = sign_in(browser, url, server=process)
             status, _, markup = open_panel(browser, url, "/?section=agendamentos", headers={"Accept": "application/json"})
             assert status == 200 and "A cada 15 min" in json.loads(markup)["markup"]
+            service = "/?section=agendamentos&schedules_tab=service"
+            csrf = csrf_from(account_page)
+            assert open_panel(browser, url, service, {"csrf": "errado", "revision": "scheduler", "action": "scheduler:stop"})[0] == 403
+            assert "stop" not in calls
             run_browser_check(root, url, cookies, r"""
-                await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+                await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 780, deviceScaleFactor: 1, mobile: false});
                 await command('Page.navigate', {url: base + '/?section=agendamentos'});
-                await waitFor(`document.querySelector('#schedules tbody')?.textContent.includes('A cada 15 min')`, 'A checagem do MCP deve aparecer.');
+                await waitFor(`document.readyState === 'complete' && document.querySelector('#schedules tbody')?.textContent.includes('A cada 15 min')`, 'A checagem do MCP deve aparecer.');
                 if (!await evaluate(`document.querySelector('#schedules tbody').textContent.includes('08/12/2026 12:30:00')`)) throw Error('A próxima execução deve vir do agendador ativo.');
+                const cardsFit = region => `Array.from(document.querySelectorAll('${region} .schedule-table-frame')).every(frame =>
+                    getComputedStyle(frame.querySelector('tbody tr')).display === 'block' && frame.scrollWidth <= frame.clientWidth &&
+                    getComputedStyle(frame.querySelector('.schedule-cell-label')).display !== 'none')`;
+                if (!await evaluate(cardsFit('#schedules'))) {
+                    const layout = await evaluate(`(() => {
+                        const frame = document.querySelector('#schedules .schedule-table-frame');
+                        return {width: innerWidth, client: frame.clientWidth, scroll: frame.scrollWidth,
+                            row: getComputedStyle(frame.querySelector('tbody tr')).display,
+                            label: getComputedStyle(frame.querySelector('.schedule-cell-label')).display,
+                            table: frame.querySelector('table').getBoundingClientRect().width
+                        };
+                    })()`);
+                    throw Error('A lista deve apresentar cartões rotulados sem rolagem lateral. ' + JSON.stringify(layout));
+                }
                 await evaluate(`document.querySelector('#schedules tbody a').click()`);
                 await waitFor(`document.querySelector('#schedule-history')?.textContent.includes('2 novas')`, 'Abrir deve mostrar o resultado da checagem.');
                 if (!await evaluate(`document.querySelector('#schedule-history').textContent.includes('Sem notificação')`)) throw Error('O resultado do evento deve aparecer separado.');
-                if (!await evaluate(`document.querySelector('#schedules .schedule-table-frame').clientWidth <= document.documentElement.clientWidth`)) throw Error('A tabela precisa caber na viewport móvel.');
+                if (!await evaluate(cardsFit('#schedule-history'))) throw Error('O histórico e os eventos devem usar cartões sem rolagem lateral.');
                 await evaluate('history.back()');
                 await waitFor(`!location.search.includes('schedule=') && !document.querySelector('#schedule-history')`, 'Voltar deve restaurar a lista.');
+                await evaluate(`document.querySelector('.scheduler-tabs a[href*="schedules_tab"]').click()`);
+                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('1 de 4')`, 'A aba deve carregar o estado do agendador.');
+                await evaluate(`document.querySelector('[data-portal-show-dialog="scheduler-stop"]').click()`);
+                await waitFor(`document.querySelector('#scheduler-stop[open]')`, 'Parar exige confirmação.');
+                await evaluate(`document.querySelector('#scheduler-stop button[type="submit"]').click()`);
+                await waitFor(`document.querySelector('#scheduler-service .scheduler-note')?.textContent.includes('na próxima inicialização')`, 'Parar preserva a inicialização automática.');
+                await evaluate(`document.querySelector('#scheduler-service .scheduler-controls form button[type="submit"]').click()`);
+                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('1 de 4')`, 'Iniciar deve atualizar a aba.');
+                await command('Emulation.setDeviceMetricsOverride', {width: 1200, height: 840, deviceScaleFactor: 1, mobile: false});
+                await evaluate(`document.querySelector('.scheduler-tabs a:first-child').click()`);
+                try {
+                    await waitFor(`document.querySelector('#schedules tbody tr')`, 'A lista deve voltar ao selecionar a primeira aba.');
+                } catch (error) {
+                    const route = await evaluate(`({query: location.search, content: document.querySelector('#portal-view')?.innerText})`);
+                    throw Error(error.message + ' ' + JSON.stringify(route));
+                }
+                if (!await evaluate(`getComputedStyle(document.querySelector('#schedules tbody tr')).display === 'table-row'`)) throw Error('A tabela deve permanecer em telas largas.');
             """)
             assert "task.history" in calls and "notification.monitor-status" in calls
-            running = False
+            assert "stop" in calls and "start" in calls and enabled
+            for action in ("restart", "disable", "enable"):
+                status, _, response = open_panel(browser, url, service, {"csrf": csrf, "revision": "scheduler", "action": "scheduler:" + action}, headers={"Accept": "application/json"})
+                assert status == 200 and json.loads(response)["ok"]
+            assert state == "stopped" and enabled
+            state, failure = "failed", "ModuleNotFoundError: No module named 'croniter' password=teste-privado"
+            status, _, markup = open_panel(browser, url, service)
+            assert status == 200 and "Faltam dependências no Python do daemon" in markup
+            assert "teste-privado" not in markup
+            state = "stopped"
             calls.clear()
             status, _, markup = open_panel(browser, url, f"/?section=agendamentos&schedule={CHECK}")
             assert status == 200

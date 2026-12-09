@@ -20,3 +20,84 @@ function readSchedules(string $root, array $instance, array $query): array
         return $context + ['error' => 'Não foi possível consultar os agendamentos.'];
     }
 }
+
+/** As operações deste painel sempre se dirigem ao serviço interno do agendador. */
+function schedulerRpc(string $root, string $method, float $timeout = 0.6): array
+{
+    $path = resolveOnmyojiPath($root, 'state/daemon/runtime/endpoint.json');
+    if ($path === null) {
+        throw new RuntimeException('O daemon está indisponível.');
+    }
+    $params = in_array($method, ['task.status', 'notification.status'], true) ? [] : ['service' => 'task-scheduler'];
+    $reply = webDaemonRpc($path, $method, $params, $timeout);
+    if (!$reply['ok'] || !is_array($reply['result'] ?? null)) {
+        throw new RuntimeException('O daemon não confirmou a operação do agendador.');
+    }
+    return $reply['result'];
+}
+
+function readSchedulerService(string $root): array
+{
+    try {
+        $status = schedulerRpc($root, 'status');
+    } catch (RuntimeException) {
+        return ['state' => 'unavailable', 'diagnostic' => 'O painel não conseguiu consultar o agendador no daemon. Confira o estado do daemon.'];
+    }
+
+    $result = ['state' => $status['state'], 'enabled' => ($status['enabled'] ?? null) === true, 'diagnostic' => null];
+    if ($result['state'] === 'stopped') {
+        $result['diagnostic'] = $result['enabled']
+            ? 'O serviço está parado e vai iniciar na próxima inicialização do daemon. Use Iniciar para retomar agora.'
+            : 'A inicialização automática está desativada. Ative-a para iniciar o agendador junto com o daemon.';
+    } elseif ($result['state'] === 'failed') {
+        $error = strtolower((string) ($status['last_error'] ?? ''));
+        $result['diagnostic'] = match (true) {
+            str_contains($error, 'no module named') => 'Faltam dependências no Python do daemon. Verifique o runtime no setup.',
+            str_contains($error, 'workspace'), str_contains($error, 'project_directory'), str_contains($error, 'onmyoji-system.toml') =>
+                'Verifique se o workspace do daemon existe e fica fora da pasta da instância.',
+            str_contains($error, 'did not become ready'), str_contains($error, 'timed out') =>
+                'O processo demorou a responder ao daemon. Consulte o log do agendador antes de tentar novamente.',
+            str_contains($error, 'sqlite'), str_contains($error, 'permission'), str_contains($error, 'acesso negado') =>
+                'O agendador teve uma falha de acesso. Confira permissões e o histórico local no log do serviço.',
+            str_contains($error, 'inválido'), str_contains($error, 'tomldecodeerror') => 'Confira o arquivo de configuração do agendador no setup.',
+            default => 'A inicialização falhou. Consulte o log do agendador no daemon para ver o erro registrado.',
+        };
+    } elseif ($result['state'] === 'running') {
+        try {
+            $worker = schedulerRpc($root, 'task.status');
+            $result['active'] = $worker['active'] ?? null;
+            $result['capacity'] = $worker['max_parallel_actions'] ?? null;
+            if (!empty($worker['last_error'])) {
+                $result['diagnostic'] = 'O agendador registrou uma falha de manutenção. Consulte o histórico e o log do serviço.';
+            }
+        } catch (RuntimeException) {
+            $result['diagnostic'] = 'O daemon registrou o serviço em execução, mas a consulta interna do agendador falhou.';
+        }
+    }
+    try {
+        $result['ingress_enabled'] = schedulerRpc($root, 'notification.status')['enabled'] ?? null;
+    } catch (RuntimeException) {
+        $result['ingress_enabled'] = null;
+    }
+    return $result;
+}
+
+function submitSchedulerControl(string $root, string $action): string
+{
+    $messages = ['start' => 'Agendador iniciado.', 'restart' => 'Agendador reiniciado.', 'stop' => 'Agendador parado.',
+        'enable' => 'Inicialização automática ativada.', 'disable' => 'Inicialização automática desativada e agendador parado.'];
+    if (!isset($messages[$action])) {
+        throw new RuntimeException('Operação do agendador inválida.');
+    }
+    $status = schedulerRpc($root, $action, timeout: 30);
+    $confirmed = match ($action) {
+        'enable' => ($status['enabled'] ?? null) === true,
+        'disable' => ($status['enabled'] ?? null) === false && ($status['state'] ?? null) === 'stopped',
+        'stop' => ($status['state'] ?? null) === 'stopped',
+        default => ($status['state'] ?? null) === 'running',
+    };
+    if (!$confirmed) {
+        throw new RuntimeException('O daemon não confirmou a operação. Consulte o diagnóstico do agendador.');
+    }
+    return $messages[$action];
+}

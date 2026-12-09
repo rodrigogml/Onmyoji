@@ -111,24 +111,26 @@ $renderDataTable = static function (
     string $frameClasses = '',
     array $data = [],
     ?string $id = null,
+    bool $mobileCards = false,
 ) use ($escape, $renderDataAttributes): void {
     ?>
     <div class="<?= $escape(trim('data-table-frame ' . $frameClasses)) ?>">
         <table class="<?= $escape(trim('data-table ' . $classes)) ?>"
+               <?= $mobileCards ? 'role="table"' : '' ?>
                <?php if ($id !== null) : ?>id="<?= $escape($id) ?>"<?php endif; ?>
                <?php if ($headingId !== null) : ?>aria-labelledby="<?= $escape($headingId) ?>"<?php endif; ?>
                <?php $renderDataAttributes($data); ?>>
             <?php if ($caption !== null) : ?>
                 <caption><?= $escape($caption) ?></caption>
             <?php endif; ?>
-            <thead>
-                <tr>
+            <thead<?= $mobileCards ? ' role="rowgroup"' : '' ?>>
+                <tr<?= $mobileCards ? ' role="row"' : '' ?>>
                     <?php foreach ($headings as $heading) : ?>
-                        <th scope="col"><?= $escape($heading) ?></th>
+                        <th scope="col"<?= $mobileCards ? ' role="columnheader"' : '' ?>><?= $escape($heading) ?></th>
                     <?php endforeach; ?>
                 </tr>
             </thead>
-            <tbody>
+            <tbody<?= $mobileCards ? ' role="rowgroup"' : '' ?>>
                 <?php $renderRows(); ?>
             </tbody>
         </table>

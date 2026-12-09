@@ -31,9 +31,12 @@ $frequency = static function (array $rule) use ($date): string {
         default => '—',
     };
 };
+$cell = static function (string $label, string $value) use ($escape): void { ?>
+    <td role="cell"><span class="schedule-cell-label" aria-hidden="true"><?= $escape($label) ?></span><span><?= $escape($value) ?></span></td>
+<?php };
 
 $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () use (
-    $schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $renderDataTable, $escape, $icon
+    $schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $renderDataTable, $escape, $icon, $cell
 ): void { ?>
     <div class="schedule-toolbar">
         <?php if (isset($schedules['error'])) : ?>
@@ -53,7 +56,7 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
         <p class="cloudflare-help"><?= $schedules['total'] === 0 ? 'Nenhum agendamento cadastrado.' : 'Nenhum agendamento nesta página.' ?></p>
     <?php else : ?>
         <?php $renderDataTable(['Agendamento', 'Origem', 'Frequência', 'Estado', 'Próxima execução (UTC)', 'Último resultado'],
-            static function () use ($schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $escape, $icon): void {
+            static function () use ($schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $escape, $icon, $cell): void {
                 foreach ($schedules['items'] as $item) {
                     [$origin, $symbol] = match ($item['origin']) {
                         'email' => ['MCP E-mail', 'mail'], 'script' => ['Script', 'code'], 'event' => ['Evento do agente', 'activity'],
@@ -67,16 +70,16 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
                         in_array($item['status'], ['reserved', 'running'], true) => 'Aguardando resultado',
                         default => 'Sem execuções registradas',
                     }; ?>
-                    <tr>
-                        <th scope="row"><a href="<?= $escape($scheduleUrl($page, $item['id'])) ?>"<?= ($detail['id'] ?? null) === $item['id'] ? ' aria-current="true"' : '' ?>><?= $escape($item['description']) ?></a></th>
-                        <td><span class="schedule-origin"><?php if ($symbol !== null) : ?><?= $icon($symbol) ?><?php endif; ?><?= $escape($origin) ?></span></td>
-                        <td><?= $escape($frequency($item['time'])) ?></td>
-                        <td><?= $escape($status) ?></td>
-                        <td><?= $escape($date($item['next_run_at'])) ?></td>
-                        <td><?= $escape($last) ?></td>
+                    <tr role="row">
+                        <th scope="row" role="rowheader"><a href="<?= $escape($scheduleUrl($page, $item['id'])) ?>"<?= ($detail['id'] ?? null) === $item['id'] ? ' aria-current="true"' : '' ?>><?= $escape($item['description']) ?></a></th>
+                        <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Origem</span><span class="schedule-origin"><?php if ($symbol !== null) : ?><?= $icon($symbol) ?><?php endif; ?><?= $escape($origin) ?></span></td>
+                        <?php $cell('Frequência', $frequency($item['time'])); ?>
+                        <?php $cell('Estado', $status); ?>
+                        <?php $cell('Próxima execução (UTC)', $date($item['next_run_at'])); ?>
+                        <?php $cell('Último resultado', $last); ?>
                     </tr>
                 <?php }
-            }, headingId: 'schedules-title', frameClasses: 'schedule-table-frame'); ?>
+            }, headingId: 'schedules-title', frameClasses: 'schedule-table-frame', mobileCards: true); ?>
     <?php endif; ?>
     <?php if ($page > 1 || $schedules['total'] > $page * $schedules['limit']) : ?>
         <nav class="form-footer schedule-pages" aria-label="Páginas de agendamentos">
@@ -92,7 +95,7 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
 
 if ($detail !== null) {
     $renderContentPanel('schedule-history', 'clock', 'Últimas execuções', static function () use (
-        $detail, $state, $date, $renderDataTable, $escape, $scheduleUrl, $page
+        $detail, $state, $date, $renderDataTable, $escape, $scheduleUrl, $page, $cell
     ): void { ?>
         <div class="schedule-toolbar">
             <div><strong><?= $escape($detail['description']) ?></strong><code class="catalog-row-detail"><?= $escape($detail['id']) ?></code></div>
@@ -105,7 +108,7 @@ if ($detail !== null) {
             <p class="cloudflare-help">Sem execuções registradas para este agendamento.</p>
         <?php else : ?>
             <?php $renderDataTable(['Horário previsto (UTC)', 'Início (UTC)', 'Duração', 'Resultado'],
-                static function () use ($detail, $state, $date, $escape): void {
+                static function () use ($detail, $state, $date, $escape, $cell): void {
                     foreach ($detail['runs'] as $run) {
                         $summary = $run['summary'];
                         $counts = ['new' => 'novas', 'processed' => 'avaliadas', 'baseline' => 'na linha de base'];
@@ -120,41 +123,41 @@ if ($detail !== null) {
                         $runCounts = $describe($counts);
                         $accountTotals = $describe($totals);
                         $reason = $run['reason'] ?? ($summary['diagnosis'] ?? null); ?>
-                        <tr>
-                            <th scope="row"><?= $escape($date($run['scheduled_at'])) ?></th>
-                            <td><?= $escape($date($run['started_at'])) ?></td>
-                            <td><?= $escape($run['duration'] === null ? '—' : str_replace('.', ',', (string) $run['duration']) . ' s') ?></td>
-                            <td><?= $escape($state($run['status'])) ?>
+                        <tr role="row">
+                            <th scope="row" role="rowheader"><span class="schedule-cell-label" aria-hidden="true">Horário previsto (UTC)</span><?= $escape($date($run['scheduled_at'])) ?></th>
+                            <?php $cell('Início (UTC)', $date($run['started_at'])); ?>
+                            <?php $cell('Duração', $run['duration'] === null ? '—' : str_replace('.', ',', (string) $run['duration']) . ' s'); ?>
+                            <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Resultado</span><div><?= $escape($state($run['status'])) ?>
                                 <?php if ($reason) : ?><code class="catalog-row-detail"><?= $escape($reason) ?></code><?php endif; ?>
                                 <?php if ($runCounts !== '') : ?><small class="catalog-row-detail">Na checagem · <?= $escape($runCounts) ?></small><?php endif; ?>
                                 <?php if ($accountTotals !== '') : ?><small class="catalog-row-detail">Totais da conta · <?= $escape($accountTotals) ?></small><?php endif; ?>
                                 <?php if (isset($summary['execution'])) : ?><small class="catalog-row-detail">Codex · <?= $escape($state($summary['execution'])) ?></small><?php endif; ?>
                                 <?php if (isset($summary['delivery'])) : ?><small class="catalog-row-detail">Entrega · <?= $escape($state($summary['delivery'])) ?></small><?php endif; ?>
                                 <?php if (isset($summary['exit_code'])) : ?><small class="catalog-row-detail">Código de saída <?= $escape((string) $summary['exit_code']) ?></small><?php endif; ?>
-                            </td>
+                            </div></td>
                         </tr>
                     <?php }
-                }, headingId: 'schedule-history-title', frameClasses: 'schedule-table-frame'); ?>
+                }, headingId: 'schedule-history-title', frameClasses: 'schedule-table-frame', mobileCards: true); ?>
         <?php endif; ?>
         <?php if (array_key_exists('email_events', $detail)) : ?>
             <h3 id="schedule-email-events-title" class="schedule-subheading">Eventos recentes da conta</h3>
             <?php if (!$detail['email_events']) : ?>
                 <p class="cloudflare-help"><?= $detail['email_events'] === null ? 'Diagnóstico de e-mail indisponível.' : 'Sem eventos de e-mail registrados.' ?></p>
             <?php else : ?>
-                <?php $renderDataTable(['Evento', 'Monitor', 'Codex', 'Entrega'], static function () use ($detail, $state, $escape): void {
+                <?php $renderDataTable(['Evento', 'Monitor', 'Codex', 'Entrega'], static function () use ($detail, $state, $escape, $cell): void {
                     foreach ($detail['email_events'] as $event) { ?>
-                        <tr>
-                            <th scope="row"><code><?= $escape($event['id']) ?></code></th>
-                            <td><?= $escape($state($event['status'])) ?>
+                        <tr role="row">
+                            <th scope="row" role="rowheader"><span class="schedule-cell-label" aria-hidden="true">Evento</span><code><?= $escape($event['id']) ?></code></th>
+                            <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Monitor</span><div><?= $escape($state($event['status'])) ?>
                                 <?php if ($event['reason']) : ?><code class="catalog-row-detail"><?= $escape($event['reason']) ?></code><?php endif; ?>
-                            </td>
-                            <td><?= $escape($state($event['gateway']['execution'] ?? null)) ?></td>
-                            <td><?= $escape($state($event['gateway']['delivery'] ?? null)) ?>
+                            </div></td>
+                            <?php $cell('Codex', $state($event['gateway']['execution'] ?? null)); ?>
+                            <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Entrega</span><div><?= $escape($state($event['gateway']['delivery'] ?? null)) ?>
                                 <?php if ($event['gateway']['reason'] ?? null) : ?><code class="catalog-row-detail"><?= $escape($event['gateway']['reason']) ?></code><?php endif; ?>
-                            </td>
+                            </div></td>
                         </tr>
                     <?php }
-                }, headingId: 'schedule-email-events-title', frameClasses: 'schedule-table-frame'); ?>
+                }, headingId: 'schedule-email-events-title', frameClasses: 'schedule-table-frame', mobileCards: true); ?>
             <?php endif; ?>
         <?php endif; ?>
     <?php });

@@ -280,7 +280,11 @@ import { initializeDaemon } from './daemon-controls.js';
     function urlDestination(url) {
         if (!url.searchParams.has('section')) return '/';
         const section = portalSection(url);
-        if (section === 'agendamentos') return `${section}:${url.searchParams.get('schedules_page') || '1'}:${url.searchParams.get('schedule') || ''}`;
+        if (section === 'agendamentos') {
+            const tab = url.searchParams.get('schedules_tab');
+            return tab === 'service' ? `${section}:service`
+                : `${section}:${url.searchParams.get('schedules_page') || '1'}:${url.searchParams.get('schedule') || ''}`;
+        }
         const identifier = section === 'keepass' ? url.searchParams.get('profile')
             : section === 'skills' ? url.searchParams.get('skill') : null;
         return identifier ? section + ':' + identifier : section;

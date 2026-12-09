@@ -177,6 +177,29 @@ def test_supervisor_persists_enablement_and_local_rpc(tmp_path):
     assert not thread.is_alive()
 
 
+def test_scheduler_defaults_to_starting_with_daemon_and_respects_saved_preference(tmp_path):
+    supervisor = Supervisor(tmp_path)
+    try:
+        assert supervisor.status("task-scheduler")["enabled"] is True
+        assert supervisor.status("telegram")["enabled"] is False
+        supervisor.handle("disable", {"service": "task-scheduler"})
+    finally:
+        supervisor.rpc.close()
+
+    restarted = Supervisor(tmp_path)
+    try:
+        assert restarted.status("task-scheduler")["enabled"] is False
+        restarted.handle("enable", {"service": "task-scheduler"})
+    finally:
+        restarted.rpc.close()
+
+    restarted = Supervisor(tmp_path)
+    try:
+        assert restarted.status("task-scheduler")["enabled"] is True
+    finally:
+        restarted.rpc.close()
+
+
 def test_supervisor_starts_mini_apps_service(tmp_path):
     supervisor = Supervisor(tmp_path)
     mini_apps = supervisor.services["mini-apps"]

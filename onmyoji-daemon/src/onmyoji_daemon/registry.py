@@ -21,6 +21,7 @@ class ServiceSpec:
     publication_prefixes: tuple[str, ...] = ()
     contain_process_tree: bool = False
     additional_namespaces: tuple[str, ...] = ()
+    enabled_by_default: bool = False
 
     @property
     def namespaces(self) -> tuple[str, ...]:
@@ -72,7 +73,8 @@ SERVICES: dict[str, ServiceSpec] = {
     "btg-payments-monitor": ServiceSpec("btg-payments-monitor", "btg-monitor.", btg_monitor_command, "Acompanhamento de pagamentos BTG por consultas"),
     "gateway": ServiceSpec("gateway", "gateway.", gateway_command, "Gateway HTTP compartilhado da instância"),
     "cloudflare-management": ServiceSpec("cloudflare-management", "cloudflare-management.", cloudflare_management_command, "Gestão de contas, rotas e conectores Cloudflare", contain_process_tree=True),
-    "task-scheduler": ServiceSpec("task-scheduler", "task.", task_scheduler_command, "Agendador local de ações", contain_process_tree=True),
+    "task-scheduler": ServiceSpec("task-scheduler", "task.", task_scheduler_command, "Agendador local de ações",
+                                  contain_process_tree=True, enabled_by_default=True),
 }
 
 # Namespace de posse exclusiva do task-scheduler.
