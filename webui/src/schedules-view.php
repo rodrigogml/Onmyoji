@@ -112,7 +112,7 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
     <?php if ($schedules['selection_missing']) : ?>
         <p class="cloudflare-help" role="status">O agendamento selecionado já não está no catálogo.</p>
     <?php endif; ?>
-<?php });
+<?php }, classes: 'schedule-panel');
 
 if ($detail !== null) {
     $renderContentPanel('schedule-history', 'clock', 'Últimas execuções', static function () use (
@@ -185,5 +185,5 @@ if ($detail !== null) {
                 }, headingId: 'schedule-email-events-title', frameClasses: 'schedule-table-frame', mobileCards: true); ?>
             <?php endif; ?>
         <?php endif; ?>
-    <?php });
+    <?php }, classes: 'schedule-panel');
 }

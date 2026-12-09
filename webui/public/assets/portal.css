@@ -94,6 +94,14 @@
     font-weight: 400;
 }
 
+.schedule-panel {
+    padding-block-end: 1rem;
+}
+
+.schedule-panel > :not(.panel-header) {
+    margin-inline: clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
 .schedule-toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -104,8 +112,10 @@
 }
 
 .schedule-toolbar p { margin: 0; }
+.schedule-toolbar > div { overflow-wrap: anywhere; }
 .schedule-check-now { margin-block-start: 0.45rem; }
-.schedule-table-frame { overflow-x: auto; }
+.schedule-pages { padding-inline: 0; padding-block-end: 0; }
+.schedule-table-frame { padding-inline: 0; overflow-x: auto; }
 .schedule-table-frame table { inline-size: 100%; min-inline-size: 40rem; }
 .schedule-table-frame th:first-child { min-inline-size: 10rem; }
 .schedule-table-frame tbody tr > :is(th, td) { text-align: start; }
@@ -167,7 +177,7 @@
 }
 
 @media (max-width: 760px) {
-    .schedule-table-frame { position: relative; padding-inline: 0; overflow: visible; }
+    .schedule-table-frame { position: relative; overflow: visible; }
     .schedule-table-frame table,
     .schedule-table-frame tbody { display: block; min-inline-size: 0; }
     .schedule-table-frame thead {

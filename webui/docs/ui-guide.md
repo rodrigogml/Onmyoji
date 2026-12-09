@@ -236,6 +236,8 @@ Em **Serviços → Eventos e agendamentos**, consulte os agendamentos da instân
 
 Selecione um agendamento para ver até dez ocorrências com horários no fuso do navegador, duração, resultado e diagnóstico. Sem JavaScript, a tela usa o fuso do servidor. Em checagens de e-mail, os números da execução e os totais da conta vêm identificados no resultado. **Eventos recentes da conta** mostra, quando há registros, os estados do monitor, do Codex e da entrega. **Atualizar** refaz a consulta da página atual.
 
+Os painéis da lista e do histórico alinham os controles, as mensagens e as tabelas ou cartões ao recuo lateral do cabeçalho. Quando as colunas não couberem, a rolagem horizontal fica dentro da tabela.
+
 Com o agendador parado, a tela lista as definições salvas e apresenta o histórico que já estiver disponível. A próxima execução é informada pelo agendador ativo.
 
 A aba **Agendador** mostra as execuções em andamento e o limite de simultaneidade na mesma linha. Use **Iniciar**, **Parar** ou **Reiniciar** para controlar a execução. **Parar** preserva a preferência para a próxima inicialização do daemon. **Desativar início automático** também para o serviço. O controle **Ingresso de eventos de e-mail** habilita ou pausa o encaminhamento autenticado das contas monitoradas ao Codex.

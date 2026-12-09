@@ -182,6 +182,17 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 const cardsFit = region => `Array.from(document.querySelectorAll('${region} .schedule-table-frame')).every(frame =>
                     getComputedStyle(frame.querySelector('tbody tr')).display === 'block' && frame.scrollWidth <= frame.clientWidth &&
                     getComputedStyle(frame.querySelector('.schedule-cell-label')).display !== 'none')`;
+                const panelsHaveInsets = (...ids) => `(() => ${JSON.stringify(ids)}.every(id => {
+                    const panel = document.getElementById(id);
+                    const bounds = panel.getBoundingClientRect();
+                    const heading = panel.querySelector('.panel-header');
+                    const inset = parseFloat(getComputedStyle(heading).paddingInlineStart);
+                    const content = [...panel.children].filter(child => child !== heading);
+                    return content.every(child => {
+                        const rect = child.getBoundingClientRect();
+                        return rect.left - bounds.left >= inset && bounds.right - rect.right >= inset;
+                    }) && bounds.bottom - content.at(-1).getBoundingClientRect().bottom >= 16;
+                }))()`;
                 if (!await evaluate(cardsFit('#schedules'))) {
                     const layout = await evaluate(`(() => {
                         const frame = document.querySelector('#schedules .schedule-table-frame');
@@ -199,6 +210,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 if (!await evaluate(`Array.from(document.querySelectorAll('#schedule-history time')).every(time => time.textContent.includes('09:15:00'))`)) throw Error('O histórico também deve usar a hora local.');
                 if (!await evaluate(`document.querySelector('#schedule-history').textContent.includes('Sem notificação')`)) throw Error('O resultado do evento deve aparecer separado.');
                 if (!await evaluate(cardsFit('#schedule-history'))) throw Error('O histórico e os eventos devem usar cartões sem rolagem lateral.');
+                if (!await evaluate(panelsHaveInsets('schedules', 'schedule-history'))) throw Error('Os painéis devem ter margem interna no celular.');
                 await evaluate(`document.querySelector('#schedules .schedule-check-now button:enabled').click()`);
                 await waitFor(`document.querySelector('#schedule-history')?.textContent.includes('Checagem manual')`, 'A checagem solicitada deve aparecer no histórico.');
                 if (!await evaluate(`document.querySelector('#schedules time')?.textContent.includes('09:30:00')`)) throw Error('O horário regular deve seguir no fuso do navegador.');
@@ -236,6 +248,9 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 }
                 if (!await evaluate(tabLayout('schedules'))) throw Error('A lista deve ficar abaixo da barra de abas em telas largas.');
                 if (!await evaluate(`getComputedStyle(document.querySelector('#schedules tbody tr')).display === 'table-row'`)) throw Error('A tabela deve permanecer em telas largas.');
+                await evaluate(`document.querySelector('#schedules tbody a').click()`);
+                await waitFor(`document.querySelector('#schedule-email-events-title')`, 'Os eventos recentes devem aparecer no histórico.');
+                if (!await evaluate(panelsHaveInsets('schedules', 'schedule-history'))) throw Error('Os painéis devem ter margem interna em telas largas.');
             """)
             assert "task.history" in calls and "notification.monitor-status" in calls and "task.check-now" in calls
             assert "stop" in calls and "start" in calls and enabled and email_ingress
