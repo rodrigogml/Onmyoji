@@ -55,7 +55,9 @@ Timestamp UTC RFC3339 com milissegundos. JSONL diário em `configs/daemon/runtim
 
 ## Agendamentos
 
-Serviço `task-scheduler` supervisionado pelo daemon, namespace `task.`, com SQLite próprio apenas para ocorrências e histórico. O agendador inicia com o daemon por padrão quando a instância ainda não salvou uma preferência. A escolha persistida em `services.json` continua válida nas próximas partidas. A interface Web oferece o controle em **Serviços → Eventos e agendamentos → Agendador**.
+Serviço `task-scheduler` supervisionado pelo daemon, namespace `task.`, com SQLite próprio apenas para ocorrências e histórico. O agendador inicia com o daemon por padrão quando a instância ainda não salvou uma preferência. A escolha persistida em `services.json` continua válida nas próximas partidas.
+
+Em **Serviços → Eventos e agendamentos**, a aba **Agendamentos** reúne a lista e o histórico da seleção. A aba **Agendador** reúne os controles do serviço e do ingresso de eventos de e-mail.
 
 A fonte de verdade é um TOML versionado por agendamento em `configs/daemon/services/task-scheduler/schedules/<id>.toml`. O serviço verifica mtimes a cada cinco segundos; arquivo inválido pausa aquela definição e expõe diagnóstico. Alterações não mudam o snapshot de uma execução em curso e exclusão impede o próximo início.
 

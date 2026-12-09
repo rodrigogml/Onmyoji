@@ -100,11 +100,16 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php elseif ($section === 'mcp-email') : ?>
         <?php require __DIR__ . '/mcp-email-view.php'; ?>
     <?php elseif ($section === 'agendamentos') : ?>
-        <nav class="scheduler-tabs" aria-label="Eventos e agendamentos">
-            <a href="<?= $escape($sectionUrl('agendamentos')) ?>"<?= !$schedulerTab ? ' aria-current="page"' : '' ?>>Agendamentos</a>
-            <a href="<?= $escape($sectionUrl('agendamentos') . '&schedules_tab=service') ?>"<?= $schedulerTab ? ' aria-current="page"' : '' ?>>Agendador</a>
-        </nav>
-        <?php require __DIR__ . ($schedulerTab ? '/scheduler-service-view.php' : '/schedules-view.php'); ?>
+        <div class="scheduler-tabset">
+            <nav class="scheduler-tabs" aria-label="Eventos e agendamentos">
+                <a id="scheduler-tab-list" href="<?= $escape($sectionUrl('agendamentos')) ?>"<?= !$schedulerTab ? ' aria-current="page"' : '' ?>>Agendamentos</a>
+                <a id="scheduler-tab-service" href="<?= $escape($sectionUrl('agendamentos') . '&schedules_tab=service') ?>"<?= $schedulerTab ? ' aria-current="page"' : '' ?>>Agendador</a>
+            </nav>
+            <section class="scheduler-tab-content<?= $schedulerTab ? ' workspace-panels' : '' ?>"
+                     aria-labelledby="<?= $schedulerTab ? 'scheduler-tab-service' : 'scheduler-tab-list' ?>">
+                <?php require __DIR__ . ($schedulerTab ? '/scheduler-service-view.php' : '/schedules-view.php'); ?>
+            </section>
+        </div>
     <?php elseif ($section === 'tuneis') : ?>
         <?php require __DIR__ . '/tuneis-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>

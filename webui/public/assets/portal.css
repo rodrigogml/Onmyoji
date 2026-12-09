@@ -116,22 +116,55 @@
 .schedule-subheading { margin-block: 1.25rem 0.5rem; }
 #schedule-history-title { scroll-margin-block-start: calc(var(--header-height) + 1rem); }
 
+.scheduler-tabset {
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+}
+
 .scheduler-tabs {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
-    border-block-end: 1px solid var(--border);
+    margin-block-end: -1px;
+    padding-inline: 0.75rem;
 }
 
 .scheduler-tabs a {
-    padding: 0.5rem 0.75rem;
+    padding: 0.55rem 0.85rem;
     color: var(--muted);
     text-decoration: none;
-    border-block-end: 2px solid transparent;
+    border: 1px solid transparent;
+    border-start-start-radius: var(--button-radius);
+    border-start-end-radius: var(--button-radius);
 }
 
-.scheduler-tabs a[aria-current="page"] { color: var(--text); border-block-end-color: var(--primary); }
+.scheduler-tabs a:hover { color: var(--text); }
+
+.scheduler-tabs a[aria-current="page"] {
+    color: var(--text);
+    border-color: var(--border);
+    border-block-end-color: var(--surface);
+    background: var(--surface);
+    box-shadow: inset 0 2px var(--primary);
+}
+
+.scheduler-tab-content {
+    display: grid;
+    gap: clamp(0.85rem, 1.25vw, 1.6rem);
+    min-inline-size: 0;
+    padding: clamp(0.65rem, 1.25vw, 1.35rem);
+    border: 1px solid var(--border);
+    border-radius: 0.85rem;
+    background: var(--surface);
+}
+
 .scheduler-controls { flex-wrap: wrap; }
-.scheduler-note { margin-block: 0.75rem; overflow-wrap: anywhere; }
+.scheduler-note {
+    margin-block: 0.75rem;
+    padding-inline: clamp(0.95rem, 1.65vw, 1.65rem);
+    overflow-wrap: anywhere;
+}
 
 @media (max-width: 760px) {
     .schedule-table-frame { position: relative; padding-inline: 0; overflow: visible; }

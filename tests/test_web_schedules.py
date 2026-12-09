@@ -164,6 +164,21 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 await command('Page.navigate', {url: base + '/?section=agendamentos'});
                 await waitFor(`document.readyState === 'complete' && document.querySelector('#schedules tbody')?.textContent.includes('A cada 15 min')`, 'A checagem do MCP deve aparecer.');
                 await waitFor(`document.querySelector('#schedules time')?.textContent.includes('09:30:00')`, 'A próxima execução deve aparecer no horário local.');
+                const tabLayout = (...ids) => `(() => {
+                    const navigation = document.querySelector('.scheduler-tabs');
+                    const content = document.querySelector('.scheduler-tab-content');
+                    const active = navigation.querySelector('[aria-current="page"]');
+                    if (!active || content?.getAttribute('aria-labelledby') !== active.id) return false;
+                    const tabs = navigation.getBoundingClientRect();
+                    const body = content.getBoundingClientRect();
+                    return Math.abs(tabs.left - body.left) < 2 && Math.abs(tabs.right - body.right) < 2 &&
+                        body.top >= tabs.bottom - 2 && ${JSON.stringify(ids)}.every(id => {
+                            const panel = document.getElementById(id);
+                            if (!content.contains(panel)) return false;
+                            const rect = panel.getBoundingClientRect();
+                            return rect.top >= tabs.bottom && rect.left >= body.left && rect.right <= body.right;
+                        });
+                })()`;
                 const cardsFit = region => `Array.from(document.querySelectorAll('${region} .schedule-table-frame')).every(frame =>
                     getComputedStyle(frame.querySelector('tbody tr')).display === 'block' && frame.scrollWidth <= frame.clientWidth &&
                     getComputedStyle(frame.querySelector('.schedule-cell-label')).display !== 'none')`;
@@ -180,6 +195,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 }
                 await evaluate(`document.querySelector('#schedules tbody a').click()`);
                 await waitFor(`document.querySelector('#schedule-history')?.textContent.includes('2 novas')`, 'Abrir deve mostrar o resultado da checagem.');
+                if (!await evaluate(tabLayout('schedules', 'schedule-history'))) throw Error('A lista e o histórico devem ficar dentro da aba Agendamentos.');
                 if (!await evaluate(`Array.from(document.querySelectorAll('#schedule-history time')).every(time => time.textContent.includes('09:15:00'))`)) throw Error('O histórico também deve usar a hora local.');
                 if (!await evaluate(`document.querySelector('#schedule-history').textContent.includes('Sem notificação')`)) throw Error('O resultado do evento deve aparecer separado.');
                 if (!await evaluate(cardsFit('#schedule-history'))) throw Error('O histórico e os eventos devem usar cartões sem rolagem lateral.');
@@ -190,6 +206,15 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 await waitFor(`!location.search.includes('schedule=') && !document.querySelector('#schedule-history')`, 'Voltar deve restaurar a lista.');
                 await evaluate(`document.querySelector('.scheduler-tabs a[href*="schedules_tab"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('0 de 4')`, 'A atividade e o limite devem aparecer na mesma linha.');
+                const serviceTab = tabLayout('scheduler-service', 'scheduler-email-events');
+                const serviceCards = expression => `(() => {
+                    const service = document.querySelector('#scheduler-service').getBoundingClientRect();
+                    const email = document.querySelector('#scheduler-email-events').getBoundingClientRect();
+                    return ${expression};
+                })()`;
+                if (!await evaluate(serviceTab) || !await evaluate(serviceCards('email.top >= service.bottom'))) {
+                    throw Error('Os cartões devem ficar empilhados dentro da aba Agendador no celular.');
+                }
                 await evaluate(`document.querySelector('#scheduler-email-events button[type="submit"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-email-events dd')?.textContent.includes('Habilitado')`, 'O ingresso de e-mail deve ser habilitado separadamente.');
                 await evaluate(`document.querySelector('[data-portal-show-dialog="scheduler-stop"]').click()`);
@@ -198,7 +223,10 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 await waitFor(`document.querySelector('#scheduler-service .scheduler-note')?.textContent.includes('na próxima inicialização')`, 'Parar preserva a inicialização automática.');
                 await evaluate(`document.querySelector('#scheduler-service .scheduler-controls form button[type="submit"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('0 de 4')`, 'Iniciar deve atualizar a aba.');
-                await command('Emulation.setDeviceMetricsOverride', {width: 1200, height: 840, deviceScaleFactor: 1, mobile: false});
+                await command('Emulation.setDeviceMetricsOverride', {width: 1920, height: 900, deviceScaleFactor: 1, mobile: false});
+                if (!await evaluate(serviceTab) || !await evaluate(serviceCards('Math.abs(email.top - service.top) < 2 && email.left >= service.right'))) {
+                    throw Error('Os cartões devem ficar lado a lado abaixo da barra de abas em telas largas.');
+                }
                 await evaluate(`document.querySelector('.scheduler-tabs a:first-child').click()`);
                 try {
                     await waitFor(`document.querySelector('#schedules tbody tr')`, 'A lista deve voltar ao selecionar a primeira aba.');
@@ -206,6 +234,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                     const route = await evaluate(`({query: location.search, content: document.querySelector('#portal-view')?.innerText})`);
                     throw Error(error.message + ' ' + JSON.stringify(route));
                 }
+                if (!await evaluate(tabLayout('schedules'))) throw Error('A lista deve ficar abaixo da barra de abas em telas largas.');
                 if (!await evaluate(`getComputedStyle(document.querySelector('#schedules tbody tr')).display === 'table-row'`)) throw Error('A tabela deve permanecer em telas largas.');
             """)
             assert "task.history" in calls and "notification.monitor-status" in calls and "task.check-now" in calls
