@@ -168,7 +168,8 @@ def inspect_schedules(root: Path, offset: int = 0, schedule_id: str | None = Non
     ingress = None
     if address and any(item["origin"] == "email" for item in (items + ([detail] if detail else []))):
         try:
-            ingress = call(*address, "notification.status", {}, timeout=0.6).get("enabled")
+            status = call(*address, "notification.status", {}, timeout=0.6)
+            ingress = status.get("email_monitor_enabled", status.get("enabled"))
         except UNAVAILABLE:
             pass
     if detail:

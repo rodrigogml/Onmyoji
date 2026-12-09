@@ -266,6 +266,14 @@ import { initializeDaemon } from './daemon-controls.js';
         return document.getElementById('portal-view')?.dataset.portalView;
     }
 
+    const scheduleTimeFormat = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
+    function localizeScheduleTimes(view) {
+        for (const time of view?.querySelectorAll('time[data-schedule-time]') ?? []) {
+            const instant = new Date(time.dateTime);
+            if (Number.isFinite(instant.getTime())) time.textContent = scheduleTimeFormat.format(instant);
+        }
+    }
+
     function currentDestination() {
         const section = currentSection();
         const schedules = document.getElementById('portal-view')?.dataset.schedulesLocation;
@@ -500,6 +508,7 @@ import { initializeDaemon } from './daemon-controls.js';
             initializeChat(next);
             void initializeProjects(next);
             initializeDaemon(next);
+            localizeScheduleTimes(next);
             void initializeSkills(next);
             const historyHeading = next.querySelector('#schedule-history-title');
             if (historyHeading) {
@@ -1029,6 +1038,7 @@ import { initializeDaemon } from './daemon-controls.js';
     initializeChat(initialView);
     void initializeProjects(initialView);
     initializeDaemon(initialView);
+    localizeScheduleTimes(initialView);
     void initializeSkills(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(() =>
         checkForUpdates(currentSection() === 'git' ? 'screen' : 'header')));

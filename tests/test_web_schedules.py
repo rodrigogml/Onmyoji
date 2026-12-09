@@ -100,10 +100,11 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
         db.execute("INSERT INTO messages VALUES ('suporte',?,'accepted',NULL,'rpc',1)", (event,))
 
     state, enabled, failure = "running", True, None
+    email_ingress = False
     calls = []
 
     def handle(method, params):
-        nonlocal state, enabled
+        nonlocal state, enabled, email_ingress
         calls.append(method)
         if method == "status":
             assert params == {"service": "task-scheduler"}
@@ -118,9 +119,13 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 enabled = method == "enable"
             return {"state": state, "enabled": enabled}
         if method == "task.status":
-            return {"active": 1, "max_parallel_actions": 4, "last_error": None}
+            return {"active": 0, "max_parallel_actions": 4, "last_error": None}
         if method == "notification.status":
-            return {"enabled": False}
+            return {"enabled": False, "email_monitor_enabled": email_ingress}
+        if method == "notification.configure":
+            assert set(params) == {"email_monitor_enabled"}
+            email_ingress = params["email_monitor_enabled"]
+            return {"enabled": False, "email_monitor_enabled": email_ingress}
         if method == "notification.monitor-status":
             assert params == {"account": "suporte", "event_id": event}
             return {"accepted": True, "execution": "completed", "delivery": "suppressed", "answer": "resultado privado de teste"}
@@ -152,9 +157,10 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
             assert "stop" not in calls
             run_browser_check(root, url, cookies, r"""
                 await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 780, deviceScaleFactor: 1, mobile: false});
+                await command('Emulation.setTimezoneOverride', {timezoneId: 'America/Sao_Paulo'});
                 await command('Page.navigate', {url: base + '/?section=agendamentos'});
                 await waitFor(`document.readyState === 'complete' && document.querySelector('#schedules tbody')?.textContent.includes('A cada 15 min')`, 'A checagem do MCP deve aparecer.');
-                if (!await evaluate(`document.querySelector('#schedules tbody').textContent.includes('08/12/2026 12:30:00')`)) throw Error('A próxima execução deve vir do agendador ativo.');
+                await waitFor(`document.querySelector('#schedules time')?.textContent.includes('09:30:00')`, 'A próxima execução deve aparecer no horário local.');
                 const cardsFit = region => `Array.from(document.querySelectorAll('${region} .schedule-table-frame')).every(frame =>
                     getComputedStyle(frame.querySelector('tbody tr')).display === 'block' && frame.scrollWidth <= frame.clientWidth &&
                     getComputedStyle(frame.querySelector('.schedule-cell-label')).display !== 'none')`;
@@ -171,18 +177,21 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 }
                 await evaluate(`document.querySelector('#schedules tbody a').click()`);
                 await waitFor(`document.querySelector('#schedule-history')?.textContent.includes('2 novas')`, 'Abrir deve mostrar o resultado da checagem.');
+                if (!await evaluate(`Array.from(document.querySelectorAll('#schedule-history time')).every(time => time.textContent.includes('09:15:00'))`)) throw Error('O histórico também deve usar a hora local.');
                 if (!await evaluate(`document.querySelector('#schedule-history').textContent.includes('Sem notificação')`)) throw Error('O resultado do evento deve aparecer separado.');
                 if (!await evaluate(cardsFit('#schedule-history'))) throw Error('O histórico e os eventos devem usar cartões sem rolagem lateral.');
                 await evaluate('history.back()');
                 await waitFor(`!location.search.includes('schedule=') && !document.querySelector('#schedule-history')`, 'Voltar deve restaurar a lista.');
                 await evaluate(`document.querySelector('.scheduler-tabs a[href*="schedules_tab"]').click()`);
-                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('1 de 4')`, 'A aba deve carregar o estado do agendador.');
+                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('Nenhuma no momento')`, 'Agendador ocioso deve aparecer sem confundir com o limite.');
+                await evaluate(`document.querySelector('#scheduler-email-events button[type="submit"]').click()`);
+                await waitFor(`document.querySelector('#scheduler-email-events dd')?.textContent.includes('Habilitado')`, 'O ingresso de e-mail deve ser habilitado separadamente.');
                 await evaluate(`document.querySelector('[data-portal-show-dialog="scheduler-stop"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-stop[open]')`, 'Parar exige confirmação.');
                 await evaluate(`document.querySelector('#scheduler-stop button[type="submit"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-service .scheduler-note')?.textContent.includes('na próxima inicialização')`, 'Parar preserva a inicialização automática.');
                 await evaluate(`document.querySelector('#scheduler-service .scheduler-controls form button[type="submit"]').click()`);
-                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('1 de 4')`, 'Iniciar deve atualizar a aba.');
+                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('Nenhuma no momento')`, 'Iniciar deve atualizar a aba.');
                 await command('Emulation.setDeviceMetricsOverride', {width: 1200, height: 840, deviceScaleFactor: 1, mobile: false});
                 await evaluate(`document.querySelector('.scheduler-tabs a:first-child').click()`);
                 try {
@@ -194,11 +203,11 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 if (!await evaluate(`getComputedStyle(document.querySelector('#schedules tbody tr')).display === 'table-row'`)) throw Error('A tabela deve permanecer em telas largas.');
             """)
             assert "task.history" in calls and "notification.monitor-status" in calls
-            assert "stop" in calls and "start" in calls and enabled
-            for action in ("restart", "disable", "enable"):
+            assert "stop" in calls and "start" in calls and enabled and email_ingress
+            for action in ("restart", "disable", "enable", "disable_email_events"):
                 status, _, response = open_panel(browser, url, service, {"csrf": csrf, "revision": "scheduler", "action": "scheduler:" + action}, headers={"Accept": "application/json"})
                 assert status == 200 and json.loads(response)["ok"]
-            assert state == "stopped" and enabled
+            assert state == "stopped" and enabled and not email_ingress
             state, failure = "failed", "ModuleNotFoundError: No module named 'croniter' password=teste-privado"
             status, _, markup = open_panel(browser, url, service)
             assert status == 200 and "Faltam dependências no Python do daemon" in markup
@@ -208,7 +217,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
             status, _, markup = open_panel(browser, url, f"/?section=agendamentos&schedule={CHECK}")
             assert status == 200
             assert "Agendador parado" in markup and "Ingresso de eventos de e-mail desabilitado" in markup
-            assert "08/12/2026 12:30:00" not in markup
+            assert "2026-12-08T12:30:00" not in markup
             assert "2 novas" in markup and "Totais da conta" in markup and "5 aceitas pelo Gateway" in markup
             assert "4 s" in markup and event in markup and "Sem notificação" in markup
             assert "privada de teste" not in markup and "privado de teste" not in markup

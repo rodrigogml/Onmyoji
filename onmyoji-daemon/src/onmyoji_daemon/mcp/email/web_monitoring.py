@@ -40,7 +40,10 @@ def monitor_editor(config, name, document, revision):
                 status["next_run_at"] = call(*address, "task.get", {"id": schedule_id(name)}).get("next_run_at")
             except RpcError:
                 pass  # A primeira ativação ainda pode aguardar a leitura do agendador.
-        status["ingress_enabled"] = call(*address, "notification.status", {}).get("enabled") is True
+        gateway = call(*address, "notification.status", {})
+        managed = "execution" in monitoring or monitoring.get("turn_access") == FULL_TURN
+        status["ingress_enabled"] = (gateway.get("email_monitor_enabled", gateway.get("enabled"))
+                                     if managed else gateway.get("enabled")) is True
     except (OSError, ValueError, RpcError):
         pass
     try:

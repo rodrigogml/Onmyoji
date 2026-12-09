@@ -12,7 +12,14 @@ from ..rpc import RpcError
 
 # ``smtp_account`` é aceito somente para abrir configurações v1 anteriores;
 # entregas novas sempre capturam conta e assunto no próprio destino.
-DEFAULTS = {"schema_version": 1, "enabled": False, "telegram_receiver_enabled": True, "port": 39392, "max_request_bytes": 1_048_576, "long_limit": 32, "smtp_account": "", "incident": None}
+# Ausente ou nulo herda o controle de ingresso das versões anteriores.
+DEFAULTS = {"schema_version": 1, "enabled": False, "email_monitor_enabled": None, "telegram_receiver_enabled": True,
+            "port": 39392, "max_request_bytes": 1_048_576, "long_limit": 32, "smtp_account": "", "incident": None}
+
+
+def email_monitor_enabled(value: dict) -> bool:
+    preference = value.get("email_monitor_enabled")
+    return value["enabled"] if preference is None else preference
 
 
 class NotificationConfiguration:
@@ -38,6 +45,8 @@ class NotificationConfiguration:
         for field in ("enabled", "telegram_receiver_enabled"):
             if type(value.get(field, DEFAULTS[field])) is not bool:
                 raise RpcError("Estado inválido.", "invalid_config")
+        if value.get("email_monitor_enabled") is not None and type(value["email_monitor_enabled"]) is not bool:
+            raise RpcError("Estado do ingresso de e-mail inválido.", "invalid_config")
         for field, low, high in (("port", 1, 65535), ("max_request_bytes", 1_048_576, 1_048_576), ("long_limit", 1, 256)):
             number = value.get(field, DEFAULTS[field])
             if type(number) is not int or not low <= number <= high:

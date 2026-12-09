@@ -22,13 +22,15 @@ function readSchedules(string $root, array $instance, array $query): array
 }
 
 /** As operações deste painel sempre se dirigem ao serviço interno do agendador. */
-function schedulerRpc(string $root, string $method, float $timeout = 0.6): array
+function schedulerRpc(string $root, string $method, float $timeout = 0.6, array $params = []): array
 {
     $path = resolveOnmyojiPath($root, 'state/daemon/runtime/endpoint.json');
     if ($path === null) {
         throw new RuntimeException('O daemon está indisponível.');
     }
-    $params = in_array($method, ['task.status', 'notification.status'], true) ? [] : ['service' => 'task-scheduler'];
+    if (!str_contains($method, '.')) {
+        $params = ['service' => 'task-scheduler'];
+    }
     $reply = webDaemonRpc($path, $method, $params, $timeout);
     if (!$reply['ok'] || !is_array($reply['result'] ?? null)) {
         throw new RuntimeException('O daemon não confirmou a operação do agendador.');
@@ -75,7 +77,8 @@ function readSchedulerService(string $root): array
         }
     }
     try {
-        $result['ingress_enabled'] = schedulerRpc($root, 'notification.status')['enabled'] ?? null;
+        $gateway = schedulerRpc($root, 'notification.status');
+        $result['ingress_enabled'] = $gateway['email_monitor_enabled'] ?? $gateway['enabled'] ?? null;
     } catch (RuntimeException) {
         $result['ingress_enabled'] = null;
     }
@@ -84,6 +87,14 @@ function readSchedulerService(string $root): array
 
 function submitSchedulerControl(string $root, string $action): string
 {
+    if (in_array($action, ['enable_email_events', 'disable_email_events'], true)) {
+        $enabled = $action === 'enable_email_events';
+        $status = schedulerRpc($root, 'notification.configure', timeout: 5, params: ['email_monitor_enabled' => $enabled]);
+        if (($status['email_monitor_enabled'] ?? null) !== $enabled) {
+            throw new RuntimeException('O Gateway não confirmou o estado do ingresso de e-mail.');
+        }
+        return $enabled ? 'Ingresso de eventos de e-mail habilitado.' : 'Ingresso de eventos de e-mail desabilitado.';
+    }
     $messages = ['start' => 'Agendador iniciado.', 'restart' => 'Agendador reiniciado.', 'stop' => 'Agendador parado.',
         'enable' => 'Inicialização automática ativada.', 'disable' => 'Inicialização automática desativada e agendador parado.'];
     if (!isset($messages[$action])) {

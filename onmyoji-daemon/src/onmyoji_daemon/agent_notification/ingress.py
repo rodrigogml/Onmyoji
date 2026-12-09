@@ -8,7 +8,7 @@ import threading
 import time
 import tomllib
 
-from .configuration import NotificationConfiguration
+from .configuration import NotificationConfiguration, email_monitor_enabled
 from .contract import is_uuid7, validate_event
 from .logging import NotificationLog, timestamp
 from .monitor import EXECUTION_FIELDS, FULL_TURN, RESTRICTED_TURN, WEB_CHANNELS, web_recipient
@@ -51,7 +51,7 @@ class NotificationIngress:
             return {"recorded": True}
         if method == "notification.configure":
             result = self.notification_configuration.configure(params)
-            if self._notification_http_status()["state"] != "running":
+            if params.keys() != {"email_monitor_enabled"} and self._notification_http_status()["state"] != "running":
                 self._start_notification_http()
             result["http"] = self._notification_http_status()
             self._wake_worker("")
@@ -63,7 +63,8 @@ class NotificationIngress:
             checks = {"app_server_enabled": self.settings.app_server_enabled, "telegram_available": bool(self.api), "email_account_per_event": True, "http_listener": http["state"] == "running"}
             if method == "notification.diagnose":
                 checks.update(self._notification_diagnose(configuration))
-            return {"enabled": configuration["enabled"], "configuration": configuration, "counts": counts, "checks": checks, "execution": self.store.summary(), "http": http}
+            return {"enabled": configuration["enabled"], "email_monitor_enabled": email_monitor_enabled(configuration),
+                    "configuration": configuration, "counts": counts, "checks": checks, "execution": self.store.summary(), "http": http}
         if method != "notification.submit":
             raise RpcError("Operação de notificação desconhecida.", "unknown_method")
         return self._notification_submit(params, wait=True)
@@ -122,7 +123,7 @@ class NotificationIngress:
             existing = self._monitor_receipt(source)
         if existing:
             return {"event_id": params["event_id"], "received_at": existing[0], "accepted": True}
-        if not self.notification_configuration.load()["enabled"] or self.stop_event.is_set():
+        if not email_monitor_enabled(self.notification_configuration.load()) or self.stop_event.is_set():
             raise RpcError("Ingresso de notificações desabilitado.", "ingress_disabled")
         if not self.settings.app_server_enabled:
             raise RpcError("O App Server está desabilitado.", "service_unavailable")

@@ -25,7 +25,7 @@ $form = static function (string $action, string $label, bool $cancel = false) us
         <input type="hidden" name="revision" value="scheduler">
         <input type="hidden" name="action" value="scheduler:<?= $escape($action) ?>">
         <?php if ($cancel) : ?><button type="button" class="primary-button secondary-button" data-portal-close-dialog autofocus>Cancelar</button><?php endif; ?>
-        <button type="submit" class="primary-button<?= $action === 'enable' ? ' secondary-button' : '' ?>"><?= $escape($label) ?></button>
+        <button type="submit" class="primary-button<?= in_array($action, ['enable', 'disable_email_events'], true) ? ' secondary-button' : '' ?>"><?= $escape($label) ?></button>
     </form>
 <?php };
 
@@ -36,11 +36,9 @@ $renderContentPanel('scheduler-service', 'daemon', 'Serviço do agendador', stat
         <div class="detail-row"><dt>Estado</dt><dd><?= $escape($labels[$serviceState] ?? 'Indisponível') ?></dd></div>
         <div class="detail-row"><dt>Início com o daemon</dt><dd><?= isset($scheduler['enabled']) ? ($scheduler['enabled'] ? 'Ativado' : 'Desativado') : 'Indisponível' ?></dd></div>
         <?php if (isset($scheduler['active'], $scheduler['capacity'])) : ?>
-            <div class="detail-row"><dt>Execuções em andamento</dt><dd><?= $escape($scheduler['active'] . ' de ' . $scheduler['capacity']) ?></dd></div>
+            <div class="detail-row"><dt>Execuções em andamento</dt><dd><?= $escape($scheduler['active'] === 0 ? 'Nenhuma no momento' : $scheduler['active']) ?></dd></div>
+            <div class="detail-row"><dt>Limite de execuções simultâneas</dt><dd><?= $escape($scheduler['capacity']) ?></dd></div>
         <?php endif; ?>
-        <div class="detail-row"><dt>Ingresso de eventos de e-mail</dt><dd><?= match ($scheduler['ingress_enabled'] ?? null) {
-            true => 'Habilitado', false => 'Desabilitado', default => 'Indisponível',
-        } ?></dd></div>
     </dl>
     <?php if ($scheduler['diagnostic'] !== null) : ?><p class="scheduler-note" role="status"><?= $escape($scheduler['diagnostic']) ?></p><?php endif; ?>
     <?php if ($serviceState === 'failed') : ?><p class="scheduler-note">Log local <code>state/daemon/runtime/logs/task-scheduler.log</code></p><?php endif; ?>
@@ -60,4 +58,19 @@ $renderContentPanel('scheduler-service', 'daemon', 'Serviço do agendador', stat
             <?php $form($action, 'Confirmar', true); ?>
         </dialog>
     <?php endforeach; ?>
+<?php });
+
+$renderContentPanel('scheduler-email-events', 'mail', 'Ingresso de eventos de e-mail', static function () use ($scheduler, $form): void {
+    $enabled = $scheduler['ingress_enabled'] ?? null; ?>
+    <dl class="detail-list detail-list-plain">
+        <div class="detail-row"><dt>Estado</dt><dd><?= match ($enabled) {
+            true => 'Habilitado', false => 'Desabilitado', default => 'Indisponível',
+        } ?></dd></div>
+    </dl>
+    <p class="scheduler-note">O Gateway encaminha ao Codex os e-mails das contas com checagem ativa que passam pelo filtro configurado.</p>
+    <?php if ($enabled !== null) : ?>
+        <div class="form-footer scheduler-controls">
+            <?php $form($enabled ? 'disable_email_events' : 'enable_email_events', $enabled ? 'Desabilitar ingresso' : 'Habilitar ingresso'); ?>
+        </div>
+    <?php endif; ?>
 <?php });

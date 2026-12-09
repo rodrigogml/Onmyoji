@@ -16,23 +16,27 @@ $states = [
     'acceptance_uncertain' => 'Aceite incerto', 'baseline' => 'Linha de base', 'submitting' => 'Enviando ao Gateway',
 ];
 $state = static fn (?string $value): string => $states[$value] ?? ($value ?? '—');
-$date = static function (?string $value): string {
-    return $value ? (new DateTimeImmutable($value))->setTimezone(new DateTimeZone('UTC'))->format('d/m/Y H:i:s') : '—';
+$date = static function (?string $value) use ($escape): string {
+    if (!$value) {
+        return '—';
+    }
+    $serverTime = (new DateTimeImmutable($value))->setTimezone(new DateTimeZone(date_default_timezone_get()));
+    return '<time data-schedule-time datetime="' . $escape($serverTime->format(DATE_ATOM)) . '">'
+        . $escape($serverTime->format('d/m/Y H:i:s')) . '</time>';
 };
-$frequency = static function (array $rule) use ($date): string {
+$frequency = static function (array $rule): string {
     if (($rule['type'] ?? null) === 'interval') {
         $seconds = $rule['every_seconds'];
         return $seconds % 3600 === 0 ? 'A cada ' . intdiv($seconds, 3600) . ' h'
             : ($seconds % 60 === 0 ? 'A cada ' . intdiv($seconds, 60) . ' min' : "A cada $seconds s");
     }
     return match ($rule['type'] ?? null) {
-        'once' => 'Uma vez · ' . $date($rule['at']) . ' UTC',
         'cron' => $rule['expression'] . ' · ' . $rule['timezone'],
         default => '—',
     };
 };
-$cell = static function (string $label, string $value) use ($escape): void { ?>
-    <td role="cell"><span class="schedule-cell-label" aria-hidden="true"><?= $escape($label) ?></span><span><?= $escape($value) ?></span></td>
+$cell = static function (string $label, ?string $value, ?callable $format = null) use ($escape): void { ?>
+    <td role="cell"><span class="schedule-cell-label" aria-hidden="true"><?= $escape($label) ?></span><span><?= $format ? $format($value) : $escape($value) ?></span></td>
 <?php };
 
 $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () use (
@@ -55,7 +59,7 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
     if ($schedules['items'] === []) : ?>
         <p class="cloudflare-help"><?= $schedules['total'] === 0 ? 'Nenhum agendamento cadastrado.' : 'Nenhum agendamento nesta página.' ?></p>
     <?php else : ?>
-        <?php $renderDataTable(['Agendamento', 'Origem', 'Frequência', 'Estado', 'Próxima execução (UTC)', 'Último resultado'],
+        <?php $renderDataTable(['Agendamento', 'Origem', 'Frequência', 'Estado', 'Próxima execução', 'Último resultado'],
             static function () use ($schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $escape, $icon, $cell): void {
                 foreach ($schedules['items'] as $item) {
                     [$origin, $symbol] = match ($item['origin']) {
@@ -73,9 +77,11 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
                     <tr role="row">
                         <th scope="row" role="rowheader"><a href="<?= $escape($scheduleUrl($page, $item['id'])) ?>"<?= ($detail['id'] ?? null) === $item['id'] ? ' aria-current="true"' : '' ?>><?= $escape($item['description']) ?></a></th>
                         <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Origem</span><span class="schedule-origin"><?php if ($symbol !== null) : ?><?= $icon($symbol) ?><?php endif; ?><?= $escape($origin) ?></span></td>
-                        <?php $cell('Frequência', $frequency($item['time'])); ?>
+                        <?php if (($item['time']['type'] ?? null) === 'once') : ?>
+                            <?php $cell('Frequência', $item['time']['at'], static fn ($instant) => 'Uma vez · ' . $date($instant)); ?>
+                        <?php else : $cell('Frequência', $frequency($item['time'])); endif; ?>
                         <?php $cell('Estado', $status); ?>
-                        <?php $cell('Próxima execução (UTC)', $date($item['next_run_at'])); ?>
+                        <?php $cell('Próxima execução', $item['next_run_at'], $date); ?>
                         <?php $cell('Último resultado', $last); ?>
                     </tr>
                 <?php }
@@ -107,7 +113,7 @@ if ($detail !== null) {
         <?php elseif ($detail['runs'] === []) : ?>
             <p class="cloudflare-help">Sem execuções registradas para este agendamento.</p>
         <?php else : ?>
-            <?php $renderDataTable(['Horário previsto (UTC)', 'Início (UTC)', 'Duração', 'Resultado'],
+            <?php $renderDataTable(['Horário previsto', 'Início', 'Duração', 'Resultado'],
                 static function () use ($detail, $state, $date, $escape, $cell): void {
                     foreach ($detail['runs'] as $run) {
                         $summary = $run['summary'];
@@ -124,8 +130,8 @@ if ($detail !== null) {
                         $accountTotals = $describe($totals);
                         $reason = $run['reason'] ?? ($summary['diagnosis'] ?? null); ?>
                         <tr role="row">
-                            <th scope="row" role="rowheader"><span class="schedule-cell-label" aria-hidden="true">Horário previsto (UTC)</span><?= $escape($date($run['scheduled_at'])) ?></th>
-                            <?php $cell('Início (UTC)', $date($run['started_at'])); ?>
+                            <th scope="row" role="rowheader"><span class="schedule-cell-label" aria-hidden="true">Horário previsto</span><?= $date($run['scheduled_at']) ?></th>
+                            <?php $cell('Início', $run['started_at'], $date); ?>
                             <?php $cell('Duração', $run['duration'] === null ? '—' : str_replace('.', ',', (string) $run['duration']) . ' s'); ?>
                             <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Resultado</span><div><?= $escape($state($run['status'])) ?>
                                 <?php if ($reason) : ?><code class="catalog-row-detail"><?= $escape($reason) ?></code><?php endif; ?>

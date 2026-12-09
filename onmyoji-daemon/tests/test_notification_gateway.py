@@ -22,8 +22,8 @@ def event(policy="new", destination="9"):
     return {"schema_version": 1, "event_id": uuid7(), "prompt": "Evento de laboratório", "response_channel": {"type": "telegram", "value": destination}, "thread_policy": policy}
 
 
-def enable(lab, *, watch=True):
-    lab.gateway.notification_configuration.configure({"enabled": True})
+def enable(lab, *, watch=True, email_only=False):
+    lab.gateway.notification_configuration.configure({"email_monitor_enabled": True} if email_only else {"enabled": True})
     lab.gateway._channel_register("9", "Owner", 9)
     # O laboratório não abre os receptores externos de Gateway.start(), mas
     # conserva o mesmo watcher operacional de notificações do serviço real.
@@ -58,8 +58,12 @@ def test_notification_reuses_gateway_and_reprocesses_same_uuid(lab):
 @pytest.mark.parametrize("channel", ["web_new", "web_existing"])
 @pytest.mark.parametrize("turn_access", [None, "full"])
 def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkeypatch, policy, channel, turn_access):
-    enable(lab)
+    enable(lab, email_only=True)
     gateway, client = lab.gateway, lab.client
+    health = gateway.handle("notification.status", {})
+    assert health["email_monitor_enabled"] and not health["enabled"]
+    with pytest.raises(RpcError, match="desabilitado"):
+        gateway.handle("notification.submit", event())
     gateway.settings = replace(gateway.settings, sandbox="workspace-write", approval="on-request")
     home = codex_home(gateway.settings.root)
     home.mkdir(parents=True, exist_ok=True)
