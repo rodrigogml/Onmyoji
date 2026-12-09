@@ -15,7 +15,7 @@ from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
 from .test_mcp_email import account, configure
-from .test_mcp_email_monitor import Imap, HttpFactory, monitor, raw_message
+from .test_mcp_email_monitor import Imap, HttpFactory, RetentionImap, monitor, raw_message
 
 
 def event(policy="new", destination="9"):
@@ -206,6 +206,44 @@ def test_mail_reuse_keeps_restricted_and_full_threads_separate(lab, monkeypatch)
             client.item(thread, f"Resposta {index}")
             client.complete(thread)
         assert threads[0] == threads[2] != threads[1]
+    finally:
+        worker.close()
+
+
+def test_retention_consumes_silent_gateway_receipt_after_turn(lab, monkeypatch):
+    enable(lab, email_only=True)
+    gateway, client = lab.gateway, lab.client
+    value = account(smtp=False)
+    value["monitoring"] = {"enabled": True, "interval": "15M", "instructions": "Avalie.",
+                           "response_channel": {"type": "telegram", "value": "9"}, "thread_policy": "new",
+                           "execution": {}, "retention": {"mode": "after_turn"}}
+    configure(gateway.settings.root, {"default": value})
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc",
+                        lambda _root, method, data: gateway.handle(f"notification.monitor-{method}", data))
+    mailbox = RetentionImap(time.time())
+    worker = monitor(gateway.settings.root, mailbox, HttpFactory(), time.time)
+    try:
+        worker.run("default")
+        mailbox.messages[2] = raw_message("Arquivável")
+        assert worker.run("default")["retention"] == {"waiting": 1}
+        assert 2 in mailbox.messages
+        thread = client.wait_calls("turn/start")[0]["threadId"]
+        client.request_event_handler("item/tool/call", {"threadId": thread, "turnId": client.turns[thread],
+                                     "namespace": "onmyoji_gateway", "tool": "complete_silently", "arguments": {}},
+                                     {"process_epoch": client.process_epoch})
+        client.complete(thread)
+        event_id = worker.db.execute("SELECT event_id FROM messages WHERE state='accepted'").fetchone()[0]
+        deadline = time.monotonic() + 5
+        while True:
+            gateway._notification_sync()
+            result = gateway.handle("notification.monitor-status", {"account": "default", "event_id": event_id})
+            if result["execution"] == "completed":
+                break
+            assert time.monotonic() < deadline
+            threading.Event().wait(0.01)
+        assert result["delivery"] == "suppressed"
+        assert worker.run("default")["retention"] == {"removed": 1}
+        assert mailbox.removed == [2] and not lab.api.sent
     finally:
         worker.close()
 

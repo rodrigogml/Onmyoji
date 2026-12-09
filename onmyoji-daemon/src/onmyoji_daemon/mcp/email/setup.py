@@ -299,7 +299,8 @@ def edit_monitoring(config, ui, name, account):
         return None
     return {"enabled": True, "interval": interval, "instructions": instructions.replace(r"\n", "\n"),
             "response_channel": channel, "thread_policy": policies[policy_label], "filter": filters,
-            "execution": execution, "turn_access": FULL_TURN if access == access_modes[FULL_TURN] else RESTRICTED_TURN}
+            "execution": execution, "turn_access": FULL_TURN if access == access_modes[FULL_TURN] else RESTRICTED_TURN,
+            **({"retention": current["retention"]} if "retention" in current else {})}
 
 
 def manage(config, ui, name):

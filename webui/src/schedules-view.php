@@ -128,6 +128,8 @@ if ($detail !== null) {
                         };
                         $runCounts = $describe($counts);
                         $accountTotals = $describe($totals);
+                        $retentionTotals = $describe(['retention_waiting' => 'aguardando', 'retention_protected' => 'protegidas',
+                            'retention_removed' => 'removidas', 'retention_source_missing' => 'já ausentes da origem']);
                         $reason = $run['reason'] ?? ($summary['diagnosis'] ?? null); ?>
                         <tr role="row">
                             <th scope="row" role="rowheader"><span class="schedule-cell-label" aria-hidden="true">Horário previsto</span><?= $date($run['scheduled_at']) ?></th>
@@ -137,6 +139,7 @@ if ($detail !== null) {
                                 <?php if ($reason) : ?><code class="catalog-row-detail"><?= $escape($reason) ?></code><?php endif; ?>
                                 <?php if ($runCounts !== '') : ?><small class="catalog-row-detail">Na checagem · <?= $escape($runCounts) ?></small><?php endif; ?>
                                 <?php if ($accountTotals !== '') : ?><small class="catalog-row-detail">Totais da conta · <?= $escape($accountTotals) ?></small><?php endif; ?>
+                                <?php if ($retentionTotals !== '') : ?><small class="catalog-row-detail">Retenção da conta · <?= $escape($retentionTotals) ?></small><?php endif; ?>
                                 <?php if (isset($summary['execution'])) : ?><small class="catalog-row-detail">Codex · <?= $escape($state($summary['execution'])) ?></small><?php endif; ?>
                                 <?php if (isset($summary['delivery'])) : ?><small class="catalog-row-detail">Entrega · <?= $escape($state($summary['delivery'])) ?></small><?php endif; ?>
                                 <?php if (isset($summary['exit_code'])) : ?><small class="catalog-row-detail">Código de saída <?= $escape((string) $summary['exit_code']) ?></small><?php endif; ?>

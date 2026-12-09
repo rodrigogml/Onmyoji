@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import base64
-from datetime import date
+from datetime import date, datetime
+import hashlib
 import json
 import time
 
@@ -64,10 +65,26 @@ class Mailbox:
         return result
 
     def raw(self, reference):
+        return self._read(reference)[0]
+
+    def capture(self, reference, *, include_received_at=False):
+        """Obtém o original e comprova sua extensão antes de habilitar retenção."""
+        return self._read(reference, verify_size=True, include_received_at=include_received_at)
+
+    @staticmethod
+    def _pop_raw(client, index):
+        return b"\r\n".join(client.retr(index)[1]) + b"\r\n"
+
+    def _read(self, reference, *, verify_size=False, include_received_at=False):
+        received_at, size = None, None
         with self.connections.open("incoming") as client:
             if self.protocol == "imap":
                 _, ids = self.references(client, [reference])
-                size = client.fetch(ids, ["RFC822.SIZE"])[ids[0]][b"RFC822.SIZE"]
+                fields = ["RFC822.SIZE", "INTERNALDATE"] if include_received_at else ["RFC822.SIZE"]
+                metadata = client.fetch(ids, fields)[ids[0]]
+                size = metadata[b"RFC822.SIZE"]
+                stamp = metadata.get(b"INTERNALDATE")
+                received_at = stamp if isinstance(stamp, datetime) else None
                 require(size <= self.limits["max_message_bytes"], "message_too_large", "Mensagem excede o limite configurado.")
                 # Solicitação parcial limita também o literal que chega do servidor.
                 response = client.fetch(ids, [f"BODY.PEEK[]<0.{self.limits['max_message_bytes'] + 1}>"])[ids[0]]
@@ -78,9 +95,45 @@ class Mailbox:
                 require(ref.get("binding") == self.binding, "stale_reference", "Referência pertence a outra conta ou conexão.")
                 index = next((index for index, uid in self.pop_entries(client) if uid == ref.get("uid")), None)
                 require(index is not None, "message_not_found", "Mensagem POP3 não encontrada.")
-                raw = b"\r\n".join(client.retr(index)[1]) + b"\r\n"
+                if verify_size:
+                    size = int(client.list(index).split()[2])
+                    require(size <= self.limits["max_message_bytes"], "message_too_large", "Mensagem excede o limite configurado.")
+                raw = self._pop_raw(client, index)
             require(len(raw) <= self.limits["max_message_bytes"], "message_too_large", "Mensagem excede o limite configurado.")
-            return raw
+            require(not verify_size or len(raw) == size, "incomplete_capture", "A mensagem baixada não confere com o tamanho do servidor.")
+            return raw, received_at
+
+    def remove_archived(self, reference, checksum):
+        """Remove só a identidade arquivada e reconcilia uma exclusão já aplicada."""
+        with self.connections.open("incoming") as client:
+            if self.protocol == "imap":
+                try:
+                    _, ids = self.references(client, [reference], writable=True)
+                except EmailError as error:
+                    if error.code == "message_not_found":
+                        return "source_missing"
+                    raise
+                require(client.has_capability("UIDPLUS"), "capability_unavailable", "Exclusão seletiva exige UIDPLUS.")
+                client.delete_messages(ids, silent=True)
+                client.uid_expunge(ids)
+                require(not client.fetch(ids, ["FLAGS"]), "delete_unknown", "O servidor não confirmou a exclusão seletiva.")
+            else:
+                ref = decode(reference)
+                require(self.protocol == "pop3" and ref.get("binding") == self.binding,
+                        "stale_reference", "Referência pertence a outra conta ou conexão.")
+                index = next((index for index, uid in self.pop_entries(client) if uid == ref.get("uid")), None)
+                if index is None:
+                    return "source_missing"
+                require(hashlib.sha256(self._pop_raw(client, index)).hexdigest() == checksum,
+                        "source_changed", "A mensagem POP3 não corresponde à cópia integral.")
+                try:
+                    client.dele(index)
+                    client.quit()
+                except Exception as error:
+                    try: client.rset()
+                    except Exception: pass
+                    raise EmailError("delete_unknown", "POP3 não confirmou a exclusão.") from error
+        return "removed"
 
     def query(self, args):
         filters = args.get("filters", {}); criteria = []

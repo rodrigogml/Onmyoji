@@ -18,11 +18,14 @@ from ...agent_notification.configuration import NotificationConfiguration
 from ...agent_notification.contract import uuid7
 from ...agent_notification.monitor import FULL_TURN, monitor_rpc
 from ...rpc import RpcError, call
+from ...setup_initial import InitialSetupError, initial_installation_lock
+from ...telegram_persistence import GatewayPersistenceError, GatewayStore
 from .connections import Connections
 from .contracts import EmailError, digest, require
-from .mailbox import Mailbox
+from .mailbox import Mailbox, decode
 from .messages import attachment_parts, content, parse_message, part_bytes
 from .monitor_filter import filter_decision
+from .retention import KEEP, archive_path, read_archive, save_archive
 from .service import EmailService
 
 
@@ -64,17 +67,27 @@ class EmailMonitor:
         state.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(state, timeout=30)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=30000")
         with self.db:
-            self.db.execute("PRAGMA journal_mode=WAL")
-            self.db.execute("PRAGMA busy_timeout=30000")
+            self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("CREATE TABLE IF NOT EXISTS account_state(account TEXT PRIMARY KEY,activation TEXT NOT NULL,binding TEXT NOT NULL,protocol TEXT NOT NULL,uidvalidity INTEGER,highwater INTEGER,baseline_required INTEGER NOT NULL DEFAULT 0,diagnostic TEXT,updated_at REAL NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS messages(account TEXT NOT NULL,reference TEXT NOT NULL,event_id TEXT,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,duplicate_possible INTEGER NOT NULL DEFAULT 0,last_error TEXT,first_seen REAL NOT NULL,updated_at REAL NOT NULL,PRIMARY KEY(account,reference))")
             self.db.execute("CREATE TABLE IF NOT EXISTS attempts(account TEXT NOT NULL,reference TEXT NOT NULL,attempt INTEGER NOT NULL,event_id TEXT NOT NULL,state TEXT NOT NULL,reason TEXT,details TEXT,created_at REAL NOT NULL,PRIMARY KEY(account,reference,attempt))")
-            if "submission_mode" not in {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}:
+            columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+            if "submission_mode" not in columns:
                 self.db.execute("ALTER TABLE messages ADD COLUMN submission_mode TEXT")
+            if "retention" not in columns:
+                self.db.execute("ALTER TABLE messages ADD COLUMN retention TEXT")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS archives(account TEXT NOT NULL,reference TEXT NOT NULL,
+                sha256 TEXT NOT NULL,due_at REAL,state TEXT NOT NULL DEFAULT 'waiting',reason TEXT,
+                checked_at REAL NOT NULL DEFAULT 0,PRIMARY KEY(account,reference))""")
+
+    def _recover_submission(self, account):
+        with self.db:
             self.db.execute("""UPDATE messages SET state='acceptance_uncertain',
                 duplicate_possible=CASE WHEN submission_mode='rpc' THEN duplicate_possible ELSE 1 END,
-                last_error='process_restarted_during_submission',updated_at=? WHERE state='submitting'""", (self.clock(),))
+                last_error='process_restarted_during_submission',updated_at=? WHERE account=? AND state='submitting'""", (self.clock(), account))
 
     def close(self) -> None:
         self.db.close()
@@ -85,8 +98,9 @@ class EmailMonitor:
     def status(self, account: str) -> dict:
         state = self._state(account)
         counts = dict(self.db.execute("SELECT state,COUNT(*) FROM messages WHERE account=? GROUP BY state", (account,)).fetchall())
+        retention = dict(self.db.execute("SELECT state,COUNT(*) FROM archives WHERE account=? GROUP BY state", (account,)).fetchall())
         return {"account": account, "initialized": state is not None, "diagnostic": state["diagnostic"] if state else None,
-                "baseline_required": bool(state["baseline_required"]) if state else False, "counts": counts,
+                "baseline_required": bool(state["baseline_required"]) if state else False, "counts": counts, "retention": retention,
                 "last_check_at": datetime.fromtimestamp(state["updated_at"], timezone.utc).isoformat() if state else None,
                 "duplicate_possible": self.db.execute("SELECT COUNT(*) FROM messages WHERE account=? AND duplicate_possible=1", (account,)).fetchone()[0]}
 
@@ -100,12 +114,15 @@ class EmailMonitor:
             result["next_check_at"] = schedule.get("next_run_at")
         except (OSError, ValueError, RpcError):
             result["next_check_at"] = None
-        rows = self.db.execute("""SELECT event_id,state,last_error,submission_mode FROM messages
-            WHERE account=? AND event_id IS NOT NULL ORDER BY updated_at DESC,rowid DESC LIMIT 10""", (account,)).fetchall()
+        rows = self.db.execute("""SELECT m.event_id,m.state,m.last_error,m.submission_mode,a.state,a.reason
+            FROM messages m LEFT JOIN archives a ON a.account=m.account AND a.reference=m.reference
+            WHERE m.account=? AND m.event_id IS NOT NULL ORDER BY m.updated_at DESC,m.rowid DESC LIMIT 10""", (account,)).fetchall()
         result["recent"] = []
         gateway_available = True
-        for event_id, state, reason, mode in rows:
+        for event_id, state, reason, mode, archive_state, archive_reason in rows:
             summary = {"event_id": event_id, "state": state, "reason": reason}
+            if archive_state:
+                summary["retention"] = {"state": archive_state, "reason": archive_reason}
             if gateway_available and mode == "rpc" and state in {"accepted", "acceptance_uncertain"}:
                 try:
                     summary["gateway"] = monitor_rpc(self.root, "status", {"account": account, "event_id": event_id})
@@ -119,20 +136,19 @@ class EmailMonitor:
                         (account, activation, mailbox.binding, mailbox.protocol, validity, highwater, int(baseline_required), diagnostic, self.clock()))
 
     def _baseline_imap(self, account: str, activation: str, mailbox: Mailbox, validity: int, ids: list[int]) -> None:
-        self.db.execute("UPDATE messages SET state='baseline',updated_at=? WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain','submitting')", (self.clock(), account))
         self._set_state(account, activation, mailbox, validity=validity, highwater=max(ids, default=0))
 
     def _baseline_pop(self, account: str, activation: str, mailbox: Mailbox, entries: list[tuple[int, str]]) -> None:
         now = self.clock()
-        self.db.execute("UPDATE messages SET state='baseline',updated_at=? WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain','submitting')", (now, account))
         for _index, uid in entries:
             reference = mailbox.reference("INBOX", 0, uid)
             self.db.execute("INSERT OR IGNORE INTO messages(account,reference,event_id,state,first_seen,updated_at) VALUES (?,?,NULL,'baseline',?,?)", (account, reference, now, now))
         self._set_state(account, activation, mailbox)
 
-    def _discover(self, account: str, activation: str, mailbox: Mailbox, *, rebaseline: bool) -> dict:
+    def _discover(self, account: str, activation: str, mailbox: Mailbox, *, rebaseline: bool, retention=None) -> dict:
         state = self._state(account)
         first_activation = state is None or state["activation"] != activation
+        policy = json.dumps(retention, sort_keys=True) if retention and retention != KEEP else None
         with mailbox.connections.open("incoming") as client:
             if mailbox.protocol == "imap":
                 validity = mailbox.select(client, "INBOX")
@@ -146,11 +162,12 @@ class EmailMonitor:
                     return {"baseline": 0, "new": 0, "diagnostic": reason, "baseline_required": True}
                 if state["baseline_required"]:
                     return {"baseline": 0, "new": 0, "diagnostic": state["diagnostic"], "baseline_required": True}
-                new_ids = [uid for uid in ids if uid > int(state["highwater"] or 0)]
+                highwater = int(state["highwater"] or 0)
+                new_ids = [uid for uid in ids if uid > highwater]
                 now = self.clock()
                 for uid in new_ids:
-                    self.db.execute("INSERT OR IGNORE INTO messages(account,reference,event_id,state,first_seen,updated_at) VALUES (?,?,?,'pending',?,?)", (account, mailbox.reference("INBOX", validity, uid), uuid7(), now, now))
-                self._set_state(account, activation, mailbox, validity=validity, highwater=max(ids, default=int(state["highwater"] or 0)))
+                    self.db.execute("INSERT OR IGNORE INTO messages(account,reference,event_id,state,first_seen,updated_at,retention) VALUES (?,?,?,'pending',?,?,?)", (account, mailbox.reference("INBOX", validity, uid), uuid7(), now, now, policy))
+                self._set_state(account, activation, mailbox, validity=validity, highwater=max(new_ids, default=highwater))
                 return {"baseline": 0, "new": len(new_ids)}
             require(mailbox.protocol == "pop3", "protocol_unavailable", "Checagem exige IMAP ou POP3.")
             try:
@@ -172,7 +189,7 @@ class EmailMonitor:
                 exists = self.db.execute("SELECT 1 FROM messages WHERE account=? AND reference=?", (account, reference)).fetchone()
                 if exists:
                     continue
-                self.db.execute("INSERT INTO messages(account,reference,event_id,state,first_seen,updated_at) VALUES (?,?,?,'pending',?,?)", (account, reference, uuid7(), now, now)); created += 1
+                self.db.execute("INSERT INTO messages(account,reference,event_id,state,first_seen,updated_at,retention) VALUES (?,?,?,'pending',?,?,?)", (account, reference, uuid7(), now, now, policy)); created += 1
             return {"baseline": 0, "new": created}
 
     def _message_directory(self, account: str, reference: str) -> Path:
@@ -297,13 +314,16 @@ class EmailMonitor:
         return state, reason, duplicate
 
     def _process(self, account: str, mailbox: Mailbox, monitoring: dict, limits: dict) -> dict:
-        rows = self.db.execute("""SELECT reference,event_id,state,duplicate_possible,submission_mode FROM messages
-            WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain')
-            ORDER BY first_seen,reference LIMIT ?""", (account, limits["page_size"])).fetchall()
+        rows = self.db.execute("""SELECT m.reference,m.event_id,m.state,m.duplicate_possible,m.submission_mode,
+                m.retention,m.first_seen,a.sha256 FROM messages m
+            LEFT JOIN archives a ON a.account=m.account AND a.reference=m.reference
+            WHERE m.account=? AND m.state IN ('pending','retryable','acceptance_uncertain')
+            ORDER BY m.attempts,m.first_seen,m.reference LIMIT ?""", (account, limits["page_size"])).fetchall()
         filters = monitoring.get("filter")
-        use_rpc = "execution" in monitoring or monitoring.get("turn_access") == FULL_TURN
+        active_policy = monitoring.get("retention", KEEP)
+        use_rpc = "execution" in monitoring or monitoring.get("turn_access") == FULL_TURN or active_policy != KEEP
         processed = 0
-        for reference, event_id, state, duplicate, mode in rows:
+        for reference, event_id, state, duplicate, mode, policy_json, first_seen, checksum in rows:
             processed += 1
             try:
                 managed = mode == "rpc" or mode is None and use_rpc and not duplicate
@@ -313,7 +333,17 @@ class EmailMonitor:
                         with self.db:
                             self._record_attempt(account, reference, event_id, "accepted", None, {"reconciled": True})
                         continue
-                raw = mailbox.raw(reference)
+                policy = json.loads(policy_json) if policy_json else KEEP
+                retain = managed and policy != KEEP and policy == active_policy
+                path = archive_path(self.workspace, account, event_id) if checksum or retain else None
+                received_at = None
+                if checksum:
+                    require(decode(reference).get("binding") == mailbox.binding, "stale_reference", "A conexão da conta mudou.")
+                    raw = read_archive(path, checksum, limits["max_message_bytes"])
+                elif retain:
+                    raw, received_at = mailbox.capture(reference, include_received_at=policy["mode"] == "after_days")
+                else:
+                    raw = mailbox.raw(reference)
                 if filters is not None and state != "acceptance_uncertain" and not duplicate:
                     allowed, rule = filter_decision(raw, filters)
                     if not allowed:
@@ -321,7 +351,25 @@ class EmailMonitor:
                             self._record_attempt(account, reference, event_id, "filtered", None,
                                                  {"filter_default": filters["default"], "rule": rule})
                         continue
+                if retain and not checksum:
+                    checksum = save_archive(path, raw)
+                    due_at = first_seen
+                    if policy["mode"] == "after_days":
+                        arrival = received_at.timestamp() if received_at else first_seen if mailbox.protocol == "pop3" else None
+                        due_at = None if arrival is None else arrival + policy["days"] * 86400
+                    with self.db:
+                        self.db.execute("INSERT INTO archives(account,reference,sha256,due_at) VALUES (?,?,?,?)",
+                                        (account, reference, checksum, due_at))
                 event, details = self._event(account, monitoring, reference, event_id, raw, limits)
+                if checksum:
+                    details["archive_path"] = str(path)
+                    partial = bool(details["attachment_failures"] or details["content"]["truncated"])
+                    with self.db:
+                        self.db.execute("""UPDATE archives SET
+                            state=CASE WHEN due_at IS NULL OR ? THEN 'protected' ELSE 'waiting' END,
+                            reason=CASE WHEN due_at IS NULL THEN 'received_at_unavailable'
+                                WHEN ? THEN 'incomplete_analysis_input' ELSE NULL END
+                            WHERE account=? AND reference=?""", (partial, partial, account, reference))
                 self._submit(account, reference, event, details, managed=managed)
             except Exception as error:
                 with self.db:
@@ -329,19 +377,68 @@ class EmailMonitor:
                     self._record_attempt(account, reference, event_id, recovered_state, getattr(error, "code", "message_processing_failed"), {})
         return {"processed": processed}
 
-    def purge(self) -> int:
+    def _apply_retention(self, account, mailbox, policy, limits):
+        if policy == KEEP:
+            return
+        rows = self.db.execute("""SELECT m.reference,m.event_id,a.sha256 FROM archives a
+            JOIN messages m ON a.account=m.account AND a.reference=m.reference
+            WHERE a.account=? AND a.state='waiting' AND a.due_at<=? AND m.retention=?
+                AND m.state='accepted' AND m.submission_mode='rpc'
+            ORDER BY a.checked_at,a.due_at LIMIT ?""",
+            (account, self.clock(), json.dumps(policy, sort_keys=True), limits["page_size"])).fetchall()
+        for reference, event_id, checksum in rows:
+            state, reason = "waiting", None
+            try:
+                receipt = monitor_rpc(self.root, "status", {"account": account, "event_id": event_id})
+                if receipt.get("accepted") and receipt.get("execution") == "completed" and receipt.get("delivery") in ("confirmed", "suppressed"):
+                    path = archive_path(self.workspace, account, event_id)
+                    with initial_installation_lock(self.root, filename="mcp-email.lock"):
+                        configured, _ = EmailService(self.root).account(account)
+                        current = configured.get("monitoring", {})
+                        require(current.get("enabled") and current.get("retention", KEEP) == policy
+                                and digest([account, configured.get("incoming")]) == mailbox.binding,
+                                "retention_changed", "A política ou a conexão da conta mudou.")
+                        read_archive(path, checksum, limits["max_message_bytes"])
+                        state = mailbox.remove_archived(reference, checksum)
+                else:
+                    reason = receipt.get("reason") or "awaiting_turn_or_delivery"
+            except InitialSetupError:
+                reason = "email_configuration_busy"
+            except (OSError, ValueError, RpcError, EmailError) as error:
+                reason = getattr(error, "code", None) or "retention_retry"
+            except Exception:
+                reason = "remote_removal_unconfirmed"
+            with self.db:
+                self.db.execute("UPDATE archives SET state=?,reason=?,checked_at=? WHERE account=? AND reference=?",
+                                (state, reason, self.clock(), account, reference))
+
+    def purge(self, account: str | None = None) -> int:
         base = self.workspace / ".onmyoji" / "email-monitor"
         if not base.exists() or base.is_symlink() or not base.resolve().is_relative_to(self.workspace):
             return 0
         cutoff = self.clock() - RETENTION_SECONDS; removed = 0
-        for account in base.iterdir():
-            if not account.is_dir() or account.is_symlink():
+        for directory in [base / account] if account else base.iterdir():
+            if not directory.is_dir() or directory.is_symlink():
                 continue
-            for message in account.iterdir():
-                if not message.is_dir() or message.is_symlink() or message.stat().st_mtime >= cutoff:
+            expired = [path for path in directory.iterdir() if path.is_dir() and not path.is_symlink()
+                       and path.stat().st_mtime < cutoff and path.resolve().parent == directory.resolve()]
+            if not expired:
+                continue
+            pending = {hashlib.sha256(row[0].encode()).hexdigest(): (row[1], row[2]) for row in self.db.execute(
+                """SELECT reference,event_id,state FROM messages WHERE account=? AND
+                    (state IN ('pending','retryable','submitting','acceptance_uncertain') OR (state='accepted' AND submission_mode='rpc'))""",
+                (directory.name,))}
+            for message in expired:
+                event_id, state = pending.get(message.name, (None, None))
+                if state and state != "accepted":
                     continue
-                if message.resolve().parent != account.resolve():
-                    continue
+                if event_id:
+                    try:
+                        receipt = monitor_rpc(self.root, "status", {"account": directory.name, "event_id": event_id})
+                    except (OSError, ValueError, RpcError):
+                        continue
+                    if receipt.get("execution") not in ("completed", "failed") or receipt.get("delivery") in ("sending", "uncertain"):
+                        continue
                 shutil.rmtree(message); removed += 1
         return removed
 
@@ -351,10 +448,21 @@ class EmailMonitor:
         require(monitoring.get("enabled") is True, "monitoring_disabled", "Checagem automática desabilitada para a conta.")
         connections = self.connections_factory(self.root, configured, limits)
         mailbox = Mailbox(account, configured, limits, connections)
-        with self.db:
-            discovered = self._discover(account, monitoring["activated_at"], mailbox, rebaseline=rebaseline)
-        processed = {"processed": 0} if discovered.get("baseline_required") or discovered.get("baseline") else self._process(account, mailbox, monitoring, limits)
-        removed = self.purge()
+        try:
+            lease = GatewayStore.open_lease(self.root / "state" / "mcp" / "email-monitor" / (account + ".lock"))
+        except GatewayPersistenceError as error:
+            raise EmailError("monitor_busy", "Já existe uma checagem desta conta em andamento.") from error
+        policy = monitoring.get("retention", KEEP)
+        with lease:
+            self._recover_submission(account)
+            with self.db:
+                discovered = self._discover(account, monitoring["activated_at"], mailbox, rebaseline=rebaseline, retention=policy)
+            if rebaseline or discovered.get("baseline_required") or discovered.get("baseline"):
+                processed = {"processed": 0}
+            else:
+                processed = self._process(account, mailbox, monitoring, limits)
+                self._apply_retention(account, mailbox, policy, limits)
+            removed = self.purge(account)
         return {**discovered, **processed, "purged": removed, **self.status(account)}
 
 

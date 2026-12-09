@@ -73,6 +73,9 @@
         fields.instructions.value = settings.instructions ?? '';
         fields.thread_policy.value = settings.thread_policy ?? 'new';
         fields.turn_access.value = settings.turn_access ?? 'restricted';
+        fields.retention_mode.value = settings.retention?.mode ?? 'keep';
+        fields.retention_days.value = settings.retention?.days ?? '';
+        retention(form);
         options(fields.model, [inherit, ...models], settings.execution?.model, true);
         options(fields.reasoning_effort, [inherit], settings.execution?.reasoning_effort, true);
         options(fields.service_tier, [inherit], settings.execution?.service_tier, true);
@@ -96,6 +99,15 @@
     function frequency(form) {
         const amount = form.querySelector('[data-email-monitor-amount]');
         amount.max = form.querySelector('[data-email-monitor-unit]').value === 'H' ? '8760' : '525600';
+    }
+
+    function retention(form) {
+        const { retention_mode, retention_days } = form.elements;
+        const dated = retention_mode.value === 'after_days';
+        retention_days.closest('[data-email-retention-days]').hidden = !dated;
+        retention_days.disabled = !dated;
+        retention_days.required = dated;
+        form.querySelector('#mcp-email-retention-help').hidden = retention_mode.value === 'keep';
     }
 
     function statusMessage(editor) {
@@ -190,6 +202,7 @@
         if (target.name === 'model') execution(form, editor);
         if (target.name === 'channel_type' || target.name === 'enabled') channel(form, editor);
         if (target.name === 'filter_default') filterNote(form);
+        if (target.name === 'retention_mode') retention(form);
         if (target.matches('[data-email-monitor-unit]')) frequency(form);
     });
 })();

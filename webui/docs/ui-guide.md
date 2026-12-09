@@ -224,6 +224,8 @@ Na linha de uma conta com recebimento, clique no relógio **Checagem automática
 
 Em **Acesso do turno**, escolha **Somente leitura** para analisar e-mails e anexos locais sem MCPs, ou **Turno completo com ferramentas e MCPs da instância** para usar os recursos e as permissões configurados no Codex. O ajuste vale para os e-mails dessa conta que passam pelo filtro de entrada.
 
+Em **Armazenamento e retenção**, escolha se os novos e-mails dessa conta ficam no servidor, são removidos após o primeiro turno confirmado ou são removidos após um prazo em dias. Nos modos de remoção o Akuma preserva o `.eml` completo no workspace. A exclusão depende da cópia verificada e do resultado confirmado do Gateway.
+
 Ao usar **Cancelar** ou pressionar **Esc** com mudanças no cadastro da conta ou na checagem automática, escolha **Continuar editando** para preservar os campos preenchidos ou **Descartar alterações** para fechar o formulário.
 
 ## Eventos e agendamentos

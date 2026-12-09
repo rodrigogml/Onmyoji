@@ -56,7 +56,23 @@ Em **Diagnóstico ou rebaseline da checagem**, **Testar com um e-mail de exemplo
 
 Cada mensagem nova recebe um UUID persistente e uma tentativa independente. O estado operacional fica em `state/mcp/email-monitor.sqlite3`. Rejeições anteriores ao aceite podem ser tentadas novamente. Quando a confirmação do RPC se perde, o monitor consulta o recibo pela conta e UUID antes de reler a mensagem. O Gateway devolve o aceite original em reenvios. Contas sem a seção `monitoring.execution` e sem **Turno completo** continuam usando o ingresso HTTP legado, que pode executar um UUID repetido. Uma falha individual não bloqueia as demais mensagens do lote.
 
-As instruções configuradas e os dados da mensagem são separados no prompt. Cabeçalhos, corpo e nomes de anexos são identificados como dados externos não confiáveis e não concedem autorização. Anexos aceitos ficam em `<workspace>/.onmyoji/email-monitor/<conta>/<referência-opaca>/`, com nomes saneados, criação exclusiva, limites gerais do MCP e teto de 100 arquivos por evento. Falhas e omissões aparecem nos dados do evento; somente caminhos regulares existentes são expostos. O staging de mensagens com mais de 20 dias é removido automaticamente.
+As instruções configuradas e os dados da mensagem são separados no prompt. Cabeçalhos, corpo e nomes de anexos são identificados como dados externos não confiáveis e não concedem autorização. Anexos aceitos ficam em `<workspace>/.onmyoji/email-monitor/<conta>/<referência-opaca>/`, com nomes saneados, criação exclusiva, limites gerais do MCP e teto de 100 arquivos por evento. Falhas e omissões aparecem nos dados do evento; somente caminhos regulares existentes são expostos. A limpeza dos temporários após 20 dias preserva mensagens pendentes de aceite ou de processamento pelo Gateway.
+
+### Armazenamento e retenção
+
+No relógio **Checagem automática** da conta, use a seção **Armazenamento e retenção**.
+
+| Política | Comportamento |
+| --- | --- |
+| **Manter no servidor** | Padrão, inclusive para contas existentes. A checagem preserva o original no servidor. |
+| **Remover após o primeiro turno confirmado** | A checagem pode excluir o original após verificar o `.eml` integral e receber do Gateway a conclusão bem-sucedida do primeiro turno. A entrega precisa estar confirmada se houve notificação. A conclusão silenciosa também é válida. |
+| **Remover do servidor após um prazo** | Aplica os mesmos critérios quando a idade configurada é atingida. Em IMAP a idade usa `INTERNALDATE`. Em POP3, conta da primeira detecção pelo monitor. |
+
+A política fica em `[accounts.<conta>.monitoring.retention]` com `mode = "keep"`, `"after_turn"` ou `"after_days"`. No último caso use também `days` inteiro positivo. A exclusão se limita a mensagens novas detectadas sob a política e aprovadas pelo filtro. A checagem valida a política vigente e a identidade remota antes de excluir. Alterar o modo ou o prazo pausa as exclusões pendentes da política anterior. O usuário pode continuar a conversa em qualquer momento.
+
+Os modos de remoção arquivam os bytes completos em `<workspace>/.onmyoji/email-archive/<conta>/<evento>.eml` antes de enfileirar o turno. O evento informa o caminho da cópia e uma nova tentativa pode usar o arquivo se o original ficar indisponível. O monitor verifica o SHA-256 antes de solicitar exclusão. Essa cópia e seus anexos MIME continuam no workspace após a remoção remota e ficam fora da limpeza dos temporários. Acompanhe o espaço do workspace ao usar essas políticas.
+
+O original permanece na caixa se a cópia falhar, o corpo ou os anexos chegarem incompletos ao turno, a análise falhar ou a entrega estiver pendente ou incerta. IMAP exige exclusão seletiva via UIDPLUS. POP3 valida o UIDL e o conteúdo da mensagem na sessão de remoção e confirma com `QUIT`. O diagnóstico e o histórico do agendador apresentam os estados de retenção.
 
 > [!IMPORTANT]
 > A checagem usa o Python do runtime MCP e o `task-scheduler`; ela não abre um agente para consultar a caixa. O agente só é iniciado pelo gateway quando uma mensagem nova é transformada em evento. Mantenha o listener de eventos e o agendador habilitados para operação automática.

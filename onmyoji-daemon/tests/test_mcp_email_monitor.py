@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import make_msgid
 import json
@@ -14,6 +15,7 @@ import pytest
 from onmyoji_daemon.mcp.email.monitor import EmailMonitor, MAX_EVENT_ATTACHMENTS, RETENTION_SECONDS
 from onmyoji_daemon.mcp.email.mailbox import Mailbox
 from onmyoji_daemon.mcp.configuration import McpConfiguration
+from onmyoji_daemon.rpc import RpcError
 from .test_mcp_email import account, configure
 
 
@@ -243,8 +245,8 @@ def test_restart_during_submission_recovers_as_uncertain_with_same_uuid(tmp_path
     worker.close()
     http = HttpFactory(); recovered = monitor(root, client, http)
     try:
-        assert recovered.status("default")["duplicate_possible"] == 1
         recovered.run("default")
+        assert recovered.status("default")["duplicate_possible"] == 1
         assert http.events[0]["event_id"] == row[1]
     finally: recovered.close()
 
@@ -263,3 +265,190 @@ def test_message_failure_does_not_block_next_message_in_same_batch(tmp_path):
         assert result["processed"] == 2 and len(http.events) == 1 and http.events[0]["prompt"].find("Sucesso") >= 0
         assert result["counts"]["retryable"] == 1 and result["counts"]["accepted"] == 1
     finally: worker.close()
+
+
+class RetentionImap(Imap):
+    def __init__(self, received_at):
+        super().__init__()
+        self.received_at = datetime.fromtimestamp(received_at, timezone.utc)
+        self.removed = []
+        self.marked = []
+
+    def fetch(self, ids, fields):
+        existing = [uid for uid in ids if uid in self.messages]
+        if "INTERNALDATE" in fields:
+            return {uid: {b"RFC822.SIZE": len(self.messages[uid]), b"INTERNALDATE": self.received_at} for uid in existing}
+        return super().fetch(existing, fields)
+
+    def has_capability(self, capability):
+        return capability == "UIDPLUS"
+
+    def delete_messages(self, ids, silent=False):
+        self.marked.extend(ids)
+
+    def uid_expunge(self, ids):
+        assert ids == self.marked
+        for uid in ids:
+            del self.messages[uid]
+        self.removed.extend(ids)
+        self.marked.clear()
+
+
+def policy_for(root, policy):
+    config = McpConfiguration(root)
+    data = config.email()
+    settings = data["accounts"]["default"]["monitoring"]
+    settings["retention"] = policy
+    config.save_email(data)
+
+
+@pytest.mark.parametrize(("policy", "delivery"), [({"mode": "after_turn"}, "confirmed"),
+                                                      ({"mode": "after_days", "days": 2}, "suppressed")])
+def test_retention_requires_verified_archive_and_terminal_receipt(tmp_path, monkeypatch, policy, delivery):
+    root, workspace = roots(tmp_path)
+    configured(root, workspace)
+    now = [time.time()]
+    client = RetentionImap(now[0] - 86400)
+    events = []
+    receipt = {"accepted": True, "execution": "running", "delivery": "not_attempted"}
+
+    def gateway(_root, method, request):
+        if method == "submit":
+            events.append(request)
+            return {"accepted": True, "event_id": request["event_id"]}
+        assert method == "status" and request["event_id"] == events[0]["event_id"]
+        return receipt
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc", gateway)
+    worker = monitor(root, client, HttpFactory(), lambda: now[0])
+    try:
+        worker.run("default")
+        policy_for(root, policy)
+        raw = raw_message("Documento", attachments=(("original.bin", b"bytes"),))
+        client.messages[2] = raw
+        summary = worker.run("default")
+        assert summary["retention"] == {"waiting": 1}
+        path = Path(events[0]["data"]["archive_path"])
+        assert path.read_bytes() == raw and 2 in client.messages
+        if policy["mode"] == "after_days":
+            receipt.update(execution="completed", delivery=delivery)
+            worker.run("default")
+            assert 2 in client.messages
+
+        receipt.update(execution="failed", delivery="confirmed")
+        worker.run("default")
+        assert 2 in client.messages
+        receipt.update(execution="completed", delivery="failed")
+        now[0] += 86400
+        worker.run("default")
+        assert 2 in client.messages
+
+        receipt.update(delivery=delivery)
+        path.write_bytes(b"corrupt")
+        worker.run("default")
+        assert 2 in client.messages
+        assert worker.db.execute("SELECT reason FROM archives").fetchone()[0] == "archive_mismatch"
+        path.write_bytes(raw)
+
+        policy_for(root, {"mode": "keep"})
+        worker.run("default")
+        assert 2 in client.messages
+        policy_for(root, policy)
+        assert worker.run("default")["retention"] == {"removed": 1}
+        assert client.removed == [2] and set(client.messages) == {1}
+        assert path.read_bytes() == raw and len(events) == 1
+        client.messages[3] = raw_message("Anexo fora do limite", attachments=(("grande.bin", b"x" * 1025),))
+        assert worker.run("default")["retention"] == {"removed": 1, "protected": 1}
+        assert client.removed == [2] and 3 in client.messages
+        assert events[-1]["data"]["attachment_failures"]
+    finally:
+        worker.close()
+
+
+def test_archived_message_survives_source_loss_rebaseline_and_retry(tmp_path, monkeypatch):
+    root, workspace = roots(tmp_path)
+    configured(root, workspace)
+    policy_for(root, {"mode": "after_turn"})
+    client = RetentionImap(1_800_000_000)
+    events = []
+
+    def gateway(_root, method, request):
+        if method == "status":
+            return {"accepted": True, "execution": "completed", "delivery": "suppressed"}
+        events.append(request)
+        if len(events) == 1:
+            raise RpcError("Ingresso desabilitado.", "ingress_disabled")
+        return {"accepted": True, "event_id": request["event_id"]}
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc", gateway)
+    worker = monitor(root, client, HttpFactory())
+    try:
+        worker.run("default")
+        raw = raw_message("Sobrevive", attachments=(("prova.txt", b"original"),))
+        client.messages[2] = raw
+        assert worker.run("default")["counts"] == {"retryable": 1}
+        attachment = Path(events[0]["data"]["attachments"][0]["path"])
+        os.utime(attachment.parent, (worker.clock() - RETENTION_SECONDS - 1,) * 2)
+        assert worker.purge() == 0
+    finally:
+        worker.close()
+
+    del client.messages[2]
+    worker = monitor(root, client, HttpFactory())
+    try:
+        assert worker.run("default", rebaseline=True)["counts"] == {"retryable": 1}
+        assert worker.run("default")["retention"] == {"source_missing": 1}
+        assert events[0]["event_id"] == events[1]["event_id"]
+        assert Path(events[1]["data"]["archive_path"]).read_bytes() == raw
+        assert client.removed == []
+    finally:
+        worker.close()
+
+
+def test_pop_retention_verifies_original_before_committing_quit(tmp_path, monkeypatch):
+    root, workspace = roots(tmp_path)
+    configured(root, workspace, "pop3")
+    policy_for(root, {"mode": "after_turn"})
+
+    class RetentionPop(Pop):
+        def __init__(self):
+            super().__init__()
+            self.deleted = []
+            self.quits = 0
+
+        def list(self, index):
+            size = len(b"\r\n".join(self.messages[index - 1][1].splitlines()) + b"\r\n")
+            return f"+OK {index} {size}".encode()
+
+        def dele(self, index):
+            self.deleted.append(index)
+
+        def quit(self):
+            self.quits += 1
+            self.messages = [msg for index, msg in enumerate(self.messages, 1) if index not in self.deleted]
+
+    client = RetentionPop()
+    ready = False
+
+    def gateway(_root, method, data):
+        if method == "submit":
+            return {"accepted": True, "event_id": data["event_id"]}
+        return {"accepted": True, "execution": "completed" if ready else "pending", "delivery": "confirmed"}
+
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc", gateway)
+    worker = monitor(root, client, HttpFactory())
+    try:
+        worker.run("default")
+        original = raw_message("Nova")
+        client.messages.append(("new", original))
+        worker.run("default")
+        ready = True
+        client.messages[1] = ("new", raw_message("Substituída"))
+        worker.run("default")
+        assert client.deleted == [] and client.quits == 0
+        assert worker.db.execute("SELECT reason FROM archives").fetchone()[0] == "source_changed"
+        client.messages[1] = ("new", original)
+        assert worker.run("default")["retention"] == {"removed": 1}
+        assert client.deleted == [2] and client.quits == 1 and len(client.messages) == 1
+    finally:
+        worker.close()

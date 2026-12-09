@@ -99,6 +99,9 @@ def _run(row):
         summary = {key: data[key] for key in ("new", "processed", "baseline") if type(data.get(key)) is int}
         counts = data.get("counts") or {}
         summary.update({key: counts[key] for key in ("filtered", "accepted", "retryable", "acceptance_uncertain") if type(counts.get(key)) is int})
+        retention = data.get("retention") or {}
+        summary.update({"retention_" + key: retention[key] for key in ("waiting", "protected", "removed", "source_missing")
+                        if type(retention.get(key)) is int})
         summary["diagnosis"] = _code(data.get("diagnostic"))
     elif action == "event":
         summary = {"execution": _code(result.get("execution")), "delivery": _code(result.get("delivery"))}

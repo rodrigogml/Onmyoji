@@ -40,6 +40,20 @@ $monitorEditor = static function () use ($dialog, $fields): void {
                 </select>
             </label>
             <p id="mcp-email-turn-access-help" class="mcp-email-note">O turno completo segue as permissões do Codex da instância e pode executar ações já autorizadas por você.</p>
+            <fieldset class="mcp-email-fields">
+                <legend>Armazenamento e retenção</legend>
+                <label class="form-field"><span>Política de retenção</span>
+                    <select name="retention_mode" aria-describedby="mcp-email-retention-help">
+                        <option value="keep">Manter no servidor</option>
+                        <option value="after_turn">Remover após o primeiro turno confirmado</option>
+                        <option value="after_days">Remover do servidor após um prazo</option>
+                    </select>
+                </label>
+                <label class="form-field" data-email-retention-days hidden><span>Prazo em dias</span>
+                    <input name="retention_days" type="number" min="1" max="36525" step="1" disabled>
+                </label>
+                <p id="mcp-email-retention-help" class="mcp-email-note" hidden>Aplica-se aos novos e-mails detectados. A exclusão exige uma cópia integral no workspace e a conclusão do primeiro turno, incluindo a entrega se houver notificação.</p>
+            </fieldset>
             <label class="form-field">
                 <span>Thread da checagem</span>
                 <select name="thread_policy">

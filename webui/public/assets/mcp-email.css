@@ -11,6 +11,8 @@
     gap: 0.8rem;
 }
 
+[data-email-retention-days][hidden] { display: none; }
+
 .mcp-email-field-group,
 .mcp-email-advanced {
     padding-block-start: 1rem;

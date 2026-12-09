@@ -264,6 +264,8 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await change('[name="reasoning_effort"]', 'high');
                 await change('[name="service_tier"]', 'fast');
                 await change('[name="turn_access"]', 'full');
+                await change('[name="retention_mode"]', 'after_days');
+                await change('[name="retention_days"]', '30');
                 await change('[name="channel_type"]', 'web_new');
                 await change('[name="filter_default"]', 'block');
                 await click('[data-email-monitor-add]');
@@ -272,6 +274,8 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await click('button[form="mcp-email-monitor-form"]');
                 await waitFor(`${select('#mcp-email-account-suporte')}?.textContent.includes('Checagem a cada 2 h')`, 'O catálogo deve mostrar a frequência salva.');
                 await openMonitor();
+                await waitFor(`${select(`${form} [name="retention_mode"]`)}?.value === 'after_days' &&
+                    ${select(`${form} [name="retention_days"]`)}?.value === '30'`, 'A política e o prazo devem reabrir preenchidos.');
                 await waitFor(`${select('[data-email-monitor-amount]')}?.value === '2' && ${select('[data-email-monitor-rule-field="name"]')}?.value === 'Prazos' && ${access}.value === 'full'`, 'A frequência, a regra e o acesso do turno devem reabrir preenchidos.');
                 await click(cancelMonitor);
                 await waitFor(`!${select('#mcp-email-monitor')}.open && !${confirmation}.open`, 'A checagem salva deve fechar sem confirmação adicional.');
@@ -293,6 +297,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
     saved = config.email()["accounts"]["suporte"]["monitoring"]
     assert saved["execution"] == {"model": "teste", "reasoning_effort": "high", "service_tier": "fast"}
     assert saved["turn_access"] == "full"
+    assert saved["retention"] == {"mode": "after_days", "days": 30}
     assert saved["filter"]["rules"][0]["subject_contains"] == "Prazo"
     schedule = tmp_path / "configs/daemon/services/task-scheduler/schedules/onmyoji-email-suporte.toml"
     assert tomllib.loads(schedule.read_text(encoding="utf-8"))["time"]["every_seconds"] == 7200

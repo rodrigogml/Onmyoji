@@ -8,6 +8,7 @@ from ...agent_notification.monitor import EXECUTION_FIELDS, FULL_TURN, RESTRICTE
 from ...rpc import RpcError, call
 from .contracts import EmailError, require
 from .monitor_filter import validate_filter
+from .retention import KEEP, validate_retention
 from .scheduling import interval_seconds, schedule_id
 
 
@@ -41,7 +42,7 @@ def monitor_editor(config, name, document, revision):
             except RpcError:
                 pass  # A primeira ativação ainda pode aguardar a leitura do agendador.
         gateway = call(*address, "notification.status", {})
-        managed = "execution" in monitoring or monitoring.get("turn_access") == FULL_TURN
+        managed = "execution" in monitoring or monitoring.get("turn_access") == FULL_TURN or monitoring.get("retention", KEEP) != KEEP
         status["ingress_enabled"] = (gateway.get("email_monitor_enabled", gateway.get("enabled"))
                                      if managed else gateway.get("enabled")) is True
     except (OSError, ValueError, RpcError):
@@ -78,6 +79,15 @@ def monitoring_from_form(root, accounts, account, form):
     validate_filter(filters)
 
     previous = account.get("monitoring", {})
+    retention = previous.get("retention", KEEP)
+    if "retention_mode" in form:
+        retention = {"mode": form["retention_mode"]}
+        if retention["mode"] == "after_days":
+            days = form.get("retention_days", "")
+            require(isinstance(days, str) and re.fullmatch(r"[0-9]{1,5}", days) is not None,
+                    "invalid_retention", "Informe o prazo de retenção em dias.")
+            retention["days"] = int(days)
+        validate_retention(retention)
     turn_access = form.get("turn_access", previous.get("turn_access", RESTRICTED_TURN))
     require(turn_access in (RESTRICTED_TURN, FULL_TURN), "invalid_monitoring", "Selecione o acesso do turno da checagem.")
     execution = {field: form[field] for field in EXECUTION_FIELDS if form.get(field)}
@@ -125,4 +135,5 @@ def monitoring_from_form(root, accounts, account, form):
             require("service_tier" not in execution or execution["service_tier"] in speeds, "invalid_model",
                     "Selecione uma velocidade compatível com o modelo.")
     return {"enabled": enabled, "interval": interval, "instructions": instructions, "thread_policy": policy,
-            "filter": filters, "execution": execution, "response_channel": channel, "turn_access": turn_access}
+            "filter": filters, "execution": execution, "response_channel": channel, "turn_access": turn_access,
+            "retention": retention}

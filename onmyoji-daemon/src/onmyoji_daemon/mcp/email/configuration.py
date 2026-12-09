@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from ...agent_notification.monitor import EXECUTION_FIELDS, FULL_TURN, RESTRICTED_TURN, WEB_CHANNELS
 from .contracts import EmailError, identifier, require, smtp_mailbox_key, text
 from .monitor_filter import validate_filter
+from .retention import KEEP, validate_retention
 from .scheduling import interval_seconds
 from .signature import validate_signature
 
@@ -115,7 +116,9 @@ def validate_configuration(data: dict) -> None:
             validate_signature(account["signature"])
         monitoring = account.get("monitoring")
         if monitoring is not None:
-            require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at", "filter", "execution", "turn_access"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
+            require(isinstance(monitoring, dict) and set(monitoring) <= {"enabled", "interval", "instructions", "response_channel", "thread_policy", "activated_at", "filter", "execution", "turn_access", "retention"} and type(monitoring.get("enabled")) is bool, "invalid_config", "Checagem automática inválida.")
+            if "retention" in monitoring:
+                validate_retention(monitoring["retention"])
             require(monitoring.get("turn_access", RESTRICTED_TURN) in (RESTRICTED_TURN, FULL_TURN),
                     "invalid_config", "Acesso do turno da checagem inválido.")
             if "filter" in monitoring:
@@ -146,7 +149,7 @@ def _validate_monitor_channel(monitoring, instructions):
     kind = channel.get("type") if isinstance(channel, dict) else None
     if isinstance(kind, str) and kind in WEB_CHANNELS:
         fields = {"type", "value"} | ({"conversation"} if kind == "web_existing" else set())
-        require(("execution" in monitoring or monitoring.get("turn_access") == FULL_TURN)
+        require(("execution" in monitoring or monitoring.get("turn_access") == FULL_TURN or monitoring.get("retention", KEEP) != KEEP)
                 and channel.keys() == fields and isinstance(channel["value"], str)
                 and re.fullmatch(r"[a-f0-9]{64}", channel["value"]) is not None,
                 "invalid_config", "Destinatário Web da checagem inválido.")
@@ -225,6 +228,9 @@ def render_configuration(data: dict) -> str:
             if "execution" in monitoring:
                 lines.extend(("", f"[{prefix}.monitoring.execution]"))
                 lines.extend(f"{key} = {quote(value)}" for key, value in monitoring["execution"].items())
+            if "retention" in monitoring:
+                lines.extend(("", f"[{prefix}.monitoring.retention]"))
+                lines.extend(f"{key} = {quote(value)}" for key, value in monitoring["retention"].items())
             if "filter" in monitoring:
                 filters = monitoring["filter"]
                 lines.extend(("", f"[{prefix}.monitoring.filter]", f"default = {quote(filters['default'])}"))
