@@ -96,7 +96,7 @@ Todas as ferramentas documentais exigem `request_id`. Usam `input_path`, exceto 
 | `pdf.apply_redactions` | Aplica e verifica remoção definitiva nas mesmas regiões; também remove metadados, anexos incorporados e revisões anteriores. |
 | `pdf.sanitize` | Flags `remove_metadata`, `remove_attachments`, `remove_actions`, `remove_hidden_text` e `remove_links`. |
 | `pdf.optimize` | Regravação sem perdas por padrão; `lossy: true` exige `image_dpi` explícito e permite `quality` JPEG. |
-| `pdf.protect` | `action`: `encrypt` com `new_password_ref`, ou `decrypt` com senha conhecida em `password_ref`. |
+| `pdf.protect` | `action`: `encrypt` com `new_password_ref`, ou `decrypt` com senha conhecida em `password` ou `password_ref`. |
 | `pdf.repair` | Regrava um documento recuperável em `output_path` e confere a estrutura da cópia. |
 | `pdf.compare` | Compara `input_path` com `other_path`; exporta relatório em `output_path` e diferenças visuais em `output_directory`, se solicitados. |
 | `pdf.validate` | `validation`: `structure`, `signatures` ou `pdfa`; `action: check` ou `convert_pdfa`; certificados locais opcionais em `trust_roots`. |
@@ -222,7 +222,7 @@ A prévia ainda contém os dados originais. Após revisar as regiões, envie par
 
 ### Proteger e validar
 
-Cadastre a senha no cofre e envie para `pdf.protect`; a entrada é uma referência, sem senha literal:
+Para adicionar proteção a uma cópia, cadastre a nova senha no cofre e envie sua referência em `new_password_ref`:
 
 ```json
 {"input_path":"C:/MeuWorkspace/.onmyoji/pdf/input/documento.pdf","action":"encrypt","new_password_ref":{"credential_profile":"cofre","credential_entry_path":"Documentos/PDF","field":"password"},"permissions":["print"],"output_path":"C:/MeuWorkspace/.onmyoji/pdf/output/protegido.pdf","request_id":"proteger-001","confirm":true}
@@ -244,9 +244,9 @@ Para PDF/A-2b, prepare os recursos administrativos e envie para `pdf.validate`:
 
 `preview_redactions` produz uma prévia para revisão; `apply_redactions` remove texto, imagens e gráficos nas regiões selecionadas e regrava o PDF, descartando revisões antigas. A verificação inclui conteúdo extraível e aparência final. Use regiões precisas e revise a prévia; um resultado de OCR não prova sozinho a ausência de informação confidencial. Sanitização de metadados, anexos e ações ativas é uma operação complementar.
 
-Senhas são referências do vault (`credential_profile`, `credential_entry_path`, `field: password`), nunca senhas literais no schema. `protect` oferece AES-256 ou descriptografia com senha conhecida. Não há descoberta de senhas.
+Para abrir um PDF protegido, use `password` com a senha fornecida para aquela operação ou `password_ref` com `credential_profile`, `credential_entry_path` e, opcionalmente, `field: password`. O job passa a senha direta ao processo de execução em memória, sem gravá-la no vault ou nos arquivos do job. Se uma senha foi enviada em conversa, ela integra o histórico dessa conversa.
 
-Transformações de PDFs criptografados preservam a proteção na cópia e exigem referência de senha. Descriptografar é uma ação explícita de `protect`; mesclar documentos protegidos requer uma referência que abra todos eles.
+Para transformações que preservam a proteção na cópia, informe a senha de abertura em qualquer um dos dois campos. Use `protect` com `action: decrypt` para gerar explicitamente uma cópia sem proteção. Em uma mesclagem, a senha informada deve abrir todos os PDFs protegidos.
 
 Transformar um documento assinado exige `allow_signature_invalidation=true`, pois a cópia resultante não preserva a validade criptográfica original. A validação separa integridade, confiança da cadeia, validade temporal e revogação. Sem dados suficientes, o resultado é desconhecido; não se presume confiança. A validação de certificados não realiza consultas externas.
 
@@ -270,7 +270,7 @@ Jobs e temporários expiram após 24 horas por padrão; os resultados finais nã
 | `dependency_missing`, `dependency_unavailable` ou `backend_unavailable` | Execute o diagnóstico e prepare o componente exigido; confira também os executáveis nativos. |
 | `models_unavailable` ou `language_unavailable` | Prepare modelos/idiomas pelo roteiro OCR antes do processamento. |
 | `signed_document` | Para criar uma derivação, reconheça o impacto com `allow_signature_invalidation: true`; preserve a fonte assinada. |
-| `invalid_password` ou `password_required` | Confira a referência do cofre e a senha conhecida da fonte. |
+| `invalid_password` ou `password_required` | Confira a senha direta em `password` ou a referência do cofre em `password_ref`. |
 | `queue_full`, limites de páginas/pixels ou `timeout` | Reduza a seleção/DPI, aguarde a fila ou ajuste o limite administrativo conforme os recursos da máquina. |
 | `verification_failed` ou `pdfa_nonconformant` | A saída não comprovou os requisitos e não deve ser tratada como concluída; revise o documento e os recursos do motor. |
 

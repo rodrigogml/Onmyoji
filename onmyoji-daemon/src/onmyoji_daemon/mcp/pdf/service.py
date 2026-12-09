@@ -92,10 +92,10 @@ def _open(context, args: dict, *, value: str | None = None, modify: bool = False
         password = ""
         if doc.needs_pass:
             password = _password(context, args)
-            _require(bool(password), "password_required", "O PDF exige uma referência de senha no vault.")
+            _require(bool(password), "password_required", "Para abrir o PDF, informe a senha em password ou uma referência do vault em password_ref.")
             _require(bool(doc.authenticate(password)), "invalid_password", "A senha do PDF não foi aceita.")
         if doc.metadata.get("encryption"):
-            if not password and args.get("password_ref"):
+            if not password and (args.get("password") is not None or args.get("password_ref")):
                 password = _password(context, args)
                 _require(bool(doc.authenticate(password)), "invalid_password", "A senha do PDF não foi aceita.")
             context._pdf_encrypted = True
@@ -132,7 +132,7 @@ def _save(doc, args: dict, context, *, verifier=None, **options) -> dict:
     count = len(doc)
     if "encryption" not in options and getattr(context, "_pdf_encrypted", False):
         password = getattr(context, "_pdf_password", "")
-        _require(bool(password), "password_required", "Forneça password_ref para preservar a proteção na saída; use protect.decrypt para gerar uma cópia sem senha.")
+        _require(bool(password), "password_required", "Informe password ou password_ref para preservar a proteção na saída. Use protect.decrypt para gerar uma cópia sem senha.")
         options.update(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password, permissions=getattr(context, "_pdf_permissions", 4095))
     doc.save(target, garbage=4, clean=True, deflate=True, **options)
     with fitz.open(target) as check:
@@ -683,7 +683,7 @@ def _forms(doc, args: dict, context) -> dict:
         writer.root_object.pop(pdf.generic.NameObject("/AcroForm"), None)
     if getattr(context, "_pdf_encrypted", False):
         password = getattr(context, "_pdf_password", "")
-        _require(bool(password), "password_required", "Forneça password_ref para preservar a proteção do formulário.")
+        _require(bool(password), "password_required", "Informe password ou password_ref para preservar a proteção do formulário.")
         writer.encrypt(password, password, algorithm="AES-256")
     target = _output(context, args)
     writer.write(target)

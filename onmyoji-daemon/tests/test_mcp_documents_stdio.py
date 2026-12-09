@@ -46,10 +46,11 @@ def test_documents_stdio_handshake_schemas_and_isolated_pdf_job(tmp_path):
     from mcp.client.session import ClientSession
     from mcp.client.stdio import stdio_client
     instance, workspace = configured(tmp_path)
-    source = workspace / ".onmyoji/pdf/input/example.pdf"
+    source = workspace / "example.pdf"
+    password = "senha de teste"
     with fitz.open() as doc:
         doc.new_page().insert_text((40, 40), "Documento stdio")
-        doc.save(source)
+        doc.save(source, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)
 
     async def verify():
         async with stdio_client(parameters(instance)) as (read, write):
@@ -60,20 +61,35 @@ def test_documents_stdio_handshake_schemas_and_isolated_pdf_job(tmp_path):
                 assert "pdf.inspect" in tools and "ocr.recognize" in tools
                 assert tools["pdf.inspect"].input_schema["additionalProperties"] is False
                 assert "profile" not in tools["pdf.inspect"].input_schema["properties"]
+                assert {"password", "password_ref"} <= tools["pdf.extract_text"].input_schema["properties"].keys()
                 invalid = await session.call_tool("pdf.inspect", {"input_path": str(source), "request_id": "bad", "extra": True})
                 assert invalid.is_error
-                started = await session.call_tool("pdf.inspect", {"input_path": str(source), "request_id": "inspect-stdio"})
-                assert not started.is_error
-                identifier = decode(started)["job_id"]
-                for _ in range(200):
-                    response = await session.call_tool("pdf.get_job", {"job_id": identifier})
-                    state = decode(response)
-                    if state["status"] in {"succeeded", "failed", "cancelled", "interrupted"}:
-                        break
-                    await asyncio.sleep(0.05)
+
+                async def extract(request_id, **credentials):
+                    started = await session.call_tool("pdf.extract_text", {
+                        "input_path": str(source), "request_id": request_id, "mode": "native",
+                        "confirm": True, **credentials,
+                    })
+                    assert not started.is_error
+                    identifier = decode(started)["job_id"]
+                    for _ in range(200):
+                        response = await session.call_tool("pdf.get_job", {"job_id": identifier})
+                        state = decode(response)
+                        if state["status"] in {"succeeded", "failed", "cancelled", "interrupted"}:
+                            return state
+                        await asyncio.sleep(0.05)
+                    pytest.fail(f"Job documental não terminou: {identifier}")
+
+                missing = await extract("missing-password")
+                assert missing["error"]["code"] == "password_required"
+                assert "em password ou" in missing["error"]["message"]
+                rejected = await extract("wrong-password", password="senha incorreta")
+                assert rejected["error"]["code"] == "invalid_password"
+                state = await extract("direct-password", password=password)
                 assert state["status"] == "succeeded", state
+                identifier = state["job_id"]
                 result = await session.call_tool("pdf.get_job_result", {"job_id": identifier})
-                assert decode(result)["result"]["pages"] == 1
+                assert "Documento stdio" in decode(result)["result"]["text"]
                 # Um ID do namespace PDF não concede acesso pelo namespace OCR.
                 inaccessible = await session.call_tool("ocr.get_job", {"job_id": identifier})
                 assert inaccessible.is_error
@@ -96,4 +112,6 @@ def test_stdio_remains_available_when_optional_document_engines_are_absent(tmp_p
                 assert "packages" in decode(result)
                 workflow = await session.call_tool("workflows.read", {"id": "pdf-operations"})
                 assert not workflow.is_error
+                content = decode(workflow)["content"]
+                assert "`password`" in content and "`password_ref`" in content
     asyncio.run(verify())

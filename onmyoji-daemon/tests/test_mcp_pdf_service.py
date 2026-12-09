@@ -260,15 +260,18 @@ def test_protection_uses_resolved_password_and_can_be_decrypted(tmp_path, docume
         assert "Alpha" in doc[0].get_text()
 
 
-def test_transform_and_merge_preserve_input_encryption(tmp_path, document):
+@pytest.mark.parametrize("credentials,user_password", [
+    ({"password_ref": {"credential_profile": "vault", "credential_entry_path": "pdf"}}, "test"),
+    ({"password": "test"}, ""),
+])
+def test_transform_and_merge_preserve_input_encryption(tmp_path, document, credentials, user_password):
     encrypted = tmp_path / "encrypted.pdf"
     with fitz.open(document) as doc:
-        doc.save(encrypted, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="test", owner_pw="test")
-    ref = {"credential_profile": "vault", "credential_entry_path": "pdf"}
+        doc.save(encrypted, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=user_password, owner_pw="test")
     for operation, extra in (("transform_pages", {"action": "rotate", "angle": 90}), ("merge", {"input_paths": [str(encrypted), str(document)]})):
         ctx = context(tmp_path); ctx.resolve_password = lambda reference: "test"
         output = tmp_path / "output" / (operation + ".pdf")
-        execute(operation, {"input_path": str(encrypted), "password_ref": ref, "output_path": str(output), **extra}, ctx); ctx.publish()
+        execute(operation, {"input_path": str(encrypted), "output_path": str(output), **credentials, **extra}, ctx); ctx.publish()
         with fitz.open(output) as doc:
             assert doc.needs_pass
             assert doc.authenticate("test")

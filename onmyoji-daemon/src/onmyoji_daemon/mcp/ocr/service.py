@@ -223,13 +223,19 @@ def _open_pdf(path: Path, args: dict, context):
         document = pymupdf.open(path)
     except Exception as error:
         raise DocumentError("invalid_pdf", "O documento PDF não pôde ser aberto.") from error
+    password = ""
     if document.needs_pass:
-        password = args.get("password")
-        if password is None:
-            password = context.resolve_password(args.get("password_ref")) if args.get("password_ref") else ""
-        if not password or not document.authenticate(password):
+        try:
+            password = args.get("password")
+            if password is None and args.get("password_ref"):
+                password = context.resolve_password(args["password_ref"])
+            if not password:
+                raise DocumentError("password_required", "Para abrir o PDF, informe a senha em password ou uma referência do vault em password_ref.")
+            if not document.authenticate(password):
+                raise DocumentError("invalid_password", "A senha do PDF não foi aceita.")
+        except Exception:
             document.close()
-            raise DocumentError("password_required", "Informe uma referência de senha válida para o PDF.")
+            raise
     if document.page_count > int(context.defaults.get("max_pages", 2000)):
         document.close()
         raise DocumentError("resource_limit", "O documento excede o limite de páginas.")
