@@ -13,6 +13,7 @@ from . import SORT_FIELDS
 from .calendar import initial_at, instant, iso, latest_due, next_at, validate_rule
 from .contracts import validate_definition
 from ..agent_notification.contract import uuid7
+from ..mcp.email.scheduling import MANAGED_BY
 from ..rpc import RpcError
 from ..telegram_persistence import GatewayStore
 
@@ -53,7 +54,7 @@ class TaskRepository:
             self.db = sqlite3.connect(path, check_same_thread=False)
             self.db.row_factory = sqlite3.Row
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise RpcError("Banco do agendador é mais novo que este runtime.", "schema_newer")
             if version in {1, 2}:
                 backup = path.with_name(f"scheduler-before-files-v{version}.sqlite3")
@@ -67,11 +68,13 @@ class TaskRepository:
                     if name not in columns:
                         self.db.execute(f"ALTER TABLE definitions ADD COLUMN {name} {definition}")
                 self.db.execute("CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY,definition_id TEXT NOT NULL,revision INTEGER NOT NULL,snapshot TEXT NOT NULL,scheduled_at TEXT NOT NULL,window_start TEXT NOT NULL,coalesced_until TEXT NOT NULL,event_id TEXT,state TEXT NOT NULL,started_at TEXT,completed_at TEXT,result TEXT,reason TEXT,resolution TEXT,UNIQUE(definition_id,revision,scheduled_at))")
+                if "trigger_source" not in {row[1] for row in self.db.execute("PRAGMA table_info(occurrences)")}:
+                    self.db.execute("ALTER TABLE occurrences ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'scheduled'")
                 self.db.execute("CREATE INDEX IF NOT EXISTS occurrence_dispatch ON occurrences(state,scheduled_at)")
                 self.db.execute("DROP INDEX IF EXISTS occurrence_one_active")
                 self.db.execute("CREATE UNIQUE INDEX occurrence_one_active ON occurrences(definition_id) WHERE state IN ('reserved','running','uncertain')")
                 self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS occurrence_one_pending ON occurrences(definition_id) WHERE state='pending'")
-                self.db.execute("PRAGMA user_version=3")
+                self.db.execute("PRAGMA user_version=4")
                 self.db.execute("UPDATE occurrences SET state='uncertain',reason='service_restarted' WHERE state='running'")
         except Exception:
             self.lease.close()
@@ -168,13 +171,49 @@ class TaskRepository:
                 if latest is None or latest < instant(row["next_run_at"]):
                     continue
                 at = iso(latest)
-                pending = self.db.execute("SELECT id FROM occurrences WHERE definition_id=? AND state='pending'", (row["id"],)).fetchone()
+                pending = self.db.execute("SELECT id,scheduled_at,window_start,trigger_source FROM occurrences WHERE definition_id=? AND state='pending'", (row["id"],)).fetchone()
                 if pending:
-                    self.db.execute("UPDATE occurrences SET scheduled_at=?,coalesced_until=? WHERE id=?", (at, at, pending[0]))
+                    target = max(at, pending["scheduled_at"]) if pending["trigger_source"] == "manual" else at
+                    start = min(row["next_run_at"], pending["window_start"])
+                    self.db.execute("UPDATE occurrences SET scheduled_at=?,window_start=?,coalesced_until=? WHERE id=?",
+                                    (target, start, target, pending["id"]))
                 else:
                     event_id = uuid7() if value["action"]["type"] == "event" else None
-                    self.db.execute("INSERT INTO occurrences(id,definition_id,revision,snapshot,scheduled_at,window_start,coalesced_until,event_id,state) VALUES (?,?,?,?,?,?,?,?,'pending')", (uuid7(), row["id"], row["revision"], json.dumps(value, ensure_ascii=False), at, row["next_run_at"], at, event_id))
+                    self.db.execute("""INSERT INTO occurrences(id,definition_id,revision,snapshot,scheduled_at,window_start,coalesced_until,event_id,state)
+                        VALUES (?,?,?,?,?,?,?,?,'pending') ON CONFLICT(definition_id,revision,scheduled_at) DO NOTHING""",
+                        (uuid7(), row["id"], row["revision"], json.dumps(value, ensure_ascii=False), at, row["next_run_at"], at, event_id))
                 self.db.execute("UPDATE definitions SET next_run_at=? WHERE id=?", (iso(next_at(rule, now)), row["id"]))
+
+    def request_email_check(self, identifier=None):
+        """Solicita uma checagem pelo executor supervisionado e mantém a âncora do intervalo."""
+        with self.lock, self.db:
+            at = iso(self.clock())
+            if identifier is not None:
+                rows = [self._row(identifier)]
+            else:
+                rows = self.db.execute("SELECT * FROM definitions WHERE source_present=1 AND enabled=1 AND diagnosis IS NULL ORDER BY id").fetchall()
+            counts = {"queued": 0, "existing": 0, "blocked": 0}
+            for row in rows:
+                value = json.loads(row["document"])
+                eligible = (row["enabled"] and not row["diagnosis"] and value.get("managed_by") == MANAGED_BY
+                            and value.get("action", {}).get("type") == "email_check")
+                if not eligible:
+                    if identifier is not None:
+                        raise RpcError("A checagem de e-mail deste agendamento não está ativa.", "email_check_inactive")
+                    continue
+                current = {item[0] for item in self.db.execute("""SELECT state FROM occurrences WHERE definition_id=?
+                    AND (state IN ('pending','reserved','running','uncertain') OR (revision=? AND scheduled_at=?))""",
+                    (row["id"], row["revision"], at))}
+                if "uncertain" in current:
+                    counts["blocked"] += 1
+                elif current:
+                    counts["existing"] += 1
+                else:
+                    self.db.execute("""INSERT INTO occurrences(id,definition_id,revision,snapshot,scheduled_at,window_start,
+                        coalesced_until,state,trigger_source) VALUES (?,?,?,?,?,?,?,'pending','manual')""",
+                        (uuid7(), row["id"], row["revision"], row["document"], at, at, at))
+                    counts["queued"] += 1
+            return counts
 
     def claim(self):
         with self.lock, self.db:

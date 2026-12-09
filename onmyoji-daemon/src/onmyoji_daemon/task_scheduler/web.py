@@ -108,6 +108,7 @@ def _run(row):
     elif action == "script" and type(result.get("returncode")) is int:
         summary = {"exit_code": result["returncode"]}
     return {"scheduled_at": row.get("scheduled_at"), "started_at": start,
+            "manual": row.get("trigger_source") == "manual",
             "duration": duration, "status": _code(row.get("state")), "reason": _code(row.get("reason")),
             "summary": summary}
 

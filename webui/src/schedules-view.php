@@ -38,9 +38,21 @@ $frequency = static function (array $rule): string {
 $cell = static function (string $label, ?string $value, ?callable $format = null) use ($escape): void { ?>
     <td role="cell"><span class="schedule-cell-label" aria-hidden="true"><?= $escape($label) ?></span><span><?= $format ? $format($value) : $escape($value) ?></span></td>
 <?php };
+$checkNow = static function (array $item) use ($schedules, $scheduleUrl, $page, $detail, $csrf, $escape): void {
+    $ready = $schedules['service'] === 'running' && in_array($item['status'], ['enabled', 'reserved', 'running'], true); ?>
+    <form class="schedule-check-now" method="post" action="<?= $escape($scheduleUrl($page, $detail['id'] ?? null)) ?>"
+          data-portal-form data-portal-pending="Solicitando checagem…">
+        <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+        <input type="hidden" name="revision" value="scheduler">
+        <input type="hidden" name="action" value="scheduler:check_email_now">
+        <input type="hidden" name="schedule_id" value="<?= $escape($item['id']) ?>">
+        <button class="primary-button secondary-button" type="submit"
+                aria-label="<?= $escape('Checar Agora · ' . $item['description']) ?>"<?= $ready ? '' : ' disabled' ?>>Checar Agora</button>
+    </form>
+<?php };
 
 $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () use (
-    $schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $renderDataTable, $escape, $icon, $cell
+    $schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $renderDataTable, $escape, $icon, $cell, $checkNow
 ): void { ?>
     <div class="schedule-toolbar">
         <?php if (isset($schedules['error'])) : ?>
@@ -60,7 +72,7 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
         <p class="cloudflare-help"><?= $schedules['total'] === 0 ? 'Nenhum agendamento cadastrado.' : 'Nenhum agendamento nesta página.' ?></p>
     <?php else : ?>
         <?php $renderDataTable(['Agendamento', 'Origem', 'Frequência', 'Estado', 'Próxima execução', 'Último resultado'],
-            static function () use ($schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $escape, $icon, $cell): void {
+            static function () use ($schedules, $page, $scheduleUrl, $detail, $state, $date, $frequency, $escape, $icon, $cell, $checkNow): void {
                 foreach ($schedules['items'] as $item) {
                     [$origin, $symbol] = match ($item['origin']) {
                         'email' => ['MCP E-mail', 'mail'], 'script' => ['Script', 'code'], 'event' => ['Evento do agente', 'activity'],
@@ -75,7 +87,10 @@ $renderContentPanel('schedules', 'schedule', 'Agendamentos', static function () 
                         default => 'Sem execuções registradas',
                     }; ?>
                     <tr role="row">
-                        <th scope="row" role="rowheader"><a href="<?= $escape($scheduleUrl($page, $item['id'])) ?>"<?= ($detail['id'] ?? null) === $item['id'] ? ' aria-current="true"' : '' ?>><?= $escape($item['description']) ?></a></th>
+                        <th scope="row" role="rowheader">
+                            <a href="<?= $escape($scheduleUrl($page, $item['id'])) ?>"<?= ($detail['id'] ?? null) === $item['id'] ? ' aria-current="true"' : '' ?>><?= $escape($item['description']) ?></a>
+                            <?php if ($item['origin'] === 'email') { $checkNow($item); } ?>
+                        </th>
                         <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Origem</span><span class="schedule-origin"><?php if ($symbol !== null) : ?><?= $icon($symbol) ?><?php endif; ?><?= $escape($origin) ?></span></td>
                         <?php if (($item['time']['type'] ?? null) === 'once') : ?>
                             <?php $cell('Frequência', $item['time']['at'], static fn ($instant) => 'Uma vez · ' . $date($instant)); ?>
@@ -136,6 +151,7 @@ if ($detail !== null) {
                             <?php $cell('Início', $run['started_at'], $date); ?>
                             <?php $cell('Duração', $run['duration'] === null ? '—' : str_replace('.', ',', (string) $run['duration']) . ' s'); ?>
                             <td role="cell"><span class="schedule-cell-label" aria-hidden="true">Resultado</span><div><?= $escape($state($run['status'])) ?>
+                                <?php if ($run['manual']) : ?><small class="catalog-row-detail">Checagem manual</small><?php endif; ?>
                                 <?php if ($reason) : ?><code class="catalog-row-detail"><?= $escape($reason) ?></code><?php endif; ?>
                                 <?php if ($runCounts !== '') : ?><small class="catalog-row-detail">Na checagem · <?= $escape($runCounts) ?></small><?php endif; ?>
                                 <?php if ($accountTotals !== '') : ?><small class="catalog-row-detail">Totais da conta · <?= $escape($accountTotals) ?></small><?php endif; ?>

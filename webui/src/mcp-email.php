@@ -151,6 +151,9 @@ function mcpEmailPrepareSignatureImage(string $root, string $method, bool $secur
 /** Encaminha somente os campos do cadastro. O formulário recebe referências KeePass. */
 function submitMcpEmail(string $root, array $instance, string $action, array $form): array
 {
+    if ($action === 'check_now') {
+        return ['text' => submitEmailCheckNow($root), 'kind' => 'success'];
+    }
     $fields = match ($action) {
         'create', 'edit' => ['address', 'display_name', 'description', 'allowed_senders', 'readable_roots', 'writable_roots',
             'sent_copy', 'smtp_copy_cc', 'smtp_copy_bcc', 'smtp_copy_to', 'inbox', 'sent', 'drafts', 'trash', 'archive'],

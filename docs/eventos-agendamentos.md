@@ -59,6 +59,8 @@ Serviço `task-scheduler` supervisionado pelo daemon, namespace `task.`, com SQL
 
 A fonte de verdade é um TOML versionado por agendamento em `configs/daemon/services/task-scheduler/schedules/<id>.toml`. O serviço verifica mtimes a cada cinco segundos; arquivo inválido pausa aquela definição e expõe diagnóstico. Alterações não mudam o snapshot de uma execução em curso e exclusão impede o próximo início.
 
+**Checar Agora** solicita ao agendador uma ocorrência manual de e-mail pelo RPC autenticado `task.check-now`. O painel de e-mail solicita todas as checagens ativas e a lista de agendamentos permite selecionar uma. A execução segue os mesmos limites e aparece no histórico. Uma checagem que já esteja na fila ou em andamento atende ao pedido sem duplicação. A solicitação preserva o calendário regular da conta.
+
 Regras fechadas: `once` recebe instante ISO8601 com offset; `cron` recebe expressão de cinco campos e timezone IANA obrigatório; `interval` recebe `anchor_at` ISO8601 com offset e `every_seconds` inteiro entre 60 e 31.536.000. Intervalos são calculados sempre a partir da âncora, sem derivar a próxima ocorrência do horário em que a execução anterior terminou. O runtime usa `croniter>=7,<8`. Cron aceita números, listas, intervalos e passos, sem macros. Horário civil inexistente por DST é pulado e horário duplicado executa somente na primeira ocorrência.
 
 Disparos vencidos consolidam uma ocorrência na data mais recente. Cada definição admite no máximo uma ação ativa e uma pendência consolidada; não há retry. O limite global padrão continua em quatro ações. Desabilitar, invalidar ou excluir um TOML descarta o que ainda não cruzou a fronteira externa, sem interromper a ação em curso.

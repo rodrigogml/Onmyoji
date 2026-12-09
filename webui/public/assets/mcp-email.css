@@ -12,6 +12,7 @@
 }
 
 [data-email-retention-days][hidden] { display: none; }
+.mcp-email-monitor-active > span:first-child { color: var(--mint); }
 
 .mcp-email-field-group,
 .mcp-email-advanced {

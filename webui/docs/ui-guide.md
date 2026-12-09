@@ -222,6 +222,8 @@ Use **Editar** para mudar a identidade, os servidores e portas ou as opções av
 
 Na linha de uma conta com recebimento, clique no relógio **Checagem automática**. Informe a frequência em **Verificar a cada**, em minutos ou horas, e configure as instruções, modelo, esforço, velocidade, política de thread, destino e exceções do filtro de entrada. **Novo chat de notificação** encaminha o resultado para um chat de evento de e-mail. O diálogo sinaliza quando o agendador ou o ingresso de eventos está indisponível e exibe o próximo horário quando o agendador o informa.
 
+O relógio fica verde enquanto a checagem da conta está ativa. **Checar Agora**, ao lado de **Adicionar conta**, solicita uma checagem imediata para cada conta com checagem ativa. Em **Eventos e agendamentos**, o mesmo botão na linha de e-mail solicita somente aquela checagem e a registra no histórico.
+
 Em **Acesso do turno**, escolha **Somente leitura** para analisar e-mails e anexos locais sem MCPs, ou **Turno completo com ferramentas e MCPs da instância** para usar os recursos e as permissões configurados no Codex. O ajuste vale para os e-mails dessa conta que passam pelo filtro de entrada.
 
 Em **Armazenamento e retenção**, escolha se os novos e-mails dessa conta ficam no servidor, são removidos após o primeiro turno confirmado ou são removidos após um prazo em dias. Nos modos de remoção o Akuma preserva o `.eml` completo no workspace. A exclusão depende da cópia verificada e do resultado confirmado do Gateway.

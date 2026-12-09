@@ -314,6 +314,12 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $submittedKind = $emailResult['kind'];
         } elseif ($schedulerTab && str_starts_with($action, 'scheduler:')) {
             $success = submitSchedulerControl($root, substr($action, strlen('scheduler:')));
+        } elseif ($section === 'agendamentos' && !$schedulerTab && $action === 'scheduler:check_email_now') {
+            $checkId = $_POST['schedule_id'] ?? null;
+            if (!is_string($checkId)) {
+                throw new RuntimeException('Agendamento inválido.', 400);
+            }
+            $success = submitEmailCheckNow($root, $checkId);
         } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
             $operation = substr($action, strlen('hosts:'));
             $success = submitPublicHosts($root, readInstance($root), $operation, $_POST);
@@ -418,6 +424,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict ? ['portal-view'] : [];
         }
         if ($schedulerTab && str_starts_with($action, 'scheduler:')) {
+            $portalResponse['fragments'] = ['portal-view'];
+        }
+        if ($section === 'agendamentos' && $action === 'scheduler:check_email_now' && $portalResponse['ok']) {
             $portalResponse['fragments'] = ['portal-view'];
         }
         if ($section === 'apps' && $action === 'apps:set-external'

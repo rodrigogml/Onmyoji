@@ -91,7 +91,7 @@ $button = static function (string $iconName, string $label, string $name, array 
     $title = $label . ' · ' . $name;
     $dialog = $options['dialog'] ?? null;
     ?>
-    <button class="primary-button catalog-icon-button <?= $iconName === 'delete' ? 'danger-button' : 'secondary-button' ?>"
+    <button class="primary-button catalog-icon-button <?= $iconName === 'delete' ? 'danger-button' : 'secondary-button' ?><?= empty($options['active_monitor']) ? '' : ' mcp-email-monitor-active' ?>"
             type="<?= $dialog === null ? 'submit' : 'button' ?>" aria-label="<?= $escape($title) ?>" title="<?= $escape($title) ?>"
             <?php if (isset($options['monitor'])) : ?>data-email-monitor-account="<?= $escape($options['monitor']) ?>"<?php endif; ?>
             <?php if ($dialog !== null) : ?>data-portal-show-dialog="<?= $escape($dialog) ?>" aria-haspopup="dialog"<?php else : ?>data-portal-busy-button<?php endif; ?>>
@@ -190,10 +190,12 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
             $account = $row['account'];
             $name = $account['name'];
             $active = $account['enabled'];
+            $monitoring = $active && $account['monitoring'];
             $toggleLabel = $active ? 'Inativar conta' : 'Ativar conta';
             $button('edit', 'Editar', $name, ['dialog' => 'mcp-email-edit-' . $name]); ?>
             <?php if (isset($account['incoming'])) : ?>
-                <?php $button('clock', 'Checagem automática', $name, ['dialog' => 'mcp-email-monitor', 'monitor' => $name]); ?>
+                <?php $button('clock', $monitoring ? 'Checagem automática ativa' : 'Checagem automática', $name,
+                    ['dialog' => 'mcp-email-monitor', 'monitor' => $name, 'active_monitor' => $monitoring]); ?>
             <?php endif; ?>
             <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form>
                 <?php $fields('test', $name); $button('test', 'Testar conexão', $name); ?>
@@ -225,6 +227,12 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
     endif;
     ?>
     <footer class="form-footer catalog-footer">
+        <?php if (array_filter($accounts, static fn (array $account): bool => $account['enabled'] && $account['monitoring'] && isset($account['incoming']))) : ?>
+            <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form data-portal-pending="Solicitando checagem…">
+                <?php $fields('check_now', ''); ?>
+                <button class="primary-button secondary-button" id="mcp-email-check-now" type="submit">Checar Agora</button>
+            </form>
+        <?php endif; ?>
         <?php if ($vaults === []) : ?>
             <a class="primary-button secondary-button" href="?menu=settings&amp;section=keepass">Configurar cofre KeePass</a>
         <?php else : ?>

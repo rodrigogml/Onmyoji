@@ -253,7 +253,10 @@ import { initializeDaemon } from './daemon-controls.js';
                     if (guide) closeUpdateDialogForReplacement(guide);
                 }
                 replacePart(current, replacement, form);
-                if (name === 'portal-view') keepass.observe(replacement);
+                if (name === 'portal-view') {
+                    keepass.observe(replacement);
+                    localizeScheduleTimes(replacement);
+                }
             }
         }
         syncSystemUpdateLabel();

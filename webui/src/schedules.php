@@ -33,9 +33,44 @@ function schedulerRpc(string $root, string $method, float $timeout = 0.6, array 
     }
     $reply = webDaemonRpc($path, $method, $params, $timeout);
     if (!$reply['ok'] || !is_array($reply['result'] ?? null)) {
+        if ($method === 'task.check-now') {
+            $message = match ($reply['error_code'] ?? null) {
+                'service_unavailable' => 'O agendador está parado. Inicie-o na aba Agendador para checar agora.',
+                'not_found', 'email_check_inactive' => 'A checagem automática deste agendamento já não está ativa.',
+                default => 'O agendador não confirmou a solicitação de checagem. Consulte o histórico antes de repetir.',
+            };
+            throw new RuntimeException($message);
+        }
         throw new RuntimeException('O daemon não confirmou a operação do agendador.');
     }
     return $reply['result'];
+}
+
+/** Solicita uma checagem de e-mail pelo mesmo agendador a partir das duas telas. */
+function submitEmailCheckNow(string $root, ?string $id = null): string
+{
+    if ($id !== null && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/', $id) !== 1) {
+        throw new RuntimeException('Agendamento inválido.', 400);
+    }
+    $result = schedulerRpc($root, 'task.check-now', timeout: 6, params: $id === null ? [] : ['id' => $id]);
+    $queued = (int) ($result['queued'] ?? 0);
+    $existing = (int) ($result['existing'] ?? 0);
+    $blocked = (int) ($result['blocked'] ?? 0);
+    if ($queued + $existing === 0) {
+        throw new RuntimeException($blocked > 0 ? 'Há uma execução incerta. Consulte o histórico da checagem.'
+            : 'Nenhuma checagem automática de e-mail está ativa.');
+    }
+    $messages = [];
+    if ($queued > 0) {
+        $messages[] = $queued === 1 ? 'Checagem solicitada ao agendador.' : "$queued checagens solicitadas ao agendador.";
+    }
+    if ($existing > 0) {
+        $messages[] = $existing === 1 ? 'Uma checagem já está na fila ou em andamento.' : "$existing checagens já estão na fila ou em andamento.";
+    }
+    if ($blocked > 0) {
+        $messages[] = 'Algumas checagens aguardam a resolução de uma execução incerta. Consulte o histórico.';
+    }
+    return implode(' ', $messages);
 }
 
 function readSchedulerService(string $root): array

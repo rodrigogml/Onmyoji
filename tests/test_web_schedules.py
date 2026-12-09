@@ -134,8 +134,11 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
             return repository.list(**params)
         if method == "task.get":
             return repository.get(params["id"])
+        if method == "task.check-now":
+            assert params == {"id": CHECK}
+            return repository.request_email_check(params["id"])
         assert method == "task.history"
-        return repository.history(**params)
+        return repository.history(params.get("id"), params.get("offset", 0), params.get("limit", 20))
 
     runtime = daemon_runtime_path(root)
     runtime.mkdir(parents=True)
@@ -180,6 +183,9 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 if (!await evaluate(`Array.from(document.querySelectorAll('#schedule-history time')).every(time => time.textContent.includes('09:15:00'))`)) throw Error('O histórico também deve usar a hora local.');
                 if (!await evaluate(`document.querySelector('#schedule-history').textContent.includes('Sem notificação')`)) throw Error('O resultado do evento deve aparecer separado.');
                 if (!await evaluate(cardsFit('#schedule-history'))) throw Error('O histórico e os eventos devem usar cartões sem rolagem lateral.');
+                await evaluate(`document.querySelector('#schedules .schedule-check-now button:enabled').click()`);
+                await waitFor(`document.querySelector('#schedule-history')?.textContent.includes('Checagem manual')`, 'A checagem solicitada deve aparecer no histórico.');
+                if (!await evaluate(`document.querySelector('#schedules time')?.textContent.includes('09:30:00')`)) throw Error('O horário regular deve seguir no fuso do navegador.');
                 await evaluate('history.back()');
                 await waitFor(`!location.search.includes('schedule=') && !document.querySelector('#schedule-history')`, 'Voltar deve restaurar a lista.');
                 await evaluate(`document.querySelector('.scheduler-tabs a[href*="schedules_tab"]').click()`);
@@ -202,7 +208,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 }
                 if (!await evaluate(`getComputedStyle(document.querySelector('#schedules tbody tr')).display === 'table-row'`)) throw Error('A tabela deve permanecer em telas largas.');
             """)
-            assert "task.history" in calls and "notification.monitor-status" in calls
+            assert "task.history" in calls and "notification.monitor-status" in calls and "task.check-now" in calls
             assert "stop" in calls and "start" in calls and enabled and email_ingress
             for action in ("restart", "disable", "enable", "disable_email_events"):
                 status, _, response = open_panel(browser, url, service, {"csrf": csrf, "revision": "scheduler", "action": "scheduler:" + action}, headers={"Accept": "application/json"})

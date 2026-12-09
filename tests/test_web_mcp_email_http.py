@@ -168,11 +168,16 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
         "incoming": {"protocol": "imap", "host": "mail.example.test", "port": 993, "security": "tls", "username": "conta@example.test",
                      "auth": {"mode": "password", "credential_profile": "vault", "credential_entry_path": "Email/Suporte"}}}
     config.save_email(document)
+    (tmp_path / "configs/mcp/credentials.toml").write_text('[profiles.vault]\nvault = "interno"\n', encoding="utf-8")
     runtime = daemon_runtime_path(tmp_path)
     runtime.mkdir(parents=True, exist_ok=True)
     stop, token = threading.Event(), secrets.token_urlsafe(32)
+    requested_checks = []
 
     def rpc(method, params):
+        if method == "task.check-now":
+            requested_checks.append(params)
+            return {"queued": 1, "existing": 0, "blocked": 0}
         if method == "status":
             return {"state": "stopped"}
         if method == "notification.status":
@@ -217,6 +222,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
                 await command('Page.navigate', {url: base + '/?section=mcp-email'});
                 await waitFor(`document.readyState === 'complete' && ${select('[data-email-monitor-account="suporte"]')}`, 'A ação da conta deve aparecer.');
+                if (await evaluate(`Boolean(${select('#mcp-email-check-now')})`)) throw Error('A ação depende de uma checagem ativa.');
                 await openMonitor();
                 const access = select(`${form} [name="turn_access"]`);
                 if (!await evaluate(`${access}.value === 'restricted'`)) throw Error('A checagem deve começar em somente leitura.');
@@ -273,6 +279,17 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await change('[data-email-monitor-rule-field="subject_contains"]', 'Prazo');
                 await click('button[form="mcp-email-monitor-form"]');
                 await waitFor(`${select('#mcp-email-account-suporte')}?.textContent.includes('Checagem a cada 2 h')`, 'O catálogo deve mostrar a frequência salva.');
+                const clock = select('[data-email-monitor-account="suporte"]');
+                const check = select('#mcp-email-check-now');
+                if (!await evaluate(`(() => {
+                    const button = ${check};
+                    const add = ${select('#mcp-email-add-button')};
+                    const accountSwitch = ${select('#mcp-email-active-suporte .activation-switch-icon')};
+                    return button?.classList.contains('secondary-button') && (button.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+                        getComputedStyle(${clock}.querySelector('svg')).color === getComputedStyle(accountSwitch).color;
+                })()`)) throw Error('A checagem ativa precisa do relógio verde e do botão secundário antes de Adicionar conta.');
+                await click('#mcp-email-check-now');
+                await waitFor(`document.body.textContent.includes('Checagem solicitada ao agendador.')`, 'O botão deve solicitar a checagem.');
                 await openMonitor();
                 await waitFor(`${select(`${form} [name="retention_mode"]`)}?.value === 'after_days' &&
                     ${select(`${form} [name="retention_days"]`)}?.value === '30'`, 'A política e o prazo devem reabrir preenchidos.');
@@ -295,6 +312,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
         server.socket.close()
         worker.join(timeout=3)
     saved = config.email()["accounts"]["suporte"]["monitoring"]
+    assert requested_checks == [{}]
     assert saved["execution"] == {"model": "teste", "reasoning_effort": "high", "service_tier": "fast"}
     assert saved["turn_access"] == "full"
     assert saved["retention"] == {"mode": "after_days", "days": 30}

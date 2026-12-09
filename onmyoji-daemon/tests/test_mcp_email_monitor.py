@@ -339,7 +339,7 @@ def test_retention_requires_verified_archive_and_terminal_receipt(tmp_path, monk
         worker.run("default")
         assert 2 in client.messages
         receipt.update(execution="completed", delivery="failed")
-        now[0] += 86400
+        now[0] += 86401
         worker.run("default")
         assert 2 in client.messages
 

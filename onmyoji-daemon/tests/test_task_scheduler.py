@@ -7,6 +7,7 @@ import pytest
 
 from onmyoji_daemon.agent_notification.http import NotificationHttpServer
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
+from onmyoji_daemon.mcp.email.scheduling import reconcile_email_schedules
 from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.task_scheduler.actions import MAX_OUTPUT_BYTES, email_check_action, event_action, script_action
 from onmyoji_daemon.task_scheduler.calendar import instant, iso, latest_due, next_at, validate_rule
@@ -163,6 +164,86 @@ account = "default"
 
     assert store.get("manual-email")["status"] == "invalid"
     assert store.get("managed-event")["status"] == "invalid"
+
+
+def test_manual_email_check_reuses_reservations_and_preserves_regular_schedule(repository):
+    store, now, schedules = repository
+    definition = '''schema_version = 1
+enabled = true
+description = "Checagem automática"
+created_at = "2026-11-10T00:00:00Z"
+managed_by = "onmyoji.email-monitor"
+[time]
+type = "interval"
+anchor_at = "2026-11-10T00:15:00Z"
+every_seconds = 900
+[action]
+type = "email_check"
+account = "default"
+'''
+    (schedules / "onmyoji-email-default.toml").write_text(definition, encoding="utf-8")
+    second = definition.replace('account = "default"', 'account = "other"')
+    (schedules / "onmyoji-email-other.toml").write_text(second, encoding="utf-8")
+    disabled = definition.replace('enabled = true', 'enabled = false').replace('account = "default"', 'account = "off"')
+    (schedules / "onmyoji-email-off.toml").write_text(disabled, encoding="utf-8")
+    (schedules / "event.toml").write_text(event_toml(), encoding="utf-8")
+    store.reconcile()
+    with pytest.raises(RpcError, match="não está ativa"):
+        store.request_email_check("event")
+    with pytest.raises(RpcError, match="não está ativa"):
+        store.request_email_check("onmyoji-email-off")
+    first = "onmyoji-email-default"
+    next_regular = store.get(first)["next_run_at"]
+    now[0] += timedelta(minutes=6)
+    assert store.request_email_check(first) == {"queued": 1, "existing": 0, "blocked": 0}
+    assert store.get(first)["next_run_at"] == next_regular
+    assert store.request_email_check() == {"queued": 1, "existing": 1, "blocked": 0}
+    assert store.history("onmyoji-email-off")["total"] == store.history("event")["total"] == 0
+
+    now[0] += timedelta(minutes=10)
+    store.materialize()
+    runs = store.history(first)["items"]
+    assert len(runs) == 1 and runs[0]["trigger_source"] == "manual"
+    assert runs[0]["window_start"] == "2026-11-10T00:06:00.000Z"
+    assert store.get(first)["next_run_at"] == "2026-11-10T00:30:00.000Z"
+    occurrence = store.claim()
+    assert occurrence["definition_id"] == first or occurrence["definition_id"] == "onmyoji-email-other"
+    assert store.begin(occurrence["id"])
+    assert store.request_email_check(occurrence["definition_id"])["existing"] == 1
+    store.finish(occurrence["id"], "uncertain")
+    assert store.request_email_check(occurrence["definition_id"])["blocked"] == 1
+
+
+def test_manual_check_rpc_dispatches_through_the_supervised_worker(tmp_path, monkeypatch):
+    root, workspace = tmp_path / "instance", tmp_path / "workspace"
+    workspace.mkdir()
+    now = instant("2026-12-09T12:00:00Z")
+    reconcile_email_schedules(root, {}, {"accounts": {"test": {"monitoring": {
+        "enabled": True, "interval": "15M", "activated_at": "2026-12-09T12:05:00Z",
+    }}}})
+    data = root / "configs" / "daemon" / "services" / "task-scheduler"
+    scheduler = TaskScheduler(root, data, workspace=workspace, clock=lambda: now)
+    started, release = threading.Event(), threading.Event()
+    executions = []
+
+    def check_mail(_root, occurrence, _stop, *, before_dispatch):
+        assert before_dispatch()
+        executions.append(occurrence["trigger_source"])
+        started.set()
+        assert release.wait(3)
+        return "completed", {}, None
+
+    monkeypatch.setattr("onmyoji_daemon.task_scheduler.service.email_check_action", check_mail)
+    scheduler.start()
+    try:
+        assert scheduler.handle("task.check-now", {})["queued"] == 1
+        assert started.wait(3)
+        assert scheduler.handle("task.check-now", {"id": "onmyoji-email-test"})["existing"] == 1
+        assert executions == ["manual"]
+        assert scheduler.handle("task.get", {"id": "onmyoji-email-test"})["next_run_at"] == "2026-12-09T12:05:00.000Z"
+    finally:
+        release.set()
+        scheduler.close()
 
 
 def test_sort_keeps_missing_values_last_and_id_as_stable_tiebreak(repository):

@@ -104,6 +104,7 @@
 }
 
 .schedule-toolbar p { margin: 0; }
+.schedule-check-now { margin-block-start: 0.45rem; }
 .schedule-table-frame { overflow-x: auto; }
 .schedule-table-frame table { inline-size: 100%; min-inline-size: 40rem; }
 .schedule-table-frame th:first-child { min-inline-size: 10rem; }

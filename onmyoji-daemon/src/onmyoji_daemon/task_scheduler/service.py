@@ -61,6 +61,14 @@ class TaskScheduler:
             return repository.list(**params)
         elif action == "history":
             return repository.history(params.get("id"), params.get("offset", 0), params.get("limit", 20))
+        elif action == "check-now":
+            if params.keys() - {"id"} or ("id" in params and not isinstance(params["id"], str)):
+                raise RpcError("Informe um identificador de agendamento válido.", "invalid_argument")
+            if self.stop_event.is_set() or self.thread is None:
+                raise RpcError("O agendador não está em execução.", "service_unavailable")
+            with repository.lock:
+                repository.reconcile()
+                result = repository.request_email_check(params.get("id"))
         elif action == "resolve":
             result = repository.resolve(params.get("id"), params.get("reason"), params.get("confirm"))
         elif action == "preview":
