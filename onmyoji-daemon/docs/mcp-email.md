@@ -10,6 +10,8 @@ O menu de gestão permite mudar identidade, conexões, pastas, raízes de arquiv
 
 ## Checagem automática de novas mensagens
 
+No painel, abra **Configurações › MCP: Ferramentas › E-mail** e clique no relógio **Checagem automática** na linha da conta. **Verificar a cada** aceita minutos ou horas. O formulário também reúne o filtro de entrada, instruções, modelo, esforço de raciocínio, velocidade, política de thread e destino. Ative a conta para habilitar a checagem. O painel e o configurador de terminal atualizam a mesma configuração e o mesmo agendamento reservado.
+
 Em `MCP > E-mail > Gerenciar conta`, a opção **Checagem automática de novas mensagens** configura, por conta, o intervalo, as instruções confiáveis, o canal de resposta e a política de thread. O intervalo é um inteiro seguido de `M` ou `H`, de `1M` até um ano. A opção **Diagnóstico ou rebaseline da checagem** mostra o estado persistido ou, após confirmação, registra a caixa atual como a nova linha de base.
 
 Habilitar a checagem grava a seção `monitoring` em `configs/mcp/email.toml` e publica o agendamento reservado `onmyoji-email-<conta>.toml`. A âncora UTC é criada na ativação, permanece estável em edições e é renovada depois de desabilitar e habilitar novamente. O TOML gerenciado usa `managed_by = "onmyoji.email-monitor"`; não o edite nem reutilize esse nome. Se já existir um arquivo não gerenciado no caminho reservado, a configuração é recusada. Falha ao publicar o agendamento restaura a configuração anterior.

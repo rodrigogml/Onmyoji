@@ -9,15 +9,38 @@ const MCP_EMAIL_SIGNATURE_SOURCE_BYTES = 12 * 1024 * 1024;
 /** Executa a operação administrativa no mesmo runtime que lê o cadastro MCP. */
 function mcpEmailCall(string $root, array $instance, string $action, array $input = []): array
 {
-    $timeout = in_array($action, ['test', 'enable', 'edit'], true) ? 100 : 20;
+    $timeout = in_array($action, ['test', 'enable', 'edit'], true) ? 100
+        : (in_array($action, ['monitor_editor', 'monitor_save'], true) ? 55 : 20);
     $signature = $action === 'signature_save' || $action === 'signature_image';
     $maxInput = match ($action) {
         'create', 'edit' => 98_304,
+        'monitor_save' => 640_000,
         'signature_save', 'signature_image' => 1_420_000,
         default => 32_768,
     };
     return webPythonOperation($root, $instance, 'onmyoji_daemon.mcp.email.web', 'de e-mail', $action, $timeout, $input,
-        maxInputBytes: $maxInput, maxOutputBytes: $signature ? 360_000 : 262144);
+        maxInputBytes: $maxInput, maxOutputBytes: $action === 'monitor_editor' ? 640_000 : ($signature ? 360_000 : 262144));
+}
+
+/** Lê as opções da checagem após o operador abrir o diálogo. */
+function mcpEmailMonitorEditor(string $root, string $method, mixed $name): never
+{
+    if ($method !== 'GET') {
+        header('Allow: GET');
+        portalJson(['ok' => false, 'message' => 'Abra a checagem pela lista de contas.'], 405);
+    }
+    if (!is_string($name) || preg_match('/\A[A-Za-z0-9_-]{1,100}\z/', $name) !== 1) {
+        portalJson(['ok' => false, 'message' => 'A conta de e-mail é inválida.'], 400);
+    }
+    session_write_close();
+    try {
+        $editor = mcpEmailCall($root, readInstance($root), 'monitor_editor', ['name' => $name]);
+        portalJson(['ok' => true, 'editor' => $editor]);
+    } catch (WebPythonOperationException $error) {
+        portalJson(['ok' => false, 'message' => $error->getMessage()], $error->reason === 'account_conflict' ? 404 : 422);
+    } catch (RuntimeException $error) {
+        portalJson(['ok' => false, 'message' => $error->getMessage()], 503);
+    }
 }
 
 /** Entrega a prévia pelo painel autenticado, sem expor a pasta de configuração. */
@@ -133,13 +156,20 @@ function submitMcpEmail(string $root, array $instance, string $action, array $fo
             'sent_copy', 'smtp_copy_cc', 'smtp_copy_bcc', 'smtp_copy_to', 'inbox', 'sent', 'drafts', 'trash', 'archive'],
         'remove' => ['confirm'],
         'signature_save' => ['signature_text', 'signature_items', 'image_offset', 'remove_signature_image'],
+        'monitor_save' => ['enabled', 'interval', 'instructions', 'thread_policy', 'filter_default', 'filter_rules',
+            'channel_type', 'destination', 'smtp_account', 'subject', 'conversation', 'model', 'reasoning_effort', 'service_tier'],
         'test', 'enable', 'disable' => [],
         default => throw new RuntimeException('Operação de e-mail inválida.', 400),
     };
     $pick = static function (array $source, array $keys): array {
         $values = [];
         foreach (array_intersect_key($source, array_fill_keys($keys, true)) as $key => $value) {
-            $maximum = in_array($key, ['signature_text', 'signature_items'], true) ? 16000 : 8192;
+            $maximum = match ($key) {
+                'filter_rules' => 480_000,
+                'instructions' => 40_000,
+                'signature_text', 'signature_items' => 16_000,
+                default => 8192,
+            };
             if (!is_string($value) || strlen($value) > $maximum || !preg_match('//u', $value) || str_contains($value, "\0")) {
                 throw new RuntimeException('Dados de e-mail inválidos.', 400);
             }

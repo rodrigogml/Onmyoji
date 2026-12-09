@@ -93,20 +93,21 @@ $button = static function (string $iconName, string $label, string $name, array 
     ?>
     <button class="primary-button catalog-icon-button <?= $iconName === 'delete' ? 'danger-button' : 'secondary-button' ?>"
             type="<?= $dialog === null ? 'submit' : 'button' ?>" aria-label="<?= $escape($title) ?>" title="<?= $escape($title) ?>"
+            <?php if (isset($options['monitor'])) : ?>data-email-monitor-account="<?= $escape($options['monitor']) ?>"<?php endif; ?>
             <?php if ($dialog !== null) : ?>data-portal-show-dialog="<?= $escape($dialog) ?>" aria-haspopup="dialog"<?php else : ?>data-portal-busy-button<?php endif; ?>>
         <span><?= $icon($iconName) ?></span>
         <?php if ($dialog === null) : ?><span data-portal-busy-label aria-hidden="true"></span><?php endif; ?>
     </button>
 <?php };
 
-$dialog = static function (string $id, string $title, string $submit, callable $body, bool $danger = false) use ($escape, $mcpEmailUrl): void { ?>
+$dialog = static function (string $id, string $title, string $submit, callable $body, bool $danger = false, string $pending = 'Salvando conta…') use ($escape, $mcpEmailUrl): void { ?>
     <dialog id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
         <header class="panel-header">
             <h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2>
         </header>
         <div class="portal-dialog-body">
             <form id="<?= $escape($id . '-form') ?>" action="<?= $escape($mcpEmailUrl) ?>" method="post" data-portal-form
-                  data-portal-refresh-dialog data-portal-pending="Salvando conta…" autocomplete="off">
+                  data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>" autocomplete="off">
                 <div class="form-fields mcp-email-form"><?php $body(); ?></div>
             </form>
         </div>
@@ -165,9 +166,10 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
 };
 
 require __DIR__ . '/mcp-email-signature-view.php';
+require __DIR__ . '/mcp-email-monitor-view.php';
 
 $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static function () use (
-    $accounts, $vaults, $fields, $button, $dialog, $editor, $signatureEditor, $mcpEmailUrl, $mcpEmailError, $renderCatalogTable, $escape
+    $accounts, $vaults, $fields, $button, $dialog, $editor, $signatureEditor, $monitorEditor, $mcpEmailUrl, $mcpEmailError, $renderCatalogTable, $escape
 ): void {
     if ($mcpEmailError !== null) { ?>
         <div class="form-fields"><p role="alert"><?= $escape($mcpEmailError) ?></p></div>
@@ -189,6 +191,9 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
             $active = $account['enabled'];
             $toggleLabel = $active ? 'Inativar conta' : 'Ativar conta';
             $button('edit', 'Editar', $name, ['dialog' => 'mcp-email-edit-' . $name]); ?>
+            <?php if (isset($account['incoming'])) : ?>
+                <?php $button('clock', 'Checagem automática', $name, ['dialog' => 'mcp-email-monitor', 'monitor' => $name]); ?>
+            <?php endif; ?>
             <form method="post" action="<?= $escape($mcpEmailUrl) ?>" data-portal-form>
                 <?php $fields('test', $name); $button('test', 'Testar conexão', $name); ?>
             </form>
@@ -206,12 +211,15 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
                 </button>
             </form>
             <?php $button('delete', 'Remover', $name, ['dialog' => 'mcp-email-remove-' . $name]); ?>
-        <?php }, renderStatus: static function (array $row): void {
+        <?php }, renderStatus: static function (array $row) use ($escape): void {
             $account = $row['account'];
             $missing = ($account['incoming']['vault_missing'] ?? false) || ($account['smtp']['vault_missing'] ?? false);
             echo $account['enabled'] ? 'Ativa' : 'Inativa';
             if ($missing) : ?><small class="catalog-row-detail">Perfil KeePass indisponível</small><?php endif;
-            if ($account['monitoring']) : ?><small class="catalog-row-detail">Checagem automática</small><?php endif;
+            if ($account['monitoring']) :
+                $interval = $account['monitoring_interval'];
+                ?><small class="catalog-row-detail">Checagem a cada <?= $escape(substr($interval, 0, -1)) ?> <?= str_ends_with($interval, 'H') ? 'h' : 'min' ?></small><?php
+            endif;
         });
     endif;
     ?>
@@ -225,6 +233,9 @@ $renderContentPanel('mcp-email-accounts', 'user', 'Contas de e-mail', static fun
     <?php
     if ($vaults !== []) {
         $editor();
+    }
+    if (array_filter($accounts, static fn (array $account): bool => isset($account['incoming']))) {
+        $monitorEditor();
     }
     foreach ($accounts as $account) {
         $name = $account['name'];

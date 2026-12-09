@@ -5,15 +5,22 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import tomllib
 
 import pytest
 
+from onmyoji_daemon.rpc import RpcServer
+from onmyoji_daemon.state_layout import daemon_runtime_path
+from onmyoji_daemon.mcp.configuration import McpConfiguration
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
+from tests.test_web_conversations_http import panel
+from tests.web_chromium import run_browser_check
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +94,11 @@ def test_email_catalog_persists_changes_from_admin_forms(tmp_path: Path) -> None
             assert account["incoming"]["port"] == 995 and "smtp" not in account
             assert "campo ignorado" not in configuration.read_text(encoding="utf-8")
             assert "campo ignorado" not in result["markup"]
+            assert 'aria-label="Checagem automática · suporte"' in result["markup"]
+            editor = EMAIL + "&monitor_editor=suporte"
+            assert open_panel(anonymous, base, editor, headers=JSON_HEADERS)[0] == 401
+            mode_status, _, mode_json = open_panel(browser, base, editor, headers=JSON_HEADERS)
+            assert mode_status == 200 and json.loads(mode_json)["editor"]["account_enabled"] is False
 
             saved_revision = revision_from(result["markup"])
             assert submit("edit", initial_revision, **profile)[0] == 409
@@ -135,3 +147,94 @@ def test_email_catalog_persists_changes_from_admin_forms(tmp_path: Path) -> None
             assert vault.read_text(encoding="utf-8") == credentials
         finally:
             server.terminate()
+
+
+def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível")
+    shutil.copytree(ROOT / "webui", tmp_path / "webui")
+    shutil.copytree(ROOT / "onmyoji-daemon" / "src", tmp_path / "onmyoji-daemon" / "src",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    (tmp_path / "configs/onmyoji-system.toml").write_text(
+        f'[python]\nmode = "global"\nexecutable = {json.dumps(sys.executable)}\n', encoding="utf-8",
+    )
+    config = McpConfiguration(tmp_path)
+    document = config.email()
+    document["accounts"]["suporte"] = {"address": "conta@example.test", "description": "Suporte", "display_name": "Suporte",
+        "enabled": True, "allowed_senders": [], "readable_roots": [], "writable_roots": [], "folders": {}, "sent_copy": "server",
+        "incoming": {"protocol": "imap", "host": "mail.example.test", "port": 993, "security": "tls", "username": "conta@example.test",
+                     "auth": {"mode": "password", "credential_profile": "vault", "credential_entry_path": "Email/Suporte"}}}
+    config.save_email(document)
+    runtime = daemon_runtime_path(tmp_path)
+    runtime.mkdir(parents=True, exist_ok=True)
+    stop, token = threading.Event(), secrets.token_urlsafe(32)
+
+    def rpc(method, params):
+        if method == "status":
+            return {"state": "stopped"}
+        if method == "notification.status":
+            return {"enabled": False}
+        assert method == "notification.monitor-options"
+        return {"defaults": {"model": "padrao"}, "models": [{"id": "teste", "reasoning_efforts": ["high"],
+                "service_tiers": [{"id": "fast", "label": "Rápida"}]}]}
+
+    server = RpcServer("127.0.0.1", 0, token, rpc)
+    (runtime / "endpoint.json").write_text(json.dumps({"host": "127.0.0.1", "port": server.port, "token": token}), encoding="utf-8")
+    worker = threading.Thread(target=server.serve_forever, args=(stop,), daemon=True)
+    worker.start()
+    browser, cookies = new_browser()
+    try:
+        with panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            status, _, raw = open_panel(browser, url, EMAIL + "&monitor_editor=suporte", headers=JSON_HEADERS)
+            assert status == 200 and json.loads(raw)["editor"]["models"][0]["id"] == "teste"
+            run_browser_check(tmp_path, url, cookies, r"""
+                const select = (css) => `document.querySelector(${JSON.stringify(css)})`;
+                const form = '#mcp-email-monitor-form';
+                const click = (css) => evaluate(`${select(css)}.click()`);
+                const change = (css, value) => evaluate(`(() => {
+                    const field = ${select(`${form} ${css}`)};
+                    field.value = ${JSON.stringify(value)};
+                    field.dispatchEvent(new Event('change', {bubbles: true}));
+                    if (field.value !== ${JSON.stringify(value)}) throw Error('Opção indisponível.');
+                })()`);
+                await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+                await command('Page.navigate', {url: base + '/?section=mcp-email'});
+                await waitFor(`document.readyState === 'complete' && ${select('[data-email-monitor-account="suporte"]')}`, 'A ação da conta deve aparecer.');
+                await click('[data-email-monitor-account="suporte"]');
+                try {
+                    await waitFor(`${select('#mcp-email-monitor[open] [data-email-monitor-fields]:not([disabled])')}`, 'O diálogo deve carregar os campos.');
+                } catch (error) {
+                    throw Error(`${error.message} ${JSON.stringify(await evaluate(`({open: ${select('#mcp-email-monitor')}?.open,
+                        status: ${select('[data-email-monitor-status]')}?.textContent})`))}`);
+                }
+                if (!await evaluate(`${select('[data-email-monitor-status]')}.textContent.includes('agendador')`)) throw Error('O agendador parado deve aparecer.');
+                await change('[name="enabled"]', '1');
+                await change('[data-email-monitor-amount]', '2');
+                await change('[data-email-monitor-unit]', 'H');
+                await change('[name="instructions"]', 'Avise sobre prazos.');
+                await change('[name="model"]', 'teste');
+                await change('[name="reasoning_effort"]', 'high');
+                await change('[name="service_tier"]', 'fast');
+                await change('[name="channel_type"]', 'web_new');
+                await change('[name="filter_default"]', 'block');
+                await click('[data-email-monitor-add]');
+                await change('[data-email-monitor-rule-field="name"]', 'Prazos');
+                await change('[data-email-monitor-rule-field="subject_contains"]', 'Prazo');
+                await click('button[form="mcp-email-monitor-form"]');
+                await waitFor(`${select('#mcp-email-account-suporte')}?.textContent.includes('Checagem a cada 2 h')`, 'O catálogo deve mostrar a frequência salva.');
+                await click('[data-email-monitor-account="suporte"]');
+                await waitFor(`${select('[data-email-monitor-amount]')}?.value === '2' && ${select('[data-email-monitor-rule-field="name"]')}?.value === 'Prazos'`, 'A frequência e a regra devem reabrir preenchidas.');
+            """)
+    finally:
+        stop.set()
+        server.socket.close()
+        worker.join(timeout=3)
+    saved = config.email()["accounts"]["suporte"]["monitoring"]
+    assert saved["execution"] == {"model": "teste", "reasoning_effort": "high", "service_tier": "fast"}
+    assert saved["filter"]["rules"][0]["subject_contains"] == "Prazo"
+    schedule = tmp_path / "configs/daemon/services/task-scheduler/schedules/onmyoji-email-suporte.toml"
+    assert tomllib.loads(schedule.read_text(encoding="utf-8"))["time"]["every_seconds"] == 7200

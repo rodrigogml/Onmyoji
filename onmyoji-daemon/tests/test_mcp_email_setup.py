@@ -124,14 +124,15 @@ def test_monitoring_setup_collects_interval_instructions_channel_and_policy(tmp_
     config = Mock(root=tmp_path)
     config.email.return_value = {"accounts": {"default": {"enabled": True, "smtp": {}}}}
     ui = Mock()
-    ui.flow_choice.side_effect = ["Habilitada", "Telegram", "Nova thread"]
+    ui.flow_choice.side_effect = ["Habilitada", "Liberar por padrão", "Concluir filtro", "Telegram", "Nova thread por evento"]
     ui.ask.side_effect = ["30m", "Resuma somente mensagens que exigem ação.", "-100:42"]
     value = {"incoming": {"protocol": "imap"}}
 
     result = edit_monitoring(config, ui, "default", value)
 
     assert result == {"enabled": True, "interval": "30M", "instructions": "Resuma somente mensagens que exigem ação.",
-                      "response_channel": {"type": "telegram", "value": "-100:42"}, "thread_policy": "new"}
+                      "response_channel": {"type": "telegram", "value": "-100:42"}, "thread_policy": "new",
+                      "filter": {"default": "allow", "rules": []}, "execution": {}}
     ui.screen.assert_not_called()
 
 

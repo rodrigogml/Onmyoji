@@ -45,6 +45,27 @@
     color: var(--muted);
 }
 
+.mcp-email-monitor-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.8rem;
+}
+
+.mcp-email-monitor-rule {
+    padding: 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: 0.55rem;
+}
+
+.mcp-email-monitor-rule > legend {
+    padding-inline: 0.3rem;
+    color: var(--muted);
+}
+
+#mcp-email-monitor :is([data-email-monitor-add], [data-email-monitor-remove]) {
+    justify-self: start;
+}
+
 .mcp-email-signature-composer {
     min-width: 0;
     overflow: hidden;

@@ -25,6 +25,7 @@ $conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1;
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
+$emailMonitorEditor = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && array_key_exists('monitor_editor', $_GET);
 if (!$conversationApi && !$opensMiniApp && !in_array($path, ['/', '/index.php'], true)) {
     http_response_code(404);
     exit('Página não encontrada.');
@@ -44,7 +45,7 @@ if (!$conversationApi && !$skillsApi && !$opensMiniApp && isset($_GET['asset']))
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi || $daemonApi || $signaturePrepare,
+    $root, $secure, $method, $conversationApi || $skillsApi || $daemonApi || $signaturePrepare || $emailMonitorEditor,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
@@ -80,6 +81,9 @@ require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
+if ($emailMonitorEditor) {
+    mcpEmailMonitorEditor($root, $method, $_GET['monitor_editor']);
+}
 if ($signaturePrepare) {
     mcpEmailPrepareSignatureImage($root, $method, $secure);
 }

@@ -22,6 +22,7 @@ from .signature import (
     MAX_SIGNATURE_IMAGES, MAX_SOURCE_BYTES, MAX_UPLOAD, normalize_image, read_image, read_preview,
     signature_defaults, signature_image_limits, signature_images, stage_preview, store_image, validate_signature,
 )
+from .web_monitoring import monitor_editor, monitoring_from_form
 
 
 KINDS = ("incoming", "smtp")
@@ -38,6 +39,8 @@ def catalog(config: McpConfiguration, document: dict) -> dict:
         cc, bcc = smtp_copy_recipients(account)
         view.update(name=name, display_name=account.get("display_name", "Conta"), sent_copy=account.get("sent_copy", "server"),
                     smtp_copy_cc=cc, smtp_copy_bcc=bcc, monitoring=account.get("monitoring", {}).get("enabled", False))
+        if view["monitoring"]:
+            view["monitoring_interval"] = account["monitoring"]["interval"]
         view["signature"] = {**signature_defaults(), **account.get("signature", {})}
         for kind in KINDS:
             if endpoint := account.get(kind):
@@ -102,7 +105,7 @@ def account_from_form(form: dict, previous: dict, vaults: list[str]) -> dict:
             account.pop("smtp_copy_to", None)
     if "incoming" not in account:
         require(not account.get("monitoring", {}).get("enabled"), "monitoring_enabled",
-                "Desabilite a checagem automática da conta no configurador antes de remover o recebimento.")
+                "Desabilite a checagem automática da conta antes de remover o recebimento.")
     return account
 
 
@@ -239,6 +242,10 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     validate_configuration(document)
     if action == "status":
         return catalog(config, document)
+    if action == "monitor_editor":
+        name = identifier(form.get("name"))
+        require(name in document["accounts"], "account_conflict", "Conta indisponível.")
+        return monitor_editor(config, name, document, digest(document))
     if action in {"signature_image", "signature_prepare"}:
         name = identifier(form.get("name"))
         account = document["accounts"].get(name, {})
@@ -262,6 +269,11 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     previous = accounts.get(name)
     creating = action == "create"
     require((previous is None) == creating, "account_conflict", "Esse nome já está em uso." if creating else "Conta indisponível.")
+    if action == "monitor_save":
+        monitoring = monitoring_from_form(config.root, accounts, previous, form)
+        accounts[name] = {**previous, "monitoring": monitoring}
+        config.save_email(document, expected_revision=revision)
+        return {"message": "Checagem automática configurada." if monitoring["enabled"] else "Configuração salva com a checagem desativada."}
     if action == "signature_save":
         return save_signature(config, document, name, form, revision)
     if action == "test":
@@ -305,7 +317,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("action", choices=("status", "create", "edit", "remove", "test", "enable", "disable",
-                                           "signature_save", "signature_image", "signature_prepare"))
+                                           "signature_save", "signature_image", "signature_prepare", "monitor_editor", "monitor_save"))
     args = parser.parse_args()
     try:
         result = dispatch(McpConfiguration(args.home), args.action, json.load(sys.stdin))

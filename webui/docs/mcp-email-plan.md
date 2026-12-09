@@ -1,6 +1,6 @@
 # Configuração do MCP de e-mail no portal
 
-**Configurações › MCP: Ferramentas › E-mail** abre `?section=mcp-email`. O portal já lista, cadastra, edita, testa, ativa, inativa e remove contas. O cadastro usa a referência de uma entrada KeePass para autenticação por senha. Nas contas existentes, mantém a configuração OAuth e a checagem automática. O consentimento OAuth e a edição do agendamento ainda são feitos pelo configurador.
+**Configurações › MCP: Ferramentas › E-mail** abre `?section=mcp-email`. O portal lista, cadastra, edita, testa, ativa, inativa e remove contas. O cadastro usa a referência de uma entrada KeePass para autenticação por senha. Contas com recebimento têm o diálogo **Checagem automática** para editar o agendamento. O consentimento OAuth fica no configurador.
 
 O painel administra as contas do módulo `email` do Onmyōji. Cada conta pode receber por IMAP ou POP3, enviar por SMTP ou combinar os dois. OAuth para os protocolos de correio pertence a este fluxo. A integração `google.gmail.*` e a administração `forward_email.*` têm escopos próprios. [Contrato do MCP de e-mail](../../onmyoji-daemon/docs/mcp-email.md)
 
@@ -42,7 +42,7 @@ A fase de OAuth deve permitir guardar a configuração ainda desabilitada e recu
 
 ## Checagem automática e diagnóstico
 
-- **Configurar checagem** fica disponível em contas com recebimento. Mostre primeiro o intervalo e as instruções para cada mensagem nova, depois o destino da resposta e a opção de reutilizar ou abrir uma conversa. Telegram pede o canal ou tópico. E-mail pede destinatário, conta SMTP habilitada e assunto.
+- **Checagem automática** fica disponível em contas com recebimento. O formulário reúne frequência, instruções, opções de execução, thread, destino e filtro de entrada. Telegram pede o canal ou tópico. E-mail pede destinatário, conta SMTP habilitada e assunto. A Web oferece um novo chat de evento ou uma conversa existente.
 - Exiba o estado da checagem, a última execução, o próximo horário quando informado pelo agendador e a causa de pausas. Na ativação, a primeira execução estabelece a referência inicial da caixa sem gerar eventos. Ao detectar que o vínculo ou o identificador da caixa mudou, destaque **Redefinir referência da caixa** e explique na confirmação que as mensagens já presentes no momento da redefinição passam a compor a nova referência.
 - Ao inativar uma conta, explique o efeito sobre as ferramentas publicadas e a checagem. Ao remover, confirme pelo nome da conta e pelas automações afetadas. Preserve as entradas KeePass e o histórico de submissões. Se a conta estiver em uso por uma checagem com resposta SMTP, mostre onde substituir a referência antes de prosseguir.
 
