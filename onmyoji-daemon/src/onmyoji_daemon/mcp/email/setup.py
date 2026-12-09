@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import tomllib
 
-from ...agent_notification.monitor import monitor_rpc
+from ...agent_notification.monitor import FULL_TURN, RESTRICTED_TURN, monitor_rpc
 from ...rpc import RpcError
 from .contracts import EmailError, digest
 from .monitor_filter import FILTER_FIELDS, FILTER_POLICIES, validate_filter
@@ -242,6 +242,10 @@ def edit_monitoring(config, ui, name, account):
     execution = edit_monitor_execution(ui, options, current.get("execution", {}))
     if execution is None:
         return None
+    access_modes = {RESTRICTED_TURN: "Somente leitura", FULL_TURN: "Turno completo com ferramentas e MCPs da instância"}
+    access = ui.flow_choice("Acesso do turno", list(access_modes.values()), access_modes[current.get("turn_access", RESTRICTED_TURN)])
+    if access is None:
+        return None
     channel_kinds = {"Telegram": "telegram", "E-mail": "email"}
     if "web_recipient" in options or current.get("response_channel", {}).get("type") in {"web_new", "web_existing"}:
         channel_kinds.update({"Novo chat de notificação": "web_new", "Conversa Web existente": "web_existing"})
@@ -295,7 +299,7 @@ def edit_monitoring(config, ui, name, account):
         return None
     return {"enabled": True, "interval": interval, "instructions": instructions.replace(r"\n", "\n"),
             "response_channel": channel, "thread_policy": policies[policy_label], "filter": filters,
-            "execution": execution}
+            "execution": execution, "turn_access": FULL_TURN if access == access_modes[FULL_TURN] else RESTRICTED_TURN}
 
 
 def manage(config, ui, name):

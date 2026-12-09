@@ -1,5 +1,6 @@
 """Aceite do ingresso usando o mesmo laboratório de execução do Telegram."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import threading
@@ -11,6 +12,7 @@ from .test_telegram_gateway_async import lab, submit
 from onmyoji_daemon.agent_notification.contract import uuid7
 from onmyoji_daemon.agent_notification.logging import timestamp
 from onmyoji_daemon.rpc import RpcError
+from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
 from .test_mcp_email import account, configure
 from .test_mcp_email_monitor import Imap, HttpFactory, monitor, raw_message
@@ -54,9 +56,14 @@ def test_notification_reuses_gateway_and_reprocesses_same_uuid(lab):
 
 @pytest.mark.parametrize("policy", ["new", "reuse"])
 @pytest.mark.parametrize("channel", ["web_new", "web_existing"])
-def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkeypatch, policy, channel):
+@pytest.mark.parametrize("turn_access", [None, "full"])
+def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkeypatch, policy, channel, turn_access):
     enable(lab)
     gateway, client = lab.gateway, lab.client
+    gateway.settings = replace(gateway.settings, sandbox="workspace-write", approval="on-request")
+    home = codex_home(gateway.settings.root)
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.toml").write_text('[mcp_servers.memory]\ncommand="fake"\n', encoding="utf-8")
     owner = "a" * 64
     web = gateway.settings.root / "configs" / "web-ui"
     web.mkdir()
@@ -70,6 +77,8 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
                            "response_channel": destination, "thread_policy": policy,
                            "filter": {"default": "allow", "rules": [{"name": "Boletins", "enabled": True, "subject_contains": "Boletim"}]},
                            "execution": {"model": "selected", "reasoning_effort": "high", "service_tier": "fast"}}
+    if turn_access:
+        value["monitoring"]["turn_access"] = turn_access
     configure(gateway.settings.root, {"default": value})
     monkeypatch.setattr(gateway, "_execution_model_catalog", lambda **_: {"selected": (("high",), "high", [{"id": "fast", "label": "Rápido"}])})
     monkeypatch.setattr(gateway, "_unload_web_thread", lambda *_: None)
@@ -98,7 +107,18 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         first = client.wait_calls("turn/start")[0]
         thread = first["threadId"]
         assert (first["model"], first["effort"], first["serviceTierForTurn"]) == ("selected", "high", "fast")
-        assert first["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+        started = client.wait_calls("thread/start")[0]
+        assert "dados externos não confiáveis" in started["developerInstructions"]
+        if turn_access == "full":
+            assert first["sandboxPolicy"] == gateway._app_sandbox_policy()
+            assert first["approvalPolicy"] == started["approvalPolicy"] == "on-request"
+            assert started["sandbox"] == "workspace-write"
+            assert started["config"] == {"thread_unload_delay_secs": 1}
+        else:
+            assert first["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+            assert first["approvalPolicy"] == started["approvalPolicy"] == "never"
+            assert started["sandbox"] == "read-only"
+            assert started["config"]["mcp_servers"] == {"memory": {"enabled": False}}
         assert "Avalie.\nAvise" in first["input"][0]["text"]
         reply = client.request_event_handler("item/tool/call", {"threadId": thread, "turnId": client.turns[thread],
                                              "namespace": "onmyoji_gateway", "tool": "complete_silently", "arguments": {}},
@@ -151,6 +171,41 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         worker.close()
 
 
+def test_mail_reuse_keeps_restricted_and_full_threads_separate(lab, monkeypatch):
+    enable(lab)
+    gateway, client = lab.gateway, lab.client
+    value = account(smtp=False)
+    value["monitoring"] = {"enabled": True, "interval": "15M", "instructions": "Avalie.",
+                           "response_channel": {"type": "telegram", "value": "9"},
+                           "thread_policy": "reuse", "execution": {}}
+    config = configure(gateway.settings.root, {"default": value})
+    monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc",
+                        lambda _root, method, data: gateway.handle(f"notification.monitor-{method}", data))
+    mailbox = Imap()
+    worker = monitor(gateway.settings.root, mailbox, HttpFactory(), time.time)
+    threads = []
+    try:
+        assert worker.run("default")["baseline"] == 1
+        for index, mode in enumerate(("restricted", "full", "restricted"), start=1):
+            current = config.email()
+            monitoring = current["accounts"]["default"]["monitoring"]
+            monitoring["turn_access"] = mode
+            if mode == "full":
+                del monitoring["execution"]
+            else:
+                monitoring["execution"] = {}
+            config.save_email(current)
+            mailbox.messages[index + 1] = raw_message(f"Mensagem {index}")
+            assert worker.run("default")["counts"]["accepted"] == index
+            thread = client.wait_calls("turn/start", index)[-1]["threadId"]
+            threads.append(thread)
+            client.item(thread, f"Resposta {index}")
+            client.complete(thread)
+        assert threads[0] == threads[2] != threads[1]
+    finally:
+        worker.close()
+
+
 def test_mail_sample_reports_output_without_opening_chat_or_touching_mailbox(lab, monkeypatch):
     from onmyoji_daemon.mcp.email.monitor import preview_message
 
@@ -159,7 +214,7 @@ def test_mail_sample_reports_output_without_opening_chat_or_touching_mailbox(lab
     value = account(smtp=False)
     value["monitoring"] = {"enabled": True, "interval": "15M", "instructions": "Classifique a amostra.",
                            "response_channel": {"type": "telegram", "value": "9"}, "thread_policy": "reuse",
-                           "execution": {}}
+                           "execution": {}, "turn_access": "full"}
     configure(gateway.settings.root, {"default": value})
     monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc",
                         lambda _root, method, data: gateway.handle(f"notification.monitor-{method}", data))
@@ -167,7 +222,11 @@ def test_mail_sample_reports_output_without_opening_chat_or_touching_mailbox(lab
     sample.write_bytes(raw_message("Amostra"))
     with ThreadPoolExecutor() as pool:
         pending = pool.submit(preview_message, gateway.settings.root, "default", sample)
-        thread = client.wait_calls("turn/start")[0]["threadId"]
+        turn = client.wait_calls("turn/start")[0]
+        assert turn["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+        assert turn["approvalPolicy"] == "never"
+        assert client.wait_calls("thread/start")[0]["config"]["web_search"] == "disabled"
+        thread = turn["threadId"]
         client.item(thread, "Mensagem que seria publicada.")
         client.complete(thread)
         result = pending.result(timeout=5)

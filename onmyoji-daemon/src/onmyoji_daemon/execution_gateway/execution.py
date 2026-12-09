@@ -18,6 +18,7 @@ import threading
 import time
 from typing import Any
 
+from ..agent_notification.monitor import FULL_TURN
 from ..codex_app_server import CodexAppServer, CodexProtocolError
 from ..codex_capabilities import CapabilitySet
 from ..codex_execution import CodexExecutionError, CodexLaunch, CodexMaintenanceError
@@ -924,6 +925,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             thread = self._app_thread(chat_id, client, turn_context)
             preferences = self._execution_preferences(chat_id)
         managed = notification and notification.get("monitor_account")
+        restricted_event = managed and notification.get("turn_access") != FULL_TURN
         if managed:
             options = notification["execution"]
             preferences = (options["model"], options["reasoning_effort"])
@@ -984,9 +986,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             model, effort = active.execution_preferences
             policy = (self._app_sandbox_policy(workspace, execution_id=active.execution_id) if project is not None
                       else self._app_sandbox_policy())
-            if managed:
+            if restricted_event:
                 policy = {"type": "readOnly", "networkAccess": False}
-            params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": "never" if managed else self.settings.approval,
+            params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": "never" if restricted_event else self.settings.approval,
                       "sandboxPolicy": policy}
             if active.response_schema:
                 media = web or self.settings.agent_outbound_media and active.source_trust in {"OWNER", "AUTHORIZED_USER"}

@@ -10,6 +10,8 @@ from ..rpc import RpcError, call
 
 
 EXECUTION_FIELDS = ("model", "reasoning_effort", "service_tier")
+RESTRICTED_TURN = "restricted"
+FULL_TURN = "full"
 WEB_CHANNELS = {"web_new", "web_existing"}
 WEB_NOTIFICATION_THREAD = "email-notification:web-input-v6"
 

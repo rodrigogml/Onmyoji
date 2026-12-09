@@ -33,6 +33,14 @@ $monitorEditor = static function () use ($dialog, $fields): void {
             </div>
             <p data-email-monitor-model-status class="mcp-email-note" hidden>Catálogo de modelos indisponível. As opções salvas podem ser mantidas ou substituídas pelos padrões da instância.</p>
             <label class="form-field">
+                <span>Acesso do turno</span>
+                <select name="turn_access" aria-describedby="mcp-email-turn-access-help">
+                    <option value="restricted">Somente leitura</option>
+                    <option value="full">Turno completo com ferramentas e MCPs da instância</option>
+                </select>
+            </label>
+            <p id="mcp-email-turn-access-help" class="mcp-email-note">O turno completo segue as permissões do Codex da instância e pode executar ações já autorizadas por você.</p>
+            <label class="form-field">
                 <span>Thread da checagem</span>
                 <select name="thread_policy">
                     <option value="new">Nova thread por e-mail</option>

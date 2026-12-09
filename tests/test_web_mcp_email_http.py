@@ -218,6 +218,8 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await command('Page.navigate', {url: base + '/?section=mcp-email'});
                 await waitFor(`document.readyState === 'complete' && ${select('[data-email-monitor-account="suporte"]')}`, 'A ação da conta deve aparecer.');
                 await openMonitor();
+                const access = select(`${form} [name="turn_access"]`);
+                if (!await evaluate(`${access}.value === 'restricted'`)) throw Error('A checagem deve começar em somente leitura.');
                 await click(cancelMonitor);
                 await waitFor(`!${select('#mcp-email-monitor')}.open && !${confirmation}.open`, 'Fechar sem alterações dispensa confirmação.');
                 await openMonitor();
@@ -261,6 +263,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await change('[name="model"]', 'teste');
                 await change('[name="reasoning_effort"]', 'high');
                 await change('[name="service_tier"]', 'fast');
+                await change('[name="turn_access"]', 'full');
                 await change('[name="channel_type"]', 'web_new');
                 await change('[name="filter_default"]', 'block');
                 await click('[data-email-monitor-add]');
@@ -269,7 +272,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await click('button[form="mcp-email-monitor-form"]');
                 await waitFor(`${select('#mcp-email-account-suporte')}?.textContent.includes('Checagem a cada 2 h')`, 'O catálogo deve mostrar a frequência salva.');
                 await openMonitor();
-                await waitFor(`${select('[data-email-monitor-amount]')}?.value === '2' && ${select('[data-email-monitor-rule-field="name"]')}?.value === 'Prazos'`, 'A frequência e a regra devem reabrir preenchidas.');
+                await waitFor(`${select('[data-email-monitor-amount]')}?.value === '2' && ${select('[data-email-monitor-rule-field="name"]')}?.value === 'Prazos' && ${access}.value === 'full'`, 'A frequência, a regra e o acesso do turno devem reabrir preenchidos.');
                 await click(cancelMonitor);
                 await waitFor(`!${select('#mcp-email-monitor')}.open && !${confirmation}.open`, 'A checagem salva deve fechar sem confirmação adicional.');
                 await click('[data-portal-show-dialog="mcp-email-edit-suporte"]');
@@ -279,7 +282,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await click(`${account} [data-portal-close-dialog]`);
                 await waitFor(`${confirmation}.open`, 'Editar a conta também deve proteger as mudanças.');
                 await click('#portal-discard-changes [value="discard"]');
-                await waitFor(`!${select(account)}.open`, 'Confirmar descarte fecha a edição da conta.');
+                await waitFor(`!${select(account)}.open && ${description}.value === 'Suporte'`, 'Confirmar descarte fecha a edição e restaura a descrição salva.');
                 await click('[data-portal-show-dialog="mcp-email-edit-suporte"]');
                 if (!await evaluate(`${description}.value === 'Suporte'`)) throw Error('A descrição salva deve ser preservada.');
             """)
@@ -289,6 +292,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
         worker.join(timeout=3)
     saved = config.email()["accounts"]["suporte"]["monitoring"]
     assert saved["execution"] == {"model": "teste", "reasoning_effort": "high", "service_tier": "fast"}
+    assert saved["turn_access"] == "full"
     assert saved["filter"]["rules"][0]["subject_contains"] == "Prazo"
     schedule = tmp_path / "configs/daemon/services/task-scheduler/schedules/onmyoji-email-suporte.toml"
     assert tomllib.loads(schedule.read_text(encoding="utf-8"))["time"]["every_seconds"] == 7200

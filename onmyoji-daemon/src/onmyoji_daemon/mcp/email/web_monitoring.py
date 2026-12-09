@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from ...agent_notification.monitor import EXECUTION_FIELDS, WEB_CHANNELS, monitor_rpc, web_recipient
+from ...agent_notification.monitor import EXECUTION_FIELDS, FULL_TURN, RESTRICTED_TURN, WEB_CHANNELS, monitor_rpc, web_recipient
 from ...rpc import RpcError, call
 from .contracts import EmailError, require
 from .monitor_filter import validate_filter
@@ -75,6 +75,8 @@ def monitoring_from_form(root, accounts, account, form):
     validate_filter(filters)
 
     previous = account.get("monitoring", {})
+    turn_access = form.get("turn_access", previous.get("turn_access", RESTRICTED_TURN))
+    require(turn_access in (RESTRICTED_TURN, FULL_TURN), "invalid_monitoring", "Selecione o acesso do turno da checagem.")
     execution = {field: form[field] for field in EXECUTION_FIELDS if form.get(field)}
     kind = form.get("channel_type")
     require(kind in ("telegram", "email", "web_new", "web_existing"), "invalid_destination", "Selecione o destino da resposta.")
@@ -120,4 +122,4 @@ def monitoring_from_form(root, accounts, account, form):
             require("service_tier" not in execution or execution["service_tier"] in speeds, "invalid_model",
                     "Selecione uma velocidade compatível com o modelo.")
     return {"enabled": enabled, "interval": interval, "instructions": instructions, "thread_policy": policy,
-            "filter": filters, "execution": execution, "response_channel": channel}
+            "filter": filters, "execution": execution, "response_channel": channel, "turn_access": turn_access}

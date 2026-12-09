@@ -72,6 +72,7 @@
         frequency(form);
         fields.instructions.value = settings.instructions ?? '';
         fields.thread_policy.value = settings.thread_policy ?? 'new';
+        fields.turn_access.value = settings.turn_access ?? 'restricted';
         options(fields.model, [inherit, ...models], settings.execution?.model, true);
         options(fields.reasoning_effort, [inherit], settings.execution?.reasoning_effort, true);
         options(fields.service_tier, [inherit], settings.execution?.service_tier, true);

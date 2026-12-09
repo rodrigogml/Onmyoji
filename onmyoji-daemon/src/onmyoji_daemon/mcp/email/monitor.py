@@ -16,7 +16,7 @@ import tomllib
 
 from ...agent_notification.configuration import NotificationConfiguration
 from ...agent_notification.contract import uuid7
-from ...agent_notification.monitor import monitor_rpc
+from ...agent_notification.monitor import FULL_TURN, monitor_rpc
 from ...rpc import RpcError, call
 from .connections import Connections
 from .contracts import EmailError, digest, require
@@ -301,11 +301,12 @@ class EmailMonitor:
             WHERE account=? AND state IN ('pending','retryable','acceptance_uncertain')
             ORDER BY first_seen,reference LIMIT ?""", (account, limits["page_size"])).fetchall()
         filters = monitoring.get("filter")
+        use_rpc = "execution" in monitoring or monitoring.get("turn_access") == FULL_TURN
         processed = 0
         for reference, event_id, state, duplicate, mode in rows:
             processed += 1
             try:
-                managed = mode == "rpc" or mode is None and "execution" in monitoring and not duplicate
+                managed = mode == "rpc" or mode is None and use_rpc and not duplicate
                 if state == "acceptance_uncertain" and managed:
                     receipt = monitor_rpc(self.root, "status", {"account": account, "event_id": event_id})
                     if receipt.get("accepted") is True:
