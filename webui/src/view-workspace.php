@@ -7,6 +7,9 @@ declare(strict_types=1);
      <?php if ($section === 'skills' && is_string($selectedSkillId) && $selectedSkillId !== '') : ?>
          data-portal-skill="<?= $escape($selectedSkillId) ?>"
      <?php endif; ?>
+     <?php if ($section === 'agendamentos') : ?>
+         data-schedules-location="<?= $escape($schedules['page'] . ':' . ($schedules['id'] ?? '')) ?>"
+     <?php endif; ?>
      <?php if ($keepassGrant !== null) : ?>
          data-keepass-scope="<?= $escape($keepassScope) ?>" data-keepass-grant="<?= $escape($keepassGrant['grant']) ?>"
          data-keepass-expires="<?= $escape($keepassGrant['expiresAt']) ?>" data-keepass-server-time="<?= time() ?>"
@@ -28,7 +31,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'tuneis', 'mcp-email', 'git', 'daemon'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'tuneis', 'mcp-email', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -96,6 +99,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/public-hosts-view.php'; ?>
     <?php elseif ($section === 'mcp-email') : ?>
         <?php require __DIR__ . '/mcp-email-view.php'; ?>
+    <?php elseif ($section === 'agendamentos') : ?>
+        <?php require __DIR__ . '/schedules-view.php'; ?>
     <?php elseif ($section === 'tuneis') : ?>
         <?php require __DIR__ . '/tuneis-view.php'; ?>
     <?php elseif ($section === 'keepass') : ?>

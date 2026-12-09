@@ -226,6 +226,14 @@ Em **Acesso do turno**, escolha **Somente leitura** para analisar e-mails e anex
 
 Ao usar **Cancelar** ou pressionar **Esc** com mudanças no cadastro da conta ou na checagem automática, escolha **Continuar editando** para preservar os campos preenchidos ou **Descartar alterações** para fechar o formulário.
 
+## Eventos e agendamentos
+
+Em **Serviços → Eventos e agendamentos**, consulte os agendamentos da instância, com origem, frequência, próxima execução e último resultado. A checagem automática de e-mail aparece com o ícone do MCP. O cadastro e a frequência são alterados na conta de e-mail.
+
+Selecione um agendamento para ver até dez ocorrências com horários em UTC, duração, resultado e diagnóstico. Em checagens de e-mail, os números da execução e os totais da conta vêm identificados no resultado. **Eventos recentes da conta** mostra, quando há registros, os estados do monitor, do Codex e da entrega. **Atualizar** refaz a consulta da página atual.
+
+Com o agendador parado, a tela lista as definições salvas e apresenta o histórico que já estiver disponível. A próxima execução é informada pelo agendador ativo.
+
 No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas senhas diferentes em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**. A senha real exige pelo menos seis caracteres e quatro dígitos já servem como senha de disfarce. As duas telas aceitam o mesmo par de senhas e têm desbloqueios independentes. Ao sair de uma tela protegida, o acesso àquela tela se encerra. No mesmo painel das senhas, ajuste **Bloquear após (minutos)** para aplicar o tempo de inatividade às duas telas. O padrão é cinco minutos.
 
 Em **Cofres KeePass**, a senha real libera o cadastro, a edição e o teste de acesso de cada perfil. A senha de disfarce mostra o painel vazio com a mensagem **“Não foi possível localizar a ferramenta KeePassXC. Verifique a instalação.”** As senhas das telas e as senhas mestras dos cofres são gerenciadas separadamente.

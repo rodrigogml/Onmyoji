@@ -268,6 +268,8 @@ import { initializeDaemon } from './daemon-controls.js';
 
     function currentDestination() {
         const section = currentSection();
+        const schedules = document.getElementById('portal-view')?.dataset.schedulesLocation;
+        if (section === 'agendamentos' && schedules) return `${section}:${schedules}`;
         if (section === 'conversas' && document.querySelector('#portal-view [data-chat-landing]')) return '/';
         const skill = document.getElementById('portal-view')?.dataset.portalSkill;
         if (section === 'skills' && skill) return 'skills:' + skill;
@@ -278,6 +280,7 @@ import { initializeDaemon } from './daemon-controls.js';
     function urlDestination(url) {
         if (!url.searchParams.has('section')) return '/';
         const section = portalSection(url);
+        if (section === 'agendamentos') return `${section}:${url.searchParams.get('schedules_page') || '1'}:${url.searchParams.get('schedule') || ''}`;
         const identifier = section === 'keepass' ? url.searchParams.get('profile')
             : section === 'skills' ? url.searchParams.get('skill') : null;
         return identifier ? section + ':' + identifier : section;
@@ -494,8 +497,14 @@ import { initializeDaemon } from './daemon-controls.js';
             void initializeProjects(next);
             initializeDaemon(next);
             void initializeSkills(next);
-            main.focus({ preventScroll: true });
-            window.scrollTo(0, 0);
+            const historyHeading = next.querySelector('#schedule-history-title');
+            if (historyHeading) {
+                historyHeading.focus({ preventScroll: true });
+                historyHeading.scrollIntoView({ block: 'start' });
+            } else {
+                main.focus({ preventScroll: true });
+                window.scrollTo(0, 0);
+            }
             if (reply.section === 'git') checkForUpdates('screen');
         } catch (error) {
             if (error.name !== 'AbortError' && navigation === controller) {

@@ -94,6 +94,26 @@
     font-weight: 400;
 }
 
+.schedule-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-block: 0.75rem;
+}
+
+.schedule-toolbar p { margin: 0; }
+.schedule-table-frame { overflow-x: auto; }
+.schedule-table-frame table { inline-size: 100%; }
+.schedule-table-frame th:first-child { min-inline-size: 10rem; }
+.schedule-table-frame tbody tr > :is(th, td) { text-align: start; }
+.schedule-table-frame td { vertical-align: top; }
+.schedule-origin { display: inline-flex; align-items: center; gap: 0.4rem; }
+.schedule-origin svg { inline-size: 1rem; block-size: 1rem; flex: none; }
+.schedule-subheading { margin-block: 1.25rem 0.5rem; }
+#schedule-history-title { scroll-margin-block-start: calc(var(--header-height) + 1rem); }
+
 .data-table thead th {
     background: var(--field);
     font-weight: 620;

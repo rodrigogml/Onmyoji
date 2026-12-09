@@ -498,7 +498,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'hosts'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -578,6 +578,10 @@ switch ($section) {
             $mcpEmailError = $error->getMessage();
         }
         break;
+    case 'agendamentos':
+        require __DIR__ . '/../src/schedules.php';
+        $schedules = readSchedules($root, $instance, $_GET);
+        break;
     case 'hosts':
         $publicHostsState = [];
         $publicHostsError = null;
@@ -649,7 +653,6 @@ switch ($section) {
     default:
         $planned = [
             'telegram' => ['Bot e credenciais', 'Pareamento e permissões', 'Mídia e preferências do agente'],
-            'agendamentos' => ['Ingresso de eventos', 'Notificações do agente', 'Serviço do agendador'],
             'python' => ['Runtime', 'Bibliotecas e componentes', 'Diagnóstico'],
             'conversas' => ['Threads', 'Mensagens e anexos'],
         ];

@@ -17,6 +17,25 @@ from ..rpc import RpcError
 from ..telegram_persistence import GatewayStore
 
 
+def definition_paths(directory: Path):
+    return {path.stem: path for path in directory.iterdir() if path.is_file() and path.suffix.casefold() == ".toml"
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", path.stem)}
+
+
+def read_definition(path, workspace, now, script_timeout_seconds):
+    if path.is_symlink():
+        raise RpcError("Definição não pode ser link.", "invalid_schedule")
+    return validate_definition(tomllib.loads(path.read_text(encoding="utf-8")), workspace, now, script_timeout_seconds)
+
+
+def occurrence_page(db, identifier, offset, limit):
+    where, params = (" WHERE definition_id=?", (identifier,)) if identifier else ("", ())
+    count = db.execute("SELECT COUNT(*) FROM occurrences" + where, params).fetchone()[0]
+    rows = db.execute("SELECT * FROM occurrences" + where + " ORDER BY scheduled_at DESC,id LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
+    return {"items": [{**dict(row), "snapshot": json.loads(row["snapshot"]),
+                       "result": json.loads(row["result"]) if row["result"] else None} for row in rows], "total": count}
+
+
 class TaskRepository:
     """Mantém arquivos como fonte de verdade e SQLite apenas como estado runtime."""
 
@@ -64,10 +83,6 @@ class TaskRepository:
         self.db.close()
         self.lease.close()
 
-    @staticmethod
-    def _valid_identifier(path: Path) -> bool:
-        return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", path.stem))
-
     def _discard_pending(self, identifier: str, reason: str) -> None:
         self.db.execute("UPDATE occurrences SET state='discarded',reason=?,completed_at=? WHERE definition_id=? AND state IN ('pending','reserved')", (reason, iso(self.clock()), identifier))
 
@@ -83,7 +98,7 @@ class TaskRepository:
     def reconcile(self, *, force: bool = False) -> None:
         """Revalida somente fontes novas ou cujo mtime mudou."""
         now = self.clock()
-        paths = {path.stem: path for path in self.schedules_dir.iterdir() if path.is_file() and path.suffix.casefold() == ".toml" and self._valid_identifier(path)}
+        paths = definition_paths(self.schedules_dir)
         with self.lock, self.db:
             known = {row["id"]: row for row in self.db.execute("SELECT * FROM definitions")}
             for identifier, path in paths.items():
@@ -92,9 +107,7 @@ class TaskRepository:
                 if not force and row and row["source_present"] and row["source_mtime_ns"] == mtime:
                     continue
                 try:
-                    if path.is_symlink():
-                        raise RpcError("Definição não pode ser link.", "invalid_schedule")
-                    value = validate_definition(tomllib.loads(path.read_text(encoding="utf-8")), self.workspace, now, self.script_timeout_seconds)
+                    value = read_definition(path, self.workspace, now, self.script_timeout_seconds)
                 except (OSError, UnicodeError, tomllib.TOMLDecodeError, RpcError) as error:
                     self._record_invalid(identifier, mtime, getattr(error, "code", "invalid_toml"))
                     continue
@@ -202,11 +215,8 @@ class TaskRepository:
     def history(self, identifier=None, offset=0, limit=20):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
             raise RpcError("Paginação inválida.", "invalid_argument")
-        where, params = (" WHERE definition_id=?", (identifier,)) if identifier else ("", ())
         with self.lock:
-            count = self.db.execute("SELECT COUNT(*) FROM occurrences" + where, params).fetchone()[0]
-            rows = self.db.execute("SELECT * FROM occurrences" + where + " ORDER BY scheduled_at DESC,id LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
-        return {"items": [{**dict(row), "snapshot": json.loads(row["snapshot"]), "result": json.loads(row["result"]) if row["result"] else None} for row in rows], "total": count}
+            return occurrence_page(self.db, identifier, offset, limit)
 
     def preview(self, rule, count):
         now = self.clock()

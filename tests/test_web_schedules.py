@@ -1,0 +1,164 @@
+"""Exercita a listagem e o diagnóstico com o agendador ativo e parado."""
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from importlib.util import find_spec
+import json
+from pathlib import Path
+import secrets
+import shutil
+import sqlite3
+import sys
+import sysconfig
+import threading
+import venv
+
+import pytest
+
+from onmyoji_daemon.agent_notification.contract import uuid7
+from onmyoji_daemon.mcp.email.scheduling import reconcile_email_schedules
+from onmyoji_daemon.rpc import RpcServer
+from onmyoji_daemon.state_layout import daemon_runtime_path
+from onmyoji_daemon.task_scheduler.repository import TaskRepository
+from onmyoji_daemon.task_scheduler.web import inspect_schedules
+from tests.test_web_conversations_http import panel
+from tests.web_admin_http import create_admin, new_browser, open_panel, sign_in
+from tests.web_chromium import run_browser_check
+
+
+SOURCE = Path(__file__).resolve().parents[1]
+CHECK = "onmyoji-email-suporte"
+ANCHOR = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
+SCHEDULE_DB = "state/daemon/services/task-scheduler/scheduler.sqlite3"
+
+
+def _save_email_schedule(root):
+    reconcile_email_schedules(root, {}, {"accounts": {"suporte": {"monitoring": {
+        "enabled": True, "interval": "15M", "activated_at": ANCHOR.isoformat(),
+    }}}})
+
+
+def _isolated_runtime(root):
+    environment = root / "venv"
+    venv.EnvBuilder(system_site_packages=True).create(environment)
+    paths = dict.fromkeys(str(Path(find_spec(name).origin).parent.parent) for name in ("croniter", "jsonschema"))
+    site = Path(sysconfig.get_path("purelib", vars={"base": str(environment), "platbase": str(environment)}))
+    (site / "test-dependencies.pth").write_text("\n".join(paths), encoding="utf-8")
+    return environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+
+
+def test_offline_catalog_lists_saved_email_and_invalid_items_without_initializing_history(tmp_path):
+    assert inspect_schedules(tmp_path)["items"] == []
+    _save_email_schedule(tmp_path)
+    directory = tmp_path / "configs/daemon/services/task-scheduler/schedules"
+    for number in range(20):
+        (directory / f"broken-{number:02d}.toml").write_text("[broken", encoding="utf-8")
+
+    first = inspect_schedules(tmp_path)
+    assert first["total"] == 21 and len(first["items"]) == 20
+    assert all(item["status"] == "invalid" for item in first["items"])
+    second = inspect_schedules(tmp_path, offset=20, schedule_id=CHECK)
+    assert second["items"][0]["origin"] == "email"
+    assert second["selected"]["time"]["every_seconds"] == 900
+    assert second["selected"]["next_run_at"] is None
+    assert second["selected"]["runs"] == second["selected"]["email_events"] == []
+    assert inspect_schedules(tmp_path, schedule_id="unknown")["selection_missing"]
+    assert not (tmp_path / SCHEDULE_DB).exists()
+    assert not (tmp_path / "state/mcp/email-monitor.sqlite3").exists()
+
+
+def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível")
+    root, workspace = tmp_path / "instance", tmp_path / "workspace"
+    workspace.mkdir()
+    shutil.copytree(SOURCE / "webui", root / "webui")
+    shutil.copytree(SOURCE / "onmyoji-daemon/src", root / "onmyoji-daemon/src", ignore=shutil.ignore_patterns("__pycache__"))
+    create_admin(php, root)
+    python = _isolated_runtime(root)
+    (root / "configs/onmyoji-system.toml").write_text(
+        f'schema_version = 2\n[python]\nmode = "global"\nexecutable = {json.dumps(str(python))}\n'
+        f'[codex]\nproject_directory = {json.dumps(str(workspace))}\n', encoding="utf-8")
+    _save_email_schedule(root)
+    now = ANCHOR + timedelta(minutes=15)
+    path = root / SCHEDULE_DB
+    repository = TaskRepository(path, workspace, clock=lambda: now, schedules_dir=root / "configs/daemon/services/task-scheduler/schedules")
+    repository.reconcile()
+    repository.materialize()
+    run = repository.claim()
+    assert repository.begin(run["id"])
+    now += timedelta(seconds=4)
+    repository.finish(run["id"], "completed", {"ok": True, "result": {
+        "new": 2, "processed": 2, "baseline": 0, "counts": {"accepted": 5, "filtered": 3},
+        "body": "mensagem privada de teste",
+    }})
+    event = uuid7()
+    monitor_path = root / "state/mcp/email-monitor.sqlite3"
+    monitor_path.parent.mkdir()
+    with closing(sqlite3.connect(monitor_path)) as db, db:
+        db.execute("CREATE TABLE messages(account,event_id,state,last_error,submission_mode,updated_at)")
+        db.execute("INSERT INTO messages VALUES ('suporte',?,'accepted',NULL,'rpc',1)", (event,))
+
+    running = True
+    calls = []
+
+    def handle(method, params):
+        calls.append(method)
+        if method == "status":
+            assert params == {"service": "task-scheduler"}
+            return {"state": "running" if running else "stopped"}
+        if method == "notification.status":
+            return {"enabled": running}
+        if method == "notification.monitor-status":
+            assert params == {"account": "suporte", "event_id": event}
+            return {"accepted": True, "execution": "completed", "delivery": "suppressed", "answer": "resultado privado de teste"}
+        assert running
+        if method == "task.list":
+            return repository.list(**params)
+        if method == "task.get":
+            return repository.get(params["id"])
+        assert method == "task.history"
+        return repository.history(**params)
+
+    runtime = daemon_runtime_path(root)
+    runtime.mkdir(parents=True)
+    token = secrets.token_urlsafe(32)
+    rpc = RpcServer("127.0.0.1", 0, token, handle)
+    (runtime / "endpoint.json").write_text(json.dumps({"host": rpc.host, "port": rpc.port, "token": token}), encoding="utf-8")
+    stop = threading.Event()
+    worker = threading.Thread(target=rpc.serve_forever, args=(stop,), daemon=True)
+    worker.start()
+    try:
+        browser, cookies = new_browser()
+        with panel(php, root, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            status, _, markup = open_panel(browser, url, "/?section=agendamentos", headers={"Accept": "application/json"})
+            assert status == 200 and "A cada 15 min" in json.loads(markup)["markup"]
+            run_browser_check(root, url, cookies, r"""
+                await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+                await command('Page.navigate', {url: base + '/?section=agendamentos'});
+                await waitFor(`document.querySelector('#schedules tbody')?.textContent.includes('A cada 15 min')`, 'A checagem do MCP deve aparecer.');
+                if (!await evaluate(`document.querySelector('#schedules tbody').textContent.includes('08/12/2026 12:30:00')`)) throw Error('A próxima execução deve vir do agendador ativo.');
+                await evaluate(`document.querySelector('#schedules tbody a').click()`);
+                await waitFor(`document.querySelector('#schedule-history')?.textContent.includes('2 novas')`, 'Abrir deve mostrar o resultado da checagem.');
+                if (!await evaluate(`document.querySelector('#schedule-history').textContent.includes('Sem notificação')`)) throw Error('O resultado do evento deve aparecer separado.');
+                if (!await evaluate(`document.querySelector('#schedules .schedule-table-frame').clientWidth <= document.documentElement.clientWidth`)) throw Error('A tabela precisa caber na viewport móvel.');
+                await evaluate('history.back()');
+                await waitFor(`!location.search.includes('schedule=') && !document.querySelector('#schedule-history')`, 'Voltar deve restaurar a lista.');
+            """)
+            assert "task.history" in calls and "notification.monitor-status" in calls
+            running = False
+            calls.clear()
+            status, _, markup = open_panel(browser, url, f"/?section=agendamentos&schedule={CHECK}")
+            assert status == 200
+            assert "Agendador parado" in markup and "Ingresso de eventos de e-mail desabilitado" in markup
+            assert "08/12/2026 12:30:00" not in markup
+            assert "2 novas" in markup and "Totais da conta" in markup and "5 aceitas pelo Gateway" in markup
+            assert "4 s" in markup and event in markup and "Sem notificação" in markup
+            assert "privada de teste" not in markup and "privado de teste" not in markup
+            assert not any(method.startswith("task.") for method in calls)
+    finally:
+        stop.set()
+        rpc.close()
+        worker.join(timeout=3)
+        repository.close()
