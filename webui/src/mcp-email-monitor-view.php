@@ -69,19 +69,19 @@ $monitorEditor = static function () use ($dialog, $fields): void {
                     <fieldset class="mcp-email-fields mcp-email-monitor-rule" data-email-monitor-rule>
                         <legend>Exceção do filtro</legend>
                         <div class="mcp-email-monitor-grid">
-                            <label class="form-field"><span>Nome da regra</span><input data-email-monitor-rule-field="name" maxlength="80" required></label>
+                            <label class="form-field"><span>Nome da regra</span><input type="text" data-email-monitor-rule-field="name" maxlength="80" required></label>
                             <label class="form-field"><span>Estado</span><select data-email-monitor-rule-field="enabled">
                                 <option value="1">Ativa</option><option value="0">Inativa</option>
                             </select></label>
-                            <label class="form-field"><span>Endereço do remetente</span><input data-email-monitor-rule-field="sender" maxlength="254"></label>
-                            <label class="form-field"><span>Domínio do remetente</span><input data-email-monitor-rule-field="sender_domain" maxlength="254"></label>
-                            <label class="form-field"><span>Destinatário em Para ou Cc</span><input data-email-monitor-rule-field="recipient" maxlength="254"></label>
-                            <label class="form-field"><span>Trecho do assunto</span><input data-email-monitor-rule-field="subject_contains" maxlength="254"></label>
+                            <label class="form-field"><span>Endereço do remetente</span><input type="text" data-email-monitor-rule-field="sender" maxlength="254"></label>
+                            <label class="form-field"><span>Domínio do remetente</span><input type="text" data-email-monitor-rule-field="sender_domain" maxlength="254"></label>
+                            <label class="form-field"><span>Destinatário em Para ou Cc</span><input type="text" data-email-monitor-rule-field="recipient" maxlength="254"></label>
+                            <label class="form-field"><span>Trecho do assunto</span><input type="text" data-email-monitor-rule-field="subject_contains" maxlength="254"></label>
                         </div>
                         <button type="button" class="primary-button secondary-button" data-email-monitor-remove>Remover exceção</button>
                     </fieldset>
                 </template>
             </div>
         </fieldset>
-    <?php }, pending: 'Salvando checagem…');
+    <?php }, pending: 'Salvando checagem…', guardChanges: true);
 };

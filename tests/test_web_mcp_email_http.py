@@ -195,6 +195,19 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 const select = (css) => `document.querySelector(${JSON.stringify(css)})`;
                 const form = '#mcp-email-monitor-form';
                 const click = (css) => evaluate(`${select(css)}.click()`);
+                const openMonitor = async () => {
+                    await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
+                    await click('[data-email-monitor-account="suporte"]');
+                    try {
+                        await waitFor(`${select('#mcp-email-monitor[open] [data-email-monitor-fields]:not([disabled])')}`, 'O diálogo deve carregar os campos.');
+                    } catch (error) {
+                        const state = await evaluate(`({open: ${select('#mcp-email-monitor')}?.open,
+                            status: ${select('[data-email-monitor-status]')}?.textContent})`);
+                        throw Error(`${error.message} ${JSON.stringify(state)}`);
+                    }
+                };
+                const cancelMonitor = '#mcp-email-monitor [data-portal-close-dialog]';
+                const confirmation = select('#portal-discard-changes');
                 const change = (css, value) => evaluate(`(() => {
                     const field = ${select(`${form} ${css}`)};
                     field.value = ${JSON.stringify(value)};
@@ -204,14 +217,43 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
                 await command('Page.navigate', {url: base + '/?section=mcp-email'});
                 await waitFor(`document.readyState === 'complete' && ${select('[data-email-monitor-account="suporte"]')}`, 'A ação da conta deve aparecer.');
-                await click('[data-email-monitor-account="suporte"]');
-                try {
-                    await waitFor(`${select('#mcp-email-monitor[open] [data-email-monitor-fields]:not([disabled])')}`, 'O diálogo deve carregar os campos.');
-                } catch (error) {
-                    throw Error(`${error.message} ${JSON.stringify(await evaluate(`({open: ${select('#mcp-email-monitor')}?.open,
-                        status: ${select('[data-email-monitor-status]')}?.textContent})`))}`);
-                }
+                await openMonitor();
+                await click(cancelMonitor);
+                await waitFor(`!${select('#mcp-email-monitor')}.open && !${confirmation}.open`, 'Fechar sem alterações dispensa confirmação.');
+                await openMonitor();
                 if (!await evaluate(`${select('[data-email-monitor-status]')}.textContent.includes('agendador')`)) throw Error('O agendador parado deve aparecer.');
+                await change('[name="channel_type"]', 'email');
+                await click('[data-email-monitor-add]');
+                const styles = await evaluate(`(() => {
+                    const fields = [...${select(form)}.querySelectorAll('.form-field > :is(input, select, textarea)')]
+                        .filter(field => field.getClientRects().length);
+                    const keys = ['borderRadius', 'borderTopStyle', 'borderTopColor', 'minHeight', 'paddingLeft', 'backgroundColor'];
+                    const appearance = field => keys.map(key => getComputedStyle(field)[key]).join('|');
+                    const reference = ${select(`${form} [name="subject"]`)};
+                    return {reference: appearance(reference), outliers: fields.filter(field => appearance(field) !== appearance(reference))
+                        .map(field => field.name || field.type)};
+                })()`);
+                if (styles.reference.startsWith('0px') || styles.outliers.length) throw Error(`Campos fora do padrão: ${JSON.stringify(styles)}`);
+                await change('[name="channel_type"]', 'telegram');
+                if (!await evaluate(`getComputedStyle(${select(`${form} [data-email-monitor-channel="telegram"] input`)}).borderRadius ===
+                    getComputedStyle(${select(`${form} [data-email-monitor-amount]`)}).borderRadius`)) throw Error('Campo Telegram fora do padrão.');
+                await change('[name="instructions"]', 'Prompt ainda não salvo.');
+                await change('[data-email-monitor-rule-field="name"]', 'Exceção em edição');
+                await click(cancelMonitor);
+                await waitFor(`${confirmation}.open && document.activeElement.value === 'keep'`, 'Cancelar uma edição deve priorizar continuar editando.');
+                await click('#portal-discard-changes [value="keep"]');
+                await waitFor(`!${confirmation}.open && ${select('#mcp-email-monitor')}.open &&
+                    ${select(`${form} [name="instructions"]`)}.value === 'Prompt ainda não salvo.' &&
+                    ${select('[data-email-monitor-rule-field="name"]')}.value === 'Exceção em edição'`, 'Continuar deve preservar o prompt e a regra.');
+                await command('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+                await command('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+                await waitFor(`${confirmation}.open`, 'Escape também deve pedir confirmação.');
+                await click('#portal-discard-changes [value="discard"]');
+                await waitFor(`!${confirmation}.open && !${select('#mcp-email-monitor')}.open`, 'Descartar deve fechar o editor.');
+                await openMonitor();
+                if (!await evaluate(`${select(`${form} [name="instructions"]`)}.value === '' && !${select('[data-email-monitor-rule]')}`)) {
+                    throw Error('Reabrir deve carregar a configuração salva.');
+                }
                 await change('[name="enabled"]', '1');
                 await change('[data-email-monitor-amount]', '2');
                 await change('[data-email-monitor-unit]', 'H');
@@ -226,8 +268,20 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await change('[data-email-monitor-rule-field="subject_contains"]', 'Prazo');
                 await click('button[form="mcp-email-monitor-form"]');
                 await waitFor(`${select('#mcp-email-account-suporte')}?.textContent.includes('Checagem a cada 2 h')`, 'O catálogo deve mostrar a frequência salva.');
-                await click('[data-email-monitor-account="suporte"]');
+                await openMonitor();
                 await waitFor(`${select('[data-email-monitor-amount]')}?.value === '2' && ${select('[data-email-monitor-rule-field="name"]')}?.value === 'Prazos'`, 'A frequência e a regra devem reabrir preenchidas.');
+                await click(cancelMonitor);
+                await waitFor(`!${select('#mcp-email-monitor')}.open && !${confirmation}.open`, 'A checagem salva deve fechar sem confirmação adicional.');
+                await click('[data-portal-show-dialog="mcp-email-edit-suporte"]');
+                const account = '#mcp-email-edit-suporte';
+                const description = select(`${account} [name="description"]`);
+                await evaluate(`${description}.value = 'Descrição em edição'`);
+                await click(`${account} [data-portal-close-dialog]`);
+                await waitFor(`${confirmation}.open`, 'Editar a conta também deve proteger as mudanças.');
+                await click('#portal-discard-changes [value="discard"]');
+                await waitFor(`!${select(account)}.open`, 'Confirmar descarte fecha a edição da conta.');
+                await click('[data-portal-show-dialog="mcp-email-edit-suporte"]');
+                if (!await evaluate(`${description}.value === 'Suporte'`)) throw Error('A descrição salva deve ser preservada.');
             """)
     finally:
         stop.set()

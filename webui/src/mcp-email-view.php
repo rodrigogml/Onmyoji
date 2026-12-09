@@ -100,14 +100,15 @@ $button = static function (string $iconName, string $label, string $name, array 
     </button>
 <?php };
 
-$dialog = static function (string $id, string $title, string $submit, callable $body, bool $danger = false, string $pending = 'Salvando conta…') use ($escape, $mcpEmailUrl): void { ?>
+$dialog = static function (string $id, string $title, string $submit, callable $body, bool $danger = false,
+    string $pending = 'Salvando conta…', bool $guardChanges = false) use ($escape, $mcpEmailUrl): void { ?>
     <dialog id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>">
         <header class="panel-header">
             <h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2>
         </header>
         <div class="portal-dialog-body">
             <form id="<?= $escape($id . '-form') ?>" action="<?= $escape($mcpEmailUrl) ?>" method="post" data-portal-form
-                  data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>" autocomplete="off">
+                  data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>" autocomplete="off"<?= $guardChanges ? ' data-portal-guard-unsaved' : '' ?>>
                 <div class="form-fields mcp-email-form"><?php $body(); ?></div>
             </form>
         </div>
@@ -162,7 +163,7 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
                 <?php endforeach; ?>
             </div>
         </details>
-    <?php });
+    <?php }, guardChanges: true);
 };
 
 require __DIR__ . '/mcp-email-signature-view.php';

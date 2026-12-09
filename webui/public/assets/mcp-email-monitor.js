@@ -143,6 +143,7 @@
             status.textContent = statusMessage(result.editor);
             status.hidden = !status.textContent;
             fields.hidden = fields.disabled = false;
+            form.dispatchEvent(new Event('portal:form-ready', { bubbles: true }));
             submit.disabled = false;
         } catch {
             if (editors.get(form) !== request) return;

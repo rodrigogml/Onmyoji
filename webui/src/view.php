@@ -266,6 +266,15 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
         </main>
     </div>
 </div>
+<dialog id="portal-discard-changes" data-portal-dialog role="alertdialog"
+        aria-labelledby="portal-discard-title" aria-describedby="portal-discard-description">
+    <header class="panel-header"><h2 id="portal-discard-title">Descartar alterações?</h2></header>
+    <p id="portal-discard-description" class="form-fields">As alterações deste formulário ainda não foram salvas.</p>
+    <form class="form-footer" method="dialog">
+        <button type="submit" value="keep" class="primary-button secondary-button" autofocus>Continuar editando</button>
+        <button type="submit" value="discard" class="primary-button danger-button">Descartar alterações</button>
+    </form>
+</dialog>
 <?php renderPortalNotificationStack(); ?>
 </body>
 </html>

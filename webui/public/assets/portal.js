@@ -11,12 +11,44 @@ import { initializeDaemon } from './daemon-controls.js';
     const cloudflareCatalogDialogSelector = 'dialog:is([data-cloudflare-account-dialog], [data-cloudflare-zone-dialog], [data-cloudflare-tunnel-dialog])';
     const dirty = new WeakSet();
     const dialogTriggers = new WeakMap();
+    const dialogValues = new WeakMap();
     const replacedUpdateDialogs = new WeakSet();
     const pollFailures = new Map();
     const reportedActions = new Set();
     const main = document.getElementById('main-content');
     const shell = document.querySelector('[data-settings-shell]');
     if (!main || !shell) return;
+    const discardDialog = document.getElementById('portal-discard-changes');
+    let discardTarget;
+
+    function editableValues(form) {
+        return JSON.stringify([...form.querySelectorAll('input:not([type="hidden"]), select, textarea')].map((field) =>
+            field.matches('input[type="checkbox"], input[type="radio"]') ? field.checked : field.value));
+    }
+
+    function rememberDialogValues(form) {
+        if (form?.hasAttribute('data-portal-guard-unsaved')) dialogValues.set(form, editableValues(form));
+    }
+
+    function canCloseDialog(dialog) {
+        const form = dialog?.querySelector('form[data-portal-guard-unsaved]');
+        if (!form) return true;
+        if (form.hasAttribute('data-portal-form-busy')) return false;
+        if (!dialogValues.has(form) || dialogValues.get(form) === editableValues(form)) return true;
+        if (!discardDialog.open) {
+            discardTarget = dialog;
+            discardDialog.returnValue = '';
+            discardDialog.showModal();
+        }
+        return false;
+    }
+
+    discardDialog.addEventListener('close', () => {
+        const dialog = discardTarget;
+        discardTarget = undefined;
+        if (discardDialog.returnValue === 'discard' && dialog?.open) dialog.close();
+    });
+    document.addEventListener('portal:form-ready', ({ target }) => rememberDialogValues(target));
     const fittedDialogSelector = 'dialog[data-portal-fit-viewport][open]';
     const visualViewport = window.visualViewport;
     let dialogFitFrame;
@@ -869,6 +901,7 @@ import { initializeDaemon } from './daemon-controls.js';
                     updateProgress.openGuide();
                 }
                 dialogTriggers.set(dialog, dialogButton);
+                rememberDialogValues(dialog.querySelector('form[data-portal-guard-unsaved]'));
                 dialog.showModal();
             }
             return;
@@ -877,6 +910,7 @@ import { initializeDaemon } from './daemon-controls.js';
         if (closer) {
             event.preventDefault();
             const dialog = closer.closest('dialog');
+            if (!canCloseDialog(dialog)) return;
             if (dialog?.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = false;
             dialog?.close();
             return;
@@ -922,11 +956,17 @@ import { initializeDaemon } from './daemon-controls.js';
         tabs[next].focus();
     });
     document.addEventListener('cancel', (event) => {
+        if (event.target.open && !canCloseDialog(event.target)) event.preventDefault();
         if (event.target.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = false;
     }, true);
     document.addEventListener('close', (event) => {
         if (replacedUpdateDialogs.delete(event.target)) return;
-        event.target.querySelector('form[data-portal-refresh-dialog]')?.reset();
+        const form = event.target.querySelector('form[data-portal-refresh-dialog]');
+        if (form?.hasAttribute('data-portal-guard-unsaved') && event.target.open) return;
+        if (form) {
+            dialogValues.delete(form);
+            form.reset();
+        }
         const updateGuide = event.target.hasAttribute('data-update-guide-dialog');
         if (updateGuide) continueUpdateGuide = false;
         const trigger = dialogTriggers.get(event.target);
