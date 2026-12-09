@@ -36,8 +36,7 @@ $renderContentPanel('scheduler-service', 'daemon', 'Serviço do agendador', stat
         <div class="detail-row"><dt>Estado</dt><dd><?= $escape($labels[$serviceState] ?? 'Indisponível') ?></dd></div>
         <div class="detail-row"><dt>Início com o daemon</dt><dd><?= isset($scheduler['enabled']) ? ($scheduler['enabled'] ? 'Ativado' : 'Desativado') : 'Indisponível' ?></dd></div>
         <?php if (isset($scheduler['active'], $scheduler['capacity'])) : ?>
-            <div class="detail-row"><dt>Execuções em andamento</dt><dd><?= $escape($scheduler['active'] === 0 ? 'Nenhuma no momento' : $scheduler['active']) ?></dd></div>
-            <div class="detail-row"><dt>Limite de execuções simultâneas</dt><dd><?= $escape($scheduler['capacity']) ?></dd></div>
+            <div class="detail-row"><dt>Execuções em andamento</dt><dd><?= $escape($scheduler['active'] . ' de ' . $scheduler['capacity']) ?></dd></div>
         <?php endif; ?>
     </dl>
     <?php if ($scheduler['diagnostic'] !== null) : ?><p class="scheduler-note" role="status"><?= $escape($scheduler['diagnostic']) ?></p><?php endif; ?>

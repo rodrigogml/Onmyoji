@@ -183,7 +183,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 await evaluate('history.back()');
                 await waitFor(`!location.search.includes('schedule=') && !document.querySelector('#schedule-history')`, 'Voltar deve restaurar a lista.');
                 await evaluate(`document.querySelector('.scheduler-tabs a[href*="schedules_tab"]').click()`);
-                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('Nenhuma no momento')`, 'Agendador ocioso deve aparecer sem confundir com o limite.');
+                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('0 de 4')`, 'A atividade e o limite devem aparecer na mesma linha.');
                 await evaluate(`document.querySelector('#scheduler-email-events button[type="submit"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-email-events dd')?.textContent.includes('Habilitado')`, 'O ingresso de e-mail deve ser habilitado separadamente.');
                 await evaluate(`document.querySelector('[data-portal-show-dialog="scheduler-stop"]').click()`);
@@ -191,7 +191,7 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
                 await evaluate(`document.querySelector('#scheduler-stop button[type="submit"]').click()`);
                 await waitFor(`document.querySelector('#scheduler-service .scheduler-note')?.textContent.includes('na próxima inicialização')`, 'Parar preserva a inicialização automática.');
                 await evaluate(`document.querySelector('#scheduler-service .scheduler-controls form button[type="submit"]').click()`);
-                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('Nenhuma no momento')`, 'Iniciar deve atualizar a aba.');
+                await waitFor(`document.querySelector('#scheduler-service')?.textContent.includes('0 de 4')`, 'Iniciar deve atualizar a aba.');
                 await command('Emulation.setDeviceMetricsOverride', {width: 1200, height: 840, deviceScaleFactor: 1, mobile: false});
                 await evaluate(`document.querySelector('.scheduler-tabs a:first-child').click()`);
                 try {

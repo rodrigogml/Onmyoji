@@ -234,7 +234,7 @@ Selecione um agendamento para ver até dez ocorrências com horários no fuso do
 
 Com o agendador parado, a tela lista as definições salvas e apresenta o histórico que já estiver disponível. A próxima execução é informada pelo agendador ativo.
 
-A aba **Agendador** mostra a atividade atual e o limite de execuções simultâneas em campos separados. Use **Iniciar**, **Parar** ou **Reiniciar** para controlar a execução. **Parar** preserva a preferência para a próxima inicialização do daemon. **Desativar início automático** também para o serviço. O controle **Ingresso de eventos de e-mail** habilita ou pausa o encaminhamento autenticado das contas monitoradas ao Codex.
+A aba **Agendador** mostra as execuções em andamento e o limite de simultaneidade na mesma linha. Use **Iniciar**, **Parar** ou **Reiniciar** para controlar a execução. **Parar** preserva a preferência para a próxima inicialização do daemon. **Desativar início automático** também para o serviço. O controle **Ingresso de eventos de e-mail** habilita ou pausa o encaminhamento autenticado das contas monitoradas ao Codex.
 
 No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas senhas diferentes em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**. A senha real exige pelo menos seis caracteres e quatro dígitos já servem como senha de disfarce. As duas telas aceitam o mesmo par de senhas e têm desbloqueios independentes. Ao sair de uma tela protegida, o acesso àquela tela se encerra. No mesmo painel das senhas, ajuste **Bloquear após (minutos)** para aplicar o tempo de inatividade às duas telas. O padrão é cinco minutos.
 
