@@ -460,7 +460,12 @@ import { initializeDaemon } from './daemon-controls.js';
             sectionLoading.textContent = 'Carregando seção…';
         }, 180);
         try {
-            const reply = await fetchPortal(url, { signal: controller.signal, headers });
+            const requestUrl = new URL(url);
+            if (['mcp-nfse', 'mcp-vintem'].includes(navigationSection)
+                && document.documentElement.dataset.keepassEntryPathReady === '1') {
+                requestUrl.searchParams.set('keepass_entry_path', '1');
+            }
+            const reply = await fetchPortal(requestUrl, { signal: controller.signal, headers });
             if (navigation !== controller) return;
             if (!reply.ok || !reply.navigation || !reply.markup) {
                 notify({ kind: 'error', text: reply.message?.text || 'Não foi possível carregar esta seção.' }, navigationFeedback);

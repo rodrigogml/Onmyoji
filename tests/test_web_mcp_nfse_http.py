@@ -261,10 +261,43 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
     const autoPath = (profile) => """ + json.dumps(f"{IDENTITY}/MCP/NFSe:") + """ + profile + ':CertificadoA1';
     const customEntry = """ + json.dumps(CUSTOM_ENTRY) + """;
     await command('Security.setIgnoreCertificateErrors', {ignore: true});
-    await command('Page.navigate', {url: base + '/?section=mcp-nfse&vault_profile=fiscal'});
+    await command('Network.enable');
+    await command('Network.setBlockedURLs', {urls: ['*keepass-entry-path.js*']});
+    await command('Page.navigate', {url: base + '/?section=visao-geral'});
+    await waitFor("document.readyState === 'complete' && document.querySelector('[data-portal-view=visao-geral]')",
+                  'Página inicial indisponível.');
+    await evaluate(`{
+        document.documentElement.dataset.previousShell = 'true';
+        const link = document.createElement('a');
+        link.href = '?section=mcp-nfse&vault_profile=fiscal';
+        document.body.append(link);
+        link.click();
+    }`);
+    await waitFor("document.querySelector('#keepass-entry-reload a')", 'Uma aba sem o script deve oferecer recarregamento.');
+    await evaluate(`{
+        if (document.querySelector('#mcp-nfse-add-button')) throw new Error('A aba desatualizada apresentou um formulário inutilizável.');
+    }`);
+    await command('Network.setBlockedURLs', {urls: []});
+    await evaluate("document.querySelector('#keepass-entry-reload a').click()");
     await waitFor("document.readyState === 'complete' && document.querySelector('#mcp-nfse-add-button')",
                   'Cadastro do A1 indisponível.');
     await evaluate(`{
+        if (document.documentElement.dataset.previousShell || document.documentElement.dataset.keepassEntryPathReady !== '1') {
+            throw new Error('O recarregamento precisa inicializar os controles.');
+        }
+        document.documentElement.dataset.reloadedShell = 'true';
+        document.querySelector('a.section-link[href="?section=visao-geral"]').click();
+    }`);
+    await waitFor("document.querySelector('[data-portal-view=visao-geral]')", 'Visão geral indisponível após recarregar.');
+    await evaluate(`{
+        const link = document.createElement('a');
+        link.href = '?section=mcp-nfse&vault_profile=fiscal';
+        document.body.append(link);
+        link.click();
+    }`);
+    await waitFor("document.querySelector('#mcp-nfse-add-button')", 'A navegação com os scripts atuais deve abrir o cadastro.');
+    await evaluate(`{
+        if (!document.documentElement.dataset.reloadedShell) throw new Error('A navegação atual deve manter a página carregada.');
         const panel = document.querySelector('#mcp-nfse-profiles');
         const title = panel.querySelector('h2')?.textContent ?? '';
         if (!title.includes('Perfis') || title.includes('Produção Restrita') || !panel.innerText.includes('Nenhum perfil')) {
@@ -281,10 +314,12 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
         const entry = form.elements.credential_entry_path;
         const customize = form.elements.customize_credential_entry_path;
         const vault = form.elements.vault_profile;
+        const hint = form.querySelector('#mcp-nfse-entry-hint');
         if (form.elements.profile.value !== 'default' || !entry.disabled || entry.value !== expectedDefault || customize.checked) {
             throw new Error('O nome default deve preencher a entrada automática desabilitada.');
         }
         const disabledBackground = getComputedStyle(entry).backgroundColor;
+        if (!hint.checkVisibility()) throw new Error('A descrição do caminho automático deve ser visível.');
         form.elements.profile.value = 'matriz';
         form.elements.profile.dispatchEvent(new Event('input', {bubbles: true}));
         if (!entry.disabled || entry.value !== expectedNamedPath || new FormData(form).has('credential_entry_path')) {
@@ -292,6 +327,7 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
         }
         customize.click();
         if (entry.disabled) throw new Error('A opção de personalização deve habilitar a entrada.');
+        if (hint.checkVisibility()) throw new Error('O aviso de caminho automático deve sumir no modo personalizado.');
         if (getComputedStyle(entry).backgroundColor === disabledBackground) {
             throw new Error('A aparência da entrada deve distinguir os estados desabilitado e editável.');
         }

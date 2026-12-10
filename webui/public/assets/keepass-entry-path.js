@@ -32,4 +32,5 @@
         customPaths.delete(target);
         queueMicrotask(() => updatePath(target));
     });
+    document.documentElement.dataset.keepassEntryPathReady = '1';
 })();

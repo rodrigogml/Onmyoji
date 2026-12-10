@@ -10,6 +10,8 @@ O painel cadastra perfis de NFS-e, associa cada um a um certificado A1 no KeePas
 4. Selecione o arquivo `.pfx` ou `.p12` de até 64 KiB. Informe a senha do arquivo, quando houver, e salve. A lista apresenta o titular, o CNPJ, a validade e o caminho KeePass associado.
 5. Clique em **Testar comunicação** na linha do perfil. Uma resposta reconhecida do ADN informando ausência de documentos indica que a comunicação autenticada funcionou. Erros de transporte, certificado e autorização têm diagnósticos próprios.
 
+Se uma aba aberta durante a atualização pedir para recarregar a página, use **Atualizar página** para carregar os controles do formulário.
+
 O arquivo deve conter o certificado ICP-Brasil A1 e sua chave privada. Esta etapa usa o próprio CNPJ do certificado. O teste faz uma consulta por NSU para verificar a resposta do contribuinte em Produção Restrita. [Manual do ADN para contribuintes](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf) · [Endereços oficiais](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/apis-prod-restrita-e-producao/apis-prod-restrita-e-producao)
 
 ## Armazenamento e acesso

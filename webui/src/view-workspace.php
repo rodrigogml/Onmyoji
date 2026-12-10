@@ -102,6 +102,14 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/public-hosts-view.php'; ?>
     <?php elseif ($section === 'mcp-email') : ?>
         <?php require __DIR__ . '/mcp-email-view.php'; ?>
+    <?php elseif (in_array($section, ['mcp-nfse', 'mcp-vintem'], true) && ($portalResponse['navigation'] ?? false)
+        && ($_GET['keepass_entry_path'] ?? null) !== '1') : ?>
+        <?php $renderContentPanel('keepass-entry-reload', 'vault', 'Atualizar página', static function () use ($escape, $returnToSection): void { ?>
+            <div class="form-fields"><p>Atualize esta página para carregar os controles da entrada KeePass.</p></div>
+            <footer class="form-footer">
+                <a class="primary-button" href="<?= $escape('/' . $returnToSection) ?>">Atualizar página</a>
+            </footer>
+        <?php }); ?>
     <?php elseif ($section === 'mcp-vintem') : ?>
         <?php require __DIR__ . '/mcp-vintem-view.php'; ?>
     <?php elseif ($section === 'mcp-nfse') : ?>

@@ -99,6 +99,9 @@ $renderContentPanel('mcp-nfse-profiles', 'file', 'Perfis', static function () us
                                data-keepass-entry-prefix="<?= $escape($entryPrefix) ?>" data-keepass-entry-suffix="<?= $escape($entrySuffix) ?>"
                                data-keepass-entry-name="profile" data-keepass-entry-require-profile
                                autocomplete="off" autocapitalize="none" spellcheck="false" required disabled>
+                        <small id="mcp-nfse-entry-hint" class="form-field-hint keepass-entry-automatic-hint">
+                            Caminho gerado automaticamente. Ative Personalizar entrada KeePass para editar.
+                        </small>
                     </label>
                     <label class="form-field"><span>Certificado A1</span>
                         <input type="file" id="mcp-nfse-certificate" accept=".pfx,.p12" required

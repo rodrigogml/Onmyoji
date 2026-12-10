@@ -166,9 +166,14 @@ a {
 }
 
 [data-keepass-entry-prefix]:disabled {
-    background: color-mix(in srgb, var(--field), var(--muted) 13%);
+    background: color-mix(in srgb, var(--field), var(--muted) 22%);
     border-color: var(--border);
+    border-style: dashed;
     cursor: not-allowed;
+}
+
+[data-keepass-entry-prefix]:enabled + .keepass-entry-automatic-hint {
+    display: none;
 }
 
 :where(input:is([type="checkbox"], [type="radio"], [type="range"])) {
