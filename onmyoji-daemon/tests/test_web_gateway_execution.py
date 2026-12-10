@@ -1496,7 +1496,8 @@ def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gat
     identifier, original = stage_upload(gateway, owner, chat, "mensagem.bin", data)
     transcribed_paths = []
     if transcribe:
-        def mock_transcribe(path):
+        def mock_transcribe(path, *, channel):
+            assert channel == "web"
             assert path.suffix == ".wav" and path.read_bytes() == data
             transcribed_paths.append(path)
             return "Texto transcrito automaticamente."

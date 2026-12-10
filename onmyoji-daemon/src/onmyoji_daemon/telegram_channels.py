@@ -17,6 +17,7 @@ from typing import Any
 import weakref
 
 from .telegram_delivery import DeliveryOwner, DeliverySuppressed, DeliveryUncertain
+from .execution_gateway.media_policy import validate_telegram_media
 
 _EXTERNAL_LOCKS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _EXTERNAL_LOCKS_GUARD = threading.Lock()
@@ -424,9 +425,8 @@ class TelegramChannels:
             except ArtifactPathError as error:
                 raise ValueError(str(error)) from error
             size = path.stat().st_size
-            if size > self.settings.max_outbound_media_bytes:
-                raise ValueError("Arquivo excede o limite de envio do gateway.")
             if kind not in routes: raise ValueError("Tipo de anexo inválido.")
+            validate_telegram_media(self.settings, path, kind)
             with self.database_lock:
                 total = self.database.execute(
                     "SELECT COALESCE(SUM(size), 0) FROM conversation_attachments "

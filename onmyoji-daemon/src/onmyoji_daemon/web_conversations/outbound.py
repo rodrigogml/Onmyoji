@@ -14,6 +14,7 @@ import time
 
 from ..mcp.artifacts import authorized_file, reject_links, transfer_roots
 from ..execution_gateway.response import MEDIA, UNAVAILABLE, response_text
+from ..execution_gateway.media_policy import MediaPolicyError, channel_audio, channel_files
 from ..execution_gateway.web_attachments import WebAttachmentPreparationError, stage_web_attachment, web_execution_staging
 from .attachments import MAX_RETAINED_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, migrate_web_attachments
 from .repository import MAX_ACTIVITY, MAX_PAGE, WebConversationError, _search_key, _validate_text
@@ -342,9 +343,10 @@ def _unavailable(identifier, caption):
 def prepare_final_response(gateway, active, blocks):
     """Prepara cópias privadas e remove as que a transação final não adotar."""
     web, settings = gateway.store.web, gateway.settings
+    policy, audio = channel_files(settings, "web"), channel_audio(settings, "web")
     files = WebAttachmentFiles(settings.root, settings.project)
-    prepared = PreparedResponse([], {}, settings.max_retained_attachment_bytes)
-    remaining = settings.max_batch_attachment_bytes
+    prepared = PreparedResponse([], {}, policy.max_retained_attachment_bytes)
+    remaining = policy.max_outbound_batch_bytes
     with web.store.lock:
         destination = web.db.execute("""SELECT w.id,w.owner FROM web_conversations w
             JOIN conversations c ON c.chat_id=w.gateway_id
@@ -362,14 +364,18 @@ def prepare_final_response(gateway, active, blocks):
             try:
                 if destination is None:
                     raise _error("turn_closed", "A conversa mudou durante a resposta.")
+                if len(prepared.files) >= policy.max_outbound_media_per_turn:
+                    raise _error("message_too_large", "A resposta excede a quantidade de anexos permitida.")
                 if kind == "sticker":
                     source = block
                 else:
                     key = {"outbox": "file_name", "workspace": "file_path", "attachment": "attachment_id"}[block["source"]]
                     source = {key: block["reference"], "type": kind}
                 attachment, context = _prepare(gateway, active, files, destination[1], destination[0], source,
-                                               min(remaining, settings.max_attachment_bytes, settings.max_outbound_media_bytes))
+                                               min(remaining, policy.max_outbound_media_bytes))
                 _check_media("image" if kind == "image_edit" else kind, attachment.media_type)
+                if attachment.media_type.startswith("audio/"):
+                    audio.validate_file(attachment.path, name=attachment.name, outbound=True)
                 prepared.files[attachment.id] = attachment
                 remaining -= attachment.size
             except (OSError, ValueError, WebConversationError):
@@ -414,6 +420,7 @@ def copy_composition(web, files, cleanup, owner, source, target, message, serial
 
 def _publish(gateway, active, key, blocks):
     web, settings = gateway.store.web, gateway.settings
+    policy, audio = channel_files(settings, "web"), channel_audio(settings, "web")
     fingerprint = _validate_blocks(blocks)
     with web.store.lock:
         conversation, owner, closed = _active_row(web, active)
@@ -424,7 +431,7 @@ def _publish(gateway, active, key, blocks):
         raise _error("turn_closed", "O turno já solicitou conclusão com mídia.")
     files = WebAttachmentFiles(settings.root, settings.project)
     prepared, public, searchable = [], [], []
-    remaining = settings.max_batch_attachment_bytes
+    remaining = policy.max_outbound_batch_bytes
     try:
         for block in blocks:
             kind = block["type"]
@@ -435,10 +442,14 @@ def _publish(gateway, active, key, blocks):
             if kind in {"text", "table"}:
                 public.append(block)
                 continue
+            if len(prepared) >= policy.max_outbound_media_per_turn:
+                raise _error("message_too_large", "A resposta excede a quantidade de anexos permitida.")
             attachment, context = _prepare(gateway, active, files, owner, conversation, block,
-                                           min(remaining, settings.max_attachment_bytes, settings.max_outbound_media_bytes))
+                                           min(remaining, policy.max_outbound_media_bytes))
             prepared.append(attachment)
             _check_media(kind, attachment.media_type)
+            if attachment.media_type.startswith("audio/"):
+                audio.validate_file(attachment.path, name=attachment.name, outbound=True)
             remaining -= attachment.size
             searchable.append(block.get("caption") or context or attachment.name)
             public.append({"type": kind, "attachment_id": attachment.id,
@@ -457,7 +468,7 @@ def _publish(gateway, active, key, blocks):
             used_count, used_bytes = web.db.execute("""SELECT COUNT(*),COALESCE(SUM(size),0)
                 FROM web_attachments WHERE conversation_id=?""", (conversation,)).fetchone()
             if (used_count + len(prepared) > MAX_RETAINED_ATTACHMENTS or
-                    used_bytes + sum(file.size for file in prepared) > settings.max_retained_attachment_bytes):
+                    used_bytes + sum(file.size for file in prepared) > policy.max_retained_attachment_bytes):
                 raise _error("attachment_quota_exceeded", "Limite de arquivos da conversa atingido.")
             identifier, sequence, now = secrets.token_urlsafe(18), web._sequence(conversation), time.time()
             preview = "\n".join(searchable)
@@ -523,10 +534,11 @@ def handle_web_outbound(gateway, active, tool, arguments):
             active.silent_completion = True
             result["completion_requested"] = True
         elif tool == "get_capabilities":
+            policy = channel_files(settings, "web")
             result = {"block_types": ["text", "table", *FILE_KINDS, "sticker"],
                       "max_blocks": MAX_BLOCKS, "max_text_bytes": MAX_MESSAGE_BYTES, "max_deliveries": MAX_DELIVERIES,
-                      "max_file_bytes": min(settings.max_attachment_bytes, settings.max_outbound_media_bytes),
-                      "max_batch_bytes": settings.max_batch_attachment_bytes, "image_types": list(RASTER_FORMATS),
+                      "max_file_bytes": policy.max_outbound_media_bytes, "max_files": policy.max_outbound_media_per_turn,
+                      "max_batch_bytes": policy.max_outbound_batch_bytes, "image_types": list(RASTER_FORMATS),
                       "sticker_types": ["image/webp", "video/webm"]}
         elif tool == "get_outbox":
             result = {"outbox": str(_outbox(gateway, active))}
@@ -537,6 +549,8 @@ def handle_web_outbound(gateway, active, tool, arguments):
         result = {"status": "rejected", "code": error.code, "message": str(error)}
     except WebAttachmentPreparationError as error:
         result = {"status": "rejected", "code": "attachment_unavailable", "message": str(error)}
+    except MediaPolicyError as error:
+        result = {"status": "rejected", "code": error.code, "message": str(error)}
     except (OSError, ValueError):
         result = {"status": "rejected", "code": "invalid_source", "message": "Não foi possível preparar o conteúdo informado."}
     return {"contentItems": [{"type": "inputText", "text": json.dumps(result, ensure_ascii=False)}],

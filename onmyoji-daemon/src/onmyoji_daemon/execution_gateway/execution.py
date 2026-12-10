@@ -32,6 +32,7 @@ from ..telegram_process import ProcessRecoveryError, record_process, recover_pro
 from ..telegram_thread_lifecycle import TelegramThreadLifecycleError
 from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
 from .mcp_activity import mcp_activity_details
+from .media_policy import channel_audio, validate_telegram_media
 from .recovery import ExecutionRecovery
 from .turn_telemetry import TurnTelemetry, normalize_context_usage, normalize_file_changes, normalize_plan, normalize_turn_diff
 from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
@@ -768,6 +769,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             try:
                 if not output.is_file():
                     self._tts(plain_text(answer), output)
+                validate_telegram_media(self.settings, output, "voice")
             except Exception:
                 answer = ("Não consegui gerar a resposta em áudio.\n\n" + answer) if self.settings.voice_fallback_to_text else "Não consegui gerar a resposta em áudio. Altere o modo para texto."
             else:
@@ -860,6 +862,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         inputs: list[dict[str, Any]] = []
         audio_received = False
         transcripts: list[str] = []
+        audio_policy = channel_audio(self.settings, "web" if web else "telegram")
         if web and attachments:
             directory = web_execution_staging(self.settings.project, active.execution_id)
             self.store.retain(str(directory), active.execution_id)
@@ -882,10 +885,11 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if steering and not self.capabilities.input_supported(kind):
                 raise CodexProtocolError("O formato anexado não é aceito durante um turno.", kind="not_sent")
             data = {"id": attachment["id"], "kind": kind, "name": attachment["name"], "mime_type": mime, "local_path": str(path)}
-            if kind == "voice" or (web and kind == "audio"):
+            if (kind == "voice" and audio_policy.transcribe_voice) or (kind == "audio" and audio_policy.transcribe_audio):
                 transcription = attachment.get("transcription")
                 if not isinstance(transcription, dict):
-                    transcription = self._voice_transcription(path, active.conversation_id)
+                    transcription = (self._voice_transcription(path, active.conversation_id, channel="web") if web
+                                     else self._voice_transcription(path, active.conversation_id))
                 data["transcription"] = transcription
                 if web:
                     audio_received = True
@@ -977,7 +981,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 if (turn_context or {}).get("web_voice_reply"):
                     inputs.append({"type": "text", "text": "Selecionei a resposta em áudio. O Gateway fará a síntese "
                                    "do texto final. Quando o pedido permitir, use frases naturais e responda em até "
-                                   f"{self.settings.voice_max_text} caracteres."})
+                                   f"{channel_audio(self.settings, 'web').voice_max_text} caracteres."})
             elif not system_result:
                 turn_attachments = [*(attachments or []), *self._external_attachment_rows(conversation, external_ids)]
                 inputs = [{"type": "text", "text": text}] if email else self._serialize_input(active, text, turn_attachments, turn_context, structured_content) if structured_content else self._serialize_input(active, text, turn_attachments, turn_context)

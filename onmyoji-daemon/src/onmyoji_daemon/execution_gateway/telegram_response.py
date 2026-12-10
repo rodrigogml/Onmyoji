@@ -12,6 +12,7 @@ import time
 
 from ..mcp.artifacts import authorized_file, reject_links, transfer_roots
 from ..telegram_formatting import render_html, split_html
+from .media_policy import channel_files, validate_telegram_media
 from .response import MEDIA, UNAVAILABLE, block_text, interaction_text
 
 
@@ -79,8 +80,8 @@ def _snapshot(source: Path, outbox: Path, maximum: int) -> tuple[Path, int]:
 def telegram_parts(gateway, active, blocks):
     """Prepara mídia permitida e representa os demais blocos em texto."""
     parts = []
-    maximum = gateway.settings.max_outbound_media_bytes
-    remaining = maximum
+    policy = channel_files(gateway.settings, "telegram")
+    remaining, count = policy.max_outbound_batch_bytes, 0
     for block in blocks:
         kind = block["type"]
         if kind not in (*MEDIA, "sticker"):
@@ -94,14 +95,18 @@ def telegram_parts(gateway, active, blocks):
             continue
         caption = block.get("caption", "")
         try:
-            if (kind not in _METHODS or not gateway.settings.agent_outbound_media
+            if (kind not in _METHODS or count >= policy.max_outbound_media_per_turn or not gateway.settings.agent_outbound_media
                     or active.source_trust not in {"OWNER", "AUTHORIZED_USER"}):
                 raise ValueError("Mídia indisponível neste turno.")
-            source = _media_source(gateway, active, block, remaining)
+            target = _METHODS[kind][1]
+            maximum = min(remaining, policy.outbound_limit(target))
+            source = _media_source(gateway, active, block, maximum)
+            validate_telegram_media(gateway.settings, source, target)
             active.outbox = active.outbox or gateway._outbox(active.conversation_id, active.execution_id)
             gateway.store.retain(str(active.outbox), active.execution_id)
-            path, size = _snapshot(source, active.outbox, remaining)
+            path, size = _snapshot(source, active.outbox, maximum)
             remaining -= size
+            count += 1
             parts.append({"media": kind, "path": str(path), "size": size, "caption": caption})
         except (OSError, RuntimeError, ValueError):
             parts.append({"text": f"{caption} — {UNAVAILABLE}" if caption else UNAVAILABLE, "plain": True})

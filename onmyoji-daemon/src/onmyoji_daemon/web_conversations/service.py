@@ -21,7 +21,8 @@ from ..setup_initial import load_system
 from ..state_layout import codex_home
 from ..config_publication import write_instance_text
 from .account_login import WebCodexLogin
-from .attachments import IO_CHUNK, MAX_MESSAGE_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
+from .attachments import IO_CHUNK, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
+from ..execution_gateway.media_policy import MediaPolicyError, channel_audio, channel_files
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
@@ -346,6 +347,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _upload(self, owner, conversation, query):
         settings = self.server.gateway.settings
+        policy = channel_files(settings, "web")
         repository = self.server.gateway.store.web.attachments
         lengths = self.headers.get_all("Content-Length", [])
         if ("name" not in query or query.keys() - {"name", "upload_id"}
@@ -354,8 +356,10 @@ class _Handler(BaseHTTPRequestHandler):
                 or self.headers.get_content_type() != "application/octet-stream"):
             raise ValueError
         size = int(lengths[0])
-        if size > settings.max_attachment_bytes:
+        if size > policy.max_attachment_bytes:
             raise WebConversationError("attachment_too_large", "O arquivo ultrapassa o limite de tamanho.")
+        if not policy.accepts(query["name"]):
+            raise WebConversationError("invalid_attachments", "A extensão do arquivo não é aceita na Web UI.")
         upload_id = query.get("upload_id")
         if upload_id is not None and re.fullmatch(IDENTIFIER, upload_id) is None:
             raise ValueError
@@ -364,8 +368,14 @@ class _Handler(BaseHTTPRequestHandler):
         attachment = files.prepare(self.rfile, size, query["name"])
         retained = False
         try:
+            if attachment.media_type.startswith("audio/"):
+                try:
+                    channel_audio(settings, "web").validate_file(attachment.path, name=attachment.name)
+                except MediaPolicyError as error:
+                    code = "attachment_too_large" if error.code == "audio_too_large" else "invalid_attachments"
+                    raise WebConversationError(code, str(error)) from error
             record = repository.stage(owner, conversation, generation, upload_id, attachment,
-                                      retained_bytes=settings.max_retained_attachment_bytes)
+                                      retained_bytes=policy.max_retained_attachment_bytes)
             retained = record["id"] == attachment.id
             return 201, {"attachment": record}
         finally:
@@ -374,10 +384,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _attachment_options(self):
         settings = self.server.gateway.settings
-        return {"voice_replies": getattr(settings, "voice_enabled", False), "limits": {
-            "max_files": MAX_MESSAGE_ATTACHMENTS,
-            "max_file_bytes": settings.max_attachment_bytes,
-            "max_batch_bytes": settings.max_batch_attachment_bytes,
+        files, audio = channel_files(settings, "web"), channel_audio(settings, "web")
+        return {"voice_replies": audio.voice_enabled, "limits": {
+            "max_files": files.max_inbound_count,
+            "max_file_bytes": files.max_attachment_bytes,
+            "max_batch_bytes": files.max_batch_attachment_bytes,
+            "max_audio_bytes": min(files.max_attachment_bytes, audio.audio_in_bytes or files.max_attachment_bytes),
+            "max_audio_seconds": audio.audio_in_seconds,
         }}
 
     def _attachment(self, owner, conversation, identifier, query):
@@ -740,6 +753,7 @@ class _Handler(BaseHTTPRequestHandler):
         voice_notes = fields.get("voice_note_ids", [])
         if not isinstance(identifiers, list) or not isinstance(voice_notes, list):
             raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
+        policy = channel_files(gateway.settings, "web")
         text = fields.get("text", "")
         skill_ids = fields.get("skill_ids")
         resolve_skills = self.server.skills.prepare(text, skill_ids)
@@ -753,7 +767,8 @@ class _Handler(BaseHTTPRequestHandler):
                                              limit=gateway.settings.max_pending_items, resolve_options=resolve,
                                              attachment_ids=identifiers, voice_note_ids=voice_notes,
                                              reply_mode=reply_mode, skill_ids=skill_ids, resolve_skills=resolve_skills,
-                                             attachment_batch_limit=gateway.settings.max_batch_attachment_bytes,
+                                             attachment_batch_limit=policy.max_batch_attachment_bytes,
+                                             attachment_count_limit=policy.max_inbound_count,
                                               suggest_title=self.server.titles is not None, block_reply=fields.get("block_reply"))
         )
         gateway._wake_worker("web:" + conversation)
@@ -932,7 +947,7 @@ class WebConversationsServer:
         host, port = self.server.server_address
         self.thread.start()
         write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token,
-            "max_attachment_bytes": self.server.gateway.settings.max_attachment_bytes}))
+            "max_attachment_bytes": channel_files(self.server.gateway.settings, "web").max_attachment_bytes}))
         if self.maintain_conversations:
             self.server.lifecycle.start()
         if self.server.titles is not None:

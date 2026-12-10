@@ -2,16 +2,21 @@
 
 from contextlib import closing, contextmanager
 import http.client
+from importlib.util import find_spec
 import json
 from pathlib import Path
+import re
 import shutil
 import ssl
+import sys
+import sysconfig
 import threading
 from types import SimpleNamespace
 import urllib.error
 from urllib.parse import urlencode
 import urllib.request
 from uuid import uuid4
+import venv
 
 import pytest
 
@@ -71,6 +76,67 @@ def gateway_for(root):
     (service / "config.toml").write_text('schema_version=1\n[telegram]\nvault_profile="fixture"\ntoken_entry="fixture"\n',
                                          encoding="utf-8")
     return Gateway(Settings.load(root, service))
+
+
+def test_channel_media_pages_save_web_policy_without_changing_telegram(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    checkout = Path(__file__).resolve().parents[1]
+    shutil.copytree(checkout / "webui", tmp_path / "webui")
+    shutil.copytree(checkout / "onmyoji-daemon/src", tmp_path / "onmyoji-daemon/src", ignore=shutil.ignore_patterns("__pycache__"))
+    gateway = gateway_for(tmp_path)
+    create_admin(php, tmp_path)
+    environment = tmp_path / "venv"
+    venv.EnvBuilder(system_site_packages=True).create(environment)
+    site_packages = Path(sysconfig.get_path("purelib", vars={"base": str(environment), "platbase": str(environment)}))
+    dependencies = dict.fromkeys(str(Path(find_spec(name).origin).parent.parent) for name in ("aiohttp", "pykeepass"))
+    (site_packages / "test-dependencies.pth").write_text("\n".join(dependencies), encoding="utf-8")
+    interpreter = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    with (tmp_path / "configs/onmyoji-system.toml").open("a", encoding="utf-8") as config:
+        config.write(f'\n[python]\nmode="global"\nexecutable={json.dumps(interpreter.as_posix())}\n')
+    browser, _ = new_browser()
+    with closing(gateway.database), panel(php, tmp_path, monkeypatch) as (url, process):
+        sign_in(browser, url, server=process)
+        route = "/?section=anexos"
+        status, _, page = open_panel(browser, url, route)
+        assert status == 200 and "Anexos das conversas Web" in page
+        assert page.index(">Skin</span>") < page.index(">Anexos</span>") < page.index(">Áudio</span>")
+        assert page.index("Canais de comunicação</p>") < page.index("MCP: Ferramentas</p>")
+        revision = re.search(r'name="revision" value="([0-9a-f]{64})"', page)[1]
+        form = {"csrf": csrf_from(page), "action": "channel-media:web_files", "revision": revision,
+                "fields[max_attachment_bytes]": "2", "fields[max_batch_attachment_bytes]": "4",
+                "fields[max_inbound_count]": "1", "fields[max_outbound_media_bytes]": "8",
+                "fields[max_outbound_batch_bytes]": "16", "fields[max_outbound_media_per_turn]": "3",
+                "fields[max_retained_attachment_bytes]": "32", "fields[extensions]": "PDF, xml"}
+        status, _, saved = open_panel(browser, url, route, form, headers={"Accept": "application/json"})
+        assert status == 200 and json.loads(saved)["ok"] is True
+        assert gateway.settings.web_files.max_attachment_bytes == 20 * 1024**2
+        settings = Settings.load(tmp_path, gateway.settings.data_dir)
+        assert settings.web_files.max_attachment_bytes == 2 * 1024**2
+        assert settings.web_files.max_outbound_media_bytes == 8 * 1024**2
+        assert settings.web_files.extensions == "pdf,xml"
+        assert settings.telegram_files.max_attachment_bytes == 20 * 1024**2
+        assert open_panel(browser, url, route, form, headers={"Accept": "application/json"})[0] == 409
+        audio_page = open_panel(browser, url, "/?section=audio")[2]
+        assert "Áudio das conversas Web" in audio_page
+        audio_form = {"csrf": csrf_from(audio_page), "action": "channel-media:web_audio",
+                      "revision": re.search(r'name="revision" value="([0-9a-f]{64})"', audio_page)[1],
+                      "fields[audio_in_bytes]": "1", "fields[audio_out_bytes]": "2",
+                      "fields[audio_in_seconds]": "0", "fields[audio_out_seconds]": "0",
+                      "fields[voice_format]": "mp3", "fields[voice_speed]": "1", "fields[voice_max_text]": "3000"}
+        assert open_panel(browser, url, "/?section=audio", audio_form, headers={"Accept": "application/json"})[0] == 200
+        assert "Anexos do Telegram" in open_panel(browser, url, "/?section=telegram")[2]
+        gateway.settings = Settings.load(tmp_path, gateway.settings.data_dir)
+        assert gateway.settings.web_audio.voice_max_text == 3000
+        assert gateway.settings.telegram_audio.voice_max_text == 3500
+        (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+        with closing(start_web_conversations(gateway)):
+            status, options = request(browser, url, "/api/conversations/options?attachments=1")
+            assert status == 200 and options["limits"] == {
+                "max_files": 1, "max_file_bytes": 2 * 1024**2, "max_batch_bytes": 4 * 1024**2,
+                "max_audio_bytes": 1024**2, "max_audio_seconds": 0,
+            }
 
 
 def install_model_catalog(gateway, monkeypatch):

@@ -74,12 +74,24 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
             picker.click();
             return;
         }
-        const capture = { thread, keep: true, parts: [], bytes: 0, limit: 20 * 1024 * 1024 };
+        const capture = { thread, keep: true, parts: [], bytes: 0 };
         session = capture;
         if (thread.sendFeedback?.source === 'attachments') report(thread, '');
         changed();
         discard.focus({ preventScroll: true });
-        void captureLimit(thread).then((bytes) => { capture.limit = bytes; }).catch(() => {});
+        let limits;
+        try {
+            limits = await captureLimit(thread);
+        } catch {
+            limits = null;
+        }
+        if (capture !== session) return;
+        if (!limits || !(limits.bytes > 0)) {
+            session = null;
+            report(thread, limits ? 'O rascunho já atingiu o limite de anexos.' : 'Não foi possível consultar os limites de gravação.');
+            changed();
+            return;
+        }
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             if (capture !== session || thread !== getThread() || !canAttach(thread)) {
@@ -93,7 +105,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
                 if (!capture.keep || !data.size) return;
                 capture.parts.push(data);
                 capture.bytes += data.size;
-                if (capture.bytes >= capture.limit * 0.97 && recorder.state === 'recording') end(capture, true);
+                if (capture.bytes >= limits.bytes * 0.97 && recorder.state === 'recording') end(capture, true);
             });
             recorder.addEventListener('error', () => {
                 if (capture !== session) return;
@@ -120,7 +132,12 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
             }, { once: true });
             recorder.start(500);
             capture.started = performance.now();
-            capture.timer = setInterval(() => { clock.textContent = elapsed(capture.started); }, 500);
+            capture.timer = setInterval(() => {
+                clock.textContent = elapsed(capture.started);
+                if (limits.seconds && performance.now() - capture.started >= limits.seconds * 1000 - 500) {
+                    end(capture, true);
+                }
+            }, 250);
             render();
             finish.focus({ preventScroll: true });
         } catch (error) {

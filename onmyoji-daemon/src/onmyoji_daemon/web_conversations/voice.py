@@ -9,6 +9,7 @@ import threading
 import time
 
 from ..mcp.eccovox.service import EccoVoxService
+from ..execution_gateway.media_policy import channel_audio, channel_files
 from ..telegram_formatting import plain_text
 from .attachments import MAX_RETAINED_ATTACHMENTS, PreparedAttachment, WebAttachmentFiles
 
@@ -45,18 +46,25 @@ class WebVoiceReplies:
             return False
         message, text = task
         settings = self.gateway.settings
+        policy, voice = channel_files(settings, "web"), channel_audio(settings, "web")
         files = WebAttachmentFiles(settings.root, settings.project)
         prepared = None
         try:
-            if settings.voice_enabled:
+            if voice.voice_enabled:
                 speech = plain_text(text).strip()
-                excerpt = len(speech) > settings.voice_max_text
+                excerpt = len(speech) > voice.voice_max_text
                 audio = EccoVoxService(settings.root).speech_bytes(
-                    settings.voice_profile, speech[:settings.voice_max_text], settings.voice_format,
-                    voice=settings.voice_name or None, language=settings.voice_language or None, speed=settings.voice_speed)
-                if 0 < len(audio) <= min(settings.max_attachment_bytes, settings.max_outbound_media_bytes):
-                    name = ("Trecho da resposta" if excerpt else "Resposta") + "." + settings.voice_format
-                    prepared = files.prepare(BytesIO(audio), len(audio), name)
+                    voice.voice_profile, speech[:voice.voice_max_text], voice.voice_format,
+                    voice=voice.voice_name or None, language=voice.voice_language or None, speed=voice.voice_speed)
+                if 0 < len(audio) <= min(policy.max_outbound_media_bytes, policy.max_outbound_batch_bytes):
+                    name = ("Trecho da resposta" if excerpt else "Resposta") + "." + voice.voice_format
+                    candidate = files.prepare(BytesIO(audio), len(audio), name)
+                    try:
+                        voice.validate_file(candidate.path, name=candidate.name, outbound=True)
+                    except (OSError, ValueError):
+                        files.remove(candidate.id, str(candidate.path))
+                    else:
+                        prepared = candidate
         except (OSError, ValueError, RuntimeError):
             pass  # O texto final continua disponível quando a síntese falha.
         try:
@@ -81,13 +89,16 @@ class WebVoiceReplies:
             attached = False
             now = time.time()
             if audio is not None and audio.media_type.startswith("audio/"):
+                policy = channel_files(self.gateway.settings, "web")
                 count, used = self.web.db.execute("""SELECT COUNT(*),COALESCE(SUM(size),0) FROM web_attachments
                     WHERE conversation_id=?""", (conversation,)).fetchone()
-                if count < MAX_RETAINED_ATTACHMENTS and used + audio.size <= self.gateway.settings.max_retained_attachment_bytes:
+                position, sent = self.web.db.execute("""SELECT COUNT(*),COALESCE(SUM(size),0) FROM web_attachments
+                    WHERE message_id=?""", (message,)).fetchone()
+                if (count < MAX_RETAINED_ATTACHMENTS and used + audio.size <= policy.max_retained_attachment_bytes
+                        and position < policy.max_outbound_media_per_turn and sent + audio.size <= policy.max_outbound_batch_bytes):
                     from .outbound import add_attachment
 
                     blocks = json.loads(serialized) if serialized is not None else None
-                    position = sum("attachment_id" in block for block in blocks or [])
                     add_attachment(self.web.db, conversation, generation, message, position, audio, now)
                     if blocks is not None:
                         blocks.append({"type": "voice", "id": secrets.token_urlsafe(18), "attachment_id": audio.id,

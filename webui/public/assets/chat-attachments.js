@@ -192,9 +192,10 @@ export function bindChatAttachments(chat, {
         getThread, canAttach, addFiles, report: draftFeedback, changed: controlsChanged,
         async captureLimit(thread) {
             await primeCapabilities(thread);
-            const { max_file_bytes, max_batch_bytes } = directory(thread).limits;
+            const { max_file_bytes, max_batch_bytes, max_audio_bytes, max_audio_seconds } = directory(thread).limits;
             const used = thread.attachmentDraft.reduce((sum, entry) => sum + entry.file.size, 0);
-            return Math.min(max_file_bytes, max_batch_bytes - used);
+            return { bytes: Math.min(max_audio_bytes ?? max_file_bytes, max_batch_bytes - used),
+                seconds: max_audio_seconds ?? 0 };
         },
     });
 

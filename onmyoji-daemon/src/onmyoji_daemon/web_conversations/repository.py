@@ -1321,8 +1321,7 @@ class WebConversationRepository:
 
     def _append_to_queue(self, conversation: str, generation: int, client_message_id: str, fingerprint: str,
                          text: str, identifiers: list[str], submitted: dict[str, Any],
-                         attachment_batch_limit: int) -> dict[str, Any] | None:
-        from .attachments import MAX_MESSAGE_ATTACHMENTS
+                         attachment_batch_limit: int, attachment_count_limit: int) -> dict[str, Any] | None:
         from .skills import MAX_SELECTED_SKILLS
 
         queued = self.db.execute(f"""SELECT m.id,m.updated_at,i.id,i.text,i.attachment_ids,i.turn_context,
@@ -1339,7 +1338,7 @@ class WebConversationRepository:
             return None
         combined = "\n\n".join(part for part in (old_text, text) if part.strip())
         files = list(dict.fromkeys([*json.loads(old_attachments), *identifiers]))
-        if len(combined) > MAX_TEXT or len(files) > MAX_MESSAGE_ATTACHMENTS:
+        if len(combined) > MAX_TEXT or len(files) > attachment_count_limit:
             raise WebConversationError("queue_limit", "O texto ou a quantidade de anexos excede o limite da mensagem na fila.")
 
         voice_notes = set(context.get("voice_note_ids", ())).union(submitted.get("voice_note_ids", ()))
@@ -1414,16 +1413,18 @@ class WebConversationRepository:
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
                attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
-               suggest_title: bool = False, block_reply: dict | None = None) -> dict[str, Any]:
+               suggest_title: bool = False, block_reply: dict | None = None,
+               attachment_count_limit: int | None = None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
         from .skills import validate_skill_ids
 
+        attachment_count_limit = MAX_MESSAGE_ATTACHMENTS if attachment_count_limit is None else attachment_count_limit
         _validate_id(client_message_id)
         if not isinstance(text, str) or reply_mode not in ("audio", "text"):
             raise WebConversationError("invalid_request", "Mensagem inválida.")
         identifiers = [] if attachment_ids is None else attachment_ids
-        if (not isinstance(identifiers, list) or len(identifiers) > MAX_MESSAGE_ATTACHMENTS or
+        if (not isinstance(identifiers, list) or len(identifiers) > attachment_count_limit or
                 any(not isinstance(value, str) or PUBLIC_ID.fullmatch(value) is None for value in identifiers) or
                 len(set(identifiers)) != len(identifiers)):
             raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
@@ -1513,7 +1514,7 @@ class WebConversationRepository:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
             if block_reply is None:
                 if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
-                                                     context, attachment_batch_limit):
+                                                     context, attachment_batch_limit, attachment_count_limit):
                     return appended
             self.attachments.validate_for_submission(conversation, generation, identifiers, batch_bytes=attachment_batch_limit,
                                                      voice_notes=notes)

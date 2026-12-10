@@ -43,6 +43,9 @@ from .codex_reset import available_reset_credits, reset_credit_count, reset_cred
 from .telegram_login import TelegramLogin
 from .instructions import InstructionComposer, TelegramTurnContext
 from .instance import identity, telegram_configuration_path
+from .execution_gateway.media_policy import (AttachmentPolicy, AudioPolicy, MediaPolicyError, TELEGRAM_DOWNLOAD_BYTES,
+                                              channel_audio, channel_files, read_policy, validate_telegram_media,
+                                              with_channel_policies)
 from .codex_execution import CodexExecutionError, CodexLaunch
 from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model, service_tiers_for_model, valid_service_tier
 from .mcp.credentials import CredentialError, KeePassCredentialResolver
@@ -128,6 +131,10 @@ class Settings:
     post_turn_results: bool = False
     user_roles_enabled: bool = False
     service_tier: str = ""
+    web_files: AttachmentPolicy | None = None
+    telegram_files: AttachmentPolicy | None = None
+    web_audio: AudioPolicy | None = None
+    telegram_audio: AudioPolicy | None = None
 
     @property
     def state_dir(self) -> Path:
@@ -135,9 +142,14 @@ class Settings:
         return self.root / "state" / "daemon" / "services" / "telegram"
 
     @classmethod
-    def load(cls, root: Path, data_dir: Path) -> "Settings":
+    def load(cls, root: Path, data_dir: Path, *, verify_vault: bool = True, media_document: dict | None = None) -> "Settings":
         path = telegram_configuration_path(root)
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            if verify_vault:
+                raise
+            data = {"schema_version": 2}
         if type(data.get("schema_version")) is not int or data.get("schema_version") not in {1, 2}: raise ValueError("unsupported telegram schema")
         telegram, agent, limits, voice, totp = data.get("telegram", {}), data.get("agent", {}), data.get("limits", {}), data.get("voice_reply", {}), data.get("totp", {})
         try:
@@ -156,7 +168,7 @@ class Settings:
         entry = str(telegram.get("token_entry") or "")
         from .agent_notification.configuration import NotificationConfiguration
         notification = NotificationConfiguration(root).load()
-        if (not profile or not entry) and notification["telegram_receiver_enabled"]: raise ValueError("Perfil de vault MCP e entrada do token são obrigatórios")
+        if verify_vault and (not profile or not entry) and notification["telegram_receiver_enabled"]: raise ValueError("Perfil de vault MCP e entrada do token são obrigatórios")
         idle = int(app_server.get("idle_timeout_seconds") or 1800)
         if idle < 60: raise ValueError("App Server idle timeout must be at least 60 seconds")
         per_file, batch, pending, retained = int(limits.get("max_attachment_bytes") or 20 * 1024 * 1024), int(limits.get("max_batch_attachment_bytes") or 50 * 1024 * 1024), int(limits.get("max_pending_items") or 50), int(limits.get("max_retained_attachment_bytes") or 250 * 1024 * 1024)
@@ -173,7 +185,7 @@ class Settings:
         # runtime e pelo Telegram; preservamos configurações já criadas.
         voice_format = "mp3" if requested_format == "opus" else requested_format
         if enabled and (not voice_profile or voice_format not in {"mp3", "wav", "flac"} or not 1 <= voice_text <= 4000 or not 1 <= auto_off <= 1440): raise ValueError("Telegram voice reply configuration is invalid")
-        if bool(totp.get("enabled", False)) and notification["telegram_receiver_enabled"]:
+        if verify_vault and bool(totp.get("enabled", False)) and notification["telegram_receiver_enabled"]:
             real, fake = str(totp.get("real_password_entry") or ""), str(totp.get("fake_password_entry") or "")
             if not real or not fake:
                 raise ValueError("TOTP habilitado exige as entradas de senha real e falsa no vault MCP.")
@@ -192,7 +204,8 @@ class Settings:
         service_tier = system.get("service_tier", "")
         if not valid_service_tier(service_tier):
             raise ValueError("Velocidade configurada para o Codex inválida.")
-        return replace(value, busy_input_policy=policy if policy in {"queue", "steer"} else "queue", preparation_workers=max(1, min(16, int(limits.get("preparation_workers") or 4))), interrupt_grace_seconds=max(0.1, min(60.0, float(agent.get("interrupt_grace_seconds", 15)))), post_turn_results=bool(agent.get("post_turn_results", False)), user_roles_enabled=user_roles_enabled, service_tier=service_tier)
+        value = replace(value, busy_input_policy=policy if policy in {"queue", "steer"} else "queue", preparation_workers=max(1, min(16, int(limits.get("preparation_workers") or 4))), interrupt_grace_seconds=max(0.1, min(60.0, float(agent.get("interrupt_grace_seconds", 15)))), post_turn_results=bool(agent.get("post_turn_results", False)), user_roles_enabled=user_roles_enabled, service_tier=service_tier)
+        return with_channel_policies(value, read_policy(root) if media_document is None else media_document)
 
 
 from .codex_app_server import CodexAppServer, CodexProtocolError
@@ -862,35 +875,62 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             voice = message["voice"]; candidates.append(("voice", voice, f"voice-{message.get('message_id', 'telegram')}.ogg"))
         if isinstance(message.get("audio"), dict):
             audio = message["audio"]; candidates.append(("audio", audio, safe_name(str(audio.get("file_name") or "audio.m4a"), "audio.m4a")))
+        policy = channel_files(self.settings, "telegram")
+        voice_policy = channel_audio(self.settings, "telegram")
+        if len(candidates) > policy.max_inbound_count:
+            raise RuntimeError("A mensagem contém mais anexos do que o permitido no Telegram.")
         declared = sum(int(item.get("file_size") or 0) for _, item, _ in candidates)
         if declared > self.settings.max_batch_attachment_bytes: raise RuntimeError("O conjunto de anexos excede o limite configurado.")
         result: list[dict[str, Any]] = []; generation = getattr(self._input_local, "generation", None); generation = self._generation(chat_id) if generation is None else generation; conversation_uuid = self._ensure_conversation(str(chat_id))
         for kind, item, filename in candidates:
             file_id = item.get("file_id")
             if not isinstance(file_id, str) or not file_id: raise RuntimeError("Metadados do anexo não contêm um identificador válido.")
+            if kind != "voice" and not policy.accepts(filename):
+                raise RuntimeError("A extensão do arquivo não é aceita no Telegram.")
+            maximum = min(TELEGRAM_DOWNLOAD_BYTES, policy.max_attachment_bytes)
+            if kind in {"voice", "audio"} and voice_policy.audio_in_bytes:
+                maximum = min(maximum, voice_policy.audio_in_bytes)
+            if int(item.get("file_size") or 0) > maximum:
+                raise RuntimeError("O anexo ultrapassa o limite de recebimento no Telegram.")
             attachment_id, incoming = secrets.token_urlsafe(12), self.staging_root / "incoming" / secrets.token_urlsafe(10) / safe_name(filename, "attachment")
-            self.api.download(file_id, incoming, self.settings.max_attachment_bytes)
+            try:
+                self.api.download(file_id, incoming, maximum)
+                if kind in {"voice", "audio"}:
+                    voice_policy.validate_file(incoming)
+            except (OSError, ValueError, RuntimeError):
+                shutil.rmtree(incoming.parent, ignore_errors=True)
+                raise
             if generation != self._generation(chat_id):
                 shutil.rmtree(incoming.parent, ignore_errors=True); raise RuntimeError("Conversa reiniciada durante o download.")
             size = incoming.stat().st_size
             if sum(entry["size"] for entry in result) + size > self.settings.max_batch_attachment_bytes: incoming.unlink(missing_ok=True); raise RuntimeError("O conjunto de anexos excede o limite configurado.")
-            with self.database_lock:
-                total = self.database.execute("SELECT COALESCE(SUM(size), 0) FROM conversation_attachments WHERE chat_id=? AND generation=?", (str(chat_id), generation)).fetchone()[0]
-            if int(total) + size > self.settings.max_retained_attachment_bytes: incoming.unlink(missing_ok=True); raise RuntimeError("A retenção de anexos desta conversa atingiu o limite configurado.")
             transcription = None
-            if kind == "voice":
+            if (kind == "voice" and voice_policy.transcribe_voice) or (kind == "audio" and voice_policy.transcribe_audio):
                 transcription = self._voice_transcription(incoming, str(chat_id))
             if generation != self._generation(chat_id):
                 shutil.rmtree(incoming.parent, ignore_errors=True); raise RuntimeError("Conversa reiniciada durante a preparação da voz.")
-            archive = self.archive_root / conversation_uuid / str(generation) / attachment_id / safe_name(filename, "attachment"); archive.parent.mkdir(parents=True, exist_ok=True); shutil.move(str(incoming), str(archive)); shutil.rmtree(incoming.parent, ignore_errors=True)
+            archive = self.archive_root / conversation_uuid / str(generation) / attachment_id / safe_name(filename, "attachment")
             record = {"id": attachment_id, "kind": kind, "name": archive.name, "mime_type": str(item.get("mime_type") or ""), "size": size, "archive_path": str(archive), "created_at": time.time(), "transcription": transcription}
-            with self.database_lock:
-                current = generation == self._generation(chat_id)
-                if current:
-                    self.database.execute("INSERT INTO conversation_attachments(id, chat_id, generation, kind, name, mime_type, size, archive_path, created_at, transcription) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (attachment_id, str(chat_id), generation, kind, record["name"], record["mime_type"], size, str(archive), record["created_at"], json.dumps(transcription, ensure_ascii=False) if transcription else None)); self.database.commit()
-            if not current:
+            try:
+                archive.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(incoming), str(archive))
+                with self.database_lock, self.database:
+                    if generation != self._generation(chat_id):
+                        raise RuntimeError("Conversa reiniciada durante a retenção do anexo.")
+                    total = self.database.execute("SELECT COALESCE(SUM(size), 0) FROM conversation_attachments WHERE chat_id=? AND generation=?",
+                                                  (str(chat_id), generation)).fetchone()[0]
+                    if int(total) + size > self.settings.max_retained_attachment_bytes:
+                        raise RuntimeError("A retenção de anexos desta conversa atingiu o limite configurado.")
+                    self.database.execute(
+                        "INSERT INTO conversation_attachments(id,chat_id,generation,kind,name,mime_type,size,archive_path,created_at,transcription) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (attachment_id, str(chat_id), generation, kind, record["name"], record["mime_type"], size,
+                         str(archive), record["created_at"], json.dumps(transcription, ensure_ascii=False) if transcription else None),
+                    )
+            except (OSError, RuntimeError, sqlite3.Error):
                 shutil.rmtree(archive.parent, ignore_errors=True)
-                raise RuntimeError("Conversa reiniciada durante a retenção do anexo.")
+                raise
+            finally:
+                shutil.rmtree(incoming.parent, ignore_errors=True)
             result.append(record)
         return result
 
@@ -1195,6 +1235,10 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             target = {"photo": ("sendPhoto", "photo"), "document": ("sendDocument", "document"), "audio": ("sendAudio", "audio")}.get(kind)
             if not target: return failed("argument_validation", "Tipo de mídia inválido.")
             method, field = target
+            try:
+                validate_telegram_media(self.settings, path, kind)
+            except (OSError, MediaPolicyError) as error:
+                return failed("media_policy", error)
             caption = render_html(str(arguments.get("caption") or ""))
             if len(caption) > 1024: return failed("caption_validation", "A legenda excede o limite do Telegram após a formatação.")
             if not self.api: return failed("gateway", "Gateway Telegram indisponível.")
@@ -1461,7 +1505,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         except (OSError, ValueError, RuntimeError, AttributeError): pass
         return {"type": "workspaceWrite", "writableRoots": list(dict.fromkeys(roots)), "networkAccess": False}
 
-    def _voice_transcription(self, path: Path, conversation_id: str) -> dict[str, Any]:
+    def _voice_transcription(self, path: Path, conversation_id: str, *, channel: str = "telegram") -> dict[str, Any]:
         """Retém o motivo da indisponibilidade sem interromper o recebimento da voz.
 
         Configuração ausente ou inválida produz ``not_configured``; um runtime
@@ -1470,7 +1514,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         da exceção, conteúdo ou caminho do áudio.
         """
         try:
-            transcript = self._transcribe_voice(path)
+            transcript = self._transcribe_voice(path) if channel == "telegram" else self._transcribe_voice(path, channel=channel)
             if not isinstance(transcript, str) or not transcript.strip():
                 raise EccoVoxError("empty_transcription", "EccoVox não produziu uma transcrição utilizável.")
             return {"status": "available", "text": transcript.strip(), "automatic": True}
@@ -1483,16 +1527,17 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._diagnostic("voice.transcription_unavailable", conversation=conversation_id, stage="transcription", reason=reason, code=code, kind=type(error).__name__, http_status=getattr(error, "http_status", None))
             return {"status": "unavailable", "automatic": True, "reason": reason, "code": code}
 
-    def _transcribe_voice(self, path: Path) -> str | None:
+    def _transcribe_voice(self, path: Path, *, channel: str = "telegram") -> str | None:
         """Transcreve com o perfil selecionado, preservando os erros do EccoVox.
 
         Um perfil não selecionado lança ``profile_unavailable``; configuração
         e falhas do runtime mantêm os códigos de ``EccoVoxService.transcribe``.
         A habilitação das respostas sintetizadas não restringe a transcrição.
         """
-        if not self.settings.voice_profile.strip():
-            raise EccoVoxError("profile_unavailable", "Nenhum perfil EccoVox foi selecionado para o Telegram.")
-        value = EccoVoxService(self.settings.root).transcribe(self.settings.voice_profile, str(path))
+        profile = self.settings.voice_profile if channel == "telegram" else channel_audio(self.settings, "web").voice_profile
+        if not profile.strip():
+            raise EccoVoxError("profile_unavailable", "Nenhum perfil EccoVox foi selecionado para este canal.")
+        value = EccoVoxService(self.settings.root).transcribe(profile, str(path))
         text = value.get("text")
         return text.strip() if isinstance(text, str) else None
 

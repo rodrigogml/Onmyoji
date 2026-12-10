@@ -84,6 +84,7 @@ require __DIR__ . '/../src/mcp-email.php';
 require __DIR__ . '/../src/mcp-vintem.php';
 require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
+require __DIR__ . '/../src/channel-media.php';
 if ($emailMonitorEditor) {
     mcpEmailMonitorEditor($root, $method, $_GET['monitor_editor']);
 }
@@ -100,17 +101,19 @@ $sections = [
     'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'daemon'],
-    'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
     'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe', 'hidden' => true],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
     'skin' => ['label' => 'Skin', 'group' => 'Geral', 'icon' => 'palette', 'menu' => 'settings'],
+    'anexos' => ['label' => 'Anexos', 'group' => 'Geral', 'icon' => 'file', 'menu' => 'settings'],
+    'audio' => ['label' => 'Áudio', 'group' => 'Geral', 'icon' => 'microphone', 'menu' => 'settings'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'cloudflare', 'menu' => 'settings'],
     'hosts' => ['label' => 'Hosts da aplicação', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
     'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
+    'telegram' => ['label' => 'Telegram', 'group' => 'Canais de comunicação', 'icon' => 'telegram', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
@@ -130,6 +133,7 @@ if (!is_string($section) || !isset($sections[$section])) {
     exit('Seção não encontrada.');
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
+$isChannelMedia = in_array($section, ['anexos', 'audio', 'telegram'], true);
 $chatStartsInList = $section === 'conversas' && (!isset($_GET['section']) || isset($_GET['project']));
 $isPublicationSettings = $section === 'cloudflare';
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
@@ -246,7 +250,34 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
     $submittedKind = 'success';
     $keepassAccessFragments = [];
     try {
-        if ($section === 'git' && $action === 'update:refresh') {
+        if ($section === 'telegram' && $action === 'telegram:pair') {
+            $status = channelMediaTelegramRpc($root, 'notification.status');
+            if (($status['checks']['telegram_available'] ?? false) !== true) {
+                throw new RuntimeException('O bot precisa estar conectado para gerar um PIN de pareamento.');
+            }
+            $pairing = channelMediaTelegramRpc($root, 'telegram.pair-request', ['ttl_seconds' => 300]);
+            if (!is_string($pairing['pin'] ?? null) || preg_match('/\A[0-9]{6}\z/', $pairing['pin']) !== 1) {
+                throw new RuntimeException('O daemon não retornou um PIN válido.');
+            }
+            $success = 'Envie /pair ' . $pairing['pin'] . ' na conversa privada com o bot em até 5 minutos.';
+        } elseif ($section === 'telegram' && $action === 'telegram:receiver') {
+            $result = channelMediaCall($root, readInstance($root), $section, 'read')['telegram'];
+            if ($revision !== ($result['receiver_enabled'] ? 'enabled' : 'disabled')) {
+                throw new RuntimeException('A configuração do recebimento mudou. Reabra a página.');
+            }
+            if (!$result['receiver_enabled'] && ($result['vault_profile'] === '' || $result['token_entry'] === '')) {
+                throw new RuntimeException('Configure as credenciais do bot no setup da instância antes de habilitar o recebimento.');
+            }
+            channelMediaTelegramRpc($root, 'notification.configure', ['telegram_receiver_enabled' => !$result['receiver_enabled']]);
+            $success = 'Recebimento atualizado. Reinicie o daemon para aplicar a mudança.';
+        } elseif ($isChannelMedia && str_starts_with($action, 'channel-media:')) {
+            $result = channelMediaCall($root, readInstance($root), $section, 'save', [
+                'block' => substr($action, strlen('channel-media:')),
+                'revision' => $revision,
+                'fields' => $post['fields'] ?? null,
+            ]);
+            $success = $result['message'];
+        } elseif ($section === 'git' && $action === 'update:refresh') {
             $settingsAction = true;
             refreshUpdate($root);
             $success = 'Consulta ao upstream concluída.';
@@ -414,6 +445,10 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $errorCode = $error->reason;
             $revisionConflict = $errorCode === 'stale_revision';
         }
+        if ($isChannelMedia && $error instanceof WebPythonOperationException) {
+            $errorCode = $error->reason;
+            $revisionConflict = $errorCode === 'revision_conflict';
+        }
         if ($error instanceof KeePassWebException) {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_database', 'local_exists', 'vault_changed', 'vault_busy'], true);
@@ -471,6 +506,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         }
         if ($section === 'hosts') {
             $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict ? ['portal-view'] : [];
+        }
+        if ($isChannelMedia && $portalResponse['ok'] && $action !== 'telegram:pair') {
+            $portalResponse['fragments'] = ['portal-view'];
         }
         if ($schedulerTab && str_starts_with($action, 'scheduler:')) {
             $portalResponse['fragments'] = ['portal-view'];
@@ -562,9 +600,19 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
+    case 'anexos':
+    case 'audio':
+    case 'telegram':
+        $channelMediaError = null;
+        try {
+            $channelMedia = channelMediaCall($root, $instance, $section, 'read');
+        } catch (RuntimeException $error) {
+            $channelMediaError = $error->getMessage();
+        }
+        break;
     case 'visao-geral':
         $summary = [['label' => 'Daemon', 'value' => readDaemonRuntime($root), 'icon' => 'activity']];
         if (isset($instance['error'])) {
@@ -756,7 +804,6 @@ switch ($section) {
         break;
     default:
         $planned = [
-            'telegram' => ['Bot e credenciais', 'Pareamento e permissões', 'Mídia e preferências do agente'],
             'python' => ['Runtime', 'Bibliotecas e componentes', 'Diagnóstico'],
             'conversas' => ['Threads', 'Mensagens e anexos'],
         ];

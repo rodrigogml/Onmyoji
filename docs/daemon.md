@@ -65,6 +65,8 @@ Os arquivos retidos ficam em `<workspace>/.onmyoji/telegram/attachments/<identif
 
 O Gateway exige App Server, inclusive para mensagens somente textuais; não há execução alternativa por `codex exec`. CLI nativo e Console são entradas locais independentes e usam o mesmo contrato central de configuração.
 
+As políticas editadas no painel ficam em `configs/daemon/services/gateway/media.json` e são carregadas ao iniciar o Gateway. Cada seção usa os valores legados de `[limits]` e `[voice_reply]` até ser salva. O Gateway publica os limites Web para o proxy, o compositor e o gravador. A política de áudio se aplica à transferência, enquanto o perfil EccoVox aplica seus limites ao processamento. O envio externo pelo MCP Telegram usa a política de saída do Telegram. Consulte o [guia de configuração](../webui/docs/ui-guide.md#anexos-áudio-e-canais-de-comunicação).
+
 ## Respostas em áudio e mídia de saída
 
 O perfil MCP EccoVox define a voz padrão usada pelas ferramentas MCP de síntese. O menu `Gateway Telegram → Configurar respostas em áudio` seleciona esse perfil, permite uma voz específica para o Telegram (vazia para herdar a voz do perfil MCP), configura o desligamento automático por inatividade e, separadamente, a permissão de mídia enviada pelo agente. O modo texto/áudio é persistido por conversa e volta para texto após o tempo configurado sem nova mensagem do owner. O menu `/config` alterna esse modo; o agente também pode consultar e alterá-lo pela ferramenta dinâmica `telegram_gateway.set_reply_mode` na conversa ativa.

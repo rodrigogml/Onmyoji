@@ -589,12 +589,13 @@ class GatewayStore:
                    attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH,
                    reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                    skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
-                   suggest_title: bool = False, block_reply: dict | None = None) -> dict[str, Any]:
+                   suggest_title: bool = False, block_reply: dict | None = None,
+                   attachment_count_limit: int | None = None) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
                                attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
                                skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title,
-                               block_reply=block_reply)
+                               block_reply=block_reply, attachment_count_limit=attachment_count_limit)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:
