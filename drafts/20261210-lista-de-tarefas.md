@@ -40,3 +40,16 @@ A data programada dispara a execução de uma tarefa delegada ao agente ou a um 
 Nas configurações da área de Tarefas, o usuário pode alterar o horário padrão de execução. Para uma tarefa delegada com data ou recorrência e sem horário explícito, o agendador usa esse horário padrão. O valor inicial proposto é **06h00**.
 
 A integração parte do agendador existente do daemon. Ainda é preciso definir o comportamento quando uma nova ocorrência chega com a anterior em andamento. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
+
+## Estados de execução propostos
+
+A tarefa informa o que foi delegado. Cada execução registra o andamento e o resultado daquela ocorrência. Em uma tarefa recorrente, a conclusão de uma ocorrência fica no histórico, e as próximas continuam agendadas.
+
+- **Agendada.** Tem data e hora definidas e aguarda o início.
+- **Em execução.** O agente ou especialista está realizando a tarefa.
+- **Aguardando o usuário.** A execução precisa de uma informação ou decisão para continuar.
+- **Concluída.** A execução terminou com sucesso e seu resultado fica disponível na tarefa.
+- **Falhou.** A execução terminou com erro e apresenta o motivo, quando conhecido.
+- **Resultado incerto.** O sistema perdeu a confirmação do resultado e precisa verificar o que aconteceu antes de repetir a execução. [Regras de retomada do agendador](../docs/eventos-agendamentos.md#agendamentos)
+
+Ainda é preciso definir se uma tarefa delegada de data única é concluída automaticamente quando a execução termina com sucesso ou se o usuário confirma a conclusão após revisar o resultado.
