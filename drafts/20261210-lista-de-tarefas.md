@@ -20,7 +20,7 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 
 1. **Capturar.** Adicionar uma tarefa informando apenas o título. A descrição e a data são opcionais. Ao criar sem escolher uma lista, a tarefa entra na **Entrada**, onde pode ficar até ser organizada.
 2. **Organizar.** Mover uma tarefa da Entrada para uma lista escolhida pelo usuário. Uma tarefa pode ser agendada enquanto ainda está na Entrada. As visões por data mostram a mesma tarefa onde quer que ela esteja organizada.
-3. **Agendar.** Definir uma data única ou uma recorrência. Para tarefas delegadas, o agendador inicia a execução automaticamente na data programada ou a cada ocorrência. A visão **Hoje** reúne tarefas abertas para o dia e mostra as atrasadas. **Em breve** reúne as tarefas agendadas para os dias seguintes. É possível reagendar ou remover a data sem mudar a lista da tarefa.
+3. **Agendar.** Definir uma data única ou uma regra de recorrência. Para tarefas delegadas, o agendador inicia a execução automaticamente na data atual da tarefa. A visão **Hoje** reúne tarefas abertas para o dia e mostra as atrasadas. **Em breve** reúne as tarefas agendadas para os dias seguintes. É possível reagendar ou remover a data sem mudar a lista da tarefa.
 4. **Concluir.** Marcar a tarefa como concluída diretamente da lista ou da visão por data. Ela fica disponível em **Concluídas**, com a data da conclusão, e pode ser reaberta.
 
 Por exemplo, o usuário cria **Revisar orçamento** na Entrada, move para **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
@@ -35,15 +35,17 @@ Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vi
 
 ## Execução automática de tarefas delegadas
 
-A data programada dispara a execução de uma tarefa delegada ao agente ou a um especialista. Uma data única gera uma execução agendada. Uma data recorrente gera uma execução em cada ocorrência. Por exemplo, **Revisar orçamento toda sexta às 9h** inicia a execução a cada sexta no horário programado.
+A data atual da tarefa dispara a execução automática quando o trabalho foi delegado ao agente ou a um especialista. A integração usa o agendador do daemon para o disparo correspondente à data atual. A área de Tarefas calcula o próximo disparo de uma tarefa recorrente após a baixa. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
+
+Uma tarefa recorrente mantém a mesma identidade. Enquanto estiver aberta, inclusive se estiver atrasada ou aguardando validação, ela mantém sua data atual. Datas intermediárias passam sem gerar outra tarefa, outra execução ou uma fila de ocorrências. A baixa registra a conclusão no histórico e aplica a regra de recorrência a partir da data em que o trabalho foi realmente concluído. A mesma tarefa volta a ficar aberta na primeira data seguinte prevista pela regra.
+
+Por exemplo, uma tarefa de **toda terça-feira às 9h** executa na primeira terça. Se continuar aberta na terça seguinte, segue atrasada. Se for concluída na quarta, a mesma tarefa é reagendada para a primeira terça depois dessa quarta, às 9h.
 
 Nas configurações da área de Tarefas, o usuário pode alterar o horário padrão de execução. Para uma tarefa delegada com data ou recorrência e sem horário explícito, o agendador usa esse horário padrão. O valor inicial proposto é **06h00**.
 
-A integração parte do agendador existente do daemon. Ainda é preciso definir o comportamento quando uma nova ocorrência chega com a anterior em andamento. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
-
 ## Estados de execução propostos
 
-A tarefa informa o que foi delegado. Cada execução registra o andamento e o resultado daquela ocorrência. Em uma tarefa recorrente, a conclusão de uma ocorrência fica no histórico, e as próximas continuam agendadas.
+A tarefa informa o que foi delegado. Cada execução registra seu andamento e seu resultado no histórico da mesma tarefa. Na tarefa recorrente, a próxima data só é programada após a baixa.
 
 - **Agendada.** Tem data e hora definidas e aguarda o início.
 - **Em execução.** O agente ou especialista está realizando a tarefa.
@@ -52,4 +54,4 @@ A tarefa informa o que foi delegado. Cada execução registra o andamento e o re
 - **Falhou.** A execução terminou com erro e apresenta o motivo, quando conhecido.
 - **Resultado incerto.** O sistema perdeu a confirmação do resultado e precisa verificar o que aconteceu antes de repetir a execução. [Regras de retomada do agendador](../docs/eventos-agendamentos.md#agendamentos)
 
-Quando conclui o trabalho, o agente ou especialista dá baixa explicitamente, seguindo as instruções da tarefa. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, a baixa se refere à ocorrência executada.
+Quando conclui o trabalho, o agente ou especialista dá baixa explicitamente, seguindo as instruções da tarefa. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, essa baixa dispara o cálculo da próxima data da mesma tarefa.
