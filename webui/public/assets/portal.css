@@ -634,7 +634,6 @@ dialog[data-portal-dialog]:has(> .portal-dialog-form) > .panel-header,
 
 .update-local-options input[type="radio"] {
     margin-block-start: 0.25rem;
-    accent-color: var(--gold);
 }
 
 .update-local-options small { display: block; color: var(--muted); }

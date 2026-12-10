@@ -265,7 +265,8 @@ O ícone ao lado do caminho da pasta ou da entrada copia aquele caminho. Os íco
 ## Campos e formulários
 
 - Para formulários em diálogo, use `data-portal-dialog` no modal, `portal-dialog-form` no formulário e `portal-dialog-body` na área rolável. O cabeçalho e a área de ações ficam visíveis enquanto a pessoa percorre os campos.
-- Use `form-field` nos rótulos que envolvem um seletor ou um campo de texto. O CSS compartilhado define a tipografia, a distância entre rótulo e controle e a aparência do controle. Veja os seletores do **Codex CLI** e as mensagens de commit e merge em **Atualização do sistema**.
+- Use `input` com o tipo adequado ao dado, `select` para listas de opções e `textarea` para texto multilinha. O tema aplica a aparência de cada controle em `public/assets/app.css`, inclusive aos campos inseridos por JavaScript. Caixas de seleção, botões de opção e controles como os de arquivo e de cor recebem tratamento próprio.
+- Use `form-field` para dispor um rótulo e seu controle quando precisarem desse agrupamento. Reserve classes adicionais para necessidades do componente, como layout, dimensionamento ou comportamento.
 - Use `disabled` nos campos que a pessoa não pode editar. Isso inclui valores derivados automaticamente e campos que dependem de uma validação anterior. Habilite o controle assim que a edição ficar disponível.
 - Mantenha as dependências na ordem em que serão usadas. Deixe a ação de validação junto aos dados que ela verifica e habilite a próxima etapa após a confirmação do servidor.
 - Campos desabilitados ficam fora da submissão. O servidor deve recuperar valores protegidos da configuração ou do cofre. Para indicar que uma credencial já existe, use uma máscara fixa em um campo desabilitado, com o valor real mantido no servidor.

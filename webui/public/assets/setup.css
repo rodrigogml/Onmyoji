@@ -151,24 +151,14 @@
     margin-top: 1.1rem;
 }
 
+.setup-field > :where(input, select, textarea) {
+    inline-size: 100%;
+}
+
 .setup-field label {
     display: block;
     margin-bottom: 0.35rem;
     font-weight: 630;
-}
-
-.setup-main select,
-.setup-main input[type="text"],
-.setup-main input[type="password"] {
-    width: 100%;
-    min-height: 2.65rem;
-    margin: 0;
-    padding: 0.5rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 0.45rem;
-    background: var(--field);
-    color: var(--text);
-    font: inherit;
 }
 
 .setup-hint {

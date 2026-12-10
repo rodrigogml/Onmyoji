@@ -67,7 +67,7 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
           data-portal-pending="Consultando túneis na Cloudflare…">
         <?php $cloudflareForm('list_tunnels', $catalogRevision); ?>
         <div class="form-fields">
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Conta</span>
                 <select name="account" required>
                     <option value="" disabled<?= empty($remoteTunnelsRequest['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
@@ -326,7 +326,7 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
         <?php $cloudflareForm('list_dns_records', $catalogRevision); ?>
         <input type="hidden" name="page" value="1">
         <div class="form-fields cloudflare-fields">
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Zona</span>
                 <select name="zone" required>
                     <option value="" disabled<?= empty($remoteDnsRequest['zone']) ? ' selected' : '' ?>>Selecione uma zona</option>
@@ -335,11 +335,11 @@ $remoteDnsRequest = $cloudflareResults['list_dns_records']['request'] ?? $remote
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Nome do registro</span>
                 <input type="search" name="query" value="<?= $escape($remoteDnsRequest['query'] ?? '') ?>" maxlength="253" autocomplete="off">
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Tipo</span>
                 <select name="record_type">
                     <option value="">Todos os tipos</option>

@@ -195,17 +195,6 @@ dialog[data-portal-dialog]:is(:has([data-signature-editor]), [data-signature-cro
     gap: 0.65rem;
 }
 
-.mcp-email-signature input[type="number"] {
-    width: 100%;
-    min-width: 0;
-    min-height: 2.75rem;
-    padding: 0.45rem 0.7rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 0.55rem;
-    background: var(--field);
-    color: var(--text);
-}
-
 [data-signature-crop] [hidden] {
     display: none;
 }

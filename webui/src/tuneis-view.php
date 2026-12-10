@@ -36,12 +36,12 @@ $renderTunnelForm = static function (array $record) use (
         <?php $cloudflareForm('save_tunnel', $catalogRevision); ?>
         <input type="hidden" name="confirm" value="1">
         <div class="form-fields cloudflare-fields">
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Alias</span>
                 <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
                 <input value="<?= $escape($alias) ?>" disabled>
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Conta</span>
                 <select name="account" required>
                     <option value="" disabled<?= empty($record['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
@@ -50,11 +50,11 @@ $renderTunnelForm = static function (array $record) use (
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Nome do túnel</span>
                 <input name="name" value="<?= $escape($record['name'] ?? '') ?>" required maxlength="100" autocomplete="off" spellcheck="false">
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Tunnel ID existente<?= empty($record['tunnel_id']) ? ' (opcional)' : '' ?></span>
                 <input name="tunnel_id" value="<?= $escape($record['tunnel_id'] ?? '') ?>" maxlength="36" autocomplete="off" spellcheck="false">
             </label>
@@ -325,18 +325,18 @@ $connectorAction = static function (string $action, string $alias, string $label
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label class="form-field cloudflare-field cloudflare-field-wide" id="<?= $escape($urlFieldId) ?>" data-cloudflare-tunnel-destination-url<?= $forwards ? '' : ' hidden' ?>>
+            <label class="form-field cloudflare-field-wide" id="<?= $escape($urlFieldId) ?>" data-cloudflare-tunnel-destination-url<?= $forwards ? '' : ' hidden' ?>>
                 <span>URL de destino</span>
                 <input type="url" name="destination_url" maxlength="1024" value="<?= $escape($record['destination_url'] ?? '') ?>"
                        placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"<?= $forwards ? ' required' : ' disabled' ?>>
             </label>
-            <label class="form-field cloudflare-field cloudflare-field-wide" data-cloudflare-origin-service<?= $forwards ? '' : ' hidden' ?>>
+            <label class="form-field cloudflare-field-wide" data-cloudflare-origin-service<?= $forwards ? '' : ' hidden' ?>>
                 <span>Serviço Windows da origem (opcional)</span>
                 <input type="text" name="origin_windows_service" maxlength="128" value="<?= $escape($record['origin_windows_service'] ?? '') ?>"
                        autocomplete="off" spellcheck="false"<?= $forwards ? '' : ' disabled' ?>>
                 <small>Use o nome interno do serviço. Em um destino de loopback, o daemon pode iniciá-lo se estiver parado.</small>
             </label>
-            <label class="form-field cloudflare-field cloudflare-field-wide">
+            <label class="form-field cloudflare-field-wide">
                 <span>Intervalo de revalidação (minutos)</span>
                 <input type="number" name="revalidation_interval_minutes" min="0.5" max="1440" step="0.1" required
                        value="<?= $escape((string) ($record['revalidation_interval_minutes'] ?? 1.5)) ?>">

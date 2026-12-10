@@ -184,7 +184,7 @@ $renderBinaryConfirmation = static function (
         <?php $cloudflareForm('use_binary', $cloudflareRevision); ?>
         <input type="hidden" name="confirm" value="1">
         <div class="form-fields">
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Versões disponíveis</span>
                 <select name="path" required<?= $versionOptions === [] ? ' disabled' : '' ?>>
                     <option value="" selected disabled><?= $escape($selectionHint) ?></option>
@@ -219,7 +219,7 @@ $renderBinaryConfirmation = static function (
               data-portal-pending="Verificando executável…">
             <?php $cloudflareForm('inspect_binary', $cloudflareRevision); ?>
             <div class="form-fields">
-                <label class="cloudflare-field">
+                <label class="form-field">
                     <span>Pasta ou executável</span>
                     <input name="path" placeholder="Informe um caminho absoluto" required maxlength="4096" autocomplete="off" spellcheck="false">
                 </label>

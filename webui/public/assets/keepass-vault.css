@@ -62,14 +62,11 @@
 
 .keepass-vault-search-controls input {
     flex: 1 1 auto;
-    min-inline-size: 0;
     min-block-size: 2.65rem;
     padding: 0.45rem 0.7rem;
     border: 0;
     border-radius: inherit;
     background: transparent;
-    color: var(--text);
-    font-weight: 400;
 }
 
 .keepass-vault-layout {

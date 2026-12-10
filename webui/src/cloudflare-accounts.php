@@ -16,7 +16,7 @@ $zoneEntryTemplate = $cloudflareState['zone_entry_path_template'] ?? $identity .
 $renderVaultProfile = static function (array $record, bool $wide = false) use ($vaultProfiles, $escape): void {
     $selected = $record['credential_profile'] ?? (count($vaultProfiles) === 1 ? $vaultProfiles[0] : '');
     ?>
-    <label class="cloudflare-field<?= $wide ? ' cloudflare-field-wide' : '' ?>">
+    <label class="form-field<?= $wide ? ' cloudflare-field-wide' : '' ?>">
         <span>Perfil KeePass</span>
         <select name="credential_profile" required>
             <option value="" disabled<?= in_array($selected, $vaultProfiles, true) ? '' : ' selected' ?>>Selecione um perfil</option>
@@ -68,12 +68,12 @@ $renderZoneDialog = static function (array $record = []) use (
                 <?php if ($editing) : ?>
                     <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
                 <?php endif; ?>
-                <label class="cloudflare-field cloudflare-field-wide">
+                <label class="form-field cloudflare-field-wide">
                     <span>Domínio</span>
                     <input name="domain" value="<?= $escape($domain) ?>" placeholder="exemplo.com.br"
                            required maxlength="253" autocomplete="off" spellcheck="false" autofocus>
                 </label>
-                <label class="cloudflare-field">
+                <label class="form-field">
                     <span>Conta</span>
                     <select name="account" required>
                         <option value="" disabled<?= empty($record['account']) ? ' selected' : '' ?>>Selecione uma conta</option>
@@ -82,7 +82,7 @@ $renderZoneDialog = static function (array $record = []) use (
                         <?php endforeach; ?>
                     </select>
                 </label>
-                <label class="cloudflare-field">
+                <label class="form-field">
                     <span>Zone ID</span>
                     <input name="zone_id" value="<?= $escape($record['zone_id'] ?? '') ?>" required maxlength="32"
                            pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
@@ -102,7 +102,7 @@ $renderZoneDialog = static function (array $record = []) use (
                                aria-controls="<?= $escape($entryId) ?>"<?= $customPath ? ' checked' : '' ?>>
                         <span>Personalizar entrada</span>
                     </label>
-                    <label class="cloudflare-field cloudflare-field-wide">
+                    <label class="form-field cloudflare-field-wide">
                         <span>Entrada KeePass</span>
                         <input id="<?= $escape($entryId) ?>" name="credential_entry_path" value="<?= $escape($entryPath) ?>"
                                aria-describedby="<?= $escape($entryId) ?>-help"
@@ -209,16 +209,16 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                 <input type="hidden" name="revision" value="<?= $escape($catalogRevision) ?>">
                 <input type="hidden" name="confirm" value="1">
                 <input type="hidden" name="alias" value="<?= $escape($account['alias']) ?>">
-                <label class="cloudflare-field">
+                <label class="form-field">
                     <span>Alias</span>
                     <input value="<?= $escape($account['alias']) ?>" disabled>
                 </label>
-                <label class="cloudflare-field">
+                <label class="form-field">
                     <span>Account ID</span>
                     <input value="••••••••" disabled>
                 </label>
                 <?php $renderVaultProfile($account); ?>
-                <label class="cloudflare-field">
+                <label class="form-field">
                     <span>Entrada KeePass</span>
                     <input name="credential_entry_path" value="<?= $escape($account['credential_entry_path'] ?? '') ?>"
                            required maxlength="512" autocomplete="off" spellcheck="false">
@@ -282,11 +282,11 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
             <input type="hidden" name="credential_path_mode" value="standard">
             <input type="hidden" name="keepass_ticket" disabled>
             <input type="hidden" name="confirmation_ticket" disabled>
-            <label class="cloudflare-field cloudflare-field-wide">
+            <label class="form-field cloudflare-field-wide">
                 <span>Alias</span>
                 <input name="alias" required maxlength="64" autocomplete="off" spellcheck="false" autofocus>
             </label>
-            <label class="cloudflare-field cloudflare-field-wide">
+            <label class="form-field cloudflare-field-wide">
                 <span>Perfil KeePass</span>
                 <select name="credential_profile" required>
                     <?php if (count($vaultProfiles) !== 1) : ?>
@@ -302,7 +302,7 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                        aria-controls="cloudflare-account-entry-path">
                 <span>Personalizar entrada</span>
             </label>
-            <label class="cloudflare-field cloudflare-field-wide">
+            <label class="form-field cloudflare-field-wide">
                 <span>Entrada KeePass</span>
                 <input id="cloudflare-account-entry-path" name="credential_entry_path" value="<?= $escape($accountEntryTemplate) ?>"
                        required disabled maxlength="512" autocomplete="off" spellcheck="false">
@@ -312,11 +312,11 @@ $renderCloudflareCatalog = static function (string $kind, array $items) use (
                         type="submit" name="action" value="cloudflare:validate_account_keepass" formnovalidate
                         data-portal-pending="Validando a entrada no KeePass…">Validar KeePass</button>
             </div>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>Account ID</span>
                 <input name="account_id" required disabled maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" spellcheck="false">
             </label>
-            <label class="cloudflare-field">
+            <label class="form-field">
                 <span>API Token</span>
                 <input name="api_token" type="password" required disabled maxlength="512" autocomplete="new-password" spellcheck="false">
             </label>

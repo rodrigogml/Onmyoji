@@ -123,13 +123,83 @@ a {
     text-decoration: none;
 }
 
-button, input, select, textarea {
+:where(button, input, select, textarea) {
     font: inherit;
 }
 
 :is(a, button, input, select, textarea):focus-visible {
     outline: var(--focus-ring);
     outline-offset: 3px;
+}
+
+/* Default fields follow the portal theme wherever HTML controls are rendered. */
+:where(input:not([type="hidden"], [type="button"], [type="submit"], [type="reset"],
+    [type="image"], [type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    min-block-size: 2.75rem;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--button-radius);
+    background: var(--field);
+    color: var(--text);
+    font-weight: 400;
+    text-overflow: ellipsis;
+}
+
+:where(textarea) {
+    resize: vertical;
+}
+
+:where(input, textarea)::placeholder {
+    color: var(--muted);
+    opacity: 1;
+}
+
+:where(:is(input, select, textarea)[aria-invalid="true"]) {
+    border-color: var(--error);
+}
+
+:where(:is(input, select, textarea):disabled) {
+    color: var(--muted);
+    cursor: default;
+}
+
+:where(input:is([type="checkbox"], [type="radio"], [type="range"])) {
+    accent-color: var(--primary);
+}
+
+:where(input[type="color"]) {
+    inline-size: 2.75rem;
+    padding: 0.25rem;
+    cursor: pointer;
+}
+
+:where(input[type="file"]) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    min-block-size: 2.75rem;
+    color: var(--text);
+}
+
+:where(input[type="file"])::file-selector-button {
+    min-block-size: 2.75rem;
+    margin-inline-end: 0.5rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--button-radius);
+    background: var(--field);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+:where(input[type="file"]:enabled)::file-selector-button:hover {
+    background: var(--surface-hover);
+}
+
+:where(input[type="file"]:disabled)::file-selector-button {
+    cursor: default;
 }
 
 dialog {
@@ -1049,12 +1119,6 @@ a.kpi-system-status:hover {
 
 .codex-login-code input {
     width: min(100%, 14rem);
-    min-height: 2.75rem;
-    padding: 0.45rem 0.75rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--button-radius);
-    background: var(--field);
-    color: var(--text);
     font-family: monospace;
     font-weight: 700;
 }
@@ -1116,23 +1180,6 @@ a.kpi-system-status:hover {
     min-width: 0;
     font-size: 0.925rem;
     font-weight: 620;
-}
-
-.form-field > :is(input[type="text"], input[type="url"], input[type="email"], input[type="number"], input[data-portal-secret], select, textarea) {
-    width: 100%;
-    min-height: 2.75rem;
-    padding: 0.45rem 0.7rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 0.55rem;
-    background: var(--field);
-    color: var(--text);
-    font-weight: 400;
-    text-overflow: ellipsis;
-}
-
-.form-field > :is(input[type="text"], input[type="url"], input[type="email"], input[type="number"], input[data-portal-secret], select, textarea):disabled {
-    color: var(--muted);
-    cursor: default;
 }
 
 .form-field-hint {
@@ -1451,14 +1498,7 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
 }
 
 .admin-login-panel input:not([type="checkbox"]) {
-    min-width: 0;
-    min-height: 2.75rem;
     margin-bottom: 0.5rem;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 0.5rem;
-    background: var(--field);
-    color: var(--text);
 }
 
 .admin-remember {
@@ -1466,10 +1506,6 @@ button.primary-button:disabled:not([aria-busy="true"], [data-portal-busy]) {
     align-items: center;
     gap: 0.55rem;
     margin: 0.15rem 0 0.75rem;
-}
-
-.admin-remember input {
-    accent-color: var(--gold);
 }
 
 .sidebar-footer {

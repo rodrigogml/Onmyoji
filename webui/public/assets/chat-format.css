@@ -109,15 +109,9 @@
 .chat-block-form fieldset > .chat-block-label { margin-block-start: 0.55rem; }
 .chat-block-form :is(textarea, select, input[type="search"], input[type="text"]) {
     min-height: 2.35rem;
-    max-width: 100%;
-    color: inherit;
-    background: var(--field);
-    border: 1px solid var(--border);
-    border-radius: 0.45rem;
     padding: 0.35rem 0.55rem;
-    font: inherit;
 }
-.chat-block-form textarea { width: 100%; resize: vertical; }
+.chat-block-form textarea { width: 100%; }
 .chat-block-form input:not([type="radio"], [type="checkbox"]) { font-size: max(1rem, 1em); }
 .chat-block-form .chat-table-scroll input { width: 100%; min-inline-size: 8rem; }
 .chat-block-form .chat-table-scroll:has(tbody input) td { padding: 0.2rem; }
