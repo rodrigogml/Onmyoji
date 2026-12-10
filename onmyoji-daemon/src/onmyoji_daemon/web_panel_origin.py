@@ -11,6 +11,8 @@ import ssl
 import time
 from uuid import uuid4
 
+from cryptography import x509
+
 from .config_publication import write_instance_text
 from .state_layout import state_path
 from .web_panel_hosts import DNS_LABEL, read_panel_hosts
@@ -119,15 +121,44 @@ def _active_panel(root: Path) -> dict[str, str | int | None]:
     return origins[0]
 
 
-def read_panel_origin(root: Path) -> dict[str, str]:
-    """Retorna a escuta HTTPS do painel, em loopback nos registros atuais."""
+def _origin_certificate_name(certificate: Path, preferred: str, host: str) -> str:
+    try:
+        leaf = x509.load_pem_x509_certificate(certificate.read_bytes())
+        try:
+            alternatives = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            names = {name.lower() for name in alternatives.get_values_for_type(x509.DNSName)}
+            addresses = set(alternatives.get_values_for_type(x509.IPAddress))
+        except x509.ExtensionNotFound:
+            names = {item.value.lower() for item in leaf.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)}
+            addresses = set()
+    except (OSError, ValueError) as error:
+        raise PanelOriginError("panel_origin_certificate", "O certificado da origem HTTPS está indisponível.") from error
+    candidates = (preferred, "localhost", host) if host in LOOPBACK else (preferred, host)
+    for candidate in candidates:
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            name = candidate.lower()
+            if name in names or ("." in name and "*." + name.split(".", 1)[1] in names):
+                return candidate
+        else:
+            if address in addresses:
+                return candidate
+    raise PanelOriginError("panel_origin_certificate", "O certificado da origem HTTPS não cobre o endereço de origem ou o nome do painel.")
+
+
+def read_panel_origin(root: Path, *, verify_identity: bool = False) -> dict[str, str]:
+    """Retorna a escuta HTTPS do painel e, quando solicitado, o nome TLS do certificado."""
     panel = _active_panel(root)
     host = panel["origin_host"]
     if host is None:
         raise PanelOriginError("panel_origin_unavailable", "A escuta HTTPS de loopback da Web UI está indisponível.")
     authority = f"[{host}]:{panel['port']}" if ":" in str(host) else f"{host}:{panel['port']}"
+    server_name, ca_file = str(panel["server_name"]), str(panel["ca_file"])
+    if verify_identity:
+        server_name = _origin_certificate_name(Path(ca_file), server_name, str(host))
     return {"url": "https://" + authority, "host_header": authority,
-            "server_name": str(panel["server_name"]), "ca_file": str(panel["ca_file"])}
+            "server_name": server_name, "ca_file": ca_file}
 
 
 def read_panel_oauth_origin(root: Path) -> str | None:

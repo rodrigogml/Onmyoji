@@ -151,7 +151,9 @@ class RegisteredTunnels:
         from ...web_panel_origin import PanelOriginError, read_panel_origin
 
         try:
-            return {**read_panel_origin(self.catalog.root), "public_host": entry["hostname"]}
+            panel = (read_panel_origin(self.catalog.root, verify_identity=True) if entry["destination_type"] == "mini-app"
+                     else read_panel_origin(self.catalog.root))
+            return {**panel, "public_host": entry["hostname"]}
         except PanelOriginError as error:
             raise TunnelError(error.code, str(error)) from error
 

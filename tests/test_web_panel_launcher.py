@@ -40,6 +40,7 @@ def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_
         assert origin["url"] == "https://127.0.0.1:8443"
         assert origin["host_header"] == "127.0.0.1:8443"
         assert origin["server_name"] == "painel.lan"
+        assert read_panel_origin(tmp_path, verify_identity=True)["server_name"] == "127.0.0.1"
         published = Path(origin["ca_file"])
         assert published.is_relative_to(tmp_path / "state/web-ui/panel-origins")
         assert published.read_text(encoding="ascii") == certificate.read_text(encoding="ascii")

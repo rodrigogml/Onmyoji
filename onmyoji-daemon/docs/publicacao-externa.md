@@ -47,6 +47,10 @@ registra o túnel ativo no catálogo, preservando o Tunnel ID e o CNAME. Para um
 túnel da Web UI, o destino publicado precisa corresponder à porta HTTPS de
 loopback da interface em execução.
 
+Para Mini Apps, o nome usado para validar o certificado da origem é resolvido
+separadamente do hostname público. Uma origem de loopback pode apresentar um
+certificado para `localhost` e receber o hostname da Mini App no cabeçalho `Host`.
+
 Faça a transferência com o conector antigo parado antes de colocar o
 conector do catálogo em operação. Confirme na tela de túneis a conexão e
 teste as URLs de cada serviço antes de arquivar a configuração anterior.
