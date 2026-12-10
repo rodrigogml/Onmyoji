@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from ...mcp.credentials import KeePassCredentialResolver
+from ..client import CloudflareHTTPError
 from ..connector_recovery import ConnectorRecovery
 from ..exception import TunnelError
 from ..installer import managed_cloudflared_removal_lock, runtime_cloudflared_path
@@ -231,10 +232,14 @@ class Connectors:
         return replace and item.recovery.due(now)
 
     @staticmethod
-    def _failed(key: str, item: Connector, code: str, message: str, now: float) -> None:
+    def _failed(key: str, item: Connector, code: str, message: str, now: float, *, http_status: int | None = None) -> None:
         if item.process is None:
             item.observed = {}
         item.observed.update(last_error=message, error_code=code)
+        if http_status is None:
+            item.observed.pop("cloudflare_http_status", None)
+        else:
+            item.observed["cloudflare_http_status"] = http_status
         item.recovery.failed(now)
         logger.warning("Conector Cloudflare %s aguarda nova tentativa (%s).", key, code)
 
@@ -306,7 +311,7 @@ class Connectors:
                 if self.workers.get(key) is item and not item.removing:
                     self._failed(key, item, error.code if isinstance(error, TunnelError) else "executable_failed",
                                  str(error) if isinstance(error, TunnelError) else "Não foi possível iniciar o conector local.",
-                                 time.monotonic())
+                                 time.monotonic(), http_status=error.http_status if isinstance(error, CloudflareHTTPError) else None)
         finally:
             with self.lock:
                 item.launching = False

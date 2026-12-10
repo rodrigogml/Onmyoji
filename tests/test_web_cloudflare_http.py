@@ -195,8 +195,13 @@ else:
         operation_id = data['operation_id']
         assert data == {'operation_id': operation_id} and operation_id in {'c' * 32, 'e' * 32}
         read = operation_id == 'c' * 32
-        checks = ([{'state': 'error', 'label': 'CNAME Cloudflare', 'detail': 'O registro CNAME está apontando para outro túnel.',
-                    'repairs': [{'repair_id': 'd' * 32, 'label': 'Corrigir CNAME', 'detail': 'Atualiza o CNAME deste hostname.'}]}]
+        checks = ([{'state': 'pending', 'label': 'Ingress Cloudflare', 'detail': 'O ingress está pendente.',
+                    'next_step': 'local', 'retry_in_seconds': 12},
+                   {'state': 'error', 'label': 'CNAME Cloudflare', 'detail': 'O registro CNAME está apontando para outro túnel.',
+                    'next_step': 'action',
+                    'repairs': [{'repair_id': 'd' * 32, 'label': 'Corrigir CNAME', 'detail': 'Atualiza o CNAME deste hostname.'}]},
+                   {'state': 'pending', 'label': 'HTTPS público', 'detail': 'Nome sem resolução.',
+                    'next_step': 'external', 'error_code': 'dns_name_missing', 'recheck_in_seconds': 300}]
                   if read else [{'state': 'ok', 'label': 'Origem HTTP(S)', 'detail': 'O destino respondeu HTTP 401.',
                                  'tls_server_name': 'localhost'},
                                 {'state': 'ok', 'label': 'HTTPS público', 'detail': 'O destino respondeu HTTP 200.'}])
@@ -1043,6 +1048,10 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             completed = post_json(tunnel_url, diagnostic_poll)
             assert completed["ok"] and completed["fragments"] == diagnostic["fragments"]
             assert "O registro CNAME está apontando para outro túnel." in completed["markup"]
+            assert "Ação necessária" in completed["markup"]
+            assert "Onmyōji em andamento" in completed["markup"] and "Nova tentativa prevista em cerca de 12 s." in completed["markup"]
+            assert "Aguardando DNS" in completed["markup"] and "Atualize o diagnóstico em cerca de 5 min." in completed["markup"]
+            assert "Atualizar diagnóstico" in completed["markup"]
             assert 'value="cloudflare:repair_registered_tunnel"' in completed["markup"]
             repair = tunnel_ref | {"action": "cloudflare:repair_registered_tunnel", "repair_id": "d" * 32}
             previous_request = request_path.read_bytes()
@@ -1200,12 +1209,14 @@ def test_web_ui_tunnel_uses_the_same_actions_and_editor_as_forwarding(tmp_path: 
         return {
             alias,
             labels: [...row.querySelectorAll('.tunnel-action-label')].map(label => label.textContent.trim()),
+            stethoscope: !!row.querySelector('#cloudflare-test-tunnel-' + alias + ' svg circle[cx="18"]'),
             url: link?.href,
             newTab: link?.target === '_blank' && link.relList.contains('noopener') && link.relList.contains('noreferrer'),
         };
     })`);
-    for (const {alias, labels, url, newTab} of rows) {
-        if (labels.join(',') !== 'Abrir,Editar,Testar,Desativar,Excluir' || url !== 'https://' + alias + '.exemplo.test/' || !newTab) {
+        for (const {alias, labels, stethoscope, url, newTab} of rows) {
+            if (labels.join(',') !== 'Abrir,Editar,Diagnóstico,Desativar,Excluir' || !stethoscope
+                || url !== 'https://' + alias + '.exemplo.test/' || !newTab) {
             throw new Error(JSON.stringify(rows));
         }
     }

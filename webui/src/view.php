@@ -66,6 +66,7 @@ $icon = static function (string $name): string {
         'signature' => '<path d="M3 17c4.5-3 8.5-8.2 7-11-1.8-3.3-5.7 2-4.8 7.3.8 4.3 4.8 4 7-.7 1.5 4.4 4.2 2.9 6.8.8M4 21h16"/>',
         'image' => '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9" r="1.35"/><path d="m4 17 4.8-4.8 3.2 3.2 4.1-4.1 4.4 4.4"/>',
         'test' => '<path d="M9 3h6m-5 0v7l-4.7 7.4A2.3 2.3 0 0 0 7.2 21h9.6a2.3 2.3 0 0 0 1.9-3.6L14 10V3M8 14h8m-5 4h.1"/>',
+        'stethoscope' => '<path d="M5 3H3v5a5 5 0 0 0 10 0V3h-2M8 13v2a5 5 0 0 0 10 0v-3"/><circle cx="18" cy="9.5" r="2.5"/>',
         'palette' => '<path d="M12 3a9 9 0 0 0 0 18h1.2a2 2 0 0 0 1.6-3.2 2 2 0 0 1 1.6-3.3H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r=".7"/><circle cx="10" cy="7.5" r=".7"/><circle cx="14.5" cy="7.5" r=".7"/><circle cx="17" cy="10.5" r=".7"/>',
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'sliders' => '<path d="M5 5v14m7-14v14m7-14v14M3 10h4m3 5h4m3-7h4"/>',

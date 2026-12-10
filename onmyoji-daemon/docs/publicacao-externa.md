@@ -131,6 +131,17 @@ ela ainda usa os parâmetros anteriores. O diagnóstico também permite solicita
 essa atualização. Uma regra modificada externamente continua sujeita às
 verificações de propriedade do túnel.
 
+Na tabela de túneis, abra **Diagnóstico** para acompanhar a operação e ver a
+orientação de cada etapa. **Onmyōji em andamento** indica trabalho ou uma
+retentativa da instância. **Aguardando Cloudflare** indica que a API precisa
+responder ou confirmar uma alteração. **Aguardando DNS** aparece quando o
+CNAME foi confirmado recentemente, mas o hostname ainda não resolve na
+sondagem pública. Consulte novamente por **Atualizar diagnóstico** no momento
+indicado. O cache de um [registro com proxy](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/)
+costuma expirar em cinco minutos, e o prazo varia entre resolvedores.
+**Ação necessária** indica onde intervir, como ativar o túnel, revisar a
+origem ou corrigir uma permissão.
+
 No cadastro de cada túnel, **Intervalo de revalidação (minutos)** define a
 frequência de verificação de DNS, ingress, origem e HTTPS público. O padrão é
 1,5 minuto (90 segundos), inclusive para cadastros existentes sem valor

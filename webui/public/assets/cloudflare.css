@@ -301,6 +301,10 @@
     color: var(--red);
 }
 
+.cloudflare-diagnostic-state:is([data-next-step="local"], [data-next-step="external"], [data-next-step="action"][data-check-state="pending"]) {
+    color: var(--warning);
+}
+
 .cloudflare-fields {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     align-items: start;

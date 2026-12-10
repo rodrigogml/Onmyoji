@@ -192,11 +192,11 @@ $connectorAction = static function (string $action, string $alias, string $label
             <form method="post" action="<?= $escape($tunnelsUrl) ?>" data-portal-form>
                 <?php $registeredTunnelAction('test_registered_tunnel', $row['alias'], false); ?>
                 <button class="primary-button secondary-button catalog-icon-button" id="cloudflare-test-tunnel-<?= $key ?>" type="submit"
-                        data-portal-open-dialog="cloudflare-registered-tunnel-diagnostic-dialog" data-portal-pending="Testando túnel…"
+                        data-portal-open-dialog="cloudflare-registered-tunnel-diagnostic-dialog" data-portal-pending="Diagnosticando túnel…"
                         data-portal-busy-button="keep-label" aria-haspopup="dialog" aria-controls="cloudflare-registered-tunnel-diagnostic-dialog"
-                        title="Testar túnel" aria-label="Testar túnel <?= $escape($row['label']) ?>"<?= $disabled ?>>
-                    <span><?= $icon('test') ?></span>
-                    <span class="tunnel-action-label">Testar</span>
+                        title="Diagnóstico do túnel" aria-label="Diagnóstico de <?= $escape($row['label']) ?>"<?= $disabled ?>>
+                    <span><?= $icon('stethoscope') ?></span>
+                    <span class="tunnel-action-label">Diagnóstico</span>
                     <span data-portal-busy-label aria-hidden="true"></span>
                 </button>
             </form>
@@ -439,19 +439,27 @@ $usedRepairId = in_array($tunnelRepairOperation['state'] ?? '', ['failed', 'inte
     ? ($tunnelRepairOperation['requested_repair_id'] ?? '') : '';
 $diagnosticRepairs = [];
 $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !== '' && $diagnosticRevision !== '';
+$diagnosticWait = static fn (int $seconds): string => match (true) {
+    $seconds < 1 => 'em instantes',
+    $seconds < 60 => 'em cerca de ' . $seconds . ' s',
+    default => 'em cerca de ' . (int) ceil($seconds / 60) . ' min',
+};
 ?>
 <dialog class="cloudflare-dialog" id="cloudflare-registered-tunnel-diagnostic-dialog" data-portal-dialog
         aria-labelledby="cloudflare-registered-tunnel-diagnostic-title">
     <header class="panel-header">
-        <?= $icon('activity') ?>
+        <?= $icon('stethoscope') ?>
         <h2 id="cloudflare-registered-tunnel-diagnostic-title">Diagnóstico do túnel</h2>
     </header>
     <div class="portal-dialog-body">
         <div id="cloudflare-registered-tunnel-diagnostic" data-portal-fragment="cloudflare-registered-tunnel-diagnostic" aria-live="polite">
             <?php $cloudflareOperations('tuneis', [
-                'test_registered_tunnel' => 'Testando túnel…',
-                'repair_registered_tunnel' => 'Aplicando a correção e testando o túnel…',
+                'test_registered_tunnel' => 'Diagnosticando túnel…',
+                'repair_registered_tunnel' => 'Aplicando a correção e verificando o túnel…',
             ]); ?>
+            <?php if ($tunnelDiagnosticBusy) : ?>
+                <p class="cloudflare-help">O andamento aparece nesta janela enquanto o Onmyōji executa a operação.</p>
+            <?php endif; ?>
             <div data-cloudflare-registered-tunnel-test-result="<?= $escape($diagnosticAlias) ?>"<?= $tunnelDiagnosticBusy ? ' hidden' : '' ?>>
                 <?php if (!empty($tunnelDiagnostic['hostname'])) : ?>
                     <div class="cloudflare-block"><p class="cloudflare-help"><?= $escape($tunnelDiagnostic['hostname']) ?></p></div>
@@ -459,12 +467,22 @@ $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !
                 <?php if (!empty($tunnelDiagnostic['checks'])) : ?>
                     <dl class="cloudflare-diagnostic-checks">
                         <?php foreach ($tunnelDiagnostic['checks'] as $check) : ?>
-                            <?php $checkRepairs = $showRepairs ? array_filter($check['repairs'] ?? [],
-                                static fn (array $repair): bool => $repair['repair_id'] !== $usedRepairId) : []; ?>
+                            <?php
+                            $checkRepairs = $showRepairs ? array_filter($check['repairs'] ?? [],
+                                static fn (array $repair): bool => $repair['repair_id'] !== $usedRepairId) : [];
+                            $nextStep = $check['next_step'] ?? '';
+                            $stateLabel = match ($nextStep) {
+                                'action' => 'Ação necessária',
+                                'local' => 'Onmyōji em andamento',
+                                'external' => ($check['error_code'] ?? '') === 'dns_name_missing' ? 'Aguardando DNS' : 'Aguardando Cloudflare',
+                                default => $cloudflareStateLabel($check['state']),
+                            };
+                            ?>
                             <div class="cloudflare-diagnostic-check">
                                 <dt>
                                     <span><?= $escape($check['label']) ?></span>
-                                    <span class="cloudflare-diagnostic-state" data-check-state="<?= $escape($check['state']) ?>"><?= $escape($cloudflareStateLabel($check['state'])) ?></span>
+                                    <span class="cloudflare-diagnostic-state" data-check-state="<?= $escape($check['state']) ?>"
+                                          data-next-step="<?= $escape($nextStep) ?>"><?= $escape($stateLabel) ?></span>
                                 </dt>
                                 <dd>
                                     <span><?= $escape($check['detail']) ?></span>
@@ -473,6 +491,11 @@ $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !
                                     <?php endif; ?>
                                     <?php if (isset($check['guidance'])) : ?>
                                         <span class="cloudflare-help"><?= $escape($check['guidance']) ?></span>
+                                    <?php endif; ?>
+                                    <?php if (isset($check['retry_in_seconds'])) : ?>
+                                        <span class="cloudflare-help">Nova tentativa prevista <?= $escape($diagnosticWait((int) $check['retry_in_seconds'])) ?>.</span>
+                                    <?php elseif (isset($check['recheck_in_seconds'])) : ?>
+                                        <span class="cloudflare-help">Atualize o diagnóstico <?= $escape($diagnosticWait((int) $check['recheck_in_seconds'])) ?>.</span>
                                     <?php endif; ?>
                                     <?php if ($checkRepairs !== []) : ?>
                                         <div class="form-footer cloudflare-diagnostic-actions">
@@ -493,7 +516,7 @@ $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !
                         <?php endforeach; ?>
                     </dl>
                     <?php if ($staleDiagnostic) : ?>
-                        <div class="cloudflare-block"><p class="cloudflare-help">O catálogo mudou. Teste novamente para atualizar as opções de correção.</p></div>
+                        <div class="cloudflare-block"><p class="cloudflare-help">O catálogo mudou. Atualize o diagnóstico para rever as opções de correção.</p></div>
                     <?php endif; ?>
                 <?php endif; ?>
                 <?php if ($diagnosticAlias !== '' && $catalogRevision !== '') : ?>
@@ -501,7 +524,7 @@ $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !
                         <?php $registeredTunnelAction('test_registered_tunnel', $diagnosticAlias, false); ?>
                         <button class="primary-button secondary-button" type="submit" id="cloudflare-retest-tunnel"
                                 data-portal-busy-button="keep-label"<?= $daemonRunning ? '' : ' disabled' ?>>
-                            <span data-portal-busy-label aria-hidden="true"></span>Testar novamente
+                            <span data-portal-busy-label aria-hidden="true"></span>Atualizar diagnóstico
                         </button>
                     </form>
                 <?php endif; ?>

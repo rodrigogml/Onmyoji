@@ -867,7 +867,8 @@ def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retri
         patch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.executable_status", executable)
         diagnostic = operation(service, "test-registered-tunnel", alias=key)
     connector = _finding(diagnostic, "Conector local")
-    assert connector["detail"] == "Túnel em exclusão." and "guidance" not in connector
+    assert connector["detail"] == "Túnel em exclusão." and connector["next_step"] == "action"
+    assert "Concluir exclusão" in connector["guidance"]
     executable.assert_not_called()
     before = list(remote.calls)
     service.registered.reconcile(key)
@@ -993,6 +994,89 @@ def test_registered_inactive_check_validates_zone_and_defers_public_http_probes(
     checks = {item["label"]: item["state"] for item in result["checks"]}
     assert checks["Zona Cloudflare"] == "ok" and checks["HTTP público"] == checks["HTTPS público"] == "pending"
     assert set(method for _token, method, _path in remote.calls) == {"GET"}
+    for label in ("Ingress Cloudflare", "CNAME Cloudflare", "Conector local"):
+        check = _finding(result, label)
+        assert check["next_step"] == "action" and "Ative o túnel" in check["guidance"]
+        assert "retry_in_seconds" not in check and "recheck_in_seconds" not in check
+    assert "Ingress Cloudflare" in _finding(result, "HTTPS público")["guidance"]
+
+
+def test_registered_diagnostic_predicts_reconciliation_of_missing_managed_ingress(available_connector):
+    service, remote, _ = available_connector
+    tunnel = registered_forward(service)
+    service.registered.busy = lambda: True
+    rpc(service, "activate")
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    [identifier] = remote.tunnels
+    remote.configurations[identifier]["ingress"].pop(0)
+    remote.dns.clear()
+
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+
+    ingress = _finding(diagnostic, "Ingress Cloudflare")
+    assert ingress["state"] == "pending" and ingress["next_step"] == "local"
+    assert 0 <= ingress["retry_in_seconds"] <= 90 and "fechar esta janela" in ingress["guidance"]
+    assert _finding(diagnostic, "CNAME Cloudflare")["next_step"] == "local"
+    assert "Ingress Cloudflare" in _finding(diagnostic, "CNAME Cloudflare")["guidance"]
+
+
+@pytest.mark.parametrize(("http_status", "next_step"), [(403, "action"), (429, "external")])
+def test_registered_diagnostic_distinguishes_write_rejection_from_waiting_for_cloudflare(
+    available_connector, monkeypatch, http_status, next_step,
+):
+    service, remote, _ = available_connector
+    tunnel = registered_forward(service)
+    service.registered.busy = lambda: True
+    rpc(service, "activate")
+    request = remote.request
+
+    def reject_creation(token, method, path, *args, **kwargs):
+        if method == "POST" and path.endswith("/cfd_tunnel"):
+            raise CloudflareHTTPError(http_status, method, path, None)
+        return request(token, method, path, *args, **kwargs)
+
+    monkeypatch.setattr(remote, "request", reject_creation)
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True, expected="failed")
+
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+
+    assert _finding(diagnostic, "Zona Cloudflare")["state"] == "ok"
+    ingress = _finding(diagnostic, "Ingress Cloudflare")
+    assert ingress["next_step"] == next_step and f"HTTP {http_status}" in ingress["detail"]
+    assert ("retry_in_seconds" in ingress) == (http_status == 429)
+    assert _finding(diagnostic, "CNAME Cloudflare")["next_step"] == next_step
+
+
+def test_registered_diagnostic_expects_public_dns_only_after_confirmed_recent_change(available_connector, monkeypatch):
+    service, _remote, _process = available_connector
+    tunnel = registered_forward(service)
+    now = 1000.0
+    monkeypatch.setattr(registered, "wall_time", lambda: now)
+    probe = registered.check_http
+
+    def missing_dns(url, label, **options):
+        if options.get("public"):
+            return {"state": "error", "label": label, "error_code": "dns_name_missing", "detail": "Nome sem resolução."}
+        return probe(url, label, **options)
+
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    connector = service.connectors.status(tunnel["alias"])
+    monkeypatch.setattr(service.connectors, "status", lambda _key: {**connector, "connected": True, "running": True})
+    monkeypatch.setattr(registered, "check_http", missing_dns)
+    now += 60
+
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+    assert _finding(diagnostic, "CNAME Cloudflare")["state"] == "ok"
+    for label in ("HTTP público", "HTTPS público"):
+        public = _finding(diagnostic, label)
+        assert public["state"] == "pending" and public["next_step"] == "external"
+        assert public["recheck_in_seconds"] == 240
+
+    now += 240
+    diagnostic = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
+    public = _finding(diagnostic, "HTTPS público")
+    assert public["state"] == "error" and public["next_step"] == "action"
+    assert "recheck_in_seconds" not in public
 
 
 def test_registered_inactive_diagnosis_identifies_missing_executable(available_connector, monkeypatch):

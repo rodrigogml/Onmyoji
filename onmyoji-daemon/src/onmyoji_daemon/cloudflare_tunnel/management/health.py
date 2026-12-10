@@ -38,7 +38,13 @@ def check_http(url: str, label: str, *, public: bool = False, ca_file: str = "",
         port = target.port or (443 if tls else 80)
         if not host:
             raise ValueError
-        addresses = _addresses(host, port, public=public)
+        try:
+            addresses = _addresses(host, port, public=public)
+        except socket.gaierror as error:
+            missing = error.errno in {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)}
+            return {"state": "error", "label": label,
+                    "error_code": "dns_name_missing" if missing else "dns_lookup_failed",
+                    "detail": "O endereço ainda não resolve neste host." if missing else "A consulta ao DNS falhou neste host."}
         context = ssl.create_default_context(cafile=ca_file or None) if tls else None
         if context is not None and ca_file:
             context.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)

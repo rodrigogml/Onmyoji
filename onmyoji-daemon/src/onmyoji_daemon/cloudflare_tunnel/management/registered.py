@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import threading
 import time
+from time import time as wall_time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -34,6 +35,7 @@ ORIGIN_START_INTERVAL = 60
 LOG = logging.getLogger(__name__)
 REPAIR_LIFETIME = 300
 MAX_REPAIRS = 256
+PUBLIC_DNS_RECHECK_SECONDS = 300
 TLS_GUIDANCE = {
     "tls_name_mismatch": "Confira se o certificado em uso cobre o nome TLS da origem. Para a Web UI, confira o certificado do lançador.",
     "tls_certificate_invalid": "Confira a validade do certificado e a cadeia de confiança da origem.",
@@ -49,6 +51,7 @@ class Observation:
     next_attempt: float = 0
     failures: int = 0
     error: TunnelError | None = None
+    failed_step: str = ""
     origin_url: str = ""
     public_https_state: str = "pending"
     origin_health: dict[str, Any] | None = None
@@ -175,7 +178,8 @@ class RegisteredTunnels:
         return self._rule(hostname, origin)
 
     def _record(self, key, *, error: TunnelError | None = None, origin: str = "", public_https_state: str = "pending",
-                interval: float = DEFAULT_REVALIDATION_SECONDS, retry_limit: float = 300, origin_health: dict | None = None):
+                interval: float = DEFAULT_REVALIDATION_SECONDS, retry_limit: float = 300, origin_health: dict | None = None,
+                failed_step: str = ""):
         with self.observation_lock:
             item = self.observed.setdefault(key, Observation())
             previous_origin = item.origin_health
@@ -189,6 +193,7 @@ class RegisteredTunnels:
             item.failures = item.failures + 1 if error else 0
             item.next_attempt = time.monotonic() + (min(interval, retry_limit, 5 * 2 ** min(item.failures, 6)) if error else interval)
             item.error = error
+            item.failed_step = failed_step
             item.public_https_state = public_https_state
             item.origin_health = origin_health
             if origin:
@@ -388,12 +393,14 @@ class RegisteredTunnels:
         publication = journal["publication"]
         rule = self._desired_rule(definition.hostname, origin, publication)
         if entry["destination_type"] != "forward" and (publication is None or rule != publication["rule"]):
-            progress("validando HTTPS da Web UI antes de aplicar o ingress")
+            progress("origin", "validando HTTPS da Web UI antes de aplicar o ingress")
             check = self._probe_origin(entry, origin)
             if check["state"] == "error":
                 raise TunnelError(check.get("error_code", "origin_http_unhealthy"), check["detail"])
+        progress("zone")
         tunnel_client, dns_client = self.routes._clients(account, zone)
         if dns_repair is not None:
+            progress("dns")
             candidate = self._replaceable_cname(state, entry, definition, tunnel_client, dns_client, journal, publication)
             if candidate is None or self._fingerprint(candidate) != dns_repair:
                 try:
@@ -406,24 +413,30 @@ class RegisteredTunnels:
                     raise self._stale_repair()
                 dns_repair = None  # Outra operação já restaurou o registro gerenciado.
         if not definition.tunnel_id:
+            progress("dns")
             if dns_repair is None and dns_client.dns_records(definition):
                 raise TunnelError("dns_conflict", "O hostname já possui DNS e nenhum registro será adotado automaticamente.")
+            progress("ingress")
             if tunnel_client.tunnels(definition.account_id, name=definition.tunnel_name):
                 raise TunnelError("tunnel_name_conflict", "Já existe um túnel com esse nome na conta. Nenhum túnel foi adotado.")
-            progress("criando o túnel Cloudflare dedicado")
+            progress("ingress", "criando o túnel Cloudflare dedicado")
             journal["tunnel_id"] = tunnel_client.create(definition.account_id, definition.tunnel_name)
             self._write(journal)
             definition, _zone = self._definition(state, entry, account, journal)
         else:
+            progress("ingress")
             tunnel_client.check_tunnel(definition.account_id, definition.tunnel_id, definition.tunnel_name)
         new = publication is None
         if new:
             publication = {"zone": entry["zone"], "zone_id": zone["zone_id"], "hostname": definition.hostname,
                            "rule": rule, "dns_id": ""}
+        progress("dns")
         current = self._owned_dns(dns_client, definition, journal, publication) if dns_repair is None else None
+        progress("ingress")
         configuration, observed = self._owned_ingress(tunnel_client, definition, None if new else publication["rule"],
                                                       publication.get("pending_rule"))
         if new and current is not None:
+            progress("dns")
             raise TunnelError("dns_conflict", "Já existe um CNAME para o hostname e ele não será adotado.")
         desired = change_route(configuration, definition.hostname, observed, rule)
         if new:
@@ -432,7 +445,7 @@ class RegisteredTunnels:
         if signature(configuration) != signature(desired):
             publication["pending_rule"] = rule
             self._write(journal)
-            progress("aplicando o ingress do túnel")
+            progress("ingress", "aplicando o ingress do túnel")
             tunnel_client.set_configuration(definition, {"config": desired}, True)
             confirm_configuration(tunnel_client, definition, desired)
         if publication["rule"] != rule or "pending_rule" in publication:
@@ -440,8 +453,9 @@ class RegisteredTunnels:
             publication.pop("pending_rule", None)
             publication.pop("adopted_origin", None)
             self._write(journal)
+        dns_changed = dns_repair is not None or current is None
         if dns_repair is not None:
-            progress("redirecionando somente o CNAME confirmado")
+            progress("dns", "redirecionando somente o CNAME confirmado")
             publication["dns_id"] = candidate["id"]
             self._write(journal)
             current = dns_client.replace_route_cname(definition, candidate, journal["marker"])
@@ -449,10 +463,12 @@ class RegisteredTunnels:
             if publication["dns_id"]:
                 publication["dns_id"] = ""
                 self._write(journal)
-            progress("publicando o CNAME gerenciado")
+            progress("dns", "publicando o CNAME gerenciado")
             current = dns_client.create_route_dns(definition, journal["marker"])
             confirm_dns(dns_client, definition, current)
-        if publication["dns_id"] != current["id"]:
+        if dns_changed:
+            publication["dns_changed_at"] = wall_time()
+        if dns_changed or publication["dns_id"] != current["id"]:
             publication["dns_id"] = current["id"]
             self._write(journal)
         entry.update(tunnel_id=definition.tunnel_id, configuration_pending=False)
@@ -528,6 +544,14 @@ class RegisteredTunnels:
         with self.serial:
             origin = {}
             interval = DEFAULT_REVALIDATION_SECONDS
+            failed_step = ""
+
+            def report(step, message=None):
+                nonlocal failed_step
+                failed_step = step
+                if message:
+                    progress(message)
+
             try:
                 if self.stopped.is_set():
                     raise TunnelError("service_stopping", "O serviço Cloudflare está encerrando.")
@@ -543,9 +567,12 @@ class RegisteredTunnels:
                             self._withdraw(state, entry, self._identity(state, entry, journal), journal, progress)
                     else:
                         interval = revalidation_minutes(entry) * 60
+                        report("zone")
                         account = self._identity(state, entry, journal)
+                        report("connector")
                         if not executable_status(self.catalog)["cloudflared_available"]:
                             raise TunnelError("executable_missing", "Selecione ou instale cloudflared para conectar o túnel.")
+                        report("origin")
                         origin = self._origin(state, entry)
                         if entry["destination_type"] == "forward":
                             validate_origin_address(origin["url"])
@@ -558,14 +585,14 @@ class RegisteredTunnels:
                             if dns_repair is not None:
                                 raise self._stale_repair()
                             self._withdraw(state, entry, account, journal, progress)
-                        origin = self._publish(state, entry, account, journal, origin, progress, dns_repair=dns_repair)
+                        origin = self._publish(state, entry, account, journal, origin, report, dns_repair=dns_repair)
                 self.connectors.set_registered_ready(key, entry["tunnel_id"] if entry["enabled"] else "")
                 self._public_health(entry, origin, automatic=automatic, interval=interval)
                 return entry
             except (TunnelError, OSError) as failure:
                 error = failure if isinstance(failure, TunnelError) else TunnelError("tunnel_reconcile_failed", "Não foi possível reconciliar o túnel Cloudflare.")
                 if error.code not in {"stale_config", "stale_repair"}:
-                    self._record(key, error=error, origin=origin.get("url", ""), interval=interval)
+                    self._record(key, error=error, origin=origin.get("url", ""), interval=interval, failed_step=failed_step)
                 if error.code in OWNERSHIP_ERRORS:
                     self.connectors.set_registered_ready(key)
                 raise error
@@ -742,6 +769,81 @@ class RegisteredTunnels:
             observation.next_attempt = min(observation.next_attempt, time.monotonic() + 5)
         self.wake.set()
 
+    @staticmethod
+    def _remote_next_step(error):
+        if (error.code == "remote_verification_failed"
+                or isinstance(error, CloudflareHTTPError) and (error.http_status == 429 or error.http_status >= 500)):
+            return "external"
+        return "local" if error.code == "cloudflare_unavailable" else "action"
+
+    def _guide_publication(self, remote, observation, *, active, deleting, monitoring, binary_available, origin_ready):
+        zone, ingress, cname = remote
+        if zone["state"] != "ok":
+            for check in (ingress, cname):
+                check.update(next_step=zone.get("next_step", "action"), guidance="Siga a orientação da etapa Zona Cloudflare.")
+            return
+        for step, check in (("ingress", ingress), ("dns", cname)):
+            if check["state"] != "pending":
+                continue
+            if deleting:
+                check.update(next_step="action", guidance="Na tabela de túneis, use Concluir exclusão.")
+            elif not active:
+                check.update(next_step="action", guidance="Ative o túnel na tabela para iniciar a publicação.")
+            elif not binary_available:
+                check.update(next_step="action", guidance="Siga a orientação da etapa Conector local para selecionar o executável.")
+            elif not origin_ready:
+                check.update(next_step="action", guidance="Siga a orientação da etapa Origem HTTP(S) para liberar a publicação.")
+            elif observation.failed_step == step and observation.error:
+                error = observation.error
+                next_step = self._remote_next_step(error)
+                check.update(detail=str(error), error_code=error.code, next_step=next_step)
+                if next_step == "action":
+                    guidance = "Revise a causa indicada e, se necessário, encaminhe esta mensagem à administração do túnel."
+                    if isinstance(error, CloudflareHTTPError) and error.http_status in {401, 403}:
+                        permission = "editar túneis" if step == "ingress" else "editar DNS na zona"
+                        guidance = f"Confira o API Token no KeePass e a permissão para {permission} na Cloudflare."
+                    check.update(state="error", guidance=guidance)
+                if next_step != "local":
+                    check.pop("repairs", None)
+            elif step == "ingress" and cname["state"] == "error":
+                check.update(next_step=cname.get("next_step", "action"),
+                             guidance="Siga a orientação da etapa CNAME Cloudflare para liberar a publicação.")
+            elif step == "dns" and ingress["state"] != "ok":
+                check.update(next_step=ingress.get("next_step", "action"),
+                             guidance="A publicação do CNAME depende da etapa Ingress Cloudflare.")
+                if check["next_step"] != "local":
+                    check.pop("repairs", None)
+            elif monitoring:
+                check.update(next_step="local", guidance="O Onmyōji vai aplicar a configuração na próxima tentativa. Você pode fechar esta janela.")
+            else:
+                check.update(next_step="action", guidance="Use a opção de correção exibida ou confira se a gestão Cloudflare está habilitada no Daemon.")
+
+    @staticmethod
+    def _guide_public_probe(check, prior, publication, *, protocol, monitoring):
+        if check["state"] == "ok":
+            return
+        blocked = next((item for item in prior if item["state"] != "ok"), None)
+        if blocked is not None:
+            check.update(next_step=blocked.get("next_step", "action"),
+                         guidance=f"Siga primeiro a orientação da etapa {blocked['label']}.")
+            return
+        code = check.get("error_code")
+        changed_at = (publication or {}).get("dns_changed_at")
+        dns_age = wall_time() - changed_at if type(changed_at) in {int, float} else None
+        if code == "dns_name_missing" and dns_age is not None and 0 <= dns_age < PUBLIC_DNS_RECHECK_SECONDS:
+            check.update(state="pending", next_step="external",
+                         recheck_in_seconds=ceil(PUBLIC_DNS_RECHECK_SECONDS - dns_age),
+                         guidance="O CNAME foi confirmado na Cloudflare. O DNS público ainda pode estar usando uma resposta em cache.")
+        elif code in {"dns_name_missing", "dns_lookup_failed"}:
+            check["guidance"] = "Confira a resolução do hostname e se os servidores DNS do domínio apontam para a zona configurada."
+        elif protocol == "https" and code in TLS_GUIDANCE:
+            check["guidance"] = ("Confira o certificado de borda deste hostname no painel da Cloudflare. "
+                                 "Se estiver em emissão, volte a conferir em cerca de 15 minutos.")
+        elif protocol == "https" and publication and not check.get("http_status") and monitoring:
+            check.update(next_step="local", guidance="O Onmyōji vai consultar o endereço novamente. Se persistir, confira o acesso público na Cloudflare.")
+        else:
+            check["guidance"] = "Verifique o endereço público no navegador e encaminhe a resposta à administração do túnel se a falha persistir."
+
     def test(self, key, revision, progress):
         with self.serial:
             state = self.catalog.read()
@@ -769,10 +871,21 @@ class RegisteredTunnels:
             publication = journal["publication"] if journal else None
             deleting = bool(journal and journal["deleting"])
             active = entry["enabled"] and not deleting
+            monitoring = active and self.connectors.activated.is_set()
             binary_available = not deleting and executable_status(self.catalog)["cloudflared_available"]
-            can_publish = bool(active and origin and binary_available
-                               and (entry["destination_type"] == "forward" or checks[0]["state"] == "ok"))
+            origin_ready = bool(origin and (entry["destination_type"] == "forward" or checks[0]["state"] == "ok"))
+            can_publish = active and binary_available and origin_ready
             remote = self._remote_checks(state, entry, journal, publication, progress, origin=origin if can_publish else None)
+            with self.observation_lock:
+                observation = self.observed.get(key, Observation())
+                origin_recovery = observation.origin_recovery
+            if (monitoring and entry.get("origin_windows_service") and checks[0].get("error_code") == "tcp_connection_refused"):
+                if origin_recovery in {None, "pending", "start_requested"}:
+                    checks[0].update(next_step="local", guidance="O Onmyōji verifica a partida do serviço Windows vinculado.")
+                else:
+                    checks[0]["guidance"] = "Confira o estado e as permissões do serviço Windows vinculado e se ele está escutando na porta."
+            self._guide_publication(remote, observation, active=active, deleting=deleting, monitoring=monitoring,
+                                    binary_available=binary_available, origin_ready=origin_ready)
             checks.extend(remote)
             connector = self.connectors.status(key)
             connected = connector["connected"]
@@ -780,37 +893,76 @@ class RegisteredTunnels:
                      "detail": "Conector conectado." if connected else "O conector iniciou e aguarda confirmação da Cloudflare."
                      if connector["running"] else "O conector ainda não iniciou."}
             if deleting:
-                check["detail"] = "Túnel em exclusão."
+                check.update(state="pending", detail="Túnel em exclusão.",
+                             guidance="Na tabela de túneis, use Concluir exclusão.")
             elif not binary_available:
                 check.update(state="error", error_code="executable_missing",
                              detail="O daemon não encontrou o executável cloudflared.",
                              guidance="Selecione ou instale o cloudflared em Configurações > Cloudflare > Executável para conectar o túnel.")
             elif not active:
-                check.update(detail="Túnel inativo.",
+                check.update(state="pending", detail="Túnel inativo.",
                              guidance="Ative o túnel na tabela para autorizar a publicação e iniciar o conector.")
             elif not connected or connector["restart_pending"]:
                 if not connected and connector["last_error"]:
-                    check.update(state="error", detail=connector["last_error"])
+                    check.update(state="error", detail=connector["last_error"], error_code=connector.get("error_code"))
                 elif connected and connector["restart_pending"]:
                     check.update(state="pending", detail="O conector ainda usa o executável selecionado anteriormente.")
                 snapshot = self.connectors.repair_snapshot(key, entry["tunnel_id"])
                 if can_publish and checks[0]["state"] == "ok" and snapshot is not None and all(item["state"] == "ok" for item in remote):
                     self._offer(check, state, entry, "restart_connector", "Reiniciar conector" if snapshot[1] else "Iniciar conector",
                                 "Reinicia somente o conector deste túnel supervisionado pela instância.", snapshot)
+                blocker = next((item for item in remote if item["state"] != "ok"), None)
+                retry = (connector.get("recovery") or {}).get("retry_in_seconds")
+                remote_status = connector.get("cloudflare_http_status", 0)
+                if connected:
+                    check["guidance"] = "Reinicie o conector para usar o executável selecionado."
+                elif (check.get("error_code") in {"credential_unavailable", "credential_missing", "cloudflare_token_inactive"}
+                      or remote_status in {401, 403}):
+                    check["guidance"] = "Confira o API Token no KeePass e teste a conta em Configurações > Cloudflare > Contas e Zonas."
+                elif remote_status == 429 or remote_status >= 500:
+                    check["next_step"] = "external"
+                    if retry is not None:
+                        check["retry_in_seconds"] = retry
+                elif not connector["running"] and blocker is not None:
+                    check.update(next_step=blocker.get("next_step", "action"),
+                                 guidance=f"Siga primeiro a orientação da etapa {blocker['label']}.")
+                elif monitoring:
+                    check.update(next_step="local",
+                                 guidance="O Onmyōji supervisiona a ligação com a Cloudflare. Você pode fechar esta janela.")
+                    if retry is not None:
+                        check["retry_in_seconds"] = retry
+                    else:
+                        check["recheck_in_seconds"] = 30
                 else:
-                    check["guidance"] = "Confira as verificações da publicação. Processos externos precisam ser verificados na máquina que os iniciou."
+                    check["guidance"] = "Confira o erro do conector. Se ele roda em outra máquina, verifique o processo nessa máquina."
             checks.append(check)
-            if publication:
+            published_here = publication and publication["hostname"] == hostname
+            if published_here:
                 progress("sondando HTTP e HTTPS públicos")
             for protocol, label in (("http", "HTTP público"), ("https", "HTTPS público")):
-                check = check_http(f"{protocol}://{hostname}", label, public=True) if publication else {
+                check = check_http(f"{protocol}://{hostname}", label, public=True) if published_here else {
                     "state": "pending", "label": label, "detail": "O hostname ainda não foi publicado neste túnel."}
-                if check["state"] == "error":
-                    check["guidance"] = ("Confira as etapas da origem, do DNS e do conector. Se estiverem confirmadas, "
-                                         "revise as regras de acesso e o certificado público da zona na Cloudflare.")
+                self._guide_public_probe(check, checks[:5], publication, protocol=protocol, monitoring=monitoring)
                 checks.append(check)
             if active and any(check["state"] == "error" for check in checks):
                 self._advance_monitor(key)
+            with self.observation_lock:
+                retry = ceil(max(0, self.observed.get(key, Observation()).next_attempt - time.monotonic()))
+            for check in checks:
+                if check["state"] == "ok":
+                    continue
+                next_step = check.setdefault("next_step", "action")
+                if next_step == "local" and not monitoring:
+                    next_step = check["next_step"] = "action"
+                    check.setdefault("guidance", "Confira a comunicação com a Cloudflare e atualize o diagnóstico.")
+                if next_step == "external" and "guidance" not in check:
+                    check["guidance"] = "Aguarde uma resposta da Cloudflare. Se a demora persistir, confira o estado do serviço."
+                    if not monitoring:
+                        check["recheck_in_seconds"] = PUBLIC_DNS_RECHECK_SECONDS
+                if next_step == "local":
+                    check.setdefault("guidance", "O Onmyōji vai repetir a etapa. Você pode fechar esta janela.")
+                if monitoring and next_step in {"local", "external"} and "recheck_in_seconds" not in check:
+                    check.setdefault("retry_in_seconds", retry)
             return {"alias": key, "hostname": hostname, "revision": state["revision"], "checks": checks}
 
     def _remote_checks(self, state, entry, journal, publication, progress, *, origin):
@@ -823,13 +975,18 @@ class RegisteredTunnels:
         except TunnelError as error:
             detail = str(error)
             guidance = "Revise o domínio, o Zone ID e a permissão DNS da conta cadastrada em Contas e Zonas."
+            next_step = self._remote_next_step(error)
             if isinstance(error, CloudflareHTTPError) and error.http_status == 401:
                 detail = "A Cloudflare recusou a autenticação usada para consultar a zona."
                 guidance = "Confira o API Token no KeePass e teste o acesso em Configurações > Cloudflare > Contas e Zonas."
             elif isinstance(error, CloudflareHTTPError) and error.http_status == 403:
                 detail = "A Cloudflare negou acesso à zona ou aos registros DNS."
                 guidance = "Confira o API Token no KeePass e as permissões de leitura da zona e do DNS."
-            return [{"state": "error", "label": "Zona Cloudflare", "detail": detail, "error_code": error.code, "guidance": guidance},
+            zone_check = {"state": "error", "label": "Zona Cloudflare", "detail": detail, "error_code": error.code,
+                          "next_step": next_step}
+            if next_step == "action":
+                zone_check["guidance"] = guidance
+            return [zone_check,
                     *({"state": "pending", "label": label, "detail": "Confirme primeiro a zona Cloudflare."}
                       for label in ("Ingress Cloudflare", "CNAME Cloudflare"))]
         progress("confirmando propriedade do ingress e do CNAME")
@@ -874,6 +1031,9 @@ class RegisteredTunnels:
                     return {**result, "detail": "A regra gerenciada ainda usa os parâmetros anteriores da Web UI.",
                             "guidance": "A revalidação do túnel atualizará o ingress com a origem HTTPS confirmada."}
                 return {**result, "state": "ok", "detail": "O ingress corresponde à publicação confirmada."}
+            pending = publication.get("pending_rule") if publication else None
+            if pending and rule_matches(pending, observed):
+                return {**result, "detail": "A Cloudflare já apresenta a nova regra. Falta confirmar a publicação no Onmyōji."}
             result.update(state="error", error_code="ingress_conflict", detail="A regra deste hostname mudou na Cloudflare.",
                           guidance="Confirme o destino do cadastro e revise o ingress no túnel indicado na Cloudflare.")
             if origin is not None and expected == self._rule(entry["hostname"], origin):
@@ -881,8 +1041,10 @@ class RegisteredTunnels:
                             "Substitui somente a regra deste hostname pelo destino cadastrado no túnel dedicado.",
                             self._fingerprint(configuration))
         except TunnelError as error:
-            result.update(state="error", detail=str(error), error_code=error.code,
-                          guidance="Revise o túnel indicado na Cloudflare antes de tentar publicar novamente.")
+            next_step = self._remote_next_step(error)
+            result.update(state="error", detail=str(error), error_code=error.code, next_step=next_step)
+            if next_step == "action":
+                result["guidance"] = "Revise o túnel indicado na Cloudflare antes de tentar publicar novamente."
         return result
 
     def _check_remote_dns(self, state, entry, definition, client, dns, journal, publication, *, can_repair):
@@ -894,8 +1056,10 @@ class RegisteredTunnels:
             elif dns.dns_records(definition):
                 raise TunnelError("dns_conflict", "O hostname já possui registros DNS na zona selecionada.")
         except TunnelError as error:
-            result.update(state="error", detail=str(error), error_code=error.code,
-                          guidance="Confira o registro DNS deste hostname ou escolha outro hostname na tabela.")
+            next_step = self._remote_next_step(error)
+            result.update(state="error", detail=str(error), error_code=error.code, next_step=next_step)
+            if next_step == "action":
+                result["guidance"] = "Confira o registro DNS deste hostname ou escolha outro hostname na tabela."
             if can_repair and error.code == "dns_conflict":
                 try:
                     candidate = self._replaceable_cname(state, entry, definition, client, dns, journal, publication)
