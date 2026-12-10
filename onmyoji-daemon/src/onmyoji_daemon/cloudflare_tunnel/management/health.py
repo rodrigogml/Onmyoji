@@ -44,6 +44,7 @@ def check_http(url: str, label: str, *, public: bool = False, ca_file: str = "",
             context.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
         candidates = addresses[:max_addresses]
         refused = 0
+        tls_failure = None
         for address in candidates:
             connection = HTTPConnection(host, port, timeout=timeout)
             try:
@@ -57,6 +58,9 @@ def check_http(url: str, label: str, *, public: bool = False, ca_file: str = "",
                     connection.sock = context.wrap_socket(sock, server_hostname=server_name or host)
                 connection.request("HEAD", path, headers={"Host": host_header} if host_header else {})
                 status = connection.getresponse().status
+            except ssl.SSLError as error:
+                tls_failure = error
+                continue
             except (OSError, HTTPException):
                 continue
             finally:
@@ -67,6 +71,16 @@ def check_http(url: str, label: str, *, public: bool = False, ca_file: str = "",
         if refused == len(candidates) == len(addresses) and refused:
             return {"state": "error", "label": label, "detail": "O destino recusou a conexão TCP.",
                     "error_code": "tcp_connection_refused"}
+        if isinstance(tls_failure, ssl.SSLCertVerificationError):
+            identity = server_name or host
+            if tls_failure.verify_code in {62, 64}:  # OpenSSL: nome DNS ou IP incompatível.
+                return {"state": "error", "label": label, "error_code": "tls_name_mismatch",
+                        "detail": f"O certificado apresentado pela origem não cobre o nome TLS {identity}."}
+            return {"state": "error", "label": label, "error_code": "tls_certificate_invalid",
+                    "detail": f"O certificado HTTPS da origem não pôde ser validado para {identity}."}
+        if tls_failure is not None:
+            return {"state": "error", "label": label, "error_code": "tls_handshake_failed",
+                    "detail": "A conexão TCP foi aberta, mas a negociação TLS com a origem falhou."}
     except TunnelError as error:
         return {"state": "error", "label": label, "detail": str(error)}
     except (OSError, ValueError):

@@ -197,7 +197,9 @@ else:
         read = operation_id == 'c' * 32
         checks = ([{'state': 'error', 'label': 'CNAME Cloudflare', 'detail': 'O registro CNAME está apontando para outro túnel.',
                     'repairs': [{'repair_id': 'd' * 32, 'label': 'Corrigir CNAME', 'detail': 'Atualiza o CNAME deste hostname.'}]}]
-                  if read else [{'state': 'ok', 'label': 'HTTPS público', 'detail': 'O destino respondeu HTTP 200.'}])
+                  if read else [{'state': 'ok', 'label': 'Origem HTTP(S)', 'detail': 'O destino respondeu HTTP 401.',
+                                 'tls_server_name': 'localhost'},
+                                {'state': 'ok', 'label': 'HTTPS público', 'detail': 'O destino respondeu HTTP 200.'}])
         result = {'operation_id': operation_id, 'state': 'succeeded',
                   'result': {'alias': 'painel', 'hostname': 'painel.exemplo.test',
                              'revision': catalog_revision, 'checks': checks}}
@@ -1058,6 +1060,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             repaired = post_json(tunnel_url, {"action": "cloudflare:operation_status", "operation_id": "e" * 32,
                                               "revision": "a" * 64})
             assert repaired["ok"] and repaired["fragments"] == curing["fragments"]
+            assert "Nome TLS da origem <code>localhost</code>" in repaired["markup"]
             assert "O destino respondeu HTTP 200." in repaired["markup"]
             assert 'value="cloudflare:repair_registered_tunnel"' not in repaired["markup"]
             assert repaired["message"]["kind"] == "warning"

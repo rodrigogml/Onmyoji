@@ -217,7 +217,8 @@ def test_adopts_existing_web_tunnel_with_same_dns_and_no_remote_writes(configure
     remote.dns[hostname] = {"id": "d" * 32, "type": "CNAME", "name": hostname, "proxied": True,
                             "content": GATEWAY_ID + ".cfargotunnel.com",
                             "comment": "Onmyoji-route:" + "d" * 32 if conflict == "managed_dns" else ""}
-    monkeypatch.setattr(web_panel_origin, "read_panel_origin", lambda _root: {"url": "https://127.0.0.1:4433"})
+    monkeypatch.setattr(web_panel_origin, "read_panel_origin",
+                        lambda _root, *, verify_identity: {"url": "https://127.0.0.1:4433"})
     params = {"zone": "main", "hostname_label": "akuma", "destination_type": "instance",
               "tunnel_id": GATEWAY_ID, "revision": service.catalog.read()["revision"], "confirm": True}
 
@@ -918,8 +919,9 @@ def test_registered_instance_uses_the_panel_origin_and_tls_parameters(available_
     service, remote, _process = available_connector
     panel = {"url": "https://192.168.1.8:8443", "host_header": "192.168.1.8:8443",
              "ca_file": "C:/test-public.pem", "server_name": "akuma.local"}
-    monkeypatch.setattr("onmyoji_daemon.web_panel_origin.read_panel_origin", lambda _root: panel)
-    check = Mock(return_value={"state": "ok"})
+    resolver = Mock(return_value=panel)
+    monkeypatch.setattr("onmyoji_daemon.web_panel_origin.read_panel_origin", resolver)
+    check = Mock(side_effect=lambda _url, label, **_options: {"state": "ok", "label": label})
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.registered.check_http", check)
     tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
                                               "revision": service.catalog.read()["revision"], "confirm": True})
@@ -933,11 +935,55 @@ def test_registered_instance_uses_the_panel_origin_and_tls_parameters(available_
     before = len([method for _token, method, _path in remote.calls if method != "GET"])
     result = operation(service, "test-registered-tunnel", alias=tunnel["alias"])
     assert result["hostname"] == tunnel["hostname"] and len(result["checks"]) == 7
+    resolver.assert_called_with(service.catalog.root, verify_identity=True)
+    assert _finding(result, "Origem HTTP(S)")["tls_server_name"] == "akuma.local"
     check.assert_any_call(panel["url"], "Origem HTTP(S)", ca_file=panel["ca_file"], host_header=tunnel["hostname"],
                           server_name=panel["server_name"], timeout=3)
     check.assert_any_call("https://" + tunnel["hostname"], "HTTPS público", public=True)
     check.assert_any_call("http://" + tunnel["hostname"], "HTTP público", public=True)
     assert len([method for _token, method, _path in remote.calls if method != "GET"]) == before
+
+
+def test_registered_instance_validates_and_reconciles_its_previous_tls_identity(available_connector, monkeypatch):
+    service, remote, _process = available_connector
+    panel = {"url": "https://127.0.0.1:39393", "ca_file": "C:/test-public.pem", "server_name": "painel-tls.example.com"}
+    monkeypatch.setattr("onmyoji_daemon.web_panel_origin.read_panel_origin", lambda _root, *, verify_identity: panel)
+    tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
+                                              "revision": service.catalog.read()["revision"], "confirm": True})
+    key = tunnel["alias"]
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    [identifier] = remote.tunnels
+    original = deepcopy(remote.configurations[identifier])
+    dns = deepcopy(remote.dns)
+    writes = [call for call in remote.calls if call[1] != "GET"]
+
+    panel["server_name"] = "localhost"
+    probe = registered.check_http
+    mismatch = {"state": "error", "label": "Origem HTTP(S)", "error_code": "tls_name_mismatch", "detail": "Nome TLS incompatível."}
+    monkeypatch.setattr(registered, "check_http", lambda _url, _label, **options: mismatch.copy() if options.get("ca_file")
+                        else probe(_url, _label, **options))
+    diagnostic = operation(service, "test-registered-tunnel", alias=key)
+    local = _finding(diagnostic, "Origem HTTP(S)")
+    assert local["error_code"] == "tls_name_mismatch" and "cobre o nome TLS" in local["guidance"]
+    with pytest.raises(TunnelError) as failure:
+        service.registered.reconcile(key, automatic=True)
+    assert failure.value.code == "tls_name_mismatch"
+    assert [call for call in remote.calls if call[1] != "GET"] == writes
+
+    monkeypatch.setattr(registered, "check_http", probe)
+    diagnostic = operation(service, "test-registered-tunnel", alias=key)
+    ingress = _finding(diagnostic, "Ingress Cloudflare")
+    assert ingress["state"] == "pending" and ingress["repairs"][0]["label"] == "Aplicar ingress"
+    assert remote.configurations[identifier] == original
+
+    service.registered.reconcile(key, automatic=True)
+    expected = deepcopy(original)
+    expected["ingress"][0]["originRequest"]["originServerName"] = "localhost"
+    assert remote.configurations[identifier] == expected
+    assert list(remote.tunnels) == [identifier] and remote.dns == dns
+    assert [method for _token, method, _path in remote.calls if method != "GET"][len(writes):] == ["PUT"]
+    verified = operation(service, "test-registered-tunnel", alias=key)
+    assert _finding(verified, "Ingress Cloudflare")["state"] == "ok"
 
 
 def test_registered_inactive_check_validates_zone_and_defers_public_http_probes(available_connector):
@@ -1291,7 +1337,7 @@ def test_panel_connector_recovers_after_sustained_readiness_loss_without_republi
     monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.executable_status",
                         lambda _catalog: {"cloudflared_available": True, "cloudflared_resolved": "synthetic-cloudflared"})
     monkeypatch.setattr("onmyoji_daemon.web_panel_origin.read_panel_origin",
-                        lambda _root: {"url": "https://127.0.0.1:8443", "server_name": "akuma.local"})
+                        lambda _root, *, verify_identity: {"url": "https://127.0.0.1:8443", "server_name": "akuma.local"})
     tunnel = service.catalog.register_tunnel({"hostname_label": "painel-tls", "zone": "main", "destination_type": "instance",
                                               "revision": service.catalog.read()["revision"], "confirm": True})
     key = tunnel["alias"]

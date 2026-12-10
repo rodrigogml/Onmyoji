@@ -47,9 +47,9 @@ registra o túnel ativo no catálogo, preservando o Tunnel ID e o CNAME. Para um
 túnel da Web UI, o destino publicado precisa corresponder à porta HTTPS de
 loopback da interface em execução.
 
-Para Mini Apps, o nome usado para validar o certificado da origem é resolvido
-separadamente do hostname público. Uma origem de loopback pode apresentar um
-certificado para `localhost` e receber o hostname da Mini App no cabeçalho `Host`.
+Para a Web UI e as Mini Apps, o Daemon escolhe um nome coberto pelo certificado
+local e mantém o hostname público no cabeçalho `Host`. Uma origem de loopback
+pode, por exemplo, usar `localhost` para TLS.
 
 Faça a transferência com o conector antigo parado antes de colocar o
 conector do catálogo em operação. Confirme na tela de túneis a conexão e
@@ -123,6 +123,14 @@ separadamente. Uma recusa de conexão na origem aponta para o serviço que
 deveria escutar na porta configurada. O conector pode continuar pronto mesmo
 quando o acesso público retorna HTTP 502.
 
+O diagnóstico do túnel mostra o nome TLS escolhido para a Web UI e distingue
+divergência de nome, certificado inválido e falha de negociação. A publicação
+e a troca dos parâmetros de origem dependem de uma sondagem HTTPS bem-sucedida.
+Em túneis ativos, a revalidação atualiza a regra de ingress confirmada quando
+ela ainda usa os parâmetros anteriores. O diagnóstico também permite solicitar
+essa atualização. Uma regra modificada externamente continua sujeita às
+verificações de propriedade do túnel.
+
 No cadastro de cada túnel, **Intervalo de revalidação (minutos)** define a
 frequência de verificação de DNS, ingress, origem e HTTPS público. O padrão é
 1,5 minuto (90 segundos), inclusive para cadastros existentes sem valor
@@ -140,10 +148,9 @@ partida respeita um intervalo de 60 segundos. O Daemon verifica novamente a
 origem e a resposta pública e informa permissões insuficientes, serviço
 ausente, desabilitado ou ativo sem escuta.
 
-O vínculo é opcional e pode ser removido no cadastro. Ausência de vínculo,
-timeout, erro HTTP ou falha de certificado geram diagnóstico. A ação de
-recuperação se limita à partida de um serviço parado, sem mudar DNS,
-ingress ou o processo do conector.
+O vínculo é opcional e pode ser removido no cadastro. A recuperação por esse
+vínculo se limita à partida de um serviço parado. Timeout, erro HTTP e falha
+de certificado geram diagnóstico.
 
 ### Diagnóstico dos túneis externos
 

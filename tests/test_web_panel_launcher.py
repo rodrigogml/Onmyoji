@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+from onmyoji_daemon.cloudflare_tunnel.management.health import check_http
 from onmyoji_daemon.web_panel_hosts import panel_hosts_path
 from onmyoji_daemon.web_panel_origin import PanelOriginError, read_panel_oauth_origin, read_panel_origin
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
@@ -86,6 +87,35 @@ def test_https_panel_registers_only_its_public_certificate_and_live_address(tmp_
     with pytest.raises(PanelOriginError, match="Inicie o painel web"):
         read_panel_origin(tmp_path)
     assert read_panel_oauth_origin(tmp_path) is None
+
+
+def test_https_probe_reports_a_name_mismatch_and_accepts_the_verified_local_identity(tmp_path):
+    class Origin(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(401 if self.headers["Host"] == "painel.example.test" else 500)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    certificate, key = tls_certificate(tmp_path)
+    context = start._tls_context(certificate, key)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as origin:
+        origin.socket = context.wrap_socket(origin.socket, server_side=True)
+        worker = threading.Thread(target=origin.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = f"https://127.0.0.1:{origin.server_port}"
+            options = {"ca_file": str(certificate), "host_header": "painel.example.test"}
+            mismatch = check_http(url, "Origem", server_name="painel.example.test", **options)
+            assert mismatch["state"] == "error" and mismatch["error_code"] == "tls_name_mismatch"
+            invalid = check_http(url, "Origem", server_name="127.0.0.1")
+            assert invalid["state"] == "error" and invalid["error_code"] == "tls_certificate_invalid"
+            verified = check_http(url, "Origem", server_name="127.0.0.1", **options)
+            assert verified["state"] == "ok" and verified["http_status"] == 401
+        finally:
+            origin.shutdown()
+            worker.join(timeout=2)
 
 
 def _request(port, path="/", *, method="GET", context=None, headers=None, body=None):

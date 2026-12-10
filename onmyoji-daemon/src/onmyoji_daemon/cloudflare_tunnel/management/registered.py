@@ -34,6 +34,11 @@ ORIGIN_START_INTERVAL = 60
 LOG = logging.getLogger(__name__)
 REPAIR_LIFETIME = 300
 MAX_REPAIRS = 256
+TLS_GUIDANCE = {
+    "tls_name_mismatch": "Confira se o certificado em uso cobre o nome TLS da origem. Para a Web UI, confira o certificado do lançador.",
+    "tls_certificate_invalid": "Confira a validade do certificado e a cadeia de confiança da origem.",
+    "tls_handshake_failed": "Confira se a porta da origem serve HTTPS e se a negociação TLS está disponível.",
+}
 OWNERSHIP_ERRORS = {"gateway_only", "tunnel_ownership_unknown", "unsupported_remote_tunnel",
                     "ingress_conflict", "dns_conflict", "zone_mismatch", "invalid_ingress", "invalid_origin", "origin_loop",
                     "panel_origin_unavailable", "panel_origin_ambiguous", "tunnel_name_conflict"}
@@ -151,8 +156,7 @@ class RegisteredTunnels:
         from ...web_panel_origin import PanelOriginError, read_panel_origin
 
         try:
-            panel = (read_panel_origin(self.catalog.root, verify_identity=True) if entry["destination_type"] == "mini-app"
-                     else read_panel_origin(self.catalog.root))
+            panel = read_panel_origin(self.catalog.root, verify_identity=True)
             return {**panel, "public_host": entry["hostname"]}
         except PanelOriginError as error:
             raise TunnelError(error.code, str(error)) from error
@@ -164,6 +168,11 @@ class RegisteredTunnels:
             if origin.get(source):
                 rule["originRequest"][option] = origin[source]
         return rule
+
+    def _desired_rule(self, hostname, origin, publication):
+        if publication and publication.get("adopted_origin") == self._fingerprint(origin):
+            return publication["rule"]
+        return self._rule(hostname, origin)
 
     def _record(self, key, *, error: TunnelError | None = None, origin: str = "", public_https_state: str = "pending",
                 interval: float = DEFAULT_REVALIDATION_SECONDS, retry_limit: float = 300, origin_health: dict | None = None):
@@ -222,9 +231,13 @@ class RegisteredTunnels:
 
     @staticmethod
     def _probe_origin(entry, origin, *, timeout=3):
-        return check_http(origin["url"], "Origem HTTP(S)", ca_file=origin.get("ca_file", ""),
-                          host_header=origin.get("public_host") or entry["hostname"],
-                          server_name=origin.get("server_name", ""), timeout=timeout)
+        server_name = origin.get("server_name") or ""
+        check = check_http(origin["url"], "Origem HTTP(S)", ca_file=origin.get("ca_file", ""),
+                           host_header=origin.get("public_host") or entry["hostname"],
+                           server_name=server_name, timeout=timeout)
+        if server_name:
+            check["tls_server_name"] = server_name
+        return check
 
     def _recover_origin(self, entry, origin: str, refused: bool, *, automatic: bool):
         key = entry["alias"]
@@ -271,7 +284,7 @@ class RegisteredTunnels:
         public = (check_http("https://" + entry["hostname"], "HTTPS público", public=True, timeout=2, max_addresses=1)
                   if self.connectors.status(key)["connected"] else {"state": "pending"})
         if local["state"] == "error":
-            code = "origin_connection_refused" if refused else "origin_http_unhealthy"
+            code = "origin_connection_refused" if refused else local.get("error_code", "origin_http_unhealthy")
             message = "A origem recusou a conexão TCP." if refused else f"Falha na origem HTTP(S). {local['detail']}"
             self._record(key, origin=url, error=TunnelError(code, message), public_https_state=public["state"],
                          interval=interval, retry_limit=15, origin_health=local)
@@ -372,11 +385,14 @@ class RegisteredTunnels:
 
     def _publish(self, state, entry, account, journal, origin, progress, dns_repair=None):
         definition, zone = self._definition(state, entry, account, journal)
-        tunnel_client, dns_client = self.routes._clients(account, zone)
-        rule = self._rule(definition.hostname, origin)
         publication = journal["publication"]
-        if publication and publication.get("adopted_origin") == self._fingerprint(origin):
-            rule = publication["rule"]
+        rule = self._desired_rule(definition.hostname, origin, publication)
+        if entry["destination_type"] != "forward" and (publication is None or rule != publication["rule"]):
+            progress("validando HTTPS da Web UI antes de aplicar o ingress")
+            check = self._probe_origin(entry, origin)
+            if check["state"] == "error":
+                raise TunnelError(check.get("error_code", "origin_http_unhealthy"), check["detail"])
+        tunnel_client, dns_client = self.routes._clients(account, zone)
         if dns_repair is not None:
             candidate = self._replaceable_cname(state, entry, definition, tunnel_client, dns_client, journal, publication)
             if candidate is None or self._fingerprint(candidate) != dns_repair:
@@ -738,19 +754,24 @@ class RegisteredTunnels:
             try:
                 origin = self._origin(state, entry)
             except TunnelError as error:
+                guidance = ("Confira se o certificado em uso cobre o nome do painel ou um endereço local da escuta."
+                            if error.code == "panel_origin_certificate"
+                            else "Revise o destino no cadastro ou inicie o painel web HTTPS da instância.")
                 checks.append({"state": "error", "label": "Origem HTTP(S)", "detail": str(error), "error_code": error.code,
-                               "guidance": "Revise o destino no cadastro ou inicie o painel web HTTPS da instância."})
+                               "guidance": guidance})
             else:
                 progress("sondando o endereço da origem")
-                checks.append(self._probe_origin(entry, origin))
-                if checks[-1]["state"] == "error":
-                    checks[-1]["guidance"] = "Confira a escuta, a porta e o certificado do serviço de destino."
+                local = self._probe_origin(entry, origin)
+                if local["state"] == "error":
+                    local["guidance"] = TLS_GUIDANCE.get(local.get("error_code"), "Confira a escuta e a porta do serviço de destino.")
+                checks.append(local)
             journal = self._read(key)
             publication = journal["publication"] if journal else None
             deleting = bool(journal and journal["deleting"])
             active = entry["enabled"] and not deleting
             binary_available = not deleting and executable_status(self.catalog)["cloudflared_available"]
-            can_publish = bool(active and origin and binary_available)
+            can_publish = bool(active and origin and binary_available
+                               and (entry["destination_type"] == "forward" or checks[0]["state"] == "ok"))
             remote = self._remote_checks(state, entry, journal, publication, progress, origin=origin if can_publish else None)
             checks.extend(remote)
             connector = self.connectors.status(key)
@@ -847,6 +868,11 @@ class RegisteredTunnels:
                 return result
             expected = publication["rule"] if publication else None
             if expected and rule_matches(expected, observed):
+                if (origin is not None and entry["destination_type"] != "forward"
+                        and definition.hostname == entry["hostname"] and publication["zone"] == entry["zone"]
+                        and not rule_matches(self._desired_rule(definition.hostname, origin, publication), observed)):
+                    return {**result, "detail": "A regra gerenciada ainda usa os parâmetros anteriores da Web UI.",
+                            "guidance": "A revalidação do túnel atualizará o ingress com a origem HTTPS confirmada."}
                 return {**result, "state": "ok", "detail": "O ingress corresponde à publicação confirmada."}
             result.update(state="error", error_code="ingress_conflict", detail="A regra deste hostname mudou na Cloudflare.",
                           guidance="Confirme o destino do cadastro e revise o ingress no túnel indicado na Cloudflare.")

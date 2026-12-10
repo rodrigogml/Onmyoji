@@ -468,6 +468,9 @@ $showRepairs = !$tunnelDiagnosticBusy && !$staleDiagnostic && $diagnosticAlias !
                                 </dt>
                                 <dd>
                                     <span><?= $escape($check['detail']) ?></span>
+                                    <?php if (isset($check['tls_server_name'])) : ?>
+                                        <span class="cloudflare-help">Nome TLS da origem <code><?= $escape($check['tls_server_name']) ?></code></span>
+                                    <?php endif; ?>
                                     <?php if (isset($check['guidance'])) : ?>
                                         <span class="cloudflare-help"><?= $escape($check['guidance']) ?></span>
                                     <?php endif; ?>
