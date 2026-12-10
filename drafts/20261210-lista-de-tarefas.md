@@ -82,6 +82,13 @@ Depois de verificar as regras de aceite, o agente dá baixa explicitamente pelo 
 
 ## Histórico de conclusões
 
-Ao pedir a baixa pelo MCP de Tarefas, o agente deve informar o campo `summary`, um texto curto e não vazio que descreve as ações realizadas para concluir o trabalho. Uma chamada sem resumo não dá baixa na tarefa. O limite inicial proposto é de **300 caracteres**.
+Ao pedir a baixa pelo MCP de Tarefas, o agente deve informar o campo `summary`, um texto curto e não vazio que descreve as ações realizadas para concluir o trabalho. Uma chamada sem resumo não dá baixa na tarefa. O limite é de **300 caracteres**.
 
 Cada baixa confirmada acrescenta à própria tarefa um registro datado com o resumo daquela conclusão. Em uma tarefa recorrente, os resumos ficam acumulados na mesma tarefa conforme ela é concluída e reagendada. O histórico de conclusões reúne somente as baixas confirmadas. Os estados, as tentativas e os erros de execução são registrados no acompanhamento da execução.
+
+## Pontos em aberto
+
+- **Entrada na interface e visualizações.** Definir onde fica **Tarefas** no menu e confirmar as visões **Hoje**, **Em breve** e **Concluídas**. Para tarefas recorrentes, definir como consultar conclusões anteriores enquanto a tarefa atual está aberta.
+- **Acompanhamento da execução.** Confirmar os estados, distinguir o término da execução da baixa da tarefa e decidir onde o usuário vê o resultado e responde quando o agente pede informação ou validação.
+- **Regras operacionais.** Definir a prioridade padrão na captura, como executar uma tarefa delegada sem data e para onde vão as tarefas ao excluir uma pasta que as contém.
+- **Primeira entrega.** Definir quais recursos da concepção entram na versão inicial.
