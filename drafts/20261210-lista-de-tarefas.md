@@ -40,6 +40,10 @@ Ao iniciar a execução, o sistema reúne as duas partes, com seus títulos, em 
 
 A área de Tarefas pertence à instância e tem suas próprias listas. A lista organiza a tarefa. Ao criar uma tarefa, o usuário também pode selecionar um **Projeto** existente do Onmyōji para indicar o contexto em que o trabalho será feito. Vincular uma tarefa a um Projeto não altera a lista que a organiza.
 
+O usuário pode criar **pastas** para agrupar listas relacionadas na área de Tarefas. Por exemplo, a pasta **Trabalho** pode reunir as listas **Financeiro** e **Operações**.
+
+O usuário pode aplicar uma ou mais **tags** a uma tarefa para identificá-la e encontrá-la pela tag, independentemente da lista em que ela estiver. Por exemplo, a tag **Aguardando retorno** pode identificar tarefas nas listas **Financeiro** e **Operações**.
+
 Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente. Outros tipos de responsável, como especialistas, ficam para uma etapa futura. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. As demais regras de delegação e acompanhamento serão detalhadas depois.
 
 Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vinculada ao Projeto **Expansão** e ser delegada ao agente.
