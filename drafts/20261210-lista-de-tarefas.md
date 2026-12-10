@@ -20,10 +20,22 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 
 1. **Capturar.** Adicionar uma tarefa informando apenas o título. A descrição e a data são opcionais. Ao criar sem escolher uma pasta, a tarefa é criada na **Inbox**.
 2. **Organizar.** Mover uma tarefa entre pastas e adicionar ou remover tags. Uma tarefa pode ser agendada enquanto está na **Inbox**. As visões por data mostram a mesma tarefa em qualquer pasta.
-3. **Agendar.** Definir uma data única ou uma regra de recorrência. Para tarefas delegadas, o agendador inicia a execução automaticamente na data atual da tarefa. A visão **Hoje** reúne tarefas abertas para o dia e mostra as atrasadas. **Em breve** reúne as tarefas agendadas para os dias seguintes. É possível reagendar ou remover a data sem mudar a pasta da tarefa.
+3. **Agendar.** Definir uma data única ou uma regra de recorrência. Para tarefas delegadas, o agendador inicia a execução automaticamente na data atual da tarefa. A régua de datas permite ver as tarefas de hoje, de outro dia ou de um período com vários dias. É possível reagendar ou remover a data sem mudar a pasta da tarefa.
 4. **Concluir.** Marcar a tarefa como concluída diretamente da lista de tarefas da pasta ou da visão por data. Ela fica disponível em **Concluídas**, com a data da conclusão, e pode ser reaberta.
 
-Por exemplo, o usuário cria **Revisar orçamento** na **Inbox**, move para a pasta **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
+Por exemplo, o usuário cria **Revisar orçamento** na **Inbox**, move para a pasta **Financeiro** e agenda para sexta-feira. Ao selecionar a sexta-feira na régua, a tarefa aparece na lista. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
+
+## Visualização de tarefas por período
+
+Uma única tela de Tarefas reúne a consulta de hoje e dos próximos dias. No cabeçalho, uma régua horizontal e rolável apresenta os dias em sequência. Ao entrar, a régua mostra o dia atual selecionado e dias vizinhos disponíveis para seleção.
+
+- **Selecionar um dia.** Um clique ou toque simples seleciona apenas aquela data e redefine o início da seleção.
+- **Selecionar um período.** Selecione o primeiro dia, role a régua até encontrar a outra data e mantenha o clique ou toque sobre ela. Esse gesto oferece a ação **Até esta data**, que seleciona o intervalo incluindo as duas datas. Rolar a régua preserva o primeiro dia selecionado. A seleção estendida também deve ter uma ação equivalente por teclado.
+- **Consultar as tarefas.** A lista se atualiza com as tarefas agendadas para os dias selecionados. Os controles de filtro, agrupamento e ordenação continuam valendo quando o período muda. O filtro determina quais tarefas aparecem. O agrupamento reúne as tarefas por um critério, e a ordenação define sua sequência. A seleção muda a visualização, preservando as datas das tarefas.
+
+Por exemplo, selecione terça-feira e pressione sexta-feira até aparecer **Até esta data**. A lista passa a mostrar as tarefas de terça a sexta, inclusive. É possível filtrar pelo responsável **Agente**, agrupar por **Pasta** e ordenar por **Prioridade**.
+
+As visões temporais, os filtros, o agrupamento e a ordenação do Todoist servem de referência funcional. [Hoje](https://www.todoist.com/pt-BR/help/todoist/get-started/plan-your-day-with-the-today-view-UVUXaiSs) · [Em breve](https://www.todoist.com/pt-BR/help/todoist/get-started/plan-your-week-with-the-upcoming-view-OKOg1mR8) · [Agrupamento e ordenação](https://www.todoist.com/pt-BR/help/todoist/features/sort-or-group-tasks-in-todoist-WFWD0hrb)
 
 ## Criação rápida
 
@@ -99,7 +111,7 @@ Cada baixa confirmada acrescenta à própria tarefa um registro datado com o res
 
 ## Pontos em aberto
 
-- **Visualizações e acompanhamento.** Definir como a área de Tarefas apresenta as tarefas, as visões **Hoje**, **Em breve** e **Concluídas** e os sumários de conclusão, inclusive quando uma tarefa recorrente já tem nova data.
+- **Visualizações e histórico.** Definir onde mostrar tarefas atrasadas ou sem data, confirmar os critérios de filtro, agrupamento e ordenação disponíveis e definir onde consultar os sumários de conclusão, inclusive quando uma tarefa recorrente já tem nova data.
 - **Acompanhamento da execução.** Confirmar os estados, distinguir o término da execução da baixa da tarefa e decidir onde o usuário vê o resultado e responde quando o agente pede informação ou validação.
 - **Regras operacionais.** Definir a prioridade padrão na captura, como executar uma tarefa delegada sem data e para onde vão as tarefas ao excluir uma pasta que as contém.
 - **Primeira entrega.** Definir quais recursos da concepção entram na versão inicial.
