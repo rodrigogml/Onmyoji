@@ -1,12 +1,12 @@
 # Lista de tarefas
 
-**Status:** rascunho de concepção
+**Status:** concepção definida para a primeira entrega
 
 **Data:** 2026-12-10
 
 ## Objetivo
 
-Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente. O Todoist é a referência funcional inicial. O item **Tarefas** fica no menu logo abaixo de **Conversas** e acima de **Notas**. O escopo da primeira entrega ainda será definido.
+Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente. O Todoist é a referência funcional inicial. O item **Tarefas** fica no menu logo abaixo de **Conversas** e acima de **Notas**.
 
 ## Funcionalidades de referência no Todoist
 
@@ -16,12 +16,12 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 - **Visualização.** Há layouts de lista, painel, calendário e tabela. [Central de ajuda do Todoist](https://www.todoist.com/pt-BR/help/todoist/features)
 - **Colaboração e acompanhamento.** Projetos compartilhados permitem atribuir tarefas. As tarefas podem receber comentários e anexos, e há consulta às tarefas concluídas. [Adição rápida](https://www.todoist.com/pt-BR/help/todoist/features/use-task-quick-add-in-todoist-va4Lhpzz) · [Central de ajuda do Todoist](https://www.todoist.com/pt-BR/help/todoist/features)
 
-## Fluxo inicial proposto para o Onmyōji
+## Fluxo inicial do Onmyōji
 
-1. **Capturar.** Adicionar uma tarefa informando apenas o título. A descrição e a data são opcionais. Ao criar sem escolher uma pasta, a tarefa é criada na **Inbox**.
+1. **Capturar.** Adicionar uma tarefa informando apenas o título. A descrição e a data são opcionais. A captura usa **Usuário** como responsável e prioridade **4** quando esses campos não forem preenchidos. Ao criar sem escolher uma pasta, a tarefa é criada na **Inbox**.
 2. **Organizar.** Mover uma tarefa entre pastas e adicionar ou remover tags. Uma tarefa pode ser agendada enquanto está na **Inbox**. As visões por data mostram a mesma tarefa em qualquer pasta.
 3. **Agendar.** Definir uma data única ou uma regra de recorrência. Para tarefas delegadas, o agendador inicia a execução automaticamente na data atual da tarefa. A régua de datas permite ver as tarefas de hoje, de outro dia ou de um período com vários dias. É possível reagendar ou remover a data sem mudar a pasta da tarefa.
-4. **Concluir.** Marcar a tarefa como concluída diretamente da lista de tarefas da pasta ou da visão por data. Ela fica disponível em **Concluídas**, com a data da conclusão, e pode ser reaberta.
+4. **Concluir.** Marcar a tarefa como concluída diretamente da lista de tarefas da pasta ou da visão por data. Uma tarefa de data única fica disponível em **Concluídas** e pode ser reaberta. A tarefa recorrente apresenta a conclusão no histórico e segue com sua próxima data.
 
 Por exemplo, o usuário cria **Revisar orçamento** na **Inbox**, move para a pasta **Financeiro** e agenda para sexta-feira. Ao selecionar a sexta-feira na régua, a tarefa aparece na lista. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
 
@@ -35,6 +35,10 @@ Uma única tela de Tarefas reúne a consulta de hoje e dos próximos dias. No ca
 
 Por exemplo, selecione terça-feira e pressione sexta-feira até aparecer **Até esta data**. A lista passa a mostrar as tarefas de terça a sexta, inclusive. É possível filtrar pelo responsável **Agente**, agrupar por **Pasta** e ordenar por **Prioridade**.
 
+Ao selecionar somente **Hoje**, as tarefas abertas com data anterior aparecem no grupo **Atrasadas**. A consulta **Sem data** mostra tarefas sem data de execução. A visualização por pasta mostra suas tarefas abertas, com ou sem data. **Concluídas** reúne as tarefas que permanecem concluídas. O histórico de recorrências fica no detalhe da própria tarefa, mesmo que ela já tenha uma nova data.
+
+Os filtros podem combinar pasta, Projeto, tag, responsável, prioridade e estado. A lista pode ser agrupada por data, pasta, Projeto, responsável ou prioridade. A ordenação pode usar data e hora, prioridade ou título. Por padrão, a visualização por período agrupa por data e ordena por horário e depois prioridade. As tarefas sem hora explícita aparecem antes das tarefas com hora definida no mesmo grupo.
+
 As visões temporais, os filtros, o agrupamento e a ordenação do Todoist servem de referência funcional. [Hoje](https://www.todoist.com/pt-BR/help/todoist/get-started/plan-your-day-with-the-today-view-UVUXaiSs) · [Em breve](https://www.todoist.com/pt-BR/help/todoist/get-started/plan-your-week-with-the-upcoming-view-OKOg1mR8) · [Agrupamento e ordenação](https://www.todoist.com/pt-BR/help/todoist/features/sort-or-group-tasks-in-todoist-WFWD0hrb)
 
 ## Criação rápida
@@ -46,11 +50,11 @@ No próprio campo, o usuário pode preencher os vínculos da tarefa por prefixos
 - **Projeto (`#`).** Selecionar um Projeto existente como contexto de trabalho. No compositor de Conversas, o Projeto é escolhido pelo seletor de Projeto. [Guia de Conversas](../webui/docs/ui-guide.md)
 - **Pasta (`\`).** Indicar a pasta por um caminho com contrabarras, como `\Trabalho\Financeiro`. Cada contrabarra separa um nível de pasta. A tarefa fica na pasta indicada pelo caminho completo. Sem indicar pasta, a tarefa vai para a **Inbox**.
 - **Tag (`@`).** Selecionar uma tag existente ou criar uma nova enquanto se digita.
-- **Responsável (`+`).** Prefixo proposto para escolher **Usuário** ou **Agente**, com especialistas previstos para uma etapa futura.
+- **Responsável (`+`).** Escolher **Usuário** ou **Agente**, com especialistas previstos para uma etapa futura.
 
 ## Campos da tarefa e instruções
 
-A tarefa tem título, responsável e prioridade de 1 a 4. Os responsáveis iniciais são **Usuário** e **Agente**. A tarefa pode ter data única ou regra de recorrência e pode ser vinculada a um Projeto.
+A tarefa tem título, responsável e prioridade de 1 a 4, com **1** como a mais alta e **4** como a padrão. Os responsáveis iniciais são **Usuário** e **Agente**. A tarefa pode ter data única ou regra de recorrência e pode ser vinculada a um Projeto.
 
 A tela de edição apresenta as instruções em dois blocos:
 
@@ -63,11 +67,13 @@ Ao iniciar a execução, o sistema reúne as duas partes, com seus títulos, em 
 
 A área de Tarefas pertence à instância. Toda tarefa pertence a uma **pasta** e pode ser movida para outra. A instância tem uma pasta inicial chamada **Inbox**, protegida contra exclusão. Qualquer tarefa criada sem pasta explícita fica na **Inbox**.
 
+Ao excluir uma pasta, a confirmação informa que as tarefas dela e de suas subpastas serão movidas para a **Inbox**. A exclusão remove as pastas e preserva as tarefas, suas datas, tags, vínculos e históricos.
+
 As **tags** servem à organização do usuário. Uma tarefa pode ter várias tags ou nenhuma. O usuário pode adicionar e remover tags e localizar tarefas com a mesma tag em pastas diferentes.
 
 O usuário também pode selecionar um **Projeto** existente do Onmyōji para indicar o contexto em que o trabalho será feito. A tarefa permanece na pasta escolhida para organizá-la.
 
-Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente. Outros tipos de responsável, como especialistas, ficam para uma etapa futura. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. As demais regras de delegação e acompanhamento serão detalhadas depois.
+Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente. Outros tipos de responsável, como especialistas, ficam para uma etapa futura. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar.
 
 Por exemplo, **Revisar orçamento** pode ficar na pasta **Financeiro**, estar vinculada ao Projeto **Expansão** e ser delegada ao agente.
 
@@ -79,7 +85,9 @@ Uma tarefa recorrente mantém a mesma identidade. Enquanto estiver aberta, inclu
 
 Por exemplo, uma tarefa de **toda terça-feira às 9h** executa na primeira terça. Se continuar aberta na terça seguinte, segue atrasada. Se for concluída na quarta, a mesma tarefa é reagendada para a primeira terça depois dessa quarta, às 9h.
 
-Nas configurações da área de Tarefas, o usuário pode alterar o horário padrão de execução. Para uma tarefa delegada com data ou recorrência e sem horário explícito, o agendador usa esse horário padrão. O valor inicial proposto é **06h00**.
+Uma tarefa delegada sem data fica disponível para início manual pela ação **Executar agora**. A ação também fica disponível para uma nova tentativa após uma falha confirmada. Uma execução em andamento ou com resultado incerto precisa ser resolvida antes de outra tentativa.
+
+Nas configurações da área de Tarefas, o usuário pode alterar o horário padrão de execução. Para uma tarefa delegada com data ou recorrência e sem horário explícito, o agendador usa esse horário padrão. O valor padrão é **06h00**, no fuso horário da instância.
 
 ## Adiamento
 
@@ -90,14 +98,16 @@ Por exemplo, uma tarefa de **toda terça-feira** é adiada para uma sexta-feira 
 - Se continuar aberta até a nova data, a tarefa delegada será executada naquela sexta. Se a baixa for dada na sexta, a mesma tarefa será reagendada para a terça seguinte.
 - Se o usuário der baixa hoje, antes da sexta adiada, o disparo daquela sexta é cancelado. A regra calcula a próxima terça a partir de hoje, quando a tarefa foi concluída.
 
-## Estados de execução propostos
+## Acompanhamento e estados de execução
+
+O detalhe da tarefa oferece **Acompanhamento** para ver o estado, o resultado e o link da conversa de cada execução, e **Histórico de conclusões** para consultar as baixas da mais recente para a mais antiga. Cada nova execução abre uma conversa com o contexto do Projeto vinculado, quando houver. Se o agente pedir informação ou validação, o usuário pode abrir a conversa daquela execução e responder ali.
 
 A tarefa informa o que foi delegado. Cada execução registra seu andamento e seu resultado no histórico da mesma tarefa. Na tarefa recorrente, a próxima data só é programada após a baixa.
 
 - **Agendada.** Tem data e hora definidas e aguarda o início.
 - **Em execução.** O agente está realizando a tarefa.
 - **Aguardando o usuário.** O trabalho depende de uma informação, decisão ou validação do usuário.
-- **Concluída.** A execução terminou com sucesso e seu resultado fica disponível na tarefa.
+- **Finalizada.** A execução terminou com sucesso e seu resultado fica disponível na tarefa. A tarefa pode continuar aberta para validação.
 - **Falhou.** A execução terminou com erro e apresenta o motivo, quando conhecido.
 - **Resultado incerto.** O sistema perdeu a confirmação do resultado e precisa verificar o que aconteceu antes de repetir a execução. [Regras de retomada do agendador](../docs/eventos-agendamentos.md#agendamentos)
 
@@ -109,9 +119,12 @@ Ao pedir a baixa pelo MCP de Tarefas, o agente deve informar o campo `summary`, 
 
 Cada baixa confirmada acrescenta à própria tarefa um registro datado com o resumo daquela conclusão. Em uma tarefa recorrente, os resumos ficam acumulados na mesma tarefa conforme ela é concluída e reagendada. O histórico de conclusões reúne somente as baixas confirmadas. Os estados, as tentativas e os erros de execução são registrados no acompanhamento da execução.
 
-## Pontos em aberto
+## Persistência e integração
 
-- **Visualizações e histórico.** Definir onde mostrar tarefas atrasadas ou sem data, confirmar os critérios de filtro, agrupamento e ordenação disponíveis e definir onde consultar os sumários de conclusão, inclusive quando uma tarefa recorrente já tem nova data.
-- **Acompanhamento da execução.** Confirmar os estados, distinguir o término da execução da baixa da tarefa e decidir onde o usuário vê o resultado e responde quando o agente pede informação ou validação.
-- **Regras operacionais.** Definir a prioridade padrão na captura, como executar uma tarefa delegada sem data e para onde vão as tarefas ao excluir uma pasta que as contém.
-- **Primeira entrega.** Definir quais recursos da concepção entram na versão inicial.
+Os dados de Tarefas ficam em um SQLite próprio por instância, em `state/daemon/services/tasks/tasks.sqlite3`. A área de Tarefas mantém a data vigente e a regra de recorrência. O agendador recebe o disparo da data vigente da tarefa delegada. Adiar substitui o disparo pendente. Na baixa, o serviço registra a conclusão e a próxima data da mesma tarefa ou encerra seu agendamento quando ela for de data única. Repetir o registro da mesma baixa deve preservar o histórico e a data já calculada.
+
+## Escopo da primeira entrega
+
+A primeira entrega cobre o fluxo completo do usuário e do agente. Inclui criação e edição, Inbox, pastas e tags, prioridades, vínculo a Projeto e criação rápida com datas e recorrências digitadas ou ditadas em português e inglês. A régua de datas, as visualizações e os controles descritos neste rascunho fazem parte da consulta.
+
+Inclui também execução manual e agendada pelo agente, adiamento, recorrência a partir da baixa, acompanhamento na conversa da execução e baixa pelo MCP com resumo obrigatório. Especialistas ficam para uma entrega posterior.
