@@ -12,6 +12,7 @@ from .errors import VintemError
 
 
 DEFAULT_ORIGIN = "https://vintem.rodrigogml.eng.br"
+DEFAULT_ENTRY_PREFIX = "APIs/Vintém/"
 PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 TOKEN_PATTERN = re.compile(r"vintem_[a-f0-9]{32}_[a-f0-9]{64}")
 PROFILE_FIELDS = {
@@ -30,6 +31,19 @@ def empty_configuration() -> dict:
 
 def revision(document: dict) -> str:
     return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def credential_entry_path(name: str, form: dict) -> str:
+    """Usa o caminho do perfil, salvo quando o operador escolhe uma entrada própria."""
+    custom = form.get("customize_credential_entry_path", "")
+    if custom == "":
+        return DEFAULT_ENTRY_PREFIX + name
+    if custom != "1":
+        raise VintemError("invalid_entry", "Selecione se deseja personalizar a entrada do KeePass.")
+    entry = form.get("credential_entry_path", "").strip().replace("\\", "/").strip("/")
+    if any(not part.strip() or part in {".", ".."} for part in entry.split("/")):
+        raise VintemError("invalid_entry", "Informe o caminho completo da entrada do KeePass.")
+    return entry
 
 
 def https_origin(value: str) -> str:

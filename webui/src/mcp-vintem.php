@@ -7,18 +7,20 @@ require_once __DIR__ . '/python-operation.php';
 /** Executa a operação no runtime que mantém os perfis MCP e resolve o KeePass. */
 function mcpVintemCall(string $root, array $instance, string $action, array $input = []): array
 {
-    $timeout = in_array($action, ['edit', 'enable', 'test'], true) ? 85 : 25;
+    $timeout = in_array($action, ['create', 'edit', 'enable', 'test', 'token_check', 'token_save'], true) ? 85 : 25;
     return webPythonOperation($root, $instance, 'onmyoji_daemon.mcp.vintem.web', 'do Vintém', $action,
-        $timeout, $input, maxInputBytes: 50_000);
+        $timeout, $input, sensitiveFields: ['token'], maxInputBytes: 50_000);
 }
 
-/** Encaminha as referências ao Vault, os dados do perfil e a revisão do formulário. */
-function submitMcpVintem(string $root, array $instance, string $action, array $form): string
+/** Encaminha o cadastro ou a gravação do token com a revisão do formulário. */
+function submitMcpVintem(string $root, array $instance, string $action, array $form): array
 {
     $fields = match ($action) {
-        'create', 'edit' => ['description', 'origin', 'mode', 'credential_profile', 'credential_entry_path', 'credential_field', 'readable_roots'],
+        'create', 'edit' => ['description', 'origin', 'mode', 'credential_profile', 'credential_entry_path', 'credential_field',
+            'customize_credential_entry_path', 'readable_roots'],
         'remove' => ['confirm'],
-        'test', 'enable', 'disable' => [],
+        'token_save' => ['token', 'token_ticket', 'replace_token'],
+        'test', 'enable', 'disable', 'token_check' => [],
         default => throw new RuntimeException('Operação do MCP Vintém inválida.', 400),
     };
     $input = [];
@@ -29,7 +31,7 @@ function submitMcpVintem(string $root, array $instance, string $action, array $f
         }
         $input[$key] = trim($value);
     }
-    if ($action !== 'test') {
+    if (!in_array($action, ['test', 'token_check'], true)) {
         ignore_user_abort(true);
     }
     $result = mcpVintemCall($root, $instance, $action, $input);
@@ -37,5 +39,5 @@ function submitMcpVintem(string $root, array $instance, string $action, array $f
     if (!is_string($message) || $message === '' || strlen($message) > 1000 || preg_match('/[\x00-\x1f\x7f]/', $message)) {
         throw new RuntimeException('O MCP Vintém não confirmou o resultado da operação.');
     }
-    return $message;
+    return ['text' => $message, 'tokenEditor' => $result['token_editor'] ?? null];
 }

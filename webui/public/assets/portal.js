@@ -257,6 +257,12 @@ import { initializeDaemon } from './daemon-controls.js';
                 if (name === 'portal-view') {
                     keepass.observe(replacement);
                     localizeScheduleTimes(replacement);
+                    const followup = !passive && action && replacement.querySelector('dialog[data-portal-open-on-refresh]');
+                    if (followup instanceof HTMLDialogElement && !main.querySelector('dialog[open]')) {
+                        const trigger = replacement.querySelector(`#${CSS.escape(followup.dataset.portalOpenOnRefresh)}`);
+                        if (trigger) dialogTriggers.set(followup, trigger);
+                        followup.showModal();
+                    }
                 }
             }
         }

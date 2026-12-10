@@ -94,8 +94,53 @@ def read_protected_field(database: Path, password: str, entry_path: str, field: 
         raise CredentialError("vault_read_failed", "Não foi possível ler o campo protegido no cofre MCP.") from error
 
 
-def save_protected_field(database: Path, password: str, entry_path: str, field: str, value: str) -> None:
-    """Atualiza atomicamente um campo protegido de uma entrada existente."""
+def inspect_protected_field(database: Path, password: str, entry_path: str, field: str) -> tuple[bool, str, str]:
+    """Consulta a entrada exata e vincula o resultado à revisão do KDBX criptografado."""
+    from .keepass import CredentialError
+
+    try:
+        from pykeepass import PyKeePass
+        database = database.resolve()
+        content = database.read_bytes()
+        keepass = PyKeePass(io.BytesIO(content), password=password)
+        entry = _protected_entry(keepass, entry_path)
+        value = (entry._get_string_field(field) or "") if entry is not None else ""
+        return entry is not None, value, _protected_revision(database, hashlib.sha256(content).digest())
+    except CredentialError:
+        raise
+    except Exception as error:
+        raise CredentialError("vault_read_failed", "Não foi possível ler a entrada no cofre KeePass.") from error
+
+
+def _protected_revision(database: Path, content_hash: bytes) -> str:
+    return hashlib.sha256(os.fsencode(database) + b"\0" + content_hash).hexdigest()
+
+
+def _protected_entry(keepass, entry_path: str):
+    from .keepass import CredentialError
+
+    matches = [entry for entry in keepass.entries if "/".join(entry.path).strip("/") == entry_path]
+    if len(matches) > 1:
+        raise CredentialError("entry_not_unique", "Há entradas duplicadas nesse caminho do KeePass.")
+    return matches[0] if matches else None
+
+
+def _create_protected_entry(keepass, entry_path: str):
+    from .keepass import CredentialError
+
+    parts = entry_path.split("/")
+    group = keepass.root_group
+    for name in parts[:-1]:
+        groups = [child for child in group.subgroups if child.name == name]
+        if len(groups) > 1:
+            raise CredentialError("entry_not_unique", "Há grupos duplicados nesse caminho do KeePass.")
+        group = groups[0] if groups else keepass.add_group(group, name)
+    return keepass.add_entry(group, parts[-1], "", "")
+
+
+def save_protected_field(database: Path, password: str, entry_path: str, field: str, value: str, *,
+                         expected_revision: str | None = None, create_entry: bool = False) -> None:
+    """Grava atomicamente um campo protegido. Uma revisão divergente cancela a gravação."""
     from .keepass import CredentialError
     temporary: Path | None = None
     try:
@@ -103,17 +148,23 @@ def save_protected_field(database: Path, password: str, entry_path: str, field: 
         with database_lock(database):
             original = database.read_bytes()
             original_hash = hashlib.sha256(original).digest()
+            if expected_revision is not None and _protected_revision(database, original_hash) != expected_revision:
+                raise CredentialError("vault_changed", "O cofre mudou após a consulta. Verifique a entrada novamente.")
             from pykeepass import PyKeePass
             keepass = PyKeePass(io.BytesIO(original), password=password)
             normalized = entry_path.replace("\\", "/").strip("/")
-            entries = [entry for entry in keepass.entries if "/".join(entry.path).strip("/") == normalized]
-            if len(entries) != 1:
-                raise CredentialError("entry_not_unique", "Entrada ausente ou duplicada; cofre não alterado.")
-            entries[0]._set_string_field(field, value, True)
+            entry = _protected_entry(keepass, normalized)
+            if entry is None:
+                if not create_entry:
+                    raise CredentialError("entry_not_unique", "A entrada do KeePass não foi encontrada.")
+                entry = _create_protected_entry(keepass, normalized)
+            elif expected_revision is not None and entry._get_string_field(field) == value:
+                return
+            entry._set_string_field(field, value, True)
             encrypted = io.BytesIO(); keepass.save(encrypted)
             verified = PyKeePass(io.BytesIO(encrypted.getvalue()), password=password)
-            checked = [entry for entry in verified.entries if "/".join(entry.path).strip("/") == normalized]
-            if len(checked) != 1 or checked[0]._get_string_field(field) != value:
+            checked = _protected_entry(verified, normalized)
+            if checked is None or checked._get_string_field(field) != value:
                 raise CredentialError("vault_write_failed", "Falha ao validar o campo protegido criptografado.")
             with tempfile.NamedTemporaryFile(dir=database.parent, prefix=database.name + ".", suffix=".kdbx", delete=False) as target:
                 temporary = Path(target.name); target.write(encrypted.getvalue()); target.flush(); os.fsync(target.fileno())

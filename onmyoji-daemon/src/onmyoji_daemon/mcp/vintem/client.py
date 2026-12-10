@@ -148,7 +148,8 @@ class VintemClient:
         self.resolver = resolver or KeePassCredentialResolver(root)
 
     def request(self, profile: dict, route: str, method: str, *, query: dict | None = None,
-                body: dict | None = None, files: dict | None = None, writes: bool = False) -> tuple[int, dict]:
+                body: dict | None = None, files: dict | None = None, writes: bool = False,
+                candidate_token: str | None = None) -> tuple[int, dict]:
         """Envia argumentos já validados. Uma escrita ambígua exige reconciliação."""
         url = f"{https_origin(profile['origin'])}/api/{route}.php"
         if query:
@@ -166,12 +167,14 @@ class VintemClient:
             if len(payload) > MAX_JSON_REQUEST:
                 raise VintemError("request_too_large", "Reduza o volume de dados da operação.")
             headers["Content-Type"] = "application/json"
-        try:
-            entry = (profile["credential_profile"], profile["credential_entry_path"])
-            field = profile["credential_field"]
-            token = self.resolver.resolve(*entry, field) if field == "password" else self.resolver.read_protected_field(*entry, field)
-        except CredentialError:
-            raise VintemError("credential_unavailable", "Confira o perfil, a entrada e o campo do token no KeePass.") from None
+        token = candidate_token
+        if token is None:
+            try:
+                entry = (profile["credential_profile"], profile["credential_entry_path"])
+                field = profile["credential_field"]
+                token = self.resolver.resolve(*entry, field) if field == "password" else self.resolver.read_protected_field(*entry, field)
+            except CredentialError:
+                raise VintemError("credential_unavailable", "Confira o perfil, a entrada e o campo do token no KeePass.") from None
         if not TOKEN_PATTERN.fullmatch(token):
             raise VintemError("invalid_token_format", "O campo KeePass precisa conter o token Vintém completo.")
         headers["Authorization"] = f"Bearer {token}"
@@ -194,8 +197,8 @@ class VintemClient:
                 raise VintemError("invalid_response", "O Vintém retornou uma resposta inválida ou acima do limite. Reduza a consulta se necessário.") from None
             raise VintemError("connection_failed", "Não foi possível acessar a origem HTTPS do Vintém.") from None
 
-    def test_connection(self, profile: dict) -> None:
+    def test_connection(self, profile: dict, *, candidate_token: str | None = None) -> None:
         """Confirma acesso com uma leitura e descarta os dados financeiros retornados."""
-        status, data = self.request(profile, "cadastros", "GET", query={"tipo": "categorias"})
+        status, data = self.request(profile, "cadastros", "GET", query={"tipo": "categorias"}, candidate_token=candidate_token)
         if status != 200 or not isinstance(data.get("categorias"), list):
             raise VintemError("invalid_response", "A origem não respondeu com o catálogo de categorias esperado do Vintém.")

@@ -425,6 +425,40 @@ class KeePassCredentialResolver:
         finally:
             del password
 
+    def inspect_managed_field(self, profile_name: str, entry_path: str, field: str) -> tuple[bool, str, str]:
+        """Consulta um campo editável autorizado e retorna a revisão para eventual gravação."""
+        from .encrypted import inspect_protected_field
+
+        database, password, entry, attribute = self._managed_field(profile_name, entry_path, field)
+        try:
+            return inspect_protected_field(database, password, entry, attribute)
+        finally:
+            del password
+
+    def save_managed_field(self, profile_name: str, entry_path: str, field: str, value: str, *, expected_revision: str) -> None:
+        """Grava somente o campo autorizado na revisão consultada, criando a entrada se necessário."""
+        from .encrypted import save_protected_field
+
+        secret = _require_string(value, "invalid_secret", "O valor da credencial é obrigatório.")
+        database, password, entry, attribute = self._managed_field(profile_name, entry_path, field)
+        try:
+            save_protected_field(database, password, entry, attribute, secret, expected_revision=expected_revision, create_entry=True)
+        finally:
+            del password, secret
+
+    def _managed_field(self, profile_name: str, entry_path: str, field: str) -> tuple[Path, str, str, str]:
+        profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
+        entry = _normalize_entry_path(_require_string(entry_path, "invalid_entry", "Entrada de credencial inválida."))
+        attribute = _require_string(field, "invalid_field", "Campo protegido do KeePass inválido.")
+        if any(not part.strip() or part in {".", ".."} for part in entry.split("/")):
+            raise CredentialError("invalid_entry", "Informe o caminho completo da entrada do KeePass.")
+        if attribute.casefold() in {"title", "otp"}:
+            raise CredentialError("invalid_field", "Escolha um campo KeePass reservado ao token da integração.")
+        defaults, profile, vault = self._settings(profile_id)
+        self._require_allowed_entry(profile, entry, literal=True)
+        _, database, _ = self._command_settings(vault, defaults)
+        return Path(database), self._master_password(profile), entry, "Password" if attribute == "password" else attribute
+
     def save_totp_uri(self, profile_name: str, entry_path: str, uri: str) -> None:
         """Grava atomicamente uma URI TOTP protegida em entrada existente."""
         from .encrypted import save_protected_field

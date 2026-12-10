@@ -4,10 +4,11 @@ O módulo `vintem.*` permite consultar e operar o Vintém pelo servidor MCP `std
 
 ## Cadastrar e ativar um perfil
 
-1. Entre na instalação do Vintém e, em **Configurações do usuário → Tokens de integração**, crie um token para o Onmyōji. Guarde o valor completo, exibido uma vez, no KeePass. Use o campo `password` da entrada ou um atributo dedicado.
-2. No painel web do Onmyōji, abra **Configurações → MCP: Integrações → Vintém** e escolha **Adicionar perfil**. Informe o nome interno, o contexto, a origem HTTPS e o perfil, caminho da entrada e campo do KeePass. Cada perfil pode apontar para uma origem e uma entrada próprias.
+1. Na instalação do Vintém, abra **Configurações do usuário → Tokens de integração** e emita um token para o Onmyōji. O Vintém exibe o valor completo uma vez.
+2. No painel web do Onmyōji, abra **Configurações → MCP: Integrações → Vintém** e escolha **Adicionar perfil**. Informe o nome interno, o contexto, a origem HTTPS e o perfil KeePass. A entrada acompanha o nome interno no formato `APIs/Vintém/<nome interno>`. Marque **Personalizar entrada KeePass** para informar outro caminho. O campo padrão é `password` e também é possível indicar um atributo dedicado.
 3. Selecione **Consulta** para permitir leituras e validação de instrumentos, ou **Consulta e operação** para também permitir alteração de dados. Para importar CSV, informe um diretório absoluto existente dentro do Work por linha.
-4. Salve o perfil e use **Testar conexão** ou **Ativar perfil** na lista. A ativação valida o token com uma consulta de categorias. Com mais de um perfil ativo, cada chamada exige `profile`. Consulte os contextos com `vintem.list_profiles`.
+4. Salve o perfil. O painel verifica a entrada e oferece a criação ou o preenchimento do campo se ele estiver vazio. Quando há um token salvo, use **Manter token atual** ou informe um novo valor e escolha **Substituir token**. **Gerenciar token**, na lista de perfis, reabre essa consulta a qualquer momento.
+5. Use **Testar conexão** ou **Ativar perfil**. A ativação valida o token com uma consulta de categorias. Em perfis ativos, o painel testa um novo token antes da substituição. Com mais de um perfil ativo, cada chamada exige `profile`. Consulte os contextos com `vintem.list_profiles`.
 
 > [!IMPORTANT]
 > O Vintém emite tokens com acesso de proprietário, válidos até a revogação. O modo **Consulta** é aplicado pelo Onmyōji. Para fazer a rotação, configure a nova credencial, teste o perfil e revogue o token anterior na interface do Vintém. A remoção do perfil web só retira seu cadastro no Onmyōji.

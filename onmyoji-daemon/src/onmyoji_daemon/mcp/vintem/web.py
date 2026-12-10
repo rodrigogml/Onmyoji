@@ -7,17 +7,23 @@ from pathlib import Path
 import sys
 
 from ..configuration import McpConfiguration, McpConfigurationError
+from ..credentials import KeePassCredentialResolver
 from ..reconciliation import McpReconciliationError
 from .client import VintemClient
-from .configuration import DEFAULT_ORIGIN, PROFILE_FIELDS, PROFILE_NAME, https_origin, revision, upload_roots, validate_configuration
+from .configuration import (
+    DEFAULT_ENTRY_PREFIX, DEFAULT_ORIGIN, PROFILE_FIELDS, PROFILE_NAME, credential_entry_path,
+    https_origin, revision, upload_roots, validate_configuration,
+)
 from .errors import VintemError
+from .token_management import save_token, token_editor
 
 
-ACTIONS = ("status", "create", "edit", "test", "enable", "disable", "remove")
+ACTIONS = ("status", "create", "edit", "test", "enable", "disable", "remove", "token_check", "token_save")
 CONNECTION_FIELDS = ("origin", "credential_profile", "credential_entry_path", "credential_field")
 
 
-def dispatch(config: McpConfiguration, action: str, form: dict, *, client: VintemClient | None = None) -> dict:
+def dispatch(config: McpConfiguration, action: str, form: dict, *, client: VintemClient | None = None,
+             resolver: KeePassCredentialResolver | None = None) -> dict:
     """Opera sobre referências ao Vault e publica mudanças sob revisão otimista."""
     if action not in ACTIONS or not isinstance(form, dict) or any(not isinstance(value, str) for value in form.values()):
         raise VintemError("invalid_form", "Operação do MCP Vintém inválida.")
@@ -26,7 +32,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict, *, client: Vinte
     current_revision = revision(document)
     if action == "status":
         vaults = config.vault_profile_names()
-        return {"revision": current_revision, "vaults": vaults, "default_origin": DEFAULT_ORIGIN,
+        return {"revision": current_revision, "vaults": vaults, "default_origin": DEFAULT_ORIGIN, "entry_prefix": DEFAULT_ENTRY_PREFIX,
                 "profiles": [{"name": name, **profile, "vault_missing": profile["credential_profile"] not in vaults}
                              for name, profile in sorted(profiles.items())]}
     if form.get("revision") != current_revision:
@@ -39,6 +45,13 @@ def dispatch(config: McpConfiguration, action: str, form: dict, *, client: Vinte
         raise VintemError("profile_exists", "Já existe um perfil Vintém com esse nome.")
     if action != "create" and previous is None:
         raise VintemError("profile_unavailable", "O perfil Vintém não existe mais. Reabra a lista.")
+    vault = resolver or KeePassCredentialResolver(config.root)
+    if action == "token_check":
+        return {"message": "Consulta do token concluída.", "token_editor": token_editor(vault, name, previous, current_revision)}
+    if action == "token_save":
+        save_token(config, vault, name, previous, current_revision, form, client=client)
+        return {"message": "Token salvo no KeePass."}
+    check_token = False
     if action == "remove":
         if form.get("confirm") != "1":
             raise VintemError("confirmation_required", "Confirme a remoção do perfil.")
@@ -46,6 +59,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict, *, client: Vinte
         message = "Perfil removido. A entrada KeePass continua disponível no cofre."
     elif action in {"create", "edit"}:
         profile = {key: form.get(key, "").strip() for key in PROFILE_FIELDS}
+        profile["credential_entry_path"] = credential_entry_path(name, form)
         profile["origin"] = https_origin(profile["origin"])
         profile["readable_roots"] = [path.strip() for path in form.get("readable_roots", "").splitlines() if path.strip()]
         profile["enabled"] = bool(previous and previous["enabled"])
@@ -54,7 +68,8 @@ def dispatch(config: McpConfiguration, action: str, form: dict, *, client: Vinte
         if profile["credential_profile"] not in config.vault_profile_names():
             raise VintemError("credential_required", "Selecione um perfil KeePass disponível.")
         profile["readable_roots"] = upload_roots(config.root, profile["readable_roots"])
-        if profile["enabled"] and any(profile[key] != previous[key] for key in CONNECTION_FIELDS):
+        check_token = previous is None or any(profile[key] != previous[key] for key in CONNECTION_FIELDS)
+        if profile["enabled"] and check_token:
             (client or VintemClient(config.root)).test_connection(profile)
         message = "Perfil cadastrado como inativo." if action == "create" else "Perfil atualizado."
     elif action == "test":
@@ -69,7 +84,10 @@ def dispatch(config: McpConfiguration, action: str, form: dict, *, client: Vinte
         profiles[name] = {**previous, "enabled": enable}
         message = "Perfil ativado." if enable else "Perfil inativado."
     config.save_vintem(document, expected_revision=current_revision)
-    return {"message": message}
+    result = {"message": message}
+    if check_token:
+        result["token_editor"] = token_editor(vault, name, profiles[name], revision(document))
+    return result
 
 
 def main() -> int:

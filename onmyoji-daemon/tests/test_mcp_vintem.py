@@ -206,6 +206,41 @@ def test_setup_activation_checks_each_saved_account_and_preserves_failed_edit(tm
     assert calls == ["https://empresa.example.test", "https://errado.example.test", "https://familiar.example.test"]
 
 
+def test_active_profile_validates_candidate_before_replacing_token(tmp_path):
+    config = config_for(tmp_path, empresa=profile("empresa", mode="write", enabled=True))
+    original = "vintem_" + "a" * 32 + "_" + "b" * 64
+    replacement = "vintem_" + "c" * 32 + "_" + "d" * 64
+    writes = []
+
+    class Vault:
+        def inspect_managed_field(self, *_reference):
+            return True, original, "vault-revision"
+
+        def save_managed_field(self, *args, expected_revision):
+            writes.append((args, expected_revision))
+
+    class Client:
+        def __init__(self, accepts):
+            self.accepts = accepts
+
+        def test_connection(self, account, *, candidate_token):
+            assert account["origin"] == "https://empresa.example.test" and candidate_token == replacement
+            if not self.accepts:
+                raise VintemError("invalid_token", "Token recusado.")
+
+    vault = Vault()
+    form = {"name": "empresa", "revision": revision(config.vintem())}
+    inspected = dispatch(config, "token_check", form, resolver=vault)["token_editor"]
+    assert inspected["state"] == "saved_token" and original not in json.dumps(inspected)
+    form.update(token=replacement, token_ticket=inspected["ticket"], replace_token="1")
+    with pytest.raises(VintemError, match="Token recusado"):
+        dispatch(config, "token_save", form, resolver=vault, client=Client(accepts=False))
+    assert writes == []
+    dispatch(config, "token_save", form, resolver=vault, client=Client(accepts=True))
+    assert writes == [(('vault', 'Vintem/empresa', 'password', replacement), 'vault-revision')]
+    assert config.vintem()["profiles"]["empresa"]["enabled"]
+
+
 def test_vintem_is_discoverable_through_stdio(tmp_path):
     pytest.importorskip("mcp")
     from mcp.client.session import ClientSession

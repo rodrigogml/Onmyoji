@@ -324,7 +324,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             if ($isPortalRequest) {
                 session_write_close();
             }
-            $success = submitMcpVintem($root, readInstance($root), $operation, $_POST);
+            $vintemResult = submitMcpVintem($root, readInstance($root), $operation, $_POST);
+            $success = $vintemResult['text'];
+            $mcpVintemTokenEditor = $vintemResult['tokenEditor'];
         } elseif ($schedulerTab && str_starts_with($action, 'scheduler:')) {
             $success = submitSchedulerControl($root, substr($action, strlen('scheduler:')));
         } elseif ($section === 'agendamentos' && !$schedulerTab && $action === 'scheduler:check_email_now') {
