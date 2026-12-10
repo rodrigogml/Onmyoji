@@ -8,14 +8,23 @@ require_once __DIR__ . '/python-operation.php';
 function keepassGatewayCall(string $root, array $instance, string $action, array $input, int $timeout): array
 {
     $unavailable = 'Não foi possível consultar o cofre pelo Gateway.';
+    return webPrivateGatewayOperation($root, $instance, 'onmyoji_daemon.gateway.keepass', $action, $input, $timeout,
+        8192, $action === 'catalog' ? 8_388_608 : 1_048_576, $unavailable);
+}
+
+/** Recebe respostas privadas pelo loopback autenticado e envia dados somente pelo stdin do filho. */
+function webPrivateGatewayOperation(
+    string $root, array $instance, string $module, string $action, #[SensitiveParameter] array $input,
+    int $timeout, int $inputLimit, int $outputLimit, string $unavailable
+): array {
     $source = resolveOnmyojiPath($root, 'onmyoji-daemon/src');
     if ($source === null || !function_exists('proc_open')) {
         throw new RuntimeException($unavailable);
     }
     $python = webOperationPython($root, $instance);
     $token = bin2hex(random_bytes(32));
-    $payload = json_encode(['token' => $token, 'request' => $input], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-    if (strlen($payload) > 8192) {
+    $payload = json_encode(['token' => $token, 'request' => $input], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if (strlen($payload) > $inputLimit) {
         throw new RuntimeException($unavailable);
     }
 
@@ -30,9 +39,9 @@ function keepassGatewayCall(string $root, array $instance, string $action, array
         if (!is_string($address) || !preg_match('/\A127\.0\.0\.1:([0-9]{1,5})\z/', $address, $parts)) {
             throw new RuntimeException($unavailable);
         }
-        $loader = 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("onmyoji_daemon.gateway.keepass", run_name="__main__")';
+        $loader = 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module(sys.argv.pop(1), run_name="__main__")';
         // O modo global pode ter dependências instaladas para a conta do painel. Ignore PYTHON* e o diretório corrente.
-        $command = [$python, '-B', '-E', '-P', '-X', 'utf8', '-c', $loader, $source, '--home', $root, '--port', $parts[1], $action];
+        $command = [$python, '-B', '-E', '-P', '-X', 'utf8', '-c', $loader, $source, $module, '--home', $root, '--port', $parts[1], $action];
         $discard = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
         $environment = getenv(null, true);
         unset($environment['ONMYOJI_WEBUI_PROXY_TOKEN'], $environment['ONMYOJI_WEBUI_READY_TOKEN'],
@@ -42,10 +51,17 @@ function keepassGatewayCall(string $root, array $instance, string $action, array
         if (!is_resource($process)) {
             throw new RuntimeException($unavailable);
         }
-        $written = @fwrite($pipes[0], $payload);
-        fclose($pipes[0]);
-        if ($written !== strlen($payload)) {
-            throw new RuntimeException($unavailable);
+        try {
+            $offset = 0;
+            while ($offset < strlen($payload)) {
+                $written = @fwrite($pipes[0], substr($payload, $offset, 8192));
+                if ($written === false || $written === 0) {
+                    throw new RuntimeException($unavailable);
+                }
+                $offset += $written;
+            }
+        } finally {
+            fclose($pipes[0]);
         }
 
         $deadline = hrtime(true) + $timeout * 1_000_000_000;
@@ -69,9 +85,8 @@ function keepassGatewayCall(string $root, array $instance, string $action, array
             throw new RuntimeException($unavailable);
         }
         stream_set_timeout($reply, intdiv($remaining, 1_000_000_000), intdiv($remaining % 1_000_000_000, 1000));
-        $limit = $action === 'catalog' ? 8_388_608 : 1_048_576;
-        $raw = stream_get_contents($reply, $limit + 1);
-        $decoded = is_string($raw) && strlen($raw) <= $limit && !stream_get_meta_data($reply)['timed_out']
+        $raw = stream_get_contents($reply, $outputLimit + 1);
+        $decoded = is_string($raw) && strlen($raw) <= $outputLimit && !stream_get_meta_data($reply)['timed_out']
             ? json_decode($raw, true, 24) : null;
         if (($decoded['ok'] ?? null) === false && is_string($decoded['code'] ?? null)
             && preg_match('/\A[a-z_]{1,48}\z/', $decoded['code'])) {

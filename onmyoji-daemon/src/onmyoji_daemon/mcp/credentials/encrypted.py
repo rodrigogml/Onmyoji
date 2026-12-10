@@ -138,11 +138,42 @@ def _create_protected_entry(keepass, entry_path: str):
     return keepass.add_entry(group, parts[-1], "", "")
 
 
+def publish_database_snapshot(database: Path, encrypted: bytes, original_hash: bytes, *,
+                              staging: Path | None = None) -> None:
+    """Publica um KDBX criptografado sob a trava do chamador após conferir sua revisão.
+
+    O diretório de staging deve pertencer ao mesmo volume que o cofre.
+    ``vault_changed`` indica que outro escritor publicou uma versão mais recente.
+    """
+    from .keepass import CredentialError
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=staging or database.parent, prefix=database.name + ".",
+                                         suffix=".kdbx", delete=False) as target:
+            temporary = Path(target.name)
+            target.write(encrypted)
+            target.flush()
+            os.fsync(target.fileno())
+        shutil.copystat(database, temporary)
+        for attempt in range(6):
+            if hashlib.sha256(database.read_bytes()).digest() != original_hash:
+                raise CredentialError("vault_changed", "O cofre mudou durante a gravação; repita após sincronizá-lo.")
+            try:
+                replace_database(temporary, database)
+                return
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or attempt == 5:
+                    raise
+                time.sleep(0.2)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def save_protected_field(database: Path, password: str, entry_path: str, field: str, value: str, *,
                          expected_revision: str | None = None, create_entry: bool = False) -> None:
     """Grava atomicamente um campo protegido. Uma revisão divergente cancela a gravação."""
     from .keepass import CredentialError
-    temporary: Path | None = None
     try:
         database = database.resolve()
         with database_lock(database):
@@ -166,26 +197,11 @@ def save_protected_field(database: Path, password: str, entry_path: str, field: 
             checked = _protected_entry(verified, normalized)
             if checked is None or checked._get_string_field(field) != value:
                 raise CredentialError("vault_write_failed", "Falha ao validar o campo protegido criptografado.")
-            with tempfile.NamedTemporaryFile(dir=database.parent, prefix=database.name + ".", suffix=".kdbx", delete=False) as target:
-                temporary = Path(target.name); target.write(encrypted.getvalue()); target.flush(); os.fsync(target.fileno())
-            shutil.copystat(database, temporary)
-            if hashlib.sha256(database.read_bytes()).digest() != original_hash:
-                raise CredentialError("vault_changed", "O cofre mudou durante a gravação; repita após sincronizá-lo.")
-            for attempt in range(6):
-                try:
-                    replace_database(temporary, database); temporary = None
-                    break
-                except PermissionError as error:
-                    if getattr(error, "winerror", None) != 32 or attempt == 5:
-                        raise
-                    time.sleep(0.2)
+            publish_database_snapshot(database, encrypted.getvalue(), original_hash)
     except CredentialError:
         raise
     except Exception as error:
         raise CredentialError("vault_write_failed", "Não foi possível persistir o campo protegido no cofre MCP.") from error
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def _save_notes(database: Path, password: str, entry_path: str, state: dict[str, Any]) -> None:
@@ -194,7 +210,6 @@ def _save_notes(database: Path, password: str, entry_path: str, state: dict[str,
         from pykeepass import PyKeePass
     except ImportError as error:
         raise CredentialError("dependency_missing", "Prepare o runtime MCP para persistir o consentimento OAuth.") from error
-    temporary: Path | None = None
     try:
         serialized = json.dumps(state, ensure_ascii=False, allow_nan=False)
         original = database.read_bytes()
@@ -211,27 +226,8 @@ def _save_notes(database: Path, password: str, entry_path: str, state: dict[str,
         checked = [entry for entry in verified.entries if "/".join(entry.path).strip("/") == normalized]
         if len(checked) != 1 or checked[0].notes != serialized:
             raise CredentialError("vault_write_failed", "Falha ao validar o estado OAuth criptografado.")
-        with tempfile.NamedTemporaryFile(dir=database.parent, prefix=database.name + ".", suffix=".kdbx", delete=False) as target:
-            temporary = Path(target.name)
-            target.write(encrypted.getvalue())
-            target.flush()
-            os.fsync(target.fileno())
-        shutil.copystat(database, temporary)
-        for attempt in range(6):
-            if hashlib.sha256(database.read_bytes()).digest() != original_hash:
-                raise CredentialError("vault_changed", "O cofre mudou durante a gravação OAuth; repita após sincronizá-lo.")
-            try:
-                replace_database(temporary, database)
-                temporary = None
-                return
-            except PermissionError as error:
-                if getattr(error, "winerror", None) != 32 or attempt == 5:
-                    raise
-                time.sleep(0.2)
+        publish_database_snapshot(database, encrypted.getvalue(), original_hash)
     except CredentialError:
         raise
     except Exception as error:
         raise CredentialError("vault_write_failed", "Não foi possível persistir o estado OAuth no cofre MCP.") from error
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)

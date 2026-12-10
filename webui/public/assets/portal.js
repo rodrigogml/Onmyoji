@@ -291,6 +291,8 @@ import { initializeDaemon } from './daemon-controls.js';
         if (section === 'conversas' && document.querySelector('#portal-view [data-chat-landing]')) return '/';
         const skill = document.getElementById('portal-view')?.dataset.portalSkill;
         if (section === 'skills' && skill) return 'skills:' + skill;
+        const vault = document.getElementById('portal-view')?.dataset.portalNfseVault;
+        if (section === 'mcp-nfse' && vault) return `${section}:${vault}`;
         const profile = document.getElementById('keepass-profiles')?.dataset.keepassProfile;
         return section === 'keepass' && profile ? section + ':' + profile : section;
     }
@@ -304,7 +306,8 @@ import { initializeDaemon } from './daemon-controls.js';
                 : `${section}:${url.searchParams.get('schedules_page') || '1'}:${url.searchParams.get('schedule') || ''}`;
         }
         const identifier = section === 'keepass' ? url.searchParams.get('profile')
-            : section === 'skills' ? url.searchParams.get('skill') : null;
+            : section === 'skills' ? url.searchParams.get('skill')
+            : section === 'mcp-nfse' ? url.searchParams.get('vault_profile') : null;
         return identifier ? section + ':' + identifier : section;
     }
 
@@ -662,6 +665,14 @@ import { initializeDaemon } from './daemon-controls.js';
         if (running) return;
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
+        const fileInput = form.querySelector('input[data-portal-json-file]');
+        const file = fileInput?.files[0];
+        if (fileInput && (!file || file.size === 0 || file.size > Number(fileInput.dataset.maxBytes))) {
+            fileInput.setCustomValidity('Selecione um arquivo dentro do limite indicado.');
+            fileInput.reportValidity();
+            fileInput.setCustomValidity('');
+            return;
+        }
         const section = currentSection();
         const destination = currentDestination();
         if (url.searchParams.get('section') === 'git') {
@@ -754,7 +765,16 @@ import { initializeDaemon } from './daemon-controls.js';
                 closeUpdateDialogForReplacement(dialog);
                 main.querySelector('[data-update-progress]:not([hidden])')?.focus();
             }
-            const reply = await fetchPortal(url, { method: 'POST', body });
+            const request = { method: 'POST', body };
+            if (fileInput) {
+                fileInput.value = '';
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const upload = Object.fromEntries(body);
+                upload[fileInput.dataset.portalJsonFile] = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
+                request.body = JSON.stringify(upload);
+                request.headers = { 'Content-Type': 'application/json' };
+            }
+            const reply = await fetchPortal(url, request);
             if (reply.ok && reply.markup && ['keepass-settings:unlock', 'keepass-access:unlock'].includes(action)
                 && (navigationSection ?? currentSection()) !== section) {
                 const abandonedView = new DOMParser().parseFromString(reply.markup, 'text/html').getElementById('portal-view');
@@ -1034,7 +1054,7 @@ import { initializeDaemon } from './daemon-controls.js';
         if (!event.persisted) return;
         if (currentSection() === 'git') {
             void checkForUpdates('screen');
-        } else if (['keepass-access', 'keepass'].includes(currentSection())) {
+        } else if (['keepass-access', 'keepass', 'mcp-nfse'].includes(currentSection())) {
             const view = document.getElementById('portal-view');
             if (keepass.canPresent(view)) location.reload();
             else void navigate(new URL(location.href), false);

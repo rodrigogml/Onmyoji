@@ -101,7 +101,7 @@ export function createKeepassLifecycle(refresh) {
 
     function leaving(view, destination) {
         const grant = readGrant(view);
-        if (!grant || sections[grant.scope] === destination) return undefined;
+        if (!grant || sections[grant.scope] === destination || (grant.scope === 'settings' && destination === 'mcp-nfse')) return undefined;
         retire(grant);
         return { 'X-Onmyoji-KeePass-Leaving': grant.scope + ':' + grant.token };
     }

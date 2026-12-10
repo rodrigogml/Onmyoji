@@ -7,6 +7,9 @@ declare(strict_types=1);
      <?php if ($section === 'skills' && is_string($selectedSkillId) && $selectedSkillId !== '') : ?>
          data-portal-skill="<?= $escape($selectedSkillId) ?>"
      <?php endif; ?>
+     <?php if ($section === 'mcp-nfse' && $nfseVault !== null) : ?>
+         data-portal-nfse-vault="<?= $escape($nfseVault) ?>"
+     <?php endif; ?>
      <?php if ($section === 'agendamentos') : ?>
          data-schedules-location="<?= $escape($schedulerTab ? 'service' : $schedules['page'] . ':' . ($schedules['id'] ?? '')) ?>"
      <?php endif; ?>
@@ -31,7 +34,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-vintem', 'git', 'daemon', 'agendamentos'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -101,6 +104,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/mcp-email-view.php'; ?>
     <?php elseif ($section === 'mcp-vintem') : ?>
         <?php require __DIR__ . '/mcp-vintem-view.php'; ?>
+    <?php elseif ($section === 'mcp-nfse') : ?>
+        <?php require __DIR__ . '/mcp-nfse-view.php'; ?>
     <?php elseif ($section === 'agendamentos') : ?>
         <div class="scheduler-tabset">
             <nav class="scheduler-tabs" aria-label="Eventos e agendamentos">

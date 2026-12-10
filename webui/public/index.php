@@ -82,6 +82,7 @@ require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
 require __DIR__ . '/../src/mcp-vintem.php';
+require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
 if ($emailMonitorEditor) {
     mcpEmailMonitorEditor($root, $method, $_GET['monitor_editor']);
@@ -112,6 +113,7 @@ $sections = [
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
+    'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'conversas';
@@ -155,6 +157,10 @@ if (is_string($selectedSkillId) && $selectedSkillId !== '') {
 if ($keepassProfile !== '') {
     $returnToSection .= '&profile=' . rawurlencode($keepassProfile);
 }
+$nfseVault = $section === 'mcp-nfse' && keepassUnlockProfileName($_GET['vault_profile'] ?? null) ? $_GET['vault_profile'] : null;
+if ($nfseVault !== null) {
+    $returnToSection .= '&vault_profile=' . rawurlencode($nfseVault);
+}
 $portalResponse = null;
 $keepassVaultInitial = null;
 $publicationSession = 'publication_results_cloudflare';
@@ -172,13 +178,21 @@ $csrf = $_SESSION['csrf'];
 $requestError = null;
 $skinEditor = null;
 if ($method === 'POST') {
-    $submittedCsrf = $_POST['csrf'] ?? null;
-    $action = $_POST['action'] ?? null;
-    $revision = $_POST['revision'] ?? null;
-    if (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf)) {
+    $nfseJson = $section === 'mcp-nfse' && ($_SERVER['CONTENT_TYPE'] ?? '') === 'application/json';
+    try {
+        $post = $nfseJson ? mcpNfseReadImport() : $_POST;
+    } catch (RuntimeException $error) {
+        http_response_code($error->getCode());
+        $requestError = ['kind' => 'error', 'text' => $error->getMessage()];
+    }
+    $submittedCsrf = $post['csrf'] ?? null;
+    $action = $post['action'] ?? null;
+    $revision = $post['revision'] ?? null;
+    if ($requestError === null && (!is_string($submittedCsrf) || !hash_equals($csrf, $submittedCsrf))) {
         http_response_code(403);
         $requestError = ['kind' => 'error', 'text' => 'Sessão inválida. Recarregue a página.'];
-    } elseif (!is_string($action) || (!is_string($revision) && !($section === 'keepass-access' && $action === 'keepass-access:open'))) {
+    } elseif ($requestError === null && (!is_string($action)
+        || (!is_string($revision) && !($section === 'keepass-access' && $action === 'keepass-access:open')))) {
         http_response_code(400);
         $requestError = ['kind' => 'error', 'text' => 'Operação inválida.'];
     }
@@ -291,7 +305,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             keepassUnlockSave($root, $_POST);
             $success = 'Senhas de acesso salvas.';
             $keepassAccessFragments = ['portal-view'];
-        } elseif ($section === 'keepass' && $action === 'keepass-settings:unlock') {
+        } elseif ($keepassScope === 'settings' && $action === 'keepass-settings:unlock') {
             keepassUnlockStart($root, $_POST['password'] ?? null, 'settings');
             $success = 'Configurações desbloqueadas.';
             $keepassAccessFragments = ['portal-view'];
@@ -327,6 +341,20 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $vintemResult = submitMcpVintem($root, readInstance($root), $operation, $_POST);
             $success = $vintemResult['text'];
             $mcpVintemTokenEditor = $vintemResult['tokenEditor'];
+        } elseif ($section === 'mcp-nfse' && str_starts_with($action, 'mcp-nfse:')) {
+            if ((keepassScreenGrant($root, 'settings', $post['grant'] ?? null)['mode'] ?? null) !== 'real') {
+                throw new RuntimeException('Desbloqueie as configurações dos cofres para continuar.', 403);
+            }
+            keepassUnlockTouch($root, scope: 'settings');
+            $operation = substr($action, strlen('mcp-nfse:'));
+            if ($isPortalRequest && $operation === 'test') {
+                session_write_close();
+            }
+            try {
+                $success = submitMcpNfse($root, readInstance($root), $operation, $post, $nfseJson);
+            } finally {
+                unset($post);
+            }
         } elseif ($schedulerTab && str_starts_with($action, 'scheduler:')) {
             $success = submitSchedulerControl($root, substr($action, strlen('scheduler:')));
         } elseif ($section === 'agendamentos' && !$schedulerTab && $action === 'scheduler:check_email_now') {
@@ -350,12 +378,12 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         $submittedMessage = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
         $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage()];
-        if (str_starts_with($action, 'keepass-access:') || str_starts_with($action, 'keepass-settings:')
+        if (str_starts_with($action, 'keepass-access:') || str_starts_with($action, 'keepass-settings:') || $section === 'mcp-nfse'
             || str_starts_with($action, 'keepass-vault:')
             || ($section === 'keepass' && $error->getCode() === 403)) {
             if (in_array($error->getCode(), [403, 429], true)) {
                 $portalStatus = $error->getCode();
-                if ($section === 'keepass' && $portalStatus === 403) {
+                if (in_array($section, ['keepass', 'mcp-nfse'], true) && $portalStatus === 403) {
                     $keepassAccessFragments = ['portal-view'];
                 } elseif (in_array($action, ['keepass-access:open', 'keepass-vault:select'], true)
                     && keepassUnlockState($root, 'access') === null) {
@@ -388,6 +416,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if ($error instanceof KeePassWebException) {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_database', 'local_exists', 'vault_changed', 'vault_busy'], true);
+        }
+        if ($section === 'mcp-nfse' && $errorCode === 'profile_exists') {
+            $portalStatus = 409;
         }
         if ($isPortalRequest && $operation === 'save_account' && $error instanceof CloudflareWebException && $error->confirmationTicket !== null) {
             $accountConfirmation = ['ticket' => $error->confirmationTicket, 'reason' => $error->getMessage()];
@@ -433,6 +464,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if (in_array($section, ['mcp-email', 'mcp-vintem'], true)) {
             // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
             $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
+        }
+        if ($section === 'mcp-nfse' && $portalResponse['ok'] && $operation === 'save') {
+            $portalResponse['fragments'] = ['portal-view'];
         }
         if ($section === 'hosts') {
             $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict ? ['portal-view'] : [];
@@ -527,7 +561,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-vintem', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -616,6 +650,18 @@ switch ($section) {
             }
         } catch (RuntimeException $error) {
             $mcpVintemError = $error->getMessage();
+        }
+        break;
+    case 'mcp-nfse':
+        $mcpNfseState = [];
+        $mcpNfseError = null;
+        try {
+            if ($keepassSettingsMode === 'real' && ($portalResponse === null || $portalResponse['fragments'] !== [])) {
+                $mcpNfseState = mcpNfseCatalog($root, $instance, $nfseVault);
+                $mcpNfseError = $mcpNfseState['error'] ?? null;
+            }
+        } catch (RuntimeException $error) {
+            $mcpNfseError = $error->getMessage();
         }
         break;
     case 'agendamentos':
