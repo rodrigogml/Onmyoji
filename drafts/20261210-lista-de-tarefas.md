@@ -16,6 +16,15 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 - **Visualização.** Há layouts de lista, painel, calendário e tabela. [Central de ajuda do Todoist](https://www.todoist.com/pt-BR/help/todoist/features)
 - **Colaboração e acompanhamento.** Projetos compartilhados permitem atribuir tarefas. As tarefas podem receber comentários e anexos, e há consulta às tarefas concluídas. [Adição rápida](https://www.todoist.com/pt-BR/help/todoist/features/use-task-quick-add-in-todoist-va4Lhpzz) · [Central de ajuda do Todoist](https://www.todoist.com/pt-BR/help/todoist/features)
 
-## Primeiro ponto para discutir
+## Fluxo inicial proposto para o Onmyōji
 
-Definir o fluxo básico da área de tarefas no Onmyōji. Uma possibilidade é capturar uma tarefa na Entrada, organizá-la, agendar quando for preciso e concluí-la a partir da lista.
+1. **Capturar.** Adicionar uma tarefa informando apenas o título. A descrição e a data são opcionais. Ao criar sem escolher uma lista, a tarefa entra na **Entrada**, onde pode ficar até ser organizada.
+2. **Organizar.** Mover uma tarefa da Entrada para uma lista escolhida pelo usuário. Uma tarefa pode ser agendada enquanto ainda está na Entrada. As visões por data mostram a mesma tarefa onde quer que ela esteja organizada.
+3. **Agendar.** Escolher o dia em que se pretende trabalhar na tarefa. A visão **Hoje** reúne tarefas abertas para o dia e mostra as atrasadas. **Em breve** reúne as tarefas agendadas para os dias seguintes. É possível reagendar ou remover a data sem mudar a lista da tarefa.
+4. **Concluir.** Marcar a tarefa como concluída diretamente da lista ou da visão por data. Ela fica disponível em **Concluídas**, com a data da conclusão, e pode ser reaberta.
+
+Por exemplo, o usuário cria **Revisar orçamento** na Entrada, move para **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
+
+## Próxima decisão
+
+Definir se as listas serão próprias da área de Tarefas, se poderão ser vinculadas aos Projetos existentes do Onmyōji ou se o produto precisa das duas opções.
