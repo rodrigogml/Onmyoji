@@ -48,11 +48,20 @@ Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vi
 
 A data atual da tarefa dispara a execução automática quando o trabalho foi delegado ao agente. A integração usa o agendador do daemon para o disparo correspondente à data atual. A área de Tarefas calcula o próximo disparo de uma tarefa recorrente após a baixa. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
 
-Uma tarefa recorrente mantém a mesma identidade. Enquanto estiver aberta, inclusive se estiver atrasada ou aguardando validação, ela mantém sua data atual. Datas intermediárias passam sem gerar outra tarefa, outra execução ou uma fila de ocorrências. A baixa registra a conclusão no histórico e aplica a regra de recorrência a partir da data em que o trabalho foi realmente concluído. A mesma tarefa volta a ficar aberta na primeira data seguinte prevista pela regra.
+Uma tarefa recorrente mantém a mesma identidade. Enquanto estiver aberta, inclusive se estiver atrasada ou aguardando validação, ela mantém sua data atual, salvo se o usuário mudar a data explicitamente. Datas intermediárias passam sem gerar outra tarefa, outra execução ou uma fila de ocorrências. A baixa registra a conclusão no histórico e aplica a regra de recorrência a partir da data em que o trabalho foi realmente concluído. A mesma tarefa volta a ficar aberta na primeira data seguinte prevista pela regra.
 
 Por exemplo, uma tarefa de **toda terça-feira às 9h** executa na primeira terça. Se continuar aberta na terça seguinte, segue atrasada. Se for concluída na quarta, a mesma tarefa é reagendada para a primeira terça depois dessa quarta, às 9h.
 
 Nas configurações da área de Tarefas, o usuário pode alterar o horário padrão de execução. Para uma tarefa delegada com data ou recorrência e sem horário explícito, o agendador usa esse horário padrão. O valor inicial proposto é **06h00**.
+
+## Adiamento
+
+A ação **Adiar** (*postpone*) muda a data atual da mesma tarefa e preserva sua regra de recorrência. Se a tarefa estiver delegada, a data escolhida substitui o disparo pendente no agendador. Depois da baixa, a próxima data é calculada pela regra de recorrência a partir da data efetiva de conclusão.
+
+Por exemplo, uma tarefa de **toda terça-feira** é adiada para uma sexta-feira daqui a três semanas.
+
+- Se continuar aberta até a nova data, a tarefa delegada será executada naquela sexta. Se a baixa for dada na sexta, a mesma tarefa será reagendada para a terça seguinte.
+- Se o usuário der baixa hoje, antes da sexta adiada, o disparo daquela sexta é cancelado. A regra calcula a próxima terça a partir de hoje, quando a tarefa foi concluída.
 
 ## Estados de execução propostos
 
