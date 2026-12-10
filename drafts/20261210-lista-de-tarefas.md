@@ -6,7 +6,7 @@
 
 ## Objetivo
 
-Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente ou a um especialista. O Todoist é a referência funcional inicial. O escopo da primeira entrega ainda será definido.
+Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente. O Todoist é a referência funcional inicial. O escopo da primeira entrega ainda será definido.
 
 ## Funcionalidades de referência no Todoist
 
@@ -25,17 +25,28 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 
 Por exemplo, o usuário cria **Revisar orçamento** na Entrada, move para **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
 
+## Campos da tarefa e instruções
+
+A tarefa tem título, responsável e prioridade de 1 a 4. Os responsáveis iniciais são **Usuário** e **Agente**. A tarefa pode ter data única ou regra de recorrência e pode ser vinculada a um Projeto.
+
+A tela de edição apresenta as instruções em dois blocos:
+
+- **Instruções de execução.** Explicam como o agente deve trabalhar. Podem indicar Skills a usar, arquivos a consultar e etapas a seguir.
+- **Regras de aceite.** Definem o que o agente deve verificar para confirmar que o trabalho foi concluído, incluindo a validação pelo usuário quando ela for exigida.
+
+Ao iniciar a execução, o sistema reúne as duas partes, com seus títulos, em um único bloco no prompt do agente.
+
 ## Organização, Projetos e delegação
 
 A área de Tarefas pertence à instância e tem suas próprias listas. A lista organiza a tarefa. Ao criar uma tarefa, o usuário também pode selecionar um **Projeto** existente do Onmyōji para indicar o contexto em que o trabalho será feito. Vincular uma tarefa a um Projeto não altera a lista que a organiza.
 
-Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente ou a um especialista. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. As demais regras de delegação e acompanhamento serão detalhadas depois.
+Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente. Outros tipos de responsável, como especialistas, ficam para uma etapa futura. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. As demais regras de delegação e acompanhamento serão detalhadas depois.
 
-Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vinculada ao Projeto **Expansão** e ser delegada a um especialista.
+Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vinculada ao Projeto **Expansão** e ser delegada ao agente.
 
 ## Execução automática de tarefas delegadas
 
-A data atual da tarefa dispara a execução automática quando o trabalho foi delegado ao agente ou a um especialista. A integração usa o agendador do daemon para o disparo correspondente à data atual. A área de Tarefas calcula o próximo disparo de uma tarefa recorrente após a baixa. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
+A data atual da tarefa dispara a execução automática quando o trabalho foi delegado ao agente. A integração usa o agendador do daemon para o disparo correspondente à data atual. A área de Tarefas calcula o próximo disparo de uma tarefa recorrente após a baixa. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
 
 Uma tarefa recorrente mantém a mesma identidade. Enquanto estiver aberta, inclusive se estiver atrasada ou aguardando validação, ela mantém sua data atual. Datas intermediárias passam sem gerar outra tarefa, outra execução ou uma fila de ocorrências. A baixa registra a conclusão no histórico e aplica a regra de recorrência a partir da data em que o trabalho foi realmente concluído. A mesma tarefa volta a ficar aberta na primeira data seguinte prevista pela regra.
 
@@ -48,10 +59,10 @@ Nas configurações da área de Tarefas, o usuário pode alterar o horário padr
 A tarefa informa o que foi delegado. Cada execução registra seu andamento e seu resultado no histórico da mesma tarefa. Na tarefa recorrente, a próxima data só é programada após a baixa.
 
 - **Agendada.** Tem data e hora definidas e aguarda o início.
-- **Em execução.** O agente ou especialista está realizando a tarefa.
+- **Em execução.** O agente está realizando a tarefa.
 - **Aguardando o usuário.** O trabalho depende de uma informação, decisão ou validação do usuário.
 - **Concluída.** A execução terminou com sucesso e seu resultado fica disponível na tarefa.
 - **Falhou.** A execução terminou com erro e apresenta o motivo, quando conhecido.
 - **Resultado incerto.** O sistema perdeu a confirmação do resultado e precisa verificar o que aconteceu antes de repetir a execução. [Regras de retomada do agendador](../docs/eventos-agendamentos.md#agendamentos)
 
-Quando conclui o trabalho, o agente ou especialista dá baixa explicitamente, seguindo as instruções da tarefa. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, essa baixa dispara o cálculo da próxima data da mesma tarefa.
+Depois de verificar as regras de aceite, o agente dá baixa explicitamente conforme as instruções da tarefa. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, essa baixa dispara o cálculo da próxima data da mesma tarefa.
