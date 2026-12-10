@@ -99,7 +99,7 @@ $editor = static function (?array $profile = null) use ($fields, $dialog, $escap
         <?php });
 };
 
-$renderContentPanel('mcp-vintem-profiles', 'activity', 'Perfis Vintém', static function () use (
+$renderContentPanel('mcp-vintem-profiles', 'vintem', 'Perfis Vintém', static function () use (
     $profiles, $vaults, $modeLabels, $vintemUrl, $mcpVintemError, $renderCatalogTable, $fields, $iconButton, $dialog, $editor, $escape, $sectionUrl
 ): void {
     if ($mcpVintemError !== null) { ?>

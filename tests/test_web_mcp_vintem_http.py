@@ -115,6 +115,14 @@ def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_p
     }`, 'Os links de E-mail e Vintém devem aparecer em seus grupos de MCP.');
     await evaluate(`document.querySelector('a[href*="section=mcp-vintem"]').click()`);
     await waitFor(`document.readyState === 'complete' && document.querySelector('#mcp-vintem-add-button')`, 'A seção Vintém não abriu.');
+    const sameIcon = await evaluate(`{
+        const icons = ['a[aria-current="page"][href="?section=mcp-vintem"]', '#portal-view > .workspace-header',
+            '#mcp-vintem-profiles > .panel-header'].map((selector) => document.querySelector(selector + ' > svg > path'));
+        const shape = icons[0]?.getAttribute('d');
+        Boolean(shape) && icons.every((path) => path?.getAttribute('d') === shape && path.getAttribute('fill') === 'currentColor'
+            && getComputedStyle(path).fill === getComputedStyle(path).color && getComputedStyle(path).stroke === 'none');
+    }`);
+    if (!sameIcon) throw new Error('O menu e os cabeçalhos do Vintém devem usar o mesmo ícone e herdar a cor do tema.');
     await evaluate(`document.querySelector('#mcp-vintem-add-button').click()`);
     await waitFor(`document.querySelector('#mcp-vintem-add[open]')`, 'O diálogo de cadastro não abriu.');
     await assertPanelFieldStyles('mcp-vintem-add-form');
