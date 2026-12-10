@@ -1,0 +1,4584 @@
+{
+  "version": "0.1.0",
+  "sha256": "21e27a217364cfd8bec2c164abd8bf4e33f021c07a74097fbcaa04e8db8b9b62",
+  "routes": {
+    "auditoria": {
+      "POST": {
+        "body": {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao"
+              ],
+              "properties": {
+                "acao": {
+                  "enum": [
+                    "auditar",
+                    "desauditar"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Id"
+                  },
+                  "minItems": 1
+                },
+                "parcial": {
+                  "type": "boolean"
+                },
+                "cascata": {
+                  "type": "boolean"
+                }
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "ids"
+                        ]
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "parcial": {
+                          "const": false
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "ids"
+                      ]
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "id"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "application/json"
+      }
+    },
+    "cadastros": {
+      "GET": {
+        "query": {
+          "tipo": {
+            "enum": [
+              "contas",
+              "instituicoes",
+              "centros",
+              "categorias",
+              "saldos"
+            ],
+            "type": "string",
+            "description": "Tipo de cadastro selecionado na query string."
+          },
+          "inicio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Início inclusivo do intervalo."
+          },
+          "fim": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Fim inclusivo do intervalo."
+          },
+          "modo": {
+            "enum": [
+              "previsto",
+              "realizado",
+              "todos"
+            ],
+            "type": "string",
+            "default": "previsto",
+            "description": "Realizado usa a data de pagamento. Os demais modos usam a data de pagamento quando preenchida e, na falta dela, a de vencimento."
+          }
+        },
+        "required_query": [
+          "tipo"
+        ]
+      },
+      "POST": {
+        "query": {
+          "tipo": {
+            "enum": [
+              "contas",
+              "centros",
+              "categorias"
+            ],
+            "type": "string",
+            "description": "Tipo de cadastro selecionado na query string."
+          }
+        },
+        "required_query": [
+          "tipo"
+        ],
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CriacaoConta"
+            },
+            {
+              "$ref": "#/$defs/CriacaoCentro"
+            },
+            {
+              "$ref": "#/$defs/CriacaoCategoria"
+            }
+          ]
+        },
+        "content_type": "application/json",
+        "body_by_type": {
+          "contas": {
+            "$ref": "#/$defs/CriacaoConta"
+          },
+          "centros": {
+            "$ref": "#/$defs/CriacaoCentro"
+          },
+          "categorias": {
+            "$ref": "#/$defs/CriacaoCategoria"
+          }
+        }
+      },
+      "PATCH": {
+        "query": {
+          "tipo": {
+            "enum": [
+              "contas",
+              "centros",
+              "categorias"
+            ],
+            "type": "string",
+            "description": "Tipo de cadastro selecionado na query string."
+          }
+        },
+        "required_query": [
+          "tipo"
+        ],
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdicaoConta"
+            },
+            {
+              "$ref": "#/$defs/EdicaoCentro"
+            },
+            {
+              "$ref": "#/$defs/EdicaoCategoria"
+            }
+          ]
+        },
+        "content_type": "application/json",
+        "body_by_type": {
+          "contas": {
+            "$ref": "#/$defs/EdicaoConta"
+          },
+          "centros": {
+            "$ref": "#/$defs/EdicaoCentro"
+          },
+          "categorias": {
+            "$ref": "#/$defs/EdicaoCategoria"
+          }
+        }
+      },
+      "DELETE": {
+        "query": {
+          "tipo": {
+            "enum": [
+              "contas",
+              "centros"
+            ],
+            "type": "string",
+            "description": "Tipo de cadastro selecionado na query string."
+          }
+        },
+        "required_query": [
+          "tipo"
+        ],
+        "body": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/IdEntrada"
+            }
+          }
+        },
+        "content_type": "application/json"
+      }
+    },
+    "compromissos": {
+      "GET": {
+        "query": {
+          "candidatos": {
+            "$ref": "#/$defs/Id",
+            "description": "ID do compromisso para obter candidatos."
+          },
+          "acao": {
+            "const": "candidatos",
+            "description": "Se usado, informe id ou candidatos."
+          },
+          "id": {
+            "$ref": "#/$defs/Id",
+            "description": "ID para ficha ou candidatos."
+          },
+          "numero": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "default": 1,
+            "description": "Número da ocorrência."
+          },
+          "origem": {
+            "const": "lancamento",
+            "description": "Consulta por ID de um lançamento legado."
+          },
+          "natureza": {
+            "enum": [
+              "pagar",
+              "receber"
+            ],
+            "type": "string",
+            "description": "Sentido do compromisso."
+          },
+          "direcao": {
+            "enum": [
+              "pagar",
+              "receber"
+            ],
+            "type": "string",
+            "description": "Alias de natureza."
+          },
+          "inicio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Início inclusivo do intervalo."
+          },
+          "fim": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Fim inclusivo do intervalo."
+          },
+          "estado": {
+            "enum": [
+              "todos",
+              "pendentes",
+              "aberto",
+              "agendado",
+              "efetivado",
+              "cancelado",
+              "pausado"
+            ],
+            "type": "string",
+            "description": "Filtro por estado da ocorrência."
+          },
+          "incluir_vencidos": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "1 inclui vencidos anteriores ao início. O padrão é 1 quando inicio é omitido e 0 quando é informado."
+          },
+          "conta_financeira_id": {
+            "$ref": "#/$defs/Id",
+            "description": "Filtra por conta financeira."
+          },
+          "centro_custo_id": {
+            "$ref": "#/$defs/Id",
+            "description": "Filtra pelo centro de custo."
+          },
+          "numero_parcela": {
+            "$ref": "#/$defs/Id",
+            "description": "Filtra pelo número da parcela."
+          },
+          "total_parcelas": {
+            "$ref": "#/$defs/Id",
+            "description": "Filtra pela quantidade total de parcelas."
+          },
+          "busca": {
+            "type": "string",
+            "description": "Termo de busca de até 200 bytes."
+          },
+          "pagina": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "default": 1,
+            "description": "Página numerada a partir de 1."
+          },
+          "tamanho": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Quantidade de registros por página."
+          }
+        }
+      },
+      "POST": {
+        "body": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "acao": {
+                      "anyOf": [
+                        {
+                          "const": "criar"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "natureza": {
+                      "enum": [
+                        "pagar",
+                        "receber"
+                      ],
+                      "type": "string"
+                    },
+                    "direcao": {
+                      "enum": [
+                        "pagar",
+                        "receber"
+                      ],
+                      "type": "string"
+                    },
+                    "tipo": {
+                      "enum": [
+                        "avulso",
+                        "parcelado",
+                        "recorrente"
+                      ],
+                      "type": "string",
+                      "default": "avulso"
+                    },
+                    "data_base": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "vencimento": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "data_vencimento": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "total_parcelas": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "periodicidade": {
+                      "enum": [
+                        "M",
+                        "B",
+                        "T",
+                        "S",
+                        "A"
+                      ],
+                      "type": "string"
+                    },
+                    "data_fim": {
+                      "$ref": "#/$defs/DataOpcional"
+                    },
+                    "valores_parcelas": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/ValorEntrada"
+                      }
+                    },
+                    "descricao": {
+                      "$ref": "#/$defs/Descricao"
+                    },
+                    "observacoes": {
+                      "$ref": "#/$defs/Observacoes"
+                    },
+                    "conta_financeira_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        {
+                          "const": ""
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "valor_previsto": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/ValorEntrada"
+                        },
+                        {
+                          "const": ""
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "modo_valor": {
+                      "enum": [
+                        "fixo",
+                        "estimado",
+                        "variavel"
+                      ],
+                      "type": "string"
+                    },
+                    "automatico": {
+                      "type": "boolean"
+                    },
+                    "distribuicao": {
+                      "$ref": "#/$defs/RateioValor"
+                    },
+                    "distribuicao_percentual": {
+                      "$ref": "#/$defs/RateioPercentual"
+                    },
+                    "forma_liquidacao": {
+                      "$ref": "#/$defs/FormaLiquidacaoEntrada"
+                    },
+                    "formas_liquidacao": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/FormaLiquidacaoEntrada"
+                      }
+                    }
+                  },
+                  "required": [
+                    "descricao"
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "natureza"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "direcao"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "data_base"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "vencimento"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data_vencimento"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "required": [
+                      "tipo"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "const": "parcelado"
+                      }
+                    }
+                  },
+                  "then": {
+                    "allOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "total_parcelas"
+                        ],
+                        "properties": {
+                          "total_parcelas": {
+                            "description": "Inteiro de 2 a 1200, obrigatório para tipo parcelado.",
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 2,
+                                "maximum": 1200
+                              },
+                              {
+                                "type": "string",
+                                "pattern": "^\\s*\\+?[0-9]+\\s*$"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "valor_previsto"
+                            ],
+                            "properties": {
+                              "valor_previsto": {
+                                "$ref": "#/$defs/ValorEntrada"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "valores_parcelas"
+                            ],
+                            "properties": {
+                              "valores_parcelas": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/$defs/ValorEntrada"
+                                },
+                                "minItems": 2
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "forma_liquidacao"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "validar_forma_liquidacao"
+                },
+                "forma_liquidacao": {
+                  "$ref": "#/$defs/FormaLiquidacaoEntrada"
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "acao",
+                    "id",
+                    "versao"
+                  ],
+                  "properties": {
+                    "acao": {
+                      "enum": [
+                        "baixar",
+                        "vincular",
+                        "desvincular"
+                      ],
+                      "type": "string"
+                    },
+                    "id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "numero": {
+                      "$ref": "#/$defs/IdEntrada",
+                      "default": 1
+                    },
+                    "versao": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "lancamento_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "chave_operacao": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{8,80}$",
+                      "description": "Repetições com a mesma chave e o mesmo conteúdo reaproveitam a operação. Alterar o conteúdo para a mesma chave retorna 409."
+                    },
+                    "dados": {
+                      "type": "object",
+                      "properties": {
+                        "data_pagamento": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "data_liquidacao": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "valor": {
+                          "$ref": "#/$defs/ValorEntrada"
+                        },
+                        "valor_real": {
+                          "$ref": "#/$defs/ValorEntrada"
+                        },
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "distribuicao": {
+                          "$ref": "#/$defs/RateioValor"
+                        }
+                      }
+                    },
+                    "data_pagamento": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "data_liquidacao": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "valor": {
+                      "$ref": "#/$defs/ValorEntrada"
+                    },
+                    "valor_real": {
+                      "$ref": "#/$defs/ValorEntrada"
+                    },
+                    "conta_financeira_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "distribuicao": {
+                      "$ref": "#/$defs/RateioValor"
+                    }
+                  }
+                },
+                {
+                  "not": {
+                    "type": "object",
+                    "required": [
+                      "origem"
+                    ],
+                    "properties": {
+                      "origem": {
+                        "const": "lancamento"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "required": [
+                      "acao"
+                    ],
+                    "properties": {
+                      "acao": {
+                        "const": "vincular"
+                      }
+                    }
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": [
+                      "lancamento_id"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "acao"
+                    ],
+                    "properties": {
+                      "acao": {
+                        "const": "baixar"
+                      }
+                    }
+                  },
+                  "then": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "data_pagamento"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "data_liquidacao"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "dados"
+                        ],
+                        "properties": {
+                          "dados": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "data_pagamento"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "data_liquidacao"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "acao",
+                    "origem"
+                  ],
+                  "properties": {
+                    "acao": {
+                      "const": "baixar"
+                    },
+                    "origem": {
+                      "const": "lancamento"
+                    },
+                    "id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "lancamento_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "chave_operacao": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{8,80}$",
+                      "description": "Repetições com a mesma chave e o mesmo conteúdo reaproveitam a operação. Alterar o conteúdo para a mesma chave retorna 409."
+                    },
+                    "dados": {
+                      "type": "object",
+                      "properties": {
+                        "data_pagamento": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "data_liquidacao": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "valor": {
+                          "$ref": "#/$defs/ValorEntrada"
+                        },
+                        "valor_real": {
+                          "$ref": "#/$defs/ValorEntrada"
+                        },
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "distribuicao": {
+                          "$ref": "#/$defs/RateioValor"
+                        }
+                      }
+                    },
+                    "data_pagamento": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "data_liquidacao": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "valor": {
+                      "$ref": "#/$defs/ValorEntrada"
+                    },
+                    "valor_real": {
+                      "$ref": "#/$defs/ValorEntrada"
+                    },
+                    "conta_financeira_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "distribuicao": {
+                      "$ref": "#/$defs/RateioValor"
+                    }
+                  }
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "lancamento_id"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "data_pagamento"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "data_liquidacao"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "dados"
+                      ],
+                      "properties": {
+                        "dados": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "data_pagamento"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "data_liquidacao"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "application/json"
+      },
+      "PATCH": {
+        "body": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "acao",
+                    "id",
+                    "versao"
+                  ],
+                  "properties": {
+                    "acao": {
+                      "enum": [
+                        "editar",
+                        "agendar",
+                        "cancelar",
+                        "pausar",
+                        "retomar",
+                        "estender"
+                      ],
+                      "type": "string"
+                    },
+                    "id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "numero": {
+                      "$ref": "#/$defs/IdEntrada",
+                      "default": 1
+                    },
+                    "versao": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "escopo": {
+                      "enum": [
+                        "ocorrencia",
+                        "futuras",
+                        "serie"
+                      ],
+                      "type": "string"
+                    },
+                    "dados": {
+                      "type": "object",
+                      "properties": {
+                        "descricao": {
+                          "$ref": "#/$defs/Descricao"
+                        },
+                        "observacoes": {
+                          "$ref": "#/$defs/Observacoes"
+                        },
+                        "conta_financeira_id": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/IdEntrada"
+                            },
+                            {
+                              "const": ""
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "valor_previsto": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/ValorEntrada"
+                            },
+                            {
+                              "const": ""
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "modo_valor": {
+                          "enum": [
+                            "fixo",
+                            "estimado",
+                            "variavel"
+                          ],
+                          "type": "string"
+                        },
+                        "automatico": {
+                          "type": "boolean"
+                        },
+                        "distribuicao": {
+                          "$ref": "#/$defs/RateioValor"
+                        },
+                        "distribuicao_percentual": {
+                          "$ref": "#/$defs/RateioPercentual"
+                        },
+                        "forma_liquidacao": {
+                          "$ref": "#/$defs/FormaLiquidacaoEntrada"
+                        },
+                        "formas_liquidacao": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/$defs/FormaLiquidacaoEntrada"
+                          }
+                        },
+                        "data_agendada": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "data_agendamento": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "data": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "vencimento": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "data_vencimento": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "data_fim": {
+                          "$ref": "#/$defs/DataOpcional"
+                        }
+                      }
+                    },
+                    "data_agendada": {
+                      "$ref": "#/$defs/DataOpcional"
+                    },
+                    "data_agendamento": {
+                      "$ref": "#/$defs/DataOpcional"
+                    },
+                    "data": {
+                      "$ref": "#/$defs/DataOpcional"
+                    }
+                  }
+                },
+                {
+                  "not": {
+                    "type": "object",
+                    "required": [
+                      "origem"
+                    ],
+                    "properties": {
+                      "origem": {
+                        "const": "lancamento"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "acao",
+                    "origem"
+                  ],
+                  "properties": {
+                    "acao": {
+                      "const": "agendar"
+                    },
+                    "origem": {
+                      "const": "lancamento"
+                    },
+                    "id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "lancamento_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "chave_operacao": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{8,80}$",
+                      "description": "Repetições com a mesma chave e o mesmo conteúdo reaproveitam a operação. Alterar o conteúdo para a mesma chave retorna 409."
+                    },
+                    "dados": {
+                      "type": "object",
+                      "properties": {
+                        "data_agendada": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "data_agendamento": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "data": {
+                          "$ref": "#/$defs/DataOpcional"
+                        }
+                      }
+                    },
+                    "data_agendada": {
+                      "$ref": "#/$defs/DataOpcional"
+                    },
+                    "data_agendamento": {
+                      "$ref": "#/$defs/DataOpcional"
+                    },
+                    "data": {
+                      "$ref": "#/$defs/DataOpcional"
+                    }
+                  }
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "lancamento_id"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "application/json"
+      }
+    },
+    "conciliacao": {
+      "GET": {
+        "query": {
+          "movimento_id": {
+            "$ref": "#/$defs/Id",
+            "description": "Movimento para consultar candidatos."
+          },
+          "lancamento_id": {
+            "$ref": "#/$defs/Id",
+            "description": "Na consulta por movimento_id com vínculo existente, passe o ID do lançamento atualmente vinculado para pesquisar destinos de uma troca."
+          },
+          "selecao": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Com 1, retorna as linhas selecionáveis da consulta."
+          },
+          "pagina": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "default": 1,
+            "description": "Página numerada a partir de 1."
+          },
+          "tamanho": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Quantidade de registros por página."
+          },
+          "inicio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Início inclusivo do intervalo."
+          },
+          "fim": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Fim inclusivo do intervalo."
+          },
+          "f": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "description": "Filtros por nome de coluna. Use f[campo]=valor ou f[campo][]=valor para seleções múltiplas, conforme a coluna."
+          },
+          "ordem[]": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_]+:(asc|desc)$"
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Critérios por precedência. Repita ordem[] para cada coluna, por exemplo ordem[]=data_pagamento:desc&ordem[]=id:asc. Uma coluna pode aparecer apenas uma vez."
+          },
+          "ordenar": {
+            "type": "string",
+            "description": "Nome da coluna de ordenação quando ordem está ausente."
+          },
+          "direcao": {
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "type": "string",
+            "description": "Direção de ordenação quando ordem está ausente."
+          },
+          "descricao": {
+            "type": "string",
+            "description": "Filtro de texto pela descrição do extrato."
+          },
+          "conta_financeira_id[]": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Id"
+                },
+                {
+                  "const": "nenhum"
+                }
+              ]
+            },
+            "description": "Contas selecionadas. Use o sufixo [] em cada valor para o PHP receber uma lista. Use nenhum para excluir todas as contas."
+          },
+          "conta_financeira_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "const": "nenhum"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Alternativa escalar ao filtro de contas quando conta_financeira_id[] está ausente. A opção nenhum deve ser usada sozinha."
+          }
+        }
+      },
+      "POST": {
+        "body": {
+          "$ref": "#/$defs/ConciliarMovimento"
+        },
+        "content_type": "application/json"
+      },
+      "DELETE": {
+        "body": {
+          "type": "object",
+          "required": [
+            "movimento_id",
+            "confirmacao"
+          ],
+          "properties": {
+            "movimento_id": {
+              "$ref": "#/$defs/IdEntrada"
+            },
+            "confirmacao": {
+              "const": "EXCLUIR"
+            }
+          }
+        },
+        "content_type": "application/json"
+      }
+    },
+    "extratos": {
+      "GET": {},
+      "POST": {
+        "body": {
+          "type": "object",
+          "required": [
+            "conta_id"
+          ],
+          "properties": {
+            "conta_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "arquivo": {
+              "type": "string",
+              "format": "binary",
+              "description": "Arquivo CSV do banco com nome válido e extensão .csv.",
+              "contentMediaType": "text/csv"
+            },
+            "arquivos[]": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "binary",
+                "description": "Arquivo CSV do banco com nome válido e extensão .csv.",
+                "contentMediaType": "text/csv"
+              },
+              "minItems": 1
+            },
+            "quantidade_arquivos": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "vencimentos[]": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Data"
+                  },
+                  {
+                    "const": ""
+                  }
+                ]
+              }
+            }
+          },
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "arquivo"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "arquivos[]"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "quantidade_arquivos"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "arquivos[]",
+                    "quantidade_arquivos"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "arquivo"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "multipart/form-data"
+      }
+    },
+    "fechamentos": {
+      "GET": {
+        "query": {
+          "conta_financeira_id": {
+            "$ref": "#/$defs/Id",
+            "description": "Consulta o fechamento da conta financeira."
+          },
+          "centro_custo_id": {
+            "$ref": "#/$defs/Id",
+            "description": "Consulta o fechamento do centro de custo."
+          }
+        }
+      },
+      "POST": {
+        "body": {
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "conta_financeira_id",
+                  "centro_custo_id"
+                ]
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "centro_custo_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data_fechamento"
+                      ],
+                      "properties": {
+                        "data_fechamento": {
+                          "$ref": "#/$defs/Data"
+                        },
+                        "acao": {}
+                      }
+                    },
+                    {
+                      "not": {
+                        "type": "object",
+                        "required": [
+                          "acao"
+                        ],
+                        "properties": {
+                          "acao": {
+                            "const": "liberar"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "acao"
+                      ],
+                      "properties": {
+                        "acao": {
+                          "const": "liberar"
+                        },
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "centro_custo_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        }
+                      }
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "conta_financeira_id"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "centro_custo_id"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "data_fechamento"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "application/json"
+      }
+    },
+    "lancamentos": {
+      "GET": {
+        "query": {
+          "candidatos_contrapartida": {
+            "$ref": "#/$defs/Id",
+            "description": "ID de origem para listar potenciais contrapartidas em páginas de 25."
+          },
+          "busca": {
+            "type": "string",
+            "description": "Termo de busca de candidatos a contrapartida."
+          },
+          "contrapartida": {
+            "$ref": "#/$defs/Id",
+            "description": "ID de origem para consultar o vínculo existente."
+          },
+          "grupo": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "description": "ID do grupo para listar todos os integrantes."
+          },
+          "detalhes": {
+            "$ref": "#/$defs/Id",
+            "description": "ID do registro da ficha."
+          },
+          "tipo": {
+            "enum": [
+              "lancamento",
+              "movimento"
+            ],
+            "type": "string",
+            "description": "Tipo do registro exigido com detalhes."
+          },
+          "pagina": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "default": 1,
+            "description": "Página numerada a partir de 1."
+          },
+          "tamanho": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Quantidade de registros por página."
+          },
+          "inicio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Início inclusivo do intervalo."
+          },
+          "fim": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Fim inclusivo do intervalo."
+          },
+          "modo": {
+            "enum": [
+              "previsto",
+              "realizado",
+              "todos"
+            ],
+            "type": "string",
+            "default": "previsto",
+            "description": "Realizado usa a data de pagamento. Os demais modos usam a data de pagamento quando preenchida e, na falta dela, a de vencimento."
+          },
+          "f": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "description": "Filtros por nome de coluna. Use f[campo]=valor ou f[campo][]=valor para seleções múltiplas, conforme a coluna."
+          },
+          "ordem[]": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_]+:(asc|desc)$"
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Critérios por precedência. Repita ordem[] para cada coluna, por exemplo ordem[]=data_pagamento:desc&ordem[]=id:asc. Uma coluna pode aparecer apenas uma vez."
+          },
+          "ordenar": {
+            "type": "string",
+            "description": "Nome da coluna de ordenação quando ordem está ausente."
+          },
+          "direcao": {
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "type": "string",
+            "description": "Direção de ordenação quando ordem está ausente."
+          },
+          "selecao": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Com 1, retorna as linhas selecionáveis da consulta."
+          },
+          "sem_total": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "1 omite total na listagem paginada."
+          },
+          "somente_total": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "1 retorna total e indicadores de recursos da base."
+          },
+          "incluir_movimentos": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Inclui movimentos sem lançamento vinculado. Quando omitido, é 0 se inicio, fim ou modo estiver presente e 1 em caso contrário."
+          },
+          "marcadas[]": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(lancamento|movimento):[1-9][0-9]{0,9}$"
+            },
+            "maxItems": 100,
+            "description": "Recupera até 100 linhas marcadas que permanecem no resultado. Repita o campo com sufixo []."
+          },
+          "posicoes[]": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(lancamento|movimento):[1-9][0-9]{0,9}$"
+            },
+            "maxItems": 100,
+            "description": "Recupera até 100 linhas e suas posições a partir de zero. Repita o campo com sufixo []."
+          },
+          "vinculos_de": {
+            "$ref": "#/$defs/Id",
+            "description": "Em selecao=1, restringe a origem e os vínculos diretos exibidos."
+          },
+          "manter_marcadas": {
+            "type": "string",
+            "description": "Mantém na listagem as linhas identificadas mesmo fora dos filtros."
+          },
+          "linhas_agregadas": {
+            "type": "string",
+            "description": "Mantém lançamentos agregados na listagem. Use somente chaves de lançamentos."
+          },
+          "agregar_vinculos": {
+            "enum": [
+              "contrapartidas",
+              "grupos"
+            ],
+            "type": "string",
+            "description": "Identifica contrapartidas ou integrantes de grupos a agregar."
+          },
+          "origens_agregacao": {
+            "type": "string",
+            "description": "Restringe as origens da agregação. A agregação usa somente origens do tipo lançamento."
+          }
+        }
+      },
+      "POST": {
+        "body": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "consulta"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "consultar_grade"
+                },
+                "consulta": {
+                  "type": "string",
+                  "description": "Query string processada por parse_str. Exemplo pagina=1&tamanho=50."
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "data_vencimento",
+                    "descricao"
+                  ],
+                  "properties": {
+                    "conta_financeira_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "categoria_financeira_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "data_vencimento": {
+                      "$ref": "#/$defs/Data"
+                    },
+                    "data_pagamento": {
+                      "$ref": "#/$defs/DataOpcional"
+                    },
+                    "descricao": {
+                      "$ref": "#/$defs/Descricao"
+                    },
+                    "descricao_extrato": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/Descricao"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "observacoes": {
+                      "$ref": "#/$defs/Observacoes"
+                    },
+                    "parcela": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Número/total da parcela, como 2/12. Total de até 65535."
+                    },
+                    "valor_total": {
+                      "$ref": "#/$defs/ValorEntrada"
+                    },
+                    "distribuicao": {
+                      "$ref": "#/$defs/RateioValor"
+                    },
+                    "centro_custo_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "tipo_lancamento": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "normal",
+                            "movimentacao_centros"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "acao": {}
+                  }
+                },
+                {
+                  "not": {
+                    "type": "object",
+                    "required": [
+                      "acao"
+                    ],
+                    "properties": {
+                      "acao": {
+                        "const": "consultar_grade"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "required": [
+                      "tipo_lancamento"
+                    ],
+                    "properties": {
+                      "tipo_lancamento": {
+                        "const": "movimentacao_centros"
+                      }
+                    }
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": [
+                      "distribuicao"
+                    ],
+                    "properties": {
+                      "conta_financeira_id": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "type": "object",
+                    "required": [
+                      "conta_financeira_id",
+                      "valor_total"
+                    ],
+                    "properties": {
+                      "conta_financeira_id": {
+                        "$ref": "#/$defs/IdEntrada"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "application/json"
+      },
+      "PATCH": {
+        "body": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "ids"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "agrupar"
+                },
+                "ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  },
+                  "minItems": 2,
+                  "uniqueItems": true
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "grupo_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "desagrupar"
+                },
+                "grupo_id": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "grupo_id",
+                "id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "retirar_do_grupo"
+                },
+                "grupo_id": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                },
+                "id": {
+                  "$ref": "#/$defs/IdEntrada"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "valor",
+                "alteracoes"
+              ],
+              "properties": {
+                "acao": {
+                  "enum": [
+                    "definir_agendamento",
+                    "definir_conciliacao",
+                    "definir_debito"
+                  ],
+                  "type": "string"
+                },
+                "valor": {
+                  "type": "boolean"
+                },
+                "alteracoes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "anterior"
+                    ],
+                    "properties": {
+                      "id": {
+                        "$ref": "#/$defs/IdEntrada"
+                      },
+                      "anterior": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "minItems": 1
+                },
+                "cascata": {
+                  "type": "boolean"
+                },
+                "desauditar_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  }
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "campo",
+                    "alteracoes"
+                  ],
+                  "properties": {
+                    "campo": {
+                      "enum": [
+                        "agendado",
+                        "debitado",
+                        "conciliado"
+                      ],
+                      "type": "string"
+                    },
+                    "alteracoes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "anterior"
+                        ],
+                        "properties": {
+                          "id": {
+                            "$ref": "#/$defs/IdEntrada"
+                          },
+                          "anterior": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "minItems": 1
+                    }
+                  }
+                },
+                {
+                  "not": {
+                    "type": "object",
+                    "required": [
+                      "acao"
+                    ],
+                    "properties": {
+                      "acao": {
+                        "enum": [
+                          "agrupar",
+                          "desagrupar",
+                          "retirar_do_grupo",
+                          "definir_agendamento",
+                          "definir_conciliacao",
+                          "definir_debito"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "campo",
+                        "anterior",
+                        "valor"
+                      ],
+                      "properties": {
+                        "id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "campo": {
+                          "enum": [
+                            "conta_financeira_id",
+                            "categoria_financeira_id",
+                            "data_vencimento",
+                            "data_pagamento",
+                            "descricao",
+                            "descricao_extrato",
+                            "valor_total",
+                            "centro_custo_id",
+                            "agendado",
+                            "debitado",
+                            "conciliado",
+                            "observacoes",
+                            "parcela",
+                            "distribuicao"
+                          ],
+                          "type": "string"
+                        },
+                        "anterior": {
+                          "description": "O tipo e os valores aceitos dependem do campo editado."
+                        },
+                        "valor": {
+                          "description": "O tipo e os valores aceitos dependem do campo editado."
+                        },
+                        "converter_para_financeiro": {
+                          "type": "boolean"
+                        },
+                        "tipo_lancamento": {
+                          "const": "movimentacao_centros"
+                        },
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "conta_financeira_id_anterior": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/IdEntrada"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rateio": {
+                          "type": "object",
+                          "required": [
+                            "anterior",
+                            "valor"
+                          ],
+                          "properties": {
+                            "anterior": {
+                              "$ref": "#/$defs/RateioValor"
+                            },
+                            "valor": {
+                              "$ref": "#/$defs/RateioValor"
+                            }
+                          }
+                        },
+                        "contrapartida": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "anterior",
+                            "valor"
+                          ],
+                          "properties": {
+                            "id": {
+                              "$ref": "#/$defs/IdEntrada"
+                            },
+                            "anterior": {
+                              "$ref": "#/$defs/ValorEntrada"
+                            },
+                            "valor": {
+                              "$ref": "#/$defs/ValorEntrada"
+                            }
+                          }
+                        },
+                        "rateio_contrapartida": {
+                          "type": "object",
+                          "required": [
+                            "anterior",
+                            "valor"
+                          ],
+                          "properties": {
+                            "anterior": {
+                              "$ref": "#/$defs/RateioValor"
+                            },
+                            "valor": {
+                              "$ref": "#/$defs/RateioValor"
+                            }
+                          }
+                        }
+                      },
+                      "allOf": [
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "conta_financeira_id",
+                                  "centro_custo_id"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/$defs/IdEntrada"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/IdEntrada"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "categoria_financeira_id"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/$defs/IdEntrada"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "valor": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/$defs/IdEntrada"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "data_vencimento"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "$ref": "#/$defs/Data"
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/Data"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "data_pagamento"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "$ref": "#/$defs/DataOpcional"
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/DataOpcional"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "descricao"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "$ref": "#/$defs/Descricao"
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/Descricao"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "descricao_extrato"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/$defs/Descricao"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "valor": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/$defs/Descricao"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "valor_total"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "$ref": "#/$defs/ValorEntrada"
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/ValorEntrada"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "agendado",
+                                  "debitado",
+                                  "conciliado"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "enum": [
+                                  true,
+                                  false,
+                                  0,
+                                  1,
+                                  "0",
+                                  "1"
+                                ]
+                              },
+                              "valor": {
+                                "enum": [
+                                  true,
+                                  false,
+                                  0,
+                                  1,
+                                  "0",
+                                  "1"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "observacoes"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "$ref": "#/$defs/Observacoes"
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/Observacoes"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "parcela"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "valor": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "campo"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "enum": [
+                                  "distribuicao"
+                                ]
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "anterior": {
+                                "$ref": "#/$defs/RateioValor"
+                              },
+                              "valor": {
+                                "$ref": "#/$defs/RateioValor"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "required": [
+                              "converter_para_financeiro"
+                            ],
+                            "properties": {
+                              "converter_para_financeiro": {
+                                "const": true
+                              }
+                            }
+                          },
+                          "then": {
+                            "required": [
+                              "conta_financeira_id",
+                              "rateio"
+                            ],
+                            "properties": {
+                              "campo": {
+                                "const": "valor_total"
+                              }
+                            },
+                            "allOf": [
+                              {
+                                "not": {
+                                  "required": [
+                                    "tipo_lancamento"
+                                  ]
+                                }
+                              },
+                              {
+                                "not": {
+                                  "required": [
+                                    "contrapartida"
+                                  ]
+                                }
+                              },
+                              {
+                                "not": {
+                                  "required": [
+                                    "rateio_contrapartida"
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "if": {
+                            "allOf": [
+                              {
+                                "required": [
+                                  "campo"
+                                ],
+                                "properties": {
+                                  "campo": {
+                                    "const": "valor_total"
+                                  }
+                                }
+                              },
+                              {
+                                "required": [
+                                  "tipo_lancamento"
+                                ],
+                                "properties": {
+                                  "tipo_lancamento": {
+                                    "const": "movimentacao_centros"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "rateio"
+                            ],
+                            "allOf": [
+                              {
+                                "not": {
+                                  "required": [
+                                    "contrapartida"
+                                  ]
+                                }
+                              },
+                              {
+                                "not": {
+                                  "required": [
+                                    "rateio_contrapartida"
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "if": {
+                            "allOf": [
+                              {
+                                "required": [
+                                  "campo"
+                                ],
+                                "properties": {
+                                  "campo": {
+                                    "const": "valor_total"
+                                  }
+                                }
+                              },
+                              {
+                                "required": [
+                                  "contrapartida"
+                                ]
+                              }
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "rateio",
+                              "rateio_contrapartida"
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "alteracoes"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "type": "object",
+                    "required": [
+                      "acao"
+                    ],
+                    "properties": {
+                      "acao": {
+                        "enum": [
+                          "agrupar",
+                          "desagrupar",
+                          "retirar_do_grupo",
+                          "definir_agendamento",
+                          "definir_conciliacao",
+                          "definir_debito"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "content_type": "application/json"
+      },
+      "DELETE": {
+        "body": {
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "movimento_id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    "movimento_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "lancamentos"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "lancamentos",
+                "confirmacao"
+              ],
+              "properties": {
+                "lancamentos": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "movimento_id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "$ref": "#/$defs/IdEntrada"
+                      },
+                      "movimento_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/IdEntrada"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "minItems": 2
+                },
+                "confirmacao": {
+                  "const": "EXCLUIR"
+                }
+              }
+            }
+          ]
+        },
+        "content_type": "application/json"
+      }
+    },
+    "relatorios": {
+      "GET": {
+        "query": {
+          "salvos": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "1 lista consultas salvas."
+          },
+          "catalogos": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "1 solicita os catálogos."
+          },
+          "pagamento_inicio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Limite inclusivo do intervalo de pagamento."
+          },
+          "pagamento_fim": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Limite inclusivo do intervalo de pagamento."
+          },
+          "vencimento_inicio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Limite inclusivo do intervalo de vencimento."
+          },
+          "vencimento_fim": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Data"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Limite inclusivo do intervalo de vencimento."
+          },
+          "contas[]": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Id"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "const": "nenhum"
+                },
+                "minItems": 1
+              }
+            ],
+            "description": "Seleção de contas. Repita o campo com sufixo []. A opção nenhum deve vir sem IDs."
+          },
+          "centros[]": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Id"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "const": "nenhum"
+                },
+                "minItems": 1
+              }
+            ],
+            "description": "Seleção de centros. Repita o campo com sufixo []. A opção nenhum deve vir sem IDs."
+          },
+          "separar_aplicacoes": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Separa aplicações no agrupamento."
+          },
+          "separar_conta": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Agrupa por conta e habilita separar_aplicacoes."
+          },
+          "separar_centro": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Agrupa por centro de custo."
+          },
+          "exibir_vinculos": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Inclui relações diretas dos lançamentos."
+          },
+          "exibir_nao_debitados": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "Inclui lançamentos não debitados."
+          },
+          "ordem_agrupamento": {
+            "enum": [
+              "conta",
+              "centro"
+            ],
+            "type": "string",
+            "description": "Primeiro nível, quando a consulta agrupa por conta/aplicações e centro."
+          },
+          "grupo": {
+            "type": "string",
+            "description": "Chave da aba selecionada."
+          },
+          "continuo": {
+            "enum": [
+              "0",
+              "1"
+            ],
+            "type": "string",
+            "description": "1 devolve todas as linhas da aba."
+          },
+          "pagina": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "default": 1,
+            "description": "Página numerada a partir de 1."
+          },
+          "tamanho": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Quantidade de registros por página."
+          }
+        }
+      },
+      "POST": {
+        "body": {
+          "type": "object",
+          "required": [
+            "nome",
+            "filtros"
+          ],
+          "properties": {
+            "nome": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "filtros": {
+              "$ref": "#/$defs/FiltrosRelatorio"
+            }
+          }
+        },
+        "content_type": "application/json"
+      }
+    },
+    "transferencias": {
+      "POST": {
+        "body": {
+          "$ref": "#/$defs/TransferenciaEntrada"
+        },
+        "content_type": "application/json"
+      }
+    }
+  },
+  "$defs": {
+    "ConciliarMovimento": {
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_id",
+                "lancamento_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "vincular"
+                },
+                "movimento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "centro_custo_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "categoria_financeira_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "descricao": {
+                  "$ref": "#/$defs/Descricao"
+                },
+                "observacoes": {
+                  "$ref": "#/$defs/Observacoes"
+                },
+                "distribuicao": {
+                  "$ref": "#/$defs/RateioValor"
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean"
+                },
+                "auditar": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "ajustar_parcela": {
+                  "type": "boolean"
+                },
+                "criar_futuras": {
+                  "type": "boolean"
+                },
+                "lancamento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                }
+              }
+            },
+            {
+              "not": {
+                "allOf": [
+                  {
+                    "required": [
+                      "confirmar_correspondencia_exata"
+                    ],
+                    "properties": {
+                      "confirmar_correspondencia_exata": {
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "ajustar_parcela"
+                    ],
+                    "properties": {
+                      "ajustar_parcela": {
+                        "const": true
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "distribuicao"
+                ]
+              },
+              "then": {
+                "required": [
+                  "ajustar_parcela"
+                ],
+                "properties": {
+                  "ajustar_parcela": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_percentual"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "criar"
+                },
+                "movimento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "centro_custo_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "categoria_financeira_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "descricao": {
+                  "$ref": "#/$defs/Descricao"
+                },
+                "observacoes": {
+                  "$ref": "#/$defs/Observacoes"
+                },
+                "distribuicao": {
+                  "$ref": "#/$defs/RateioValor"
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "auditar": {
+                  "type": "boolean"
+                },
+                "ajustar_parcela": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "criar_futuras": {
+                  "type": "boolean"
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_percentual"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "descricao": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Descricao"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "transferir"
+                },
+                "movimento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "descricao": {
+                  "$ref": "#/$defs/Descricao"
+                },
+                "observacoes": {
+                  "$ref": "#/$defs/Observacoes"
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "auditar": {
+                  "type": "boolean"
+                },
+                "ajustar_parcela": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "criar_futuras": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "contrapartida_conta_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "debito_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "movimento_origem_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "lancamento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "distribuicao_debito": {
+                  "$ref": "#/$defs/RateioValor"
+                },
+                "distribuicao_credito": {
+                  "$ref": "#/$defs/RateioValor"
+                }
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "contrapartida_conta_id"
+                  ],
+                  "properties": {
+                    "contrapartida_conta_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "debito_id"
+                  ],
+                  "properties": {
+                    "debito_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "movimento_origem_id"
+                  ],
+                  "properties": {
+                    "movimento_origem_id": {
+                      "$ref": "#/$defs/IdEntrada"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "centro_custo_id"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "debito_id",
+                  "movimento_origem_id"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_percentual"
+                ]
+              }
+            },
+            {
+              "if": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "debito_id"
+                      ],
+                      "properties": {
+                        "debito_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "movimento_origem_id"
+                      ],
+                      "properties": {
+                        "movimento_origem_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "lancamento_id"
+                      ],
+                      "properties": {
+                        "lancamento_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "then": {
+                "required": [
+                  "descricao"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_id",
+                "estorno_de_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "estornar"
+                },
+                "movimento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "centro_custo_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "categoria_financeira_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "descricao": {
+                  "$ref": "#/$defs/Descricao"
+                },
+                "observacoes": {
+                  "$ref": "#/$defs/Observacoes"
+                },
+                "distribuicao": {
+                  "$ref": "#/$defs/RateioValor"
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "auditar": {
+                  "type": "boolean"
+                },
+                "ajustar_parcela": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "criar_futuras": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "estorno_de_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "lancamento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_percentual"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "descricao": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Descricao"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_id",
+                "lancamento_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "desvincular"
+                },
+                "movimento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "lancamento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                }
+              }
+            },
+            {
+              "properties": {
+                "auditar": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_id",
+                "lancamento_id",
+                "lancamento_anterior_id"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "trocar_vinculo"
+                },
+                "movimento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "lancamento_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "lancamento_anterior_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                }
+              }
+            },
+            {
+              "properties": {
+                "auditar": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_ids"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "criar_lote"
+                },
+                "movimento_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  },
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "uniqueItems": true
+                },
+                "centro_custo_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/IdEntrada"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "distribuicao_percentual": {
+                  "$ref": "#/$defs/RateioPercentual"
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "auditar": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "vincular_automaticamente"
+                },
+                "todos": {
+                  "type": "boolean"
+                },
+                "movimento_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  }
+                }
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "todos"
+                  ],
+                  "properties": {
+                    "todos": {
+                      "const": true
+                    },
+                    "movimento_ids": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/IdEntrada"
+                      },
+                      "maxItems": 0
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "movimento_ids"
+                  ],
+                  "properties": {
+                    "todos": {
+                      "const": false
+                    },
+                    "movimento_ids": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/IdEntrada"
+                      },
+                      "minItems": 1
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "properties": {
+                "auditar": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "confirmar_correspondencia_exata": {
+                  "type": "boolean",
+                  "const": false
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_debito"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_credito"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "CriacaoCategoria": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Nome"
+        }
+      }
+    },
+    "CriacaoCentro": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Nome"
+        },
+        "ativa": {
+          "type": "boolean"
+        }
+      }
+    },
+    "CriacaoConta": {
+      "type": "object",
+      "required": [
+        "name",
+        "tipo"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Nome"
+        },
+        "tipo": {
+          "enum": [
+            "local",
+            "bancaria",
+            "aplicacao",
+            "cartao_credito"
+          ],
+          "type": "string"
+        },
+        "ativa": {
+          "type": "boolean"
+        },
+        "instituicao_financeira_id": {
+          "$ref": "#/$defs/IdEntrada"
+        },
+        "saldo_inicial": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValorEntrada"
+            },
+            {
+              "const": ""
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data_saldo_inicial": {
+          "$ref": "#/$defs/DataOpcional"
+        },
+        "distribuicao_saldo_inicial": {
+          "$ref": "#/$defs/RateioValor"
+        },
+        "portadores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "nome",
+              "centro_custo_id"
+            ],
+            "properties": {
+              "nome": {
+                "$ref": "#/$defs/Nome"
+              },
+              "centro_custo_id": {
+                "$ref": "#/$defs/IdEntrada"
+              }
+            }
+          },
+          "maxItems": 100
+        }
+      }
+    },
+    "Data": {
+      "type": "string",
+      "format": "date",
+      "description": "Data de calendário no formato AAAA-MM-DD."
+    },
+    "DataOpcional": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Data"
+        },
+        {
+          "const": ""
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Descricao": {
+      "type": "string",
+      "description": "Texto de até 65.535 bytes quando validado como descrição de lançamento."
+    },
+    "EdicaoCategoria": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/IdEntrada"
+        },
+        "name": {
+          "$ref": "#/$defs/Nome"
+        }
+      }
+    },
+    "EdicaoCentro": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/IdEntrada"
+        },
+        "name": {
+          "$ref": "#/$defs/Nome"
+        },
+        "ativa": {
+          "type": "boolean"
+        }
+      }
+    },
+    "EdicaoConta": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/IdEntrada"
+        },
+        "name": {
+          "$ref": "#/$defs/Nome"
+        },
+        "tipo": {
+          "enum": [
+            "local",
+            "bancaria",
+            "aplicacao",
+            "cartao_credito"
+          ],
+          "type": "string"
+        },
+        "ativa": {
+          "type": "boolean"
+        },
+        "instituicao_financeira_id": {
+          "$ref": "#/$defs/IdEntrada"
+        },
+        "saldo_inicial": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValorEntrada"
+            },
+            {
+              "const": ""
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data_saldo_inicial": {
+          "$ref": "#/$defs/DataOpcional"
+        },
+        "distribuicao_saldo_inicial": {
+          "$ref": "#/$defs/RateioValor"
+        },
+        "portadores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "nome",
+              "centro_custo_id"
+            ],
+            "properties": {
+              "nome": {
+                "$ref": "#/$defs/Nome"
+              },
+              "centro_custo_id": {
+                "$ref": "#/$defs/IdEntrada"
+              }
+            }
+          },
+          "maxItems": 100
+        }
+      }
+    },
+    "FiltrosRelatorio": {
+      "type": "object",
+      "properties": {
+        "pagamento_inicio": {
+          "$ref": "#/$defs/DataOpcional"
+        },
+        "pagamento_fim": {
+          "$ref": "#/$defs/DataOpcional"
+        },
+        "vencimento_inicio": {
+          "$ref": "#/$defs/DataOpcional"
+        },
+        "vencimento_fim": {
+          "$ref": "#/$defs/DataOpcional"
+        },
+        "contas": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "const": "nenhum"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "centros": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "const": "nenhum"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ordem_agrupamento": {
+          "anyOf": [
+            {
+              "enum": [
+                "conta",
+                "centro"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "separar_aplicacoes": {
+          "enum": [
+            true,
+            false,
+            0,
+            1,
+            "0",
+            "1",
+            null
+          ]
+        },
+        "separar_conta": {
+          "enum": [
+            true,
+            false,
+            0,
+            1,
+            "0",
+            "1",
+            null
+          ]
+        },
+        "separar_centro": {
+          "enum": [
+            true,
+            false,
+            0,
+            1,
+            "0",
+            "1",
+            null
+          ]
+        },
+        "exibir_vinculos": {
+          "enum": [
+            true,
+            false,
+            0,
+            1,
+            "0",
+            "1",
+            null
+          ]
+        },
+        "exibir_nao_debitados": {
+          "enum": [
+            true,
+            false,
+            0,
+            1,
+            "0",
+            "1",
+            null
+          ]
+        }
+      }
+    },
+    "FormaLiquidacaoEntrada": {
+      "allOf": [
+        {
+          "type": "object",
+          "required": [
+            "tipo"
+          ],
+          "properties": {
+            "tipo": {
+              "enum": [
+                "pix_chave",
+                "pix_copia_cola",
+                "pix_copia_e_cola",
+                "boleto"
+              ],
+              "type": "string"
+            },
+            "entrada": {
+              "type": "string"
+            },
+            "chave": {
+              "type": "string"
+            },
+            "codigo": {
+              "type": "string"
+            },
+            "linha_digitavel": {
+              "type": "string"
+            },
+            "tipo_chave": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "entrada"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "chave"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "codigo"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "linha_digitavel"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "IdEntrada": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Id"
+        },
+        {
+          "type": "string",
+          "pattern": "^\\s*\\+?[0-9]+\\s*$"
+        }
+      ],
+      "description": "Identificador inteiro de 1 a 4294967295. As rotinas que recebem strings aplicam sua própria validação do formato e da faixa."
+    },
+    "Nome": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Nome em uma linha. O servidor remove os espaços das extremidades."
+    },
+    "Observacoes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 500
+    },
+    "RateioPercentual": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "centro_custo_id",
+          "percentual"
+        ],
+        "properties": {
+          "centro_custo_id": {
+            "$ref": "#/$defs/IdEntrada"
+          },
+          "percentual": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string",
+                "pattern": "^\\s*[+-]?[0-9]{1,12}([.,][0-9]{1,4})?\\s*$"
+              }
+            ],
+            "description": "Parcela em porcentagem, com até quatro casas decimais. A soma assinada das parcelas deve ser 100%."
+          }
+        }
+      }
+    },
+    "RateioValor": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "centro_custo_id",
+          "valor"
+        ],
+        "properties": {
+          "centro_custo_id": {
+            "$ref": "#/$defs/IdEntrada"
+          },
+          "valor": {
+            "$ref": "#/$defs/ValorEntrada"
+          },
+          "parcela_id": {
+            "$ref": "#/$defs/IdEntrada"
+          }
+        }
+      }
+    },
+    "TransferenciaEntrada": {
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "conta_origem_id",
+                "conta_destino_id",
+                "valor",
+                "descricao",
+                "data_vencimento"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "criar"
+                },
+                "conta_origem_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "conta_destino_id": {
+                  "$ref": "#/$defs/IdEntrada"
+                },
+                "valor": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9999999999999
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\s*[0-9]{1,13}([.,][0-9]{1,2})?\\s*$"
+                    }
+                  ]
+                },
+                "descricao": {
+                  "$ref": "#/$defs/Descricao"
+                },
+                "data_vencimento": {
+                  "$ref": "#/$defs/Data"
+                },
+                "data_pagamento": {
+                  "$ref": "#/$defs/DataOpcional"
+                },
+                "distribuicao_debito": {
+                  "$ref": "#/$defs/RateioValor"
+                },
+                "distribuicao_credito": {
+                  "$ref": "#/$defs/RateioValor"
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "centro_custo_id"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao_percentual"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "lancamento_ids"
+              ],
+              "properties": {
+                "acao": {
+                  "enum": [
+                    "classificar",
+                    "desmembrar"
+                  ],
+                  "type": "string"
+                },
+                "lancamento_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "uniqueItems": true
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao_debito"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao_credito"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "centro_custo_id"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao_percentual"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "required": [
+                "acao",
+                "movimento_ids"
+              ],
+              "properties": {
+                "acao": {
+                  "const": "conciliar"
+                },
+                "movimento_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/IdEntrada"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "uniqueItems": true
+                },
+                "distribuicao_debito": {
+                  "$ref": "#/$defs/RateioValor"
+                },
+                "distribuicao_credito": {
+                  "$ref": "#/$defs/RateioValor"
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "centro_custo_id"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "distribuicao_percentual"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "centro_custo_id"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "distribuicao_percentual"
+                ]
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "acao",
+                        "lancamento_id",
+                        "conta_financeira_id",
+                        "descricao"
+                      ],
+                      "properties": {
+                        "acao": {
+                          "const": "criar_contrapartida"
+                        },
+                        "lancamento_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "descricao": {
+                          "$ref": "#/$defs/Descricao"
+                        },
+                        "descricao_extrato": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/Descricao"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "observacoes": {
+                          "$ref": "#/$defs/Observacoes"
+                        },
+                        "distribuicao": {
+                          "$ref": "#/$defs/RateioValor"
+                        }
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "movimento_id"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "origem"
+                        ]
+                      }
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "not": {
+                            "required": [
+                              "distribuicao_debito"
+                            ]
+                          }
+                        },
+                        {
+                          "not": {
+                            "required": [
+                              "distribuicao_credito"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "acao",
+                        "movimento_id",
+                        "conta_financeira_id",
+                        "descricao"
+                      ],
+                      "properties": {
+                        "acao": {
+                          "const": "criar_contrapartida"
+                        },
+                        "movimento_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "conta_financeira_id": {
+                          "$ref": "#/$defs/IdEntrada"
+                        },
+                        "descricao": {
+                          "$ref": "#/$defs/Descricao"
+                        },
+                        "descricao_extrato": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/Descricao"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "observacoes": {
+                          "$ref": "#/$defs/Observacoes"
+                        },
+                        "distribuicao": {
+                          "$ref": "#/$defs/RateioValor"
+                        },
+                        "data_vencimento": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "data_pagamento": {
+                          "$ref": "#/$defs/DataOpcional"
+                        },
+                        "origem": {
+                          "type": "object",
+                          "properties": {
+                            "descricao": {
+                              "$ref": "#/$defs/Descricao"
+                            },
+                            "data_vencimento": {
+                              "$ref": "#/$defs/DataOpcional"
+                            },
+                            "observacoes": {
+                              "$ref": "#/$defs/Observacoes"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "distribuicao_debito": {
+                          "$ref": "#/$defs/RateioValor"
+                        },
+                        "distribuicao_credito": {
+                          "$ref": "#/$defs/RateioValor"
+                        }
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "lancamento_id"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "distribuicao",
+                          "origem"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "distribuicao",
+                          "distribuicao_debito"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "distribuicao",
+                          "distribuicao_credito"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "ValorEntrada": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9999999999999,
+          "maximum": 9999999999999
+        },
+        {
+          "type": "string",
+          "pattern": "^\\s*[+-]?[0-9]{1,13}([.,][0-9]{1,2})?\\s*$"
+        }
+      ],
+      "description": "Valor em reais. Use string para valores fracionários. A operação valida o sinal, o limite e a soma aplicáveis."
+    }
+  }
+}

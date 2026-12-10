@@ -312,11 +312,11 @@ dialog[data-portal-dialog]:is(:has([data-signature-editor]), [data-signature-cro
     gap: 0.5rem;
 }
 
-.mcp-email-catalog .catalog-row-actions {
+:is(.mcp-email-catalog, .mcp-vintem-catalog) .catalog-row-actions {
     white-space: nowrap;
 }
 
-.mcp-email-catalog .catalog-row-actions form {
+:is(.mcp-email-catalog, .mcp-vintem-catalog) .catalog-row-actions form {
     margin: 0;
 }
 
@@ -326,11 +326,11 @@ dialog[data-portal-dialog]:is(:has([data-signature-editor]), [data-signature-cro
         font-size: 0.825rem;
     }
 
-    .mcp-email-catalog :is(tbody, tr) {
+    :is(.mcp-email-catalog, .mcp-vintem-catalog) :is(tbody, tr) {
         display: grid;
     }
 
-    .mcp-email-catalog thead {
+    :is(.mcp-email-catalog, .mcp-vintem-catalog) thead {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -338,21 +338,21 @@ dialog[data-portal-dialog]:is(:has([data-signature-editor]), [data-signature-cro
         clip-path: inset(50%);
     }
 
-    .mcp-email-catalog tbody tr {
+    :is(.mcp-email-catalog, .mcp-vintem-catalog) tbody tr {
         grid-template-columns: minmax(0, 1fr) minmax(0, auto);
     }
 
-    .mcp-email-catalog tbody tr > :nth-child(2) {
+    :is(.mcp-email-catalog, .mcp-vintem-catalog) tbody tr > :nth-child(2) {
         max-width: 8rem;
         text-align: end;
         overflow-wrap: anywhere;
     }
 
-    .mcp-email-catalog tbody tr > :last-child {
+    :is(.mcp-email-catalog, .mcp-vintem-catalog) tbody tr > :last-child {
         grid-column: 1 / -1;
     }
 
-    .mcp-email-catalog .catalog-row-actions {
+    :is(.mcp-email-catalog, .mcp-vintem-catalog) .catalog-row-actions {
         flex-wrap: wrap;
     }
 }

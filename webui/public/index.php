@@ -81,6 +81,7 @@ require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
+require __DIR__ . '/../src/mcp-vintem.php';
 require __DIR__ . '/../src/schedules.php';
 if ($emailMonitorEditor) {
     mcpEmailMonitorEditor($root, $method, $_GET['monitor_editor']);
@@ -111,6 +112,7 @@ $sections = [
     'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
+    'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Ferramentas', 'icon' => 'activity', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'conversas';
@@ -312,6 +314,12 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $emailResult = submitMcpEmail($root, readInstance($root), $operation, $_POST);
             $success = $emailResult['text'];
             $submittedKind = $emailResult['kind'];
+        } elseif ($section === 'mcp-vintem' && str_starts_with($action, 'mcp-vintem:')) {
+            $operation = substr($action, strlen('mcp-vintem:'));
+            if ($isPortalRequest) {
+                session_write_close();
+            }
+            $success = submitMcpVintem($root, readInstance($root), $operation, $_POST);
         } elseif ($schedulerTab && str_starts_with($action, 'scheduler:')) {
             $success = submitSchedulerControl($root, substr($action, strlen('scheduler:')));
         } elseif ($section === 'agendamentos' && !$schedulerTab && $action === 'scheduler:check_email_now') {
@@ -362,7 +370,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if ($error instanceof CloudflareWebException) {
             $errorCode = $error->reason;
         }
-        if ($section === 'mcp-email' && $error instanceof WebPythonOperationException) {
+        if (in_array($section, ['mcp-email', 'mcp-vintem'], true) && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
             $revisionConflict = $errorCode === 'stale_revision';
         }
@@ -414,7 +422,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if ($keepassAccessFragments !== []) {
             $portalResponse['fragments'] = $keepassAccessFragments;
         }
-        if ($section === 'mcp-email') {
+        if (in_array($section, ['mcp-email', 'mcp-vintem'], true)) {
             // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
             $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
         }
@@ -511,7 +519,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-vintem', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'visao-geral':
@@ -589,6 +597,17 @@ switch ($section) {
             }
         } catch (RuntimeException $error) {
             $mcpEmailError = $error->getMessage();
+        }
+        break;
+    case 'mcp-vintem':
+        $mcpVintemState = [];
+        $mcpVintemError = null;
+        try {
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+                $mcpVintemState = mcpVintemCall($root, $instance, 'status');
+            }
+        } catch (RuntimeException $error) {
+            $mcpVintemError = $error->getMessage();
         }
         break;
     case 'agendamentos':

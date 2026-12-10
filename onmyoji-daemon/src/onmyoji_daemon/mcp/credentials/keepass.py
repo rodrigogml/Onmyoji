@@ -408,15 +408,20 @@ class KeePassCredentialResolver:
 
     def read_totp_uri(self, profile_name: str, entry_path: str) -> str:
         """Lê internamente a URI TOTP protegida, sem publicá-la como ferramenta."""
+        return self.read_protected_field(profile_name, entry_path, "otp")
+
+    def read_protected_field(self, profile_name: str, entry_path: str, field: str) -> str:
+        """Lê pelo nome um atributo de entrada permitido pelo perfil, sem exportar o cofre."""
         from .encrypted import read_protected_field
         profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
         requested_entry = _require_string(entry_path, "invalid_entry", "Entrada de credencial inválida.")
+        attribute = _require_string(field, "invalid_field", "Campo protegido do KeePass inválido.")
         defaults, profile, vault = self._settings(profile_id)
         self._require_allowed_entry(profile, requested_entry)
         _, database, _ = self._command_settings(vault, defaults)
         password = self._master_password(profile)
         try:
-            return read_protected_field(Path(database), password, requested_entry, "otp")
+            return read_protected_field(Path(database), password, requested_entry, attribute)
         finally:
             del password
 

@@ -20,6 +20,8 @@ from .spotify.configuration import empty_configuration as empty_spotify, render_
 from .email.configuration import empty_configuration as empty_email, render_configuration as render_email, validate_configuration as validate_email, validate_roots as validate_email_roots
 from .mercado.configuration import empty_configuration as empty_mercado, enabled_profiles as enabled_mercado, load_configuration as load_mercado, render_configuration as render_mercado, validate_configuration as validate_mercado
 from .eccovox.service import valid_base_url
+from .vintem import configuration as vintem_config
+from .vintem.errors import VintemError
 
 
 def omie_config_path(onmyoji_root: Path) -> Path:
@@ -196,6 +198,32 @@ class McpConfiguration:
 
     def email(self) -> dict[str, Any]:
         return self._load(self.email_path, empty_email())
+
+    @property
+    def vintem_path(self) -> Path:
+        return self.root / "configs" / "mcp" / "vintem.toml"
+
+    def vintem(self) -> dict[str, Any]:
+        document = self._load(self.vintem_path, vintem_config.empty_configuration())
+        vintem_config.validate_configuration(document)
+        return document
+
+    def enabled_vintem_profiles(self) -> dict[str, Any]:
+        profiles = self.vintem()["profiles"]
+        if not profiles:
+            return {}
+        vaults = self.vault_profile_names()
+        return {name: profile for name, profile in profiles.items()
+                if profile["enabled"] and profile["credential_profile"] in vaults}
+
+    def save_vintem(self, document: dict[str, Any], *, expected_revision: str) -> None:
+        """Publica a configuração somente se a revisão do portal ainda for vigente."""
+        vintem_config.validate_configuration(document)
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            if vintem_config.revision(self.vintem()) != expected_revision:
+                raise VintemError("stale_revision", "Os perfis Vintém mudaram. Reabra a página e revise a configuração.")
+            mark_pending()
+            self._save(self.vintem_path, vintem_config.render_configuration(document))
 
     def pdf(self) -> dict[str, Any]:
         from .document_processing.configuration import load_configuration
