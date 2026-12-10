@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 DEFAULT_TITLE = "Nova conversa"
 MAX_TITLE = 100
 MAX_AUTO_TITLE = 60
+_AUTOMATIC_TITLE_SOURCE = """SELECT first.id FROM web_messages first
+    WHERE first.conversation_id=c.id AND first.state!='removed'
+    AND first.role=CASE WHEN c.notification=1 THEN 'assistant' ELSE 'user' END
+    ORDER BY first.sequence LIMIT 1"""
 MAX_SEARCH = 200
 MAX_PREVIEW = 180
 MAX_TEXT = 16_000
@@ -578,7 +582,7 @@ class WebConversationRepository:
                 (owner, conversation)).fetchone() is not None
 
     def publish_event(self, inbox: str, event: dict, text: str, thread: str | None) -> str:
-        """Grava a mensagem de evento na transação que confirma a entrega."""
+        """Grava a mensagem e agenda o título de novos chats na transação de entrega."""
         if self.db.execute("SELECT 1 FROM web_messages WHERE inbox_id=? AND role='assistant'", (inbox,)).fetchone():
             return "confirmed"
         channel = event["response_channel"]
@@ -590,18 +594,18 @@ class WebConversationRepository:
         else:
             conversation = secrets.token_urlsafe(18)
             gateway_id = "web:" + conversation
-            title = _short_text(" ".join(text.split()) or "Evento", MAX_TITLE)
             linked = thread if event["thread_policy"] == "new" else None
             options = event["execution"]
             email_monitor = bool(event.get("monitor_account"))
             event_type = event.get("event_type", EMAIL_RECEIVED if email_monitor else UNKNOWN_EVENT)
             event_source = event.get("event_source", EMAIL_MONITOR if email_monitor else None)
+            title = "Notificação de e-mail" if event_type == EMAIL_RECEIVED else "Evento"
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,instruction_baseline_hash,
                 initial_model,initial_effort,initial_service_tier) VALUES (?,0,?,?,?,?,?,?)""",
                 (gateway_id, now, linked, WEB_NOTIFICATION_THREAD if linked else None,
                  options["model"], options["reasoning_effort"], options["service_tier"]))
             self.db.execute("""INSERT INTO web_conversations(id,owner,gateway_id,title,title_search,created_at,updated_at,
-                notification,event_type,event_source) VALUES (?,?,?,?,?,?,?,1,?,?)""",
+                auto_title,notification,event_type,event_source) VALUES (?,?,?,?,?,?,?,1,1,?,?)""",
                 (conversation, channel["value"], gateway_id, title, _search_key(title), now, now,
                  event_type, event_source))
         public_text = _short_text(text, MAX_REPLY)
@@ -1491,7 +1495,7 @@ class WebConversationRepository:
                     source_block["accepted_changes"] = block_reply["value"]["changes"]
                 self.db.execute("UPDATE web_messages SET blocks=?,updated_at=? WHERE conversation_id=? AND id=?",
                                 (json.dumps(source_blocks, ensure_ascii=False), now, conversation, block_reply["message_id"]))
-            if auto_title and not self.db.execute(
+            if auto_title and not preferences.get("notification") and not self.db.execute(
                 "SELECT 1 FROM web_messages WHERE conversation_id=? AND role='user' AND state!='removed' AND id<>? LIMIT 1",
                 (conversation, identifier),
             ).fetchone():
@@ -1536,19 +1540,17 @@ class WebConversationRepository:
         return blocks, block, text
 
     def next_automatic_title(self, *, audio_inbox: str | None = None) -> tuple[str, str, str] | None:
-        """Obtém o texto ou os nomes dos documentos do primeiro pedido, sem abrir anexos."""
+        """Obtém a notificação publicada, o primeiro pedido ou os nomes de seus anexos."""
         if audio_inbox is None:
             ready = """(m.text<>'' OR i.state IN ('done','failed','cancelled','uncertain','uncertain_legacy')
                 OR NOT EXISTS(SELECT 1 FROM web_attachments a WHERE a.message_id=m.id AND a.media_type LIKE 'audio/%'))"""
             parameters = ()
         else:
-            ready = "m.inbox_id=? AND m.text=''"
+            ready = "c.notification=0 AND m.inbox_id=? AND m.text=''"
             parameters = (audio_inbox,)
         with self.store.lock:
             row = self.db.execute(f"""SELECT c.id,m.id,m.text FROM web_conversations c
-                JOIN web_messages m ON m.conversation_id=c.id AND m.sequence=(
-                    SELECT MIN(first.sequence) FROM web_messages first WHERE first.conversation_id=c.id AND first.role='user' AND first.state!='removed'
-                )
+                JOIN web_messages m ON m.id=({_AUTOMATIC_TITLE_SOURCE})
                 JOIN inbox_items i ON i.id=m.inbox_id
                 WHERE c.auto_title=1 AND {ready} ORDER BY c.created_at,c.id LIMIT 1""", parameters).fetchone()
             if row is None:
@@ -1564,9 +1566,8 @@ class WebConversationRepository:
     def finish_automatic_title(self, conversation: str, message: str, title: str | None) -> bool:
         """Consome a sugestão sem sobrescrever renomeações nem movimentar o catálogo."""
         with self._write():
-            current = self.db.execute("""SELECT title FROM web_conversations WHERE id=? AND auto_title=1
-                AND ?=(SELECT id FROM web_messages WHERE conversation_id=? AND role='user' AND state!='removed' ORDER BY sequence LIMIT 1)""",
-                (conversation, message, conversation)).fetchone()
+            current = self.db.execute(f"""SELECT c.title FROM web_conversations c WHERE c.id=? AND c.auto_title=1
+                AND ?=({_AUTOMATIC_TITLE_SOURCE})""", (conversation, message)).fetchone()
             if current is None:
                 return False
             previous, = current

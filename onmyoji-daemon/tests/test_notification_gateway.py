@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ from onmyoji_daemon.agent_notification.logging import timestamp
 from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
+from onmyoji_daemon.web_conversations import titles
 from .test_mcp_email import account, configure
 from .test_mcp_email_monitor import Imap, HttpFactory, RetentionImap, monitor, raw_message
 
@@ -87,6 +89,14 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
     monkeypatch.setattr(gateway, "_execution_model_catalog", lambda **_: {"selected": (("high",), "high", [{"id": "fast", "label": "Rápido"}])})
     monkeypatch.setattr(gateway, "_unload_web_thread", lambda *_: None)
     received = []
+    title_requests = []
+    release_title = threading.Event()
+    suggested_title = "Aprovação de compra"
+
+    def suggest_title(_root, text, _model, _effort):
+        title_requests.append(text)
+        assert release_title.wait(10)
+        return suggested_title
 
     def request(root, method, data):
         assert root == gateway.settings.root
@@ -98,8 +108,12 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         return response
 
     monkeypatch.setattr("onmyoji_daemon.mcp.email.monitor.monitor_rpc", request)
+    monkeypatch.setattr(titles, "generate_title", suggest_title)
     mailbox = Imap()
     worker = monitor(gateway.settings.root, mailbox, HttpFactory(), time.time)
+    title_worker = titles.WebConversationTitles(gateway)
+    gateway._web_conversations = SimpleNamespace(titles=title_worker)
+    title_worker.thread.start()
     try:
         assert worker.run("default")["baseline"] == 1
         mailbox.messages[2] = raw_message("Boletim")
@@ -141,7 +155,8 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         assert worker.status("default")["duplicate_possible"] == 0
         announced = client.wait_calls("turn/start", 2)[1]["threadId"]
         assert (announced == thread) == (policy == "reuse")
-        client.item(announced, "Aprove a compra até sexta.")
+        notice = "**Aprove a compra até sexta.** A solicitação foi recebida por e-mail."
+        client.item(announced, notice)
         client.complete(announced)
         deadline = time.monotonic() + 4
         while not any(item["last_reply_sequence"] for item in gateway.store.web_list(owner)):
@@ -156,22 +171,40 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         if channel == "web_new":
             assert chats[0]["event_type"] == "email.received"
             assert chats[0]["event_source"] == "mcp.email"
+            assert chats[0]["title"] == "Notificação de e-mail"
         else:
             assert "event_type" not in chats[0]
+            assert chats[0]["title"] == "Acompanhamento"
         assert gateway.store.web_list("b" * 64) == []
         chat = chats[0]["id"]
         history = gateway.store.web_history(owner, chat)["messages"]
-        assert [(entry["role"], entry["text"]) for entry in history] == [("assistant", "Aprove a compra até sexta.")]
+        assert [(entry["role"], entry["text"]) for entry in history] == [("assistant", notice)]
         gateway.store.web_submit(owner, chat, "a" * 16, "Qual é o valor?")
+        if channel == "web_new":
+            assert gateway.store.web_history(owner, chat)["conversation"]["title"] == "Notificação de e-mail"
+            assert gateway.store.web.next_automatic_title() == (chat, history[0]["id"], notice)
+        else:
+            assert gateway.store.web.next_automatic_title() is None
+            assert title_requests == []
+        release_title.set()
+        if channel == "web_new":
+            deadline = time.monotonic() + 3
+            while gateway.store.web_history(owner, chat)["conversation"]["title"] != suggested_title:
+                assert time.monotonic() < deadline
+                threading.Event().wait(0.01)
+            assert title_requests == [notice]
+            assert gateway.store.web.next_automatic_title() is None
         gateway._wake_worker("web:" + chat)
         followup = client.wait_calls("turn/start", 3)[2]["threadId"]
         assert (followup == announced) == (channel == "web_new" and policy == "new")
         if channel == "web_new" and policy == "reuse":
             seed = next(params for method, params in client.calls if method == "thread/inject_items")
-            assert seed["items"][0]["content"][0]["text"] == "Aprove a compra até sexta."
+            assert seed["items"][0]["content"][0]["text"] == notice
         client.item(followup, "Vou verificar o valor.")
         client.complete(followup)
     finally:
+        release_title.set()
+        title_worker.close()
         worker.close()
 
 

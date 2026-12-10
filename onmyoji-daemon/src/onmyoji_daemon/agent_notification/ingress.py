@@ -385,7 +385,8 @@ class NotificationIngress:
                 if not row or row[1] != "not_attempted":
                     return
                 kind = event["response_channel"]["type"]
-                if kind == "preview" or kind in WEB_CHANNELS:
+                local_delivery = kind == "preview" or kind in WEB_CHANNELS
+                if local_delivery:
                     try:
                         self._notification_destination(event)
                     except RpcError:
@@ -399,9 +400,15 @@ class NotificationIngress:
                     self.database.execute("UPDATE notification_receipts SET delivery_state=? WHERE inbox_id=?", (state, row[0]))
                     self.database.execute("UPDATE execution_turns SET delivery_state=? WHERE execution_id=?", ("done" if state == "confirmed" else state, execution))
                     self.notification_log.record("delivery", transaction=self.database, event_id=event["event_id"], state=state)
-                    return
-                self.database.execute("UPDATE notification_receipts SET delivery_state='sending' WHERE inbox_id=?", (row[0],))
-                self.database.execute("UPDATE execution_turns SET delivery_state='sending' WHERE execution_id=?", (execution,))
+                else:
+                    self.database.execute("UPDATE notification_receipts SET delivery_state='sending' WHERE inbox_id=?", (row[0],))
+                    self.database.execute("UPDATE execution_turns SET delivery_state='sending' WHERE execution_id=?", (execution,))
+            if local_delivery:
+                if kind == "web_new" and state == "confirmed":
+                    titles = getattr(getattr(self, "_web_conversations", None), "titles", None)
+                    if titles is not None:
+                        titles.wake.set()
+                return
             if event["response_channel"]["type"] == "telegram" and not event.get("monitor_account"):
                 from ..telegram import AppServerTurn
                 from ..telegram_delivery import DeliverySuppressed, DeliveryUncertain
