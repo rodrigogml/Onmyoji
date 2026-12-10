@@ -9,15 +9,14 @@ function mcpVintemCall(string $root, array $instance, string $action, array $inp
 {
     $timeout = in_array($action, ['create', 'edit', 'enable', 'test', 'token_check', 'token_save'], true) ? 85 : 25;
     return webPythonOperation($root, $instance, 'onmyoji_daemon.mcp.vintem.web', 'do Vintém', $action,
-        $timeout, $input, sensitiveFields: ['token'], maxInputBytes: 50_000);
+        $timeout, $input, sensitiveFields: ['token']);
 }
 
 /** Encaminha o cadastro ou a gravação do token com a revisão do formulário. */
 function submitMcpVintem(string $root, array $instance, string $action, array $form): array
 {
     $fields = match ($action) {
-        'create', 'edit' => ['description', 'origin', 'mode', 'credential_profile', 'credential_entry_path', 'credential_field',
-            'customize_credential_entry_path', 'readable_roots'],
+        'create', 'edit' => ['description', 'origin', 'mode', 'credential_profile', 'credential_entry_path', 'customize_credential_entry_path'],
         'remove' => ['confirm'],
         'token_save' => ['token', 'token_ticket', 'replace_token'],
         'test', 'enable', 'disable', 'token_check' => [],
@@ -25,8 +24,7 @@ function submitMcpVintem(string $root, array $instance, string $action, array $f
     };
     $input = [];
     foreach (array_intersect_key($form, array_fill_keys(['name', 'revision', ...$fields], true)) as $key => $value) {
-        if (!is_string($value) || strlen($value) > ($key === 'readable_roots' ? 41_000 : 2048)
-            || !preg_match('//u', $value) || str_contains($value, "\0")) {
+        if (!is_string($value) || strlen($value) > 2048 || !preg_match('//u', $value) || str_contains($value, "\0")) {
             throw new RuntimeException('Dados do perfil Vintém inválidos.', 400);
         }
         $input[$key] = trim($value);

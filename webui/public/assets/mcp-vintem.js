@@ -5,7 +5,7 @@
     function updatePath(form) {
         const customize = form.querySelector(customizeSelector);
         const path = form.elements.namedItem('credential_entry_path');
-        path.readOnly = !customize.checked;
+        path.disabled = !customize.checked;
         if (!customize.checked) {
             path.value = path.dataset.vintemEntryPrefix + form.elements.namedItem('name').value.trim();
         }

@@ -12,14 +12,14 @@ from ..reconciliation import McpReconciliationError
 from .client import VintemClient
 from .configuration import (
     DEFAULT_ENTRY_PREFIX, DEFAULT_ORIGIN, PROFILE_FIELDS, PROFILE_NAME, credential_entry_path,
-    https_origin, revision, upload_roots, validate_configuration,
+    https_origin, revision, validate_configuration,
 )
 from .errors import VintemError
 from .token_management import save_token, token_editor
 
 
 ACTIONS = ("status", "create", "edit", "test", "enable", "disable", "remove", "token_check", "token_save")
-CONNECTION_FIELDS = ("origin", "credential_profile", "credential_entry_path", "credential_field")
+CONNECTION_FIELDS = ("origin", "credential_profile", "credential_entry_path")
 
 
 def dispatch(config: McpConfiguration, action: str, form: dict, *, client: VintemClient | None = None,
@@ -61,13 +61,11 @@ def dispatch(config: McpConfiguration, action: str, form: dict, *, client: Vinte
         profile = {key: form.get(key, "").strip() for key in PROFILE_FIELDS}
         profile["credential_entry_path"] = credential_entry_path(name, form)
         profile["origin"] = https_origin(profile["origin"])
-        profile["readable_roots"] = [path.strip() for path in form.get("readable_roots", "").splitlines() if path.strip()]
         profile["enabled"] = bool(previous and previous["enabled"])
         profiles[name] = profile
         validate_configuration(document)
         if profile["credential_profile"] not in config.vault_profile_names():
             raise VintemError("credential_required", "Selecione um perfil KeePass disponível.")
-        profile["readable_roots"] = upload_roots(config.root, profile["readable_roots"])
         check_token = previous is None or any(profile[key] != previous[key] for key in CONNECTION_FIELDS)
         if profile["enabled"] and check_token:
             (client or VintemClient(config.root)).test_connection(profile)

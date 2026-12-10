@@ -74,15 +74,17 @@ def test_portal_persists_multiple_vintem_profiles_and_rejects_stale_mutations(vi
         return status, json.loads(payload)
 
     first = {"name": "empresa", "description": "Conta da empresa", "origin": "https://empresa.example.test/", "mode": "write",
-             "credential_profile": "operacional", "credential_entry_path": "APIs/Vintém/Empresa", "credential_field": "password"}
+             "credential_profile": "operacional"}
     initial = get_revision(page)
     assert submit("create", initial, **first, csrf="incorreto")[0] == 403 and not configuration.exists()
-    status, saved = submit("create", initial, **first, token="campo que deve ser ignorado")
+    status, saved = submit("create", initial, **first, token="campo que deve ser ignorado", credential_field="ApiToken",
+                           readable_roots="C:/qualquer-diretorio", credential_entry_path="APIs/Vintém/EntradaForjada")
     assert status == 200 and saved["fragments"] == ["portal-view"], saved.get("message")
     assert 'id="mcp-vintem-profile-empresa"' in saved["markup"] and "Inativo" in saved["markup"]
-    assert "campo que deve ser ignorado" not in configuration.read_text(encoding="utf-8")
+    config_content = configuration.read_text(encoding="utf-8")
+    assert all(value not in config_content for value in ("campo que deve ser ignorado", "ApiToken", "C:/qualquer-diretorio"))
     second = {"name": "casa", "description": "Conta pessoal", "origin": "https://pessoal.example.test", "mode": "read",
-              "credential_profile": "pessoal", "credential_entry_path": "APIs/Vintém/Pessoal", "credential_field": "ApiToken",
+              "credential_profile": "pessoal", "credential_entry_path": "APIs/Vintém/Pessoal",
               "customize_credential_entry_path": "1"}
     assert submit("create", initial, **second)[0] == 409
     status, saved = submit("create", get_revision(saved["markup"]), **second)
@@ -91,7 +93,7 @@ def test_portal_persists_multiple_vintem_profiles_and_rejects_stale_mutations(vi
     assert set(profiles) == {"empresa", "casa"}
     assert profiles["empresa"]["origin"] == "https://empresa.example.test"
     assert profiles["empresa"]["credential_entry_path"] == "APIs/Vintém/empresa"
-    assert profiles["casa"]["credential_profile"] == "pessoal" and profiles["casa"]["credential_field"] == "ApiToken"
+    assert profiles["casa"]["credential_profile"] == "pessoal"
     assert profiles["casa"]["credential_entry_path"] == "APIs/Vintém/Pessoal"
     current = get_revision(saved["markup"])
     status, failed = submit("enable", current, name="empresa")
@@ -123,7 +125,7 @@ def test_portal_verifies_creates_and_replaces_token_without_exposing_it(vintem_p
         return re.search(r'name="token_ticket" value="([a-f0-9]{64})"', result["markup"])[1]
 
     status, created = submit("create", get_revision(page), description="Conta pessoal", origin="https://pessoal.example.test", mode="read",
-                             credential_profile="pessoal", credential_field="ApiToken")
+                             credential_profile="pessoal")
     assert status == 200 and 'data-vintem-token-state="missing_entry"' in created["markup"], re.findall(
         r'data-vintem-token-state="[^<]+', created.get("markup", ""))
     profile_revision = get_revision(created["markup"])
@@ -133,8 +135,7 @@ def test_portal_verifies_creates_and_replaces_token_without_exposing_it(vintem_p
     database = tmp_path / "vintem-fixture.kdbx"
     keeper = PyKeePass(database, password=VAULT_PASSWORD)
     entry = keeper.find_entries(path=["APIs", "Vintém", "casa"], first=True)
-    assert entry.get_custom_property("ApiToken") == FIRST_TOKEN
-    assert entry.password in {None, ""}
+    assert entry.password == FIRST_TOKEN
     status, checked = submit("token_check", profile_revision)
     assert status == 200 and 'data-vintem-token-state="saved_token"' in checked["markup"]
     assert "Manter token atual" in checked["markup"]
@@ -146,7 +147,7 @@ def test_portal_verifies_creates_and_replaces_token_without_exposing_it(vintem_p
     assert status == 200
     assert submit("token_save", profile_revision, token=SECOND_TOKEN, token_ticket=ticket(checked), replace_token="1")[0] == 200
     entry = PyKeePass(database, password=VAULT_PASSWORD).find_entries(path=["APIs", "Vintém", "casa"], first=True)
-    assert entry.get_custom_property("ApiToken") == SECOND_TOKEN and entry.notes == "Anotação a preservar"
+    assert entry.password == SECOND_TOKEN and entry.notes == "Anotação a preservar"
     config_content = (directory / "vintem.toml").read_text(encoding="utf-8")
     assert FIRST_TOKEN not in config_content and SECOND_TOKEN not in config_content
 
@@ -159,17 +160,17 @@ def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_p
             const form = document.getElementById(${JSON.stringify(formId)});
             const reference = getComputedStyle(form.elements.origin);
             const sharedProperties = ['backgroundColor', 'borderTopColor', 'borderRadius', 'color', 'minHeight', 'padding'];
-            [...form.querySelectorAll('.form-field > :is(input, select, textarea)')].filter((field) => {
+            [...form.querySelectorAll('.form-field > :is(input, select, textarea):enabled')].filter((field) => {
                 const style = getComputedStyle(field);
                 return sharedProperties.some((property) => style[property] !== reference[property]);
             }).map((field) => field.name);
         }`);
         if (mismatches.length) throw new Error('Campos fora do padrão do painel: ' + mismatches.join(', '));
-        const accessibleHint = await evaluate(`{
-            const field = document.getElementById(${JSON.stringify(formId)}).elements.readable_roots;
-            document.getElementById(field.getAttribute('aria-describedby'))?.classList.contains('form-field-hint') === true;
+        const removedFields = await evaluate(`{
+            const form = document.getElementById(${JSON.stringify(formId)});
+            Boolean(form.elements.readable_roots || form.elements.credential_field);
         }`);
-        if (!accessibleHint) throw new Error('A orientação do campo CSV deve usar a ajuda padrão do painel.');
+        if (removedFields) throw new Error('O formulário ainda oferece opções de campo KeePass ou diretório CSV.');
     }
     await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
     await command('Page.navigate', {url: base + '/?menu=settings&section=mcp-email'});
@@ -196,17 +197,24 @@ def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_p
         const name = form.elements.name;
         const entry = form.elements.credential_entry_path;
         const customize = form.elements.customize_credential_entry_path;
-        if (customize.checked || !entry.readOnly || entry.value !== 'APIs/Vintém/') throw new Error('O caminho padrão não está ativo.');
+        if (customize.checked || !entry.disabled || entry.value !== 'APIs/Vintém/') throw new Error('O caminho padrão não está ativo.');
+        if (getComputedStyle(entry).backgroundColor === getComputedStyle(name).backgroundColor || getComputedStyle(entry).cursor !== 'not-allowed') {
+            throw new Error('O campo desabilitado deve se distinguir dos campos editáveis.');
+        }
         const typeName = (value) => { name.value = value; name.dispatchEvent(new Event('input', {bubbles:true})); };
         typeName('ca');
         if (entry.value !== 'APIs/Vintém/ca') throw new Error('O caminho não acompanha o nome interno.');
         customize.click();
-        if (entry.readOnly) throw new Error('A entrada personalizada deve aceitar edição.');
+        if (entry.disabled || getComputedStyle(entry).backgroundColor !== getComputedStyle(name).backgroundColor) {
+            throw new Error('A entrada personalizada deve aceitar edição.');
+        }
         entry.value = 'Integrações/Minha conta';
         typeName('casa');
         if (entry.value !== 'Integrações/Minha conta') throw new Error('O caminho personalizado foi sobrescrito.');
         customize.click();
-        if (!entry.readOnly || entry.value !== 'APIs/Vintém/casa') throw new Error('O caminho padrão não foi restaurado.');
+        if (!entry.disabled || entry.value !== 'APIs/Vintém/casa' || new FormData(form).has('credential_entry_path')) {
+            throw new Error('O caminho padrão não foi restaurado.');
+        }
         form.elements.description.value = 'Conta pessoal';
         form.elements.credential_profile.value = 'pessoal';
         form.requestSubmit();

@@ -51,11 +51,10 @@ $editor = static function (?array $profile = null) use ($fields, $dialog, $escap
     $name = $profile['name'] ?? '';
     $creating = $name === '';
     $dialogId = $creating ? 'mcp-vintem-add' : 'mcp-vintem-edit-' . $name;
-    $rootsId = $dialogId . '-roots';
     $entryId = $dialogId . '-entry';
     $dialog($dialogId,
         $creating ? 'Adicionar perfil' : 'Editar perfil · ' . $name, $creating ? 'Salvar como inativo' : 'Salvar alterações',
-        'Salvando perfil…', static function () use ($fields, $escape, $vaults, $modeLabels, $mcpVintemState, $profile, $name, $creating, $rootsId, $entryId): void {
+        'Salvando perfil…', static function () use ($fields, $escape, $vaults, $modeLabels, $mcpVintemState, $profile, $name, $creating, $entryId): void {
             $fields($creating ? 'create' : 'edit', $name);
             $vault = $profile['credential_profile'] ?? '';
             $entryPrefix = $mcpVintemState['entry_prefix'];
@@ -98,18 +97,8 @@ $editor = static function (?array $profile = null) use ($fields, $dialog, $escap
             </label>
             <label class="form-field"><span>Entrada KeePass do token</span>
                 <input id="<?= $escape($entryId) ?>" type="text" name="credential_entry_path" value="<?= $escape($entry) ?>" maxlength="512"
-                       data-vintem-entry-prefix="<?= $escape($entryPrefix) ?>" autocapitalize="none" spellcheck="false" required<?= $custom ? '' : ' readonly' ?>>
+                       data-vintem-entry-prefix="<?= $escape($entryPrefix) ?>" autocapitalize="none" spellcheck="false" required<?= $custom ? '' : ' disabled' ?>>
             </label>
-            <label class="form-field"><span>Campo KeePass do token</span>
-                <input type="text" name="credential_field" value="<?= $escape($profile['credential_field'] ?? 'password') ?>" maxlength="128"
-                       autocapitalize="none" spellcheck="false" required>
-            </label>
-            <div class="form-field">
-                <label for="<?= $escape($rootsId) ?>">Diretórios para importar CSV</label>
-                <textarea id="<?= $escape($rootsId) ?>" name="readable_roots" rows="3" maxlength="41000" autocapitalize="none" spellcheck="false"
-                          placeholder="Um caminho absoluto do Work por linha" aria-describedby="<?= $escape($rootsId . '-hint') ?>"><?= $escape(implode("\n", $profile['readable_roots'] ?? [])) ?></textarea>
-                <small id="<?= $escape($rootsId . '-hint') ?>" class="form-field-hint">Deixe vazio para desabilitar a importação.</small>
-            </div>
         <?php });
 };
 
@@ -191,7 +180,7 @@ $renderContentPanel('mcp-vintem-profiles', 'vintem', 'Perfis Vintém', static fu
                 $fields($available ? 'token_save' : 'token_check', $tokenEditor['name'], $tokenEditor['profile_revision']); ?>
                 <div class="form-field">
                     <span>Entrada KeePass</span>
-                    <p class="form-field-hint"><?= $escape($tokenEditor['credential_profile'] . ' · ' . $tokenEditor['entry_path'] . ' · ' . $tokenEditor['field']) ?></p>
+                    <p class="form-field-hint"><?= $escape($tokenEditor['credential_profile'] . ' · ' . $tokenEditor['entry_path']) ?></p>
                     <p class="form-field-hint" id="mcp-vintem-token-status" data-vintem-token-state="<?= $escape($tokenEditor['state']) ?>"><?= $escape($message) ?></p>
                 </div>
                 <?php if ($available) : ?>

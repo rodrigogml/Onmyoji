@@ -116,7 +116,7 @@ def input_schema(operation: Operation) -> dict:
         return _object({
             "conta_id": {"$ref": "#/$defs/Id"},
             "arquivos": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 2048},
-                         "minItems": 1, "maxItems": 20, "description": "Caminhos absolutos dos CSVs no Work autorizado."},
+                         "minItems": 1, "maxItems": 20, "description": "Caminhos absolutos dos arquivos CSV a importar."},
             "vencimentos": {"type": "array", "items": {"anyOf": [{"$ref": "#/$defs/Data"}, {"const": ""}]}, "maxItems": 20,
                             "description": "Datas opcionais por arquivo de fatura em lote, na ordem dos CSVs."},
         }, {"conta_id", "arquivos"})

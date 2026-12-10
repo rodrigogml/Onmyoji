@@ -10,12 +10,12 @@ from ..configuration import McpConfiguration
 from ..credentials import CredentialError, KeePassCredentialResolver
 from ..reconciliation import McpReconciliation
 from .client import VintemClient
-from .configuration import TOKEN_PATTERN, revision
+from .configuration import KEEPASS_PASSWORD_FIELD, TOKEN_PATTERN, revision
 from .errors import VintemError
 
 
 def _reference(profile: dict) -> tuple[str, str, str]:
-    return (profile["credential_profile"], profile["credential_entry_path"], profile["credential_field"])
+    return (profile["credential_profile"], profile["credential_entry_path"], KEEPASS_PASSWORD_FIELD)
 
 
 def _ticket(name: str, reference: tuple[str, str, str], profile_revision: str, vault_revision: str) -> str:
@@ -27,7 +27,7 @@ def token_editor(resolver: KeePassCredentialResolver, name: str, profile: dict, 
     """Expõe o estado do campo e uma confirmação de revisão, sem devolver o token."""
     reference = _reference(profile)
     editor = {"name": name, "profile_revision": profile_revision, "credential_profile": reference[0],
-              "entry_path": reference[1], "field": reference[2]}
+              "entry_path": reference[1]}
     try:
         exists, value, vault_revision = resolver.inspect_managed_field(*reference)
     except CredentialError as error:

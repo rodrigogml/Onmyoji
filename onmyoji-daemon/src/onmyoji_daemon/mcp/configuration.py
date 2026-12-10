@@ -204,9 +204,7 @@ class McpConfiguration:
         return self.root / "configs" / "mcp" / "vintem.toml"
 
     def vintem(self) -> dict[str, Any]:
-        document = self._load(self.vintem_path, vintem_config.empty_configuration())
-        vintem_config.validate_configuration(document)
-        return document
+        return vintem_config.normalize_configuration(self._load(self.vintem_path, vintem_config.empty_configuration()))
 
     def enabled_vintem_profiles(self) -> dict[str, Any]:
         profiles = self.vintem()["profiles"]

@@ -165,6 +165,12 @@ a {
     cursor: default;
 }
 
+[data-vintem-entry-prefix]:disabled {
+    background: color-mix(in srgb, var(--field), var(--muted) 13%);
+    border-color: var(--border);
+    cursor: not-allowed;
+}
+
 :where(input:is([type="checkbox"], [type="radio"], [type="range"])) {
     accent-color: var(--primary);
 }

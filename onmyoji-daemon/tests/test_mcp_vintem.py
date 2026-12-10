@@ -23,9 +23,9 @@ from onmyoji_daemon.mcp.vintem.tools import VintemToolRegistry
 from onmyoji_daemon.mcp.vintem.web import dispatch
 
 
-def profile(name, *, mode="read", enabled=False, roots=()):
+def profile(name, *, mode="read", enabled=False):
     return {"description": name.title(), "origin": f"https://{name}.example.test", "mode": mode, "credential_profile": "vault",
-            "credential_entry_path": f"Vintem/{name}", "credential_field": "password", "enabled": enabled, "readable_roots": list(roots)}
+            "credential_entry_path": f"Vintem/{name}", "enabled": enabled}
 
 
 def config_for(root, **profiles):
@@ -60,8 +60,9 @@ def test_profile_permissions_grade_query_and_preview_are_enforced(tmp_path):
     tools = VintemToolRegistry(config, client=client)
     definitions = {tool["name"]: tool["input_schema"] for tool in tools.definitions()}
     assert definitions["vintem.lancamentos.criar"]["properties"]["profile"]["enum"] == ["empresa"]
-    assert "vintem.extratos.importar" not in definitions
-    assert [p["name"] for p in tools.call("vintem.list_profiles", {})["profiles"]] == ["empresa", "familiar"]
+    assert definitions["vintem.extratos.importar"]["properties"]["profile"]["enum"] == ["empresa"]
+    profiles = tools.call("vintem.list_profiles", {})["profiles"]
+    assert [(p["name"], p["import_csv"]) for p in profiles] == [("empresa", True), ("familiar", False)]
     with pytest.raises(VintemError, match="Escolha um perfil"):
         tools.call("vintem.cadastros.listar_categorias", {})
     with pytest.raises(VintemError) as denied:
@@ -86,6 +87,17 @@ def test_profile_permissions_grade_query_and_preview_are_enforced(tmp_path):
     tools.call("vintem.lancamentos.excluir", {**arguments, "confirm": True, "preview_id": preview["preview_id"]})
     assert client.calls[-1] == ("https://empresa.example.test", "lancamentos", "DELETE",
                                 {"query": {}, "body": {"id": 42, "movimento_id": None}, "files": None, "writes": True})
+
+    upload = {"conta_id": 7, "arquivos": [str(tmp_path / "extrato.csv")]}
+    with pytest.raises(VintemError) as error:
+        tools.call("vintem.extratos.importar", {**upload, "profile": "familiar", "confirm": True})
+    assert error.value.code == "read_only_profile"
+    with pytest.raises(VintemError) as error:
+        tools.call("vintem.extratos.importar", {**upload, "profile": "empresa"})
+    assert error.value.code == "confirmation_required" and len(client.calls) == 2
+    tools.call("vintem.extratos.importar", {**upload, "profile": "empresa", "confirm": True})
+    assert client.calls[-1] == ("https://empresa.example.test", "extratos", "POST",
+                                {"query": {}, "body": None, "files": upload, "writes": True})
 
 
 def test_commitment_idempotency_key_survives_ambiguous_write(tmp_path, monkeypatch):
@@ -116,21 +128,17 @@ class JSONResponse(BytesIO):
         self.headers["Content-Type"] = "application/json"
 
 
-def test_client_sends_referenced_bearer_and_confined_multipart(tmp_path):
+def test_client_uploads_explicit_csv_without_a_configured_directory(tmp_path):
     root = tmp_path / "instance"
-    work = tmp_path / "work"
-    work.mkdir()
-    csv = work / "Fatura2026-12-15.csv"
-    csv.write_bytes(b"Data;Valor\n01/11/2026;42.00\n")
-    config_dir = root / "configs"
-    config_dir.mkdir(parents=True)
-    (config_dir / "onmyoji-system.toml").write_text(f'[codex]\nproject_directory = {json.dumps(str(work))}\n', encoding="utf-8")
+    csv = tmp_path / "Fatura2026-12-15.csv"
+    csv_data = b"Data;Valor\n01/11/2026;42.00\n"
+    csv.write_bytes(csv_data)
     token = "vintem_" + "a" * 32 + "_" + "b" * 64
     calls = []
 
     class Resolver:
-        def read_protected_field(self, vault, entry, field):
-            assert (vault, entry, field) == ("vault", "Vintem/empresa", "ApiToken")
+        def resolve(self, vault, entry, field, *, diagnose_missing_entry=True):
+            assert (vault, entry, field) == ("vault", "Vintem/empresa", "password")
             return token
 
     class Opener:
@@ -140,7 +148,7 @@ def test_client_sends_referenced_bearer_and_confined_multipart(tmp_path):
             return JSONResponse({"importacao": {"arquivos": [{"novo_arquivo": False}]}, "token": token, "observacao": f"Bearer {token}"})
 
     client = VintemClient(root, opener=Opener(), resolver=Resolver())
-    account = {**profile("empresa", mode="write", roots=[str(work)]), "credential_field": "ApiToken"}
+    account = profile("empresa", mode="write")
     status, data = client.request(account, "extratos", "POST", files={"conta_id": 7, "arquivos": [str(csv)], "vencimentos": ["2026-12-20"]}, writes=True)
     request = calls[0]
     assert status == 200 and data == {"importacao": {"arquivos": [{"novo_arquivo": False}]}, "observacao": "Bearer [redigido]"}
@@ -150,33 +158,78 @@ def test_client_sends_referenced_bearer_and_confined_multipart(tmp_path):
     assert b'name="arquivos[]"; filename="Fatura2026-12-15.csv"' in request.data
     assert b'name="quantidade_arquivos"\r\n\r\n1' in request.data
     assert b'name="vencimentos[]"\r\n\r\n2026-12-20' in request.data
-    outside = tmp_path / "fora.csv"
-    outside.write_bytes(b"privado")
-    with pytest.raises(VintemError) as denied:
-        client.request(account, "extratos", "POST", files={"conta_id": 7, "arquivos": [str(outside)]}, writes=True)
-    assert denied.value.code == "invalid_csv" and len(calls) == 1
+    assert csv_data in request.data
+
+    directory = tmp_path / "diretorio.csv"
+    directory.mkdir()
+    with pytest.raises(VintemError, match="arquivo CSV regular") as error:
+        client.request(account, "extratos", "POST", files={"conta_id": 7, "arquivos": [str(directory)]}, writes=True)
+    assert error.value.code == "invalid_csv" and len(calls) == 1
 
 
 @pytest.mark.parametrize("status,code", [(302, "unexpected_redirect"), (401, "invalid_token"), (409, "conflict"), (500, "outcome_unknown")])
 def test_client_maps_http_errors(status, code, tmp_path):
     token = "vintem_" + "a" * 32 + "_" + "b" * 64
 
-    class Resolver:
-        def resolve(self, *_args):
-            return token
-
     class Opener:
         def open(self, request, *, timeout):
             response = JSONResponse({"erro": "Falha", "ids_pendentes": [9], "token": token})
             raise HTTPError(request.full_url, status, "Error", response.headers, response)
 
-    client = VintemClient(tmp_path, opener=Opener(), resolver=Resolver())
+    client = VintemClient(tmp_path, opener=Opener())
     with pytest.raises(VintemError) as error:
-        client.request(profile("empresa"), "fechamentos", "POST", body={"data_fechamento": "2026-12-09"}, writes=True)
+        client.request(profile("empresa"), "fechamentos", "POST", body={"data_fechamento": "2026-12-09"},
+                       writes=True, candidate_token=token)
     assert error.value.code == code and error.value.status == status
+    assert f"HTTP {status}" in str(error.value)
     assert token not in json.dumps(error.value.as_dict())
     if status == 409:
         assert error.value.details == {"ids_pendentes": [9]}
+
+
+def test_connection_identifies_the_application_and_reports_cloudflare_block(tmp_path):
+    token = "vintem_" + "a" * 32 + "_" + "b" * 64
+
+    class Opener:
+        def open(self, request, *, timeout):
+            assert request.get_header("User-agent") == "Onmyoji-Vintem-MCP/1.0"
+            assert request.get_header("Authorization") == f"Bearer {token}"
+            response = JSONResponse({"cloudflare_error": True, "error_code": 1010, "title": "Access denied", "detail": token})
+            response.headers["CF-Ray"] = "a67d22a84af9a195-GRU"
+            raise HTTPError(request.full_url, 403, "Forbidden", response.headers, response)
+
+    client = VintemClient(tmp_path, opener=Opener())
+    with pytest.raises(VintemError, match="HTTP 403 · Cloudflare 1010 · CF-Ray a67d22a84af9a195-GRU") as caught:
+        client.test_connection(profile("empresa"), candidate_token=token)
+    assert caught.value.code == "client_blocked"
+    assert caught.value.details == {"cloudflare_code": 1010, "cf_ray": "a67d22a84af9a195-GRU"}
+    assert token not in json.dumps(caught.value.as_dict())
+
+
+def test_connection_reports_unexpected_content_type(tmp_path):
+    class Opener:
+        def open(self, request, *, timeout):
+            response = JSONResponse({})
+            response.headers.replace_header("Content-Type", "text/html; charset=utf-8")
+            return response
+
+    client = VintemClient(tmp_path, opener=Opener())
+    token = "vintem_" + "a" * 32 + "_" + "b" * 64
+    with pytest.raises(VintemError, match="HTTP 200.*text/html") as caught:
+        client.test_connection(profile("empresa"), candidate_token=token)
+    assert caught.value.code == "invalid_response"
+
+
+def test_legacy_profile_discards_obsolete_token_field_and_csv_directories(tmp_path):
+    config = config_for(tmp_path, empresa=profile("empresa", mode="write", enabled=True))
+    with config.vintem_path.open("a", encoding="utf-8") as legacy:
+        legacy.write('credential_field = "TokenAntigo"\nreadable_roots = ["/work/antigo"]\n')
+
+    document = config.vintem()
+    assert document["profiles"] == {"empresa": profile("empresa", mode="write", enabled=True)}
+    config.save_vintem(document, expected_revision=revision(document))
+    content = config.vintem_path.read_text(encoding="utf-8")
+    assert "credential_field" not in content and "readable_roots" not in content
 
 
 def test_setup_activation_checks_each_saved_account_and_preserves_failed_edit(tmp_path):

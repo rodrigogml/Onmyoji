@@ -60,8 +60,6 @@ class VintemToolRegistry:
                    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}]
         for name, operation in sorted(CATALOG.items()):
             allowed = [name for name, profile in sorted(profiles.items()) if not operation.writes or profile["mode"] == "write"]
-            if operation.route == "extratos" and operation.writes:
-                allowed = [name for name in allowed if profiles[name]["readable_roots"]]
             if allowed:
                 description = operation.description
                 if operation.preview:
@@ -84,7 +82,7 @@ class VintemToolRegistry:
             if arguments:
                 raise VintemError("invalid_arguments", "A listagem de perfis dispensa argumentos.")
             return {"profiles": [{"name": key, **{field: value[field] for field in ("description", "mode", "origin")},
-                                  "import_csv": value["mode"] == "write" and bool(value["readable_roots"])}
+                                  "import_csv": value["mode"] == "write"}
                                  for key, value in sorted(profiles.items())]}
         operation_name = name.removeprefix("vintem.")
         if not name.startswith("vintem.") or (operation := CATALOG.get(operation_name)) is None:
@@ -95,8 +93,6 @@ class VintemToolRegistry:
         profile = profiles[selected]
         if operation.writes and profile["mode"] != "write":
             raise VintemError("read_only_profile", "O perfil selecionado permite somente consultas.")
-        if operation.route == "extratos" and operation.writes and not profile["readable_roots"]:
-            raise VintemError("uploads_disabled", "Configure diretórios de importação no perfil Vintém.")
         fields = {key: value for key, value in arguments.items() if key != "profile"}
         confirmation = fields.pop("confirm", None) if operation.writes else None
         preview = fields.pop("preview", False) if operation.preview else False
