@@ -2,9 +2,7 @@
 
 declare(strict_types=1);
 
-$tunnelsUrl = $sectionUrl('tuneis');
-$cloudflareUrl = static fn (string $_tab): string => $tunnelsUrl;
-require __DIR__ . '/cloudflare-view-components.php';
+$tunnelsUrl = $cloudflareUrl('tuneis');
 
 $accounts = $management['accounts'] ?? [];
 $zonesByAlias = array_column($management['zones'] ?? [], null, 'alias');
@@ -15,11 +13,10 @@ $registeredTunnels = array_filter($catalogTunnels, static fn (array $record): bo
 $requiresTunnelActivationConfirmation = static fn (array $tunnel): bool => ($tunnel['active'] ?? $tunnel['enabled'] ?? false) !== true
     && empty($tunnel['delete_pending']) && (empty($tunnel['tunnel_id']) || !empty($tunnel['configuration_pending']));
 $instanceName = $instance['name'] ?? 'Shikigami';
-$cloudflareError = $cloudflareState['error'] ?? '';
 $catalogIssue = trim(($management['error'] ?? '') ?: $cloudflareError);
 $tunnelIncludeBlocker = match (true) {
     $catalogRevision === '' || !empty($management['error']) => ($catalogIssue ?: 'O catálogo Cloudflare está indisponível.')
-        . ' Confira a configuração do Cloudflare e reabra a página Túneis.',
+        . ' Confira a configuração do Cloudflare e reabra a aba Túneis.',
     $accounts === [] => 'Cadastre uma conta Cloudflare em Configurações > Cloudflare > Contas e Zonas antes de incluir túneis.',
     $zonesByAlias === [] => 'Cadastre um domínio em Configurações > Cloudflare > Contas e Zonas antes de incluir túneis.',
     default => '',
@@ -79,15 +76,6 @@ $connectorAction = static function (string $action, string $alias, string $label
     </form>
 <?php }; ?>
 
-<div id="cloudflare-notice" data-portal-fragment="cloudflare-notice" hidden>
-    <?php renderPortalMessage('error', $cloudflareError, 'cloudflare-configuration'); ?>
-    <?php if (!empty($management['error']) || $catalogRevision === '') : ?>
-        <?php renderPortalMessage('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog'); ?>
-    <?php elseif (!$daemonRunning) : ?>
-        <?php renderPortalMessage('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon'); ?>
-    <?php endif; ?>
-</div>
-
 <?php $registeredTunnelAction = static function (string $action, string $alias, bool $confirm = true) use (
     $catalogRevision, $cloudflareForm, $escape
 ): void { ?>
@@ -96,10 +84,10 @@ $connectorAction = static function (string $action, string $alias, string $label
     <?php if ($confirm) : ?><input type="hidden" name="confirm" value="1"><?php endif; ?>
 <?php }; ?>
 
-<?php $renderContentPanel('cloudflare-tunnels', 'server', 'Túneis e conectores', static function () use (
+<?php $renderContentPanel('cloudflare-tunnels', 'tunnel', 'Túneis', static function () use (
     $cloudflareOperations, $catalogTunnels, $tunnels, $renderCatalogTable, $escape, $icon, $instanceName,
     $tunnelIncludeBlocker, $tunnelIncludeWarning, $catalogRevision, $tunnelsUrl, $registeredTunnelAction,
-    $requiresTunnelActivationConfirmation
+    $requiresTunnelActivationConfirmation, $isCurrentTab
 ): void { ?>
     <?php $cloudflareOperations('tuneis', [
         'start_connector' => 'Iniciando o conector…', 'stop_connector' => 'Parando o conector…',
@@ -109,10 +97,12 @@ $connectorAction = static function (string $action, string $alias, string $label
     ]); ?>
     <?php foreach ($tunnels as $tunnel) : ?>
         <?php if (!empty($tunnel['restart_pending'])) : ?>
-            <?php renderPortalMessage('warning', 'Reinicie o conector ' . $tunnel['name'] . ' para usar a seleção atual de cloudflared.', 'cloudflare-restart-' . $tunnel['alias']); ?>
+            <?php renderPortalMessage('warning', 'Reinicie o conector ' . $tunnel['name'] . ' para usar a seleção atual de cloudflared.',
+                'cloudflare-restart-' . $tunnel['alias'], fallback: $isCurrentTab); ?>
         <?php endif; ?>
         <?php if (!empty($tunnel['last_error'])) : ?>
-            <?php renderPortalMessage('error', $tunnel['name'] . ' · ' . $tunnel['last_error'], 'cloudflare-tunnel-error-' . $tunnel['alias']); ?>
+            <?php renderPortalMessage('error', $tunnel['name'] . ' · ' . $tunnel['last_error'],
+                'cloudflare-tunnel-error-' . $tunnel['alias'], fallback: $isCurrentTab); ?>
         <?php endif; ?>
     <?php endforeach; ?>
     <?php

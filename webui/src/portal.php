@@ -11,21 +11,8 @@ function portalJson(array $payload, int $status = 200): never
 }
 
 /** Seleciona os blocos que refletem o resultado da ação, incluindo suas dependências. */
-function portalPublicationFragments(string $section, string $action): array
+function portalPublicationFragments(string $action): array
 {
-    if ($section === 'tuneis') {
-        $catalogFragments = ['cloudflare-tunnels', 'cloudflare-tunnel-editors'];
-        return ['cloudflare-notice', ...match ($action) {
-            'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
-            'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', ...$catalogFragments],
-            'list_tunnels' => ['cloudflare-remote-tunnels'],
-            'inspect_remote_tunnel' => ['cloudflare-remote-tunnel-details'],
-            'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections' => ['cloudflare-remote-delete-confirmation'],
-            'delete_remote_tunnel' => ['cloudflare-remote-tunnels', 'cloudflare-remote-delete-confirmation'],
-            default => $catalogFragments,
-        }];
-    }
-
     if (in_array($action, ['validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
         return [];
     }
@@ -35,13 +22,15 @@ function portalPublicationFragments(string $section, string $action): array
         'inspect_binary', 'use_binary', 'install_binary', 'update_binary', 'uninstall_binary', 'rollback_binary' => [
             'cloudflare-executable-current', 'cloudflare-executable-selection', 'cloudflare-executable-install',
         ],
-        'save_account', 'delete_account', 'save_zone', 'delete_zone' => ['cloudflare-contas', 'cloudflare-tuneis'],
+        'save_account', 'delete_account', 'save_zone', 'delete_zone' => ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-consultas'],
         'diagnose_access' => ['cloudflare-contas'],
+        'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
+        'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', 'cloudflare-tunnels', 'cloudflare-tunnel-editors'],
         'list_tunnels' => ['cloudflare-remote-tunnels'],
         'inspect_remote_tunnel' => ['cloudflare-remote-tunnel-details'],
         'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections' => ['cloudflare-remote-delete-confirmation'],
         'delete_remote_tunnel' => ['cloudflare-remote-tunnels', 'cloudflare-remote-delete-confirmation'],
         'list_dns_records' => ['cloudflare-remote-dns'],
-        default => ['cloudflare-tuneis'],
+        default => ['cloudflare-tunnels', 'cloudflare-tunnel-editors'],
     }];
 }

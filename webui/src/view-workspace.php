@@ -31,7 +31,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>
-<?php if (in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'tuneis', 'mcp-email', 'mcp-vintem', 'git', 'daemon', 'agendamentos'], true)) : ?>
+<?php if (in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-vintem', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -112,9 +112,6 @@ if ($message !== null && $message['kind'] !== 'pending') {
                 <?php require __DIR__ . ($schedulerTab ? '/scheduler-service-view.php' : '/schedules-view.php'); ?>
             </section>
         </div>
-    <?php elseif ($section === 'tuneis') : ?>
-        <?php require __DIR__ . '/tuneis-view.php'; ?>
-        <?php require __DIR__ . '/cloudflare-routes.php'; ?>
     <?php elseif ($section === 'keepass') : ?>
         <?php if ($keepassSettingsMode === 'real') : ?>
             <?php require __DIR__ . '/keepass-view.php'; ?>

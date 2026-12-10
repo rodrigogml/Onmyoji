@@ -43,26 +43,25 @@ function cloudflareCall(string $root, array $instance, string $action, array $in
 }
 
 /** Encaminha somente os campos de uma ação autorizada para sua superfície. */
-function submitCloudflare(string $root, string $section, string $action, array $form, ?array &$results): array
+function submitCloudflare(string $root, string $tab, string $action, array $form, ?array &$results): array
 {
     $binary = ['inspect_binary', 'use_binary', 'install_binary', 'update_binary', 'uninstall_binary', 'rollback_binary', 'diagnose_executable'];
-    $catalog = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
-        'save_zone', 'test_zone_credentials', 'delete_zone', 'diagnose_access',
-        'list_tunnels', 'list_dns_records', 'inspect_remote_tunnel', 'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections',
-        'delete_remote_tunnel'];
+    $accounts = ['validate_account_keepass', 'save_account', 'test_account_credentials', 'test_saved_account', 'delete_account',
+        'save_zone', 'test_zone_credentials', 'delete_zone', 'diagnose_access'];
     $remoteDeleteActions = ['prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections', 'delete_remote_tunnel'];
     $remoteTunnelActions = ['inspect_remote_tunnel', ...$remoteDeleteActions];
+    $queries = ['list_tunnels', 'list_dns_records', ...$remoteTunnelActions];
     $tunnels = ['save_tunnel', 'register_tunnel', 'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel',
         'test_registered_tunnel', 'repair_registered_tunnel', 'start_connector', 'stop_connector', 'restart_connector'];
-    $allowed = match ($section) {
-        'cloudflare' => [...$binary, ...array_diff($catalog, $remoteDeleteActions)],
-        'tuneis' => [...$tunnels, 'list_tunnels', ...$remoteTunnelActions],
-        'mini-apps' => [],
+    $allowed = match ($tab) {
+        'executavel' => $binary,
+        'contas' => $accounts,
+        'tuneis' => $tunnels,
+        'consultas' => $queries,
         default => [],
     };
-    $managementActions = [...$catalog, ...$tunnels];
-    if (($action === 'operation_status' && !in_array($section, ['cloudflare', 'tuneis'], true))
-        || ($action !== 'operation_status' && !in_array($action, $allowed, true))) {
+    $managementActions = [...$accounts, ...$tunnels, ...$queries];
+    if ($allowed === [] || ($action !== 'operation_status' && !in_array($action, $allowed, true))) {
         throw new RuntimeException('Operação indisponível nesta seção.');
     }
     $credentialReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];

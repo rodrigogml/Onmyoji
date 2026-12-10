@@ -50,7 +50,7 @@ contratos e ferramentas MCP.
 O catálogo sempre oferece `/apps/<slug>` nos hosts autenticados da Web UI.
 Um host dedicado entrega a Mini App na raiz usando a mesma escuta HTTPS da
 Web UI. Configure o endereço direto em **Hosts da aplicação** ou selecione a
-Mini App publicada como destino em **Ferramentas → Túneis**. A autenticação
+Mini App publicada como destino em **Configurações → Cloudflare → Túneis**. A autenticação
 do host dedicado pertence à Mini App. [Publicação externa](publicacao-externa.md)
 
 O Gateway HTTP desativa a publicação compartilhada sob `/a/`. Revisões de

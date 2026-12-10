@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 $cloudflareResults ??= [];
 $cloudflareRevision = $cloudflareState['revision'] ?? '';
-$cloudflareError = $cloudflareState['error'] ?? $cloudflareState['configuration_issue']['message'] ?? '';
+$cloudflareError = $cloudflareState['error'] ?? '';
 $management = $cloudflareState['management'] ?? [];
 $catalogRevision = isset($management['revision']) ? (string) $management['revision'] : '';
 $daemonRunning = ($cloudflareState['daemon_running'] ?? false) === true;

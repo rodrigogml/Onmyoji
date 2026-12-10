@@ -1,9 +1,9 @@
 # Publicação externa
 
-**Ferramentas → Túneis** administra o cadastro, os conectores e as rotas Cloudflare.
+**Configurações → Cloudflare → Túneis** administra o cadastro, os conectores e as rotas Cloudflare.
 Os destinos **Interface web** e **Mini App** usam a escuta HTTPS anunciada pela
 Web UI. Um túnel de redirecionamento usa a origem registrada em seu cadastro.
-O inventário em Configurações → Cloudflare permite consultar a conta e abre o
+A aba **Consultas** reúne o inventário da conta e as consultas de DNS. O inventário abre o
 cadastro correspondente em Túneis.
 
 **Configurações → Hosts da aplicação** apresenta os painéis **Hosts da Web UI**
@@ -147,7 +147,7 @@ ingress ou o processo do conector.
 
 ### Diagnóstico dos túneis externos
 
-Em **Ferramentas → Túneis**, use **Detalhes** em um túnel do inventário sem vínculo
+Em **Configurações → Cloudflare → Consultas**, use **Detalhes** em um túnel do inventário sem vínculo
 no Onmyōji. A consulta e a verificação de exclusão mostram
 o ID e o estado do túnel, as réplicas com conexões registradas, seus IPs de
 saída, versões, plataformas, horários e locais da borda. Um IP de saída pode

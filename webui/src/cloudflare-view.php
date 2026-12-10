@@ -5,7 +5,15 @@ declare(strict_types=1);
 $cloudflareTabs = [
     'executavel' => ['label' => 'Executável', 'icon' => 'terminal', 'view' => 'cloudflare-executable.php'],
     'contas' => ['label' => 'Contas e Zonas', 'icon' => 'vault', 'view' => 'cloudflare-accounts.php'],
-    'tuneis' => ['label' => 'Túneis e rotas', 'icon' => 'globe', 'view' => 'cloudflare-routes.php'],
+    'tuneis' => ['label' => 'Túneis', 'icon' => 'tunnel', 'view' => 'tuneis-view.php'],
+    'consultas' => ['label' => 'Consultas', 'icon' => 'search', 'view' => 'cloudflare-routes.php'],
+];
+$cloudflareTabFragments = [
+    'executavel' => ['cloudflare-executable-current', 'cloudflare-executable-selection',
+                     'cloudflare-executable-install', 'cloudflare-executable-diagnostic'],
+    'tuneis' => ['cloudflare-tunnels', 'cloudflare-tunnel-editors', 'cloudflare-registered-tunnel-diagnostic'],
+    'consultas' => ['cloudflare-remote-tunnels', 'cloudflare-remote-dns', 'cloudflare-remote-delete-confirmation',
+                    'cloudflare-remote-tunnel-details'],
 ];
 $cloudflareTab ??= 'executavel';
 $cloudflareFragments = isset($portalResponse) && !($portalResponse['navigation'] ?? false)
@@ -42,16 +50,18 @@ $cloudflareDetails = static function (array $rows) use ($escape): void { ?>
         <?php renderPortalMessage('error', $cloudflareError, 'cloudflare-configuration'); ?>
     </div>
     <?php foreach ($cloudflareTabs as $tab => $definition) : ?>
-        <?php if ($cloudflareFragments !== null && !in_array('cloudflare-' . $tab, $cloudflareFragments, true)
-                  && ($tab !== 'executavel' || !array_filter($cloudflareFragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-executable-')))
-                  && ($tab !== 'tuneis' || !array_intersect($cloudflareFragments, ['cloudflare-remote-tunnels', 'cloudflare-remote-dns',
-                      'cloudflare-remote-delete-confirmation', 'cloudflare-remote-tunnel-details']))) { continue; } ?>
+        <?php if ($cloudflareFragments !== null && !array_intersect(
+            ['cloudflare-' . $tab, ...($cloudflareTabFragments[$tab] ?? [])], $cloudflareFragments
+        )) { continue; } ?>
         <?php $isCurrentTab = $cloudflareTab === $tab; ?>
         <div id="cloudflare-panel-<?= $escape($tab) ?>" role="tabpanel" aria-labelledby="cloudflare-tab-<?= $escape($tab) ?>"
              data-portal-panel="<?= $escape($tab) ?>" tabindex="0"<?= $isCurrentTab ? '' : ' hidden' ?>>
             <div class="workspace-panels" id="cloudflare-<?= $escape($tab) ?>" data-portal-fragment="cloudflare-<?= $escape($tab) ?>">
                 <?php
-                if ($tab === 'contas' || $tab === 'tuneis') {
+                if ($tab === 'executavel' && $cloudflareError === '') {
+                    renderPortalMessage('error', $cloudflareState['configuration_issue']['message'] ?? '', 'cloudflare-executable-configuration', fallback: $isCurrentTab);
+                }
+                if ($tab !== 'executavel') {
                     if (!empty($management['error']) || $catalogRevision === '') {
                         renderPortalMessage('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog', fallback: $isCurrentTab);
                     } elseif ($tab === 'contas' && $vaultProfiles === []) {

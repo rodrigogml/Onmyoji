@@ -8,7 +8,7 @@ if ($publicHostsError !== null) {
 }
 
 $hostsUrl = $sectionUrl('hosts');
-$tunnelsUrl = $sectionUrl('tuneis');
+$tunnelsUrl = $sectionUrl('cloudflare') . '&tab=tuneis';
 $hosts = $publicHostsState['hosts'] ?? [];
 $publishedHostApps ??= [];
 $revision = (string) ($publicHostsState['revision'] ?? '');

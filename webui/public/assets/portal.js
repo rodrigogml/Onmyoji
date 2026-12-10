@@ -158,13 +158,14 @@ import { initializeDaemon } from './daemon-controls.js';
 
     const tunnelHealthSelector = '[data-cloudflare-tunnel-live-status]';
     async function refreshTunnelHealth() {
-        const page = document.querySelector('#portal-view[data-portal-view="tuneis"]');
-        const records = page?.querySelector('#cloudflare-tunnels');
-        if (document.hidden || !page || page.hidden || page.querySelector('dialog[open]')
+        const page = document.querySelector('#portal-view[data-portal-view="cloudflare"]');
+        const panel = page?.querySelector('#cloudflare-panel-tuneis:not([hidden])');
+        const records = panel?.querySelector('#cloudflare-tunnels');
+        if (document.hidden || !panel || page.hidden || panel.querySelector('dialog[open]')
             || !records?.querySelector(tunnelHealthSelector)) return;
         try {
-            const reply = await fetchPortal('?section=tuneis', { signal: AbortSignal.timeout(8000) });
-            if (!reply.ok || !reply.markup || !records.isConnected || page.hidden || page.querySelector('dialog[open]')) return;
+            const reply = await fetchPortal('?section=cloudflare&tab=tuneis&tunnel-health=1', { signal: AbortSignal.timeout(8000) });
+            if (!reply.ok || !reply.markup || !records.isConnected || page.hidden || panel.hidden || panel.querySelector('dialog[open]')) return;
             const next = new DOMParser().parseFromString(reply.markup, 'text/html');
             for (const current of records.querySelectorAll(tunnelHealthSelector)) {
                 const row = current.closest('tr[id]');
@@ -602,7 +603,9 @@ import { initializeDaemon } from './daemon-controls.js';
             }
             for (const panel of group.querySelectorAll('[data-portal-panel]')) {
                 const hidden = panel.dataset.portalPanel !== selected.dataset.portalTab;
-                if (hidden) panel.querySelector(`${cloudflareCatalogDialogSelector}[open]`)?.close();
+                if (hidden) {
+                    for (const dialog of panel.querySelectorAll('dialog[open]')) dialog.close();
+                }
                 panel.hidden = hidden;
             }
         }

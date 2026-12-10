@@ -11,8 +11,6 @@ import ssl
 import time
 from uuid import uuid4
 
-from cryptography import x509
-
 from .config_publication import write_instance_text
 from .state_layout import state_path
 from .web_panel_hosts import DNS_LABEL, read_panel_hosts
@@ -123,6 +121,8 @@ def _active_panel(root: Path) -> dict[str, str | int | None]:
 
 def _origin_certificate_name(certificate: Path, preferred: str, host: str) -> str:
     try:
+        from cryptography import x509
+
         leaf = x509.load_pem_x509_certificate(certificate.read_bytes())
         try:
             alternatives = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -131,7 +131,7 @@ def _origin_certificate_name(certificate: Path, preferred: str, host: str) -> st
         except x509.ExtensionNotFound:
             names = {item.value.lower() for item in leaf.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)}
             addresses = set()
-    except (OSError, ValueError) as error:
+    except (ImportError, OSError, ValueError) as error:
         raise PanelOriginError("panel_origin_certificate", "O certificado da origem HTTPS está indisponível.") from error
     candidates = (preferred, "localhost", host) if host in LOOPBACK else (preferred, host)
     for candidate in candidates:

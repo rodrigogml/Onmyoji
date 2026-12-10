@@ -4,7 +4,7 @@ O módulo `mini_apps` administra publicações do Gateway Mini Apps e sua infrae
 
 ## Configuração
 
-Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Vincule um host direto à publicação em **Hosts da aplicação** ou escolha a Mini App como destino em **Ferramentas → Túneis**. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
+Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Vincule um host direto à publicação em **Hosts da aplicação** ou escolha a Mini App como destino em **Configurações → Cloudflare → Túneis**. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
 
 O módulo não tem perfis MCP independentes. Suas ferramentas administrativas são publicadas pelo servidor MCP; executar as operações depende da disponibilidade do daemon e da configuração do serviço. `mini_apps.status` e `mini_apps.diagnose` ajudam a verificar essa preparação.
 
@@ -20,7 +20,7 @@ O módulo não tem perfis MCP independentes. Suas ferramentas administrativas s�
 Todos os nomes usam o prefixo `mini_apps.`. Operações que alteram estado exigem `confirm=true`.
 
 > [!IMPORTANT]
-> A administração de túneis da instância fica em **Ferramentas → Túneis**.
+> A administração de túneis da instância fica em **Configurações → Cloudflare → Túneis**.
 
 Uma publicação informa `root_path`, `entrypoint` e as políticas de autenticação e duração. A raiz deve ser um diretório dentro do workspace; o entrypoint deve ser um arquivo Python dessa raiz que exporte `create_app`. O gateway valida novamente essas referências ao publicar e atender a aplicação.
 

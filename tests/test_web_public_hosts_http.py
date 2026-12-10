@@ -82,8 +82,8 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
     assert re.search(rf'{re.escape(host_icon)}\s*<h1>Hosts da aplicação</h1>', page)
     assert "Hosts da Web UI" in page and "Hosts das Mini Apps" in page
     assert "Vincular host ao Mini App" in page
-    assert 'href="?section=tuneis#cloudflare-tunnel-record-akuma"' in page
-    assert 'href="?section=tuneis#cloudflare-tunnel-record-app-notas"' in page
+    assert 'href="?section=cloudflare&amp;tab=tuneis#cloudflare-tunnel-record-akuma"' in page
+    assert 'href="?section=cloudflare&amp;tab=tuneis#cloudflare-tunnel-record-app-notas"' in page
     assert "https://via.example.com" in page and "https://notas.example.com" in page
     assert "externo.example.com" not in page
     assert 'id="hosts-open-tunnel"' not in page

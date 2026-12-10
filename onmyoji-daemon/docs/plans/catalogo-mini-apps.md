@@ -1,6 +1,6 @@
 # Catálogo e publicação de Mini Apps
 
-O agente publica minisites, painéis e ferramentas a partir de diretórios do workspace. A Web UI tem **Mini Apps** no menu principal, com o catálogo da instância para a conta autenticada. Os endereços dedicados são configurados em **Hosts da aplicação** e **Ferramentas → Túneis**.
+O agente publica minisites, painéis e ferramentas a partir de diretórios do workspace. A Web UI tem **Mini Apps** no menu principal, com o catálogo da instância para a conta autenticada. Os endereços dedicados são configurados em **Hosts da aplicação** e **Configurações → Cloudflare → Túneis**.
 
 ## Endereços e acesso
 

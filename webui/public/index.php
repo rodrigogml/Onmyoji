@@ -98,7 +98,6 @@ $sections = [
     'projetos' => ['label' => 'Projetos', 'group' => 'Instância', 'icon' => 'projects'],
     'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
-    'tuneis' => ['label' => 'Túneis', 'group' => 'Ferramentas', 'icon' => 'tunnel'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'daemon'],
     'telegram' => ['label' => 'Gateway Telegram', 'group' => 'Serviços', 'icon' => 'telegram'],
     'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe', 'hidden' => true],
@@ -116,6 +115,10 @@ $sections = [
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'conversas';
+if ($section === 'tuneis' && $method !== 'POST') {
+    header('Location: ?section=cloudflare&tab=tuneis', true, 302);
+    exit;
+}
 if ($section === 'publicacao' && $method !== 'POST') {
     header('Location: ?section=mini-apps', true, 302);
     exit;
@@ -126,15 +129,14 @@ if (!is_string($section) || !isset($sections[$section])) {
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
 $chatStartsInList = $section === 'conversas' && (!isset($_GET['section']) || isset($_GET['project']));
-$isPublicationSettings = in_array($section, ['cloudflare', 'tuneis'], true);
-$publicationNamespace = $section === 'tuneis' ? 'cloudflare' : $section;
+$isPublicationSettings = $section === 'cloudflare';
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
 $keepassScope = keepassScreenScope($section);
 if ($method === 'GET') {
     keepassScreenLeave($root, $keepassScope, $_SERVER['HTTP_X_ONMYOJI_KEEPASS_LEAVING'] ?? null);
 }
 $cloudflareTab = $_GET['tab'] ?? 'executavel';
-if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis'], true)) {
+if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis', 'consultas'], true)) {
     $cloudflareTab = 'executavel';
 }
 $keepassProfile = $_GET['profile'] ?? '';
@@ -155,12 +157,15 @@ if ($keepassProfile !== '') {
 }
 $portalResponse = null;
 $keepassVaultInitial = null;
-$publicationSession = 'publication_results_' . $publicationNamespace;
+$publicationSession = 'publication_results_cloudflare';
 $backgroundUpdate = $method === 'GET' && $section === 'git' && ($_GET['check-update'] ?? null) === '1';
 if ($isPortalRequest && $method === 'GET') {
-    $portalResponse = $backgroundUpdate
-        ? ['ok' => true, 'fragments' => ['portal-update', 'portal-settings-panel']]
-        : ['ok' => true, 'navigation' => true, 'fragments' => ['portal-view']];
+    $portalResponse = match (true) {
+        $backgroundUpdate => ['ok' => true, 'fragments' => ['portal-update', 'portal-settings-panel']],
+        $isPublicationSettings && $cloudflareTab === 'tuneis' && ($_GET['tunnel-health'] ?? null) === '1'
+            => ['ok' => true, 'fragments' => ['cloudflare-tunnels']],
+        default => ['ok' => true, 'navigation' => true, 'fragments' => ['portal-view']],
+    };
 }
 
 $csrf = $_SESSION['csrf'];
@@ -331,9 +336,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
             $operation = substr($action, strlen('hosts:'));
             $success = submitPublicHosts($root, readInstance($root), $operation, $_POST);
-        } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
-            $operation = substr($action, strlen($publicationNamespace) + 1);
-            $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
+        } elseif ($isPublicationSettings && str_starts_with($action, 'cloudflare:')) {
+            $operation = substr($action, strlen('cloudflare:'));
+            $outcome = submitCloudflare($root, $cloudflareTab, $operation, $_POST, $_SESSION[$publicationSession]);
             $success = $outcome['text'];
         } else {
             throw new RuntimeException('Operação inválida.', 400);
@@ -396,7 +401,8 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         $portalResponse = [
             'ok' => $submittedMessage['kind'] !== 'error',
             'message' => $submittedMessage,
-            'fragments' => isset($outcome) || $revisionConflict ? portalPublicationFragments($section, $outcome['action'] ?? $operation) : [],
+            'fragments' => $isPublicationSettings && (isset($outcome) || $revisionConflict)
+                ? portalPublicationFragments($outcome['action'] ?? $operation) : [],
             'conflict' => $revisionConflict || $accountConfirmation !== null,
         ];
         if ($accountConfirmation !== null) {
@@ -409,7 +415,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $portalResponse['accountKeepass'] = $outcome['accountKeepass'];
         }
         if ($revisionConflict && in_array($operation, ['validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
-            $portalResponse['fragments'] = ['cloudflare-contas', 'cloudflare-tuneis'];
+            $portalResponse['fragments'] = ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-consultas'];
         }
         if ($settingsAction) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
@@ -633,12 +639,13 @@ switch ($section) {
     case 'mini-apps':
         break;
     case 'cloudflare':
-    case 'tuneis':
         $cloudflareState = [];
-        $publishedTunnelApps = $section === 'tuneis' ? webPublishedMiniApps($root) : [];
+        $renderFragments = $portalResponse['fragments'] ?? ['portal-view'];
+        $publishedTunnelApps = array_intersect(['portal-view', 'cloudflare-tuneis', 'cloudflare-tunnel-editors'], $renderFragments)
+            ? webPublishedMiniApps($root) : [];
         try {
             if ($portalResponse === null || $portalResponse['fragments'] !== []) {
-                $inspectVersions = $section === 'cloudflare' && (
+                $inspectVersions = (
                     $portalResponse === null || ($portalResponse['navigation'] ?? false)
                     || array_intersect(['cloudflare-executable-current', 'cloudflare-executable-selection'], $portalResponse['fragments']) !== []
                 );

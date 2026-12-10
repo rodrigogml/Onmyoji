@@ -347,7 +347,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
         port = listener.getsockname()[1]
     address = f"127.0.0.1:{port}"
     url = f"http://{address}/?section=cloudflare"
-    tunnel_url = f"http://{address}/?section=tuneis"
+    tunnel_url = url + "&tab=tuneis"
     environment = {key: value for key, value in os.environ.items() if key != "ONMYOJI_WEBUI_PROXY_TOKEN"}
     browser, _ = new_browser()
     with subprocess.Popen([php, "-S", address, "-t", "webui/public"], cwd=tmp_path, env=environment,
@@ -369,9 +369,9 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 updated_page = response.read().decode("utf-8")
             assert f'"assets/cloudflare.js?v={sha256(updated_script).hexdigest()[:16]}"' in updated_page
 
-            assert page.index('href="?section=tuneis"') < page.index('href="?section=cloudflare"')
+            assert 'href="?section=tuneis"' not in page
             assert page.index('href="?section=keepass"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
-            assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
+            assert re.findall(r'data-portal-tab="([^"]+)"', page) == ["executavel", "contas", "tuneis", "consultas"]
             layout = CloudflareLayout(page)
             assert layout.page_header and layout.compact_details
             executable_fragments = {
@@ -379,13 +379,18 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 for part in ("current", "selection", "install")
             }
             assert layout.panel_fragments == executable_fragments | {
+                "cloudflare-tunnels": "cloudflare-tunnels",
                 "cloudflare-remote-tunnels": "cloudflare-remote-tunnels",
                 "cloudflare-remote-dns": "cloudflare-remote-dns",
             }
             assert {"cloudflare-accounts-title", "cloudflare-zones-title"}.issubset(layout.panel_titles)
             assert layout.panel_titles.isdisjoint({"cloudflare-hostnames-title", "cloudflare-origins-title", "cloudflare-routes-title"})
-            assert "cloudflare-tunnels-title" not in layout.panel_titles
-            assert 'value="cloudflare:register_tunnel"' not in page
+            tunnel_panel, queries_panel = page.split('id="cloudflare-panel-tuneis"', 1)[1].split('id="cloudflare-panel-consultas"', 1)
+            assert 'id="cloudflare-tunnels-title" tabindex="-1">Túneis</h2>' in tunnel_panel
+            assert 'id="cloudflare-remote-tunnels"' not in tunnel_panel
+            assert 'id="cloudflare-remote-tunnels"' in queries_panel and 'id="cloudflare-remote-dns"' in queries_panel
+            assert 'id="cloudflare-tunnels-title"' not in queries_panel
+            assert 'value="cloudflare:register_tunnel"' in tunnel_panel
             assert 'data-portal-open-dialog="cloudflare-executable-dialog"' in page
             assert escape(str(tmp_path / "state/daemon/services/cloudflare-tunnel/bin")) in page
             assert 'Importar publicação atual' not in page and 'value="cloudflare:import_gateway"' not in page
@@ -397,17 +402,16 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {"inspect_versions": True}}
             with browser.open(tunnel_url, timeout=5) as response:
                 tunnel_page = response.read().decode("utf-8")
+            assert 'data-portal-tab="tuneis"' in tunnel_page and 'id="cloudflare-panel-tuneis"' in tunnel_page
+            assert 'action="?section=cloudflare&amp;tab=tuneis"' in tunnel_page and 'value="cloudflare:register_tunnel"' in tunnel_page
+            with browser.open(f"http://{address}/?section=tuneis", timeout=5) as response:
+                assert response.geturl() == tunnel_url
+            health_request = urllib.request.Request(tunnel_url + "&tunnel-health=1", headers={"Accept": "application/json"})
+            with browser.open(health_request, timeout=5) as response:
+                health = json.load(response)
+            assert health["fragments"] == ["cloudflare-tunnels"] and "navigation" not in health
+            assert 'id="cloudflare-remote-tunnels"' not in health["markup"]
             assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {}}
-            tunnel_layout = CloudflareLayout(tunnel_page)
-            assert tunnel_layout.page_header and tunnel_layout.panel_titles == {
-                "cloudflare-tunnels-title", "cloudflare-remote-tunnels-title",
-            }
-            assert tunnel_layout.panel_fragments == {
-                "cloudflare-tunnels": "cloudflare-tunnels",
-                "cloudflare-remote-tunnels": "cloudflare-remote-tunnels",
-            }
-            assert 'href="?section=tuneis" aria-current="page"' in tunnel_page
-            assert 'action="?section=tuneis"' in tunnel_page and 'value="cloudflare:register_tunnel"' in tunnel_page
             assert 'name="revalidation_interval_minutes"' in tunnel_page
 
             fields = {"action": "cloudflare:save_account", "revision": "3", "confirm": "1",
@@ -432,7 +436,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                     return json.load(response)
 
             account_url = url + "&tab=contas"
-            routes_url = url + "&tab=tuneis"
+            routes_url = url + "&tab=consultas"
             for target, action in (
                 (account_url, "save_hostname"),
                 (routes_url, "save_origin"),
@@ -513,15 +517,15 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "tunnel_id": REMOTE_TUNNEL_ID, "cleanup_ticket": REMOTE_DELETE_TICKET,
             }
             previous_request = request_path.read_bytes()
-            assert not post_json(tunnel_url, deletion_from_inventory, expected_status=422)["ok"]
-            assert not post_json(tunnel_url, deletion_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
-            assert not post_json(tunnel_url, cleanup_from_inventory, expected_status=422)["ok"]
-            assert not post_json(tunnel_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(routes_url, deletion_from_inventory, expected_status=422)["ok"]
+            assert not post_json(routes_url, deletion_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(routes_url, cleanup_from_inventory, expected_status=422)["ok"]
+            assert not post_json(routes_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
             verification_request = {"action": "cloudflare:prepare_remote_tunnel_delete", "revision": "4",
                                     "account": "principal", "tunnel_id": REMOTE_TUNNEL_ID}
-            assert not post_json(tunnel_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
+            assert not post_json(routes_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
             assert request_path.read_bytes() == previous_request
-            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' not in remote["markup"]
+            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
             assert f'id="cloudflare-inspect-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
             assert f'id="cloudflare-inspect-remote-tunnel-{"8" * 32}"' not in remote["markup"]
             details_request = verification_request | {"action": "cloudflare:inspect_remote_tunnel"}
@@ -536,31 +540,31 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             for evidence in ("linux_amd64", "portal.exemplo.test", "Rotas privadas", "Atualizar detalhes"):
                 assert evidence in details_dialog, details_dialog
             assert 'name="delete_ticket"' not in details_dialog and 'name="cleanup_ticket"' not in details_dialog
-            checking = post_json(tunnel_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
+            checking = post_json(routes_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
             assert checking["ok"] and checking["message"]["kind"] == "pending"
             assert checking["fragments"] == ["cloudflare-notice", "cloudflare-remote-delete-confirmation"]
             blocked_tunnel = request_path.with_name("blocked-tunnel")
             blocked_tunnel.touch()
-            details = post_json(tunnel_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+            details = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                               "operation_id": "6" * 32})["markup"]
             for evidence in ("ID do túnel", "22222222-2222-4222-8222-222222222222", "203.0.113.10", "linux_amd64",
                              "https://localhost:39390", "portal.exemplo.test", "Raiz HTTPS HTTP 404", "Nenhuma rota privada"):
                 assert evidence in details
             assert 'name="delete_ticket"' not in details and 'name="cleanup_ticket"' in details
             blocked_tunnel.unlink()
-            assert post_json(tunnel_url, verification_request)["ok"]
-            eligible = post_json(tunnel_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+            assert post_json(routes_url, verification_request)["ok"]
+            eligible = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                                "operation_id": "6" * 32})
             assert eligible["ok"] and eligible["fragments"] == checking["fragments"]
             assert f'name="delete_ticket" value="{REMOTE_DELETE_TICKET}"' in eligible["markup"]
-            assert not post_json(tunnel_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
-            assert not post_json(tunnel_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
+            assert not post_json(routes_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(routes_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
                                  expected_status=422)["ok"]
-            started = post_json(tunnel_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
+            started = post_json(routes_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
             assert started["message"]["kind"] == "pending"
             assert started["fragments"] == [*remote["fragments"], "cloudflare-remote-delete-confirmation"]
             assert 'name="delete_ticket"' not in started["markup"]
-            deleted_remote = post_json(tunnel_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+            deleted_remote = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                                    "operation_id": "f" * 32})
             assert deleted_remote["ok"] and deleted_remote["fragments"] == started["fragments"]
             assert "Túnel local" not in deleted_remote["markup"] and "Túnel remoto de teste" in deleted_remote["markup"]
@@ -622,7 +626,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             request = json.loads(request_path.read_text(encoding="utf-8"))["data"]
             assert "account_id" not in request and "received_fixture_token" not in request
             reused = post_json(account_url, {"action": "cloudflare:save_account", **existing, "confirm": "1"})
-            assert reused["ok"] and reused["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert reused["ok"] and reused["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas"]
             assert all(VAULT_ACCOUNT_ID not in json.dumps(result) and API_TOKEN not in json.dumps(result) for result in (existing_check, checked, reused))
 
             with browser.open(account_url, timeout=5) as response:
@@ -949,7 +953,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             unconfirmed_zone_deletion = post_json(account_url, zone_deletion, expected_status=422)
             assert not unconfirmed_zone_deletion["ok"] and request_path.read_bytes() == previous_request
             deleted_zone = post_json(account_url, zone_deletion | {"confirm": "1", "delete_keepass": "1"})
-            assert deleted_zone["ok"] and deleted_zone["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert deleted_zone["ok"] and deleted_zone["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas"]
             assert deleted_zone["message"] == {"kind": "success", "text": "Zona Cloudflare excluída do catálogo."}
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "delete_zone", "data": {"alias": "portal_interno", "revision": 6, "confirm": True},
@@ -962,7 +966,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 assert not refused["ok"] and request_path.read_bytes() == previous_request
 
             deleted = post_json(account_url, deletion | {"confirm": "1", **reference})
-            assert deleted["ok"] and deleted["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis"]
+            assert deleted["ok"] and deleted["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas"]
             assert deleted["message"] == {"kind": "success", "text": "Conta Cloudflare excluída."}
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "delete_account", "data": {"alias": "principal", "revision": 6, "confirm": True, "delete_keepass": False},
@@ -984,7 +988,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             unconfirmed = {key: value for key, value in tunnel.items() if key != "confirm"}
             previous_request = request_path.read_bytes()
             assert not post_json(tunnel_url, unconfirmed, expected_status=422)["ok"]
-            assert not post_json(url + "&tab=tuneis", tunnel, expected_status=422)["ok"]
+            assert not post_json(routes_url, tunnel, expected_status=422)["ok"]
             assert not post_json(tunnel_url, fields, expected_status=422)["ok"]
             assert request_path.read_bytes() == previous_request
             saved_tunnel = post_json(tunnel_url, tunnel | {
@@ -1033,7 +1037,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             assert diagnostic["ok"] and diagnostic["message"]["kind"] == "pending"
             assert diagnostic["fragments"] == ["cloudflare-notice", "cloudflare-registered-tunnel-diagnostic"]
             diagnostic_poll = {"action": "cloudflare:operation_status", "operation_id": "c" * 32, "revision": "a" * 64}
-            assert not post_json(url + "&tab=tuneis", diagnostic_poll, expected_status=422)["ok"]
+            assert not post_json(routes_url, diagnostic_poll, expected_status=422)["ok"]
             completed = post_json(tunnel_url, diagnostic_poll)
             assert completed["ok"] and completed["fragments"] == diagnostic["fragments"]
             assert "O registro CNAME está apontando para outro túnel." in completed["markup"]
@@ -1108,9 +1112,8 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             }), encoding="utf-8")
             with browser.open(tunnel_url, timeout=5) as response:
                 markup = response.read().decode("utf-8").split("</main>", 1)[0]
-            notices = PortalMessages()
-            notices.feed(markup)
-            assert ("error", integrated_error) not in notices.notifications
+            active_panel = markup.split('id="cloudflare-panel-tuneis"', 1)[1].split('id="cloudflare-panel-consultas"', 1)[0]
+            assert integrated_error not in active_panel
             assert "integrated-tunnel-diagnostics" not in markup
 
             config_error = "Configuração de teste indisponível."
@@ -1136,7 +1139,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 assert message not in "".join(notices.content)
 
             for destination_url, tunnel_visible, catalog_visible in (
-                (url + "&tab=executavel", False, False), (url + "&tab=tuneis", False, True), (tunnel_url, True, True),
+                (url + "&tab=executavel", False, False), (routes_url, False, True), (tunnel_url, True, True),
             ):
                 with browser.open(destination_url, timeout=5) as response:
                     fallback = response.read().decode("utf-8").split("</main>", 1)[1]
@@ -1186,7 +1189,7 @@ def test_web_ui_tunnel_uses_the_same_actions_and_editor_as_forwarding(tmp_path: 
         try:
             sign_in(browser, base, server=server)
             run_browser_check(tmp_path, base, cookies, r"""
-    await command('Page.navigate', {url: base + '/?section=tuneis'});
+    await command('Page.navigate', {url: base + '/?section=cloudflare&tab=tuneis'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-edit-tunnel-painel')", 'Túnel da Web UI ausente.');
     const rows = await evaluate(`['painel', 'forward'].map(alias => {
         const row = document.querySelector('#cloudflare-tunnel-record-' + alias);
@@ -1217,7 +1220,7 @@ def test_web_ui_tunnel_uses_the_same_actions_and_editor_as_forwarding(tmp_path: 
         openedTab = targetInfos.find(target => target.type === 'page' && target.url === tabUrl);
         if (!openedTab) await new Promise(resolve => setTimeout(resolve, 60));
     }
-    if (!openedTab || await evaluate('location.search') !== '?section=tuneis') {
+    if (!openedTab || await evaluate('location.search') !== '?section=cloudflare&tab=tuneis') {
         throw new Error('O link do túnel não abriu em uma nova aba.');
     }
     await command('Target.closeTarget', {targetId: openedTab.targetId});
@@ -1278,8 +1281,28 @@ def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) ->
         try:
             sign_in(browser, base, server=server)
             run_browser_check(tmp_path, base, cookies, r"""
-    await command('Page.navigate', {url: base + '/?section=tuneis'});
-    await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-edit-tunnel-responsive')", 'Tunnel fixture missing.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/?section=cloudflare&tab=consultas'});
+    await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-panel-consultas:not([hidden])')", 'Consultas não abriu.');
+    if (!await evaluate(`(() => {
+        const tabs = [...document.querySelectorAll('.cloudflare-tablist [role=tab]')];
+        return tabs.map(tab => tab.textContent.trim()).join('|') === 'Executável|Contas e Zonas|Túneis|Consultas'
+            && tabs.every(tab => tab.getBoundingClientRect().right <= innerWidth)
+            && document.querySelector('#cloudflare-remote-tunnels').checkVisibility()
+            && document.querySelector('#cloudflare-remote-dns').checkVisibility()
+            && !document.querySelector('#cloudflare-tunnels').checkVisibility()
+            && !document.querySelector('a[href="?section=tuneis"]');
+    })()`)) throw new Error('Ordem, conteúdo ou dimensões das abas incorretos.');
+    await evaluate("window.cloudflareTabsPage = document.querySelector('#portal-view'); document.querySelector('#cloudflare-tab-tuneis').click()");
+    await waitFor("document.querySelector('#cloudflare-edit-tunnel-responsive')?.checkVisibility()", 'O painel da aba Túneis não ficou visível.');
+    if (!await evaluate(`(() => {
+        const panel = document.querySelector('#cloudflare-tunnels');
+        return document.querySelector('#portal-view') === window.cloudflareTabsPage
+            && location.search === '?section=cloudflare&tab=tuneis'
+            && panel.querySelector('h2').textContent.trim() === 'Túneis'
+            && panel.querySelector('.panel-header svg').innerHTML === document.querySelector('#cloudflare-tab-tuneis svg').innerHTML
+            && !document.querySelector('#cloudflare-remote-tunnels').checkVisibility();
+    })()`)) throw new Error('A aba Túneis deve abrir no mesmo portal com o ícone e o painel próprios.');
     for (const width of [320, 760, 761, 1024, 1440]) {
         await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
         const stacked = width <= 760;

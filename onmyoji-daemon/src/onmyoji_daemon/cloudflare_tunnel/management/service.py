@@ -207,9 +207,9 @@ class CloudflareManagementService:
     def _tunnel_delete_blocker(self, account, tunnel_id, name, claims, *, for_deletion=True):
         by_id, pending_names = claims
         if local_alias := by_id.get(tunnel_id.lower()):
-            return local_alias, False, "O túnel está vinculado ao catálogo do Onmyōji. Gerencie-o na página Túneis do menu principal."
+            return local_alias, False, "O túnel está vinculado ao catálogo do Onmyōji. Gerencie-o em Configurações → Cloudflare → Túneis."
         if local_alias := pending_names.get(name.casefold()):
-            return local_alias, False, "Um cadastro pendente usa esse nome. Revise o cadastro na página Túneis do menu principal."
+            return local_alias, False, "Um cadastro pendente usa esse nome. Revise-o em Configurações → Cloudflare → Túneis."
         if for_deletion and account.get("gateway_only"):
             return "", False, "A conta requer uma credencial autorizada. Configure-a em Contas e Zonas."
         return "", False, ""

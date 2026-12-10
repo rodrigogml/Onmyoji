@@ -244,7 +244,7 @@ class PublicHostCatalog:
         with self.transaction(revision) as state:
             entry = self._require_host(state, alias)
             if direct_only and entry["access"]["type"] == "tunnel":
-                raise PublicHostError("tunnel_managed_in_tools", "Gerencie este endereço em Ferramentas → Túneis.")
+                raise PublicHostError("tunnel_managed_in_tools", "Gerencie este endereço em Configurações → Cloudflare → Túneis.")
             users = [SERVICE_LABELS[service] for service, binding in state["bindings"].items() if _uses_host(binding, alias)]
             if users:
                 raise PublicHostError("host_in_use", f"Este host está em uso por {', '.join(users)}. Mude ou remova esses vínculos antes de excluir o host.")
