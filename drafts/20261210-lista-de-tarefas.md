@@ -47,9 +47,9 @@ A tarefa informa o que foi delegado. Cada execução registra o andamento e o re
 
 - **Agendada.** Tem data e hora definidas e aguarda o início.
 - **Em execução.** O agente ou especialista está realizando a tarefa.
-- **Aguardando o usuário.** A execução precisa de uma informação ou decisão para continuar.
+- **Aguardando o usuário.** O trabalho depende de uma informação, decisão ou validação do usuário.
 - **Concluída.** A execução terminou com sucesso e seu resultado fica disponível na tarefa.
 - **Falhou.** A execução terminou com erro e apresenta o motivo, quando conhecido.
 - **Resultado incerto.** O sistema perdeu a confirmação do resultado e precisa verificar o que aconteceu antes de repetir a execução. [Regras de retomada do agendador](../docs/eventos-agendamentos.md#agendamentos)
 
-Ainda é preciso definir se uma tarefa delegada de data única é concluída automaticamente quando a execução termina com sucesso ou se o usuário confirma a conclusão após revisar o resultado.
+Quando conclui o trabalho, o agente ou especialista dá baixa explicitamente, seguindo as instruções da tarefa. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, a baixa se refere à ocorrência executada.
