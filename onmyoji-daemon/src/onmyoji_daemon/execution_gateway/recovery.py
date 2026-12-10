@@ -8,6 +8,7 @@ from typing import Any
 
 from ..codex_app_server import CodexProtocolError
 from ..instructions import TelegramTurnContext
+from ..web_conversations.repository import WebConversationError, WebResumeTarget
 
 _TERMINAL = {"completed", "interrupted", "failed"}
 _WEB_CODEX_FAILURES = {
@@ -201,6 +202,79 @@ class ExecutionRecovery:
                 if isinstance(turn, dict) and isinstance(turn.get("id"), str) and any(isinstance(item, dict) and item.get("type") == "userMessage" and item.get("clientId") == marker for item in turn.get("items", [])):
                     return turn["id"]
         return None
+
+    def resume_web_turn(self, owner: str, conversation: str, message: str, token: str) -> dict[str, Any]:
+        """Consulta o turno do aviso antes de recuperar a resposta ou reservar uma continuação."""
+        web = self.store.web
+        target = web.resume_target(owner, conversation, message, token)
+        if target is None:
+            return web.message(owner, conversation, message)
+        try:
+            client = self._app_client()
+            turn_id = target.turn
+            if turn_id is None and target.marker and self.capabilities.supports("input_reconciliation"):
+                method = self.capabilities.gates.get("G2", {}).get("history_method")
+                turn_id = self._history_marker_turn(client, target.thread, target.marker, method)
+            response = client.request("thread/read", {"threadId": target.thread, "includeTurns": True}, timeout=5)
+        except CodexProtocolError as error:
+            self._recovery_read_error(token, error)
+            code = "resume_unavailable" if self._thread_is_missing(error) else "resume_history_unavailable"
+            raise WebConversationError(code, "O histórico do turno está indisponível.") from error
+        history = response.get("thread") if isinstance(response, dict) else None
+        if not isinstance(history, dict) or history.get("id") != target.thread:
+            raise WebConversationError("resume_history_unavailable", "O Codex não retornou o histórico da conversa.")
+        turns = history.get("turns")
+        turn = None
+        if turn_id and isinstance(turns, list):
+            turn = next((item for item in turns if isinstance(item, dict) and item.get("id") == turn_id), None)
+        status = turn.get("status") if turn else None
+        runtime = history.get("status")
+        runtime_status = runtime.get("type") if isinstance(runtime, dict) else None
+        epoch = getattr(client, "process_epoch", None)
+        abandoned = (status == "inProgress" and runtime_status in {"idle", "notLoaded"}
+                     and bool(epoch and target.epoch and epoch != target.epoch))
+        if (status == "inProgress" and not abandoned) or (status != "completed" and runtime_status == "active"):
+            raise WebConversationError("resume_in_progress", "O histórico do Codex ainda indica uma execução em andamento.")
+        if status not in _TERMINAL and not abandoned:
+            raise WebConversationError("resume_history_unavailable", "O Codex ainda não confirmou o desfecho do turno.")
+
+        with self.database_lock:
+            current = web.resume_target(owner, conversation, message, token)
+            if current is None:
+                return web.message(owner, conversation, message)
+            if current.turn and current.turn != turn_id:
+                raise WebConversationError("resume_history_unavailable", "O turno mudou durante a consulta ao histórico.")
+            if status == "completed":
+                self._restore_web_resume_output(current, token, turn)
+            else:
+                web.requeue_interrupted_turn(conversation, message, token, current, turn["id"])
+            result = web.message(owner, conversation, message)
+        self._release_uncertain_permit(token)
+        self._wake_worker(target.conversation)
+        return result
+
+    def _restore_web_resume_output(self, target: WebResumeTarget, token: str, turn: dict) -> None:
+        from ..telegram import AppServerTurn
+
+        if target.turn is None:
+            with self.database:
+                self.database.execute("UPDATE execution_turns SET turn_id=? WHERE execution_id=?", (turn["id"], token))
+        final = self._visible_final_item(turn)
+        project = target.context.get("web_project")
+        workspace = self.settings.project
+        if project is not None:
+            try:
+                workspace = self._web_run_workspace(project)
+            except CodexProtocolError:
+                workspace = None
+        active = AppServerTurn(0, target.thread, threading.Event(), turn_id=turn["id"], status="completed",
+            final_text=final.get("text", ""), final_item_id=final.get("id") or "recovered-final",
+            conversation_id=target.conversation, generation=target.generation, execution_id=token, inbox_id=target.inbox,
+            process_epoch=target.epoch or "", origin="web", channel_type="web", response_schema=target.response_schema,
+            silent_completion=target.silent, workspace=workspace, web_context={"web_project": project} if workspace and project else {},
+            source_trust="WEB_OPERATOR")
+        result = "completed_silent" if target.silent else "completed"
+        self._save_turn_output(active, result, False, recover_gateway_stop=True)
 
     def _reconcile_conversation(self, conversation: str) -> None:
         supported = self.capabilities.supports("input_reconciliation")

@@ -725,13 +725,13 @@ class GatewayStore:
                 state=CASE WHEN state='starting' THEN 'active' ELSE state END
                 WHERE execution_id=?""", (epoch, thread, turn, execution))
 
-    def operation(self, inbox: str, execution: str, method: str, turn: str | None) -> str:
+    def operation(self, inbox: str, execution: str, method: str, turn: str | None, *, marker: str | None = None) -> str:
         identifier = secrets.token_urlsafe(18)
         with self.lock, self.db:
             row = self.db.execute("SELECT 1 FROM inbox_items i JOIN conversations c ON c.chat_id=i.chat_id WHERE i.id=? AND i.generation=c.generation AND i.state IN ('pending','running')", (inbox,)).fetchone()
             if not row:
                 raise GatewayPersistenceError("Entrada já aceita, cancelada ou de geração antiga.")
-            self.db.execute("INSERT INTO input_operations VALUES (?,?,?,?,?,?,'dispatching',NULL,?,?)", (identifier, inbox, execution, method, turn, inbox, time.time(), time.time()))
+            self.db.execute("INSERT INTO input_operations VALUES (?,?,?,?,?,?,'dispatching',NULL,?,?)", (identifier, inbox, execution, method, turn, marker or inbox, time.time(), time.time()))
         return identifier
 
     @staticmethod
@@ -829,6 +829,7 @@ class GatewayStore:
     def save_terminal_output(
         self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool,
         *, web_failure_code: str | None = None, web_response=None, telegram_parts: list[dict] | None = None,
+        recover_gateway_stop: bool = False,
     ) -> None:
         """Persiste terminalidade e conteúdo antes de liberar a espera do turno.
 
@@ -845,7 +846,10 @@ class GatewayStore:
                 return
             if previous and previous[4] and previous[5] and result == "completed":
                 result, text = "completed_silent", None
-            if previous and previous[0] == "terminal" and previous[1] in CONFIRMED_TERMINAL and previous[2] and previous[3] is not None:
+            correction = (recover_gateway_stop and previous and previous[4]
+                          and previous[1] == "interrupted" and result in {"completed", "completed_silent"})
+            if (previous and previous[0] == "terminal" and previous[1] in CONFIRMED_TERMINAL and previous[2]
+                    and previous[3] is not None and not correction):
                 # Um callback repetido ou um histórico incompleto não pode
                 # substituir a resposta já confirmada e sua chave de entrega.
                 result = previous[1]
@@ -872,10 +876,10 @@ class GatewayStore:
             if previous and previous[4]:
                 if result in {"completed", "completed_silent"}:
                     self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent",
-                                    response=web_response)
+                                    response=web_response, recover_gateway_stop=bool(correction))
                 else:
                     if result == "interrupted":
-                        failure = previous[6] or "turn_interrupted"
+                        failure = previous[6] or ("gateway_stopped" if previous[1] == "gateway_restarted" else "turn_interrupted")
                     else:
                         failure = web_failure_code or "turn_failed"
                     self.web.finish(execution, state="failed", failure_code=failure)

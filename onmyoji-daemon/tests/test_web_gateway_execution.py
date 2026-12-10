@@ -36,6 +36,7 @@ class AppServer:
         self.turns = 0
         self.request_sequence = 0
         self.history = []
+        self.thread_status = None
         self.withhold_start = False
         self.hold_turn = False
         self.catalogue_unavailable = False
@@ -77,7 +78,7 @@ class AppServer:
         if method == "thread/resume":
             return {"thread": {"id": thread, "cwd": params.get("cwd")}}
         if method == "thread/read":
-            return {"thread": {"id": thread, "turns": self.history}}
+            return {"thread": {"id": thread, "turns": self.history, "status": self.thread_status}}
         if method == "thread/inject_items":
             return {}
         if method == "turn/interrupt":
@@ -897,7 +898,7 @@ def test_web_reports_confirmed_interruption_requested_by_gateway(web_gateway, mo
         assert "private diagnostic" not in status
 
 
-@pytest.mark.parametrize("interruption,history_code", [(None, "turn_interrupted"), ("turn_timed_out", "turn_timed_out")])
+@pytest.mark.parametrize("interruption,history_code", [(None, "gateway_stopped"), ("turn_timed_out", "turn_timed_out")])
 def test_web_interruption_diagnosis_requires_terminal_confirmation(web_gateway, interruption, history_code):
     gateway, app = web_gateway
     owner = "a" * 64
@@ -921,6 +922,68 @@ def test_web_interruption_diagnosis_requires_terminal_confirmation(web_gateway, 
     wait_idle(gateway)
     message = gateway.store.web_message(owner, conversation, public["id"])
     assert (message["state"], message["failure_code"]) == ("failed", history_code)
+
+
+@pytest.mark.parametrize("shutdown_confirmed", [True, False])
+@pytest.mark.parametrize("history_status", ["completed", "interrupted", "abandoned", "inProgress", None])
+def test_web_resume_reuses_original_message_and_checks_the_old_turn(web_gateway, shutdown_confirmed, history_status):
+    """Uma retomada só gera trabalho após consultar o turno original e consome o aviso uma vez."""
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    message = gateway.store.web_submit(owner, conversation, "a" * 16, "Verifique o lançamento")
+    address = "web:" + conversation
+    inbox = gateway.store.next_input(address, 0)["id"]
+    execution = gateway.store.reserve(address, 0, inbox, 30)
+    gateway._bind_web_thread(address, 0, "original-thread", "fixture:web-input-v6")
+    gateway.store.bind(execution, "previous-process", "original-thread", "old-turn")
+    operation = gateway.store.operation(inbox, execution, "turn/start", None)
+    gateway.store.operation_result(operation, "accepted")
+    if shutdown_confirmed:
+        gateway.store.record_web_interrupt(execution, "gateway_stopped")
+        gateway.store.save_terminal_output(execution, "interrupted", None, "interruption", "text", False)
+    else:
+        gateway.store.recover()
+    notice = gateway.store.web_message(owner, conversation, message["id"])
+    assert notice["resume_token"] == execution
+    if history_status is not None:
+        app.history = [{"id": "old-turn", "status": "inProgress" if history_status == "abandoned" else history_status, "items": [
+            {"type": "agentMessage", "phase": "commentary", "text": "Resposta parcial"},
+            {"id": "final", "type": "agentMessage", "phase": "final_answer", "text": "Resposta recuperada"},
+        ]}]
+    if history_status == "abandoned":
+        app.thread_status = {"type": "notLoaded"}
+
+    if history_status in {"inProgress", None}:
+        with pytest.raises(WebConversationError) as failure:
+            gateway.resume_web_turn(owner, conversation, message["id"], notice["resume_token"])
+        assert failure.value.code == ("resume_in_progress" if history_status else "resume_history_unavailable")
+        assert [method for method, _ in app.calls] == ["thread/read"]
+        assert gateway.store.web_message(owner, conversation, message["id"])["resume_token"] == execution
+        return
+
+    gateway.resume_web_turn(owner, conversation, message["id"], notice["resume_token"])
+    gateway.resume_web_turn(owner, conversation, message["id"], notice["resume_token"])
+    wait_idle(gateway)
+    history = gateway.store.web_history(owner, conversation)["messages"]
+    prompt, reply = history
+    assert (prompt["id"], prompt["text"], prompt["sequence"], prompt["state"]) == (
+        message["id"], "Verifique o lançamento", notice["sequence"], "completed",
+    )
+    assert reply["in_reply_to"] == message["id"]
+    assert "resume_token" not in prompt
+    assert app.calls[0][0] == "thread/read"
+    if history_status == "completed":
+        assert reply["text"] == "Resposta recuperada"
+        assert len(app.calls) == 1
+    else:
+        assert reply["text"] == "Resposta 1"
+        assert [method for method, _ in app.calls] == ["thread/read", "thread/resume", "turn/start"]
+        request = app.calls[-1][1]
+        assert request["threadId"] == "original-thread"
+        assert request["clientUserMessageId"] != inbox
+        assert "verifique se ela já ocorreu" in request["input"][0]["text"]
+        assert request["input"][1]["text"] == prompt["text"]
 
 
 def test_web_recovers_usage_limit_failure_with_accepted_start(web_gateway):

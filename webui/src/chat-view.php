@@ -539,7 +539,11 @@ if ($chatLive ?? false) :
             <div>
                 <strong data-chat-turn-error-title></strong>
                 <p data-chat-turn-error-detail></p>
+                <p data-chat-turn-resume-status role="status" hidden></p>
             </div>
+            <button class="chat-turn-resume" type="button" data-chat-turn-resume hidden>
+                <span aria-hidden="true">↻</span> Retomar
+            </button>
         </section>
     </template>
     <template data-chat-turn-plan-template>

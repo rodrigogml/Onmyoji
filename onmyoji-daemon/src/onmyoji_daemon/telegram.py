@@ -1302,7 +1302,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
 
     def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str,
                         *, goal_options: dict | None = None, project: dict | None = None,
-                        instructions: str | None = None, execution_id: str | None = None) -> str:
+                        instructions: str | None = None, execution_id: str | None = None,
+                        resume_thread: str | None = None) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
         contextual = project is not None or instructions is not None
         extra = {"project_instructions": (project or {}).get("instructions"),
@@ -1365,12 +1366,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if row is None:
             raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
         previous, previous_contract = row
+        if resume_thread and previous != resume_thread:
+            raise CodexProtocolError("A thread da execução interrompida mudou.", kind="not_sent")
         previous_contextual = bool(previous_contract and previous_contract.count(":") == 2)
         notification_thread = previous_contract == WEB_NOTIFICATION_THREAD
         verify_context = contextual or previous_contextual
         has_current_tools = (previous_contract or "").endswith(tool_revision)
         migrate_tools = bool(previous and not has_current_tools)
-        if previous and not migrate_tools:
+        if previous and (resume_thread or not migrate_tools):
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
                 if notification_thread or verify_context and previous_contract != contract:
@@ -1380,11 +1383,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 if verify_context:
                     self._check_web_thread_workspace(resumed, workspace)
             except CodexProtocolError as error:
-                if not self._thread_is_missing(error):
+                if resume_thread or not self._thread_is_missing(error):
                     raise
                 self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
             else:
-                self._bind_web_thread(conversation, generation, previous, contract)
+                self._bind_web_thread(conversation, generation, previous, previous_contract if migrate_tools else contract)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
                 return previous
 

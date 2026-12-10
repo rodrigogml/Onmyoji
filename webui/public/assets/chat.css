@@ -2007,6 +2007,24 @@ a.chat-file-card {
 .chat-turn-error > svg, .chat-turn-error strong { color: var(--turn-error-accent); }
 .chat-turn-error p { margin: 0.25rem 0 0; }
 
+.chat-turn-resume {
+    flex: 0 0 auto;
+    align-self: center;
+    margin-inline-start: auto;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.65rem;
+    border: 1px solid var(--turn-error-border);
+    border-radius: 0.5rem;
+    color: var(--turn-error-accent);
+    background: transparent;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.chat-turn-resume:hover:not(:disabled) { background: var(--surface); }
+.chat-turn-resume:disabled { cursor: wait; opacity: 0.65; }
+
 .chat-activity {
     flex: 1;
     min-width: 0;

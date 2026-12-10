@@ -413,7 +413,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if not isinstance(context, dict):
                 raise GatewayPersistenceError("O contexto Web persistido é inválido.")
             voice = {"web_voice_reply": True} if context.get("web_voice_reply") is True else {}
-            web = {key: context[key] for key in ("web_goal", "web_skills", "web_project", "web_instructions") if key in context}
+            web = {key: context[key] for key in ("web_goal", "web_skills", "web_project", "web_instructions", "web_resume")
+                   if key in context}
             attachments = self.store.web_turn_attachments(conversation, generation, item["id"], wanted) if wanted else []
             notes = context.get("voice_note_ids", [])
             if (not isinstance(notes, list) or notes != [entry["id"] for entry in attachments
@@ -712,7 +713,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             return "O turno foi cancelado. As mensagens ainda na fila foram preservadas."
         return self._public_turn_error(active.failure_detail)
 
-    def _save_turn_output(self, active, result, delete, web_failure_code=None):
+    def _save_turn_output(self, active, result, delete, web_failure_code=None, *, recover_gateway_stop=False):
         """Valida a resposta final de um turno explícito e confirma sua projeção."""
         from .response import parse_response
 
@@ -729,7 +730,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
 
                 with prepare_final_response(self, active, blocks) as (response, projection):
                     self.store.save_terminal_output(active.execution_id, result, projection or answer, active.final_item_id,
-                                                    active.reply_mode, delete, web_response=response)
+                                                    active.reply_mode, delete, web_response=response,
+                                                    recover_gateway_stop=recover_gateway_stop)
                 return
             from .telegram_response import telegram_parts
 
@@ -737,7 +739,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if active.reply_mode == "audio" and all("text" in part and "question" not in part for part in active.terminal_parts):
                 active.terminal_parts = None
         self.store.save_terminal_output(active.execution_id, result, answer, active.final_item_id, active.reply_mode,
-                                        delete, web_failure_code=web_failure_code, telegram_parts=active.terminal_parts)
+                                        delete, web_failure_code=web_failure_code, telegram_parts=active.terminal_parts,
+                                        recover_gateway_stop=recover_gateway_stop)
 
     def _deliver_terminal(self, active: Any, answer: str, mode: str) -> None:
         """Entrega resultado persistido sem reiniciar geração do modelo."""
@@ -917,13 +920,17 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         notification = None if web else (turn_context or {}).get("notification")
         self._execution_local.failure_stage = "thread"
         options = (turn_context or {}).get("web_execution", {}) if web else {}
-        web_context = {key: turn_context[key] for key in ("web_project", "web_instructions") if web and key in (turn_context or {})}
+        web_context = {key: turn_context[key] for key in ("web_project", "web_instructions", "web_resume")
+                       if web and key in (turn_context or {})}
         project = web_context.get("web_project")
+        resume = web_context.get("web_resume")
         workspace = self._web_run_workspace(project) if project is not None else self.settings.project
         if web:
             preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
             context_args = {"project": project, "instructions": web_context.get("web_instructions"),
                             "execution_id": slot.identifier} if web_context else {}
+            if resume:
+                context_args["resume_thread"] = resume["thread"]
             thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
         else:
             thread = self._app_thread(chat_id, client, turn_context)
@@ -978,6 +985,13 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                         raise
                 inputs = [{"type": "text", "text": text or "O operador enviou anexos sem mensagem textual."},
                           *skills, *self._serialize_attachments(active, attachments or [])]
+                if resume:
+                    inputs.insert(0, {"type": "text", "text": (
+                        "O operador solicitou a retomada desta execução após a interrupção do Gateway. "
+                        "Continue o pedido original abaixo usando o histórico desta conversa. Preserve o progresso "
+                        "já confirmado. Antes de repetir qualquer ação com efeito externo, verifique se ela já ocorreu. "
+                        "Se o efeito continuar incerto, informe a incerteza e prossiga com o que puder concluir."
+                    )})
                 if (turn_context or {}).get("web_voice_reply"):
                     inputs.append({"type": "text", "text": "Selecionei a resposta em áudio. O Gateway fará a síntese "
                                    "do texto final. Quando o pedido permitir, use frases naturais e responda em até "
@@ -1015,8 +1029,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 active.suppressed = True
                 raise CodexProtocolError("Solicitação encerrada antes de iniciar geração.", kind="not_sent")
             if slot:
-                params["clientUserMessageId"] = slot.inbox["id"]
-                active.operation_id = self.store.operation(slot.inbox["id"], slot.identifier, "turn/start", None)
+                params["clientUserMessageId"] = slot.identifier if resume else slot.inbox["id"]
+                active.operation_id = self.store.operation(slot.inbox["id"], slot.identifier, "turn/start", None,
+                                                           marker=params["clientUserMessageId"])
             if self.stop_event.is_set() or slot and slot.cancel_requested or generation != self._generation(conversation):
                 if active.operation_id:
                     self.store.operation_result(active.operation_id, "not_sent", "generation_reset")
@@ -1149,6 +1164,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         if event:
             if str(event.get("process_epoch")) != active.process_epoch or not isinstance(turn, str):
                 return None
+        if turn and turn == getattr(active, "web_context", {}).get("web_resume", {}).get("turn"):
+            return None
         if turn and active.turn_id and turn != active.turn_id:
             return None
         if turn and not active.turn_id:

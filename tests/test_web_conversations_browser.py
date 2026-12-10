@@ -5,6 +5,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 import shutil
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -1092,6 +1093,69 @@ def test_submit_explains_failures_and_preserves_draft_until_gateway_confirms(tmp
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, f"const initialThread = {json.dumps(conversation['id'])};\n" + SEND_CHECK)
+
+
+def test_resume_button_restores_response_in_the_original_conversation(tmp_path: Path, monkeypatch) -> None:
+    """O aviso contém a ação à direita e o clique recupera a resposta pelo Gateway real."""
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+
+    def codex_request(method, params, **_options):
+        if method == "model/list":
+            return {"data": []}
+        if method in {"account/read", "account/rateLimits/read"}:
+            return {}
+        assert method == "thread/read" and params["threadId"] == "original-thread"
+        return {"thread": {"id": "original-thread", "turns": [{"id": "original-turn", "status": "completed", "items": [
+            {"id": "final", "type": "agentMessage", "phase": "final_answer", "text": "Resposta recuperada."},
+        ]}]}}
+
+    monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=codex_request, process_epoch="new-process"))
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        store = gateway.store
+        conversation = store.web_create(owner, "Teste de retomada")["id"]
+        address = "web:" + conversation
+        prompt = store.web_submit(owner, conversation, uuid4().hex, "Pedido original")
+        inbox = store.next_input(address, 0)["id"]
+        execution = store.reserve(address, 0, inbox, 30)
+        store.bind(execution, "old-process", "original-thread", "original-turn")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        store.record_web_interrupt(execution, "gateway_stopped")
+        store.save_terminal_output(execution, "interrupted", None, "interruption", "text", False)
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, r"""
+                await command('Page.navigate', {url: base + '/?section=conversas'});
+                const button = "document.querySelector('[data-chat-turn-error] [data-chat-turn-resume]:not([hidden])')";
+                await waitFor(button, 'O aviso não ofereceu a retomada.');
+                for (const width of [1280, 360]) {
+                    await command('Emulation.setDeviceMetricsOverride', {width, height: 820, deviceScaleFactor: 1, mobile: false});
+                    if (!await evaluate(`(() => {
+                        const action = ${button};
+                        const card = action.closest('[data-chat-turn-error]');
+                        const rect = action.getBoundingClientRect();
+                        return rect.width > 0 && rect.right <= card.getBoundingClientRect().right
+                            && rect.left >= card.querySelector('[data-chat-turn-error-title]').getBoundingClientRect().right;
+                    })()`)) throw Error('O botão precisa ficar no lado direito do aviso.');
+                }
+                await evaluate(button + '.click()');
+                await waitFor("document.querySelector('.chat-message-assistant')?.textContent.includes('Resposta recuperada.')",
+                    'A resposta recuperada não apareceu.');
+                if (!await evaluate("document.querySelectorAll('.chat-message-user').length === 1 && !document.querySelector('[data-chat-turn-error]')")) {
+                    throw Error('A retomada alterou a mensagem original ou manteve o aviso após recuperar a resposta.');
+                }
+            """)
+        history = store.web_history(owner, conversation)["messages"]
+        assert [message["text"] for message in history] == ["Pedido original", "Resposta recuperada."]
+        assert history[-1]["in_reply_to"] == prompt["id"]
 
 
 @pytest.mark.parametrize("windowed", [pytest.param(False, id="main-flows"), pytest.param(True, id="bidirectional-history")])

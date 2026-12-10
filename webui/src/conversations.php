@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/queue|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume)|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 
@@ -135,6 +135,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $file = str_contains($path, '/attachments/');
     $message = str_contains($path, '/messages/');
     $queueAction = $message && str_ends_with($path, '/queue');
+    $resume = $message && str_ends_with($path, '/resume');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $upload = $files && $method === 'POST';
     $collection = $path === '/api/conversations' || $path === '/api/projects' || str_ends_with($path, '/messages') || $files;
@@ -142,7 +143,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $methods = match (true) {
         $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
-        $fork || $queueAction || in_array($path, ['/api/projects/workspace/validate', '/api/projects/workspace/browse'], true) => ['POST'],
+        $fork || $queueAction || $resume || in_array($path, ['/api/projects/workspace/validate', '/api/projects/workspace/browse'], true) => ['POST'],
         $path === '/api/conversations/options', $message => ['GET'],
         $project => ['GET', 'PATCH', 'DELETE'],
         default => ['PATCH', 'DELETE'],
@@ -226,7 +227,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
             $codexSettings, $usage && $method === 'POST' => 85.0,
-            $file && $method === 'GET', $fork => 60.0,
+            $file && $method === 'GET', $fork, $resume => 60.0,
             $goal, $path === '/api/conversations/options' && str_starts_with($query, 'extensions=1') => 12.0,
             default => 2.0,
         },

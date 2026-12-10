@@ -744,7 +744,7 @@ export function initializeChat(chat) {
         }
     }
 
-    function renderTurnError(entry, item, failure) {
+    function renderTurnError(thread, entry, item, failure) {
         if (!failure) {
             entry.error?.remove();
             entry.error = null;
@@ -764,7 +764,46 @@ export function initializeChat(chat) {
             entry.error.querySelector('[data-chat-turn-error-detail]').textContent = detail;
             entry.failure = failure;
         }
+        const button = entry.error.querySelector('[data-chat-turn-resume]');
+        button.hidden = !item.resume_token || thread.record.archived || thread.record.sync_pending;
+        button.disabled = Boolean(entry.resuming);
+        const status = entry.error.querySelector('[data-chat-turn-resume-status]');
+        status.textContent = entry.resuming ? 'Consultando o Codex…'
+            : entry.resumeFeedback?.token === item.resume_token ? entry.resumeFeedback.text : '';
+        status.hidden = !status.textContent || button.hidden;
         if (entry.turn.lastElementChild !== entry.error) entry.turn.append(entry.error);
+    }
+
+    async function resumeTurn(thread, message) {
+        const entry = thread.messageNodes.get(message.id);
+        if (!entry || !message.resume_token || entry.resuming || thread.record.archived || thread.record.sync_pending) return;
+        const token = message.resume_token;
+        entry.resuming = true;
+        entry.resumeFeedback = null;
+        renderHistory(thread, 'preserve');
+        try {
+            const result = await request(
+                `${conversationEndpoint(thread.id)}/messages/${encodeURIComponent(message.id)}/resume`,
+                { resume_token: token }, 'POST', { timeoutMs: 60000 },
+            );
+            if (!thread.deleted) mergeMessage(thread, result.message);
+        } catch (error) {
+            const feedback = {
+                resume_in_progress: 'O Codex ainda indica que o turno está em andamento.',
+                resume_history_unavailable: 'O Codex ainda não confirmou o desfecho do turno. Tente novamente em instantes.',
+                resume_unavailable: 'A conversa original do Codex está indisponível.',
+                resume_superseded: 'A conversa já tem outra execução.',
+                conversation_archived: 'Restaure a conversa para retomar.',
+                conversation_sync_pending: 'Aguarde a sincronização da conversa com o Codex.',
+            };
+            entry.resumeFeedback = { token, text: feedback[error.code] || connectionMessage(error) };
+        } finally {
+            entry.resuming = false;
+            if (thread === active && !thread.deleted) {
+                renderHistory(thread, 'preserve');
+                void refreshHistory(thread);
+            }
+        }
     }
 
     function renderHistory(thread, position = 'follow') {
@@ -870,7 +909,7 @@ export function initializeChat(chat) {
                 entry.comments.node.remove();
                 delete entry.comments;
             }
-            if (role === 'user') renderTurnError(entry, item, failure);
+            if (role === 'user') renderTurnError(thread, entry, item, failure);
             if (entry.day) rendered.push(entry.day);
             rendered.push(entry.turn);
             if (entry.changes) rendered.push(entry.changes);
@@ -2123,6 +2162,12 @@ export function initializeChat(chat) {
         const fork = event.target.closest('[data-chat-message-action="fork"]');
         if (fork) {
             void forkMessage(fork);
+            return;
+        }
+        const resume = event.target.closest('[data-chat-turn-resume]');
+        if (resume) {
+            const message = active?.messages.get(resume.closest('[data-chat-message]')?.dataset.chatMessage);
+            if (message) void resumeTurn(active, message);
             return;
         }
         const retryMessage = event.target.closest('[data-chat-message-retry]');
