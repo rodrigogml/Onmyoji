@@ -279,7 +279,7 @@ O ícone ao lado do caminho da pasta ou da entrada copia aquele caminho. Os íco
 - Quando precisar desabilitar um botão, deixe claro por que a ação está indisponível. Preserve as dimensões do botão e habilite-o assim que o impedimento terminar.
 - Use `form-footer` nos grupos de ações e deixe a ação principal à direita. Mantenha a ordem dos botões no HTML coerente com a ordem visual e preserve o anel de foco para navegação por teclado.
 
-Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal **Atualizar Shikigami**, no mesmo rodapé. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
+Em **Atualização do sistema**, **Consultar upstream** usa o botão auxiliar à esquerda da ação principal. **Atualizar Shikigami** tem prioridade enquanto houver integração do upstream pendente. **Reiniciar daemon** aparece quando falta somente carregar a versão instalada no daemon. Nos diálogos, **Fechar** e **Adiar** usam o botão auxiliar.
 
 Durante a atualização, o botão mostra **Atualizando…** e o painel acompanha a preservação local, a integração do upstream, a retomada do daemon e a recarga da interface. O check marca as etapas concluídas e o X acompanha o motivo de uma falha. A retomada tem um contador de até dois minutos e uma perda temporária da conexão durante essa espera aparece no próprio painel. Quando a nova versão estiver pronta e o portal responder, o navegador recarrega a página e busca os recursos da nova versão. Consultar o upstream ou iniciar outra tentativa limpa o progresso anterior.
 
@@ -293,7 +293,7 @@ Use o ícone de setas circulares para atualização do sistema e o ícone de ram
 
 Na barra superior, as setas circulares ficam verdes quando a instância está atualizada e amarelas quando uma atualização está disponível. O texto do controle informa o estado e a consulta em andamento tem um indicador próprio.
 
-Na **Visão geral**, **Sistema** exibe a versão instalada e usa o resultado da consulta do cabeçalho. O check verde confirma que a versão está atualizada. A exclamação amarela abre **Atualização do sistema** quando há uma atualização disponível. Na tela de atualização, a seta verde no indicador do upstream sinaliza que a versão disponível é superior à instalada.
+Na **Visão geral**, **Sistema** exibe a versão instalada e usa o resultado da consulta do cabeçalho. O check verde confirma que a versão está atualizada. A exclamação amarela abre **Atualização do sistema** quando há uma atualização disponível. Na tela de atualização, a seta verde acompanha a versão que precisa mudar. Ela aparece em **Versão instalada** quando o upstream oferece uma versão mais recente e em **Versão do daemon** quando o processo precisa carregar a versão instalada.
 
 O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 

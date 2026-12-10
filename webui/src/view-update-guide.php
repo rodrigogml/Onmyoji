@@ -66,8 +66,8 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
                     data-update-step="<?= $escape($guideJob['step'] ?? '') ?>"
                 <?php endif; ?>
         >
-            <span>Atualizar Shikigami</span>
-            <span data-portal-busy-label>Atualizando…</span>
+            <span><?= $updateGuide['restartOnly'] ? 'Reiniciar daemon' : 'Atualizar Shikigami' ?></span>
+            <span data-portal-busy-label><?= $updateGuide['restartOnly'] ? 'Reiniciando…' : 'Atualizando…' ?></span>
         </button>
     </footer>
 <?php }, data: ['update-guide' => $guideStage]); ?>
@@ -151,7 +151,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
         <?php foreach ($guideActions as $guideAction) : ?>
             <?php
             $actionId = $guideAction['id'];
-            $startsJob = in_array($actionId, ['update:apply', 'update:resume'], true);
+            $startsJob = in_array($actionId, ['update:apply', 'update:resume', 'update:restart-daemon'], true);
             $keepsBackup = $actionId === 'update:keep-backup' && count($guideActions) > 1;
             $buttonId = $startsJob ? 'update-guide-submit' : 'update-guide-submit-' . str_replace(':', '-', $actionId);
             ?>

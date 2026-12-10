@@ -81,6 +81,32 @@ print(json.dumps(result))
 """
 
 
+DAEMON_BACKEND = """
+import json
+import re
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+state_path = root / 'tmp/fixture-service.json'
+state = json.loads(state_path.read_text(encoding='utf-8'))
+layout = root / 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py'
+installed = re.search(r'SETUP_VERSION = "([^"]+)"', layout.read_text(encoding='utf-8'))[1]
+if sys.argv[1:] == ['--control-status']:
+    version = state.get('daemon_version')
+    reachable = state['service'] == 'running' and version is not None
+    print(json.dumps({'reachable': reachable, 'linked': reachable, 'active': reachable, 'installed': True,
+                      'version': version, 'installed_version': installed, 'pid': 1000}))
+elif sys.argv[1:] == ['--action', 'restart']:
+    state.setdefault('daemon_calls', []).append(sys.argv[2])
+    state['daemon_version'] = installed
+    state_path.write_text(json.dumps(state), encoding='utf-8')
+    print(json.dumps({'ok': True}))
+else:
+    raise AssertionError(sys.argv[1:])
+"""
+
+
 class UpdateForms(HTMLParser):
     def __init__(self, page: str) -> None:
         super().__init__()
@@ -158,6 +184,7 @@ def update_preview(tmp_path, *, windows_layout, gitignore_policy=False):
     upstream.mkdir()
     shutil.copytree(ROOT / "webui", upstream / "webui")
     (upstream / "webui/windows_update.py").write_text(BACKEND, encoding="utf-8")
+    (upstream / "webui/daemon_status.py").write_text(DAEMON_BACKEND, encoding="utf-8")
     (upstream / ".gitignore").write_text("/configs/\n/state/\n/tmp/\n", encoding="utf-8")
     (upstream / "identity.txt").write_text("identidade original", encoding="utf-8")
     (upstream / "prepared.txt").write_text("base preparada\n", encoding="utf-8")
@@ -216,7 +243,7 @@ def update_preview(tmp_path, *, windows_layout, gitignore_policy=False):
         browser, _ = new_browser()
 
     def request(fields=None, *, check=False, refresh_upstream=False, ajax=False):
-        starts_job = fields is not None and fields.get("action") in {"update:apply", "update:resume"}
+        starts_job = fields is not None and fields.get("action") in {"update:apply", "update:resume", "update:restart-daemon"}
         url = address + "/?section=git"
         if check or refresh_upstream:
             url += "&check-update=1"
@@ -314,6 +341,40 @@ def finish_job(web, payload):
     status, reply = web(payload, ajax=True)
     assert status == 200 and reply["ok"], reply.get("message")
     return web()
+
+
+def test_update_prefers_upstream_and_restarts_only_after_installing_it(local_preview):
+    root, _, _, request, fields, _, edit_state, read_state = local_preview
+    edit_state(daemon_version="2026.11.29.7")
+    available = request()
+    assert 'data-update-guide="merge"' in available
+    assert available.count('class="kpi-increase"') == 2
+    assert 'update:restart-daemon' not in UpdateForms(available).forms
+
+    git(root, "merge", "--no-edit", "upstream/main")
+    old_confirmation = fields(request(), "update:restart-daemon")
+
+    upstream = root.parent / "upstream"
+    layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.10"\n', encoding="utf-8")
+    git(upstream, "commit", "-qam", "Publica uma versão mais recente")
+    git(root, "fetch", "upstream", "main")
+    _, refused = request(old_confirmation, ajax=True)
+    assert not refused["ok"] and "versões exibidas mudaram" in refused["message"]["text"]
+    assert read_state().get("daemon_calls", []) == []
+
+    git(root, "merge", "--no-edit", "upstream/main")
+    head = git(root, "rev-parse", "HEAD")
+    restart_page = request()
+    assert 'data-update-guide="restart"' in restart_page
+    assert restart_page.count('class="kpi-increase"') == 1
+    _, result = request(fields(restart_page, "update:restart-daemon"), ajax=True)
+    assert result["ok"] and result["message"]["text"] == "Daemon reiniciado com a versão 2026.11.29.10."
+    assert git(root, "rev-parse", "HEAD") == head
+    assert read_state()["daemon_calls"] == ["restart"]
+    current = request()
+    assert 'data-update-guide="current"' in current
+    assert 'class="kpi-increase"' not in current
 
 
 def test_windows_update_completes_merge_and_restart_in_the_same_remote_job(windows_preview):

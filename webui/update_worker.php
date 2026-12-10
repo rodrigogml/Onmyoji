@@ -28,7 +28,7 @@ $progress = static function (string $step) use ($root, &$job, &$integrating, &$r
     if ($step === 'merge') {
         $integrating = true;
     }
-    if ($step === 'start') {
+    if (in_array($step, ['start', 'restart'], true)) {
         $restartStarted = true;
         $job['deadline'] ??= time() + WEBUI_UPDATE_DAEMON_WAIT_SECONDS;
     }
@@ -51,6 +51,7 @@ try {
     updateWriteJob($root, $job);
     $result = match ($operation) {
         'daemon' => resumeUpdate($root, $job['revision'], $job['local'], progress: $progress),
+        'restart' => updateRestartDaemon($root, $job['revision'], $progress),
         'merge' => applyUpdate($root, $job['revision'], $job['local'], $job['preservation'] ?? '', $job['commitMessage'] ?? '',
             progress: $progress),
         default => throw new RuntimeException('A etapa da atualização é inválida.'),

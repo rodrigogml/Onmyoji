@@ -2294,19 +2294,23 @@ UPDATE_GUIDE_CHECK = r"""
     await waitFor(`document.querySelector('${refresh}:disabled[data-portal-busy]')`,
         'A tela deveria indicar a espera durante a consulta do cabeçalho.');
     await evaluate('window.resumeInitialUpdateCheck()');
-    await waitFor(`window.liveUpstreamChecks === 1 && document.querySelector('${guide}[data-update-guide=current]') &&
-        document.querySelector('${trigger}:disabled') && document.querySelector('${refresh}:enabled') &&
+    await waitFor(`window.liveUpstreamChecks === 1 && document.querySelector('${guide}[data-update-guide=restart]') &&
+        document.querySelector('${trigger}:enabled') && document.querySelector('${refresh}:enabled') &&
         document.querySelector('[data-update-indicator][data-update-checked]:not([data-update-loading])')`,
-        'A versão corrente não deixou a consulta disponível.');
+        'O código atualizado e o daemon anterior devem liberar a opção de reinício.');
     await checkUpdateIndicator('current', '--mint', 'Instância atualizada');
     await evaluate(`(() => {
         const view = document.querySelector('#portal-view[data-portal-view="git"]');
         const heading = view.querySelector('.page-header');
-        const indicators = view.querySelectorAll('.summary-grid > .kpi-card');
+        const indicators = [...view.querySelectorAll('.summary-grid > .kpi-card')];
         if (heading?.querySelector('h1')?.textContent.trim() !== 'Atualização do sistema'
-            || !heading.querySelector(':scope > svg') || indicators.length !== 2
-            || ![...indicators].every(card => card.querySelector('dt > svg') && card.querySelector('dd').textContent.trim() === '2026.12.02.9')
-            || view.querySelector('.kpi-increase')) {
+            || !heading.querySelector(':scope > svg')
+            || indicators.map(card => card.querySelector('dt').textContent.trim()).join(',') !==
+                'Versão do upstream,Versão instalada,Versão do daemon'
+            || indicators.map(card => card.querySelector('dd').textContent.trim()).join(',') !== '2026.12.02.9,2026.12.02.9,2026.12.02.7'
+            || !indicators.every(card => card.querySelector('dt > svg'))
+            || indicators[0].querySelector('.kpi-increase') || indicators[1].querySelector('.kpi-increase')
+            || !indicators[2].querySelector('.kpi-increase')) {
             throw Error('A atualização precisa usar o cabeçalho e os indicadores compartilhados.');
         }
         const panels = [...view.querySelectorAll('.workspace-panels > .content-panel')];
@@ -2347,11 +2351,15 @@ UPDATE_GUIDE_CHECK = r"""
         const ordered = controls.left.right <= controls.right.left
             || (width === 320 && controls.left.bottom <= controls.right.top);
         if (!controls.sameFooter || !insideFooter || !ordered || !controls.fitsViewport || !controls.secondary
-            || !controls.primary || controls.divider !== '0px' || controls.label !== 'Atualizar Shikigami' || controls.hasUac) {
+            || !controls.primary || controls.divider !== '0px' || controls.label !== 'Reiniciar daemon' || controls.hasUac) {
             throw new Error('Os controles devem conservar a ordem e o estilo do painel a ' + width + 'px: ' + JSON.stringify(controls));
         }
     }
     await command('Emulation.clearDeviceMetricsOverride');
+    await evaluate(`document.querySelector('${trigger}').click()`);
+    await waitFor(`document.querySelector('${dialog} input[name="action"][value="update:restart-daemon"]')`,
+        'O botão de reinício deve abrir a confirmação própria.');
+    await evaluate(`document.querySelector('${dialog} [data-portal-close-dialog]').click()`);
 
     const {execFileSync} = await import('node:child_process');
     execFileSync('git', ['switch', '--quiet', '-C', 'main', 'next-version'], {cwd: 'upstream'});
@@ -2382,13 +2390,17 @@ UPDATE_GUIDE_CHECK = r"""
         'O alerta de atualização do KPI não abriu a tela de atualização sem recarregar a página.');
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
     if (!await evaluate(`(() => {
-        const [installed, upstream] = document.querySelectorAll('#portal-view .summary-grid .kpi-card');
-        const value = upstream.querySelector('dd');
+        const [upstream, installed, daemon] = document.querySelectorAll('#portal-view .summary-grid .kpi-card');
+        const value = installed.querySelector('dd');
         const marker = value.querySelector('${newerVersion}');
-        if (!marker || installed.querySelector('.kpi-increase') || installed.querySelector('dd').textContent.trim() !== '2026.12.02.9') return false;
+        const daemonMarker = daemon.querySelector('.kpi-increase');
+        if (!marker || !daemonMarker || upstream.querySelector('.kpi-increase')
+            || upstream.querySelector('dd').textContent.trim() !== '2026.12.02.10'
+            || daemon.querySelector('dd').textContent.trim() !== '2026.12.02.7'
+            || document.querySelector('${trigger}').innerText.trim() !== 'Atualizar Shikigami') return false;
         const texts = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
         let versionText = texts.nextNode();
-        while (versionText && versionText.textContent.trim() !== '2026.12.02.10') versionText = texts.nextNode();
+        while (versionText && versionText.textContent.trim() !== '2026.12.02.9') versionText = texts.nextNode();
         if (!versionText) return false;
         const version = document.createRange();
         version.selectNodeContents(versionText);
@@ -2399,9 +2411,9 @@ UPDATE_GUIDE_CHECK = r"""
         const actualColor = color.fillStyle;
         color.fillStyle = mint;
         const bounds = marker.getBoundingClientRect();
-        return mint && actualColor === color.fillStyle && bounds.width > 0
+        return mint && actualColor === color.fillStyle && getComputedStyle(daemonMarker).color === style.color && bounds.width > 0
             && bounds.left >= version.getBoundingClientRect().right && bounds.right <= value.getBoundingClientRect().right;
-    })()`)) throw Error('A versão .10 deve exibir a seta verde à sua direita ao atualizar de .9.');
+    })()`)) throw Error('As versões instalada e do daemon devem indicar atualização sem trocar a prioridade do botão.');
     await evaluate(`document.querySelector('#update-local-changes-review-trigger').click()`);
     await waitFor("document.querySelector('#update-local-changes-review[open] [data-update-local-path]')",
         'A revisão de alterações locais não permaneceu independente.');
@@ -2644,7 +2656,8 @@ UPDATE_REVIEW_ERROR_CHECK = r"""
 """
 
 
-def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: bool = False) -> None:
+def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: bool = False,
+                           initial_daemon_version: str = "2026.12.02.9") -> None:
     php = shutil.which("php")
     if not php or not shutil.which("git"):
         pytest.skip("PHP CLI e Git são necessários.")
@@ -2661,7 +2674,9 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
     # A integração real do worker e a recuperação do daemon têm uma suíte HTTP própria.
     (upstream / "webui/update_worker.php").write_text(UPDATE_GUIDE_WORKER, encoding="utf-8")
     (upstream / "webui/daemon_status.py").write_text(
-        'print(\'{"running": true, "mode": "process", "version": "2026.12.02.7"}\')\n', encoding="utf-8",
+        'print(\'{"running": true, "mode": "process", "version": "' + initial_daemon_version + '", '
+        '"reachable": true, "linked": true, "active": true, "installed": true, '
+        '"installed_version": "2026.12.02.9", "pid": 1000}\')\n', encoding="utf-8",
     )
     (upstream / ".gitignore").write_text("/configs/\n/state/\n/tmp/\n", encoding="utf-8")
     notes = upstream / "notas.txt"
@@ -2684,7 +2699,9 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
     git(upstream, "switch", "--quiet", "-c", "next-version")
     layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.12.02.10"\n', encoding="utf-8")
     (upstream / "webui/daemon_status.py").write_text(
-        'print(\'{"running": true, "mode": "process", "version": "2026.12.02.10"}\')\n', encoding="utf-8",
+        'print(\'{"running": true, "mode": "process", "version": "2026.12.02.10", '
+        '"reachable": true, "linked": true, "active": true, "installed": true, '
+        '"installed_version": "2026.12.02.10", "pid": 1001}\')\n', encoding="utf-8",
     )
     with (upstream / "webui/public/assets/app.css").open("a", encoding="utf-8", newline="\n") as stylesheet:
         stylesheet.write("\n/* Estilo publicado com a versão .10 no teste. */\n")
@@ -2731,7 +2748,7 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
 
 
 def test_portal_update_guide_keeps_controls_and_advances_context(tmp_path: Path) -> None:
-    run_update_panel_check(tmp_path, UPDATE_GUIDE_CHECK)
+    run_update_panel_check(tmp_path, UPDATE_GUIDE_CHECK, initial_daemon_version="2026.12.02.7")
 
 
 def test_portal_review_remains_open_after_publication_error(tmp_path: Path) -> None:

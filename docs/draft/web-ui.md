@@ -8,7 +8,7 @@ A Web UI será um configurador em PHP e CSS para a instância do Shikigami. Ela 
 - A Visão geral mostra o modo de execução e a versão informada pelo daemon ativo. A seção **Daemon** consulta `list-services` no RPC local e mostra o estado dos serviços. A interface carrega também quando o daemon está indisponível.
 - Visão do Codex com os valores registrados localmente, incluindo executável, modelo, esforço de raciocínio, sandbox, política de aprovação e diretórios adicionais. As verificações de login, catálogo e modelo integram a fase 2.
 - Lista de skills registradas, gravação automática da preferência de publicação e tela individual para configurar metadados, editar arquivos e revisar propostas. [Gestão de Skills](../../webui/docs/skills.md)
-- **Atualização do sistema**, disponível no cabeçalho e em **Configurações › Manutenção**. A tela mostra a versão instalada, a versão do upstream e os commits pendentes.
+- **Atualização do sistema**, disponível no cabeçalho e em **Configurações › Manutenção**. A tela mostra a versão do upstream, a instalada, a do daemon em execução e os commits pendentes.
 - Navegação para os módulos das próximas fases com indicação explícita do que está planejado. Cada ação disponível executa uma operação real e apresenta resultado verificável.
 
 > [!NOTE]
@@ -41,6 +41,8 @@ Ao ativar o canal, o painel abre o catálogo real da conta. A busca alcança tí
 O ícone no cabeçalho abre **Atualização do sistema**. A tela mostra os dados locais primeiro e consulta o remoto `upstream/main` a cada abertura ou recarga. Durante a consulta, **Consultar upstream** mostra **Verificando…**. O resultado atualiza a tela e o cabeçalho. A verificação em segundo plano do cabeçalho pode reaproveitar o resultado por até 30 minutos.
 
 **Consultar upstream** fica à esquerda de **Atualizar Shikigami** e repete a consulta ao remoto para contar os commits que faltam na branch da instância. A página anuncia uma nova versão quando o número do upstream é maior. Se o número for igual ou menor e houver commits pendentes, ela indica que há revisões a integrar e mantém a ação disponível. Se a consulta falhar, a versão do upstream fica indisponível e a notificação oferece **Consultar novamente**. A consulta deixa a branch local intacta.
+
+Os cartões mostram **Versão do upstream**, **Versão instalada** e **Versão do daemon**, nessa ordem. A seta no cartão da instalação indica que há uma versão mais recente no upstream. A seta no cartão do daemon indica que a versão em execução difere da instalada. Enquanto houver commits do upstream para integrar, a ação principal é **Atualizar Shikigami**. Quando a instalação já incorpora o upstream e falta carregar a versão instalada no daemon, a ação passa a ser **Reiniciar daemon**. O painel pede confirmação e verifica a versão em execução após o reinício.
 
 O painel **Alterações locais** conta os arquivos já na abertura da tela. **Revisar alterações** fica disponível quando há arquivos para revisar. Se a instância tiver um destino próprio de publicação no `origin`, use **Commit e push** na revisão. **Origem Remoto** mostra o repositório e **Origem Branch** mostra o destino do envio. O painel usa a branch rastreada no `origin` quando configurada e o nome da branch local nos demais casos. A publicação pode incluir commits locais anteriores ainda ausentes no destino. A revisão é invalidada se os arquivos ou o destino mudarem. [Git push](https://git-scm.com/docs/git-push)
 

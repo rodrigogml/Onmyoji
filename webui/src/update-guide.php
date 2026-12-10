@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion): array
+function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion, string $restartRevision): array
 {
     $available = $update['status'] === 'available';
     $current = $update['status'] === 'current';
@@ -25,6 +25,7 @@ function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion): ar
         'dialogMessage' => '',
         'revision' => '',
         'canOpen' => $available,
+        'restartOnly' => false,
         'canRun' => false,
         'canPublish' => false,
         'publishRevision' => '',
@@ -35,7 +36,9 @@ function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion): ar
         'actions' => [],
     ];
     if (in_array($job['status'] ?? null, ['queued', 'running'], true)) {
-        return ['stage' => 'busy', 'title' => 'Atualização em andamento', 'message' => $job['message']] + $guide;
+        $restartOnly = ($job['operation'] ?? null) === 'restart';
+        return ['stage' => 'busy', 'title' => $restartOnly ? 'Reinício do daemon em andamento' : 'Atualização em andamento',
+            'message' => $job['message'], 'restartOnly' => $restartOnly] + $guide;
     }
 
     $recovery = $update['recovery'] ?? null;
@@ -52,6 +55,7 @@ function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion): ar
             'revision' => $recovery['revision'],
             'canOpen' => true,
             'canRun' => $canRun,
+            'restartOnly' => $restart && !$migrationOnly && empty($recovery['migration']) && $restartRevision !== '',
             'actions' => $canRun ? [[
                 'id' => 'update:resume', 'label' => $restart ? $label : 'Retomar atualização', 'revision' => $recovery['revision'],
             ]] : [],
@@ -78,6 +82,15 @@ function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion): ar
             'stage' => 'gitignore', 'dialogTitle' => 'Sincronizar o .gitignore', 'canOpen' => true, 'canRun' => true,
             'detail' => 'Sincronize as exclusões gerenciadas para retirar os arquivos operacionais da revisão de alterações.',
             'actions' => [['id' => 'update:synchronize-gitignore', 'label' => 'Sincronizar exclusões', 'revision' => $update['gitignoreRevision']]],
+        ] + $guide;
+    }
+    if ($restartRevision !== '' && !isset($update['blocked'])) {
+        return [
+            'stage' => 'restart', 'title' => 'Reinício do daemon pendente', 'dialogTitle' => 'Reiniciar daemon',
+            'message' => 'Reinicie o daemon para carregar a versão instalada.',
+            'dialogMessage' => 'O daemon e os módulos habilitados serão reiniciados para carregar a versão instalada.',
+            'canOpen' => true, 'canRun' => true, 'restartOnly' => true,
+            'actions' => [['id' => 'update:restart-daemon', 'label' => 'Reiniciar daemon', 'revision' => $restartRevision]],
         ] + $guide;
     }
     if (!$available) {

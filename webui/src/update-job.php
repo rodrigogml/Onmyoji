@@ -14,6 +14,7 @@ const WEBUI_UPDATE_JOB_STEPS = [
     'migrate' => 'Migrando estado…',
     'restore' => 'Restaurando alterações…',
     'start' => 'Iniciando daemon…',
+    'restart' => 'Reiniciando daemon…',
     'verify' => 'Verificando atualização…',
 ];
 
@@ -61,7 +62,7 @@ function updateJobInProgress(string $root): bool
 function updateJobPhase(array $job): string
 {
     return ($job['phase'] ?? null) === 'daemon'
-        || ($job['operation'] ?? null) === 'daemon'
+        || in_array($job['operation'] ?? null, ['daemon', 'restart'], true)
         || in_array($job['step'] ?? null, ['stop', 'migrate', 'start'], true)
         ? 'daemon' : 'pull';
 }
@@ -102,6 +103,9 @@ function updateEnqueueJob(string $root, string $operation, string $revision, boo
                 throw new RuntimeException('A recuperação exibida mudou. Recarregue a página antes de continuar.');
             }
         }
+        if ($operation === 'restart') {
+            updateRequireDaemonRestart($root, $revision);
+        }
         $id = bin2hex(random_bytes(16));
         updateWriteJob($root, ['id' => $id, 'status' => 'queued', 'created' => time(), 'operation' => $operation,
             'step' => 'queued', 'message' => WEBUI_UPDATE_JOB_STEPS['queued'],
@@ -123,6 +127,9 @@ function updateEnqueueJob(string $root, string $operation, string $revision, boo
         }
         throw $failure;
     }
-    return $operation === 'daemon' ? 'Etapa do daemon iniciada. O andamento continuará se a interface for reiniciada.'
-        : 'Atualização iniciada. A integração do upstream está em andamento.';
+    return match ($operation) {
+        'restart' => 'Reinício do daemon solicitado.',
+        'daemon' => 'Etapa do daemon iniciada. O andamento continuará se a interface for reiniciada.',
+        default => 'Atualização iniciada. A integração do upstream está em andamento.',
+    };
 }

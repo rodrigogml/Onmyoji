@@ -279,7 +279,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
                 throw new RuntimeException($preserved['message']);
             }
             $success = $preserved['message'];
-        } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume', 'update:restore-local', 'update:keep-backup'], true)) {
+        } elseif ($section === 'git' && in_array($action, ['update:apply', 'update:resume', 'update:restart-daemon', 'update:restore-local', 'update:keep-backup'], true)) {
             $settingsAction = true;
             ignore_user_abort(true);
             set_time_limit(600);
@@ -290,10 +290,11 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $success = match ($action) {
                 'update:apply' => updateStartJob($root, $revision, $localUpdate, '', $mergeMessage),
                 'update:resume' => updateStartDaemonJob($root, $revision, $localUpdate),
+                'update:restart-daemon' => updateEnqueueJob($root, 'restart', $revision, $localUpdate, ''),
                 'update:restore-local' => resumeLocalUpdate($root, $revision),
                 'update:keep-backup' => keepLocalUpdateBackup($root, $revision),
             };
-            if (in_array($action, ['update:apply', 'update:resume'], true)) {
+            if (in_array($action, ['update:apply', 'update:resume', 'update:restart-daemon'], true)) {
                 $submittedKind = 'pending';
             }
         } elseif ($section === 'keepass' && str_starts_with($action, 'keepass:')) {
@@ -717,14 +718,25 @@ switch ($section) {
         break;
     case 'git':
         $revision = $update['revision'];
-        $updateGuide = buildUpdateGuide($update, $activeUpdateJob, $hasNewerVersion);
+        $daemonVersionState = updateDaemonVersionState($root, $update, $installedVersion);
+        $updateGuide = buildUpdateGuide($update, $activeUpdateJob, $hasNewerVersion, $daemonVersionState['restartRevision']);
         $summary = [
-            ['label' => 'Versão instalada', 'value' => $installedVersion ?: 'Indisponível', 'icon' => 'instance'],
             [
                 'label' => 'Versão do upstream',
                 'value' => $upstreamVersion ?: ($updateChecked ? 'Indisponível' : 'Aguardando consulta'),
                 'icon' => 'update',
+            ],
+            [
+                'label' => 'Versão instalada',
+                'value' => $installedVersion ?: 'Indisponível',
+                'icon' => 'instance',
                 'increaseLabel' => $hasNewerVersion ? 'Versão mais recente disponível' : null,
+            ],
+            [
+                'label' => 'Versão do daemon',
+                'value' => $daemonVersionState['version'] ?: 'Indisponível',
+                'icon' => 'daemon',
+                'increaseLabel' => $daemonVersionState['versionMismatch'] ? 'Reinicie o daemon para carregar a versão instalada' : null,
             ],
         ];
         $originRemote = $update['originRemote'] ?? '';

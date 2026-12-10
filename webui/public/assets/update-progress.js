@@ -8,6 +8,7 @@ const actionPhase = new Map([
     ['update:keep-backup', 'preserve'],
     ['update:apply', 'pull'],
     ['update:resume', 'daemon'],
+    ['update:restart-daemon', 'daemon'],
 ]);
 const localMethods = { publish: 'Commit e push', commit: 'Commit', stash: 'Stash' };
 const stateLabel = {

@@ -22,6 +22,67 @@ function readUpdate(string $root): array
     return updateReadLocalState($root, updateReadReferences($root));
 }
 
+/** Compara a versão confirmada por RPC com a instalada e vincula a confirmação ao processo observado. */
+function updateDaemonVersionState(string $root, array $update, string $installed): array
+{
+    $daemon = [];
+    try {
+        $daemon = daemonControlCall($root, ['--control-status'], 5);
+    } catch (RuntimeException) {
+        // A consulta ao daemon é independente da consulta ao Git.
+    }
+    $version = $daemon['version'] ?? null;
+    $known = ($daemon['reachable'] ?? false) === true && is_string($version)
+        && preg_match('/\A\d{4}\.\d{2}\.\d{2}\.\d+\z/', $version) === 1;
+    $versionMismatch = $known && $installed !== '' && $version !== $installed;
+    $canRestart = $versionMismatch && $update['status'] === 'current' && $update['available'] !== ''
+        && version_compare($installed, $update['available'], '>=')
+        && ($daemon['linked'] ?? false) === true && ($daemon['installed'] ?? false) === true
+        && ($daemon['active'] ?? false) === true && ($daemon['installed_version'] ?? null) === $installed;
+
+    return [
+        'version' => $known ? $version : '',
+        'versionMismatch' => $versionMismatch,
+        'restartRevision' => $canRestart ? hash('sha256', json_encode([
+            $update['head'], $update['available'], $installed, $version, $daemon['pid'] ?? null, $daemon['started_at'] ?? null,
+        ], JSON_THROW_ON_ERROR)) : '',
+    ];
+}
+
+/** Recusa uma confirmação desatualizada antes de programar ou executar o reinício. */
+function updateRequireDaemonRestart(string $root, string $revision): string
+{
+    $update = readUpdate($root);
+    if (isset($update['recovery']) || isset($update['localRecovery']) || isset($update['blocked']) || !empty($update['gitignoreRevision'])) {
+        throw new RuntimeException('Conclua a etapa pendente da atualização antes de reiniciar o daemon.');
+    }
+    $state = updateDaemonVersionState($root, $update, $update['version']);
+    if ($state['restartRevision'] === '' || !hash_equals($state['restartRevision'], $revision)) {
+        throw new RuntimeException('As versões exibidas mudaram. Confira o estado atual antes de continuar.');
+    }
+    return $update['version'];
+}
+
+/** Reinicia somente o daemon e confirma que ele carregou a versão instalada. */
+function updateRestartDaemon(string $root, string $revision, Closure $progress): string
+{
+    return updateWithLock($root, static function () use ($root, $revision, $progress): string {
+        $installed = updateRequireDaemonRestart($root, $revision);
+        $progress('restart');
+        $result = daemonControlCall($root, ['--action', 'restart'], 180);
+        if (($result['ok'] ?? false) !== true) {
+            throw new RuntimeException($result['message'] ?? 'Não foi possível confirmar o reinício do daemon.');
+        }
+        $progress('verify');
+        $state = daemonControlCall($root, ['--control-status'], 5);
+        if (($state['reachable'] ?? false) !== true || ($state['linked'] ?? false) !== true
+            || ($state['version'] ?? null) !== $installed) {
+            throw new RuntimeException('O daemon reiniciou, mas a versão instalada não foi confirmada em execução.');
+        }
+        return 'Daemon reiniciado com a versão ' . $installed . '.';
+    });
+}
+
 function updateReadReferences(string $root): array
 {
     $state = ['status' => 'unavailable', 'head' => '', 'version' => '', 'available' => '', 'missing' => 0, 'revision' => '',
