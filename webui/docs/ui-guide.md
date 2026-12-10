@@ -44,7 +44,7 @@ Em novos componentes, use as propriedades de `app.css` conforme o papel visual. 
 
 No grupo **Configurações › Geral**, **Anexos** e **Áudio** aparecem logo após **Skin** e controlam as conversas Web. Em **Configurações › Canais de comunicação › Telegram**, configure o recebimento, o envio, as preferências do bot e o áudio do Telegram. A página também mostra a referência KeePass do bot e permite gerar um PIN de pareamento.
 
-Configure os limites de entrada e saída separadamente. A cota de armazenamento conta os anexos retidos da conversa. Uma redução de cota afeta novas operações sem remover os arquivos existentes. A seção Telegram mostra os limites por arquivo após considerar a API do bot.
+Configure os limites de entrada e saída separadamente. Cada canal aceita configurar até 50 anexos por mensagem recebida e até 50 por resposta enviada, sujeitos às cotas de tamanho. A cota de armazenamento conta os anexos retidos da conversa. Uma redução de cota afeta novas operações sem remover os arquivos existentes. A seção Telegram mostra os limites por arquivo após considerar a API do bot.
 
 Os limites de áudio se somam aos limites de anexos. Um teto de tamanho igual a zero usa o teto geral do canal. Para limitar a duração, disponibilize `ffprobe` e `ffmpeg` no PATH do daemon. Os controles de transcrição de voz e de arquivos de áudio são independentes da síntese. Na Web, a resposta em texto fica disponível se o áudio não puder ser gerado.
 

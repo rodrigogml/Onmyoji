@@ -105,7 +105,7 @@ $sections = [
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'python' => ['label' => 'Python e bibliotecas', 'group' => 'Manutenção', 'icon' => 'terminal'],
     'skin' => ['label' => 'Skin', 'group' => 'Geral', 'icon' => 'palette', 'menu' => 'settings'],
-    'anexos' => ['label' => 'Anexos', 'group' => 'Geral', 'icon' => 'file', 'menu' => 'settings'],
+    'anexos' => ['label' => 'Anexos', 'group' => 'Geral', 'icon' => 'paperclip', 'menu' => 'settings'],
     'audio' => ['label' => 'Áudio', 'group' => 'Geral', 'icon' => 'microphone', 'menu' => 'settings'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],

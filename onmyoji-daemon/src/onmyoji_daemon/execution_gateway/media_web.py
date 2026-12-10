@@ -14,17 +14,17 @@ from ..config_publication import write_instance_text
 from ..mcp.configuration import McpConfiguration, McpConfigurationError
 from ..setup_initial import InitialSetupError, initial_installation_lock
 from ..telegram import Settings
-from .media_policy import (MIB, TELEGRAM_DOWNLOAD_BYTES, TELEGRAM_UPLOAD_BYTES,
+from .media_policy import (MAX_ATTACHMENTS_PER_MESSAGE, MIB, TELEGRAM_DOWNLOAD_BYTES, TELEGRAM_UPLOAD_BYTES,
                            MediaPolicyError, normalized_extensions, policy_path, read_policy)
 
 
 FILES = {
     "max_attachment_bytes": ("Tamanho por arquivo recebido (MiB)", "size", 1, 2048),
     "max_batch_attachment_bytes": ("Total recebido por mensagem (MiB)", "size", 1, 8192),
-    "max_inbound_count": ("Quantidade recebida por mensagem", "number", 1, 10),
+    "max_inbound_count": ("Quantidade recebida por mensagem", "number", 1, MAX_ATTACHMENTS_PER_MESSAGE),
     "max_outbound_media_bytes": ("Tamanho por arquivo enviado (MiB)", "size", 1, 2048),
     "max_outbound_batch_bytes": ("Total enviado por resposta (MiB)", "size", 1, 8192),
-    "max_outbound_media_per_turn": ("Quantidade enviada por resposta", "number", 1, 20),
+    "max_outbound_media_per_turn": ("Quantidade enviada por resposta", "number", 1, MAX_ATTACHMENTS_PER_MESSAGE),
     "max_retained_attachment_bytes": ("Cota de armazenamento por conversa (MiB)", "size", 1, 32768),
     "extensions": ("Extensões aceitas na entrada (vazio = formatos do canal)", "extensions"),
 }

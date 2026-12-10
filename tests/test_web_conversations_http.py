@@ -106,8 +106,8 @@ def test_channel_media_pages_save_web_policy_without_changing_telegram(tmp_path,
         revision = re.search(r'name="revision" value="([0-9a-f]{64})"', page)[1]
         form = {"csrf": csrf_from(page), "action": "channel-media:web_files", "revision": revision,
                 "fields[max_attachment_bytes]": "2", "fields[max_batch_attachment_bytes]": "4",
-                "fields[max_inbound_count]": "1", "fields[max_outbound_media_bytes]": "8",
-                "fields[max_outbound_batch_bytes]": "16", "fields[max_outbound_media_per_turn]": "3",
+                "fields[max_inbound_count]": "50", "fields[max_outbound_media_bytes]": "8",
+                "fields[max_outbound_batch_bytes]": "16", "fields[max_outbound_media_per_turn]": "50",
                 "fields[max_retained_attachment_bytes]": "32", "fields[extensions]": "PDF, xml"}
         status, _, saved = open_panel(browser, url, route, form, headers={"Accept": "application/json"})
         assert status == 200 and json.loads(saved)["ok"] is True
@@ -115,9 +115,14 @@ def test_channel_media_pages_save_web_policy_without_changing_telegram(tmp_path,
         settings = Settings.load(tmp_path, gateway.settings.data_dir)
         assert settings.web_files.max_attachment_bytes == 2 * 1024**2
         assert settings.web_files.max_outbound_media_bytes == 8 * 1024**2
+        assert settings.web_files.max_inbound_count == settings.web_files.max_outbound_media_per_turn == 50
         assert settings.web_files.extensions == "pdf,xml"
         assert settings.telegram_files.max_attachment_bytes == 20 * 1024**2
         assert open_panel(browser, url, route, form, headers={"Accept": "application/json"})[0] == 409
+        form["revision"] = re.search(r'name="revision" value="([0-9a-f]{64})"', json.loads(saved)["markup"])[1]
+        for field in ("fields[max_inbound_count]", "fields[max_outbound_media_per_turn]"):
+            status, _, error = open_panel(browser, url, route, form | {field: "51"}, headers={"Accept": "application/json"})
+            assert status == 422 and "entre 1 e 50" in json.loads(error)["message"]["text"]
         audio_page = open_panel(browser, url, "/?section=audio")[2]
         assert "Áudio das conversas Web" in audio_page
         audio_form = {"csrf": csrf_from(audio_page), "action": "channel-media:web_audio",
@@ -126,7 +131,10 @@ def test_channel_media_pages_save_web_policy_without_changing_telegram(tmp_path,
                       "fields[audio_in_seconds]": "0", "fields[audio_out_seconds]": "0",
                       "fields[voice_format]": "mp3", "fields[voice_speed]": "1", "fields[voice_max_text]": "3000"}
         assert open_panel(browser, url, "/?section=audio", audio_form, headers={"Accept": "application/json"})[0] == 200
-        assert "Anexos do Telegram" in open_panel(browser, url, "/?section=telegram")[2]
+        telegram_page = open_panel(browser, url, "/?section=telegram")[2]
+        assert "Anexos do Telegram" in telegram_page
+        assert 'class="primary-button secondary-button">Gerar PIN de pareamento' in telegram_page
+        assert 'class="primary-button secondary-button">Desabilitar recebimento' in telegram_page
         gateway.settings = Settings.load(tmp_path, gateway.settings.data_dir)
         assert gateway.settings.web_audio.voice_max_text == 3000
         assert gateway.settings.telegram_audio.voice_max_text == 3500
@@ -134,7 +142,7 @@ def test_channel_media_pages_save_web_policy_without_changing_telegram(tmp_path,
         with closing(start_web_conversations(gateway)):
             status, options = request(browser, url, "/api/conversations/options?attachments=1")
             assert status == 200 and options["limits"] == {
-                "max_files": 1, "max_file_bytes": 2 * 1024**2, "max_batch_bytes": 4 * 1024**2,
+                "max_files": 50, "max_file_bytes": 2 * 1024**2, "max_batch_bytes": 4 * 1024**2,
                 "max_audio_bytes": 1024**2, "max_audio_seconds": 0,
             }
 

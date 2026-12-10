@@ -17,6 +17,7 @@ import tempfile
 import time
 from typing import BinaryIO, TYPE_CHECKING, Any
 
+from ..execution_gateway.media_policy import MAX_ATTACHMENTS_PER_MESSAGE
 from .audio import AUDIO_SUFFIXES, playable_media_type
 from .repository import MAX_CURSOR, MAX_PAGE, PUBLIC_ID, WebConversationError, _validate_id, _validate_text
 
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
 MAX_ATTACHMENT_NAME = 240
 MAX_MESSAGE_ATTACHMENTS = 10
-MAX_STAGED_ATTACHMENTS = 32
+MAX_STAGED_ATTACHMENTS = MAX_ATTACHMENTS_PER_MESSAGE
 MAX_RETAINED_ATTACHMENTS = 2048
 DEFAULT_ATTACHMENT_BATCH = 50 * 1024 * 1024
 STAGED_SECONDS = 24 * 60 * 60

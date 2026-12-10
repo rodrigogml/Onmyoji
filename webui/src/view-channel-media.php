@@ -34,17 +34,17 @@ $channelMediaTitles = [
                 <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                 <input type="hidden" name="action" value="telegram:receiver">
                 <input type="hidden" name="revision" value="<?= $telegram['receiver_enabled'] ? 'enabled' : 'disabled' ?>">
-                <button type="submit" class="secondary-button"><?= $telegram['receiver_enabled'] ? 'Desabilitar recebimento' : 'Habilitar recebimento' ?></button>
+                <button type="submit" class="primary-button secondary-button"><?= $telegram['receiver_enabled'] ? 'Desabilitar recebimento' : 'Habilitar recebimento' ?></button>
             </form>
             <?php if ($telegram['receiver_enabled']) : ?>
                 <form method="post" action="<?= $escape($sectionUrl($section)) ?>" data-portal-form data-portal-pending="Gerando PIN…">
                     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
                     <input type="hidden" name="action" value="telegram:pair">
                     <input type="hidden" name="revision" value="pair">
-                    <button type="submit" class="secondary-button">Gerar PIN de pareamento</button>
+                    <button type="submit" class="primary-button secondary-button">Gerar PIN de pareamento</button>
                 </form>
             <?php endif; ?>
-            <a class="secondary-button" href="<?= $escape($sectionUrl('daemon')) ?>" data-portal-nav>Ver serviço do daemon</a>
+            <a class="primary-button secondary-button" href="<?= $escape($sectionUrl('daemon')) ?>" data-portal-nav>Ver serviço do daemon</a>
         </footer>
     </section>
 <?php endif; ?>
@@ -54,7 +54,11 @@ $channelMediaTitles = [
     <form class="panel settings-form" method="post" action="<?= $escape($sectionUrl($section)) ?>"
           aria-labelledby="<?= $escape($id) ?>-title" data-portal-form data-portal-pending="Salvando configuração…">
         <header class="panel-header">
-            <?= $icon(str_ends_with($id, '_audio') ? 'microphone' : 'file') ?>
+            <?= $icon(match ($id) {
+                'web_files', 'telegram_files' => 'paperclip',
+                'web_audio', 'telegram_audio' => 'microphone',
+                default => 'sliders',
+            }) ?>
             <h2 id="<?= $escape($id) ?>-title"><?= $escape($channelMediaTitles[$id]) ?></h2>
         </header>
         <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">

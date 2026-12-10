@@ -13,14 +13,13 @@ import stat
 import time
 
 from ..mcp.artifacts import authorized_file, reject_links, transfer_roots
-from ..execution_gateway.response import MEDIA, UNAVAILABLE, response_text
+from ..execution_gateway.response import MAX_BLOCKS, MEDIA, UNAVAILABLE, response_text
 from ..execution_gateway.media_policy import MediaPolicyError, channel_audio, channel_files
 from ..execution_gateway.web_attachments import WebAttachmentPreparationError, stage_web_attachment, web_execution_staging
 from .attachments import MAX_RETAINED_ATTACHMENTS, RASTER_FORMATS, WebAttachmentFiles, migrate_web_attachments
 from .repository import MAX_ACTIVITY, MAX_PAGE, WebConversationError, _search_key, _validate_text
 
 
-MAX_BLOCKS = 20
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_DELIVERIES = 50
 FILE_KINDS = ("file", "image", "audio", "voice")
@@ -153,7 +152,7 @@ def _error(code, message):
 
 def _validate_blocks(blocks):
     if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_BLOCKS:
-        raise _error("invalid_blocks", "Informe entre 1 e 20 blocos.")
+        raise _error("invalid_blocks", f"Informe entre 1 e {MAX_BLOCKS} blocos.")
     for block in blocks:
         if not isinstance(block, dict) or not isinstance(block.get("type"), str):
             raise _error("invalid_blocks", "Bloco inválido.")

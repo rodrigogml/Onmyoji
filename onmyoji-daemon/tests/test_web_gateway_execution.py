@@ -1445,6 +1445,37 @@ def stage_upload(gateway, owner, conversation, name, contents):
     return metadata["id"], prepared.path
 
 
+def test_web_submits_and_returns_fifty_attachments_in_one_turn(web_gateway):
+    gateway, app = web_gateway
+    gateway.settings = replace(gateway.settings, web_files=replace(
+        gateway.settings.web_files, max_inbound_count=50, max_outbound_media_per_turn=50,
+    ))
+    owner = "9" * 64
+    conversation = gateway.store.web_create(owner, "Documentos")["id"]
+    identifiers = [stage_upload(gateway, owner, conversation, f"Documento {index}.txt", b"Conteudo")[0]
+                   for index in range(50)]
+
+    with pytest.raises(WebConversationError) as error:
+        stage_upload(gateway, owner, conversation, "Documento extra.txt", b"Conteudo")
+    assert error.value.code == "attachment_quota_exceeded"
+
+    app.final_response = json.dumps({"version": 1, "blocks": [
+        {"type": "text", "text": "Documentos conferidos."},
+        *({"type": "file", "source": "attachment", "reference": identifier, "caption": ""}
+          for identifier in identifiers),
+    ]})
+    sent = gateway.store.web_submit(owner, conversation, "f" * 16, "Confira os documentos",
+                                    attachment_ids=identifiers, attachment_count_limit=50)
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    messages = gateway.store.web_history(owner, conversation)["messages"]
+    assert messages[0]["id"] == sent["id"] and messages[0]["state"] == "completed"
+    assert len(messages[0]["attachments"]) == 50
+    assert messages[-1]["blocks"][0]["text"] == "Documentos conferidos."
+    assert [block["type"] for block in messages[-1]["blocks"]] == ["text", *(["file"] * 50)]
+
+
 def test_web_attachments_only_turn_passes_raster_and_document_separately(web_gateway):
     gateway, app = web_gateway
     owner = "9" * 64

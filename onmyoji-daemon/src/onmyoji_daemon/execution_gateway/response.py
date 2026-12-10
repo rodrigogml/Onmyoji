@@ -7,10 +7,12 @@ import re
 
 from jsonschema import Draft202012Validator
 
+from .media_policy import MAX_ATTACHMENTS_PER_MESSAGE
+
 
 VERSION = 1
 MAX_BYTES = 64 * 1024
-MAX_BLOCKS = 20
+MAX_BLOCKS = MAX_ATTACHMENTS_PER_MESSAGE + 1  # Permite texto junto ao lote máximo de arquivos.
 MAX_REPLY_BYTES = 12 * 1024
 MEDIA = ("file", "image", "image_edit", "audio", "voice")
 INTERACTIVE = ("question", "grid", "image_edit")

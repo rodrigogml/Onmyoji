@@ -257,7 +257,7 @@ export function bindChatAttachments(chat, {
         if (!files.length) return;
         const { uploadIds } = draftCheckpoint(thread);
         const limits = directory(thread).limits;
-        const limit = limits?.max_files ?? 10;
+        const limit = limits?.max_files ?? 50;
         let bytes = thread.attachmentDraft.reduce((total, { file }) => total + file.size, 0);
         let added = 0;
         let warning = '';

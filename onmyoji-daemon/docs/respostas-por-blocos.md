@@ -35,4 +35,4 @@ No Telegram, o Gateway entrega texto, mídia e figurinhas na ordem dos blocos. P
 > [!NOTE]
 > Respostas antigas em texto continuam legíveis no histórico. O envio dinâmico durante o trabalho e a composição nos fluxos sem `turn/start` explícito continuam disponíveis, inclusive em metas nativas. Uma resposta estruturada recuperada usa o registro de finalização e as mesmas chaves de entrega.
 
-O Gateway limita o envelope a 20 blocos e 64 KiB. Mídia respeita as cotas do canal e da conversa. Um bloco inválido ou indisponível aparece como aviso na posição original. Uma falha de transporte incerta preserva o registro da entrega para evitar repetir um envio possivelmente concluído.
+O Gateway limita o envelope a 51 blocos e 64 KiB. Isso permite uma resposta de texto acompanhada de até 50 anexos quando as cotas do canal e da conversa comportarem o lote. Um bloco inválido ou indisponível aparece como aviso na posição original. Uma falha de transporte incerta preserva o registro da entrega para evitar repetir um envio possivelmente concluído.
