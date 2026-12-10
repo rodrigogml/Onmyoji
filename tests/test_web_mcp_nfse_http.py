@@ -20,8 +20,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
 
 from tests.test_web_conversations_http import panel
-from tests.test_web_keepass_access_http import KeepassPage
-from tests.test_web_keepass_http import SETTINGS_DECOY, SETTINGS_PASSWORD, configured_passwords, post_keepass
+from tests.test_web_keepass_http import configured_passwords, post_keepass
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from tests.web_chromium import run_browser_check
 from webui import start
@@ -137,29 +136,26 @@ def post_json(browser, base, fields):
         return response.status, result
 
 
-def post_unlock(browser, base, csrf, password):
-    return open_panel(browser, base, NFSE, {
-        "action": "keepass-settings:unlock", "csrf": csrf, "revision": "", "password": password,
-    }, headers=HEADERS)
-
-
 def open_nfse(browser, base):
     status, _, page = open_panel(browser, base, NFSE + "&vault_profile=fiscal")
     assert status == 200
     private_response(page)
-    return KeepassPage(page).require_grant("settings").token, page
+    assert 'id="mcp-nfse-profiles"' in page
+    assert 'id="mcp-nfse-unlock"' not in page
+    assert 'data-keepass-scope=' not in page and 'name="grant"' not in page
+    return page
 
 
-def post_diagnosis(browser, base, csrf, grant):
+def post_diagnosis(browser, base, csrf):
     status, headers, body = open_panel(browser, base, NFSE, {
-        "action": "mcp-nfse:test", "csrf": csrf, "revision": "", "grant": grant, "profile": "matriz", "vault_profile": "fiscal",
+        "action": "mcp-nfse:test", "csrf": csrf, "revision": "", "profile": "matriz", "vault_profile": "fiscal",
     }, headers=HEADERS)
     private_response(body)
     assert headers.get_content_type() == "application/json"
     return status, json.loads(body)
 
 
-def test_a1_upload_requires_admin_csrf_and_real_keepass_unlock(nfse_panel, certificate_a1):
+def test_a1_upload_requires_admin_csrf_and_an_allowed_valid_certificate(nfse_panel, certificate_a1):
     """As recusas de upload não modificam o KDBX."""
     base, browser, csrf, database, trust, _ = nfse_panel
     initial = database.read_bytes()
@@ -169,18 +165,11 @@ def test_a1_upload_requires_admin_csrf_and_real_keepass_unlock(nfse_panel, certi
         "cnpj": CNPJ, "vault_profile": "fiscal", "pfx": pfx, "password": PFX_PASSWORD,
     }
     anonymous, _ = new_browser(HTTPSHandler(context=trust))
+    assert open_panel(anonymous, base, NFSE, headers=HEADERS)[0] == 401
     assert post_json(anonymous, base, fields)[0] == 401
     assert post_json(browser, base, fields | {"csrf": "incorreto"})[0] == 403
-    assert post_json(browser, base, fields)[0] == 403
-
-    post_keepass(browser, base, csrf, "", "configure", namespace="keepass-access", **configured_passwords())
-    assert post_unlock(browser, base, csrf, SETTINGS_DECOY)[0] == 200
-    _, _, decoy_page = open_panel(browser, base, "/?section=keepass")
-    decoy_grant = KeepassPage(decoy_page).require_grant("settings").token
-    assert post_json(browser, base, fields | {"grant": decoy_grant})[0] == 403
-    assert post_unlock(browser, base, csrf, SETTINGS_PASSWORD)[0] == 200
-    grant, _ = open_nfse(browser, base)
-    fields["grant"] = grant
+    assert post_diagnosis(anonymous, base, csrf)[0] == 401
+    assert post_diagnosis(browser, base, "incorreto")[0] == 403
 
     assert post_json(browser, base, fields | {"pfx": "caractere inv\u00e1lido !"})[0] in {400, 422}
     assert post_json(browser, base, fields | {"pfx": b64encode(b"0" * 65_537).decode("ascii")})[0] in {400, 413, 422}
@@ -189,19 +178,28 @@ def test_a1_upload_requires_admin_csrf_and_real_keepass_unlock(nfse_panel, certi
     assert database.read_bytes() == initial
 
 
-@pytest.mark.parametrize("password", [PFX_PASSWORD, ""], ids=["com-senha", "sem-senha"])
-def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(nfse_panel, certificate_a1, password):
-    """O upload mantém o anexo e a senha no cofre e o diagnóstico repete a leitura persistida."""
+@pytest.mark.parametrize(
+    ("password", "keepass_screens_configured"),
+    [(PFX_PASSWORD, True), ("", False)],
+    ids=["arquivo-com-senha-telas-bloqueadas", "arquivo-sem-senha-telas-sem-configuracao"],
+)
+def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(
+    nfse_panel, certificate_a1, password, keepass_screens_configured,
+):
+    """O cadastro e o diagnóstico usam o perfil configurado sem autorização da tela KeePass."""
     from pykeepass import PyKeePass
 
     base, browser, csrf, database, _, _ = nfse_panel
-    post_keepass(browser, base, csrf, "", "configure", namespace="keepass-access", **configured_passwords())
-    assert post_unlock(browser, base, csrf, SETTINGS_PASSWORD)[0] == 200
-    grant, _ = open_nfse(browser, base)
+    if keepass_screens_configured:
+        post_keepass(browser, base, csrf, "", "configure", namespace="keepass-access", **configured_passwords())
+        for section, action in (("keepass", "keepass-settings:unlock"), ("keepass-access", "keepass-access:unlock")):
+            status, _, page = open_panel(browser, base, f"/?section={section}")
+            assert status == 200 and f'value="{action}"' in page
+    assert 'id="mcp-nfse-add-button"' in open_nfse(browser, base)
     pfx = certificate_a1(password)
     encoded = b64encode(pfx).decode("ascii")
     fields = {
-        "action": "mcp-nfse:save", "csrf": csrf, "revision": "", "grant": grant, "profile": "matriz",
+        "action": "mcp-nfse:save", "csrf": csrf, "revision": "", "profile": "matriz",
         "cnpj": "12.345.678/0001-95", "vault_profile": "fiscal", "pfx": encoded, "password": password,
     }
     status, saved = post_json(browser, base, fields)
@@ -218,25 +216,23 @@ def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(nfse_panel, cer
     assert status == 409 and duplicate["errorCode"] == "profile_exists"
     assert database.read_bytes() == persisted
 
-    grant, page = open_nfse(browser, base)
+    page = open_nfse(browser, base)
     assert "NFS-e Nacional" in page and "Produção Restrita" in page
     assert SUBJECT in page and "matriz" in page
-    status, result = post_diagnosis(browser, base, csrf, grant)
+    status, result = post_diagnosis(browser, base, csrf)
     assert status == 200 and result["ok"]
     assert "document" in result["message"]["text"].lower()
     assert database.read_bytes() == persisted
 
     entry.password = "senha incorreta salva no cofre"
     keeper.save()
-    status, result = post_diagnosis(browser, base, csrf, grant)
+    status, result = post_diagnosis(browser, base, csrf)
     assert status == 422 and not result["ok"]
 
 
 def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_a1, tmp_path):
     """Percorre o formulário real, incluindo a leitura do arquivo pelo navegador."""
-    base, browser, csrf, _, _, cookies = nfse_panel
-    post_keepass(browser, base, csrf, "", "configure", namespace="keepass-access", **configured_passwords())
-    assert post_unlock(browser, base, csrf, SETTINGS_PASSWORD)[0] == 200
+    base, _, _, _, _, cookies = nfse_panel
     fixture_path = tmp_path / "a1-sintetico.p12"
     fixture_path.write_bytes(certificate_a1(""))
     run_browser_check(tmp_path, base, cookies, """
@@ -248,6 +244,9 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
     await waitFor("document.querySelector('#mcp-nfse-add[open]')", 'Formulário do A1 indisponível.');
     await evaluate(`{
         const form = document.querySelector('#mcp-nfse-form');
+        if (form.elements.grant || !form.querySelector('input[data-portal-secret="password"]')) {
+            throw new Error('O formulário deve pedir apenas a senha do arquivo A1.');
+        }
         form.elements.profile.value = 'matriz';
         form.elements.cnpj.value = '12.345.678/0001-95';
     }`);

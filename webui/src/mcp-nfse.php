@@ -85,7 +85,7 @@ function mcpNfseCall(string $root, array $instance, string $action, #[SensitiveP
             'entry_not_unique' => 'Há mais de uma entrada KeePass para este perfil fiscal.',
             'vault_changed', 'vault_busy' => 'O cofre KeePass mudou ou está em uso. Atualize a página e tente novamente.',
             'vault_volume_mismatch' => 'Selecione um cofre KeePass no mesmo volume do Onmyōji para gravar o certificado.',
-            'vault_unavailable', 'vault_read_failed', 'vault_write_failed', 'auth_unavailable', 'invalid_config' => 'Não foi possível acessar o cofre KeePass. Confira o perfil e seu acesso pelo painel.',
+            'vault_unavailable', 'vault_read_failed', 'vault_write_failed', 'auth_unavailable', 'invalid_config' => 'Não foi possível acessar o cofre KeePass. Confira o perfil e o provedor de credenciais configurados.',
             'adn_certificate' => 'O ADN de Produção Restrita rejeitou o certificado de transmissão.',
             'adn_unauthorized' => 'O ADN de Produção Restrita não autorizou a consulta para este CNPJ.',
             'adn_tls' => 'Não foi possível estabelecer a conexão TLS com o ADN de Produção Restrita.',

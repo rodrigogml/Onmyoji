@@ -1054,7 +1054,7 @@ import { initializeDaemon } from './daemon-controls.js';
         if (!event.persisted) return;
         if (currentSection() === 'git') {
             void checkForUpdates('screen');
-        } else if (['keepass-access', 'keepass', 'mcp-nfse'].includes(currentSection())) {
+        } else if (['keepass-access', 'keepass'].includes(currentSection())) {
             const view = document.getElementById('portal-view');
             if (keepass.canPresent(view)) location.reload();
             else void navigate(new URL(location.href), false);

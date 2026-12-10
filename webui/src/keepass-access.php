@@ -9,7 +9,7 @@ const KEEPASS_ACCESS_FAILURE = 'Falha ao acessar o KeePass. Verifique a versão 
 function keepassScreenScope(string $section): ?string
 {
     return match ($section) {
-        'keepass', 'mcp-nfse' => 'settings',
+        'keepass' => 'settings',
         'keepass-access' => 'access',
         default => null,
     };

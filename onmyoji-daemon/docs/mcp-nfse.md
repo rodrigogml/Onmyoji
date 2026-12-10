@@ -4,7 +4,7 @@ O painel cadastra o certificado A1 de uma empresa no KeePass e faz uma consulta 
 
 ## Cadastrar um certificado
 
-1. Em **Configurações › Geral › Cofres KeePass**, confira se o perfil do cofre pode ser aberto pela conta que executa o painel e seu processo de integração. Use as senhas de acesso do painel para desbloquear a administração de cofres.
+1. Confira em **Configurações › Geral › Cofres KeePass** se a conta que executa o painel consegue abrir o cofre pelo provedor do perfil.
 2. Abra **Configurações › MCP: Integrações › NFS-e Nacional**. Selecione o perfil KeePass e informe um nome interno e o CNPJ do titular do certificado.
 3. Selecione o arquivo `.pfx` ou `.p12` de até 64 KiB. Informe a senha do arquivo, quando houver, e salve. A lista apresenta o titular, o CNPJ e a validade.
 4. Clique em **Testar comunicação** na linha do perfil. Uma resposta reconhecida do ADN informando ausência de documentos indica que a comunicação autenticada funcionou. Erros de transporte, certificado e autorização têm diagnósticos próprios.
@@ -13,7 +13,7 @@ O arquivo deve conter o certificado ICP-Brasil A1 e sua chave privada. Esta etap
 
 ## Armazenamento e acesso
 
-O cadastro grava `certificado.p12` como anexo da entrada `<Shikigami>/MCP/NFSe:<perfil>:CertificadoA1`. O campo protegido de senha recebe a senha do PKCS#12, distinta da senha mestra do KDBX. O perfil KeePass precisa permitir essa entrada em suas raízes de acesso. O painel exige uma sessão administrativa com desbloqueio real de cofres para o cadastro e o diagnóstico.
+O cadastro e o teste de comunicação usam a sessão administrativa do portal. O backend obtém a senha mestra do KDBX pelo provedor do perfil KeePass selecionado. O perfil precisa permitir a entrada `<Shikigami>/MCP/NFSe:<perfil>:CertificadoA1` em suas raízes de acesso. O cadastro grava `certificado.p12` como anexo dessa entrada e guarda a senha do PKCS#12 no campo protegido de senha.
 
 Para cadastrar, o KDBX precisa estar no mesmo volume do diretório `tmp/` da instância. A gravação prepara a cópia criptografada em `tmp/` e a publica por substituição atômica. Um cofre em outro volume retorna `vault_volume_mismatch` e é preservado.
 

@@ -242,7 +242,9 @@ Com o agendador parado, a tela lista as definições salvas e apresenta o histó
 
 A aba **Agendador** mostra as execuções em andamento e o limite de simultaneidade na mesma linha. Use **Iniciar**, **Parar** ou **Reiniciar** para controlar a execução. **Parar** preserva a preferência para a próxima inicialização do daemon. **Desativar início automático** também para o serviço. O controle **Ingresso de eventos de e-mail** habilita ou pausa o encaminhamento autenticado das contas monitoradas ao Codex.
 
-No menu principal, **Ferramentas** começa por **Cofre & 2FA**. Cadastre duas senhas diferentes em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**. A senha real exige pelo menos seis caracteres e quatro dígitos já servem como senha de disfarce. As duas telas aceitam o mesmo par de senhas e têm desbloqueios independentes. Ao sair de uma tela protegida, o acesso àquela tela se encerra. No mesmo painel das senhas, ajuste **Bloquear após (minutos)** para aplicar o tempo de inatividade às duas telas. O padrão é cinco minutos.
+Em **Configurações › Geral › Cofres KeePass › Senhas de acesso às telas**, cadastre a senha real e a de disfarce. A senha real exige pelo menos seis caracteres e quatro dígitos já servem como senha de disfarce. O par vale exclusivamente para **Ferramentas › Cofre & 2FA** e **Configurações › Geral › Cofres KeePass**. Cada tela tem desbloqueio independente e encerra o acesso quando você sai dela. Ajuste **Bloquear após (minutos)** para aplicar o tempo de inatividade às duas telas. O padrão é cinco minutos.
+
+As configurações de MCP, incluindo **NFS-e Nacional**, usam a sessão administrativa do portal. Quando precisam acessar o cofre, o servidor usa o provedor do perfil KeePass escolhido. [Cadastro de certificado A1 e teste do ADN](../../onmyoji-daemon/docs/mcp-nfse.md)
 
 Em **Cofres KeePass**, a senha real libera o cadastro, a edição e o teste de acesso de cada perfil. A senha de disfarce mostra o painel vazio com a mensagem **“Não foi possível localizar a ferramenta KeePassXC. Verifique a instalação.”** As senhas das telas e as senhas mestras dos cofres são gerenciadas separadamente.
 

@@ -343,10 +343,6 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $success = $vintemResult['text'];
             $mcpVintemTokenEditor = $vintemResult['tokenEditor'];
         } elseif ($section === 'mcp-nfse' && str_starts_with($action, 'mcp-nfse:')) {
-            if ((keepassScreenGrant($root, 'settings', $post['grant'] ?? null)['mode'] ?? null) !== 'real') {
-                throw new RuntimeException('Desbloqueie as configurações dos cofres para continuar.', 403);
-            }
-            keepassUnlockTouch($root, scope: 'settings');
             $operation = substr($action, strlen('mcp-nfse:'));
             if ($isPortalRequest && $operation === 'test') {
                 session_write_close();
@@ -379,12 +375,12 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         $submittedMessage = ['kind' => 'cancelled', 'text' => $error->getMessage()];
     } catch (RuntimeException $error) {
         $submittedMessage = ['kind' => 'error', 'text' => $error->getMessage()];
-        if (str_starts_with($action, 'keepass-access:') || str_starts_with($action, 'keepass-settings:') || $section === 'mcp-nfse'
+        if (str_starts_with($action, 'keepass-access:') || str_starts_with($action, 'keepass-settings:')
             || str_starts_with($action, 'keepass-vault:')
             || ($section === 'keepass' && $error->getCode() === 403)) {
             if (in_array($error->getCode(), [403, 429], true)) {
                 $portalStatus = $error->getCode();
-                if (in_array($section, ['keepass', 'mcp-nfse'], true) && $portalStatus === 403) {
+                if ($section === 'keepass' && $portalStatus === 403) {
                     $keepassAccessFragments = ['portal-view'];
                 } elseif (in_array($action, ['keepass-access:open', 'keepass-vault:select'], true)
                     && keepassUnlockState($root, 'access') === null) {
@@ -657,7 +653,7 @@ switch ($section) {
         $mcpNfseState = [];
         $mcpNfseError = null;
         try {
-            if ($keepassSettingsMode === 'real' && ($portalResponse === null || $portalResponse['fragments'] !== [])) {
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
                 $mcpNfseState = mcpNfseCatalog($root, $instance, $nfseVault);
                 $mcpNfseError = $mcpNfseState['error'] ?? null;
             }
