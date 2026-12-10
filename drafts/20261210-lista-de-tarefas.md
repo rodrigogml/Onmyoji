@@ -20,7 +20,7 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 
 1. **Capturar.** Adicionar uma tarefa informando apenas o título. A descrição e a data são opcionais. Ao criar sem escolher uma lista, a tarefa entra na **Entrada**, onde pode ficar até ser organizada.
 2. **Organizar.** Mover uma tarefa da Entrada para uma lista escolhida pelo usuário. Uma tarefa pode ser agendada enquanto ainda está na Entrada. As visões por data mostram a mesma tarefa onde quer que ela esteja organizada.
-3. **Agendar.** Escolher o dia em que se pretende trabalhar na tarefa. A visão **Hoje** reúne tarefas abertas para o dia e mostra as atrasadas. **Em breve** reúne as tarefas agendadas para os dias seguintes. É possível reagendar ou remover a data sem mudar a lista da tarefa.
+3. **Agendar.** Definir uma data única ou uma recorrência. Para tarefas delegadas, o agendador inicia a execução automaticamente na data programada ou a cada ocorrência. A visão **Hoje** reúne tarefas abertas para o dia e mostra as atrasadas. **Em breve** reúne as tarefas agendadas para os dias seguintes. É possível reagendar ou remover a data sem mudar a lista da tarefa.
 4. **Concluir.** Marcar a tarefa como concluída diretamente da lista ou da visão por data. Ela fica disponível em **Concluídas**, com a data da conclusão, e pode ser reaberta.
 
 Por exemplo, o usuário cria **Revisar orçamento** na Entrada, move para **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
@@ -29,6 +29,12 @@ Por exemplo, o usuário cria **Revisar orçamento** na Entrada, move para **Fina
 
 A área de Tarefas pertence à instância e tem suas próprias listas. A lista organiza a tarefa. Ao criar uma tarefa, o usuário também pode selecionar um **Projeto** existente do Onmyōji para indicar o contexto em que o trabalho será feito. Vincular uma tarefa a um Projeto não altera a lista que a organiza.
 
-Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente ou a um especialista. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. O fluxo de delegação e execução será detalhado depois.
+Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente ou a um especialista. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. As demais regras de delegação e acompanhamento serão detalhadas depois.
 
 Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vinculada ao Projeto **Expansão** e ser delegada a um especialista.
+
+## Execução automática de tarefas delegadas
+
+A data programada dispara a execução de uma tarefa delegada ao agente ou a um especialista. Uma data única gera uma execução agendada. Uma data recorrente gera uma execução em cada ocorrência. Por exemplo, **Revisar orçamento toda sexta às 9h** inicia a execução a cada sexta no horário programado.
+
+A integração parte do agendador existente do daemon. Ainda é preciso definir o horário para datas sem hora explícita e o comportamento quando uma nova ocorrência chega com a anterior em andamento. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
