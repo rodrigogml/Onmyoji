@@ -53,6 +53,10 @@ BROWSER_ACTIONS = r"""
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride',
         {width, height, deviceScaleFactor: 1, mobile: false});
     const catalogue = "document.querySelector('[data-chat]').dataset.chatPanel === 'threads'";
+    const newConversation = "document.querySelector('[data-chat]').dataset.chatPanel === 'messages'"
+        + " && !document.querySelector('[data-chat]').hasAttribute('data-chat-has-conversation')"
+        + " && !document.querySelector('[data-chat-composer]').hidden && !document.querySelector('[data-chat-input]').disabled";
+    const unreadDot = (name, label = 'Conversa não lida') => `${row(name)}?.querySelector('.chat-thread-unread')?.getAttribute('aria-label') === ${JSON.stringify(label)}`;
     const checkMobileBack = async (name, draft) => {
         const url = await evaluate('location.href');
         await evaluate('history.back()');
@@ -79,6 +83,7 @@ BROWSER_ACTIONS = r"""
         await click(`[data-chat-thread-menu-action="${type}"]`);
     };
     const checkCatalogueMenu = async (current, target, draft, verifyFiles) => {
+        const live = await evaluate("Boolean(document.querySelector('[data-chat]').dataset.chatCsrf)");
         await resize(1366, 768);
         await waitFor(`${row(current)}?.getAttribute('aria-current') === 'true'`, 'O desktop perdeu o destaque da conversa aberta.');
         await waitFor(row(target), 'A segunda conversa não apareceu na lista do desktop.');
@@ -131,6 +136,7 @@ BROWSER_ACTIONS = r"""
                 && dots.length === 3 && new Set(dots.map(dot => dot.getAttribute('cx'))).size === 1
                 && new Set(dots.map(dot => dot.getAttribute('cy'))).size === 3
                 && ['rename', 'files', 'archive', 'delete'].every(action => actions.includes(action))
+                && actions.includes('unread') === ${live}
                 && !actions.some(action => ['restore', 'model', 'customize', 'voice'].includes(action))
                 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
         })()`);
@@ -157,6 +163,13 @@ BROWSER_ACTIONS = r"""
         if (!await evaluate(`document.querySelector('[data-chat-input]').value === ${JSON.stringify(draft)}`)) throw Error('Consultar arquivos de outra conversa perdeu o rascunho atual.');
         await click('[data-chat-show="threads"]');
 
+        if (live) {
+            await rowAction(renamed, 'unread');
+            await waitFor(newConversation, 'Marcar pela lista deve abrir o compositor de nova conversa.');
+            await click('[data-chat-show="threads"]');
+            await waitFor(unreadDot(renamed), 'Marcar pela lista deve sinalizar a conversa da linha, mesmo sem mensagens.');
+        }
+
         const confirmRow = async type => {
             await rowAction(renamed, type);
             await waitFor(`!(${closed}) && document.querySelector('[data-chat-lifecycle-effect]').textContent.includes(${JSON.stringify(renamed)})`,
@@ -164,7 +177,9 @@ BROWSER_ACTIONS = r"""
             await confirm();
         };
         await confirmRow('archive');
-        await waitFor(`${closed} && ${catalogue} && !(${row(renamed)})`, 'Arquivar pela lista não removeu a conversa ativa.');
+        await waitFor(`${closed} && ${newConversation}`, 'Arquivar pela lista deve abrir o compositor de nova conversa.');
+        await click('[data-chat-show="threads"]');
+        await waitFor(`${row(current)} && !(${row(renamed)})`, 'Arquivar pela lista removeu a conversa errada.');
         await click('[data-chat-show-archived]');
         await confirmRow('restore');
         await waitFor(`${closed} && ${catalogue} && !(${row(renamed)})`, 'Restaurar pela lista não removeu a conversa arquivada.');
@@ -234,6 +249,19 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     await click(preferencesNotice);
     await waitFor(`!document.querySelector(${JSON.stringify(preferencesNotice)})`, 'Tocar na confirmação do topo deve descartá-la.');
 
+    await click('[data-chat-conversation-menu]');
+    await click('[data-chat-menu-action="unread"]');
+    await waitFor(newConversation, 'Marcar a conversa aberta como não lida deve voltar ao compositor.');
+    await command('Page.reload');
+    await waitFor(`${newConversation} && document.querySelector('[data-chat-live-list=recent] [data-chat-thread]')`,
+        'A recarga abriu outra conversa depois da marcação.');
+    await click('[data-chat-show="threads"]');
+    await waitFor(unreadDot('Primeira'), 'A marcação manual se perdeu na recarga.');
+    const firstId = await evaluate(`${row('Primeira')}.dataset.chatThread`);
+    await pick('Primeira');
+    const firstDot = `[data-chat-thread="${firstId}"] .chat-thread-unread`;
+    await waitFor(`!document.querySelector(${JSON.stringify(firstDot)})`, 'Reabrir a conversa deve limpar a marcação manual.');
+
     await action('archive');
     if (!await evaluate("document.activeElement.matches('[data-chat-lifecycle-cancel]')")) throw Error('O foco inicial da confirmação deve ficar em Cancelar.');
     await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
@@ -250,7 +278,12 @@ LIVE_CHECK = BROWSER_ACTIONS + r"""
     })()`);
     await waitFor("document.querySelector('[data-chat-lifecycle-dialog]').open", 'A confirmação não reabriu.');
     await confirm();
-    await waitFor(closed + " && document.querySelector('[data-chat]').dataset.chatPanel === 'threads' && !(" + row('Primeira') + ')', 'A conversa arquivada ficou no catálogo ativo.');
+    await waitFor(`${closed} && ${newConversation}`, 'Arquivar a conversa aberta deve voltar ao compositor.');
+    await command('Page.reload');
+    await waitFor(`${newConversation} && document.querySelector('[data-chat-live-list=recent] [data-chat-thread]')`,
+        'A recarga selecionou a primeira conversa depois do arquivamento.');
+    await click('[data-chat-show="threads"]');
+    await waitFor(`${row('Em fila')} && !(${row('Primeira')})`, 'A conversa arquivada ficou no catálogo ativo.');
     await click('[data-chat-show-archived]');
     await pick('Primeira');
     await waitFor("document.querySelector('[data-chat-composer]').hidden && !document.querySelector('[data-chat-restore-archived]').hidden && document.querySelector('[data-chat-live-history]').textContent.includes('Resposta preservada')", 'A conversa arquivada precisa manter histórico legível e compositor recolhido.');
@@ -379,7 +412,9 @@ DEMO_CHECK = BROWSER_ACTIONS + r"""
     });
     await action('archive');
     await confirm();
-    await waitFor(closed + ' && !(' + row('Prévia do portal') + ')', 'A prévia arquivada ficou no catálogo ativo.');
+    await waitFor(`${closed} && ${newConversation}`, 'Arquivar na prévia deve voltar ao compositor.');
+    await click('[data-chat-show="threads"]');
+    await waitFor(`!(${row('Prévia do portal')})`, 'A prévia arquivada ficou no catálogo ativo.');
     await click('[data-chat-show-archived]');
     await pick('Prévia do portal');
     if (!await evaluate("document.querySelector('[data-chat-composer]').hidden")) throw Error('A prévia arquivada aceitou edição.');

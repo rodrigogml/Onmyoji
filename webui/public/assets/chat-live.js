@@ -103,6 +103,7 @@ export function initializeChat(chat) {
     const projects = bindChatProjects(chat, { request, changeFilter: changeProjectFilter, selectDraft, openDraft, placeChildren });
     const composerThread = () => active ?? newDraft;
     const closedSelection = 'closed';
+    const selections = new Map();
     let loadingList = false;
     let connected = false;
     let loadedList = false;
@@ -214,6 +215,15 @@ export function initializeChat(chat) {
         return archived ? 'onmyoji.chat.archived' : 'onmyoji.chat.active';
     }
 
+    function readSelection(archived = archivedCatalogue) {
+        return selections.has(archived) ? selections.get(archived) : readStorage(selectionKey(archived));
+    }
+
+    function saveSelection(value, archived = archivedCatalogue) {
+        selections.set(archived, value);
+        writeStorage(selectionKey(archived), value);
+    }
+
     function endpoint(thread) {
         return `${conversationEndpoint(thread.id)}/messages`;
     }
@@ -264,7 +274,7 @@ export function initializeChat(chat) {
         async startConversation(draft, adopt, submit) {
             if (attachments.recorder.active(draft)) throw new RequestError(409, 'recording_in_progress');
             draft.sending = true;
-            writeStorage(selectionKey(), closedSelection);
+            saveSelection(closedSelection);
             syncControls();
             let thread;
             try {
@@ -312,8 +322,14 @@ export function initializeChat(chat) {
             thread.voiceRequested = readStorage(`onmyoji.chat.voice.${thread.id}`) === 'audio';
             conversations.set(thread.id, thread);
         }
+        if (record.read_state && (!thread.readState || record.read_state.revision > thread.readState.revision)) {
+            thread.readState = record.read_state;
+        }
         if (thread.record?.revision > record.revision
-            || (thread.record?.revision === record.revision && thread.record.updated_at > record.updated_at)) return thread;
+            || (thread.record?.revision === record.revision && thread.record.updated_at > record.updated_at)) {
+            renderThreadPreview(thread);
+            return thread;
+        }
         const activityChanged = ['show_activity', 'reasoning_summary', 'show_execution']
             .some((key) => thread.record?.[key] !== record[key]);
         const archiveChanged = thread.record?.archived !== record.archived;
@@ -339,6 +355,7 @@ export function initializeChat(chat) {
         thread.pin.hidden = record.archived === true;
         thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
+        importReadSequence(thread);
         if (thread === active && (activityChanged || lifecycleChanged)) {
             if (lifecycleChanged && thread.sendFeedback?.source === 'lifecycle') setSendFeedback(thread);
             syncControls();
@@ -348,9 +365,9 @@ export function initializeChat(chat) {
         return thread;
     }
 
-    function readSequence(thread) {
-        try { return Number(localStorage.getItem(`onmyoji.chat.read.${thread.id}`)) || 0; }
-        catch { return thread.readSequence ?? 0; }
+    function isUnread(thread) {
+        const sequence = thread.readState?.last_read_sequence;
+        return sequence === null || thread.record.last_reply_sequence > (sequence ?? 0);
     }
 
     function renderThreadPreview(thread) {
@@ -361,7 +378,8 @@ export function initializeChat(chat) {
         const eventLabel = thread.record.event_type === 'email.received' ? 'E-mail' : thread.record.notification ? 'Evento' : '';
         snippet.textContent = eventLabel ? [eventLabel, text].filter(Boolean).join(' · ') : text;
         preview.replaceChildren(snippet);
-        if (Object.hasOwn(states, state)) {
+        const hasState = Object.hasOwn(states, state);
+        if (hasState) {
             const badge = document.createElement('span');
             badge.className = 'chat-live-message-state';
             badge.dataset.state = state;
@@ -370,28 +388,61 @@ export function initializeChat(chat) {
             label.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
             badge.append(label);
             preview.prepend(badge);
-        } else if (thread.record.last_reply_sequence > readSequence(thread)) {
+        }
+        const manuallyUnread = thread.readState?.last_read_sequence === null;
+        if ((!hasState || manuallyUnread) && isUnread(thread)) {
             const dot = document.createElement('span');
             dot.className = 'chat-thread-unread';
             dot.setAttribute('role', 'img');
-            dot.setAttribute('aria-label', 'Resposta não lida');
+            dot.setAttribute('aria-label', manuallyUnread ? 'Conversa não lida' : 'Resposta não lida');
             dot.textContent = '●';
             preview.prepend(dot);
         }
     }
 
+    async function saveReadState(thread, fields) {
+        const { read_state: state } = await request(conversationEndpoint(thread.id), { read_state: fields }, 'PATCH');
+        if (!thread.deleted && (!thread.readState || state.revision > thread.readState.revision)) {
+            thread.readState = state;
+            renderThreadPreview(thread);
+        }
+    }
+
+    async function recordReadSequence(thread, sequence, legacyKey) {
+        if (thread.reading || thread.mutating || !thread.readState) return;
+        thread.reading = true;
+        try {
+            await saveReadState(thread, { sequence, revision: thread.readState.revision });
+            if (legacyKey) localStorage.removeItem(legacyKey);
+        } catch { /* O histórico e o catálogo tentam gravar novamente ao atualizar. */ }
+        finally { thread.reading = false; }
+    }
+
+    function importReadSequence(thread) {
+        if (thread.readState?.revision !== 0 || !thread.record.last_reply_sequence) return;
+        const key = `onmyoji.chat.read.${thread.id}`;
+        try {
+            const sequence = Number(localStorage.getItem(key));
+            if (Number.isSafeInteger(sequence) && sequence > 0 && sequence <= thread.record.last_reply_sequence) {
+                void recordReadSequence(thread, sequence, key);
+            }
+        } catch { /* O cursor já gravado no Gateway continua disponível. */ }
+    }
+
     function markVisibleReplyRead() {
-        if (!active?.loaded || document.hidden || !chat.isConnected || !chat.getClientRects().length
-            || regions.get('messages').inert || active.hasNewer) return;
+        if (!active?.loaded || active.reading || active.mutating || document.hidden || !chat.isConnected
+            || !chat.getClientRects().length || regions.get('messages').inert || active.hasNewer || !isUnread(active)) return;
         const sequence = active.record.last_reply_sequence;
+        if (sequence === 0) {
+            void recordReadSequence(active, sequence);
+            return;
+        }
         const node = history.querySelector(`[data-chat-sequence="${sequence}"]`);
-        if (!node || sequence <= readSequence(active)) return;
+        if (!node) return;
         const viewport = timeline.getBoundingClientRect();
         const bounds = node.getBoundingClientRect();
         if (bounds.top >= viewport.bottom || bounds.bottom <= viewport.top) return;
-        active.readSequence = sequence;
-        try { localStorage.setItem(`onmyoji.chat.read.${active.id}`, String(sequence)); } catch { /* Leitura local em memória. */ }
-        renderThreadPreview(active);
+        void recordReadSequence(active, sequence);
     }
 
     function placeChildren(parent, ordered) {
@@ -865,7 +916,7 @@ export function initializeChat(chat) {
         active = thread;
         selectionFailure = '';
         void attachments.primeCapabilities(thread).catch(() => {});
-        writeStorage(selectionKey(Boolean(thread.record.archived)), thread.id);
+        saveSelection(thread.id, Boolean(thread.record.archived));
         syncThreadSelection();
         title.textContent = thread.title;
         input.value = thread.draft;
@@ -1238,9 +1289,8 @@ export function initializeChat(chat) {
     async function restoreThread(requestNumber) {
         await attachments.restoreDraft(newDraft);
         if (active || requestNumber !== catalogueRequest) return;
-        const key = selectionKey();
-        const selectedId = readStorage(key);
-        const keepUnselected = () => chat.hasAttribute('data-chat-landing') || readStorage(key) === closedSelection
+        const selectedId = readSelection();
+        const keepUnselected = () => chat.hasAttribute('data-chat-landing') || readSelection() === closedSelection
             || newDraft.sending || attachments.recorder.active(newDraft)
             || (!selectedId && (newDraft.draft || newDraft.attachmentDraft.length));
         if (keepUnselected()) return;
@@ -1257,13 +1307,13 @@ export function initializeChat(chat) {
                     selectionFailure = connectionMessage(error);
                     return;
                 }
-                writeStorage(key, null);
+                saveSelection(null);
             }
         }
         if (active || requestNumber !== catalogueRequest) return;
         selectionFailure = '';
         if (selected && Boolean(selected.record.archived) !== archivedCatalogue) {
-            writeStorage(key, null);
+            saveSelection(null);
             selected = undefined;
         }
         selected ??= conversations.get(catalogueIds.values().next().value);
@@ -1407,8 +1457,9 @@ export function initializeChat(chat) {
 
     function openDraft(project = projects.defaultProject()) {
         closeConversationMenu();
-        writeStorage(selectionKey(), closedSelection);
-        selectDraft(project);
+        saveSelection(closedSelection);
+        if (newDraft.sending || attachments.recorder.active(newDraft)) clearSelection();
+        else selectDraft(project);
         showPanel('messages', false);
         input.focus({ preventScroll: true });
     }
@@ -1583,6 +1634,27 @@ export function initializeChat(chat) {
         }
     }
 
+    async function markUnread(thread) {
+        if (!thread || thread.mutating || thread.deleted || thread.sending || thread.recoveringDraft) return;
+        thread.mutating = true;
+        syncControls();
+        try {
+            await saveReadState(thread, { unread: true });
+            if (archivedCatalogue) {
+                saveSelection(closedSelection);
+                changeCatalogue(false, false);
+            }
+            openDraft();
+            notifyChat(input, { kind: 'success', text: 'Conversa marcada como não lida.' }, { key: 'chat-read-state' });
+        } catch (error) {
+            const detail = error.status === 404 ? 'A conversa não está mais disponível.' : connectionMessage(error);
+            notifyChat(conversationMenu, { kind: 'error', text: detail }, { key: 'chat-read-state' });
+        } finally {
+            thread.mutating = false;
+            syncControls();
+        }
+    }
+
     function renameNotice(text = '', kind = 'error') {
         notifyChat(renameInput, { kind, text }, { key: 'chat-rename', dialog: renameDialog });
     }
@@ -1661,13 +1733,15 @@ export function initializeChat(chat) {
         if (thread.deleted) return;
         const catalogueHadFocus = thread.row.contains(document.activeElement);
         if (filesFromList?.thread === thread) setFilesOpen(false);
-        if (active === thread) {
+        for (const archived of [false, true]) {
+            if (readSelection(archived) === thread.id) saveSelection(null, archived);
+        }
+        if (action === 'archive') {
+            openDraft();
+        } else if (active === thread) {
             clearSelection();
             showPanel('threads');
             searchOpen.focus({ preventScroll: true });
-        }
-        for (const key of [selectionKey(false), selectionKey(true)]) {
-            if (readStorage(key) === thread.id) writeStorage(key, null);
         }
         if (action === 'delete' || outcome === 'missing') {
             thread.deleted = true;
@@ -1683,7 +1757,7 @@ export function initializeChat(chat) {
         catalogueIds.delete(thread.id);
         catalogueCursor = null;
         renderCatalogue();
-        if (catalogueHadFocus && !thread.row.isConnected) searchOpen.focus({ preventScroll: true });
+        if (action !== 'archive' && catalogueHadFocus && !thread.row.isConnected) searchOpen.focus({ preventScroll: true });
         const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
         notifyChat(searchOpen, { kind: outcome === 'missing' ? 'warning' : 'success',
             text: outcome === 'missing' ? 'A conversa não está mais disponível.' : messages[action] },
@@ -1841,7 +1915,7 @@ export function initializeChat(chat) {
         if (!thread.id) {
             setDraft(thread, input.value);
             thread.sending = true;
-            writeStorage(selectionKey(), closedSelection);
+            saveSelection(closedSelection);
             setSendFeedback(thread, 'Criando conversa…', 'send', 'pending');
             syncControls();
             try {
@@ -2025,7 +2099,7 @@ export function initializeChat(chat) {
     });
     create.addEventListener('click', () => openDraft());
     chat.querySelector('[data-chat-goal-open]').addEventListener('click', () => {
-        if (!active) writeStorage(selectionKey(), closedSelection);
+        if (!active) saveSelection(closedSelection);
     });
     more.addEventListener('click', () => { void loadConversations({ append: true }); });
     older.addEventListener('click', () => { void loadAdjacent('older'); });
@@ -2108,7 +2182,7 @@ export function initializeChat(chat) {
     chat.addEventListener('portal:chat-project', ({ detail }) => {
         projects.chooseFilter(detail.project);
         openFromProject = detail.start;
-        writeStorage(selectionKey(), closedSelection);
+        saveSelection(closedSelection);
         clearSelection();
         changeProjectFilter();
     });
@@ -2154,7 +2228,7 @@ export function initializeChat(chat) {
             forgetAttempt(thread);
             if (thread.sendFeedback?.source === 'attachments') setSendFeedback(thread);
             if (thread === composerThread()) {
-                if (!thread.id && thread.attachmentDraft.length) writeStorage(selectionKey(), closedSelection);
+                if (!thread.id && thread.attachmentDraft.length) saveSelection(closedSelection);
                 syncControls();
             }
         },
@@ -2215,6 +2289,7 @@ export function initializeChat(chat) {
                 { key: 'chat-voice' });
             syncControls();
         },
+        unread: () => void markUnread(active),
         archive: () => chooseLifecycle('archive'),
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),
@@ -2226,6 +2301,7 @@ export function initializeChat(chat) {
         actions: {
             rename: openRename,
             files: (thread, button) => setFilesOpen(true, thread, button),
+            unread: (thread) => void markUnread(thread),
             archive: (thread) => chooseLifecycle('archive', thread),
             restore: (thread) => chooseLifecycle('restore', thread),
             delete: (thread) => chooseLifecycle('delete', thread),
@@ -2247,7 +2323,7 @@ export function initializeChat(chat) {
     input.addEventListener('input', () => {
         const draft = composerThread();
         setDraft(draft, input.value);
-        if (!draft.id && draft.draft) writeStorage(selectionKey(), closedSelection);
+        if (!draft.id && draft.draft) saveSelection(closedSelection);
         if (draft.attempt && input.value.trim() !== draft.attempt.text) forgetAttempt(draft);
         skills.update(draft);
         syncControls();
@@ -2308,11 +2384,6 @@ export function initializeChat(chat) {
     document.addEventListener('visibilitychange', refreshVisibleHistory);
     document.addEventListener('portal:section', refreshVisibleHistory);
     window.addEventListener('online', refreshVisibleHistory);
-    window.addEventListener('storage', (event) => {
-        if (event.key?.startsWith('onmyoji.chat.read.')) {
-            for (const thread of conversations.values()) renderThreadPreview(thread);
-        }
-    });
     setInterval(refreshVisibleHistory, 2200);
     syncCatalogueMode(archivedCatalogue);
     input.value = newDraft.draft;

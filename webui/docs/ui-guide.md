@@ -93,6 +93,8 @@ No filtro do catálogo, o grupo **Eventos** oferece **Todos os eventos** e **E-m
 
 O ícone fica centralizado à esquerda das duas linhas do cartão. O símbolo do projeto e o balão de conversas sem projeto usam a cor principal da skin. O título fica na primeira linha. A segunda reúne o estado ou o ponto de resposta não lida, a prévia truncada quando necessário e as ações **Fixar** e **Opções**. A seção **Recentes** segue a ordem da atividade, da mais nova para a mais antiga.
 
+No menu **Opções** da conversa aberta ou do cartão, **Arquivar** envia o histórico para **Conversas arquivadas** e volta ao compositor de nova conversa. **Marcar como não lida** também volta ao compositor e exibe um ponto no cartão. O Gateway grava a leitura na própria conversa quando a resposta mais recente fica visível. A marcação aparece nos demais navegadores da mesma conta e é preservada ao reiniciar o daemon. À medida que carrega o catálogo, o navegador recupera a leitura salva localmente para conversas que ainda não têm uma marcação no Gateway.
+
 No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.
 
 ## Compartilhar arquivos e links com uma conversa

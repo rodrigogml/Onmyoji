@@ -265,15 +265,26 @@ def migrate_web_event_origins(database: sqlite3.Connection) -> None:
         ON web_conversations(owner,archived,event_type,pinned DESC,updated_at DESC,id DESC) WHERE event_type IS NOT NULL""")
 
 
+def migrate_web_read_state(database: sqlite3.Connection) -> None:
+    """Registra o cursor de leitura e permite remarcar a conversa com um cursor nulo."""
+    columns = {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}
+    if "last_read_sequence" not in columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN last_read_sequence INTEGER DEFAULT 0 CHECK(last_read_sequence>=0)")
+    if "read_revision" not in columns:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN read_revision INTEGER NOT NULL DEFAULT 0 CHECK(read_revision>=0)")
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
-                   "service_tier", "project_id", "instructions", "notification", "event_type", "event_source")
+                   "service_tier", "project_id", "instructions", "notification", "event_type", "event_source",
+                   "read_revision", "last_read_sequence")
 _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision,w.model,w.reasoning_effort,w.show_activity,
     (SELECT web_preview(CASE WHEN m.text='' THEN COALESCE((SELECT a.name FROM web_attachments a
         WHERE a.message_id=m.id ORDER BY a.position LIMIT 1),'') ELSE m.text END)
         FROM web_messages m WHERE m.conversation_id=w.id AND m.role='assistant' AND m.log_only=0 ORDER BY m.sequence DESC LIMIT 1),
     w.archived, EXISTS (SELECT 1 FROM web_thread_operations op WHERE op.gateway_id=w.gateway_id),
-    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions,w.notification,w.event_type,w.event_source"""
+    w.reasoning_summary,w.show_execution,w.service_tier,w.project_id,w.instructions,w.notification,w.event_type,w.event_source,
+    w.read_revision,w.last_read_sequence"""
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
@@ -494,6 +505,7 @@ class WebConversationRepository:
 
     def _conversation(self, row: tuple[Any, ...]) -> dict[str, Any]:
         result = dict(zip(_CATALOG_FIELDS, row))
+        result["read_state"] = {"revision": result.pop("read_revision"), "last_read_sequence": result.pop("last_read_sequence")}
         for flag in ("pinned", "show_activity", "show_execution", "archived", "sync_pending"):
             result[flag] = bool(result[flag])
         if result.pop("notification"):
@@ -958,6 +970,34 @@ class WebConversationRepository:
                 ORDER BY w.pinned DESC,w.updated_at DESC,w.id DESC LIMIT ?""", (*values, limit + 1)).fetchall()
         return {"conversations": [self._conversation(row) for row in rows[:limit]],
                 "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
+
+    def set_read_state(self, owner: str, conversation: str, *, sequence: int | None = None,
+                       revision: int | None = None) -> dict[str, int | None]:
+        """Grava a leitura observada ou remarca a conversa quando o cursor é nulo.
+
+        Uma leitura com revisão superada devolve o estado vigente e preserva a
+        marcação mais recente. Um cursor inválido gera ``invalid_request`` e uma
+        conversa ausente ou de outro titular gera ``not_found``.
+        """
+        _validate_owner(owner)
+        _validate_id(conversation)
+        if sequence is not None and (type(sequence) is not int or not 0 <= sequence <= MAX_CURSOR
+                                     or type(revision) is not int or not 0 <= revision <= MAX_CURSOR):
+            raise WebConversationError("invalid_request", "Cursor ou revisão de leitura inválida.")
+        with self._write():
+            current = self.db.execute("SELECT read_revision,last_read_sequence FROM web_conversations WHERE owner=? AND id=?",
+                                      (owner, conversation)).fetchone()
+            if current is None:
+                raise WebConversationError("not_found", "Conversa não encontrada.")
+            current_revision, current_sequence = current
+            if sequence is None or (revision == current_revision and (current_sequence is None or sequence > current_sequence)):
+                if sequence and not self.db.execute("""SELECT 1 FROM web_messages WHERE conversation_id=?
+                    AND sequence=? AND role='assistant' AND log_only=0""", (conversation, sequence)).fetchone():
+                    raise WebConversationError("invalid_request", "O cursor não identifica uma resposta da conversa.")
+                current_revision, current_sequence = current_revision + 1, sequence
+                self.db.execute("UPDATE web_conversations SET last_read_sequence=?,read_revision=? WHERE id=?",
+                                (current_sequence, current_revision, conversation))
+            return {"revision": current_revision, "last_read_sequence": current_sequence}
 
     def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,
                            model: object, reasoning_effort: object, show_activity: object, archived: object,

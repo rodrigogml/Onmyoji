@@ -226,7 +226,7 @@ def test_only_owner_can_read_or_submit_and_public_ids_are_opaque(store):
     assert set(conversation) == {"id", "title", "created_at", "updated_at", "pinned", "revision", "preview",
                                  "model", "reasoning_effort", "service_tier", "show_activity", "archived", "sync_pending",
                                  "last_message_state", "last_reply_sequence", "reasoning_summary", "show_execution", "project_id",
-                                 "instructions"}
+                                 "instructions", "read_state"}
     assert (conversation["pinned"], conversation["revision"], conversation["preview"]) == (False, 1, None)
     assert identifier != "web:" + identifier
     assert store.web_list(OWNER) == [conversation]
@@ -714,6 +714,58 @@ def test_history_tracks_ledger_and_keeps_confirmed_answer_after_operational_expi
     store.purge(time.time() + 8 * 86400)
     assert store.db.execute("SELECT text FROM inbox_items WHERE id=?", (inbox,)).fetchone() == ("",)
     assert store.web_history(OWNER, identifier)["messages"] == first["messages"] + last["messages"]
+
+
+def test_read_state_survives_migration_and_reopening_and_keeps_new_replies_unread(tmp_path):
+    path = tmp_path / "gateway.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        store = create_store(db)
+        created = store.web_create(OWNER, "Em leitura")
+        identifier = created["id"]
+        store.web_submit(OWNER, identifier, CLIENT_ID, "Primeira pergunta")
+        _, execution = reserve_message(store, identifier)
+        store.save_terminal_output(execution, "completed", "Primeira resposta", "item", "text", False)
+        with db:
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version=35")
+            db.execute("ALTER TABLE web_conversations DROP COLUMN read_revision")
+            db.execute("ALTER TABLE web_conversations DROP COLUMN last_read_sequence")
+
+    with closing(sqlite3.connect(path)) as db:
+        store = GatewayStore(db, threading.RLock())
+        initial = store.web_history(OWNER, identifier)["conversation"]
+        assert initial["read_state"] == {"revision": 0, "last_read_sequence": 0}
+        assert initial["last_reply_sequence"] == 2
+        for invalid in (True, -1, 1, 3):
+            with pytest.raises(WebConversationError) as error:
+                store.web.set_read_state(OWNER, identifier, sequence=invalid, revision=0)
+            assert error.value.code == "invalid_request"
+        with pytest.raises(WebConversationError) as error:
+            store.web.set_read_state(OTHER, identifier)
+        assert error.value.code == "not_found"
+
+        read = store.web.set_read_state(OWNER, identifier, sequence=2, revision=0)
+        assert read == {"revision": 1, "last_read_sequence": 2}
+        state = store.web_list(OWNER)[0]
+        assert (state["revision"], state["updated_at"]) == (initial["revision"], initial["updated_at"])
+        assert store.web.set_read_state(OWNER, identifier, sequence=2, revision=1) == read
+
+    with closing(sqlite3.connect(path)) as db:
+        store = GatewayStore(db, threading.RLock())
+        assert store.web_list(OWNER)[0]["read_state"] == read
+        unread = store.web.set_read_state(OWNER, identifier)
+        assert unread == {"revision": 2, "last_read_sequence": None}
+        assert store.web.set_read_state(OWNER, identifier, sequence=2, revision=1) == unread
+
+    with closing(sqlite3.connect(path)) as db:
+        store = GatewayStore(db, threading.RLock())
+        assert store.web_history(OWNER, identifier)["conversation"]["read_state"] == unread
+        store.web_submit(OWNER, identifier, "e" * 24, "Outra pergunta")
+        _, execution = reserve_message(store, identifier)
+        store.save_terminal_output(execution, "completed", "Outra resposta", "other", "text", False)
+        # Uma confirmação do primeiro histórico não consome a resposta posterior.
+        assert store.web.set_read_state(OWNER, identifier, sequence=2, revision=2) == {"revision": 3, "last_read_sequence": 2}
+        state = store.web_list(OWNER)[0]
+        assert state["last_reply_sequence"] == 4 > state["read_state"]["last_read_sequence"]
 
 
 def test_catalog_tracks_execution_without_opening_history_and_retains_last_reply(store):

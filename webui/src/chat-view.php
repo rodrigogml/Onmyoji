@@ -10,6 +10,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
         'more' => '<g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></g>',
         'archive' => '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8m-10 4h6"/>',
+        'unread' => '<path d="M20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h8m-9 2 8 5 4-2.5"/><circle cx="19" cy="6" r="2.5"/>',
         'restore' => '<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/>',
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
@@ -43,6 +44,7 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('brain') ?><span>Modelo</span></button>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="customize" data-chat-customize-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Personalizar conversa</span></button>
                 <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="voice" data-chat-voice-replies hidden><?= $chatIcon('microphone') ?><span>Receber respostas em áudio</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+                <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="unread"><?= $chatIcon('unread') ?><span>Marcar como não lida</span></button>
             <?php endif; ?>
             <div class="chat-menu-divider" role="separator"></div>
             <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-menu-action="archive" data-chat-archive aria-haspopup="dialog"><?= $chatIcon('archive') ?><span>Arquivar</span></button>
@@ -82,10 +84,13 @@ $renderCatalogueCard = static function (?array $thread = null, string $id = '', 
     </div>
 <?php };
 
-$renderCatalogueMenu = static function () use ($chatIcon): void { ?>
+$renderCatalogueMenu = static function (bool $live) use ($chatIcon): void { ?>
     <div class="chat-conversation-actions chat-thread-context-menu" id="chat-thread-context-menu" data-chat-thread-menu role="menu" aria-label="Opções da conversa" popover="manual" hidden>
         <button type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="rename" aria-haspopup="dialog"><?= $chatIcon('edit') ?><span>Renomear</span></button>
         <button type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="files" aria-controls="chat-details"><?= $chatIcon('files') ?><span>Arquivos da conversa</span></button>
+        <?php if ($live) : ?>
+            <button type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="unread"><?= $chatIcon('unread') ?><span>Marcar como não lida</span></button>
+        <?php endif; ?>
         <div class="chat-menu-divider" role="separator"></div>
         <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="archive" aria-haspopup="dialog"><?= $chatIcon('archive') ?><span>Arquivar</span></button>
         <button class="chat-menu-danger" type="button" role="menuitem" tabindex="-1" data-chat-thread-menu-action="restore" aria-haspopup="dialog" hidden><?= $chatIcon('restore') ?><span>Restaurar</span></button>
@@ -367,7 +372,7 @@ if ($chatLive ?? false) :
     </section>
 
     <p class="chat-visually-hidden" data-chat-status role="status"></p>
-    <?php $renderCatalogueMenu(); ?>
+    <?php $renderCatalogueMenu(true); ?>
     <?php $renderRenameDialog(); ?>
     <?php $renderLifecycleDialog(); ?>
     <dialog class="chat-image-dialog" id="chat-image-viewer" data-chat-image-dialog aria-labelledby="chat-image-title">
@@ -792,7 +797,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
     </section>
 
     <p class="chat-visually-hidden" data-chat-status role="status" aria-live="polite"></p>
-    <?php $renderCatalogueMenu(); ?>
+    <?php $renderCatalogueMenu(false); ?>
     <?php $renderRenameDialog(); ?>
     <?php $renderLifecycleDialog(); ?>
 

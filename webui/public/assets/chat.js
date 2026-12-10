@@ -450,9 +450,13 @@ export function initializeChat(chat) {
         completed({ action, thread }) {
             if (filesFromList?.thread === thread) setFilesOpen(false);
             filterThreads();
-            if (!active || active === thread) activate(preferredThread(), false);
-            showPanel('threads');
-            searchOpen.focus({ preventScroll: true });
+            if (action === 'archive') {
+                prepareNewConversation();
+            } else {
+                if (!active || active === thread) activate(preferredThread(), false);
+                showPanel('threads');
+                searchOpen.focus({ preventScroll: true });
+            }
             const messages = { archive: 'Conversa arquivada.', restore: 'Conversa restaurada.', delete: 'Conversa excluída.' };
             notifyChat(searchOpen, { kind: 'success', text: messages[action] }, { key: 'chat-lifecycle' });
         },

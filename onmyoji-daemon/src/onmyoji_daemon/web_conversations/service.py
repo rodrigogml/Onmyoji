@@ -646,6 +646,17 @@ class _Handler(BaseHTTPRequestHandler):
             if query:
                 raise ValueError
             fields = self._json()
+            if self.command == "PATCH" and fields.keys() == {"read_state"}:
+                read_state = fields["read_state"]
+                if not isinstance(read_state, dict):
+                    raise ValueError
+                if read_state.keys() == {"unread"} and read_state["unread"] is True:
+                    state = store.web.set_read_state(owner, resource[1])
+                elif read_state.keys() == {"revision", "sequence"} and type(read_state["sequence"]) is int:
+                    state = store.web.set_read_state(owner, resource[1], **read_state)
+                else:
+                    raise ValueError
+                return 200, {"read_state": state}
             revision = fields.pop("revision", None)
             if type(revision) is not int or not 1 <= revision <= MAX_BROWSER_INTEGER:
                 raise ValueError

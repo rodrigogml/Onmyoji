@@ -28,11 +28,11 @@ from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
     migrate_web_model_changes, migrate_web_output_preferences, migrate_web_queue_receipts, migrate_web_turn_details,
-    migrate_web_event_origins,
+    migrate_web_event_origins, migrate_web_read_state,
 )
 
 
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 35
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -243,6 +243,10 @@ class GatewayStore:
             if version <= 33:
                 migrate_web_event_origins(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (34,?)", (time.time(),))
+
+            if version <= 34:
+                migrate_web_read_state(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (35,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

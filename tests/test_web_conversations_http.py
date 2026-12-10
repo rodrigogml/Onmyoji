@@ -384,6 +384,20 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             assert request(browser, url, catalog + "?q=one&q=two")[0] == 400
 
             history = f"{resource}/messages"
+            mark_unread = {"read_state": {"unread": True}}
+            assert request(guest, url, resource, mark_unread, method="PATCH", csrf=csrf)[0] == 401
+            assert request(browser, url, resource, mark_unread, method="PATCH")[0] == 403
+            for invalid in (False, {"unread": False}, {"sequence": None, "revision": 0}, {"sequence": 0, "revision": False}):
+                payload = {"read_state": invalid}
+                assert request(browser, url, resource, payload, method="PATCH", csrf=csrf)[0] == 400
+            unread = {"revision": 1, "last_read_sequence": None}
+            assert request(browser, url, resource, mark_unread, method="PATCH", csrf=csrf) == (200, {"read_state": unread})
+            assert request(browser, url, history)[1]["conversation"]["read_state"] == unread
+            assert request(browser, url, catalog)[1]["conversations"][0]["read_state"] == unread
+            read = {"revision": 2, "last_read_sequence": 0}
+            mark_read = {"read_state": {"sequence": 0, "revision": 1}}
+            assert request(browser, url, resource, mark_read, method="PATCH", csrf=csrf) == (200, {"read_state": read})
+
             messages = []
             destination = "web:" + first["id"]
             for text in ("Uma", "Duas", "Três"):
