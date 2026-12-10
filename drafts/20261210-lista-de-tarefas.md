@@ -6,7 +6,7 @@
 
 ## Objetivo
 
-Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente. O Todoist é a referência funcional inicial. O escopo da primeira entrega ainda será definido.
+Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente. O Todoist é a referência funcional inicial. O item **Tarefas** fica no menu logo abaixo de **Conversas** e acima de **Notas**. O escopo da primeira entrega ainda será definido.
 
 ## Funcionalidades de referência no Todoist
 
@@ -24,6 +24,17 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 4. **Concluir.** Marcar a tarefa como concluída diretamente da lista de tarefas da pasta ou da visão por data. Ela fica disponível em **Concluídas**, com a data da conclusão, e pode ser reaberta.
 
 Por exemplo, o usuário cria **Revisar orçamento** na **Inbox**, move para a pasta **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
+
+## Criação rápida
+
+O campo de criação rápida reconhece datas e recorrências em linguagem natural, em português e em inglês, independentemente do idioma da interface. A data ou a regra pode ser digitada ou ditada. Por exemplo, **toda terça às 9h** e **every Tuesday at 9 am** expressam a mesma regra.
+
+No próprio campo, o usuário pode preencher os vínculos da tarefa por prefixos:
+
+- **Projeto (`#`).** Selecionar um Projeto existente como contexto de trabalho. No compositor de Conversas, o Projeto é escolhido pelo seletor de Projeto. [Guia de Conversas](../webui/docs/ui-guide.md)
+- **Pasta (`\`).** Indicar a pasta por um caminho com contrabarras, como `\Trabalho\Financeiro`. Cada contrabarra separa um nível de pasta. A tarefa fica na pasta indicada pelo caminho completo. Sem indicar pasta, a tarefa vai para a **Inbox**.
+- **Tag (`@`).** Selecionar uma tag existente ou criar uma nova enquanto se digita.
+- **Responsável (`+`).** Prefixo proposto para escolher **Usuário** ou **Agente**, com especialistas previstos para uma etapa futura.
 
 ## Campos da tarefa e instruções
 
@@ -88,7 +99,7 @@ Cada baixa confirmada acrescenta à própria tarefa um registro datado com o res
 
 ## Pontos em aberto
 
-- **Entrada na interface e visualizações.** Definir onde fica **Tarefas** no menu e confirmar as visões **Hoje**, **Em breve** e **Concluídas**. Para tarefas recorrentes, definir como consultar conclusões anteriores enquanto a tarefa atual está aberta.
+- **Visualizações e acompanhamento.** Definir como a área de Tarefas apresenta as tarefas, as visões **Hoje**, **Em breve** e **Concluídas** e os sumários de conclusão, inclusive quando uma tarefa recorrente já tem nova data.
 - **Acompanhamento da execução.** Confirmar os estados, distinguir o término da execução da baixa da tarefa e decidir onde o usuário vê o resultado e responde quando o agente pede informação ou validação.
 - **Regras operacionais.** Definir a prioridade padrão na captura, como executar uma tarefa delegada sem data e para onde vão as tarefas ao excluir uma pasta que as contém.
 - **Primeira entrega.** Definir quais recursos da concepção entram na versão inicial.
