@@ -574,7 +574,7 @@ class RegisteredTunnels:
                     if replacement == entry:
                         return {"alias": key, "hostname": entry["hostname"], "active": entry["enabled"]}
                     if all(entry.get(field) == replacement.get(field) for field in
-                           ("account", "zone", "hostname", "destination_type", "destination_url")):
+                           ("account", "zone", "hostname", "destination_type", "destination_url", "mini_app")):
                         state["tunnels"][key] = replacement
                         self._advance_monitor(key)
                         return {"alias": key, "hostname": entry["hostname"], "active": entry["enabled"]}

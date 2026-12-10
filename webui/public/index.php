@@ -323,8 +323,6 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
             $operation = substr($action, strlen('hosts:'));
             $success = submitPublicHosts($root, readInstance($root), $operation, $_POST);
-        } elseif ($section === 'apps' && $action === 'apps:set-external') {
-            $success = webMiniAppsToggleExternal($root, $_POST);
         } elseif ($isPublicationSettings && str_starts_with($action, $publicationNamespace . ':')) {
             $operation = substr($action, strlen($publicationNamespace) + 1);
             $outcome = submitCloudflare($root, $section, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -427,10 +425,6 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $portalResponse['fragments'] = ['portal-view'];
         }
         if ($section === 'agendamentos' && $action === 'scheduler:check_email_now' && $portalResponse['ok']) {
-            $portalResponse['fragments'] = ['portal-view'];
-        }
-        if ($section === 'apps' && $action === 'apps:set-external'
-            && ($portalResponse['ok'] || ($portalStatus ?? null) === 409)) {
             $portalResponse['fragments'] = ['portal-view'];
         }
     } elseif ($requestError === null) {
@@ -607,6 +601,7 @@ switch ($section) {
     case 'hosts':
         $publicHostsState = [];
         $publicHostsError = null;
+        $publishedHostApps = webPublishedMiniApps($root);
         if ($portalResponse === null || $portalResponse['fragments'] !== []) {
             try {
                 $publicHostsState = publicHostsCall($root, $instance, 'list');
@@ -621,6 +616,7 @@ switch ($section) {
     case 'cloudflare':
     case 'tuneis':
         $cloudflareState = [];
+        $publishedTunnelApps = $section === 'tuneis' ? webPublishedMiniApps($root) : [];
         try {
             if ($portalResponse === null || $portalResponse['fragments'] !== []) {
                 $inspectVersions = $section === 'cloudflare' && (

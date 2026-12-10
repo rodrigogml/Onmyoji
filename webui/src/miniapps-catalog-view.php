@@ -12,9 +12,8 @@ declare(strict_types=1);
         <?php foreach ($miniAppsCatalog as $app) :
             $slug = $app['slug'];
             $published = ($app['state'] ?? null) === 'published';
-            $externalEnabled = ($app['external_enabled'] ?? null) === true;
-            $externalUrl = $externalEnabled && ($app['external_available'] ?? null) === true
-                ? webMiniAppsExternalUrl($app['external_url'] ?? null, $slug) : null;
+            $dedicatedUrls = array_filter($app['dedicated_urls'] ?? [], static fn ($url): bool =>
+                is_string($url) && preg_match('~\Ahttps://(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?\z~Di', $url) === 1);
             ?>
             <li class="panel miniapps-catalog-card">
                 <div>
@@ -27,26 +26,10 @@ declare(strict_types=1);
                 <?php if ($published) : ?>
                     <div class="miniapps-catalog-actions">
                         <a class="primary-button" href="/apps/<?= $escape($slug) ?>">Abrir</a>
-                        <?php if ($externalUrl !== null) : ?>
-                            <a class="primary-button secondary-button" href="<?= $escape($externalUrl) ?>" target="_blank" rel="noopener noreferrer">Abrir link externo</a>
-                        <?php endif; ?>
+                        <?php foreach ($dedicatedUrls as $url) : ?>
+                            <a class="primary-button secondary-button" href="<?= $escape($url) ?>" target="_blank" rel="noopener noreferrer"><?= $escape(substr($url, 8)) ?></a>
+                        <?php endforeach; ?>
                     </div>
-                    <?php if ($externalEnabled && $externalUrl === null) : ?>
-                        <p class="miniapps-catalog-note">A publicação externa aguarda a conexão do túnel.</p>
-                    <?php endif; ?>
-                    <form class="miniapps-catalog-publish" method="post" action="<?= $escape($sectionUrl('apps')) ?>" data-portal-form>
-                        <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-                        <input type="hidden" name="revision" value="<?= $escape($app['active_release'] ?? '') ?>">
-                        <input type="hidden" name="action" value="apps:set-external">
-                        <input type="hidden" name="slug" value="<?= $escape($slug) ?>">
-                        <input type="hidden" name="exposure" value="<?= $externalEnabled ? 'disable' : 'enable' ?>">
-                        <?php if (!$externalEnabled) : ?>
-                            <label><input type="checkbox" name="confirm" value="1" required> Disponibilizar para qualquer pessoa com o link</label>
-                        <?php endif; ?>
-                        <button class="primary-button secondary-button" type="submit">
-                            <?= $externalEnabled ? 'Desativar link externo' : 'Ativar link externo' ?>
-                        </button>
-                    </form>
                 <?php else : ?>
                     <p class="miniapps-catalog-note">Aguardando publicação</p>
                 <?php endif; ?>

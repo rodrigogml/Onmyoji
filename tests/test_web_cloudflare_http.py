@@ -369,7 +369,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 updated_page = response.read().decode("utf-8")
             assert f'"assets/cloudflare.js?v={sha256(updated_script).hexdigest()[:16]}"' in updated_page
 
-            assert page.index('href="?section=tuneis"') < page.index('href="?section=mcp"')
+            assert page.index('href="?section=tuneis"') < page.index('href="?section=cloudflare"')
             assert page.index('href="?section=keepass"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
             assert page.index('data-portal-tab="executavel"') < page.index('data-portal-tab="contas"') < page.index('data-portal-tab="tuneis"')
             layout = CloudflareLayout(page)
@@ -399,8 +399,13 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 tunnel_page = response.read().decode("utf-8")
             assert json.loads(status_request.read_text(encoding="utf-8")) == {"action": "status", "data": {}}
             tunnel_layout = CloudflareLayout(tunnel_page)
-            assert tunnel_layout.page_header and tunnel_layout.panel_titles == {"cloudflare-tunnels-title"}
-            assert tunnel_layout.panel_fragments == {"cloudflare-tunnels": "cloudflare-tunnels"}
+            assert tunnel_layout.page_header and tunnel_layout.panel_titles == {
+                "cloudflare-tunnels-title", "cloudflare-remote-tunnels-title",
+            }
+            assert tunnel_layout.panel_fragments == {
+                "cloudflare-tunnels": "cloudflare-tunnels",
+                "cloudflare-remote-tunnels": "cloudflare-remote-tunnels",
+            }
             assert 'href="?section=tuneis" aria-current="page"' in tunnel_page
             assert 'action="?section=tuneis"' in tunnel_page and 'value="cloudflare:register_tunnel"' in tunnel_page
             assert 'name="revalidation_interval_minutes"' in tunnel_page
@@ -508,15 +513,15 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 "tunnel_id": REMOTE_TUNNEL_ID, "cleanup_ticket": REMOTE_DELETE_TICKET,
             }
             previous_request = request_path.read_bytes()
-            assert not post_json(routes_url, deletion_from_inventory, expected_status=422)["ok"]
-            assert not post_json(routes_url, deletion_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
-            assert not post_json(routes_url, cleanup_from_inventory, expected_status=422)["ok"]
-            assert not post_json(routes_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, deletion_from_inventory, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, deletion_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, cleanup_from_inventory, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
             verification_request = {"action": "cloudflare:prepare_remote_tunnel_delete", "revision": "4",
                                     "account": "principal", "tunnel_id": REMOTE_TUNNEL_ID}
-            assert not post_json(routes_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, verification_request | {"account": "outra"}, expected_status=422)["ok"]
             assert request_path.read_bytes() == previous_request
-            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
+            assert f'id="cloudflare-delete-remote-tunnel-{REMOTE_TUNNEL_ID}"' not in remote["markup"]
             assert f'id="cloudflare-inspect-remote-tunnel-{REMOTE_TUNNEL_ID}"' in remote["markup"]
             assert f'id="cloudflare-inspect-remote-tunnel-{"8" * 32}"' not in remote["markup"]
             details_request = verification_request | {"action": "cloudflare:inspect_remote_tunnel"}
@@ -531,31 +536,31 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             for evidence in ("linux_amd64", "portal.exemplo.test", "Rotas privadas", "Atualizar detalhes"):
                 assert evidence in details_dialog, details_dialog
             assert 'name="delete_ticket"' not in details_dialog and 'name="cleanup_ticket"' not in details_dialog
-            checking = post_json(routes_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
+            checking = post_json(tunnel_url, verification_request | {"confirm": "1", "delete_ticket": REMOTE_DELETE_TICKET})
             assert checking["ok"] and checking["message"]["kind"] == "pending"
             assert checking["fragments"] == ["cloudflare-notice", "cloudflare-remote-delete-confirmation"]
             blocked_tunnel = request_path.with_name("blocked-tunnel")
             blocked_tunnel.touch()
-            details = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+            details = post_json(tunnel_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                               "operation_id": "6" * 32})["markup"]
             for evidence in ("ID do túnel", "22222222-2222-4222-8222-222222222222", "203.0.113.10", "linux_amd64",
                              "https://localhost:39390", "portal.exemplo.test", "Raiz HTTPS HTTP 404", "Nenhuma rota privada"):
                 assert evidence in details
             assert 'name="delete_ticket"' not in details and 'name="cleanup_ticket"' in details
             blocked_tunnel.unlink()
-            assert post_json(routes_url, verification_request)["ok"]
-            eligible = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+            assert post_json(tunnel_url, verification_request)["ok"]
+            eligible = post_json(tunnel_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                                "operation_id": "6" * 32})
             assert eligible["ok"] and eligible["fragments"] == checking["fragments"]
             assert f'name="delete_ticket" value="{REMOTE_DELETE_TICKET}"' in eligible["markup"]
-            assert not post_json(routes_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
-            assert not post_json(routes_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
+            assert not post_json(tunnel_url, cleanup_from_inventory | {"confirm": "1"}, expected_status=422)["ok"]
+            assert not post_json(tunnel_url, deletion_from_inventory | {"tunnel_id": "8" * 32, "confirm": "1"},
                                  expected_status=422)["ok"]
-            started = post_json(routes_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
+            started = post_json(tunnel_url, deletion_from_inventory | {"confirm": "1", "force": "1"})
             assert started["message"]["kind"] == "pending"
             assert started["fragments"] == [*remote["fragments"], "cloudflare-remote-delete-confirmation"]
             assert 'name="delete_ticket"' not in started["markup"]
-            deleted_remote = post_json(routes_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
+            deleted_remote = post_json(tunnel_url, {"action": "cloudflare:operation_status", "revision": "a" * 64,
                                                    "operation_id": "f" * 32})
             assert deleted_remote["ok"] and deleted_remote["fragments"] == started["fragments"]
             assert "Túnel local" not in deleted_remote["markup"] and "Túnel remoto de teste" in deleted_remote["markup"]

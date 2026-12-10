@@ -1,12 +1,12 @@
 # Catálogo e publicação de Mini Apps
 
-O agente publica minisites, painéis e ferramentas a partir de diretórios do workspace. A Web UI tem **Mini Apps** no menu principal, com o catálogo da instância para a conta autenticada. A configuração do serviço, do hostname e do túnel fica em **Serviços > Mini Apps**.
+O agente publica minisites, painéis e ferramentas a partir de diretórios do workspace. A Web UI tem **Mini Apps** no menu principal, com o catálogo da instância para a conta autenticada. Os endereços dedicados são configurados em **Hosts da aplicação** e **Ferramentas → Túneis**.
 
 ## Endereços e acesso
 
 Cada app tem um identificador interno e um slug único por instância. A página em `/apps/<slug>` exige a sessão do portal e abre a versão ativa em um iframe. O catálogo mostra título, descrição, tipo, estado e disponibilidade externa.
 
-Crie o registro como rascunho e publique uma versão para abrir pelo menu. A URL externa, `https://<host-da-publicação>/a/catalog/<slug>/`, é desabilitada por padrão. Ative-a por app pelo menu ou pelo MCP, com confirmação. O endereço usa a publicação integrada que a instância já administra pelo Gateway e pelo túnel. Quem alcança essa URL pode acessar todas as rotas que o app oferecer publicamente. Desabilitar o endereço preserva o acesso autenticado pelo menu.
+Crie o registro como rascunho e publique uma versão para abrir pelo menu. Um vínculo HTTPS dedicado disponibiliza a Mini App na raiz do hostname. A autorização nesse endereço depende da política do próprio app. A revogação do vínculo conserva o acesso autenticado pelo menu.
 
 O catálogo é próprio de cada Shikigami. A Web UI consulta os metadados necessários e autoriza cada abertura. O caminho privado tem o mesmo alcance de rede do painel. Quando o painel só está disponível na rede interna, a abertura também fica restrita a essa rede. Quando o painel estiver publicado em um hostname fixo ou túnel, a abertura funciona pelo mesmo hostname e exige a sessão autorizada. A URL externa independente é opcional e tem sua própria política de acesso.
 

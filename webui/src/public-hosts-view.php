@@ -8,175 +8,155 @@ if ($publicHostsError !== null) {
 }
 
 $hostsUrl = $sectionUrl('hosts');
+$tunnelsUrl = $sectionUrl('tuneis');
 $hosts = $publicHostsState['hosts'] ?? [];
-$routes = $publicHostsState['tunnel_routes'] ?? [];
-$tunnelIssue = $publicHostsState['tunnel_issue'] ?? null;
+$publishedHostApps ??= [];
 $revision = (string) ($publicHostsState['revision'] ?? '');
-$aliasFormat = 'Comece o alias com uma letra minúscula (a–z) ou um número (0–9). Use apenas esses caracteres, hífens (-) e sublinhados (_). Um exemplo válido é akuma-web.';
 $fields = static function (string $action) use ($csrf, $revision, $escape): void { ?>
     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
     <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
     <input type="hidden" name="action" value="<?= $escape('hosts:' . $action) ?>">
 <?php };
-$aliasField = static function (string $id, string $name, string $value = '') use ($aliasFormat, $escape): void { ?>
+$aliasField = static function (string $id, string $name, string $value = '') use ($escape): void { ?>
     <div class="form-field">
         <label for="<?= $escape($id) ?>">Alias</label>
         <input id="<?= $escape($id) ?>" type="text" name="<?= $escape($name) ?>" value="<?= $escape($value) ?>"
                pattern="[a-z0-9][a-z0-9_\-]{0,63}" required autofocus autocomplete="off" autocapitalize="none"
-               spellcheck="false" aria-describedby="<?= $escape('hint-' . $id) ?>" title="<?= $escape($aliasFormat) ?>"
-               data-portal-pattern-message="<?= $escape($aliasFormat) ?>" data-portal-pattern-max-length="64">
+               spellcheck="false" aria-describedby="<?= $escape('hint-' . $id) ?>"
+               data-portal-pattern-message="Comece o alias com uma letra minúscula ou um número. Use letras minúsculas, números, hífens ou sublinhados."
+               data-portal-pattern-max-length="64">
         <small class="form-field-hint" id="<?= $escape('hint-' . $id) ?>">Até 64 caracteres. Um exemplo válido é akuma-web.</small>
     </div>
 <?php };
 
-$renderContentPanel('hosts-catalog', 'globe', 'Endereços cadastrados', static function () use (
-    $hosts, $renderCatalogTable, $escape, $icon
-): void {
-    $rows = array_map(static fn (array $host): array => [
-        'id' => 'host-' . $host['alias'],
-        'label' => $host['alias'],
-        'details' => [$host['origin'], $host['access']['type'] === 'tunnel' ? 'Túnel · ' . $host['access']['tunnel_alias'] : 'Acesso direto'],
-        'canEdit' => $host['access']['type'] === 'direct',
-    ], $hosts);
-    if ($rows === []) : ?>
-        <div class="form-fields"><p>Nenhum endereço cadastrado.</p></div>
-    <?php endif;
-    $renderCatalogTable('hosts-catalog-title', 'Host', $rows, static function (array $row) use ($escape, $icon): void {
-        $alias = $row['label'];
-        $delete = 'hosts-delete-' . $alias;
-        ?>
-        <?php if ($row['canEdit']) :
-            $edit = 'hosts-edit-' . $alias;
-            ?>
-            <button class="primary-button secondary-button catalog-icon-button" type="button" id="<?= $escape('hosts-open-edit-' . $alias) ?>"
-                    data-portal-show-dialog="<?= $escape($edit) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($edit) ?>"
-                    title="Editar host" aria-label="<?= $escape('Editar host ' . $alias) ?>"><?= $icon('edit') ?></button>
-        <?php endif; ?>
-        <button class="primary-button danger-button catalog-icon-button" type="button" id="<?= $escape('hosts-open-delete-' . $alias) ?>"
-                data-portal-show-dialog="<?= $escape($delete) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($delete) ?>"
-                title="Excluir host" aria-label="<?= $escape('Excluir host ' . $alias) ?>"><?= $icon('delete') ?></button>
-    <?php }); ?>
-    <footer class="form-footer catalog-footer">
-        <button id="hosts-open-tunnel" class="primary-button secondary-button" type="button"
-                data-portal-show-dialog="hosts-tunnel-dialog" aria-haspopup="dialog" aria-controls="hosts-tunnel-dialog">Vincular túnel</button>
-        <button id="hosts-open-direct" class="primary-button" type="button"
-                data-portal-show-dialog="hosts-direct-dialog" aria-haspopup="dialog" aria-controls="hosts-direct-dialog">Cadastrar host</button>
-    </footer>
-<?php }, classes: 'catalog-panel'); ?>
-
-<dialog id="hosts-direct-dialog" data-portal-dialog data-portal-fit-viewport aria-labelledby="hosts-direct-title">
-    <header class="panel-header">
-        <?= $icon('globe') ?>
-        <h2 id="hosts-direct-title">Cadastrar host</h2>
-    </header>
-    <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
-          data-portal-refresh-dialog data-portal-pending="Cadastrando host…">
-        <?php $fields('save'); ?>
-        <div class="portal-dialog-body form-fields">
-            <?php $aliasField('hosts-direct-alias', 'alias'); ?>
-            <div class="form-field">
-                <label for="hosts-direct-origin">Endereço HTTPS</label>
-                <input id="hosts-direct-origin" type="url" name="origin" placeholder="https://painel.example.com" required
-                       autocomplete="url" aria-describedby="hosts-direct-origin-hint">
-                <small class="form-field-hint" id="hosts-direct-origin-hint">Informe a URL HTTPS que já abre a interface web desta instância.</small>
-            </div>
-        </div>
-        <footer class="form-footer">
-            <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-            <button class="primary-button" type="submit">Cadastrar host</button>
+foreach ([false, true] as $forApps) :
+    $panelId = $forApps ? 'hosts-mini-apps' : 'hosts-catalog';
+    $panelTitle = $forApps ? 'Hosts das Mini Apps' : 'Hosts da Web UI';
+    $panelIcon = $forApps ? 'code' : 'globe';
+    $openId = $forApps ? 'hosts-open-mini-app' : 'hosts-open-direct';
+    $dialogId = $forApps ? 'hosts-mini-app-dialog' : 'hosts-direct-dialog';
+    $button = $forApps ? 'Vincular host ao Mini App' : 'Vincular host';
+    $panelHosts = array_filter($hosts, static fn (array $host): bool => isset($host['mini_app']) === $forApps);
+    $renderContentPanel($panelId, $panelIcon, $panelTitle, static function () use (
+        $panelId, $panelHosts, $forApps, $openId, $dialogId, $button, $renderCatalogTable, $tunnelsUrl, $publishedHostApps, $escape, $icon
+    ): void {
+        $rows = [];
+        foreach ($panelHosts as $host) {
+            $alias = $host['alias'];
+            $tunnel = $host['access']['type'] === 'tunnel';
+            $details = [$host['origin']];
+            if ($forApps) {
+                $details[] = $publishedHostApps[$host['mini_app']] ?? $host['mini_app'];
+            }
+            if ($tunnel) {
+                $details[] = 'Túnel · ' . ($host['name'] ?? $alias);
+                $details[] = empty($host['enabled']) ? 'Desativado' : (empty($host['provisioned']) ? 'Aguardando provisionamento' : 'Ativo');
+            } else {
+                $details[] = 'Acesso direto';
+            }
+            $rows[] = ['id' => 'host-' . ($tunnel ? 'tunnel-' : '') . $alias, 'label' => $alias, 'details' => $details, 'tunnel' => $tunnel];
+        }
+        if ($rows === []) : ?>
+            <div class="form-fields"><p>Nenhum endereço cadastrado.</p></div>
+        <?php endif;
+        $renderCatalogTable($panelId . '-title', 'Host', $rows, static function (array $row) use ($tunnelsUrl, $escape, $icon): void {
+            $alias = $row['label'];
+            if ($row['tunnel']) : ?>
+                <a class="primary-button secondary-button catalog-icon-button"
+                   href="<?= $escape($tunnelsUrl . '#cloudflare-tunnel-record-' . rawurlencode($alias)) ?>"
+                   title="Gerenciar em Túneis" aria-label="<?= $escape('Gerenciar o túnel ' . $alias) ?>"><?= $icon('tunnel') ?></a>
+            <?php else :
+                foreach (['edit' => ['Editar host', 'secondary'], 'delete' => ['Excluir host', 'danger']] as $action => [$label, $variant]) :
+                    $dialog = 'hosts-' . $action . '-' . $alias; ?>
+                    <button class="primary-button <?= $escape($variant) ?>-button catalog-icon-button" type="button"
+                            id="<?= $escape('hosts-open-' . $action . '-' . $alias) ?>"
+                            data-portal-show-dialog="<?= $escape($dialog) ?>" aria-haspopup="dialog" aria-controls="<?= $escape($dialog) ?>"
+                            title="<?= $escape($label) ?>" aria-label="<?= $escape($label . ' ' . $alias) ?>"><?= $icon($action) ?></button>
+                <?php endforeach;
+            endif;
+        }); ?>
+        <footer class="form-footer catalog-footer">
+            <button id="<?= $escape($openId) ?>" class="primary-button" type="button"
+                    data-portal-show-dialog="<?= $escape($dialogId) ?>" aria-haspopup="dialog"
+                    aria-controls="<?= $escape($dialogId) ?>"><?= $escape($button) ?></button>
         </footer>
-    </form>
-</dialog>
+    <?php }, classes: 'catalog-panel'); ?>
 
-<?php foreach ($hosts as $host) :
-    $alias = $host['alias'];
-    $delete = 'hosts-delete-' . $alias;
-    ?>
-    <?php if ($host['access']['type'] === 'direct') :
-        $edit = 'hosts-edit-' . $alias;
-        ?>
-        <dialog id="<?= $escape($edit) ?>" data-portal-dialog data-portal-fit-viewport data-portal-fallback-focus="hosts-open-direct"
-                aria-labelledby="<?= $escape('title-' . $edit) ?>">
-            <header class="panel-header">
-                <?= $icon('edit') ?>
-                <h2 id="<?= $escape('title-' . $edit) ?>">Editar host</h2>
-            </header>
-            <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
-                  data-portal-refresh-dialog data-portal-pending="Salvando host…">
-                <?php $fields('rename'); ?>
-                <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
-                <div class="portal-dialog-body form-fields">
-                    <?php $aliasField('hosts-new-alias-' . $alias, 'new_alias', $alias); ?>
-                    <div class="form-field">
-                        <label for="<?= $escape('hosts-origin-' . $alias) ?>">Endereço HTTPS</label>
-                        <input id="<?= $escape('hosts-origin-' . $alias) ?>" type="url" value="<?= $escape($host['origin']) ?>" disabled>
-                    </div>
-                </div>
-                <footer class="form-footer">
-                    <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-                    <button class="primary-button" type="submit">Salvar</button>
-                </footer>
-            </form>
-        </dialog>
-    <?php endif; ?>
-
-    <dialog id="<?= $escape($delete) ?>" data-portal-dialog data-portal-fallback-focus="hosts-open-direct"
-            aria-labelledby="<?= $escape('title-' . $delete) ?>">
+    <dialog id="<?= $escape($dialogId) ?>" data-portal-dialog data-portal-fit-viewport aria-labelledby="<?= $escape($dialogId) ?>-title">
         <header class="panel-header">
-            <?= $icon('delete') ?>
-            <h2 id="<?= $escape('title-' . $delete) ?>">Excluir host</h2>
+            <?= $icon($panelIcon) ?>
+            <h2 id="<?= $escape($dialogId) ?>-title"><?= $escape($button) ?></h2>
         </header>
         <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
-              data-portal-refresh-dialog data-portal-pending="Excluindo host…">
-            <?php $fields('delete'); ?>
-            <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+              data-portal-refresh-dialog data-portal-pending="Vinculando host…">
+            <?php $fields($forApps ? 'save_mini_app' : 'save'); ?>
             <div class="portal-dialog-body form-fields">
-                <p>Excluir <strong><?= $escape($alias) ?></strong> do catálogo de hosts?</p>
-                <?php if ($host['access']['type'] === 'tunnel') : ?>
-                    <p>O túnel e a rota continuam gerenciados em <strong>Túneis</strong>.</p>
+                <?php $aliasField($forApps ? 'hosts-mini-app-alias' : 'hosts-direct-alias', 'alias'); ?>
+                <label class="form-field">
+                    <span>Endereço HTTPS</span>
+                    <input id="<?= $forApps ? 'hosts-mini-app-origin' : 'hosts-direct-origin' ?>" type="url" name="origin"
+                           placeholder="<?= $forApps ? 'https://app.example.com' : 'https://painel.example.com' ?>" required autocomplete="url">
+                </label>
+                <?php if ($forApps) : ?>
+                    <label class="form-field">
+                        <span>Mini App publicada</span>
+                        <select name="mini_app" required>
+                            <option value=""><?= $publishedHostApps === [] ? 'Nenhuma Mini App publicada' : 'Selecione uma Mini App' ?></option>
+                            <?php foreach ($publishedHostApps as $slug => $title) : ?>
+                                <option value="<?= $escape($slug) ?>"><?= $escape($title) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <small class="form-field-hint">O acesso segue a autenticação definida pela Mini App.</small>
+                    </label>
                 <?php endif; ?>
             </div>
             <footer class="form-footer">
-                <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Cancelar</button>
-                <button class="primary-button danger-button" type="submit">Excluir host</button>
+                <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
+                <button class="primary-button" type="submit"<?= $forApps && $publishedHostApps === [] ? ' disabled' : '' ?>><?= $escape($button) ?></button>
             </footer>
         </form>
     </dialog>
-<?php endforeach; ?>
+<?php endforeach;
 
-<dialog id="hosts-tunnel-dialog" data-portal-dialog aria-labelledby="hosts-tunnel-title">
-    <header class="panel-header">
-        <?= $icon('server') ?>
-        <h2 id="hosts-tunnel-title">Vincular túnel</h2>
-    </header>
-    <?php if ($routes === []) : ?>
-        <div class="portal-dialog-body">
-            <p><?= $escape($tunnelIssue ?? 'Cadastre em Túneis uma rota para a interface web desta instância.') ?></p>
-        </div>
-        <footer class="form-footer">
-            <button class="primary-button secondary-button" type="button" data-portal-close-dialog autofocus>Fechar</button>
-        </footer>
-    <?php else : ?>
-        <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
-              data-portal-refresh-dialog data-portal-pending="Vinculando túnel…">
-            <?php $fields('link_tunnel'); ?>
-            <div class="portal-dialog-body form-fields">
-                <label class="form-field">
-                    <span>Rota do túnel</span>
-                    <select name="tunnel_route" required autofocus>
-                        <option value="">Selecione uma rota</option>
-                        <?php foreach ($routes as $route) : ?>
-                            <option value="<?= $escape($route['tunnel_alias'] . '|' . $route['hostname']) ?>">
-                                <?= $escape($route['hostname'] . ' · ' . $route['tunnel_alias']) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </label>
-            </div>
-            <footer class="form-footer">
-                <button class="primary-button secondary-button" type="button" data-portal-close-dialog>Cancelar</button>
-                <button class="primary-button" type="submit">Vincular túnel</button>
-            </footer>
-        </form>
-    <?php endif; ?>
-</dialog>
+if (!empty($publicHostsState['tunnel_issue'])) {
+    renderPortalMessage('warning', $publicHostsState['tunnel_issue'], 'hosts-tunnels');
+}
+
+foreach ($hosts as $host) :
+    if ($host['access']['type'] !== 'direct') {
+        continue;
+    }
+    $alias = $host['alias'];
+    $fallbackFocus = isset($host['mini_app']) ? 'hosts-open-mini-app' : 'hosts-open-direct';
+    foreach (['edit' => 'Editar host', 'delete' => 'Excluir host'] as $action => $label) :
+        $editing = $action === 'edit';
+        $dialog = 'hosts-' . $action . '-' . $alias; ?>
+        <dialog id="<?= $escape($dialog) ?>" data-portal-dialog data-portal-fit-viewport
+                data-portal-fallback-focus="<?= $escape($fallbackFocus) ?>" aria-labelledby="<?= $escape('title-' . $dialog) ?>">
+            <header class="panel-header">
+                <?= $icon($action) ?>
+                <h2 id="<?= $escape('title-' . $dialog) ?>"><?= $escape($label) ?></h2>
+            </header>
+            <form class="portal-dialog-form" action="<?= $escape($hostsUrl) ?>" method="post" data-portal-form
+                  data-portal-refresh-dialog data-portal-pending="<?= $editing ? 'Salvando host…' : 'Excluindo host…' ?>">
+                <?php $fields($editing ? 'rename' : 'delete'); ?>
+                <input type="hidden" name="alias" value="<?= $escape($alias) ?>">
+                <div class="portal-dialog-body form-fields">
+                    <?php if ($editing) :
+                        $aliasField('hosts-new-alias-' . $alias, 'new_alias', $alias); ?>
+                        <label class="form-field">
+                            <span>Endereço HTTPS</span>
+                            <input id="<?= $escape('hosts-origin-' . $alias) ?>" type="url" value="<?= $escape($host['origin']) ?>" disabled>
+                        </label>
+                    <?php else : ?>
+                        <p>Excluir <strong><?= $escape($alias) ?></strong> do catálogo de hosts?</p>
+                    <?php endif; ?>
+                </div>
+                <footer class="form-footer">
+                    <button class="primary-button secondary-button" type="button" data-portal-close-dialog<?= $editing ? '' : ' autofocus' ?>>Cancelar</button>
+                    <button class="primary-button <?= $editing ? '' : 'danger-button' ?>" type="submit"><?= $editing ? 'Salvar' : 'Excluir' ?></button>
+                </footer>
+            </form>
+        </dialog>
+    <?php endforeach;
+endforeach;

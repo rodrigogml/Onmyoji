@@ -23,8 +23,8 @@ function publicHostField(array $form, string $key): string
 function submitPublicHosts(string $root, array $instance, string $action, array $form): string
 {
     $messages = [
-        'save' => 'Host cadastrado.',
-        'link_tunnel' => 'Túnel vinculado.',
+        'save' => 'Host vinculado à Web UI.',
+        'save_mini_app' => 'Host vinculado à Mini App.',
         'rename' => 'Alias do host atualizado.',
         'delete' => 'Host excluído do catálogo.',
     ];
@@ -36,19 +36,14 @@ function submitPublicHosts(string $root, array $instance, string $action, array 
         throw new RuntimeException('Atualize a tela antes de continuar.');
     }
     $input = ['revision' => (int) $revision];
-    if ($action === 'link_tunnel') {
-        $parts = explode('|', publicHostField($form, 'tunnel_route'));
-        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
-            throw new RuntimeException('Selecione uma rota de túnel cadastrada.');
-        }
-        [$input['tunnel'], $input['route']] = $parts;
-    } else {
-        $input['alias'] = publicHostField($form, 'alias');
-        if ($action === 'save') {
-            $input['origin'] = publicHostField($form, 'origin');
-        } elseif ($action === 'rename') {
-            $input['new_alias'] = publicHostField($form, 'new_alias');
-        }
+    $input['alias'] = publicHostField($form, 'alias');
+    if ($action === 'save' || $action === 'save_mini_app') {
+        $input['origin'] = publicHostField($form, 'origin');
+    }
+    if ($action === 'save_mini_app') {
+        $input['mini_app'] = publicHostField($form, 'mini_app');
+    } elseif ($action === 'rename') {
+        $input['new_alias'] = publicHostField($form, 'new_alias');
     }
     publicHostsCall($root, $instance, $action, $input);
     return $messages[$action];

@@ -5,6 +5,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from ..config_publication import write_instance_text
 from ..setup_initial import InitialSetupError, initial_installation_lock
@@ -56,19 +57,25 @@ def _check_service(service: str) -> None:
 
 
 def _check_host(host: object) -> str:
-    if not isinstance(host, dict) or set(host) != {"origin", "access"}:
+    if not isinstance(host, dict) or not {"origin", "access"} <= set(host) <= {"origin", "access", "mini_app"}:
         raise ValueError("Cadastro de host inválido.")
     origin = https_origin(host["origin"])
     if origin != host["origin"]:
         raise ValueError("Origem do host fora do formato canônico.")
     access = host["access"]
     if access == {"type": "direct"}:
+        if "mini_app" in host and not _app_slug(host["mini_app"]):
+            raise ValueError("Mini App vinculada inválida.")
         return origin
-    if (not isinstance(access, dict) or set(access) != {"type", "tunnel_alias", "route"}
+    if ("mini_app" in host or not isinstance(access, dict) or set(access) != {"type", "tunnel_alias", "route"}
             or access["type"] != "tunnel" or not _valid_alias(access["tunnel_alias"])
             or not isinstance(access["route"], str) or origin != "https://" + tunnel_route_name(access["route"])):
         raise ValueError("Referência de túnel inválida.")
     return origin
+
+
+def _app_slug(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 63 and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", value) is not None
 
 
 def _check_catalog(state: object) -> None:
@@ -150,7 +157,7 @@ class PublicHostCatalog:
         return state["hosts"][alias]
 
     def save(self, alias: str, revision: int, *, origin: str | None = None, tunnel: str | None = None,
-             route: str | None = None, create_only: bool = False) -> dict:
+             route: str | None = None, create_only: bool = False, mini_app: str | None = None) -> dict:
         """Cadastra um endereço direto ou derivado. A origem de um alias existente é estável.
 
         Um vínculo novo exige o alias do túnel. ``duplicate_origin`` protege a URL canônica.
@@ -162,6 +169,8 @@ class PublicHostCatalog:
             raise PublicHostError("invalid_access", "Informe uma origem direta ou um túnel com sua rota.")
         if tunnel is not None and alias != tunnel:
             raise PublicHostError("tunnel_alias_mismatch", f"Use o alias do próprio túnel ({tunnel}) para cadastrar este host.")
+        if mini_app is not None and (tunnel is not None or not _app_slug(mini_app)):
+            raise PublicHostError("invalid_mini_app", "Escolha uma Mini App publicada para o host direto.")
         with self.transaction(revision) as state:
             access = {"type": "direct"}
             if tunnel is not None:
@@ -176,6 +185,16 @@ class PublicHostCatalog:
                 except ValueError as error:
                     raise PublicHostError("invalid_origin", str(error)) from error
             hosts = state["hosts"]
+            if tunnel is None:
+                hostname = urlsplit(origin).hostname
+                try:
+                    routes = read_tunnel_inventory(self.root).routes
+                except PublicHostError:
+                    if mini_app is not None:
+                        raise
+                    routes = ()
+                if any(route.hostname == hostname for route in routes):
+                    raise PublicHostError("hostname_in_use", "Este hostname já pertence a um túnel. Gerencie-o em Túneis.")
             if create_only and alias in hosts:
                 next_step = ("Para vincular um túnel, escolha uma rota cujo alias esteja livre."
                              if tunnel is not None else "Use outro alias para cadastrar este host.")
@@ -185,9 +204,14 @@ class PublicHostCatalog:
             for key, host in hosts.items():
                 if key != alias and host["origin"] == origin:
                     raise PublicHostError("duplicate_origin", f"O endereço HTTPS {origin} já está cadastrado no host {key}.")
+                if (key != alias and urlsplit(host["origin"]).hostname == urlsplit(origin).hostname
+                        and host.get("mini_app") != mini_app):
+                    raise PublicHostError("hostname_in_use", "Este hostname já atende outro destino nesta instância.")
             if tunnel is not None:
                 check_other_tunnel_link(hosts, tunnel)
             hosts[alias] = {"origin": origin, "access": access}
+            if mini_app is not None:
+                hosts[alias]["mini_app"] = mini_app
         return {"alias": alias, **hosts[alias], "revision": state["revision"]}
 
     def rename(self, alias: str, new_alias: str, revision: int) -> dict:
@@ -215,10 +239,12 @@ class PublicHostCatalog:
                 HostValidation(self).copy_evidence(self._inspect(state, new_alias), alias)
         return {"alias": new_alias, **host, "revision": state["revision"]}
 
-    def delete(self, alias: str, revision: int) -> dict:
+    def delete(self, alias: str, revision: int, *, direct_only: bool = False) -> dict:
         """Remove apenas o cadastro. ``host_in_use`` protege os vínculos de serviço."""
         with self.transaction(revision) as state:
-            self._require_host(state, alias)
+            entry = self._require_host(state, alias)
+            if direct_only and entry["access"]["type"] == "tunnel":
+                raise PublicHostError("tunnel_managed_in_tools", "Gerencie este endereço em Ferramentas → Túneis.")
             users = [SERVICE_LABELS[service] for service, binding in state["bindings"].items() if _uses_host(binding, alias)]
             if users:
                 raise PublicHostError("host_in_use", f"Este host está em uso por {', '.join(users)}. Mude ou remova esses vínculos antes de excluir o host.")
@@ -281,11 +307,41 @@ class PublicHostCatalog:
     def accepts_origin(self, origin: str) -> bool:
         """Reconhece origens cadastradas e túneis publicados com destino à Web UI."""
         state = self.read()
-        if any(host["origin"] == origin and self._inspect(state, alias)["state"] == "configured"
+        if any(host["origin"] == origin and not host.get("mini_app") and self._inspect(state, alias)["state"] == "configured"
                for alias, host in state["hosts"].items()):
             return True
         return any(route.origin == origin and route.points_to_web_ui and route.enabled and route.provisioned
                    for route in read_tunnel_inventory(self.root).routes)
+
+    def check_tunnel_host(self, hostname: str) -> None:
+        """Recusa sobreposição entre um hostname direto e um destino de túnel."""
+        for host in self.read()["hosts"].values():
+            if host["access"]["type"] == "direct" and urlsplit(host["origin"]).hostname == hostname:
+                raise PublicHostError("hostname_in_use", "Desvincule o cadastro atual em Hosts da aplicação antes de usar este destino.")
+
+    def mini_app_host(self, origin: str) -> tuple[bool, str | None]:
+        """Identifica uma entrada dedicada, inclusive quando está indisponível.
+
+        Uma entrada dedicada sem app resolvido deve terminar sem encaminhar à Web UI.
+        """
+        hostname = urlsplit(origin).hostname
+        routes = [route for route in read_tunnel_inventory(self.root).routes if route.hostname == hostname]
+        hosts = [host for host in self.read()["hosts"].values()
+                 if host.get("mini_app") and urlsplit(host["origin"]).hostname == hostname]
+        targets = {host["mini_app"] for host in hosts if host["origin"] == origin}
+        targets.update(route.mini_app for route in routes if route.mini_app and route.origin == origin
+                       and route.enabled and route.provisioned)
+        if (hosts and routes) or len(targets) != 1:
+            return bool(hosts or any(route.mini_app is not None for route in routes)), None
+        slug = targets.pop()
+        return True, slug if _app_slug(slug) else None
+
+    def mini_app_origins(self, slug: str) -> list[str]:
+        """Lista os endereços configurados que atendem à publicação indicada."""
+        direct = [host["origin"] for host in self.read()["hosts"].values() if host.get("mini_app") == slug]
+        tunnels = [route.origin for route in read_tunnel_inventory(self.root).routes
+                   if route.mini_app == slug and route.enabled and route.provisioned]
+        return sorted(set(direct + tunnels))
 
     def resolve(self, service: str, item: str | None = None) -> dict:
         """Seleciona a exceção antes do padrão, mantendo a seleção mesmo quando pendente."""

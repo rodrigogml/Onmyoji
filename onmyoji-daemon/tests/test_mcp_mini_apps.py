@@ -30,8 +30,7 @@ def test_catalog_tools_have_explicit_arguments_and_delegate_rpc(tmp_path):
     registry = MiniAppsToolRegistry(tmp_path)
     schemas = {item["name"]: item["input_schema"] for item in registry.definitions()}
     assert {"slug", "title", "root_path", "confirm"} == set(schemas["mini_apps.catalog_create"]["required"])
-    assert {"slug", "enabled", "confirm"} == set(schemas["mini_apps.catalog_set_external"]["required"])
-    assert schemas["mini_apps.catalog_set_external"]["additionalProperties"] is False
+    assert "mini_apps.catalog_set_external" not in schemas
     assert "mini_apps.catalog_rollback" not in schemas
     assert schemas["mini_apps.catalog_publish"]["properties"]["expected_revision"]["type"] == "integer"
     assert schemas["mini_apps.catalog_check_backend"]["required"] == []
@@ -39,12 +38,12 @@ def test_catalog_tools_have_explicit_arguments_and_delegate_rpc(tmp_path):
     assert {"slug", "target_path", "confirm"} == set(schemas["mini_apps.catalog_copy_data"]["required"])
     assert {"slug", "source_path", "expected_revision", "confirm"} == set(schemas["mini_apps.catalog_restore_data"]["required"])
 
-    arguments = {"slug": "dashboard", "enabled": True, "confirm": True}
+    arguments = {"slug": "dashboard", "confirm": True}
     with patch("onmyoji_daemon.mcp.mini_apps.tools.MiniAppsMcpService") as service:
-        registry.call("mini_apps.catalog_set_external", arguments)
-        service.return_value.invoke.assert_called_once_with("catalog.set-external", arguments)
+        registry.call("mini_apps.catalog_unpublish", arguments)
+        service.return_value.invoke.assert_called_once_with("catalog.unpublish", arguments)
     with pytest.raises(MiniAppsMcpError, match="confirm=true"):
-        registry.call("mini_apps.catalog_set_external", {"slug": "dashboard", "enabled": True})
+        registry.call("mini_apps.catalog_unpublish", {"slug": "dashboard"})
 
 
 def test_catalog_publish_rpc_has_time_for_copy_and_preserves_domain_errors(tmp_path):

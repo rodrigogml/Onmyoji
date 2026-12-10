@@ -67,6 +67,8 @@ def panel_with_miniapp(tmp_path, monkeypatch, *, secure=False):
                         parent.postMessage({miniAppProbe:true, blocked, origin:self.origin, status, failure}, '*');
                     })();
                 </script>""", "text/html"
+            elif self.path == start.DEDICATED_APP_MOUNT + "/":
+                status, payload, media_type = 200, b"Dedicated Mini App", "text/plain"
             elif self.path == CAPABILITY_PATH + "redirect":
                 status, payload, media_type = 303, b"", "text/plain"
             elif self.path == CAPABILITY_PATH + "escape":
@@ -174,13 +176,9 @@ def test_catalog_launch_uses_panel_session_and_proxy_filters_app_credentials(tmp
         fields = {"csrf": csrf_from(page), "revision": ACTIVE_RELEASE, "action": "apps:set-external", "slug": "notas", "exposure": "enable"}
         assert open_panel(browser, base, "/?section=apps", fields)[0] == 400
         assert not observed["external"]
-        stale = {**fields, "confirm": "1", "revision": "c" * 32}
-        assert open_panel(browser, base, "/?section=apps", stale)[0] == 409
+        assert open_panel(browser, base, "/?section=apps", {**fields, "confirm": "1"})[0] == 400
         assert not observed["external"]
-        assert EXTERNAL_URL in open_panel(browser, base, "/?section=apps", {**fields, "confirm": "1"})[2]
-        assert observed["external"]
-        assert EXTERNAL_URL not in open_panel(browser, base, "/?section=apps", {**fields, "exposure": "disable"})[2]
-        assert not observed["external"]
+        assert "Ativar link externo" not in page
 
         status, headers, shell = open_panel(browser, base, "/apps/notas")
         assert status == 200 and "no-store" in headers.get("Cache-Control", "")
@@ -212,6 +210,40 @@ def test_catalog_launch_uses_panel_session_and_proxy_filters_app_credentials(tmp
         assert call("GET", CAPABILITY_PATH + "redirect")[1].get("Location") == CAPABILITY_PATH + "new"
         assert call("GET", CAPABILITY_PATH + "escape")[0] == 502
         assert call("GET", CAPABILITY_PATH.replace("a" * 64, "not-a-token"))[0] == 404
+
+
+def test_dedicated_hostname_keeps_application_and_panel_traffic_separate(tmp_path, monkeypatch):
+    """O destino é resolvido antes das rotas administrativas e só o app recebe credenciais próprias."""
+    with panel_with_miniapp(tmp_path, monkeypatch, secure=True) as (base, port, context, observed):
+        host = "notas.example.test"
+        hosts = start.PublicHostCatalog(tmp_path)
+        hosts.save("notas", 0, origin="https://" + host, mini_app="notas")
+
+        with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context)) as conn:
+            conn.request("GET", "/", headers={
+                "Host": host, "Cookie": "ONMYOJI_ADMIN_SESSION_HTTPS_123=private; notes=app",
+                "Authorization": "Basic app-token", "X-Forwarded-Host": "127.0.0.1",
+            })
+            response = conn.getresponse()
+            assert (response.status, response.read()) == (200, b"Dedicated Mini App")
+        _, path, headers, _ = observed["requests"][-1]
+        assert path == start.DEDICATED_APP_MOUNT + "/"
+        assert headers["Host"] == host and headers["Authorization"] == "Basic app-token"
+        assert headers["Cookie"] == "notes=app"
+        assert "X-Forwarded-Host" not in headers and "X-Onmyoji-Proxy-Token" not in headers
+
+        with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context)) as conn:
+            conn.request("GET", "/api/conversations/options", headers={"Host": host})
+            response = conn.getresponse()
+            assert response.status == 404
+            response.read()
+        assert observed["requests"][-1][1] == start.DEDICATED_APP_MOUNT + "/api/conversations/options"
+        browser, _ = new_browser(urllib.request.HTTPSHandler(context=context))
+        assert open_panel(browser, base, "/apps/notas", headers={"X-Forwarded-Host": host})[0] == 401
+        hosts.delete("notas", 1)
+        with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context)) as conn:
+            conn.request("GET", "/", headers={"Host": host})
+            assert conn.getresponse().status == 400
 
 
 def test_browser_miniapp_uses_opaque_origin_and_can_call_its_own_backend(tmp_path, monkeypatch):

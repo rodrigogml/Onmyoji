@@ -38,26 +38,13 @@ class PublicationToolRegistry:
             "gateway.listeners_list": ("Lista as reservas de primeiro segmento do Gateway.", False, {}, []),
             "cloudflare_management.status": ("Lista contas, zonas, hostnames, túneis externos e conectores cadastrados.", False, {}, []),
             "cloudflare_management.list_tunnels": ("Consulta túneis da conta cadastrada, com indicação de recursos reservados.", False, {"account": alias}, ["account"]),
-            "cloudflare_management.save_tunnel": ("Cadastra um túnel externo em uma conta autorizada. O conector provisiona o túnel remoto ao iniciar.", True,
-                {"alias": alias, "account": alias, "name": alias, "revision": {"type": "integer", "minimum": 0}}, ["alias", "account", "name", "revision"]),
-            "cloudflare_management.save_hostname": ("Cadastra um hostname na zona indicada. A publicação é uma operação posterior.", True,
-                {"hostname": {"type": "string", "maxLength": 253}, "zone": alias, "revision": {"type": "integer", "minimum": 0}}, ["hostname", "zone", "revision"]),
-            "cloudflare_management.preview_route": ("Prepara a publicação ou retirada de um hostname externo para uma origem cadastrada.", False,
-                {"hostname": {"type": "string", "maxLength": 253}, "tunnel": alias, "origin": alias,
-                 "action": {"type": "string", "enum": ["publish", "remove"]}}, ["hostname"]),
-            "cloudflare_management.apply_route": ("Aplica uma prévia de rota externa confirmada.", True, {"preview_id": identifier}, ["preview_id"]),
-            "cloudflare_management.rollback_route": ("Reverte uma operação de rota externa quando a configuração remota ainda corresponde ao resultado aplicado.", True,
-                {"preview_id": identifier}, ["preview_id"]),
             "cloudflare_management.operation_status": ("Consulta o progresso ou resultado de uma operação de túnel externo.", False,
                 {"operation_id": identifier}, ["operation_id"]),
         }
-        for action, title in (("start", "Inicia"), ("restart", "Reinicia"), ("stop", "Para")):
-            tools[f"cloudflare_management.{action}_connector"] = (f"{title} o conector local do túnel indicado.", True, {"tunnel": alias}, ["tunnel"])
         for action in ("inspect", "enable", "disable", "remove", "restore"):
             tools["gateway.listeners_" + action] = ("Administra uma reserva de path pelo Gateway: " + action + ".", action != "inspect", {"path_prefix": {"type": "string", "minLength": 1}, "owner": {"type": "string"}}, ["path_prefix"])
-        for namespace in ("gateway", "cloudflare_management"):
-            for action in ("start", "stop", "restart", "enable", "disable"):
-                tools[namespace + "." + action] = ("Administra o serviço pelo Supervisor: " + action + ".", True, {}, [])
+        for action in ("start", "stop", "restart", "enable", "disable"):
+            tools["gateway." + action] = ("Administra o serviço pelo Supervisor: " + action + ".", True, {}, [])
         return tools
 
     def definitions(self) -> list[dict[str, Any]]:

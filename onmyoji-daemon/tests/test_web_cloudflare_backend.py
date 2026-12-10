@@ -80,6 +80,43 @@ def test_register_tunnel_saves_only_a_local_definition(tunnel_registration, dest
     assert catalog.status()["tunnels"] == [expected_tunnel]
 
 
+def test_mini_app_tunnel_claims_its_hostname_and_requires_a_publication(tunnel_registration):
+    """A escolha da Mini App é validada localmente e aparece sem vínculo manual."""
+    from onmyoji_daemon.miniapp_catalog.store import CatalogStore
+    from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
+    from onmyoji_daemon.public_hosts.web import perform
+
+    setup, catalog = tunnel_registration
+    source = catalog.root / "workspace" / "notes"
+    (source / "public").mkdir(parents=True)
+    (source / "public" / "index.html").write_text("<main>Notas</main>", encoding="utf-8")
+    store = CatalogStore(catalog.root, catalog.root / "configs", lambda: source.parent)
+    store.rpc("create", {"slug": "notas", "title": "Notas", "root_path": str(source), "confirm": True})
+    payload = tunnel_values(destination_type="mini-app", mini_app="notas")
+    with pytest.raises(web.TunnelError, match="Mini App publicada"):
+        setup.perform("register_tunnel", payload)
+
+    store.rpc("publish", {"slug": "notas", "confirm": True})
+    saved = setup.perform("register_tunnel", payload)
+    alias = saved["alias"]
+    address = "https://apps.example.com"
+    hosts = PublicHostCatalog(catalog.root)
+    assert hosts.mini_app_host(address) == (True, None)
+    assert perform(catalog.root, "list", {})["hosts"][0]["mini_app"] == "notas"
+    direct = perform(catalog.root, "save_mini_app", {
+        "alias": "notas-direto", "origin": "https://notas.example.com", "mini_app": "notas", "revision": 0,
+    })
+    assert direct["mini_app"] == "notas"
+    assert hosts.mini_app_host(direct["origin"]) == (True, "notas")
+    with catalog.transaction() as state:
+        state["tunnels"][alias].update(enabled=True, configuration_pending=False, tunnel_id="adopted")
+    assert hosts.mini_app_host(address) == (True, "notas")
+    assert not hosts.accepts_origin(address)
+    with catalog.transaction() as state:
+        state["tunnels"][alias]["enabled"] = False
+    assert hosts.mini_app_host(address) == (True, None)
+
+
 @pytest.mark.parametrize(("change", "error"), [
     ({"hostname_label": ""}, "invalid_hostname_label"),
     ({"hostname_label": "a" * 64}, "invalid_hostname_label"),

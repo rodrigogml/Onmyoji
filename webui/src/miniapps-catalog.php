@@ -22,37 +22,31 @@ function webMiniAppsCall(string $root, string $action, array $params = []): arra
     }
 
     $reason = $response['error_code'] ?? '';
-    if ($action === 'set-external' && $reason === 'release_changed') {
-        throw new RuntimeException('A versão ativa mudou. Recarregue o catálogo e confira a publicação antes de ativar o link.', 409);
-    }
     if (in_array($action, ['open', 'inspect'], true) && in_array($reason, ['app_not_found', 'app_unpublished'], true)) {
         throw new RuntimeException('Mini App indisponível.', 404);
     }
     throw new RuntimeException('O serviço Mini Apps está indisponível ou recusou a operação.', 503);
 }
 
-/** Valida a URL de acesso antes de apresentá-la em um enlace da sessão administrativa. */
-function webMiniAppsExternalUrl(mixed $url, string $slug): ?string
+/** Oferece destinos que já têm uma publicação ativa. */
+function webPublishedMiniApps(string $root): array
 {
-    $pattern = '~\Ahttps://[a-z0-9.-]+(?::[0-9]{1,5})?/a/catalog/' . preg_quote($slug, '~') . '/\z~Di';
-    return is_string($url) && preg_match($pattern, $url) === 1 ? $url : null;
-}
-
-function webMiniAppsToggleExternal(string $root, array $fields): string
-{
-    $slug = $fields['slug'] ?? null;
-    $exposure = $fields['exposure'] ?? null;
-    $release = $fields['revision'] ?? null;
-    if (!webMiniAppSlug($slug) || !in_array($exposure, ['enable', 'disable'], true)
-        || !is_string($release) || preg_match('/\A[a-f0-9]{32}\z/D', $release) !== 1
-        || ($exposure === 'enable' && ($fields['confirm'] ?? null) !== '1')) {
-        throw new RuntimeException('Confirme a publicação externa para continuar.', 400);
+    try {
+        $apps = webMiniAppsCall($root, 'list')['apps'] ?? [];
+    } catch (RuntimeException) {
+        return [];
     }
-    $enabled = $exposure === 'enable';
-    webMiniAppsCall($root, 'set-external', [
-        'slug' => $slug, 'enabled' => $enabled, 'confirm' => true, 'expected_release' => $release,
-    ]);
-    return $enabled ? 'Publicação externa ativada.' : 'Publicação externa desativada.';
+    if (!is_array($apps)) {
+        return [];
+    }
+    $published = [];
+    foreach ($apps as $app) {
+        if (is_array($app) && ($app['state'] ?? null) === 'published' && webMiniAppSlug($app['slug'] ?? null)
+            && is_string($app['title'] ?? null)) {
+            $published[$app['slug']] = $app['title'];
+        }
+    }
+    return $published;
 }
 
 function webMiniAppLaunch(string $root, string $slug, string $method): never

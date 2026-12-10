@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -15,7 +14,7 @@ from .exception import PublicHostError
 FIELDS = {
     "list": (),
     "save": ("alias", "revision", "origin"),
-    "link_tunnel": ("tunnel", "route", "revision"),
+    "save_mini_app": ("alias", "revision", "origin", "mini_app"),
     "rename": ("alias", "new_alias", "revision"),
     "delete": ("alias", "revision"),
 }
@@ -28,19 +27,29 @@ def perform(root: Path, action: str, payload: dict) -> dict:
     if action == "list":
         state = catalog.read()
         try:
-            routes = [asdict(route) for route in read_tunnel_inventory(root).routes if route.points_to_web_ui]
+            routes = [
+                {"alias": route.tunnel_alias, "origin": route.origin, "name": route.name, "mini_app": route.mini_app,
+                 "enabled": route.enabled, "provisioned": route.provisioned, "access": {"type": "tunnel"}}
+                for route in read_tunnel_inventory(root).routes if route.points_to_web_ui or route.mini_app
+            ]
             issue = None
         except PublicHostError as error:
             routes, issue = [], str(error)
-        return {"revision": state["revision"], "hosts": [{"alias": alias, **host} for alias, host in state["hosts"].items()],
-                "tunnel_routes": routes, "tunnel_issue": issue}
+        hosts = [{"alias": alias, **host} for alias, host in state["hosts"].items() if host["access"]["type"] == "direct"]
+        return {"revision": state["revision"], "hosts": hosts + routes, "tunnel_issue": issue}
     if action == "save":
         return catalog.save(**payload, create_only=True)
-    if action == "link_tunnel":
-        return catalog.save(payload["tunnel"], **payload, create_only=True)
+    if action == "save_mini_app":
+        from ..miniapp_catalog.store import require_published_app
+
+        try:
+            require_published_app(root, payload["mini_app"])
+        except (ValueError, TypeError) as error:
+            raise PublicHostError("mini_app_unavailable", str(error)) from error
+        return catalog.save(**payload, create_only=True)
     if action == "rename":
         return catalog.rename(**payload)
-    return catalog.delete(**payload)
+    return catalog.delete(**payload, direct_only=True)
 
 
 def main() -> int:

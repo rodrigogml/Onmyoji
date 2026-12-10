@@ -37,7 +37,8 @@ def test_cli_rejects_invalid_gateway_configuration_before_rpc(monkeypatch, value
 
 def test_mcp_exposes_only_catalog_management_and_gateway(tmp_path):
     tools = {item["name"]: item for item in PublicationToolRegistry(tmp_path).definitions()}
-    assert {"gateway.status", "gateway.listeners_restore", "cloudflare_management.save_tunnel", "cloudflare_management.operation_status"} <= tools.keys()
+    assert {"gateway.status", "gateway.listeners_restore", "cloudflare_management.list_tunnels", "cloudflare_management.operation_status"} <= tools.keys()
+    assert "cloudflare_management.save_tunnel" not in tools
     assert not any(name.startswith("cloudflare.") for name in tools)
     assert not any(name.startswith("cloudflare_tunnel.") for name in tools)
     assert "confirm" in tools["gateway.configure"]["input_schema"]["required"]

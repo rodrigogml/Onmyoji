@@ -13,4 +13,4 @@ O Git do Shikigami versiona `miniapp.toml` e `app/`. A publicação atualiza ess
 
 Quando o usuário autorizar uma cópia dos dados, use `mini_apps.catalog_copy_data` para um destino novo no workspace. Para restaurar uma cópia, use `mini_apps.catalog_restore_data` com a pasta desejada em `source_path` e a `data_revision` do estado ativo em `expected_revision`. Se houve gravações desde a cópia anterior, obtenha uma revisão atual primeiro. Republicar um commit anterior preserva o banco atual. Verifique se o código antigo consegue ler esse esquema.
 
-A publicação do catálogo é privada por padrão. Use `mini_apps.catalog_set_external` somente quando o usuário solicitar acesso externo. [Padrão de armazenamento e exemplo de SQLite](../../../docs/miniapp.md) · [Ferramentas MCP](../../docs/mcp-mini-apps.md)
+A publicação do catálogo abre em `/apps/<slug>` com login do Shikigami. Se o usuário solicitar acesso por um hostname dedicado, o operador vincula o endereço em **Hosts da aplicação** ou seleciona a publicação em **Ferramentas → Túneis**. [Padrão de armazenamento e exemplo de SQLite](../../../docs/miniapp.md) · [Ferramentas MCP](../../docs/mcp-mini-apps.md)

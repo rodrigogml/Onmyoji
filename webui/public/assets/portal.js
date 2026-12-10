@@ -519,7 +519,9 @@ import { initializeDaemon } from './daemon-controls.js';
                 historyHeading.scrollIntoView({ block: 'start' });
             } else {
                 main.focus({ preventScroll: true });
-                window.scrollTo(0, 0);
+                const target = document.getElementById(url.hash.slice(1));
+                if (target && next.contains(target)) target.scrollIntoView({ block: 'nearest' });
+                else window.scrollTo(0, 0);
             }
             if (reply.section === 'git') checkForUpdates('screen');
         } catch (error) {

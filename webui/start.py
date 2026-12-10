@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -33,7 +33,7 @@ if DAEMON_SOURCE not in sys.path:
     sys.path.insert(0, DAEMON_SOURCE)
 
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
-from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP
+from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP, DEDICATED_APP_MOUNT
 from onmyoji_daemon.public_hosts import proof
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
@@ -143,7 +143,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         # Caminhos, cookies e cabeçalhos privados não aparecem no terminal.
         pass
 
-    def _request_headers(self) -> dict[str, str]:
+    def _request_headers(self) -> tuple[dict[str, str], bool]:
         headers = {}
         for name in CLIENT_HEADERS:
             values = self.headers.get_all(name, [])
@@ -160,21 +160,35 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         client = ipaddress.ip_address(self.client_address[0].split("%", 1)[0])
+        if self.server.secure:
+            origin = https_origin("https://" + headers["Host"])
+            try:
+                dedicated, slug = PublicHostCatalog(ROOT).mini_app_host(origin)
+            except PublicHostError as error:
+                raise ValueError("Catálogo de hosts indisponível.") from error
+            if dedicated:
+                if not slug:
+                    raise FileNotFoundError("Mini App indisponível.")
+                return headers, True
         if not self.server.accepts_host(hostname, authority.port, client):
             raise ValueError("Host não habilitado para o painel.")
         headers["X-Onmyoji-Proxy-Token"] = self.server.proxy_token
         headers["X-Onmyoji-Client"] = str(client)
         headers["Connection"] = "close"
-        return headers
+        return headers, False
 
-    def _app_headers(self) -> dict[str, str]:
-        headers = {"Host": BACKEND_HOST, "Connection": "close"}
-        for name in APP_REQUEST_HEADERS:
+    def _app_headers(self, dedicated_host: str | None = None) -> dict[str, str]:
+        headers = {"Host": dedicated_host or BACKEND_HOST, "Connection": "close"}
+        names = (*APP_REQUEST_HEADERS, "Authorization", "Cookie") if dedicated_host else APP_REQUEST_HEADERS
+        for name in names:
             values = self.headers.get_all(name, [])
             if len(values) > 1 or any(re.search(r"[\x00-\x08\x0a-\x1f\x7f]", value) for value in values):
                 raise ValueError("Cabeçalhos do Mini App inválidos.")
             if values:
                 headers[name] = values[0]
+        if dedicated_host and "Cookie" in headers:
+            headers["Cookie"] = "; ".join(part.strip() for part in headers["Cookie"].split(";")
+                                          if not part.lstrip().startswith("ONMYOJI_ADMIN_"))
         return headers
 
     def _request_body_length(
@@ -229,12 +243,19 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                                             or proof.is_proof_target("callbacks", self.path))
         app_launch = APP_LAUNCH_PATTERN.fullmatch(path)
         app_content = APP_CONTENT_PATTERN.fullmatch(path)
-        if not (panel_path or panel_proof or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
-            self.send_error(404)
-            return
         upload = self.command == "POST" and UPLOAD_PATTERN.fullmatch(path) is not None
         try:
-            headers = self._request_headers()
+            headers, dedicated = self._request_headers()
+            if dedicated:
+                if not path.startswith("/"):
+                    raise ValueError("Caminho inválido.")
+                length = self._request_body_length(False, app_content=True)
+                headers = self._app_headers(headers["Host"])
+                self._forward_dedicated(headers, length)
+                return
+            if not (panel_path or panel_proof or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
+                self.send_error(404)
+                return
             params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}
             skills_api = params.get("section") == ["skills"] and len(params.get("api", [])) == 1
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -257,6 +278,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except ValueError:
             self.send_error(400)
+            return
+        except FileNotFoundError:
+            self.send_error(404)
             return
         except OSError:
             return
@@ -350,6 +374,34 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             pass
         finally:
             upstream.close()
+
+    def _forward_dedicated(self, headers: dict[str, str], length: int | None) -> None:
+        try:
+            upstream = _miniapps_connection()
+        except (OSError, ValueError):
+            self.send_error(503)
+            return
+        with closing(upstream):
+            try:
+                if length is not None:
+                    headers["Content-Length"] = str(length)
+                body = self._body_chunks(length) if length is not None else None
+                upstream.request(self.command, DEDICATED_APP_MOUNT + self.path, body=body, headers=headers)
+                response = upstream.getresponse()
+            except (http.client.HTTPException, OSError):
+                self.send_error(503)
+                return
+            try:
+                self.send_response_only(response.status)
+                for name, value in response.getheaders():
+                    if name.lower() not in HOP_HEADERS:
+                        self.send_header(name, value)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if self.command != "HEAD":
+                    shutil.copyfileobj(response, self.wfile, length=64 * 1024)
+            except (http.client.HTTPException, OSError):
+                pass
 
     do_GET = _forward
     do_HEAD = _forward

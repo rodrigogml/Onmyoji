@@ -18,6 +18,10 @@ function portalPublicationFragments(string $section, string $action): array
         return ['cloudflare-notice', ...match ($action) {
             'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
             'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', ...$catalogFragments],
+            'list_tunnels' => ['cloudflare-remote-tunnels'],
+            'inspect_remote_tunnel' => ['cloudflare-remote-tunnel-details'],
+            'prepare_remote_tunnel_delete', 'cleanup_remote_tunnel_connections' => ['cloudflare-remote-delete-confirmation'],
+            'delete_remote_tunnel' => ['cloudflare-remote-tunnels', 'cloudflare-remote-delete-confirmation'],
             default => $catalogFragments,
         }];
     }

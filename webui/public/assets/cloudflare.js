@@ -78,6 +78,11 @@ import { showPortalNotification } from './portal-notifications.js';
         url.required = forwards;
         form.querySelector('[data-cloudflare-origin-service]').hidden = !forwards;
         form.elements.namedItem('origin_windows_service').disabled = !forwards;
+        const miniApp = form.elements.namedItem('destination_type').value === 'mini-app';
+        const app = form.elements.namedItem('mini_app');
+        form.querySelector('[data-cloudflare-mini-app]').hidden = !miniApp;
+        app.disabled = !miniApp;
+        app.required = miniApp;
     }
 
     function resetTunnelForm(form) {

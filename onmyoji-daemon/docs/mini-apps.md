@@ -45,21 +45,18 @@ e o índice operacional, em `shikigami-miniapps/.state/file-reviews/`.
 Consulte [Revisão de arquivos por Mini App](file-review.md) para o fluxo,
 contratos e ferramentas MCP.
 
-## Publicação externa compartilhada
+## Hosts dedicados e compatibilidade local
 
-Mini Apps continua funcionando por HTTPS local quando o Gateway compartilhado
-ou o Tunnel estão parados. Ele declara o prefixo `a` ao Supervisor,
-que os associa ao processo conhecido e sincroniza o Gateway HTTP independente.
-O proxy preserva o path completo: as aplicações mantêm `/a/{app_id}/...`.
+O catálogo sempre oferece `/apps/<slug>` nos hosts autenticados da Web UI.
+Um host dedicado entrega a Mini App na raiz usando a mesma escuta HTTPS da
+Web UI. Configure o endereço direto em **Hosts da aplicação** ou selecione a
+Mini App publicada como destino em **Ferramentas → Túneis**. A autenticação
+do host dedicado pertence à Mini App. [Publicação externa](publicacao-externa.md)
 
-Cadastre o endereço em **Hosts da aplicação** e use `public-hosts set-default`
-para definir o padrão de Mini Apps. O Supervisor verifica se a rota tem uma
-validação vigente antes de disponibilizar links públicos.
-O portal **Túneis** administra os conectores Cloudflare. [Publicação externa](publicacao-externa.md).
-
-As respostas de publicação distinguem `local_url`, `public_url` configurada e
-`public_available`. Uma origem pública configurada pode permanecer consultável
-durante uma indisponibilidade. O diagnóstico separa prontidão local da pública.
+O Gateway HTTP desativa a publicação compartilhada sob `/a/`. Revisões de
+arquivos, sessões e callbacks legados por referência continuam na escuta HTTPS
+local de Mini Apps. Links remotos antigos e a comprovação de alcance sob `/a/`
+dependem da migração dos consumidores para endereços dedicados.
 
 ## Callbacks
 

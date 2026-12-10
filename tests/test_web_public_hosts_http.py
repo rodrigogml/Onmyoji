@@ -41,9 +41,12 @@ def hosts_panel(tmp_path):
             ("akuma", "via.example.com", "instance"),
             ("painel-alternativo", "outro.example.com", "instance"),
             ("externo", "externo.example.com", "forward"),
+            ("app-notas", "notas.example.com", "mini-app"),
         ):
             state["tunnels"][alias] = {"destination_type": kind, "hostname": hostname, "enabled": True,
                                       "configuration_pending": False, "tunnel_id": "fixture"}
+            if kind == "mini-app":
+                state["tunnels"][alias]["mini_app"] = "notas"
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{listener.getsockname()[1]}"
@@ -77,15 +80,16 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
     host_icon = navigation_icon("hosts", "Hosts da aplicação")
     assert host_icon != navigation_icon("cloudflare", "Cloudflare")
     assert re.search(rf'{re.escape(host_icon)}\s*<h1>Hosts da aplicação</h1>', page)
-    assert "via.example.com · akuma" in page
-    assert "outro.example.com · painel-alternativo" in page
+    assert "Hosts da Web UI" in page and "Hosts das Mini Apps" in page
+    assert "Vincular host ao Mini App" in page
+    assert 'href="?section=tuneis#cloudflare-tunnel-record-akuma"' in page
+    assert 'href="?section=tuneis#cloudflare-tunnel-record-app-notas"' in page
+    assert "https://via.example.com" in page and "https://notas.example.com" in page
     assert "externo.example.com" not in page
-    assert page.count('name="alias"') == 1
-    assert '<h2 id="hosts-direct-title">Cadastrar host</h2>' in page
-    assert 'Cadastrar host direto' not in page
+    assert 'id="hosts-open-tunnel"' not in page
+    assert 'id="hosts-open-delete-akuma"' not in page
+    assert 'id="hosts-open-delete-app-notas"' not in page
     assert 'data-portal-pattern-max-length="64"' in page
-    assert "Um exemplo válido é akuma-web." in page
-    assert all(f'id="hosts-{panel}"' not in page for panel in ("defaults", "validation", "import"))
     csrf = csrf_from(page)
 
     def post(action, revision="0", *, token=csrf, expected=200, **fields):
@@ -96,62 +100,29 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
         return json.loads(body)
 
     catalog = PublicHostCatalog(tmp_path)
-    direct = {"alias": "akuma", "origin": "https://via.example.com"}
+    direct = {"alias": "painel", "origin": "https://direto.example.com"}
     denied = post("save", token="invalid", expected=403, **direct)
     assert not denied["ok"] and not catalog.path.exists()
     invalid = post("save", expected=422, **{**direct, "alias": "-akuma"})
-    assert invalid["errorCode"] == "invalid_alias" and "Comece o alias" in invalid["message"]["text"]
+    assert invalid["errorCode"] == "invalid_alias"
     too_long = post("save", expected=422, **{**direct, "alias": "a" * 65})
-    assert too_long["errorCode"] == "invalid_alias_length" and "Você digitou 65" in too_long["message"]["text"]
+    assert too_long["errorCode"] == "invalid_alias_length"
+    collision = post("save", expected=422, alias="duplicado", origin="https://VIA.example.com.:443/")
+    assert collision["errorCode"] == "hostname_in_use"
+    missing = post("save_mini_app", expected=422, **direct, mini_app="inexistente")
+    assert missing["errorCode"] == "mini_app_unavailable"
     assert not catalog.path.exists()
 
     saved = post("save", **direct)
     assert saved["ok"] and saved["fragments"] == ["portal-view"]
-    assert "https://via.example.com" in saved["markup"]
-    before = catalog.read()
-    collision = post("link_tunnel", "1", expected=422, tunnel_route="akuma|via.example.com")
-    assert collision["errorCode"] == "duplicate_alias" and collision["fragments"] == []
-    assert "Já existe um host cadastrado com o alias akuma." in collision["message"]["text"]
-    rejected = post("link_tunnel", "1", expected=422, tunnel_route="externo|externo.example.com")
-    assert rejected["errorCode"] == "invalid_tunnel_destination"
-    assert catalog.read() == before
-
-    invalid_rename = post("rename", "1", expected=422, alias="akuma", new_alias="Akuma")
-    assert invalid_rename["errorCode"] == "invalid_alias"
-    renamed = post("rename", "1", alias="akuma", new_alias="meu-painel")
+    assert "https://direto.example.com" in saved["markup"]
+    renamed = post("rename", "1", alias="painel", new_alias="meu-painel")
     assert renamed["ok"] and 'id="host-meu-painel"' in renamed["markup"]
-    same_url = post("link_tunnel", "2", expected=422, tunnel_route="akuma|via.example.com")
-    assert same_url["errorCode"] == "duplicate_origin" and "https://via.example.com" in same_url["message"]["text"]
-    assert "host meu-painel" in same_url["message"]["text"]
-
-    tunnel_route = "painel-alternativo|outro.example.com"
-    tunnel = post("link_tunnel", "2", tunnel_route=tunnel_route, alias="ignorado")
-    assert tunnel["ok"] and "https://outro.example.com" in tunnel["markup"]
-    assert 'id="hosts-open-edit-meu-painel"' in tunnel["markup"]
-    assert 'id="hosts-open-edit-painel-alternativo"' not in tunnel["markup"]
-    assert 'id="hosts-edit-painel-alternativo"' not in tunnel["markup"]
-    hosts = catalog.read()["hosts"]
-    assert set(hosts) == {"meu-painel", "painel-alternativo"}
-    assert hosts["meu-painel"]["access"] == {"type": "direct"}
-    assert hosts["painel-alternativo"]["access"] == {
-        "type": "tunnel", "tunnel_alias": "painel-alternativo", "route": "outro.example.com",
-    }
-    repeat = post("link_tunnel", "3", expected=422, tunnel_route=tunnel_route)
-    assert repeat["errorCode"] == "duplicate_alias"
-    same_url = post("save", "3", expected=422, alias="outro", origin="https://OUTRO.example.com.:443/")
-    assert same_url["errorCode"] == "duplicate_origin" and "host painel-alternativo" in same_url["message"]["text"]
-    read_only = post("rename", "3", expected=422, alias="painel-alternativo", new_alias="outro")
-    assert read_only["errorCode"] == "tunnel_alias_read_only"
-    duplicate = post("rename", "3", expected=422, alias="meu-painel", new_alias="painel-alternativo")
-    assert duplicate["errorCode"] == "duplicate_alias"
-    assert catalog.read()["hosts"] == hosts
-    catalog.bind("mini-apps", 3, host="painel-alternativo")
-    refused = post("delete", "4", expected=422, alias="painel-alternativo")
-    assert refused["errorCode"] == "host_in_use" and "Mini Apps" in refused["message"]["text"]
-    catalog.bind("mini-apps", 4, host=None)
-    deleted = post("delete", "5", alias="painel-alternativo")
-    assert deleted["ok"] and 'id="host-painel-alternativo"' not in deleted["markup"]
     assert set(catalog.read()["hosts"]) == {"meu-painel"}
+    deleted = post("delete", "2", alias="meu-painel")
+    assert deleted["ok"] and 'id="host-meu-painel"' not in deleted["markup"]
+    assert 'id="host-tunnel-akuma"' in deleted["markup"]
+    assert catalog.read()["hosts"] == {}
 
 
 def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_path, hosts_panel):
@@ -166,16 +137,15 @@ def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_pat
         const submit = dialog => click(dialog + ' button[type=submit]');
         const write = (selector, value) => evaluate(element(selector) + '.value = ' + JSON.stringify(value));
         const direct = '#hosts-direct-dialog';
-        const tunnel = '#hosts-tunnel-dialog';
+        const miniApp = '#hosts-mini-app-dialog';
         const alias = direct + ' input[name=alias]';
-        const route = tunnel + ' select[name=tunnel_route]';
 
         await resize(1366);
         await command('Page.navigate', {url: base + '/?section=hosts'});
         await waitFor("document.readyState === 'complete' && document.querySelector('#hosts-open-direct')", 'O catálogo não abriu.');
         await click('#hosts-open-direct');
         await waitFor('document.activeElement === ' + element(alias), 'O alias não recebeu o foco.');
-        await write(direct + ' input[name=origin]', 'https://via.example.com');
+        await write(direct + ' input[name=origin]', 'https://direto.example.com');
 
         await write(alias, '-akuma');
         await submit(direct);
@@ -189,30 +159,20 @@ def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_pat
             'O cadastro direto não atualizou a tabela e fechou o diálogo.');
 
         await resize(320);
-        await click('#hosts-open-tunnel');
-        await waitFor("document.querySelector('#hosts-tunnel-dialog').open", 'O diálogo de túnel não abriu.');
-        if (!await evaluate("(() => { const dialog = document.querySelector('#hosts-tunnel-dialog').getBoundingClientRect(); "
-            + "const button = document.querySelector('#hosts-open-direct').getBoundingClientRect(); "
-            + "return [dialog, button].every(({left, right}) => left >= 0 && right <= innerWidth); })()")) {
-            throw Error('O diálogo ou a ação ultrapassou a tela de 320 px.');
+        await click('#hosts-open-mini-app');
+        await waitFor(element(miniApp) + '.open', 'O vínculo de Mini App não abriu.');
+        if (!await evaluate(element(miniApp + ' select[name=mini_app]') + '.required')) {
+            throw Error('O vínculo deve pedir a Mini App.');
         }
-        await write(route, 'akuma|via.example.com');
-        await submit(tunnel);
-        await waitFor(errorIncludes(tunnel, 'Já existe um host cadastrado com o alias akuma'),
-            'A colisão de alias não apareceu no diálogo.');
-        await write(route, 'painel-alternativo|outro.example.com');
-        await submit(tunnel);
-        await waitFor("!document.querySelector('#hosts-tunnel-dialog').open && document.querySelector('#host-painel-alternativo')",
-            'O vínculo não atualizou a tabela com o alias do túnel.');
-
-        if (await evaluate('Boolean(' + element('#hosts-open-edit-painel-alternativo') + ')')) {
-            throw Error('O host vinculado a um túnel ofereceu edição.');
+        await click(miniApp + ' [data-portal-close-dialog]');
+        if (await evaluate("Boolean(document.querySelector('#hosts-open-edit-painel-alternativo'))")) {
+            throw Error('O host de túnel ofereceu edição.');
         }
         await click('#hosts-open-direct');
         await write(alias, 'outro');
         await write(direct + ' input[name=origin]', 'https://OUTRO.example.com.:443/');
         await submit(direct);
-        await waitFor(errorIncludes(direct, 'já está cadastrado no host painel-alternativo'), 'A URL duplicada não foi rejeitada no diálogo.');
+        await waitFor(errorIncludes(direct, 'já pertence a um túnel'), 'O hostname do túnel não foi protegido.');
         await click(direct + ' [data-portal-close-dialog]');
 
         const edit = '#hosts-edit-akuma';
@@ -220,17 +180,17 @@ def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_pat
         await waitFor(element(edit + ' input[name=new_alias]') + "?.value === 'akuma'", 'O alias direto não veio preenchido.');
         await write(edit + ' input[name=new_alias]', 'painel');
         await submit(edit);
-        await waitFor(element('#host-painel') + "?.textContent.includes('https://via.example.com')",
+        await waitFor(element('#host-painel') + "?.textContent.includes('https://direto.example.com')",
             'O novo alias direto não preservou a URL.');
 
-        const remove = '#hosts-delete-painel-alternativo';
-        await click('#hosts-open-delete-painel-alternativo');
+        const remove = '#hosts-delete-painel';
+        await click('#hosts-open-delete-painel');
         await waitFor('document.activeElement === ' + element(remove + ' [data-portal-close-dialog]'), 'O foco deve começar em Cancelar.');
         await click(remove + ' [data-portal-close-dialog]');
-        await waitFor('document.activeElement === ' + element('#hosts-open-delete-painel-alternativo'), 'Cancelar não devolveu o foco.');
-        await click('#hosts-open-delete-painel-alternativo');
+        await waitFor('document.activeElement === ' + element('#hosts-open-delete-painel'), 'Cancelar não devolveu o foco.');
+        await click('#hosts-open-delete-painel');
         await submit(remove);
-        await waitFor('!' + element('#host-painel-alternativo') + ' && document.activeElement === ' + element('#hosts-open-direct'),
+        await waitFor('!' + element('#host-painel') + ' && document.activeElement === ' + element('#hosts-open-direct'),
             'A exclusão não atualizou a tabela ou não devolveu o foco ao catálogo.');
     ''')
 

@@ -4,7 +4,7 @@ O módulo `mini_apps` administra publicações do Gateway Mini Apps e sua infrae
 
 ## Configuração
 
-Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Cadastre o endereço em **Hosts da aplicação** e use `public-hosts set-default` para escolhê-lo como padrão de Mini Apps. Use **Túneis** para administrar conexões da Cloudflare. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
+Use **Daemon > MiniApps** para preparar aplicações e HTTPS local. O catálogo, o TLS e a configuração de imagens aprovadas ficam em `shikigami-miniapps/.state/`. Vincule um host direto à publicação em **Hosts da aplicação** ou escolha a Mini App como destino em **Ferramentas → Túneis**. [Padrão de armazenamento](../../docs/miniapp.md) · [Publicação externa](publicacao-externa.md)
 
 O módulo não tem perfis MCP independentes. Suas ferramentas administrativas são publicadas pelo servidor MCP; executar as operações depende da disponibilidade do daemon e da configuração do serviço. `mini_apps.status` e `mini_apps.diagnose` ajudam a verificar essa preparação.
 
@@ -20,8 +20,7 @@ O módulo não tem perfis MCP independentes. Suas ferramentas administrativas s�
 Todos os nomes usam o prefixo `mini_apps.`. Operações que alteram estado exigem `confirm=true`.
 
 > [!IMPORTANT]
-> A administração antiga `mini_apps.tunnel_*` foi removida. Use as ferramentas
-> `cloudflare_tunnel.*` e `gateway.*`; não há aliases de compatibilidade.
+> A administração de túneis da instância fica em **Ferramentas → Túneis**.
 
 Uma publicação informa `root_path`, `entrypoint` e as políticas de autenticação e duração. A raiz deve ser um diretório dentro do workspace; o entrypoint deve ser um arquivo Python dessa raiz que exporte `create_app`. O gateway valida novamente essas referências ao publicar e atender a aplicação.
 
@@ -39,7 +38,7 @@ Use `mini_apps.catalog_create` com `slug`, `title`, `root_path` e `confirm=true`
 - `catalog_check_backend` lista aliases aprovados e verifica a disponibilidade do Docker. Informe `image` para conferir a imagem local antes de editar ou publicar. A publicação valida novamente esses pré-requisitos. `catalog_inspect` mostra em `backend_status` o estado da última requisição da revisão ativa, quando houver.
 - `catalog_list` e `catalog_inspect` retornam o caminho privado do portal e o estado da URL externa. `catalog_update` registra metadados para a próxima publicação. `catalog_unpublish` encerra os dois acessos.
 
-Para abrir, envie ao usuário o caminho `/apps/<slug>`. Para disponibilizar uma URL externa de um app publicado, use `catalog_set_external` com `slug`, `enabled=true` e `confirm=true`. O endereço usa o túnel integrado da instância. Volte a `enabled=false` para revogar a exposição externa. [Catálogo e runtime de Mini Apps](plans/catalogo-mini-apps.md)
+Para abrir pelo portal, envie ao usuário o caminho `/apps/<slug>`. Os campos `dedicated_urls` de `catalog_list` e `catalog_inspect` indicam os endereços dedicados configurados. A revogação é feita na tela de cadastro do endereço ou do túnel. [Catálogo e runtime de Mini Apps](plans/catalogo-mini-apps.md)
 
 Após publicar, revise `app/` e `miniapp.toml` no painel Git da instância. Use **Commit** para guardar a alteração localmente ou **Commit e push** para enviá-la ao remoto quando solicitado. Para recuperar um commit anterior, edite uma pasta de trabalho a partir das fontes desejadas e publique com a revisão atual conferida. Verifique a compatibilidade do código com o banco ativo.
 

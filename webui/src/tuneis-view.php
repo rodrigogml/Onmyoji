@@ -9,6 +9,7 @@ require __DIR__ . '/cloudflare-view-components.php';
 $accounts = $management['accounts'] ?? [];
 $zonesByAlias = array_column($management['zones'] ?? [], null, 'alias');
 $catalogTunnels = $management['tunnels'] ?? [];
+$publishedTunnelApps ??= [];
 $tunnels = array_filter($catalogTunnels, static fn (array $record): bool => !isset($record['destination_type']));
 $registeredTunnels = array_filter($catalogTunnels, static fn (array $record): bool => isset($record['destination_type']));
 $requiresTunnelActivationConfirmation = static fn (array $tunnel): bool => ($tunnel['active'] ?? $tunnel['enabled'] ?? false) !== true
@@ -149,13 +150,14 @@ $connectorAction = static function (string $action, string $alias, string $label
         };
         $reference = match ($tunnel['destination_type'] ?? '') {
             'instance' => ($tunnel['origin_url'] ?? '') ?: $instanceName,
+            'mini-app' => 'Mini App · ' . ($tunnel['mini_app'] ?? ''),
             'forward' => $tunnel['destination_url'],
             default => $tunnel['account'],
         };
         return [
             'id' => 'cloudflare-tunnel-record-' . rawurlencode($tunnel['alias']),
             'label' => $registered ? $tunnel['hostname'] : $tunnel['name'],
-            'details' => [$reference],
+            'details' => array_values(array_unique([$tunnel['name'] ?? $tunnel['alias'], $reference])),
             'legacy' => !$registered,
             'alias' => $tunnel['alias'],
             'active' => $active,
@@ -252,7 +254,8 @@ $connectorAction = static function (string $action, string $alias, string $label
 <?php }, classes: 'cloudflare-panel catalog-panel cloudflare-tunnels-panel', fragment: true); ?>
 
 <?php $renderRegisteredTunnelEditor = static function (array $record = []) use (
-    $escape, $icon, $tunnelsUrl, $cloudflareForm, $catalogRevision, $zonesByAlias, $instanceName, $tunnelIncludeBlocker
+    $escape, $icon, $tunnelsUrl, $cloudflareForm, $catalogRevision, $zonesByAlias, $instanceName, $tunnelIncludeBlocker,
+    $publishedTunnelApps
 ): void {
     $alias = $record['alias'] ?? '';
     $editing = $alias !== '';
@@ -264,6 +267,8 @@ $connectorAction = static function (string $action, string $alias, string $label
     $hostname = $record['hostname'] ?? '';
     $hostnameLabel = $record['hostname_label'] ?? explode('.', $hostname, 2)[0];
     $forwards = ($record['destination_type'] ?? 'instance') === 'forward';
+    $miniApp = ($record['destination_type'] ?? '') === 'mini-app';
+    $appFieldId = $formId . '-mini-app';
     $canSave = $tunnelIncludeBlocker === '' && empty($record['delete_pending']);
     ?>
 <dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-tunnel-dialog
@@ -308,14 +313,27 @@ $connectorAction = static function (string $action, string $alias, string $label
             <fieldset class="form-field cloudflare-field-wide cloudflare-tunnel-types">
                 <legend>Tipo</legend>
                 <label class="cloudflare-confirmation">
-                    <input type="radio" name="destination_type" value="instance"<?= $forwards ? '' : ' checked' ?>>
+                    <input type="radio" name="destination_type" value="instance"<?= $forwards || $miniApp ? '' : ' checked' ?>>
                     <span>Apontar para a interface web de <?= $escape($instanceName) ?></span>
                 </label>
                 <label class="cloudflare-confirmation">
                     <input type="radio" name="destination_type" value="forward" aria-controls="<?= $escape($urlFieldId) ?>"<?= $forwards ? ' checked' : '' ?>>
                     <span>Túnel de redirecionamento</span>
                 </label>
+                <label class="cloudflare-confirmation">
+                    <input type="radio" name="destination_type" value="mini-app" aria-controls="<?= $escape($appFieldId) ?>"<?= $miniApp ? ' checked' : '' ?>>
+                    <span>Apontar para uma Mini App</span>
+                </label>
             </fieldset>
+            <label class="form-field cloudflare-field-wide" id="<?= $escape($appFieldId) ?>" data-cloudflare-mini-app<?= $miniApp ? '' : ' hidden' ?>>
+                <span>Mini App publicada</span>
+                <select name="mini_app"<?= $miniApp ? ' required' : ' disabled' ?>>
+                    <option value=""><?= $publishedTunnelApps === [] ? 'Nenhuma Mini App publicada' : 'Selecione uma Mini App' ?></option>
+                    <?php foreach ($publishedTunnelApps as $slug => $title) : ?>
+                        <option value="<?= $escape($slug) ?>"<?= ($record['mini_app'] ?? '') === $slug ? ' selected' : '' ?>><?= $escape($title) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
             <label class="form-field cloudflare-field cloudflare-field-wide" id="<?= $escape($urlFieldId) ?>" data-cloudflare-tunnel-destination-url<?= $forwards ? '' : ' hidden' ?>>
                 <span>URL de destino</span>
                 <input type="url" name="destination_url" maxlength="1024" value="<?= $escape($record['destination_url'] ?? '') ?>"

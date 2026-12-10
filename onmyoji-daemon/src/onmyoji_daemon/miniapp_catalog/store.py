@@ -20,6 +20,7 @@ from ..state_layout import APPS_DIRECTORY, MINIAPPS_STATE, MINIAPPS_TMP
 
 
 SLUG_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*", re.ASCII)
+CATALOG_DATABASE = MINIAPPS_STATE / "catalog.sqlite3"
 IDENTIFIER_PATTERN = re.compile(r"[a-f0-9]{32}", re.ASCII)
 IMAGE_ID_PATTERN = re.compile(r"sha256:[a-f0-9]{64}", re.ASCII)
 MANAGED_PARTS = Path(".onmyoji") / "mini-apps" / "releases"
@@ -254,6 +255,25 @@ def _replace(source: Path, destination: Path) -> None:
             time.sleep(delay)
 
 
+def require_published_app(root: Path, slug: str) -> None:
+    """Confirma o estado persistido sem iniciar o runtime ou criar o catálogo."""
+    if len(slug) > 63 or not SLUG_PATTERN.fullmatch(slug):
+        raise ValueError("Escolha uma Mini App publicada.")
+    path = root.resolve() / CATALOG_DATABASE
+    try:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("O catálogo de Mini Apps está indisponível.")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            row = db.execute("""
+                SELECT 1 FROM catalog JOIN releases ON releases.id = catalog.active_release
+                WHERE catalog.slug = ? AND releases.app_id = catalog.id
+            """, (slug,)).fetchone()
+    except (OSError, sqlite3.Error) as error:
+        raise ValueError("Não foi possível confirmar a publicação da Mini App.") from error
+    if row is None:
+        raise ValueError("Escolha uma Mini App publicada.")
+
+
 class CatalogStore:
     """Publica o código em uma pasta ativa e conserva o estado privado de cada app."""
 
@@ -265,7 +285,7 @@ class CatalogStore:
             raise CatalogError("invalid_configuration", "O registro de Mini Apps deve pertencer à instância.")
         self.root.mkdir(parents=True, exist_ok=True)
         directory = _directory(self.root, MINIAPPS_STATE, create=True)
-        self.db_path = directory / "catalog.sqlite3"
+        self.db_path = self.root / CATALOG_DATABASE
         self._migrate_catalog(directory / "legacy-catalog" / "catalog.sqlite3")
         if data_dir != directory:
             self._migrate_catalog(data_dir / "catalog.sqlite3")

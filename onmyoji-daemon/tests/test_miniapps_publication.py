@@ -4,6 +4,7 @@ import json
 import ssl
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from aiohttp import ClientSession, TCPConnector
@@ -14,6 +15,32 @@ from onmyoji_daemon.gateway.service import PublicGateway
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_ADAPTERS
 from onmyoji_daemon.miniapps import MiniAppsGateway
 from onmyoji_daemon.rpc import RpcServer, call
+from onmyoji_daemon.registry import SERVICES
+from onmyoji_daemon.supervision.publication import PublicationCoordinator
+
+
+def test_supervisor_retires_the_shared_miniapp_listener(tmp_path):
+    """O upgrade retira a reserva persistida sem sincronizar a publicação antiga de novo."""
+    gateway = PublicGateway(tmp_path, tmp_path / "configs/gateway", "gateway-token", http_port=0)
+    gateway.registry.sync("mini-apps", "previous", [
+        {"path_prefix": "a", "target": "http://127.0.0.1:39391", "ready": True},
+    ])
+    gateway.ready = True
+    running = SimpleNamespace(state="running", generation="current", process=SimpleNamespace(poll=lambda: None))
+    services = {name: SimpleNamespace(**vars(running), spec=SERVICES[name]) for name in ("gateway", "mini-apps")}
+
+    def rpc(service, method, params, **_kwargs):
+        assert service == "gateway"
+        return gateway.rpc(method, params)
+
+    try:
+        coordinator = PublicationCoordinator(tmp_path, services, rpc)
+        coordinator.reconcile()
+        coordinator.reconcile()
+        assert gateway.registry.inspect("a", "mini-apps")["removed"] is True
+        assert gateway.status()["public_origin"] is None
+    finally:
+        gateway.close()
 
 
 def test_publication_snapshot_preserves_configured_url_when_public_route_is_unavailable(tmp_path):

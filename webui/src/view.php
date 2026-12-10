@@ -140,6 +140,9 @@ if ($portalResponse !== null) {
             require __DIR__ . '/keepass-access-view.php';
         } elseif ($section === 'tuneis') {
             require __DIR__ . '/tuneis-view.php';
+            if (array_filter($fragments, static fn (string $id): bool => str_starts_with($id, 'cloudflare-remote-'))) {
+                require __DIR__ . '/cloudflare-routes.php';
+            }
         } elseif ($isPublicationSettings) {
             require __DIR__ . ($section === 'cloudflare' ? '/cloudflare-view.php' : '/miniapps-view.php');
         }

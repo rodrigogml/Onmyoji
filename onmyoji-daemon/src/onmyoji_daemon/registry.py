@@ -68,7 +68,7 @@ def task_scheduler_command(data_dir: Path) -> list[str]:
 
 SERVICES: dict[str, ServiceSpec] = {
     "telegram": ServiceSpec("telegram", "telegram.", telegram_command, "Gateway de execução da instância", additional_namespaces=("notification.",)),
-    "mini-apps": ServiceSpec("mini-apps", "mini-apps.", miniapps_command, "Gateway de Mini Apps da instância", True, 39391, ("a",)),
+    "mini-apps": ServiceSpec("mini-apps", "mini-apps.", miniapps_command, "Gateway de Mini Apps da instância", publication_port=39391),
     "callbacks": ServiceSpec("callbacks", "callbacks.", callbacks_command, "Callbacks das integrações da instância", True, CALLBACKS_HTTPS_PORT, ("oauth",)),
     "btg-payments-monitor": ServiceSpec("btg-payments-monitor", "btg-monitor.", btg_monitor_command, "Acompanhamento de pagamentos BTG por consultas"),
     "gateway": ServiceSpec("gateway", "gateway.", gateway_command, "Gateway HTTP compartilhado da instância"),

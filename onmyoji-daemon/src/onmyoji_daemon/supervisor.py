@@ -375,6 +375,8 @@ class Supervisor:
             raise RpcError("Não foi possível validar o executável selecionado do cloudflared.", "invalid_executable") from error
 
     def handle(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "mini-apps.catalog.set-external":
+            raise RpcError("Vincule o endereço em Hosts da aplicação ou em Túneis.", "unsupported_operation")
         if method == "ping": return {"service": "onmyoji-daemon", "state": "running", **self.process_identity}
         if method == "list-services": return [self.status(name) for name in self.services]
         if method == "cloudflare-management.executable-inventory":

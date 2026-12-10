@@ -70,11 +70,6 @@ class MiniAppsToolRegistry:
                                   "description": "data_revision retornada ao copiar o estado ativo de data/."},
         }),
         "catalog_unpublish": ("catalog.unpublish", "Encerra o acesso privado e externo à versão ativa.", True, {"slug": SLUG}),
-        "catalog_set_external": ("catalog.set-external", "Habilita ou desabilita o endereço externo da Mini App publicada.", True, {
-            "slug": SLUG, "enabled": {"type": "boolean"},
-            "expected_release": {"type": "string", "pattern": r"^[a-f0-9]{32}$",
-                                 "description": "Versão conferida. A ativação é recusada se a publicação já tiver mudado."},
-        }),
     }
 
     def __init__(self, root):
@@ -87,8 +82,6 @@ class MiniAppsToolRegistry:
             if writes:
                 schema_properties["confirm"] = {"type": "boolean", "description": "Obrigatório e deve ser true para alterar estado."}
             required = [key for key, value in properties.items() if value.get("minLength") == 1 or value.get("minProperties") == 1]
-            if name == "catalog_set_external":
-                required.append("enabled")
             if writes:
                 required.append("confirm")
             definitions.append({"name": "mini_apps." + name, "description": description, "input_schema": {"type": "object", "properties": schema_properties, "required": required, "additionalProperties": not name.startswith("catalog_")}})

@@ -24,6 +24,8 @@ class TunnelRoute:
     enabled: bool
     provisioned: bool
     points_to_web_ui: bool
+    mini_app: str | None = None
+    name: str = ""
 
     @property
     def origin(self) -> str:
@@ -53,7 +55,8 @@ class TunnelInventory:
         return matches[0]
 
 
-def _route(alias: str, hostname: object, entry: dict, *, published: bool, panel: bool = False) -> TunnelRoute | None:
+def _route(alias: str, hostname: object, entry: dict, *, published: bool, panel: bool = False,
+           mini_app: str | None = None) -> TunnelRoute | None:
     if not isinstance(hostname, str):
         return None
     try:
@@ -61,7 +64,7 @@ def _route(alias: str, hostname: object, entry: dict, *, published: bool, panel:
     except PublicHostError:
         return None
     return TunnelRoute(alias, hostname, entry.get("enabled") is True,
-                       bool(entry.get("tunnel_id")) and published, panel)
+                       bool(entry.get("tunnel_id")) and published, panel, mini_app, entry.get("name", alias))
 
 
 def read_tunnel_inventory(root: Path) -> TunnelInventory:
@@ -80,9 +83,11 @@ def read_tunnel_inventory(root: Path) -> TunnelInventory:
                 routes[alias, route.hostname] = route
     for alias, entry in tunnels.items():
         destination = entry.get("destination_type")
-        if destination in ("instance", "forward"):
+        if destination in ("instance", "forward", "mini-app"):
+            slug = entry.get("mini_app")
+            mini_app = (slug if isinstance(slug, str) else "") if destination == "mini-app" else None
             route = _route(alias, entry.get("hostname"), entry, published=entry.get("configuration_pending") is False,
-                           panel=destination == "instance")
+                           panel=destination == "instance", mini_app=mini_app)
             if route is not None:
                 routes[alias, route.hostname] = route
     return TunnelInventory(state["revision"], frozenset(tunnels), tuple(routes[key] for key in sorted(routes)))

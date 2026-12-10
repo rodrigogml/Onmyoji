@@ -112,6 +112,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
         </div>
     <?php elseif ($section === 'tuneis') : ?>
         <?php require __DIR__ . '/tuneis-view.php'; ?>
+        <?php require __DIR__ . '/cloudflare-routes.php'; ?>
     <?php elseif ($section === 'keepass') : ?>
         <?php if ($keepassSettingsMode === 'real') : ?>
             <?php require __DIR__ . '/keepass-view.php'; ?>

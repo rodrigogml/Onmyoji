@@ -6,3 +6,4 @@ APP_CSP = (
     "img-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; "
     "object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'"
 )
+DEDICATED_APP_MOUNT = "/hosted-app"

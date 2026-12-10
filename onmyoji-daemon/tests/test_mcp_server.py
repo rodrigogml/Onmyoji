@@ -50,7 +50,7 @@ def test_application_delegates_to_registered_modules(tmp_path):
     assert "todoist.list_tasks" in {definition["name"] for definition in definitions}
     assert "mini_apps.publish" in {definition["name"] for definition in definitions}
     assert "gateway.listeners_list" in {definition["name"] for definition in definitions}
-    assert "cloudflare_management.save_tunnel" in {definition["name"] for definition in definitions}
+    assert "cloudflare_management.list_tunnels" in {definition["name"] for definition in definitions}
     generic_invocation = ".".join(("mini_apps", "invoke"))
     assert generic_invocation not in {definition["name"] for definition in definitions}
     assert application.call("todoist.list_tasks", {}) == {"name": "todoist.list_tasks", "arguments": {}}

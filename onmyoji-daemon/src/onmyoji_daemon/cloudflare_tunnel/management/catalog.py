@@ -42,7 +42,7 @@ NO_CONTROL = re.compile(r"[^\x00-\x1f\x7f]+")
 BLOCKED_ORIGIN_PORTS = {39390, 39391, 39392, CALLBACKS_HTTPS_PORT, 8200}
 DEFAULT_REVALIDATION_MINUTES = 1.5
 TUNNEL_REGISTRATION_FIELDS = ("hostname_label", "zone", "destination_type", "destination_url",
-                              "origin_windows_service", "revalidation_interval_minutes", "revision", "confirm")
+                              "mini_app", "origin_windows_service", "revalidation_interval_minutes", "revision", "confirm")
 TUNNEL_UPDATE_FIELDS = ("alias", *TUNNEL_REGISTRATION_FIELDS)
 
 
@@ -259,7 +259,7 @@ class CloudflareManagementCatalog:
     @staticmethod
     def require_registered_tunnel(state: dict[str, Any], key: str) -> dict[str, Any]:
         entry = CloudflareManagementCatalog.require(state, "tunnels", key)
-        if entry.get("destination_type") not in ("instance", "forward"):
+        if entry.get("destination_type") not in ("instance", "forward", "mini-app"):
             raise TunnelError("legacy_tunnel", "Este túnel usa o cadastro legado e é gerenciado pelas ações de conector e rota.")
         return entry
 
@@ -325,8 +325,10 @@ class CloudflareManagementCatalog:
                    for item in state["tunnels"].values()):
                 raise TunnelError("tunnel_name_conflict", "A conta da nova zona já tem um túnel com o mesmo nome.")
         entry = {**previous, **definition}
-        if definition["destination_type"] == "instance":
+        if definition["destination_type"] != "forward":
             entry.pop("destination_url", None)
+        if definition["destination_type"] != "mini-app":
+            entry.pop("mini_app", None)
         if "origin_windows_service" not in definition and (
             "origin_windows_service" in params or previous.get("destination_url") != definition.get("destination_url")
         ):
@@ -340,8 +342,8 @@ class CloudflareManagementCatalog:
             raise TunnelError("invalid_hostname_label", "Informe um rótulo DNS com 1 a 63 letras ASCII, números ou hífens, sem hífen nas extremidades.")
         zone_key = alias(params, "zone")
         destination = params.get("destination_type")
-        if destination not in ("instance", "forward"):
-            raise TunnelError("invalid_destination_type", "Escolha a instância ou o redirecionamento como destino do túnel.")
+        if destination not in ("instance", "forward", "mini-app"):
+            raise TunnelError("invalid_destination_type", "Escolha a Web UI, uma Mini App ou um redirecionamento.")
         target = field(params, "destination_url", 2048, optional=True)
         service = field(params, "origin_windows_service", 128, optional=True)
         if destination == "forward":
@@ -354,6 +356,14 @@ class CloudflareManagementCatalog:
         self.require(state, "accounts", account_key)
         hostname = dns_name(f"{label.lower()}.{_saved_zone_domain(zone)}")
         self.assert_tunnel_hostname_available(state, hostname, except_tunnel=except_tunnel)
+        if destination in ("instance", "mini-app"):
+            from ...public_hosts.catalog import PublicHostCatalog
+            from ...public_hosts.exception import PublicHostError
+
+            try:
+                PublicHostCatalog(self.root).check_tunnel_host(hostname)
+            except PublicHostError as error:
+                raise TunnelError(error.code, str(error)) from error
         routes = state["routes"]
         conflicting_hosts = (host for key, host in state["hostnames"].items()
                              if hostname in (_hostname_key(key), _hostname_key(host.get("hostname"))))
@@ -361,6 +371,15 @@ class CloudflareManagementCatalog:
                 or any(host.get("reserved") or host.get("zone") != zone_key for host in conflicting_hosts)):
             raise TunnelError("hostname_in_use", "O hostname já pertence a uma rota, a uma publicação ou a outra zona Cloudflare.")
         entry = {"account": account_key, "zone": zone_key, "hostname": hostname, "destination_type": destination}
+        if destination == "mini-app":
+            from ...miniapp_catalog.store import require_published_app
+
+            slug = field(params, "mini_app", 63)
+            try:
+                require_published_app(self.root, slug)
+            except ValueError as error:
+                raise TunnelError("mini_app_unavailable", str(error)) from error
+            entry["mini_app"] = slug
         if target:
             entry["destination_url"] = target
         if service:

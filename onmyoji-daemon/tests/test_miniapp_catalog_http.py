@@ -16,7 +16,9 @@ import pytest
 
 from onmyoji_daemon.miniapps import MiniAppsGateway
 from onmyoji_daemon.miniapp_catalog.data import DataTransferError
+from onmyoji_daemon.miniapp_catalog.http_policy import DEDICATED_APP_MOUNT
 from onmyoji_daemon.miniapp_catalog.store import CatalogError
+from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 
 
 def catalog(gateway, action, **params):
@@ -151,6 +153,7 @@ def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gatewa
         captured.append((directory, image, method, target, headers, body, expected_image, data_path, tmp_path, migrate_legacy))
         return SimpleNamespace(status=303, body=b"", headers=[
             ("Location", "/saved?success=yes"), ("Set-Cookie", "backend=private; Path=/"),
+            ("Set-Cookie", "leak=no; Domain=example.test; Path=/"),
             ("Access-Control-Allow-Credentials", "true"),
         ])
 
@@ -178,6 +181,21 @@ def test_backend_requests_are_scoped_and_do_not_inherit_webui_credentials(gatewa
     assert (directory.name, data_path.name, tmp_path.name) == ("app", "data", "tmp")
     assert migrate_legacy is False
     assert {key.lower() for key in forwarded} == {"content-type", "x-forwarded-prefix"}
+
+    host = "form.example.test"
+    PublicHostCatalog(service.root).save("form", 0, origin="https://" + host, mini_app="form")
+    assert catalog(service, "list")["apps"][0]["dedicated_urls"] == ["https://" + host]
+    direct = DEDICATED_APP_MOUNT + "/entries?sort=name"
+    assert request(service, "GET", direct, headers={"Host": "other.example.test"})[0] == 404
+    status, headers, _ = request(service, "POST", direct, headers={
+        "Host": host, "Cookie": "backend=private", "Authorization": "Bearer app-token",
+        "X-Onmyoji-Token": "private", "X-Forwarded-Host": "untrusted.example.test",
+    })
+    assert status == 303 and headers["Location"] == "/saved?success=yes"
+    assert headers.get_all("Set-Cookie") == ["backend=private; Path=/"]
+    forwarded = captured.pop()[4]
+    assert forwarded["Cookie"] == "backend=private" and forwarded["Authorization"] == "Bearer app-token"
+    assert forwarded["X-Forwarded-Host"] == host and "X-Onmyoji-Token" not in forwarded
 
 
 def test_code_publication_and_sqlite_restore_have_separate_contracts(gateway, monkeypatch):

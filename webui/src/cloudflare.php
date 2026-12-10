@@ -55,8 +55,8 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $tunnels = ['save_tunnel', 'register_tunnel', 'update_tunnel', 'set_tunnel_active', 'delete_registered_tunnel',
         'test_registered_tunnel', 'repair_registered_tunnel', 'start_connector', 'stop_connector', 'restart_connector'];
     $allowed = match ($section) {
-        'cloudflare' => [...$binary, ...$catalog],
-        'tuneis' => $tunnels,
+        'cloudflare' => [...$binary, ...array_diff($catalog, $remoteDeleteActions)],
+        'tuneis' => [...$tunnels, 'list_tunnels', ...$remoteTunnelActions],
         'mini-apps' => [],
         default => [],
     };
@@ -71,7 +71,11 @@ function submitCloudflare(string $root, string $section, string $action, array $
     $zoneAction = in_array($action, ['save_zone', 'test_zone_credentials'], true);
     $zoneReference = ($form['credential_source'] ?? null) === 'account' ? ['alias'] : $credentialReference;
     $tunnelDefinition = ['revision', 'hostname_label', 'zone', 'destination_type', 'revalidation_interval_minutes',
-        ...(($form['destination_type'] ?? null) === 'forward' ? ['destination_url', 'origin_windows_service'] : [])];
+        ...match ($form['destination_type'] ?? null) {
+            'forward' => ['destination_url', 'origin_windows_service'],
+            'mini-app' => ['mini_app'],
+            default => [],
+        }];
     $fields = match ($action) {
         'inspect_binary', 'use_binary' => ['path', 'version'],
         'update_binary' => ['binary_revision'],

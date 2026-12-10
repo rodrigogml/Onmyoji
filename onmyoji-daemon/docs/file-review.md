@@ -8,9 +8,9 @@ a aplicação do resultado é uma ação do usuário no navegador.
 ## Preparação e acesso
 
 Use `mini_apps.diagnose` para verificar HTTPS local e o workspace configurado.
-Para acesso externo, o listener de Mini Apps, o Gateway e o Cloudflare Tunnel
-precisam estar disponíveis. Consulte [Gateway Mini Apps](mini-apps.md) e
-[Publicação externa](publicacao-externa.md).
+Abra o link de revisão no computador da instância. O caminho `/a/` fica na
+escuta HTTPS local de Mini Apps. O fluxo remoto de revisão fica pendente de
+migração para hosts dedicados. [Gateway Mini Apps](mini-apps.md)
 
 O agente informa caminhos absolutos de dois arquivos existentes no mesmo
 diretório: o original e sua proposta com sufixo `.proposed.md`. O serviço aceita

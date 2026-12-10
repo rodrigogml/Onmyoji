@@ -141,11 +141,15 @@ class PublicationCoordinator:
                 pass
         if gateway.get("ready") and not (isinstance(gateway.get("http_url"), str) and isinstance(gateway.get("ca_file"), str)):
             gateway = {}
-        hosts = {service: self._public_host(service) for service in ("mini-apps", "callbacks")}
-        if gateway.get("ready"):
+        hosts = {"callbacks": self._public_host("callbacks")}
+        if gateway.get("ready") and any(
+            listener.get("owner") == "mini-apps" and listener.get("path_prefix") == "a" and not listener.get("removed")
+            for listener in gateway.get("listeners", [])
+        ):
             try:
-                origin, verified = hosts["mini-apps"]
-                self.request("gateway", "gateway.publication.context", {"public_origin": origin, "public_ready": verified}, timeout=1, skip_busy=True)
+                self.request("gateway", "gateway.listeners.remove", {
+                    "owner": "mini-apps", "path_prefix": "a", "confirm": True,
+                }, timeout=1, skip_busy=True)
             except (OSError, RuntimeError, ValueError):
                 pass
         for owner, service in self.services.items():

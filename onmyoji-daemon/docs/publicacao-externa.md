@@ -1,38 +1,37 @@
 # Publicação externa
 
-**Túneis** administra o cadastro, os conectores e as rotas Cloudflare. O tipo
-**Interface web** usa a escuta HTTPS de loopback anunciada pela Web UI. Os
-destinos de encaminhamento usam a origem registrada no próprio túnel.
+**Ferramentas → Túneis** administra o cadastro, os conectores e as rotas Cloudflare.
+Os destinos **Interface web** e **Mini App** usam a escuta HTTPS anunciada pela
+Web UI. Um túnel de redirecionamento usa a origem registrada em seu cadastro.
+O inventário em Configurações → Cloudflare permite consultar a conta e abre o
+cadastro correspondente em Túneis.
 
-**Configurações → Hosts da aplicação** lista os endereços HTTPS da Web UI em
-**Endereços cadastrados**. Use **Cadastrar host** para informar um alias e
-uma URL HTTPS que já abre o painel. Em **Vincular túnel**, escolha uma rota do
-catálogo de **Túneis** com destino **Interface web**. O vínculo usa o próprio alias
-do túnel e o endereço da rota. Cada alias e cada origem HTTPS canônica identificam
-um único host no catálogo, mesmo entre cadastros de tipos diferentes.
+**Configurações → Hosts da aplicação** apresenta os painéis **Hosts da Web UI**
+e **Hosts das Mini Apps**. Cada túnel aparece automaticamente no painel do seu
+destino, com acesso ao cadastro pelo ícone de túnel. Use **Vincular host** ou
+**Vincular host ao Mini App** para um endereço HTTPS servido por outro proxy ou
+pela rede local. O vínculo de Mini App exige uma versão publicada e identifica
+qual aplicação atende àquele endereço.
 
-**Editar host** troca o alias de um cadastro direto e preserva o endereço HTTPS,
-as validações vigentes e as referências de serviço. Vínculos de túnel têm alias fixo.
-**Excluir host** pede confirmação e remove o cadastro. O túnel continua gerenciado
-em **Túneis**. Se o host estiver vinculado a algum serviço, altere o vínculo antes da
-exclusão.
+O hostname é exclusivo de um destino. No host da Web UI, o caminho
+`/apps/<slug>` exige a sessão do Shikigami. No host dedicado, `/` e os demais
+caminhos são entregues apenas à Mini App vinculada, com autenticação definida
+por ela. O proxy valida o hostname recebido e mantém as credenciais da Web UI
+fora do encaminhamento. A exclusão do host direto ou a desativação do túnel
+revoga esse acesso dedicado.
 
-Mini Apps e Callbacks consultam o padrão do serviço no catálogo. Use
-`public-hosts set-default` para definir essa escolha pela CLI. Callbacks mantém
-também a origem aceita pela Web UI durante a transição de endereços.
-
-**Daemon → Gateway HTTP** administra a porta HTTPS local e os listeners por
-prefixo. A porta inicial é `127.0.0.1:39390`. O Supervisor sincroniza os
-listeners declarados por Mini Apps e Callbacks. Na publicação pela Web UI, o
-proxy da própria interface recebe os caminhos que ela suporta.
+O Gateway HTTP continua registrando os listeners dos serviços que publicam
+por prefixo, como Callbacks em `/oauth/`. O Supervisor retira a reserva antiga
+de Mini Apps em `/a/`. O runtime de Mini Apps conserva o caminho `/a/` na sua
+escuta local para revisões de arquivos e publicações legadas por referência.
 
 ## Configuração e operação
 
 1. No portal, cadastre a conta e a zona em **Cloudflare** e confirme o
    executável cloudflared.
 2. Em **Túneis**, cadastre o hostname, selecione o destino e ative o túnel.
-3. Em **Hosts da aplicação**, vincule a rota ou cadastre um endereço HTTPS
-   servido por outro meio. Confira o acesso pelo endereço cadastrado.
+3. Confira a rota em **Hosts da aplicação**. Cadastre ali um host apenas para
+   endereços HTTPS servidos por outro meio.
 
 O catálogo persiste em `configs/daemon/services/cloudflare-management/catalog.json`.
 A seleção do executável fica em `configs/daemon/services/cloudflare-management/cloudflared.toml`.
@@ -99,7 +98,7 @@ removidos; `Host` usa a autoridade configurada, e headers de encaminhamento não
 são aceitos como identidade do cliente. Logs HTTP não registram query strings,
 cookies ou credenciais.
 
-Os trechos cloudflared → Gateway e Gateway → Mini Apps ou Callbacks validam TLS por CAs
+Os trechos cloudflared → Web UI e Web UI → Mini Apps validam TLS por CAs
 privadas explícitas. Não há `noTLSVerify` global. Autenticação e autorização de
 negócio permanecem no serviço destinatário, incluindo Basic, claim, sessões,
 segredos de callback, `state` OAuth e PKCE.
@@ -144,8 +143,8 @@ ingress ou o processo do conector.
 
 ### Diagnóstico dos túneis externos
 
-Em **Configurações > Cloudflare > Túneis e rotas**, use **Detalhes** em um túnel do
-inventário sem vínculo no Onmyōji. A consulta e a verificação de exclusão mostram
+Em **Ferramentas → Túneis**, use **Detalhes** em um túnel do inventário sem vínculo
+no Onmyōji. A consulta e a verificação de exclusão mostram
 o ID e o estado do túnel, as réplicas com conexões registradas, seus IPs de
 saída, versões, plataformas, horários e locais da borda. Um IP de saída pode
 ser compartilhado por vários servidores. Use o ID da réplica para localizar

@@ -18,9 +18,12 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from aiohttp import web
 
 from ..gateway.component.proxy import route_prefix
+from ..public_hosts.catalog import PublicHostCatalog
+from ..public_hosts.exception import PublicHostError
+from ..public_hosts.origin import https_origin
 from ..state_layout import MINIAPPS_STATE
 from .data import AppDataTransfer
-from .http_policy import APP_CSP
+from .http_policy import APP_CSP, DEDICATED_APP_MOUNT
 from .runtime import BackendRuntime, BackendRuntimeError
 from .store import CatalogError, CatalogRelease, CatalogStore, static_file, validate_publication_request
 
@@ -38,6 +41,9 @@ APP_REQUEST_HEADERS = {
     "accept", "accept-language", "content-type", "if-match", "if-modified-since",
     "if-none-match", "range", "x-mini-app-authorization",
 }
+DEDICATED_RESPONSE_HEADERS = {"access-control-allow-credentials", "access-control-allow-headers",
+                              "access-control-allow-methods", "access-control-allow-origin",
+                              "access-control-expose-headers", "access-control-max-age", "vary"}
 
 
 class MiniAppCatalog:
@@ -45,6 +51,7 @@ class MiniAppCatalog:
 
     def __init__(self, root: Path, data_dir: Path, workspace: Callable[[], Path],
                  publication: Callable[[], dict[str, Any]]):
+        self.hosts = PublicHostCatalog(root)
         self.runtime = BackendRuntime(root, root.resolve() / MINIAPPS_STATE)
         self.store = CatalogStore(root, data_dir, workspace, authorize_image=self.runtime.publication_image)
         self.data = AppDataTransfer(root, workspace)
@@ -66,11 +73,16 @@ class MiniAppCatalog:
             published and app["external_enabled"] and isinstance(origin, str)
             and origin.startswith("https://")
         )
+        try:
+            dedicated_urls = self.hosts.mini_app_origins(slug) if published else []
+        except PublicHostError:
+            dedicated_urls = []
         result = {
             **app,
             "private_path": f"/apps/{slug}" if published else None,
             "external_url": f"{origin.rstrip('/')}/a/catalog/{slug}/" if configured else None,
             "external_available": configured and bool(publication.get("available")),
+            "dedicated_urls": dedicated_urls,
         }
         if published and app["kind"] == "backend":
             with self.traffic:
@@ -215,9 +227,24 @@ class MiniAppCatalog:
         external_mount = f"/a/catalog/{{slug:{SLUG}}}"
         router.add_route("*", external_mount, self.external_request)
         router.add_route("*", external_mount + "/{tail:.*}", self.external_request)
+        router.add_route("*", DEDICATED_APP_MOUNT + "/{tail:.*}", self.dedicated_request)
+
+    async def dedicated_request(self, request: web.Request) -> web.StreamResponse:
+        route_prefix(request.raw_path)
+        try:
+            authorities = request.headers.getall("Host", [])
+            if len(authorities) != 1:
+                raise ValueError("Host inválido.")
+            _, slug = self.hosts.mini_app_host(https_origin("https://" + authorities[0]))
+        except (ValueError, PublicHostError):
+            raise web.HTTPNotFound() from None
+        release = self.store.release(slug) if slug else None
+        if release is None:
+            raise web.HTTPNotFound()
+        return await self._serve(request, release, DEDICATED_APP_MOUNT, dedicated=True)
 
     @staticmethod
-    def _headers(request: web.Request) -> dict[str, str]:
+    def _headers(request: web.Request, *, dedicated: bool = False) -> dict[str, str]:
         headers = {
             "Cache-Control": "no-store",
             "Content-Security-Policy": APP_CSP,
@@ -225,7 +252,7 @@ class MiniAppCatalog:
             "X-Content-Type-Options": "nosniff",
             "Vary": "Origin",
         }
-        if request.headers.getall("Origin", []) == ["null"]:
+        if not dedicated and request.headers.getall("Origin", []) == ["null"]:
             headers.update({
                 "Access-Control-Allow-Origin": "null",
                 "Access-Control-Allow-Methods": ", ".join(APP_METHODS),
@@ -262,31 +289,33 @@ class MiniAppCatalog:
             )
         return await self._serve(request, release, mount)
 
-    async def _serve(self, request: web.Request, release: CatalogRelease, mount: str) -> web.StreamResponse:
-        headers = self._headers(request)
+    async def _serve(self, request: web.Request, release: CatalogRelease, mount: str, *, dedicated: bool = False) -> web.StreamResponse:
+        headers = self._headers(request, dedicated=dedicated)
+        if dedicated:
+            headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'self'; worker-src 'none'"
         if not request.raw_path.startswith(mount + "/"):
             raise web.HTTPNotFound(headers=headers)
         allowed = APP_METHODS if release.kind == "backend" else ("GET", "HEAD", "OPTIONS")
         if request.method not in allowed:
             raise web.HTTPMethodNotAllowed(request.method, allowed, headers=headers)
-        if request.method == "OPTIONS":
+        if request.method == "OPTIONS" and (not dedicated or release.kind == "static"):
             return web.Response(status=204, headers={**headers, "Allow": ", ".join(allowed)})
         if release.kind == "static":
             with self._serving(release, external=mount.startswith("/a/catalog/")):
-                response = self._static(request, release.path, headers)
+                response = self._static(request, release.path, headers, mount if dedicated else "")
                 await response.prepare(request)
                 return response
-        return await self._backend(request, release, mount, headers)
+        return await self._backend(request, release, mount, headers, dedicated=dedicated)
 
     @staticmethod
-    def _static(request: web.Request, root: Path, headers: dict[str, str]) -> web.StreamResponse:
+    def _static(request: web.Request, root: Path, headers: dict[str, str], hidden_mount: str = "") -> web.StreamResponse:
         try:
             candidate, directory = static_file(root, request.match_info["tail"])
         except (OSError, CatalogError, RuntimeError) as error:
             raise web.HTTPNotFound(headers=headers) from error
         if directory and not request.path.endswith("/"):
             raise web.HTTPPermanentRedirect(request.rel_url.with_path(
-                request.rel_url.raw_path + "/", encoded=True, keep_query=True,
+                request.rel_url.raw_path[len(hidden_mount):] + "/", encoded=True, keep_query=True,
             ), headers=headers)
         content_type = "text/javascript" if candidate.suffix.lower() in {".js", ".mjs"} else guess_type(candidate)[0]
         return web.FileResponse(candidate, headers={**headers, "Content-Type": content_type or "application/octet-stream"})
@@ -294,13 +323,16 @@ class MiniAppCatalog:
     @staticmethod
     def _location(location: str, target: str, mount: str) -> str:
         parsed = urlsplit(location)
+        if not mount and parsed.scheme == "https" and parsed.netloc and "\\" not in location:
+            https_origin("https://" + parsed.netloc)
+            return location
         if parsed.netloc or parsed.scheme or location.startswith("//") or "\\" in location:
             raise ValueError("O aplicativo retornou um redirecionamento externo.")
         relative = urlsplit(urljoin(target, location))
         path = relative.path
         if not path.startswith(mount + "/"):
             path = mount + path
-        route_prefix(path)
+        route_prefix(path if mount else DEDICATED_APP_MOUNT + path)
         return urlunsplit(("", "", path, relative.query, relative.fragment))
 
     def _request_backend(self, release: CatalogRelease, method: str, target: str, headers: dict[str, str],
@@ -317,12 +349,20 @@ class MiniAppCatalog:
             )
 
     async def _backend(self, request: web.Request, release: CatalogRelease, mount: str,
-                       headers: dict[str, str]) -> web.StreamResponse:
+                       headers: dict[str, str], *, dedicated: bool = False) -> web.StreamResponse:
         if self.backend_slots.locked():
             raise web.HTTPServiceUnavailable(text="Aplicativos ocupados. Aguarde e tente novamente.", headers=headers)
         target = request.raw_path[len(mount):]
         upstream_headers = {name: value for name, value in request.headers.items() if name.lower() in APP_REQUEST_HEADERS}
-        upstream_headers["X-Forwarded-Prefix"] = mount
+        public_mount = "" if dedicated else mount
+        upstream_headers["X-Forwarded-Prefix"] = public_mount
+        if dedicated:
+            upstream_headers.update({name: request.headers[name] for name in (
+                "Authorization", "Cookie", "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers",
+            )
+                                     if name in request.headers})
+            upstream_headers["X-Forwarded-Host"] = request.headers["Host"]
+            upstream_headers["X-Forwarded-Proto"] = "https"
         async with self.backend_slots:
             if request.content_length is not None and request.content_length > MAX_BACKEND_BYTES:
                 raise web.HTTPRequestEntityTooLarge(max_size=MAX_BACKEND_BYTES, actual_size=request.content_length, headers=headers)
@@ -343,11 +383,16 @@ class MiniAppCatalog:
                     mount.startswith("/a/catalog/"),
                 )
                 self._record_backend_result(release, "app_error" if response.status >= 500 else "responding", response.status)
+                headers = web.Response(headers=headers).headers if dedicated else headers
                 for name, value in response.headers:
-                    if name.lower() in APP_RESPONSE_HEADERS:
+                    if name.lower() in APP_RESPONSE_HEADERS or (dedicated and name.lower() in DEDICATED_RESPONSE_HEADERS):
                         headers[name] = value
                     elif name.lower() == "location":
-                        headers["Location"] = self._location(value, target, mount)
+                        headers["Location"] = self._location(value, target, public_mount)
+                    elif dedicated and name.lower() == "www-authenticate":
+                        headers.add(name, value)
+                    elif dedicated and name.lower() == "set-cookie" and not re.search(r";\s*domain\s*=", value, re.I):
+                        headers.add(name, value)
             except (BackendRuntimeError, ValueError) as error:
                 self._record_backend_result(release, "unavailable", 502)
                 raise web.HTTPBadGateway(text=str(error), headers=headers) from error
