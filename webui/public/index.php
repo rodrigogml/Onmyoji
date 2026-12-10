@@ -112,7 +112,7 @@ $sections = [
     'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
-    'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Ferramentas', 'icon' => 'activity', 'menu' => 'settings'],
+    'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'activity', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
 ];
 $section = $_GET['section'] ?? 'conversas';

@@ -91,7 +91,11 @@ def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_p
     run_browser_check(tmp_path, base, cookies, r"""
     await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
     await command('Page.navigate', {url: base + '/?menu=settings&section=mcp-email'});
-    await waitFor(`document.querySelector('a[href*="section=mcp-vintem"]')`, 'Vintém ausente na navegação MCP.');
+    await waitFor(`{
+        const group = (section) => document.querySelector('a[href="?section=' + section + '"]')
+            ?.closest('.navigation-group')?.querySelector('p')?.textContent.trim();
+        group('mcp-vintem') === 'MCP: Integrações' && group('mcp-email') === 'MCP: Ferramentas';
+    }`, 'Os links de E-mail e Vintém devem aparecer em seus grupos de MCP.');
     await evaluate(`document.querySelector('a[href*="section=mcp-vintem"]').click()`);
     await waitFor(`document.readyState === 'complete' && document.querySelector('#mcp-vintem-add-button')`, 'A seção Vintém não abriu.');
     await evaluate(`document.querySelector('#mcp-vintem-add-button').click()`);

@@ -5,7 +5,7 @@ O módulo `vintem.*` permite consultar e operar o Vintém pelo servidor MCP `std
 ## Cadastrar e ativar um perfil
 
 1. Entre na instalação do Vintém e, em **Configurações do usuário → Tokens de integração**, crie um token para o Onmyōji. Guarde o valor completo, exibido uma vez, no KeePass. Use o campo `password` da entrada ou um atributo dedicado.
-2. No painel web do Onmyōji, abra **Configurações → MCP: Ferramentas → Vintém**, ao lado de **E-mail**, e escolha **Adicionar perfil**. Informe o nome interno, o contexto, a origem HTTPS e o perfil, caminho da entrada e campo do KeePass. Cada perfil pode apontar para uma origem e uma entrada próprias.
+2. No painel web do Onmyōji, abra **Configurações → MCP: Integrações → Vintém** e escolha **Adicionar perfil**. Informe o nome interno, o contexto, a origem HTTPS e o perfil, caminho da entrada e campo do KeePass. Cada perfil pode apontar para uma origem e uma entrada próprias.
 3. Selecione **Consulta** para permitir leituras e validação de instrumentos, ou **Consulta e operação** para também permitir alteração de dados. Para importar CSV, informe um diretório absoluto existente dentro do Work por linha.
 4. Salve o perfil e use **Testar conexão** ou **Ativar perfil** na lista. A ativação valida o token com uma consulta de categorias. Com mais de um perfil ativo, cada chamada exige `profile`. Consulte os contextos com `vintem.list_profiles`.
 
