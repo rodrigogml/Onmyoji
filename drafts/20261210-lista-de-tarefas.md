@@ -78,4 +78,10 @@ A tarefa informa o que foi delegado. Cada execução registra seu andamento e se
 - **Falhou.** A execução terminou com erro e apresenta o motivo, quando conhecido.
 - **Resultado incerto.** O sistema perdeu a confirmação do resultado e precisa verificar o que aconteceu antes de repetir a execução. [Regras de retomada do agendador](../docs/eventos-agendamentos.md#agendamentos)
 
-Depois de verificar as regras de aceite, o agente dá baixa explicitamente conforme as instruções da tarefa. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, essa baixa dispara o cálculo da próxima data da mesma tarefa.
+Depois de verificar as regras de aceite, o agente dá baixa explicitamente pelo MCP de Tarefas, conforme as instruções. Entregar um resultado ou terminar a execução com sucesso, por si só, mantém o estado da tarefa. Se as instruções pedirem validação, o responsável deixa a tarefa aberta, aguardando o usuário. Em uma tarefa recorrente, essa baixa dispara o cálculo da próxima data da mesma tarefa.
+
+## Histórico de conclusões
+
+Ao pedir a baixa pelo MCP de Tarefas, o agente deve informar o campo `summary`, um texto curto e não vazio que descreve as ações realizadas para concluir o trabalho. Uma chamada sem resumo não dá baixa na tarefa. O limite inicial proposto é de **300 caracteres**.
+
+Cada baixa confirmada acrescenta à própria tarefa um registro datado com o resumo daquela conclusão. Em uma tarefa recorrente, os resumos ficam acumulados na mesma tarefa conforme ela é concluída e reagendada. O histórico de conclusões reúne somente as baixas confirmadas. Os estados, as tentativas e os erros de execução são registrados no acompanhamento da execução.
