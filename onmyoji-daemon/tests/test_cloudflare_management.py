@@ -120,6 +120,7 @@ class Cloudflare:
                 if self.refuse_tunnel_delete:
                     raise TunnelError("remote_connections_active", "Ainda há conexões no túnel remoto.")
                 self.tunnels[identifier]["deleted_at"] = "2026-12-03T00:00:00Z"
+                self.tunnels[identifier].pop("config_src", None)
             return deepcopy(self.tunnels[identifier])
         if pieces[4] == "token":
             return "do-not-store-cloudflared-token"
@@ -845,7 +846,11 @@ def test_registered_deactivation_retries_only_owned_dns_and_retains_requested_in
     assert not service.catalog.read()["tunnels"][key]["enabled"] and not service.connectors.status(key)["running"]
 
 
-def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retries_explicitly(available_connector, monkeypatch):
+@pytest.mark.parametrize("already_deleted", [False, True])
+def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retries_explicitly(
+    available_connector, monkeypatch, already_deleted,
+):
+    """A retomada conclui a exclusão mesmo quando a Cloudflare omite a origem da configuração."""
     service, remote, _process = available_connector
     tunnel = registered_forward(service)
     key = tunnel["alias"]
@@ -867,9 +872,36 @@ def test_registered_delete_retains_inactive_catalog_if_remote_refuses_then_retri
     service.registered.reconcile(key)
     assert remote.calls == before
     remote.refuse_tunnel_delete = False
+    if already_deleted:
+        remote.tunnels[identifier].update(account_tag=ACCOUNT, remote_config=False, deleted_at="2026-12-10T11:14:03.579930Z")
+        remote.tunnels[identifier].pop("config_src")
+        diagnostic = operation(service, "test-registered-tunnel", alias=key)
+        ingress = _finding(diagnostic, "Ingress Cloudflare")
+        assert ingress["state"] == "ok" and "Concluir exclusão" in ingress["guidance"]
     change_registered(service, "delete-registered-tunnel", tunnel)
     assert remote.tunnels[identifier]["deleted_at"] and key not in service.catalog.read()["tunnels"]
     assert service.registered._read(key) is None
+    mutations = [(method, path) for _token, method, path in remote.calls[len(before):] if method != "GET"]
+    assert mutations == ([] if already_deleted else [("DELETE", f"/accounts/{ACCOUNT}/cfd_tunnel/{identifier}")])
+
+
+@pytest.mark.parametrize(("fields", "code"), [
+    ({"account_tag": OTHER_ACCOUNT, "deleted_at": "2026-12-10T11:14:03Z"}, "unsupported_remote_tunnel"),
+    ({"id": str(UUID(int=101)), "deleted_at": "2026-12-10T11:14:03Z"}, "unsupported_remote_tunnel"),
+    ({"config_src": "local"}, "unsupported_remote_tunnel"),
+    ({"config_src": None}, "unsupported_remote_tunnel"),
+    ({"name": "outro", "config_src": "cloudflare"}, "unsupported_remote_tunnel"),
+    ({"deleted_at": "false"}, "invalid_response"),
+])
+def test_registered_tunnel_absence_requires_valid_identity_and_deletion(fields, code, monkeypatch):
+    client = ManagementCloudflareClient("fixture-token", timeout=1)
+    payload = {"id": GATEWAY_ID, "account_tag": ACCOUNT, "name": "tunnel", **fields}
+    remote = Mock(return_value=payload)
+    monkeypatch.setattr(client, "_call", remote)
+    with pytest.raises(TunnelError) as rejected:
+        client.tunnel_exists(ACCOUNT, GATEWAY_ID, "tunnel")
+    assert rejected.value.code == code
+    remote.assert_called_once_with("GET", f"/accounts/{ACCOUNT}/cfd_tunnel/{GATEWAY_ID}")
 
 
 @pytest.mark.parametrize(("url", "expected"), [("http://registro.example.com", "origin_loop"), ("http://meta.local", "invalid_origin")])

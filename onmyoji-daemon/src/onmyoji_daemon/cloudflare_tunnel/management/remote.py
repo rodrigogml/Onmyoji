@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -151,6 +152,7 @@ class ManagementCloudflareClient(CloudflareClient):
             raise TunnelError("unsupported_remote_tunnel", "O ID e o nome precisam corresponder a um Tunnel remoto ativo da conta.")
 
     def tunnel_exists(self, account_id: str, tunnel_id: str, name: str) -> bool:
+        """Distingue remoção confirmada de uma divergência em um túnel ativo."""
         try:
             return self._check_tunnel_identity(account_id, tunnel_id, name)
         except CloudflareHTTPError as error:
@@ -170,9 +172,18 @@ class ManagementCloudflareClient(CloudflareClient):
 
     def _managed_tunnel_details(self, account_id: str, tunnel_id: str) -> dict[str, Any]:
         result = self._call("GET", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}")
-        if (not isinstance(result, dict) or result.get("id") != tunnel_id or result.get("account_tag", account_id) != account_id
-                or result.get("config_src") != "cloudflare"):
+        if not isinstance(result, dict) or result.get("id") != tunnel_id or result.get("account_tag", account_id) != account_id:
             raise TunnelError("unsupported_remote_tunnel", "A identidade do Tunnel remoto mudou ou não pertence à conta selecionada.")
+        deleted_at = result.get("deleted_at")
+        if deleted_at not in (None, ""):
+            try:
+                if datetime.fromisoformat(deleted_at).tzinfo is None:
+                    raise ValueError("Data sem fuso horário.")
+            except (TypeError, ValueError) as error:
+                raise TunnelError("invalid_response", "A Cloudflare retornou um estado de exclusão inválido para o túnel.") from error
+        # A Cloudflare pode omitir config_src no registro de um túnel já excluído.
+        if not deleted_at and result.get("config_src") != "cloudflare":
+            raise TunnelError("unsupported_remote_tunnel", "O túnel ainda existe, mas a Cloudflare não confirmou que sua configuração é remota. Confira a origem da configuração no painel da Cloudflare.")
         return result
 
     def delete_managed_tunnel(self, account_id: str, tunnel_id: str) -> None:

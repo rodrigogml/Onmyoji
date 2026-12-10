@@ -220,10 +220,11 @@ $connectorAction = static function (string $action, string $alias, string $label
                 <span class="tunnel-action-label"><?= $active ? 'Desativar' : 'Ativar' ?></span>
             </button>
             <?php if (!$confirmation) : ?></form><?php endif; ?>
+            <?php $deleteLabel = $row['delete_pending'] ? 'Concluir exclusão' : 'Excluir túnel'; ?>
             <button class="primary-button catalog-icon-button danger-button" id="cloudflare-delete-tunnel-<?= $key ?>" type="button"
                     aria-haspopup="dialog" aria-controls="cloudflare-delete-tunnel-dialog-<?= $key ?>"
                     data-cloudflare-open-dialog="cloudflare-delete-tunnel-dialog-<?= $key ?>"
-                    title="Excluir túnel" aria-label="Excluir túnel <?= $escape($row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?><span class="tunnel-action-label">Excluir</span></button>
+                    title="<?= $deleteLabel ?>" aria-label="<?= $escape($deleteLabel . ' ' . $row['label']) ?>"<?= $disabled ?>><?= $icon('delete') ?><span class="tunnel-action-label"><?= $row['delete_pending'] ? $deleteLabel : 'Excluir' ?></span></button>
         <?php endif; ?>
     <?php };
     $renderCatalogTable('cloudflare-tunnels-title', 'Hostname', $rows, $renderTunnelActions,
@@ -357,7 +358,8 @@ $connectorAction = static function (string $action, string $alias, string $label
     $key = rawurlencode($record['alias']);
     $dialogId = ($activate ? 'cloudflare-activate-tunnel-dialog-' : 'cloudflare-delete-tunnel-dialog-') . $key;
     $formId = ($activate ? 'cloudflare-tunnel-active-form-' : 'cloudflare-delete-tunnel-form-') . $key;
-    $label = $activate ? 'Ativar túnel' : 'Excluir túnel';
+    $resuming = !$activate && !empty($record['delete_pending']);
+    $label = $activate ? 'Ativar túnel' : ($resuming ? 'Concluir exclusão' : 'Excluir túnel');
     ?>
     <dialog class="cloudflare-dialog" id="<?= $escape($dialogId) ?>" data-portal-dialog data-cloudflare-tunnel-dialog
             aria-labelledby="<?= $escape($dialogId) ?>-title" aria-describedby="<?= $escape($dialogId) ?>-description">
@@ -373,6 +375,8 @@ $connectorAction = static function (string $action, string $alias, string $label
                 <p class="cloudflare-help" id="<?= $escape($dialogId) ?>-description">
                     <?php if ($activate) : ?>
                         Ativar o túnel de <strong><?= $escape($record['hostname']) ?></strong> publica esse endereço na Cloudflare e inicia o conector.
+                    <?php elseif ($resuming) : ?>
+                        Retomar a exclusão de <strong><?= $escape($record['hostname']) ?></strong>. Se a Cloudflare já tiver excluído o túnel, esta ação conclui a limpeza do cadastro local.
                     <?php elseif (empty($record['tunnel_id'])) : ?>
                         Remover o cadastro de <strong><?= $escape($record['hostname']) ?></strong>?
                     <?php else : ?>

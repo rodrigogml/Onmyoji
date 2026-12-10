@@ -624,6 +624,7 @@ class RegisteredTunnels:
                     client.delete_managed_tunnel(definition.account_id, definition.tunnel_id)
                     if client.tunnel_exists(definition.account_id, definition.tunnel_id, definition.tunnel_name):
                         raise TunnelError("remote_verification_failed", "A Cloudflare ainda não confirmou a exclusão do túnel.")
+                progress("concluindo a exclusão no catálogo local")
                 journal["retired"] = True
                 self._write(journal)
             state["tunnels"].pop(key)
@@ -811,7 +812,8 @@ class RegisteredTunnels:
                     *({"state": "pending", "label": label, "detail": "Confirme primeiro a zona Cloudflare."}
                       for label in ("Ingress Cloudflare", "CNAME Cloudflare"))]
         progress("confirmando propriedade do ingress e do CNAME")
-        ingress = self._check_remote_ingress(state, entry, definition, client, publication, origin)
+        ingress = self._check_remote_ingress(state, entry, definition, client, publication, origin,
+                                             deleting=bool(journal and journal["deleting"]))
         cname = self._check_remote_dns(state, entry, definition, client, dns, journal, publication,
                                        can_repair=origin is not None and ingress["state"] != "error")
         if origin is not None and all(item["state"] != "error" for item in (ingress, cname)):
@@ -820,7 +822,7 @@ class RegisteredTunnels:
                     self._offer(check, state, entry, "publish", name, "Reconcilia o ingress e o CNAME que pertencem à publicação deste túnel.")
         return [{"state": "ok", "label": "Zona Cloudflare", "detail": "A identidade da zona e a leitura DNS foram confirmadas."}, ingress, cname]
 
-    def _check_remote_ingress(self, state, entry, definition, client, publication, origin):
+    def _check_remote_ingress(self, state, entry, definition, client, publication, origin, *, deleting=False):
         result = {"state": "pending", "label": "Ingress Cloudflare", "detail": "O ingress deste túnel ainda não foi publicado."}
         try:
             if not definition.tunnel_id:
@@ -833,7 +835,12 @@ class RegisteredTunnels:
                                     "Muda o nome reservado para criar outro túnel. Preserva o túnel existente e suas conexões.",
                                     self._fingerprint(matches))
                 return result
-            client.check_tunnel(definition.account_id, definition.tunnel_id, definition.tunnel_name)
+            if deleting:
+                if not client.tunnel_exists(definition.account_id, definition.tunnel_id, definition.tunnel_name):
+                    return {**result, "state": "ok", "detail": "A Cloudflare confirmou a exclusão do túnel.",
+                            "guidance": "Use Concluir exclusão para encerrar a pendência no catálogo local."}
+            else:
+                client.check_tunnel(definition.account_id, definition.tunnel_id, definition.tunnel_name)
             configuration = client.get_configuration(definition)["config"]
             observed = self._dedicated_rule(configuration, definition.hostname)
             if observed is None:
