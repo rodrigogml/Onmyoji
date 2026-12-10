@@ -255,6 +255,11 @@ import { initializeDaemon } from './daemon-controls.js';
                 }
                 replacePart(current, replacement, form);
                 if (name === 'portal-view') {
+                    if (form?.id === 'mcp-nfse-form' && replacement.dataset.portalNfseVault) {
+                        const locationUrl = new URL(location.href);
+                        locationUrl.searchParams.set('vault_profile', replacement.dataset.portalNfseVault);
+                        if (locationUrl.href !== location.href) history.replaceState(history.state, '', locationUrl);
+                    }
                     keepass.observe(replacement);
                     localizeScheduleTimes(replacement);
                     const followup = !passive && action && replacement.querySelector('dialog[data-portal-open-on-refresh]');

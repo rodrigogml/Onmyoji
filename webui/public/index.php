@@ -349,6 +349,10 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             }
             try {
                 $success = submitMcpNfse($root, readInstance($root), $operation, $post, $nfseJson);
+                if ($operation === 'save') {
+                    $nfseVault = $post['vault_profile'];
+                    $returnToSection = '?section=mcp-nfse&vault_profile=' . rawurlencode($nfseVault);
+                }
             } finally {
                 unset($post);
             }
@@ -414,7 +418,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_database', 'local_exists', 'vault_changed', 'vault_busy'], true);
         }
-        if ($section === 'mcp-nfse' && $errorCode === 'profile_exists') {
+        if ($section === 'mcp-nfse' && in_array($errorCode, ['profile_exists', 'entry_occupied'], true)) {
             $portalStatus = 409;
         }
         if ($isPortalRequest && $operation === 'save_account' && $error instanceof CloudflareWebException && $error->confirmationTicket !== null) {

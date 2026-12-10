@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import re
+from typing import Iterator
 
 from pykeepass import PyKeePass
 from pykeepass.entry import Entry
@@ -19,6 +20,7 @@ from ..credentials.encrypted import (
 )
 from ..credentials.keepass import CredentialError, KeePassCredentialResolver
 from ..credentials.profile_lock import vault_profile_lock
+from ..credentials.vault_browser import _canonical_segment
 from .certificate import load_a1
 from .client import test_connection
 
@@ -26,10 +28,11 @@ from .client import test_connection
 MAX_PFX_BYTES = 64 * 1024
 _PROFILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 _VAULT_PROFILE = re.compile(r"[A-Za-z0-9_-]{1,1024}")
-_ENTRY_TITLE = re.compile(rf"NFSe:({_PROFILE.pattern}):CertificadoA1")
 _ATTACHMENT = "certificado.p12"
 _PROPERTY = "OnmyojiNfseProfile"
 _METADATA_FIELDS = {"profile", "vault_profile", "cnpj", "subject", "expires_at"}
+_BOUND_METADATA_FIELDS = _METADATA_FIELDS | {"instance"}
+_MAX_ENTRY_PATH = 512
 
 
 def _identifier(value: object, pattern: re.Pattern[str]) -> str:
@@ -53,16 +56,25 @@ def _decode_pfx(pfx: object, password: object) -> bytes:
     return data
 
 
-def _metadata(entry: Entry, profile: str, vault_profile: str) -> dict | None:
+def _metadata(entry: Entry) -> dict | None:
     try:
         values = json.loads(entry.get_custom_property(_PROPERTY) or "null")
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
-    if (not isinstance(values, dict) or values.keys() != _METADATA_FIELDS
+    if (not isinstance(values, dict) or values.keys() not in (_METADATA_FIELDS, _BOUND_METADATA_FIELDS)
             or any(not isinstance(value, str) for value in values.values())
-            or values["profile"] != profile or values["vault_profile"] != vault_profile):
+            or not _PROFILE.fullmatch(values["profile"])):
         return None
     return values
+
+
+def _profile_view(metadata: dict[str, str], path: str) -> dict[str, str]:
+    return {**{key: metadata[key] for key in _METADATA_FIELDS}, "entry_path": path}
+
+
+def _recyclebin_path(vault: PyKeePass) -> tuple[str, ...]:
+    group = vault.recyclebin_group if vault.tree.find("./Meta/RecycleBinUUID") is not None else None
+    return tuple(group.path) if group is not None else ()
 
 
 def _attachment(entry: Entry) -> bytes:
@@ -82,16 +94,35 @@ class NfseVault:
     catálogo KeePass governa a seleção do cofre e a autorização do caminho.
     """
 
+    entry_suffix = ":CertificadoA1"
+
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.resolver = KeePassCredentialResolver(self.root)
         name = identity(self.root)
-        if name in {".", ".."} or any(separator in name for separator in "/\\"):
+        if not _canonical_segment(name):
             raise CredentialError("invalid_config", "A identidade da instância não forma um grupo KeePass válido.")
-        self.group = (name, "MCP")
+        self.instance = name
+        self.entry_prefix = f"{name}/MCP/NFSe:"
 
     def _entry_path(self, profile: str) -> str:
-        return "/".join((*self.group, f"NFSe:{profile}:CertificadoA1"))
+        return f"{self.entry_prefix}{profile}{self.entry_suffix}"
+
+    def _managed_profiles(self, vault: PyKeePass, vault_profile: str) -> Iterator[dict[str, str]]:
+        recyclebin = _recyclebin_path(vault)
+        for entry in vault.entries:
+            parts = tuple(entry.path)
+            if (not parts or not all(_canonical_segment(part) for part in parts)
+                    or recyclebin and parts[:len(recyclebin)] == recyclebin):
+                continue
+            metadata = _metadata(entry)
+            if metadata is None or metadata["vault_profile"] != vault_profile:
+                continue
+            path = "/".join(parts)
+            owner = metadata.get("instance")
+            if owner != self.instance and (owner is not None or path != self._entry_path(metadata["profile"])):
+                continue
+            yield _profile_view(metadata, path)
 
     @contextmanager
     def _vault(self, vault_profile: str, entry_path: str | None = None):
@@ -117,41 +148,48 @@ class NfseVault:
         with self._vault(vault_profile) as (database, password, settings):
             vault = self._open(database, password)
             profiles = {}
-            for entry in vault.entries:
-                parents = tuple(entry.path[:-1])
-                match = _ENTRY_TITLE.fullmatch(entry.title or "")
-                if parents != self.group or match is None:
-                    continue
-                profile = match[1]
+            for metadata in self._managed_profiles(vault, vault_profile):
                 try:
-                    self.resolver._require_allowed_entry(settings, self._entry_path(profile), literal=True)
+                    self.resolver._require_allowed_entry(settings, metadata["entry_path"], literal=True)
                 except CredentialError as error:
                     if error.code == "entry_denied":
                         continue
                     raise
+                profile = metadata["profile"]
                 if profile in profiles:
                     raise CredentialError("entry_not_unique", "Há entradas duplicadas para o perfil NFS-e.")
-                profiles[profile] = _metadata(entry, profile, vault_profile)
-            return [values for _, values in sorted(profiles.items()) if values is not None]
+                profiles[profile] = metadata
+            return [profiles[profile] for profile in sorted(profiles)]
 
-    def save(self, profile: str, cnpj: str, vault_profile: str, pfx: str, password: str) -> dict:
-        """Cria um perfil após validar o certificado. Uma entrada existente é preservada."""
-        entry_path = self._entry_path(_identifier(profile, _PROFILE))
+    def save(self, profile: str, cnpj: str, vault_profile: str, pfx: str, password: str,
+             *, entry_path: str | None = None) -> dict:
+        """Cria um perfil no caminho padrão ou personalizado, sem substituir entradas existentes."""
+        default_path = self._entry_path(_identifier(profile, _PROFILE))
+        if entry_path is None:
+            entry_path = default_path
+        elif (not isinstance(entry_path, str) or len(entry_path) > _MAX_ENTRY_PATH
+              or not all(_canonical_segment(part) for part in entry_path.split("/"))):
+            raise CredentialError("invalid_entry", "Informe o caminho completo da entrada no KeePass.")
         pfx_data = _decode_pfx(pfx, password)
         certificate = load_a1(pfx_data, password or None, cnpj)
-        metadata = {**certificate.metadata(), "profile": profile, "vault_profile": vault_profile}
+        metadata = {**certificate.metadata(), "profile": profile, "vault_profile": vault_profile, "instance": self.instance}
         with self._vault(vault_profile, entry_path) as (database, master_password, _):
             with database_lock(database):
                 self._save_entry(database, master_password, entry_path, pfx_data, password, metadata)
-        return metadata
+        return _profile_view(metadata, entry_path)
 
     def _save_entry(self, database: Path, master_password: str, entry_path: str, pfx: bytes,
                     password: str, metadata: dict) -> None:
         try:
             original = database.read_bytes()
             vault = self._open(io.BytesIO(original), master_password)
+            if any(item["profile"] == metadata["profile"] for item in self._managed_profiles(vault, metadata["vault_profile"])):
+                raise CredentialError("profile_exists", "Já existe um perfil NFS-e com esse nome no cofre.")
             if _protected_entry(vault, entry_path) is not None:
-                raise CredentialError("profile_exists", "Já existe uma entrada para esse perfil NFS-e no cofre.")
+                raise CredentialError("entry_occupied", "O caminho escolhido já contém uma entrada KeePass.")
+            recyclebin = _recyclebin_path(vault)
+            if recyclebin and tuple(entry_path.split("/")[:len(recyclebin)]) == recyclebin:
+                raise CredentialError("invalid_entry", "A entrada KeePass do perfil não pode ficar na lixeira.")
             entry = _create_protected_entry(vault, entry_path)
             entry._set_string_field("Password", password, True)
             entry.set_custom_property(_PROPERTY, json.dumps(metadata, ensure_ascii=False))
@@ -162,7 +200,7 @@ class NfseVault:
             verified = self._open(io.BytesIO(updated), master_password)
             checked = _protected_entry(verified, entry_path)
             if (checked is None or (checked.password or "") != password or _attachment(checked) != pfx
-                    or _metadata(checked, metadata["profile"], metadata["vault_profile"]) != metadata):
+                    or _metadata(checked) != metadata):
                 raise CredentialError("vault_write_failed", "Não foi possível verificar a entrada criada no cofre.")
             staging = self.root / "tmp"
             reject_links(staging)
@@ -177,12 +215,18 @@ class NfseVault:
 
     def test(self, profile: str, vault_profile: str) -> dict:
         """Testa o A1 persistido com a identidade fiscal do perfil e a URL de Produção Restrita."""
-        entry_path = self._entry_path(_identifier(profile, _PROFILE))
-        with self._vault(vault_profile, entry_path) as (database, master_password, _):
+        _identifier(profile, _PROFILE)
+        with self._vault(vault_profile) as (database, master_password, settings):
             vault = self._open(database, master_password)
-            entry = _protected_entry(vault, entry_path)
-            metadata = _metadata(entry, profile, vault_profile) if entry is not None else None
-            if metadata is None:
+            matches = [metadata for metadata in self._managed_profiles(vault, vault_profile) if metadata["profile"] == profile]
+            if not matches:
+                self.resolver._require_allowed_entry(settings, self._entry_path(profile), literal=True)
                 raise CredentialError("profile_not_found", "Perfil NFS-e não encontrado no cofre selecionado.")
+            if len(matches) != 1:
+                raise CredentialError("entry_not_unique", "Há entradas duplicadas para o perfil NFS-e.")
+            metadata = matches[0]
+            path = metadata["entry_path"]
+            self.resolver._require_allowed_entry(settings, path, literal=True)
+            entry = _protected_entry(vault, path)
             certificate = load_a1(_attachment(entry), entry.password or None, metadata["cnpj"])
         return test_connection(certificate, self.root)

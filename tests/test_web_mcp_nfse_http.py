@@ -31,6 +31,8 @@ NFSE = "/?section=mcp-nfse"
 HEADERS = {"Accept": "application/json"}
 CNPJ = "12345678000195"
 SUBJECT = "Empresa de Teste"
+IDENTITY = "EnsaioNFSe"
+CUSTOM_ENTRY = "Certificados de teste/Filiais/Autenticação A1"
 VAULT_PASSWORD = "senha-mestra-descartavel-da-fixture"
 PFX_PASSWORD = " senha do pacote de teste ç "
 ADN_PRIVATE_OUTPUT = "conteudo-fiscal-privado-da-fixture"
@@ -83,19 +85,26 @@ def nfse_panel(tmp_path, monkeypatch):
     shutil.copytree(ROOT / source, tmp_path / source, ignore=shutil.ignore_patterns("__pycache__"))
     create_admin(php, tmp_path)
     (tmp_path / "configs/onmyoji-system.toml").write_text(
-        f'schema_version = 1\n[python]\nmode = "global"\nexecutable = {json.dumps(Path(sys.executable).as_posix())}\n',
+        f'schema_version = 1\n[python]\nmode = "global"\nexecutable = {json.dumps(Path(sys.executable).as_posix())}\n'
+        f'[shikigami]\nidentity = "{IDENTITY}"\n',
         encoding="utf-8",
     )
     directory = tmp_path / "configs" / "mcp"
     directory.mkdir()
     database = directory / "fiscal-fixture.kdbx"
+    alternate = directory / "alternativo-fixture.kdbx"
     pykeepass.create_database(database, password=VAULT_PASSWORD)
+    pykeepass.create_database(alternate, password=VAULT_PASSWORD)
     database_location = json.dumps(database.as_posix())
+    alternate_location = json.dumps(alternate.as_posix())
     (directory / "credentials.toml").write_text(
         f'schema_version = 1\n[vaults.test.database]\nwindows = {database_location}\nlinux = {database_location}\n'
         '[vaults.test]\ncli_command = ["keepassxc-cli-fixture"]\n'
+        f'[vaults.alternate.database]\nwindows = {alternate_location}\nlinux = {alternate_location}\n'
+        '[vaults.alternate]\ncli_command = ["keepassxc-cli-fixture"]\n'
         '[profiles.fiscal]\nvault = "test"\n'
-        '[profiles.restrito]\nvault = "test"\nallowed_entry_roots = ["Outro grupo"]\n',
+        '[profiles.restrito]\nvault = "test"\nallowed_entry_roots = ["Outro grupo"]\n'
+        '[profiles.alternativo]\nvault = "alternate"\nallowed_entry_roots = ["Certificados de teste"]\n',
         encoding="utf-8",
     )
     with (tmp_path / source / "mcp/credentials/keepass.py").open("a", encoding="utf-8") as fixture:
@@ -159,6 +168,8 @@ def test_a1_upload_requires_admin_csrf_and_an_allowed_valid_certificate(nfse_pan
     """As recusas de upload não modificam o KDBX."""
     base, browser, csrf, database, trust, _ = nfse_panel
     initial = database.read_bytes()
+    alternate = database.with_name("alternativo-fixture.kdbx")
+    alternate_initial = alternate.read_bytes()
     pfx = b64encode(certificate_a1(PFX_PASSWORD)).decode("ascii")
     fields = {
         "action": "mcp-nfse:save", "csrf": csrf, "revision": "", "profile": "matriz",
@@ -175,7 +186,13 @@ def test_a1_upload_requires_admin_csrf_and_an_allowed_valid_certificate(nfse_pan
     assert post_json(browser, base, fields | {"pfx": b64encode(b"0" * 65_537).decode("ascii")})[0] in {400, 413, 422}
     assert post_json(browser, base, fields | {"password": "incompatível"})[0] == 422
     assert post_json(browser, base, fields | {"vault_profile": "restrito"})[0] in {403, 422}
+    status, rejected = post_json(browser, base, fields | {
+        "vault_profile": "alternativo", "customize_credential_entry_path": "1",
+        "credential_entry_path": "Outro grupo/A1",
+    })
+    assert status in {403, 422} and rejected["errorCode"] == "entry_denied"
     assert database.read_bytes() == initial
+    assert alternate.read_bytes() == alternate_initial
 
 
 @pytest.mark.parametrize(
@@ -208,6 +225,7 @@ def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(
 
     keeper = PyKeePass(database, password=VAULT_PASSWORD)
     entry, = [entry for entry in keeper.entries if entry.attachments]
+    assert entry.path == [IDENTITY, "MCP", "NFSe:matriz:CertificadoA1"]
     attachment, = entry.attachments
     assert attachment.data == pfx and (entry.password or "") == password
     persisted = database.read_bytes()
@@ -217,10 +235,11 @@ def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(
     assert database.read_bytes() == persisted
 
     page = open_nfse(browser, base)
-    assert "NFS-e Nacional" in page and "Produção Restrita" in page
+    assert "NFS-e Nacional" in page and f"{IDENTITY}/MCP/NFSe:matriz:CertificadoA1" in page
     assert SUBJECT in page and "matriz" in page
     status, result = post_diagnosis(browser, base, csrf)
     assert status == 200 and result["ok"]
+    assert "ADN de Produção Restrita" in result["message"]["text"]
     assert "document" in result["message"]["text"].lower()
     assert database.read_bytes() == persisted
 
@@ -231,25 +250,63 @@ def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(
 
 
 def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_a1, tmp_path):
-    """Percorre o formulário real, incluindo a leitura do arquivo pelo navegador."""
-    base, _, _, _, _, cookies = nfse_panel
+    """Personaliza a entrada, grava no cofre selecionado e testa o perfil pelo navegador."""
+    from pykeepass import PyKeePass
+
+    base, _, _, database, _, cookies = nfse_panel
+    initial = database.read_bytes()
     fixture_path = tmp_path / "a1-sintetico.p12"
     fixture_path.write_bytes(certificate_a1(""))
     run_browser_check(tmp_path, base, cookies, """
+    const autoPath = (profile) => """ + json.dumps(f"{IDENTITY}/MCP/NFSe:") + """ + profile + ':CertificadoA1';
+    const customEntry = """ + json.dumps(CUSTOM_ENTRY) + """;
     await command('Security.setIgnoreCertificateErrors', {ignore: true});
-    await command('Page.navigate', {url: base + '/?section=mcp-nfse'});
+    await command('Page.navigate', {url: base + '/?section=mcp-nfse&vault_profile=fiscal'});
     await waitFor("document.readyState === 'complete' && document.querySelector('#mcp-nfse-add-button')",
                   'Cadastro do A1 indisponível.');
+    await evaluate(`{
+        const panel = document.querySelector('#mcp-nfse-profiles');
+        const title = panel.querySelector('h2')?.textContent ?? '';
+        if (!title.includes('Perfis') || title.includes('Produção Restrita') || !panel.innerText.includes('Nenhum perfil')) {
+            throw new Error('A tela deve apresentar o cadastro de perfis.');
+        }
+    }`);
     await evaluate("document.querySelector('#mcp-nfse-add-button').click()");
     await waitFor("document.querySelector('#mcp-nfse-add[open]')", 'Formulário do A1 indisponível.');
-    await evaluate(`{
+    await evaluate(`((expectedDefault, expectedNamedPath, chosenPath) => {
         const form = document.querySelector('#mcp-nfse-form');
         if (form.elements.grant || !form.querySelector('input[data-portal-secret="password"]')) {
             throw new Error('O formulário deve pedir apenas a senha do arquivo A1.');
         }
+        const entry = form.elements.credential_entry_path;
+        const customize = form.elements.customize_credential_entry_path;
+        const vault = form.elements.vault_profile;
+        if (form.elements.profile.value !== 'default' || !entry.disabled || entry.value !== expectedDefault || customize.checked) {
+            throw new Error('O nome default deve preencher a entrada automática desabilitada.');
+        }
+        const disabledBackground = getComputedStyle(entry).backgroundColor;
         form.elements.profile.value = 'matriz';
+        form.elements.profile.dispatchEvent(new Event('input', {bubbles: true}));
+        if (!entry.disabled || entry.value !== expectedNamedPath || new FormData(form).has('credential_entry_path')) {
+            throw new Error('O caminho padrão deve acompanhar o nome e ficar fora dos dados editáveis.');
+        }
+        customize.click();
+        if (entry.disabled) throw new Error('A opção de personalização deve habilitar a entrada.');
+        if (getComputedStyle(entry).backgroundColor === disabledBackground) {
+            throw new Error('A aparência da entrada deve distinguir os estados desabilitado e editável.');
+        }
+        entry.value = chosenPath;
+        entry.dispatchEvent(new Event('input', {bubbles: true}));
+        customize.click();
+        if (!entry.disabled || entry.value !== expectedNamedPath) throw new Error('O padrão deve ser restaurado.');
+        customize.click();
+        entry.value = chosenPath;
+        if (vault.tagName !== 'SELECT') throw new Error('O perfil KeePass deve ser selecionável.');
+        vault.value = 'alternativo';
+        vault.dispatchEvent(new Event('change', {bubbles: true}));
+        if (vault.value !== 'alternativo') throw new Error('O seletor KeePass deve incluir os outros cofres configurados.');
         form.elements.cnpj.value = '12.345.678/0001-95';
-    }`);
+    })(${JSON.stringify(autoPath('default'))}, ${JSON.stringify(autoPath('matriz'))}, ${JSON.stringify(customEntry)})`);
     const {root} = await command('DOM.getDocument');
     const {nodeId} = await command('DOM.querySelector', {nodeId: root.nodeId, selector: '#mcp-nfse-certificate'});
     await command('DOM.setFileInputFiles', {nodeId, files: [""" + json.dumps(str(fixture_path)) + """]});
@@ -259,11 +316,19 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
     if (errors) throw new Error(errors);
     await evaluate("document.querySelector('#mcp-nfse-save').click()");
     try {
-        await waitFor("document.querySelector('#mcp-nfse-profile-matriz')", 'Perfil fiscal ausente após o cadastro.');
+        await waitFor(`document.querySelector('#mcp-nfse-profile-matriz')?.innerText.includes(${JSON.stringify(customEntry)})`,
+                      'Perfil ou entrada KeePass ausente após o cadastro.');
     } catch (error) {
         throw new Error(error.message + ' ' + await evaluate('document.body.innerText'));
     }
+    await waitFor("new URL(location.href).searchParams.get('vault_profile') === 'alternativo'",
+                  'O cofre selecionado precisa permanecer no endereço da lista.');
     await evaluate("document.querySelector('#mcp-nfse-test-matriz').click()");
     await waitFor("document.body.innerText.includes('Conexão com o ADN de Produção Restrita confirmada')",
                   'Diagnóstico do ADN ausente.');
     """)
+    assert database.read_bytes() == initial
+    alternate = database.with_name("alternativo-fixture.kdbx")
+    entry, = PyKeePass(alternate, password=VAULT_PASSWORD).entries
+    assert entry.path == CUSTOM_ENTRY.split("/")
+    assert entry.attachments[0].data == fixture_path.read_bytes()

@@ -57,6 +57,91 @@ def test_profiles_are_bound_to_the_selected_vault_profile_and_allowed_roots(vaul
     assert b"senha-do-a1" not in database.read_bytes()
 
 
+def test_custom_path_uses_its_allowed_root_and_is_used_for_diagnosis(vault, monkeypatch):
+    service, database = vault
+    pfx = base64.b64encode(b"pkcs12-de-teste").decode("ascii")
+    path = "Financeiro/NFS-e/Homologação"
+    expected = service.save("default", "11222333000181", "externo", pfx, "senha-do-a1", entry_path=path)
+
+    assert expected["entry_path"] == path
+    assert service.list_profiles("externo") == [expected]
+    assert service.list_profiles("fiscal") == []
+    entry = PyKeePass(database, password="senha-mestra-de-teste").entries[0]
+    assert entry.path == path.split("/")
+    assert entry.attachments[0].data == b"pkcs12-de-teste"
+    assert entry.password == "senha-do-a1"
+
+    def inspect_certificate(a1, root):
+        assert a1.metadata()["cnpj"] == "11222333000181"
+        assert root == service.root
+        return {"status": "no_documents"}
+
+    monkeypatch.setattr(nfse, "test_connection", inspect_certificate)
+    assert service.test("default", "externo") == {"status": "no_documents"}
+
+
+def test_custom_path_rejects_disallowed_or_occupied_entries_and_duplicate_profile(vault):
+    service, database = vault
+    pfx = base64.b64encode(b"pkcs12-de-teste").decode("ascii")
+    db = PyKeePass(database, password="senha-mestra-de-teste")
+    folder = db.add_group(db.root_group, "Financeiro")
+    db.add_entry(folder, "Outro serviço", "usuario", "nao-substituir")
+    db.save()
+    service.save("default", "11222333000181", "externo", pfx, "", entry_path="Financeiro/Certificado")
+    saved = database.read_bytes()
+
+    scenarios = [
+        ("outro", "Financeiro/../fora", "invalid_entry"),
+        ("outro", "Piloto/MCP/Outro", "entry_denied"),
+        ("outro", "Financeiro/Outro serviço", "entry_occupied"),
+        ("default", "Financeiro/Outro caminho", "profile_exists"),
+    ]
+    for profile, path, code in scenarios:
+        with pytest.raises(CredentialError) as refused:
+            service.save(profile, "11222333000181", "externo", pfx, "nova-senha", entry_path=path)
+        assert refused.value.code == code
+        assert database.read_bytes() == saved
+
+
+def test_legacy_default_profiles_and_custom_profiles_respect_instance_identity(vault, monkeypatch):
+    service, database = vault
+    pfx = base64.b64encode(b"pkcs12-de-teste").decode("ascii")
+    legacy = service.save("matriz", "11222333000181", "fiscal", pfx, "")
+    custom = service.save("filial", "11222333000181", "fiscal", pfx, "", entry_path="Piloto/MCP/Certificado")
+    db = PyKeePass(database, password="senha-mestra-de-teste")
+    legacy_entry = db.find_entries(title="NFSe:matriz:CertificadoA1", first=True)
+    legacy_metadata = json.loads(legacy_entry.get_custom_property("OnmyojiNfseProfile"))
+    del legacy_metadata["instance"]
+    legacy_entry.set_custom_property("OnmyojiNfseProfile", json.dumps(legacy_metadata))
+    db.save()
+
+    assert service.list_profiles("fiscal") == [custom, legacy]
+    monkeypatch.setattr(nfse, "identity", lambda root: "OutraInstância")
+    other_instance = nfse.NfseVault(service.root)
+    assert other_instance.list_profiles("fiscal") == []
+
+
+def test_recycled_or_ambiguous_paths_do_not_resolve_profiles(vault, monkeypatch):
+    service, database = vault
+    pfx = base64.b64encode(b"pkcs12-de-teste").decode("ascii")
+    service.save("default", "11222333000181", "externo", pfx, "", entry_path="Financeiro/Certificado")
+    db = PyKeePass(database, password="senha-mestra-de-teste")
+    entry = db.find_entries(title="Certificado", first=True)
+    misleading_group = db.add_group(db.root_group, "Financeiro/Grupo")
+    db.move_entry(entry, misleading_group)
+    db.save()
+    assert service.list_profiles("externo") == []
+
+    db.trash_entry(entry)
+    db.save()
+    monkeypatch.setattr(service.resolver, "_require_allowed_entry", lambda *args, **kwargs: None)
+    assert service.list_profiles("fiscal") == []
+    assert service.list_profiles("externo") == []
+    with pytest.raises(CredentialError) as refused:
+        service.save("outro", "11222333000181", "externo", pfx, "", entry_path="/".join((*db.recyclebin_group.path, "Novo")))
+    assert refused.value.code == "invalid_entry"
+
+
 def test_save_does_not_replace_a_database_changed_by_another_writer(vault, monkeypatch):
     service, database = vault
     pfx = base64.b64encode(b"pkcs12-de-teste").decode("ascii")

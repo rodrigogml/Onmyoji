@@ -23,11 +23,18 @@ _ARGUMENTS = {
 
 
 def _execute(root: Path, action: str, request: dict) -> dict:
-    if request.keys() != _ARGUMENTS[action] or any(not isinstance(value, str) for value in request.values()):
+    expected = _ARGUMENTS[action]
+    if action == "save" and "entry_path" in request:
+        expected = expected | {"entry_path"}
+    if request.keys() != expected or any(not isinstance(value, str) for value in request.values()):
         raise CredentialError("invalid_request", "Operação NFS-e inválida.")
     vault = NfseVault(root)
     if action == "list":
-        return {"profiles": vault.list_profiles(**request)}
+        return {
+            "profiles": vault.list_profiles(**request),
+            "entry_prefix": vault.entry_prefix,
+            "entry_suffix": vault.entry_suffix,
+        }
     if action == "save":
         return vault.save(**request)
     return vault.test(**request)

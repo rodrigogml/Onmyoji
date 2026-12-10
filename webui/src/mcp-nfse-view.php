@@ -12,9 +12,13 @@ $fields = static function (string $action) use ($csrf, $escape): void { ?>
 $vault = $mcpNfseState['vault'] ?? null;
 $vaults = $mcpNfseState['vaults'] ?? [];
 $profiles = $mcpNfseState['profiles'] ?? [];
+$profileName = in_array('default', array_column($profiles, 'profile'), true) ? '' : 'default';
+$entryPrefix = $mcpNfseState['entry_prefix'] ?? '';
+$entrySuffix = $mcpNfseState['entry_suffix'] ?? '';
 $activeUrl = $returnToSection;
-$renderContentPanel('mcp-nfse-profiles', 'file', 'Certificados A1 · Produção Restrita', static function () use (
-    $vault, $vaults, $profiles, $mcpNfseError, $nfseUrl, $activeUrl, $fields, $escape, $renderCatalogTable, $sectionUrl
+$renderContentPanel('mcp-nfse-profiles', 'file', 'Perfis', static function () use (
+    $vault, $vaults, $profiles, $mcpNfseError, $nfseUrl, $activeUrl, $fields, $escape, $renderCatalogTable,
+    $sectionUrl, $profileName, $entryPrefix, $entrySuffix
 ): void {
     if (count($vaults) > 1) { ?>
         <nav class="form-footer catalog-footer" aria-label="Perfis KeePass">
@@ -30,20 +34,21 @@ $renderContentPanel('mcp-nfse-profiles', 'file', 'Certificados A1 · Produção 
         <?php return;
     }
     if ($vault === null) { ?>
-        <div class="form-fields"><p>Cadastre um perfil KeePass para guardar o certificado A1.</p></div>
+        <div class="form-fields"><p>Cadastre um perfil KeePass para começar.</p></div>
         <footer class="form-footer"><a class="primary-button" href="<?= $escape($sectionUrl('keepass')) ?>">Configurar cofre KeePass</a></footer>
         <?php return;
     }
     if ($profiles === []) { ?>
-        <div class="form-fields"><p>Nenhum certificado A1 cadastrado neste perfil KeePass.</p></div>
+        <div class="form-fields"><p>Nenhum perfil cadastrado.</p></div>
     <?php } else {
         $rows = array_map(static function (array $item): array {
             $cnpj = preg_replace('~^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$~D', '$1.$2.$3/$4-$5', $item['cnpj']);
             $expiration = preg_replace('~^(\d{4})-(\d{2})-(\d{2})(?:T|$).*~D', '$3/$2/$1', $item['expires_at']);
             return ['id' => 'mcp-nfse-profile-' . $item['profile'], 'label' => $item['profile'],
-                'details' => [$item['subject'], 'CNPJ ' . $cnpj, 'Validade até ' . $expiration]];
+                'details' => [$item['subject'], 'CNPJ ' . $cnpj, 'Validade até ' . $expiration,
+                    'KeePass · ' . $item['vault_profile'] . ' · ' . $item['entry_path']]];
         }, $profiles);
-        $renderCatalogTable('mcp-nfse-profiles-title', 'Perfil fiscal', $rows, static function (array $row) use (
+        $renderCatalogTable('mcp-nfse-profiles-title', 'Perfil', $rows, static function (array $row) use (
             $activeUrl, $vault, $fields, $escape
         ): void { ?>
             <form action="<?= $escape($activeUrl) ?>" method="post" data-portal-form data-portal-pending="Testando comunicação com o ADN…">
@@ -58,25 +63,44 @@ $renderContentPanel('mcp-nfse-profiles', 'file', 'Certificados A1 · Produção 
         <?php });
     } ?>
     <footer class="form-footer catalog-footer">
-        <button type="button" id="mcp-nfse-add-button" class="primary-button" data-portal-show-dialog="mcp-nfse-add" aria-haspopup="dialog">Cadastrar certificado</button>
+        <button type="button" id="mcp-nfse-add-button" class="primary-button" data-portal-show-dialog="mcp-nfse-add" aria-haspopup="dialog">Adicionar perfil</button>
     </footer>
-    <dialog id="mcp-nfse-add" data-portal-dialog aria-labelledby="mcp-nfse-add-title">
-        <header class="panel-header"><h2 id="mcp-nfse-add-title">Cadastrar certificado A1</h2></header>
+    <dialog id="mcp-nfse-add" data-portal-dialog aria-labelledby="mcp-nfse-add-title" data-portal-fallback-focus="mcp-nfse-add-button">
+        <header class="panel-header"><h2 id="mcp-nfse-add-title">Adicionar perfil</h2></header>
         <div class="portal-dialog-body">
             <form id="mcp-nfse-form" action="<?= $escape($activeUrl) ?>" method="post" autocomplete="off" data-portal-form
-                  data-portal-refresh-dialog data-portal-pending="Salvando certificado no KeePass…">
+                  data-portal-refresh-dialog data-portal-pending="Salvando perfil…">
                 <?php $fields('mcp-nfse:save'); ?>
-                <input type="hidden" name="vault_profile" value="<?= $escape($vault) ?>">
                 <div class="form-fields">
-                    <label class="form-field"><span>Perfil fiscal</span>
-                        <input name="profile" type="text" required maxlength="40" pattern="[a-z0-9][a-z0-9_\-]{0,39}"
+                    <label class="form-field"><span>Nome do perfil</span>
+                        <input name="profile" type="text" value="<?= $escape($profileName) ?>" required maxlength="40"
+                               pattern="[a-z0-9][a-z0-9_\-]{0,39}" data-keepass-entry-profile
                                placeholder="Ex. empresa-matriz" autocomplete="off" autocapitalize="none" spellcheck="false">
                     </label>
                     <label class="form-field"><span>CNPJ do certificado</span>
                         <input name="cnpj" type="text" required maxlength="18" placeholder="00.000.000/0000-00" inputmode="numeric">
                     </label>
-                    <label class="form-field"><span>Perfil KeePass</span><input type="text" value="<?= $escape($vault) ?>" readonly></label>
-                    <label class="form-field"><span>Arquivo do certificado</span>
+                    <label class="form-field"><span>Perfil KeePass</span>
+                        <select name="vault_profile" required>
+                            <?php foreach ($vaults as $item) : ?>
+                                <option value="<?= $escape($item) ?>"<?= $item === $vault ? ' selected' : '' ?>><?= $escape($item) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label class="switch-field">
+                        <span>Personalizar entrada KeePass</span>
+                        <input type="checkbox" name="customize_credential_entry_path" value="1" data-keepass-entry-customize
+                               aria-controls="mcp-nfse-entry">
+                    </label>
+                    <label class="form-field"><span>Caminho da entrada KeePass</span>
+                        <input id="mcp-nfse-entry" type="text" name="credential_entry_path"
+                               value="<?= $profileName !== '' ? $escape($entryPrefix . $profileName . $entrySuffix) : '' ?>"
+                               maxlength="<?= MCP_NFSE_ENTRY_LENGTH ?>" placeholder="Preencha o nome do perfil"
+                               data-keepass-entry-prefix="<?= $escape($entryPrefix) ?>" data-keepass-entry-suffix="<?= $escape($entrySuffix) ?>"
+                               data-keepass-entry-name="profile" data-keepass-entry-require-profile
+                               autocomplete="off" autocapitalize="none" spellcheck="false" required disabled>
+                    </label>
+                    <label class="form-field"><span>Certificado A1</span>
                         <input type="file" id="mcp-nfse-certificate" accept=".pfx,.p12" required
                                data-portal-json-file="pfx" data-max-bytes="<?= MCP_NFSE_UPLOAD_BYTES ?>" aria-describedby="mcp-nfse-file-hint">
                         <small id="mcp-nfse-file-hint" class="form-field-hint">Arquivo .pfx ou .p12 de até 64 KiB.</small>
@@ -91,7 +115,7 @@ $renderContentPanel('mcp-nfse-profiles', 'file', 'Certificados A1 · Produção 
         <footer class="form-footer">
             <button type="button" class="primary-button secondary-button" data-portal-close-dialog>Cancelar</button>
             <button type="submit" id="mcp-nfse-save" form="mcp-nfse-form" class="primary-button"
-                    data-portal-busy-button="keep-label"><span data-portal-busy-label aria-hidden="true"></span>Salvar no KeePass</button>
+                    data-portal-busy-button="keep-label"><span data-portal-busy-label aria-hidden="true"></span>Salvar perfil</button>
         </footer>
     </dialog>
 <?php }, classes: 'catalog-panel');

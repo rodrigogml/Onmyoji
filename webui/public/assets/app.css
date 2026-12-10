@@ -165,7 +165,7 @@ a {
     cursor: default;
 }
 
-[data-vintem-entry-prefix]:disabled {
+[data-keepass-entry-prefix]:disabled {
     background: color-mix(in srgb, var(--field), var(--muted) 13%);
     border-color: var(--border);
     cursor: not-allowed;

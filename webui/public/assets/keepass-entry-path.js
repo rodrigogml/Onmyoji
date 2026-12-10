@@ -1,5 +1,5 @@
 (() => {
-    const customizeSelector = '[data-vintem-customize-path]';
+    const customizeSelector = '[data-keepass-entry-customize]';
     const customPaths = new WeakMap();
 
     function updatePath(form) {
@@ -7,12 +7,14 @@
         const path = form.elements.namedItem('credential_entry_path');
         path.disabled = !customize.checked;
         if (!customize.checked) {
-            path.value = path.dataset.vintemEntryPrefix + form.elements.namedItem('name').value.trim();
+            const profile = form.elements.namedItem(path.dataset.keepassEntryName ?? 'name').value.trim();
+            path.value = !profile && path.hasAttribute('data-keepass-entry-require-profile')
+                ? '' : path.dataset.keepassEntryPrefix + profile + (path.dataset.keepassEntrySuffix ?? '');
         }
     }
 
     document.addEventListener('input', ({target}) => {
-        if (target.matches('[data-vintem-profile-name]')) updatePath(target.form);
+        if (target.matches('[data-keepass-entry-profile]')) updatePath(target.form);
     });
 
     document.addEventListener('change', ({target}) => {

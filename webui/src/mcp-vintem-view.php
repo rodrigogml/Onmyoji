@@ -65,7 +65,7 @@ $editor = static function (?array $profile = null) use ($fields, $dialog, $escap
             <?php if ($creating) : ?>
                 <label class="form-field"><span>Nome interno</span>
                     <input type="text" name="name" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}"
-                           placeholder="Ex. pessoal" autocapitalize="none" spellcheck="false" data-vintem-profile-name required>
+                           placeholder="Ex. pessoal" autocapitalize="none" spellcheck="false" data-keepass-entry-profile required>
                 </label>
             <?php endif; ?>
             <label class="form-field"><span>Quando usar este perfil</span>
@@ -92,12 +92,12 @@ $editor = static function (?array $profile = null) use ($fields, $dialog, $escap
             </label>
             <label class="switch-field">
                 <span>Personalizar entrada KeePass</span>
-                <input type="checkbox" name="customize_credential_entry_path" value="1" data-vintem-customize-path
+                <input type="checkbox" name="customize_credential_entry_path" value="1" data-keepass-entry-customize
                        aria-controls="<?= $escape($entryId) ?>"<?= $custom ? ' checked' : '' ?>>
             </label>
             <label class="form-field"><span>Entrada KeePass do token</span>
                 <input id="<?= $escape($entryId) ?>" type="text" name="credential_entry_path" value="<?= $escape($entry) ?>" maxlength="512"
-                       data-vintem-entry-prefix="<?= $escape($entryPrefix) ?>" autocapitalize="none" spellcheck="false" required<?= $custom ? '' : ' disabled' ?>>
+                       data-keepass-entry-prefix="<?= $escape($entryPrefix) ?>" autocapitalize="none" spellcheck="false" required<?= $custom ? '' : ' disabled' ?>>
             </label>
         <?php });
 };
