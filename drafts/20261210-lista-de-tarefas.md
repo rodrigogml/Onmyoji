@@ -37,4 +37,6 @@ Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vi
 
 A data programada dispara a execução de uma tarefa delegada ao agente ou a um especialista. Uma data única gera uma execução agendada. Uma data recorrente gera uma execução em cada ocorrência. Por exemplo, **Revisar orçamento toda sexta às 9h** inicia a execução a cada sexta no horário programado.
 
-A integração parte do agendador existente do daemon. Ainda é preciso definir o horário para datas sem hora explícita e o comportamento quando uma nova ocorrência chega com a anterior em andamento. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
+Nas configurações da área de Tarefas, o usuário pode alterar o horário padrão de execução. Para uma tarefa delegada com data ou recorrência e sem horário explícito, o agendador usa esse horário padrão. O valor inicial proposto é **06h00**.
+
+A integração parte do agendador existente do daemon. Ainda é preciso definir o comportamento quando uma nova ocorrência chega com a anterior em andamento. [Agendador do Onmyōji](../docs/eventos-agendamentos.md)
