@@ -1,6 +1,6 @@
 # NFS-e Nacional
 
-O painel cadastra perfis de NFS-e, associa cada um a um certificado A1 no KeePass e testa o acesso ao Ambiente de Dados Nacional (ADN) de Contribuintes. O diagnóstico consulta **Produção Restrita**, o ambiente de homologação da NFS-e Nacional.
+O painel cadastra perfis de NFS-e, associa cada um a um certificado A1 no KeePass e testa o acesso ao Ambiente de Dados Nacional (ADN) de Contribuintes em **Produção**.
 
 ## Cadastrar um perfil
 
@@ -12,7 +12,16 @@ O painel cadastra perfis de NFS-e, associa cada um a um certificado A1 no KeePas
 
 Se uma aba aberta durante a atualização pedir para recarregar a página, use **Atualizar página** para carregar os controles do formulário.
 
-O arquivo deve conter o certificado ICP-Brasil A1 e sua chave privada. Esta etapa usa o próprio CNPJ do certificado. O teste faz uma consulta por NSU para verificar a resposta do contribuinte em Produção Restrita. [Manual do ADN para contribuintes](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf) · [Endereços oficiais](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/apis-prod-restrita-e-producao/apis-prod-restrita-e-producao)
+O arquivo deve conter o certificado ICP-Brasil A1 e sua chave privada. Esta etapa usa o próprio CNPJ do certificado. O teste faz uma consulta por NSU para verificar a resposta do contribuinte em Produção. [Manual do ADN para contribuintes](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf) · [Endereços oficiais](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/apis-prod-restrita-e-producao/apis-prod-restrita-e-producao)
+
+## Consultar e baixar documentos pelo MCP
+
+- Use `nfse.listar_perfis` para localizar o perfil cadastrado no KeePass. As consultas aceitam `perfil` e `perfil_keepass`, ambos com valor inicial `default`.
+- Chame `nfse.primeiro_nsu` com a data de disponibilização no ADN no formato `AAAA-MM-DD`. Se houver documentos naquela data, a ferramenta devolve `primeiro_nsu` e `apos_nsu`, o valor para incluir o primeiro documento na próxima consulta.
+- Chame `nfse.baixar_lote` com `apos_nsu`. O ADN devolve documentos posteriores ao cursor, incluindo notas emitidas, recebidas e eventos disponíveis para o contribuinte. A ferramenta grava os XMLs no Work e retorna o caminho de cada arquivo e o `ultimo_nsu`. Para outro lote, passe esse valor em `apos_nsu`. O agente escolhe quantos lotes ler em cada consulta.
+- Chame `nfse.gerar_danfse` com o caminho do XML de uma nota no Work. O BrazilFiscalReport gera o DANFSe localmente a partir do conteúdo desse XML e retorna o caminho do PDF, pronto para ser anexado. [Renderizador DANFSe](https://engenere.github.io/BrazilFiscalReport/pt/danfse/) · [Nota Técnica 008](https://www.gov.br/nfse/pt-br/noticias/danfse-novos-ajustes-de-leiaute-e-prorrogacao-do-prazo-para-adequacao)
+
+O NSU segue a ordem de disponibilização. Para procurar por emissão ou competência, aplique o filtro aos XMLs recuperados.
 
 ## Armazenamento e acesso
 

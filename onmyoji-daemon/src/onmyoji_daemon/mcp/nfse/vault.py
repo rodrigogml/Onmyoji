@@ -21,7 +21,7 @@ from ..credentials.encrypted import (
 from ..credentials.keepass import CredentialError, KeePassCredentialResolver
 from ..credentials.profile_lock import vault_profile_lock
 from ..credentials.vault_browser import _canonical_segment
-from .certificate import load_a1
+from .certificate import A1Certificate, load_a1
 from .client import test_connection
 
 
@@ -88,7 +88,7 @@ def _attachment(entry: Entry) -> bytes:
 
 
 class NfseVault:
-    """Gerencia os perfis de Produção Restrita sem exportar credenciais do KDBX.
+    """Gerencia os perfis do ADN sem exportar credenciais do KDBX.
 
     Cada perfil é uma entrada que reúne metadados, senha protegida e anexo. O
     catálogo KeePass governa a seleção do cofre e a autorização do caminho.
@@ -213,8 +213,8 @@ class NfseVault:
         except Exception:
             raise CredentialError("vault_write_failed", "Não foi possível gravar o certificado no cofre KeePass.") from None
 
-    def test(self, profile: str, vault_profile: str) -> dict:
-        """Testa o A1 persistido com a identidade fiscal do perfil e a URL de Produção Restrita."""
+    def certificate(self, profile: str, vault_profile: str) -> A1Certificate:
+        """Carrega em memória o A1 do perfil, respeitando as permissões do KeePass."""
         _identifier(profile, _PROFILE)
         with self._vault(vault_profile) as (database, master_password, settings):
             vault = self._open(database, master_password)
@@ -228,5 +228,8 @@ class NfseVault:
             path = metadata["entry_path"]
             self.resolver._require_allowed_entry(settings, path, literal=True)
             entry = _protected_entry(vault, path)
-            certificate = load_a1(_attachment(entry), entry.password or None, metadata["cnpj"])
-        return test_connection(certificate, self.root)
+            return load_a1(_attachment(entry), entry.password or None, metadata["cnpj"])
+
+    def test(self, profile: str, vault_profile: str) -> dict:
+        """Testa a comunicação com o ADN de Produção usando o A1 cadastrado."""
+        return test_connection(self.certificate(profile, vault_profile), self.root)

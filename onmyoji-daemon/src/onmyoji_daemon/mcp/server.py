@@ -44,6 +44,9 @@ from .mercado.exception import MercadoError
 from .mercado.tools import MercadoToolRegistry
 from .vintem.errors import VintemError
 from .vintem.tools import VintemToolRegistry
+from .credentials.keepass import CredentialError
+from .nfse.certificate import NfseError
+from .nfse.tools import NfseToolRegistry
 from .omie import OmieError
 
 
@@ -80,15 +83,18 @@ class McpApplication:
         self.excel = ExcelToolRegistry(self.configuration)
         self.mercado = MercadoToolRegistry(self.configuration)
         self.vintem = VintemToolRegistry(self.configuration)
+        self.nfse = NfseToolRegistry(self.configuration.root)
 
     def definitions(self) -> list[dict[str, Any]]:
-        return self.todoist.definitions() + self.omie.definitions() + self.btg.definitions() + self.cloudflare.definitions() + self.eccovox.definitions() + self.forward_email.definitions() + self.notion.definitions() + self.aws.definitions() + self.mysql.definitions() + self.ssh.definitions() + self.bis2cmd.definitions() + self.bis10cmd.definitions() + self.google.definitions() + self.spotify.definitions() + self.memory.definitions() + self.data_tables.definitions() + self.telegram.definitions() + self.mini_apps.definitions() + self.file_review.definitions() + self.publication.definitions() + self.workflows.definitions() + self.email.definitions() + self.pdf.definitions() + self.ocr.definitions() + self.excel.definitions() + self.mercado.definitions() + self.vintem.definitions()
+        return self.todoist.definitions() + self.omie.definitions() + self.btg.definitions() + self.cloudflare.definitions() + self.eccovox.definitions() + self.forward_email.definitions() + self.notion.definitions() + self.aws.definitions() + self.mysql.definitions() + self.ssh.definitions() + self.bis2cmd.definitions() + self.bis10cmd.definitions() + self.google.definitions() + self.spotify.definitions() + self.memory.definitions() + self.data_tables.definitions() + self.telegram.definitions() + self.mini_apps.definitions() + self.file_review.definitions() + self.publication.definitions() + self.workflows.definitions() + self.email.definitions() + self.pdf.definitions() + self.ocr.definitions() + self.excel.definitions() + self.mercado.definitions() + self.vintem.definitions() + self.nfse.definitions()
 
     def instructions(self) -> str | None:
         """Publica as contribuições dos módulos MCP habilitados."""
         return self.instructions_registry.developer_instructions()
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name.startswith("nfse."):
+            return self.nfse.call(name, arguments)
         if name.startswith("vintem."):
             return self.vintem.call(name, arguments)
         if name.startswith(("mercado.", "mercadolivre.", "mercadopago.")):
@@ -156,7 +162,7 @@ def create_server(root: Path):
 
     async def call_tool(_ctx, params):
         try:
-            if params.name.startswith(("pdf.", "ocr.", "excel.", "bis10cmd.", "file_review.", "mercado.", "mercadolivre.", "mercadopago.", "omie.", "vintem.")):
+            if params.name.startswith(("pdf.", "ocr.", "excel.", "bis10cmd.", "file_review.", "mercado.", "mercadolivre.", "mercadopago.", "omie.", "vintem.", "nfse.")):
                 data = await asyncio.to_thread(application.call, params.name, params.arguments or {})
             else:
                 data = application.call(params.name, params.arguments or {})
@@ -164,6 +170,12 @@ def create_server(root: Path):
             return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
         except Exception as error:
             # Erros de domínio já são sanitizados; nunca serialize exceções ou tracebacks.
+            if params.name.startswith("nfse."):
+                data = {"error": {"code": "nfse_error", "message": "Não foi possível concluir a consulta de NFS-e."}}
+                if isinstance(error, (NfseError, CredentialError)):
+                    data["error"] = {"code": error.code, "message": str(error)}
+                return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+                                      structured_content=data, is_error=True)
             if isinstance(error, OmieError):
                 data = {"error": error.as_dict()}
                 return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))], structured_content=data, is_error=True)

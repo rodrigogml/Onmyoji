@@ -51,7 +51,10 @@ def test_mcp_installation_forwards_only_explicit_administrative_authorization(tm
     monkeypatch.setattr(runtime.shared_runtime, "ensure", ensure)
 
     assert runtime.ensure_mcp_runtime(tmp_path, progress=progress, use_sudo=use_sudo) == "Runtime MCP validado."
-    assert calls == [((tmp_path, [runtime.SETUPTOOLS_REQUIREMENT, runtime.MCP_REQUIREMENT, runtime.OAUTH_REQUIREMENT, runtime.EMAIL_REQUIREMENT, runtime.VALIDATION_REQUIREMENT], runtime._probe(), progress), {"use_sudo": True} if use_sudo else {})]
+    requirements = [runtime.SETUPTOOLS_REQUIREMENT, runtime.MCP_REQUIREMENT, runtime.OAUTH_REQUIREMENT,
+                    runtime.EMAIL_REQUIREMENT, runtime.IMAGE_REQUIREMENT, runtime.VALIDATION_REQUIREMENT,
+                    runtime.DANFSE_REQUIREMENT]
+    assert calls == [((tmp_path, requirements, runtime._probe(), progress), {"use_sudo": True} if use_sudo else {})]
 
 
 def test_mcp_installation_preserves_central_runtime_failure(tmp_path: Path, monkeypatch) -> None:

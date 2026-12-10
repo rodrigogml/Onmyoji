@@ -1,4 +1,4 @@
-"""Diagnóstico autenticado da API do contribuinte em Produção Restrita."""
+"""Consultas autenticadas à API do contribuinte em Produção."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import secrets
 import ssl
 import tempfile
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 from cryptography.hazmat.primitives.serialization import BestAvailableEncryption, Encoding, PrivateFormat
@@ -16,9 +17,11 @@ from ..artifacts import ArtifactPathError, reject_links
 from .certificate import A1Certificate, NfseError
 
 
-_ADN_HOST = "adn.producaorestrita.nfse.gov.br"
+_ADN_HOST = "adn.nfse.gov.br"
 _TIMEOUT_SECONDS = 10
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+_MAX_BATCH_RESPONSE_BYTES = 32 * 1024 * 1024
+MAX_NSU = (1 << 63) - 1
 
 
 def _client_context(a1: A1Certificate, root: Path) -> ssl.SSLContext:
@@ -82,18 +85,65 @@ def test_connection(a1: A1Certificate, root: Path) -> dict[str, str]:
     Um 404 com o código de ausência de documentos do ADN caracteriza acesso.
     Cada execução usa uma nova sessão TLS e descarta o conteúdo fiscal recebido.
     """
-    context = _client_context(a1, root)
     path = f"/contribuintes/DFe/1?lote=false&cnpjConsulta={a1.cnpj}"
+    status, raw = _get(a1, root, path, _MAX_RESPONSE_BYTES)
+    return _diagnose(status, raw)
+
+
+def _get(a1: A1Certificate, root: Path, path: str, maximum: int) -> tuple[int, bytes]:
+    context = _client_context(a1, root)
     try:
         with closing(http.client.HTTPSConnection(_ADN_HOST, timeout=_TIMEOUT_SECONDS, context=context)) as connection:
             connection.request("GET", path, headers={"Accept": "application/json"})
             with connection.getresponse() as response:
                 status = response.status
-                raw = response.read(_MAX_RESPONSE_BYTES + 1)
+                raw = response.read(maximum + 1)
     except ssl.SSLError:
-        raise NfseError("adn_tls", "Falha na conexão TLS com o ADN de Produção Restrita.") from None
+        raise NfseError("adn_tls", "Falha na conexão TLS com o ADN de Produção.") from None
     except (OSError, http.client.HTTPException):
-        raise NfseError("adn_unavailable", "Não foi possível comunicar com o ADN de Produção Restrita.") from None
-    if len(raw) > _MAX_RESPONSE_BYTES:
-        raise NfseError("adn_response", "A resposta do ADN excedeu o limite do teste de comunicação.")
-    return _diagnose(status, raw)
+        raise NfseError("adn_unavailable", "Não foi possível comunicar com o ADN de Produção.") from None
+    if len(raw) > maximum:
+        raise NfseError("adn_response", "A resposta do ADN excedeu o limite da consulta.")
+    return status, raw
+
+
+def _distribution_response(a1: A1Certificate, root: Path, path: str, maximum: int) -> dict | None:
+    status, raw = _get(a1, root, path, maximum)
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, dict) and data.get("TipoAmbiente") == "HOMOLOGACAO":
+        raise NfseError("adn_response", "O ADN retornou um ambiente diferente de Produção.")
+    if isinstance(data, dict) and data.get("TipoAmbiente") == "PRODUCAO":
+        state = data.get("StatusProcessamento")
+        if status == 200 and state == "DOCUMENTOS_LOCALIZADOS":
+            return data
+        if status == 404 and state == "NENHUM_DOCUMENTO_LOCALIZADO" and not data.get("Erros"):
+            return None
+    if _diagnose(status, raw)["status"] == "no_documents":
+        return None
+    raise NfseError("adn_response", "O ADN não confirmou uma resposta de distribuição de Produção.")
+
+
+def first_nsu(a1: A1Certificate, root: Path, generated_on: date) -> int | None:
+    """Obtém o primeiro NSU da data de disponibilização para o titular do A1."""
+    data = _distribution_response(a1, root, f"/contribuintes/DFe/PrimeiroNSU/{generated_on.isoformat()}", _MAX_RESPONSE_BYTES)
+    if data is None:
+        return None
+    nsu = data.get("PrimeiroNSU")
+    if type(nsu) is not int or not 1 <= nsu <= MAX_NSU:
+        raise NfseError("adn_response", "O ADN retornou um primeiro NSU inválido.")
+    return nsu
+
+
+def fetch_batch(a1: A1Certificate, root: Path, after_nsu: int) -> list[dict]:
+    """Busca um único lote após o NSU informado, sem guardar o cursor."""
+    path = f"/contribuintes/DFe/{after_nsu}?lote=true&cnpjConsulta={a1.cnpj}"
+    data = _distribution_response(a1, root, path, _MAX_BATCH_RESPONSE_BYTES)
+    if data is None:
+        return []
+    batch = data.get("LoteDFe")
+    if not isinstance(batch, list) or not batch:
+        raise NfseError("adn_response", "O ADN retornou um lote inválido.")
+    return batch

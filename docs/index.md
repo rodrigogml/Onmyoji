@@ -9,7 +9,7 @@ Este índice reúne as referências da base e dos projetos do monorepo.
 | Daemon | [Administração da instância](daemon.md), [eventos e agendamentos](eventos-agendamentos.md) |
 | E-mail | [MCP, protocolos e checagem automática](../onmyoji-daemon/docs/mcp-email.md) |
 | Vintém | [MCP financeiro e cadastro de perfis no painel](../onmyoji-daemon/docs/mcp-vintem.md) |
-| NFS-e Nacional | [Cadastro de certificado A1 e teste do ADN](../onmyoji-daemon/docs/mcp-nfse.md) |
+| NFS-e Nacional | [Perfis A1, consultas ao ADN e DANFSe](../onmyoji-daemon/docs/mcp-nfse.md) |
 | Excel | [MCP de leitura, edição, cálculo e validação](../onmyoji-daemon/docs/mcp-excel.md), [plano técnico](../onmyoji-daemon/docs/plans/mcp-excel.md) |
 | Telegram | [Gateway](../onmyoji-daemon/docs/Telegram.md), [MCP](../onmyoji-daemon/docs/mcp-telegram.md), [localização fixa](../onmyoji-daemon/docs/telegram-location.md), [plano de delegação](../onmyoji-daemon/docs/plans/delegacao-gateway-subagentes.md), [aceite](../onmyoji-daemon/docs/implementation/delegacao-gateway-subagentes.md) |
 | Publicação externa | [Gateway HTTP, Cloudflare Tunnel e migração](../onmyoji-daemon/docs/publicacao-externa.md) |

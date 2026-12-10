@@ -239,7 +239,7 @@ def test_a1_is_saved_in_keepass_and_used_for_read_only_diagnosis(
     assert SUBJECT in page and "matriz" in page
     status, result = post_diagnosis(browser, base, csrf)
     assert status == 200 and result["ok"]
-    assert "ADN de Produção Restrita" in result["message"]["text"]
+    assert "ADN de Produção confirmada" in result["message"]["text"]
     assert "document" in result["message"]["text"].lower()
     assert database.read_bytes() == persisted
 
@@ -373,7 +373,7 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
     await waitFor("new URL(location.href).searchParams.get('vault_profile') === 'alternativo'",
                   'O cofre selecionado precisa permanecer no endereço da lista.');
     await evaluate("document.querySelector('#mcp-nfse-test-matriz').click()");
-    await waitFor("document.body.innerText.includes('Conexão com o ADN de Produção Restrita confirmada')",
+    await waitFor("document.body.innerText.includes('Conexão com o ADN de Produção confirmada')",
                   'Diagnóstico do ADN ausente.');
     """)
     assert database.read_bytes() == initial

@@ -39,8 +39,8 @@ function submitMcpNfse(string $root, array $instance, string $action, #[Sensitiv
     if ($action === 'test') {
         $result = mcpNfseCall($root, $instance, $action, $input);
         return match ($result['status'] ?? null) {
-            'reachable' => 'Conexão com o ADN de Produção Restrita confirmada. O ADN encontrou documentos para este perfil.',
-            'no_documents' => 'Conexão com o ADN de Produção Restrita confirmada. O ADN informou que não encontrou documentos.',
+            'reachable' => 'Conexão com o ADN de Produção confirmada. O ADN encontrou documentos para este perfil.',
+            'no_documents' => 'Conexão com o ADN de Produção confirmada. O ADN informou que não encontrou documentos.',
             default => throw new RuntimeException('O Gateway retornou um resultado de teste inválido.'),
         };
     }
@@ -96,11 +96,11 @@ function mcpNfseCall(string $root, array $instance, string $action, #[SensitiveP
             'vault_changed', 'vault_busy' => 'O cofre KeePass mudou ou está em uso. Atualize a página e tente novamente.',
             'vault_volume_mismatch' => 'Selecione um cofre KeePass no mesmo volume do Onmyōji para gravar o certificado.',
             'vault_unavailable', 'vault_read_failed', 'vault_write_failed', 'auth_unavailable', 'invalid_config' => 'Não foi possível acessar o cofre KeePass. Confira o perfil e o provedor de credenciais configurados.',
-            'adn_certificate' => 'O ADN de Produção Restrita rejeitou o certificado de transmissão.',
-            'adn_unauthorized' => 'O ADN de Produção Restrita não autorizou a consulta para este CNPJ.',
-            'adn_tls' => 'Não foi possível estabelecer a conexão TLS com o ADN de Produção Restrita.',
-            'adn_unavailable' => 'O ADN de Produção Restrita está indisponível. Tente novamente mais tarde.',
-            'adn_response' => 'O ADN de Produção Restrita retornou uma resposta inesperada.',
+            'adn_certificate' => 'O ADN de Produção rejeitou o certificado de transmissão.',
+            'adn_unauthorized' => 'O ADN de Produção não autorizou a consulta para este CNPJ.',
+            'adn_tls' => 'Não foi possível estabelecer a conexão TLS com o ADN de Produção.',
+            'adn_unavailable' => 'O ADN de Produção está indisponível. Tente novamente mais tarde.',
+            'adn_response' => 'O ADN de Produção retornou uma resposta inesperada.',
             'invalid_request' => 'Os dados do perfil são inválidos.',
             default => 'Não foi possível concluir a operação da NFS-e.',
         };

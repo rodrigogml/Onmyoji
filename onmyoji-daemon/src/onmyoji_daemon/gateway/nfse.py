@@ -1,4 +1,4 @@
-"""Operações privadas do painel para cadastrar o A1 e testar o ADN de Produção Restrita."""
+"""Operações privadas do painel para cadastrar o A1 e testar o ADN de Produção."""
 from __future__ import annotations
 
 import argparse
