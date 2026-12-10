@@ -256,7 +256,7 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
     base, _, _, database, _, cookies = nfse_panel
     initial = database.read_bytes()
     fixture_path = tmp_path / "a1-sintetico.p12"
-    fixture_path.write_bytes(certificate_a1(""))
+    fixture_path.write_bytes(certificate_a1(PFX_PASSWORD))
     run_browser_check(tmp_path, base, cookies, """
     const autoPath = (profile) => """ + json.dumps(f"{IDENTITY}/MCP/NFSe:") + """ + profile + ':CertificadoA1';
     const customEntry = """ + json.dumps(CUSTOM_ENTRY) + """;
@@ -350,7 +350,20 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
         .filter(field => !field.validity.valid)
         .map(field => field.name + ': ' + field.validationMessage).join(', ')`);
     if (errors) throw new Error(errors);
-    await evaluate("document.querySelector('#mcp-nfse-save').click()");
+    const packagePassword = """ + json.dumps(PFX_PASSWORD) + """;
+    await evaluate(`{
+        const form = document.querySelector('#mcp-nfse-form');
+        const secret = form.querySelector('[data-portal-secret="password"]');
+        if (secret.type !== 'text' || secret.autocomplete !== 'off' || secret.hasAttribute('name')
+            || !secret.checkVisibility() || getComputedStyle(secret).getPropertyValue('-webkit-text-security') !== 'disc'
+            || form.querySelector('input[type="password"]')) {
+            throw new Error('A senha do arquivo deve usar um campo mascarado fora dos controles de login.');
+        }
+        secret.value = ${JSON.stringify(packagePassword)};
+        if (new FormData(form).has('password')) throw new Error('O envio nativo não deve levar a senha.');
+        document.querySelector('#mcp-nfse-save').click();
+        if (secret.value !== '') throw new Error('O portal deve limpar a senha no envio.');
+    }`);
     try {
         await waitFor(`document.querySelector('#mcp-nfse-profile-matriz')?.innerText.includes(${JSON.stringify(customEntry)})`,
                       'Perfil ou entrada KeePass ausente após o cadastro.');
@@ -367,4 +380,5 @@ def test_browser_uploads_a1_and_tests_the_saved_profile(nfse_panel, certificate_
     alternate = database.with_name("alternativo-fixture.kdbx")
     entry, = PyKeePass(alternate, password=VAULT_PASSWORD).entries
     assert entry.path == CUSTOM_ENTRY.split("/")
+    assert entry.password == PFX_PASSWORD
     assert entry.attachments[0].data == fixture_path.read_bytes()

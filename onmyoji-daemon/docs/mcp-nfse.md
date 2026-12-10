@@ -21,3 +21,5 @@ O cadastro e o teste de comunicação usam a sessão administrativa do portal. O
 Para cadastrar, o KDBX precisa estar no mesmo volume do diretório `tmp/` da instância. A gravação prepara a cópia criptografada em `tmp/` e a publica por substituição atômica. Um cofre em outro volume retorna `vault_volume_mismatch` e é preservado.
 
 O teste usa o arquivo e a senha que estão no cofre. A chave privada e a resposta fiscal permanecem no backend. O navegador recebe metadados do perfil e um diagnóstico resumido.
+
+O formulário usa um campo mascarado para a senha do arquivo. O portal envia esse valor no cadastro e limpa o campo no início do envio.

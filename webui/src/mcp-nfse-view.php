@@ -109,7 +109,8 @@ $renderContentPanel('mcp-nfse-profiles', 'file', 'Perfis', static function () us
                         <small id="mcp-nfse-file-hint" class="form-field-hint">Arquivo .pfx ou .p12 de até 64 KiB.</small>
                     </label>
                     <label class="form-field"><span>Senha do arquivo</span>
-                        <input type="password" data-portal-secret="password" autocomplete="new-password" maxlength="256" spellcheck="false">
+                        <input type="text" data-portal-secret="password" autocomplete="off" autocapitalize="off"
+                               autocorrect="off" maxlength="256" spellcheck="false" hidden>
                         <small class="form-field-hint">Deixe em branco se o arquivo foi gerado sem senha.</small>
                     </label>
                 </div>
