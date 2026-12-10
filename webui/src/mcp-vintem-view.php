@@ -46,19 +46,23 @@ $dialog = static function (string $id, string $title, string $submit, string $pe
 $editor = static function (?array $profile = null) use ($fields, $dialog, $escape, $vaults, $modeLabels, $mcpVintemState): void {
     $name = $profile['name'] ?? '';
     $creating = $name === '';
-    $dialog($creating ? 'mcp-vintem-add' : 'mcp-vintem-edit-' . $name,
+    $dialogId = $creating ? 'mcp-vintem-add' : 'mcp-vintem-edit-' . $name;
+    $rootsId = $dialogId . '-roots';
+    $dialog($dialogId,
         $creating ? 'Adicionar perfil' : 'Editar perfil · ' . $name, $creating ? 'Salvar como inativo' : 'Salvar alterações',
-        'Salvando perfil…', static function () use ($fields, $escape, $vaults, $modeLabels, $mcpVintemState, $profile, $name, $creating): void {
+        'Salvando perfil…', static function () use ($fields, $escape, $vaults, $modeLabels, $mcpVintemState, $profile, $name, $creating, $rootsId): void {
             $fields($creating ? 'create' : 'edit', $name);
             $vault = $profile['credential_profile'] ?? '';
             ?>
             <?php if ($creating) : ?>
                 <label class="form-field"><span>Nome interno</span>
-                    <input name="name" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="Ex. pessoal" required>
+                    <input type="text" name="name" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}"
+                           placeholder="Ex. pessoal" autocapitalize="none" spellcheck="false" required>
                 </label>
             <?php endif; ?>
             <label class="form-field"><span>Quando usar este perfil</span>
-                <input name="description" value="<?= $escape($profile['description'] ?? '') ?>" maxlength="240" placeholder="Ex. Finanças pessoais" required>
+                <input type="text" name="description" value="<?= $escape($profile['description'] ?? '') ?>" maxlength="240"
+                       placeholder="Ex. Finanças pessoais" required>
             </label>
             <label class="form-field"><span>Origem HTTPS</span>
                 <input type="url" name="origin" value="<?= $escape($profile['origin'] ?? $mcpVintemState['default_origin']) ?>" maxlength="300" required>
@@ -79,16 +83,19 @@ $editor = static function (?array $profile = null) use ($fields, $dialog, $escap
                 </select>
             </label>
             <label class="form-field"><span>Entrada KeePass do token</span>
-                <input name="credential_entry_path" value="<?= $escape($profile['credential_entry_path'] ?? '') ?>" maxlength="512"
-                       placeholder="Ex. APIs/Vintém/Pessoal" required>
+                <input type="text" name="credential_entry_path" value="<?= $escape($profile['credential_entry_path'] ?? '') ?>" maxlength="512"
+                       placeholder="Ex. APIs/Vintém/Pessoal" autocapitalize="none" spellcheck="false" required>
             </label>
             <label class="form-field"><span>Campo KeePass do token</span>
-                <input name="credential_field" value="<?= $escape($profile['credential_field'] ?? 'password') ?>" maxlength="128" required>
+                <input type="text" name="credential_field" value="<?= $escape($profile['credential_field'] ?? 'password') ?>" maxlength="128"
+                       autocapitalize="none" spellcheck="false" required>
             </label>
-            <label class="form-field"><span>Diretórios para importar CSV</span>
-                <textarea name="readable_roots" rows="3" maxlength="41000" spellcheck="false" placeholder="Um caminho absoluto do Work por linha"><?= $escape(implode("\n", $profile['readable_roots'] ?? [])) ?></textarea>
-                <small class="catalog-row-detail">Deixe vazio para desabilitar a importação.</small>
-            </label>
+            <div class="form-field">
+                <label for="<?= $escape($rootsId) ?>">Diretórios para importar CSV</label>
+                <textarea id="<?= $escape($rootsId) ?>" name="readable_roots" rows="3" maxlength="41000" autocapitalize="none" spellcheck="false"
+                          placeholder="Um caminho absoluto do Work por linha" aria-describedby="<?= $escape($rootsId . '-hint') ?>"><?= $escape(implode("\n", $profile['readable_roots'] ?? [])) ?></textarea>
+                <small id="<?= $escape($rootsId . '-hint') ?>" class="form-field-hint">Deixe vazio para desabilitar a importação.</small>
+            </div>
         <?php });
 };
 

@@ -89,6 +89,23 @@ def test_portal_persists_multiple_vintem_profiles_and_rejects_stale_mutations(vi
 def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_path):
     base, _, cookies, _ = vintem_panel
     run_browser_check(tmp_path, base, cookies, r"""
+    async function assertPanelFieldStyles(formId) {
+        const mismatches = await evaluate(`{
+            const form = document.getElementById(${JSON.stringify(formId)});
+            const reference = getComputedStyle(form.elements.origin);
+            const sharedProperties = ['backgroundColor', 'borderTopColor', 'borderRadius', 'color', 'minHeight', 'padding'];
+            [...form.querySelectorAll('.form-field > :is(input, select, textarea)')].filter((field) => {
+                const style = getComputedStyle(field);
+                return sharedProperties.some((property) => style[property] !== reference[property]);
+            }).map((field) => field.name);
+        }`);
+        if (mismatches.length) throw new Error('Campos fora do padrão do painel: ' + mismatches.join(', '));
+        const accessibleHint = await evaluate(`{
+            const field = document.getElementById(${JSON.stringify(formId)}).elements.readable_roots;
+            document.getElementById(field.getAttribute('aria-describedby'))?.classList.contains('form-field-hint') === true;
+        }`);
+        if (!accessibleHint) throw new Error('A orientação do campo CSV deve usar a ajuda padrão do painel.');
+    }
     await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
     await command('Page.navigate', {url: base + '/?menu=settings&section=mcp-email'});
     await waitFor(`{
@@ -100,6 +117,7 @@ def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_p
     await waitFor(`document.readyState === 'complete' && document.querySelector('#mcp-vintem-add-button')`, 'A seção Vintém não abriu.');
     await evaluate(`document.querySelector('#mcp-vintem-add-button').click()`);
     await waitFor(`document.querySelector('#mcp-vintem-add[open]')`, 'O diálogo de cadastro não abriu.');
+    await assertPanelFieldStyles('mcp-vintem-add-form');
     await evaluate(`{
         const form = document.querySelector('#mcp-vintem-add-form');
         form.elements.name.value = 'casa';
@@ -111,6 +129,8 @@ def test_browser_opens_vintem_from_email_and_edits_a_profile(vintem_panel, tmp_p
     await waitFor(`document.querySelector('#mcp-vintem-profile-casa')`, 'O cadastro não apareceu no catálogo.');
     await evaluate(`document.querySelector('[data-portal-show-dialog="mcp-vintem-edit-casa"]').click()`);
     await waitFor(`document.querySelector('#mcp-vintem-edit-casa[open]')`, 'O diálogo de edição não abriu.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
+    await assertPanelFieldStyles('mcp-vintem-edit-casa-form');
     const fields = await evaluate(`{
         const form = document.querySelector('#mcp-vintem-edit-casa-form');
         [form.elements.description.value, form.elements.mode.value, form.elements.credential_profile.value];
