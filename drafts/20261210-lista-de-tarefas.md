@@ -6,7 +6,7 @@
 
 ## Objetivo
 
-Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar o que precisa ser feito. O Todoist é a referência funcional inicial. O escopo da primeira entrega ainda será definido.
+Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar tanto o trabalho do usuário quanto o trabalho delegado ao agente ou a um especialista. O Todoist é a referência funcional inicial. O escopo da primeira entrega ainda será definido.
 
 ## Funcionalidades de referência no Todoist
 
@@ -25,6 +25,10 @@ Explorar uma área de tarefas no Onmyōji para registrar, organizar e acompanhar
 
 Por exemplo, o usuário cria **Revisar orçamento** na Entrada, move para **Financeiro** e agenda para sexta-feira. Na sexta, a tarefa aparece em **Hoje**. Ao concluí-la, o usuário ainda pode consultá-la em **Concluídas**.
 
-## Próxima decisão
+## Organização, Projetos e delegação
 
-Definir se as listas serão próprias da área de Tarefas, se poderão ser vinculadas aos Projetos existentes do Onmyōji ou se o produto precisa das duas opções.
+A área de Tarefas pertence à instância e tem suas próprias listas. A lista organiza a tarefa. Ao criar uma tarefa, o usuário também pode selecionar um **Projeto** existente do Onmyōji para indicar o contexto em que o trabalho será feito. Vincular uma tarefa a um Projeto não altera a lista que a organiza.
+
+Uma tarefa pode ser para o próprio usuário ou ser delegada ao agente ou a um especialista. Para uma tarefa delegada vinculada a um Projeto, o vínculo identifica o contexto em que o responsável deve trabalhar. O fluxo de delegação e execução será detalhado depois.
+
+Por exemplo, **Revisar orçamento** pode ficar na lista **Financeiro**, estar vinculada ao Projeto **Expansão** e ser delegada a um especialista.
