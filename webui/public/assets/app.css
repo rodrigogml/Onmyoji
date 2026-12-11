@@ -512,6 +512,7 @@ svg {
 }
 
 .sidebar-scroll {
+    --navigation-item-gap: 0.2rem;
     flex: 1 1 auto;
     min-height: 0;
     padding: 1rem 0.8rem;
@@ -526,10 +527,11 @@ svg {
     display: none;
 }
 
-.conversations-link {
-    margin-bottom: 1.45rem;
+.conversations-link + .conversations-link {
+    margin-top: var(--navigation-item-gap);
 }
 
+.conversations-link + .navigation-group,
 .navigation-group + .navigation-group {
     margin-top: 1.45rem;
 }
@@ -543,7 +545,7 @@ svg {
 
 .navigation-group ul {
     display: grid;
-    gap: 0.2rem;
+    gap: var(--navigation-item-gap);
     margin: 0;
     padding: 0;
     list-style: none;
