@@ -1106,13 +1106,22 @@ def test_resume_button_restores_response_in_the_original_conversation(tmp_path: 
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    monkeypatch.setattr(gateway, "_diagnostic", lambda *_args, **_kwargs: None)
+
+    from onmyoji_daemon.telegram_process import ProcessRecoveryError
+
+    failed_to_open = False
 
     def codex_request(method, params, **_options):
+        nonlocal failed_to_open
         if method == "model/list":
             return {"data": []}
         if method in {"account/read", "account/rateLimits/read"}:
             return {}
         assert method == "thread/read" and params["threadId"] == "original-thread"
+        if not failed_to_open:
+            failed_to_open = True
+            raise ProcessRecoveryError("process_checkpoint_changed")
         return {"thread": {"id": "original-thread", "turns": [{"id": "original-turn", "status": "completed", "items": [
             {"id": "final", "type": "agentMessage", "phase": "final_answer", "text": "Resposta recuperada."},
         ]}]}}
@@ -1146,6 +1155,12 @@ def test_resume_button_restores_response_in_the_original_conversation(tmp_path: 
                             && rect.left >= card.querySelector('[data-chat-turn-error-title]').getBoundingClientRect().right;
                     })()`)) throw Error('O botão precisa ficar no lado direito do aviso.');
                 }
+                await evaluate(button + '.click()');
+                const status = "document.querySelector('[data-chat-turn-resume-status]')";
+                await waitFor(`${button} && !${button}.disabled && ${status}?.textContent`,
+                    'A primeira tentativa deve exibir a falha.');
+                const feedback = await evaluate(status + '.textContent');
+                if (!feedback.includes('O Codex ainda não confirmou')) throw Error(feedback);
                 await evaluate(button + '.click()');
                 await waitFor("document.querySelector('.chat-message-assistant')?.textContent.includes('Resposta recuperada.')",
                     'A resposta recuperada não apareceu.');

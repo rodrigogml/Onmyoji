@@ -805,7 +805,9 @@ export function initializeChat(chat) {
                 conversation_archived: 'Restaure a conversa para retomar.',
                 conversation_sync_pending: 'Aguarde a sincronização da conversa com o Codex.',
             };
-            entry.resumeFeedback = { token, text: feedback[error.code] || connectionMessage(error) };
+            const text = feedback[error.code] || ([401, 403].includes(error.status) ? connectionMessage(error)
+                : 'Não foi possível confirmar a retomada. Confira a conversa e tente novamente.');
+            entry.resumeFeedback = { token, text };
         } finally {
             entry.resuming = false;
             if (thread === active && !thread.deleted) {

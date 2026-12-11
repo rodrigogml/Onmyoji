@@ -8,6 +8,7 @@ from typing import Any
 
 from ..codex_app_server import CodexProtocolError
 from ..instructions import TelegramTurnContext
+from ..telegram_process import ProcessRecoveryError
 from ..web_conversations.repository import WebConversationError, WebResumeTarget
 
 _TERMINAL = {"completed", "interrupted", "failed"}
@@ -216,9 +217,10 @@ class ExecutionRecovery:
                 method = self.capabilities.gates.get("G2", {}).get("history_method")
                 turn_id = self._history_marker_turn(client, target.thread, target.marker, method)
             response = client.request("thread/read", {"threadId": target.thread, "includeTurns": True}, timeout=5)
-        except CodexProtocolError as error:
+        except (CodexProtocolError, ProcessRecoveryError) as error:
             self._recovery_read_error(token, error)
-            code = "resume_unavailable" if self._thread_is_missing(error) else "resume_history_unavailable"
+            missing = isinstance(error, CodexProtocolError) and self._thread_is_missing(error)
+            code = "resume_unavailable" if missing else "resume_history_unavailable"
             raise WebConversationError(code, "O histórico do turno está indisponível.") from error
         history = response.get("thread") if isinstance(response, dict) else None
         if not isinstance(history, dict) or history.get("id") != target.thread:
